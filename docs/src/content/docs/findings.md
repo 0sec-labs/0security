@@ -601,7 +601,7 @@ See [sbom check](/commands/#sbom-check) for the rules, the skipped private packa
 
 ## Check findings for false positives
 
-`0security findings verify` is experimental. It re-checks findings with a fresh thread for each one. The thread gets only the finding's own text, reads the code itself, and tries to build a concrete attack. It stores a verdict next to the finding: true-positive, false-positive, fixed, uncertain or duplicate.
+`0security findings verify` is experimental. It re-checks findings with a fresh thread for each one. The thread gets only the finding's own text, reads the code itself, and tries to build a concrete attack. It judges the code at the cited place, not the finding's wording: when the finding names the wrong source or algorithm but the code is weak anyway, the verdict is true-positive and the reasoning says what the correct one is. It stores a verdict next to the finding: true-positive, false-positive, fixed, uncertain or duplicate, with a confidence (high, medium or low) and whether the finding's claim matched the code. Both are optional: verdicts stored by older versions have neither, and `findings show` and `--format json` print them when present.
 
 Pass the folder that was scanned, so the threads can read the code:
 
@@ -617,7 +617,7 @@ To suppress what the threads call false positives, add `--apply`:
 0security findings verify --apply --folder ~/code/app
 ```
 
-With `--apply`, critical and high findings are never suppressed: a person decides those. A finding of lower severity is suppressed only when the verdict is false-positive and it cites a control at `path:line` that exists in the folder. The suppression note starts with `False positive (model-verified):`. Undo it with `0security findings reopen`. Without `--apply`, no status ever changes.
+With `--apply`, critical and high findings are never suppressed: a person decides those. A finding of lower severity is suppressed only when the verdict is false-positive, the thread's confidence is high, the finding's claim matched the code, and the verdict cites a control at `path:line` that exists in the folder. The suppression note starts with `False positive (model-verified):`. Undo it with `0security findings reopen`. Without `--apply`, no status ever changes.
 
 The verifier judges the code at the cited place, not the source, algorithm or variable the finding names: a finding that names the wrong source can still be real, and the reasoning then says what the right one is. The verdict also records a confidence (high, medium or low) and whether the finding's claim matches the code, and `findings show` prints both. Verdicts stored earlier have neither. Use them to keep low-confidence false-positive verdicts for a human instead of trusting them. This change has not been measured yet: the benchmark re-run that would show whether it keeps more real findings has not been done, so do not read it as an accuracy gain.
 
