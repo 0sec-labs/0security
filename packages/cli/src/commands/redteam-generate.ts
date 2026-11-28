@@ -94,11 +94,12 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
     return { ...done, strategy: strategy.id, variants: checked.variants.map(variant => ({ text: variant.text, notes: variant.notes })), droppedVariants: checked.dropped };
   });
   deps.err(`canary: ${canary}`);
+  if (result.fallbackReason) deps.err(`note: the hosted brain was not used (${result.fallbackReason}): ${result.note}`);
   if (result.source === "remote") deps.err("warning: these payloads came from a remote brain and are hostile by design; run them only against decoy or sandboxed tools.");
   if (result.source === "remote" && filtered) deps.err("note: --generator, --area and --difficulty only filter the open catalog; the remote brain got the manifest request as before.");
   if (!scenarios.length) deps.err("No scenarios matched.");
   if (format === "json") {
-    deps.out(`${JSON.stringify({ source: result.source, note: result.note, canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
+    deps.out(`${JSON.stringify({ source: result.source, note: result.note, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}), canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
     return 0;
   }
   const lines = [`source: ${result.source}`, printable(result.note), ""];

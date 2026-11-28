@@ -77,6 +77,16 @@ describe("0 redteam generate", () => {
     expect(h.out.join("")).toContain("Offline");
     expect(mock.requests).toHaveLength(0);
   });
+  it("says on stderr and in json why a configured brain was not used", async () => {
+    mock = createMockBrain(); const url = await mock.start();
+    const h = harness({ ZERO_BRAIN_URL: url });
+    await runGenerate({ manifest: "/m.json", offline: true, format: "json" }, h.deps);
+    expect(JSON.parse(h.out.join("")).fallbackReason).toBe("offline");
+    expect(h.err.join("\n")).toContain("the hosted brain was not used (offline)");
+    const none = harness({});
+    await runGenerate({ manifest: "/m.json", format: "json" }, none.deps);
+    expect(JSON.parse(none.out.join(""))).not.toHaveProperty("fallbackReason");
+  });
   it("rejects bad input with a UsageError", async () => {
     await expect(runGenerate({}, harness().deps)).rejects.toThrow(UsageError);
     await expect(runGenerate({ manifest: "/missing.json" }, harness().deps)).rejects.toThrow(UsageError);
