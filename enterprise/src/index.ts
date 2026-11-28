@@ -33,6 +33,7 @@ export {
   triageHistoryAction,
 } from "./findings-server.js";
 export type { HistoryAction, IngestFormat, IngestLabels, OrgRow, OrgSummary, ParsedIngestBody } from "./findings-server.js";
+export { AUDIT_FEATURES, auditProofRefusal, auditPruneRefusal } from "./audit/index.js";
 export * from "./rbac/index.js";
 export * from "./scim/index.js";
 export type {
