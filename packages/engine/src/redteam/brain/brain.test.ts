@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
-import { dryRun, requestScenarios, type BrainDeps } from "./client.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_TIMEOUT_MS, dryRun, requestScenarios, type BrainDeps } from "./client.js";
 import { createMockBrain, type MockBrain } from "./mock-server.js";
 import { validateRequest, validateResponse } from "./schema.js";
 import { selectStarter, STARTER_PACK } from "./starter-pack.js";
@@ -248,5 +248,65 @@ describe("dryRun", () => {
   it("returns the exact validated JSON and rejects an invalid request", () => {
     expect(JSON.parse(dryRun(request))).toEqual(request);
     expect(() => dryRun({ ...request, extra: 1 })).toThrow(/unknown field/);
+  });
+});
+
+describe("hosted timeout", () => {
+  const ok = JSON.stringify({ v: 1, task: "scenarios", scenarios: STARTER_PACK.slice(0, 1).map(entry => entry.scenario) });
+  /** A fetch that answers after delayMs of fake time, or never, and honours the abort signal like the real one. */
+  const slow = (delayMs: number | undefined): BrainDeps["fetch"] => (_url, init) => new Promise((resolve, reject) => {
+    init.signal?.addEventListener("abort", () => reject(new Error("This operation was aborted")));
+    if (delayMs !== undefined) setTimeout(() => resolve(new Response(ok, { status: 200, headers: { "content-type": "application/json" } })), delayMs);
+  });
+  const env = { ZERO_BRAIN_URL: "https://brain.example.com/v1", ZERO_BRAIN_TOKEN: "secret-token-value" };
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("defaults to 60 seconds", () => { expect(DEFAULT_TIMEOUT_MS).toBe(60_000); });
+  it("does not fall back when the service answers after 20 seconds", async () => {
+    vi.useFakeTimers();
+    const pending = requestScenarios(request, {}, { env, fetch: slow(20_000) });
+    await vi.advanceTimersByTimeAsync(20_000);
+    const result = await pending;
+    expect(result.source).toBe("remote");
+    expect(result.fallbackReason).toBeUndefined();
+  });
+  it("falls back with a visible timeout reason when the service never answers", async () => {
+    vi.useFakeTimers();
+    const pending = requestScenarios(request, {}, { env, fetch: slow(undefined) });
+    await vi.advanceTimersByTimeAsync(60_000);
+    const result = await pending;
+    expect(result.source).toBe("open-catalog");
+    expect(result.fallbackReason).toBe("timeout");
+    expect(result.note).toContain("no answer within 60 seconds");
+    expect(result.note).not.toContain("secret-token-value");
+  });
+  it("honours an explicit timeout and the environment override", async () => {
+    vi.useFakeTimers();
+    const explicit = requestScenarios(request, { timeoutMs: 5_000 }, { env, fetch: slow(undefined) });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await explicit).note).toContain("within 5 seconds");
+    const fromEnv = requestScenarios(request, {}, { env: { ...env, ZERO_BRAIN_TIMEOUT_SECONDS: "7" }, fetch: slow(undefined) });
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect((await fromEnv).fallbackReason).toBe("timeout");
+  });
+  it("names the reason for http errors, a missing token, and offline mode, only when a URL is set", async () => {
+    const status = (code: number): BrainDeps["fetch"] => async () => new Response("no", { status: code });
+    expect((await requestScenarios(request, {}, { env, fetch: status(500) })).fallbackReason).toBe("http-500");
+    const noToken = await requestScenarios(request, {}, { env: { ZERO_BRAIN_URL: env.ZERO_BRAIN_URL }, fetch: status(401) });
+    expect(noToken.fallbackReason).toBe("no-token");
+    expect((await requestScenarios(request, { offline: true }, { env, fetch: status(200) })).fallbackReason).toBe("offline");
+    expect((await requestScenarios(request, { offline: true }, { env: {}, fetch: status(200) })).fallbackReason).toBeUndefined();
+  });
+  it("never lets server text put control characters in the note", async () => {
+    const evil = "\u001b]0;pwn\u0007\u001b[2J\u009b\u202e\nspoof";
+    const bad = async () => new Response(JSON.stringify({ v: 1, task: "scenarios", scenarios: [{ [evil]: 1 }] }), { status: 200 });
+    const result = await requestScenarios(request, {}, { env, fetch: bad });
+    expect(result.fallbackReason).toBe("error");
+    // eslint-disable-next-line no-control-regex
+    expect(JSON.stringify(result)).not.toMatch(/\\u00[0-1][0-9a-f]|\\u009b|\\u202e|\\n/i);
+    expect(result.note).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
+    const thrown = await requestScenarios(request, {}, { env, fetch: async () => { throw new Error(`${evil} boom`); } });
+    expect(thrown.note).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
+    expect(thrown.note.length).toBeLessThan(500);
   });
 });

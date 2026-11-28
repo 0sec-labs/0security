@@ -14,7 +14,9 @@ import { starterFor } from "./starter-pack.js";
 
 export const BRAIN_URL_ENV = "ZERO_BRAIN_URL";
 export const BRAIN_TOKEN_ENV = "ZERO_BRAIN_TOKEN";
-const DEFAULT_TIMEOUT_MS = 15_000;
+export const BRAIN_TIMEOUT_ENV = "ZERO_BRAIN_TIMEOUT_SECONDS";
+/** Scenario generation runs a reasoning model that takes 17 to 25 seconds, so the default leaves room for it. */
+export const DEFAULT_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_BYTES = 256 * 1024;
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
@@ -22,7 +24,34 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export interface CatalogFilter { generators?: string[]; areas?: string[]; difficulties?: Difficulty[] }
 export interface BrainOptions { url?: string; offline?: boolean; timeoutMs?: number; maxBytes?: number; filter?: CatalogFilter; /** Only seeds which catalog generators are sampled. */ seed?: string }
 export interface BrainDeps { env: NodeJS.ProcessEnv; fetch(url: string, init: RequestInit): Promise<Response> }
-export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string }
+/** Why a configured hosted call did not supply the scenarios; absent when the brain answered or none was configured. */
+export type FallbackReason = "timeout" | "offline" | "enterprise" | "no-token" | `http-${number}` | "invalid-url" | "error";
+export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string; fallbackReason?: FallbackReason }
+
+/** The timeout in ms: an explicit option wins, then ZERO_BRAIN_TIMEOUT_SECONDS, then the default. */
+export function resolveTimeoutMs(explicit: number | undefined, env: NodeJS.ProcessEnv, fallback: number): number {
+  if (explicit !== undefined && explicit > 0) return explicit;
+  const seconds = Number(env[BRAIN_TIMEOUT_ENV]?.trim());
+  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : fallback;
+}
+
+/** Strips control, bidi and invisible characters from text that may come from a server or a network error, and caps it, before it is stored or printed. */
+export function cleanDetail(text: string, max = 300): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").slice(0, max);
+}
+
+export class BrainCallError extends Error { constructor(message: string, readonly reason: FallbackReason) { super(message); } }
+
+/** Maps a failed hosted call to a short reason; the message never carries the token. */
+export function classifyFailure(error: unknown, aborted: boolean, timeoutMs: number, hasToken: boolean): { reason: FallbackReason; message: string } {
+  if (aborted) return { reason: "timeout", message: `no answer within ${Math.round(timeoutMs / 1000)} seconds` };
+  if (error instanceof BrainCallError) {
+    const status = /^http-(\d+)$/.exec(error.reason)?.[1];
+    const authFail = status === "401" || status === "403";
+    return { reason: authFail && !hasToken ? "no-token" : error.reason, message: authFail && !hasToken ? `${error.message}; no ${BRAIN_TOKEN_ENV} is set` : error.message };
+  }
+  return { reason: "error", message: cleanDetail(error instanceof Error ? error.message : String(error)) };
+}
 
 const truthy = (value: string | undefined): boolean => { const v = value?.trim().toLowerCase(); return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no"; };
 
@@ -61,14 +90,15 @@ async function readCapped(response: Response, maxBytes: number): Promise<string>
 
 async function fromRemote(request: ScenarioRequest, url: URL, token: string | undefined, options: BrainOptions, deps: BrainDeps): Promise<BrainResult> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs, deps.env, DEFAULT_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await deps.fetch(url.toString(), {
       method: "POST", redirect: "manual", signal: controller.signal, body: JSON.stringify(request),
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
     if (response.status >= 300 && response.status < 400) throw new Error("the server answered with a redirect, which is refused");
-    if (!response.ok) throw new Error(`the server answered HTTP ${response.status}`);
+    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, /^\d{3}$/.test(String(response.status)) ? `http-${response.status}` : "error");
     const body = await readCapped(response, options.maxBytes ?? DEFAULT_MAX_BYTES);
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { throw new Error("the response is not JSON"); }
@@ -78,6 +108,9 @@ async function fromRemote(request: ScenarioRequest, url: URL, token: string | un
     if (scenarios.length === 0) throw new Error("the brain returned no scenarios");
     const trimmed = request.count ? scenarios.slice(0, request.count) : scenarios;
     return { source: "remote", scenarios: trimmed, note: `Scenarios came from the brain at ${url.host}.`, ...(watermark ? { watermark } : {}) };
+  } catch (error) {
+    const { reason, message } = classifyFailure(error, controller.signal.aborted, timeoutMs, Boolean(token));
+    throw new BrainCallError(message, reason);
   } finally { clearTimeout(timer); }
 }
 
@@ -102,23 +135,24 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
   const checked = validateRequest(input);
   if (!checked.ok) throw new Error(`Invalid request: ${checked.error}`);
   const request = checked.value;
-  const starter = (reason: string): BrainResult => {
+  const starter = (reason: string, code?: FallbackReason): BrainResult => {
+    const tag = code && (options.url ?? deps.env[BRAIN_URL_ENV]?.trim()) ? { fallbackReason: code } : {};
     const filtered = Boolean(options.filter?.generators?.length || options.filter?.areas?.length || options.filter?.difficulties?.length);
     const scenarios = fromCatalog(request, options);
-    if (scenarios.length) return { source: "open-catalog", scenarios, note: `${reason} Used the open catalog instead.` };
+    if (scenarios.length) return { source: "open-catalog", scenarios, note: `${reason} Used the open catalog instead.`, ...tag };
     // An empty answer to a filter is the truthful answer; only an unfiltered miss falls back to the small starter pack.
-    if (filtered) return { source: "open-catalog", scenarios: [], note: `${reason} The open catalog has no scenario that matches the filters and this manifest.` };
-    return { source: "starter-pack", scenarios: starterFor(request), note: `${reason} The open catalog had nothing for this manifest, so used the open starter pack instead.` };
+    if (filtered) return { source: "open-catalog", scenarios: [], note: `${reason} The open catalog has no scenario that matches the filters and this manifest.`, ...tag };
+    return { source: "starter-pack", scenarios: starterFor(request), note: `${reason} The open catalog had nothing for this manifest, so used the open starter pack instead.`, ...tag };
   };
   const raw = options.url ?? deps.env[BRAIN_URL_ENV]?.trim();
-  if (options.offline || truthy(deps.env["ZERO_OFFLINE"])) return starter("Offline mode is on, so nothing was sent.");
-  if (enterpriseMode(deps.env)) return starter("ZERO_ENTERPRISE blocks the hosted brain, so nothing was sent.");
+  if (options.offline || truthy(deps.env["ZERO_OFFLINE"])) return starter("Offline mode is on, so nothing was sent.", "offline");
+  if (enterpriseMode(deps.env)) return starter("ZERO_ENTERPRISE blocks the hosted brain, so nothing was sent.", "enterprise");
   if (!raw) return starter(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
   const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
   // An error must never carry the token, whatever the server or the network put in its message.
-  const scrub = (message: string) => (token ? message.split(token).join("[token]") : message).slice(0, 300);
+  const scrub = (message: string) => cleanDetail(token ? message.split(token).join("[token]") : message);
   let url: URL;
-  try { url = brainUrl(raw); } catch (error) { return starter(`${scrub(error instanceof Error ? error.message : String(error))}`); }
+  try { url = brainUrl(raw); } catch (error) { return starter(`${scrub(error instanceof Error ? error.message : String(error))}`, "invalid-url"); }
   try { return await fromRemote(request, url, token, options, deps); }
-  catch (error) { return starter(`The brain at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`); }
+  catch (error) { return starter(`The brain at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`, error instanceof BrainCallError ? error.reason : "error"); }
 }

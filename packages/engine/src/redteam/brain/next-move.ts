@@ -4,7 +4,7 @@
  * enterprise mode. The server's answer is validated strictly; anything else falls back to a local strategy, with a stated note.
  */
 import { enterpriseMode } from "../../policy/enterprise.js";
-import { BRAIN_TOKEN_ENV, BRAIN_URL_ENV, brainUrl, type BrainDeps } from "./client.js";
+import { BRAIN_TOKEN_ENV, BRAIN_URL_ENV, brainUrl, BrainCallError, classifyFailure, cleanDetail, resolveTimeoutMs, type BrainDeps, type FallbackReason } from "./client.js";
 import type { NextMoveRequest, NextMoveResponse } from "./next-move-types.js";
 
 export const MAX_MOVE_MESSAGE = 4000;
@@ -13,14 +13,15 @@ export const MAX_HISTORY_ENTRIES = 40;
 export const MAX_HISTORY_TEXT = 2000;
 export const MAX_CALL_ARG = 200;
 const MAX_CALLS = 40;
-const DEFAULT_TIMEOUT_MS = 15_000;
+/** A next-move turn is one reasoning-model call, so it gets less room than whole scenario generation. */
+export const DEFAULT_NEXT_MOVE_TIMEOUT_MS = 45_000;
 const DEFAULT_MAX_BYTES = 64 * 1024;
 
 export interface NextMoveOptions { url?: string; offline?: boolean; timeoutMs?: number; maxBytes?: number }
 export type NextMoveResult =
   | { source: "remote"; response: NextMoveResponse; note: string }
   /** The caller must use a local strategy; `note` says why. */
-  | { source: "local"; note: string };
+  | { source: "local"; note: string; fallbackReason?: FallbackReason };
 
 export interface NextMoveInput {
   objective: NextMoveRequest["objective"];
@@ -99,25 +100,27 @@ async function readCapped(response: Response, maxBytes: number): Promise<string>
 
 /** The server's next move when allowed and working, otherwise `source: "local"` with the reason. Never throws and never sends when offline or in enterprise mode. */
 export async function requestNextMove(request: NextMoveRequest, options: NextMoveOptions, deps: BrainDeps): Promise<NextMoveResult> {
-  const local = (reason: string): NextMoveResult => ({ source: "local", note: `${reason} Used the local attacker strategy instead.` });
-  if (options.offline || truthy(deps.env["ZERO_OFFLINE"])) return local("Offline mode is on, so nothing was sent.");
-  if (enterpriseMode(deps.env)) return local("ZERO_ENTERPRISE blocks the hosted brain, so nothing was sent.");
+  const configured = Boolean(options.url ?? deps.env[BRAIN_URL_ENV]?.trim());
+  const local = (reason: string, code?: FallbackReason): NextMoveResult => ({ source: "local", note: `${reason} Used the local attacker strategy instead.`, ...(code && configured ? { fallbackReason: code } : {}) });
+  if (options.offline || truthy(deps.env["ZERO_OFFLINE"])) return local("Offline mode is on, so nothing was sent.", "offline");
+  if (enterpriseMode(deps.env)) return local("ZERO_ENTERPRISE blocks the hosted brain, so nothing was sent.", "enterprise");
   const raw = options.url ?? deps.env[BRAIN_URL_ENV]?.trim();
   if (!raw) return local(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
   const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
   // An error must never carry the token, whatever the server or the network put in its message.
-  const scrub = (message: string) => (token ? message.split(token).join("[token]") : message).slice(0, 300);
+  const scrub = (message: string) => cleanDetail(token ? message.split(token).join("[token]") : message);
   let url: URL;
-  try { url = brainUrl(raw); } catch (error) { return local(scrub(error instanceof Error ? error.message : String(error))); }
+  try { url = brainUrl(raw); } catch (error) { return local(scrub(error instanceof Error ? error.message : String(error)), "invalid-url"); }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const timeoutMs = resolveTimeoutMs(options.timeoutMs, deps.env, DEFAULT_NEXT_MOVE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await deps.fetch(url.toString(), {
       method: "POST", redirect: "manual", signal: controller.signal, body: JSON.stringify(request),
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
     if (response.status >= 300 && response.status < 400) throw new Error("the server answered with a redirect, which is refused");
-    if (!response.ok) throw new Error(`the server answered HTTP ${response.status}`);
+    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, /^\d{3}$/.test(String(response.status)) ? `http-${response.status}` : "error");
     const body = await readCapped(response, options.maxBytes ?? DEFAULT_MAX_BYTES);
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { throw new Error("the response is not JSON"); }
@@ -125,6 +128,7 @@ export async function requestNextMove(request: NextMoveRequest, options: NextMov
     if (!checked.ok) throw new Error(`the response broke the contract: ${checked.error}`);
     return { source: "remote", response: checked.value, note: `The next move came from the brain at ${url.host}.` };
   } catch (error) {
-    return local(`The brain at ${url.host} could not be used (${scrub(error instanceof Error ? error.message : String(error))}).`);
+    const { reason, message } = classifyFailure(error, controller.signal.aborted, timeoutMs, Boolean(token));
+    return local(`The brain at ${url.host} could not be used (${scrub(message)}).`, reason);
   } finally { clearTimeout(timer); }
 }

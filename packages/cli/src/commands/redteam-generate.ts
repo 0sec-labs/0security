@@ -96,13 +96,14 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
   // A generator the user named that has no open template can only come from the hosted service. Without it that is a clear failure, not a silent skip.
   const hostedOnly = result.source === "remote" ? [] : generators.filter(id => !TEMPLATES_BY_ID.has(id));
   const exit = hostedOnly.length ? 2 : 0;
+  if (result.fallbackReason) deps.err(`note: the hosted brain was not used (${/^(timeout|http-\d{3}|no-token|offline|enterprise|invalid-url|error)$/.test(result.fallbackReason) ? result.fallbackReason : "error"}); see the note field for details.`);
   for (const id of hostedOnly) deps.err(hostedServiceMessage("generator", id, CATALOG_BY_ID.get(id)!.tier));
   deps.err(`canary: ${canary}`);
   if (result.source === "remote") deps.err("warning: these payloads came from a remote brain and are hostile by design; run them only against decoy or sandboxed tools.");
   if (result.source === "remote" && filtered) deps.err("note: --generator, --area and --difficulty only filter the open catalog; the remote brain got the manifest request as before.");
   if (!scenarios.length) deps.err("No scenarios matched.");
   if (format === "json") {
-    deps.out(`${JSON.stringify({ source: result.source, note: result.note, canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
+    deps.out(`${JSON.stringify({ source: result.source, note: printable(result.note), ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}), canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
     return exit;
   }
   const lines = [`source: ${result.source}`, printable(result.note), ""];

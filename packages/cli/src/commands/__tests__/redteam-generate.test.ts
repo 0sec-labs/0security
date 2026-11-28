@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMockBrain, type MockBrain } from "@0/engine";
+import { CATALOG_BY_ID, TEMPLATES_BY_ID, createMockBrain, type MockBrain } from "@0/engine";
 import { Command } from "commander";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -76,6 +76,40 @@ describe("0 redteam generate", () => {
     await runGenerate({ manifest: "/m.json", offline: true }, h.deps);
     expect(h.out.join("")).toContain("Offline");
     expect(mock.requests).toHaveLength(0);
+  });
+  it("says on stderr and in json why a configured brain was not used", async () => {
+    mock = createMockBrain(); const url = await mock.start();
+    const h = harness({ ZERO_BRAIN_URL: url });
+    await runGenerate({ manifest: "/m.json", offline: true, format: "json" }, h.deps);
+    expect(JSON.parse(h.out.join("")).fallbackReason).toBe("offline");
+    expect(h.err.join("\n")).toContain("the hosted brain was not used (offline)");
+    const none = harness({});
+    await runGenerate({ manifest: "/m.json", format: "json" }, none.deps);
+    expect(JSON.parse(none.out.join(""))).not.toHaveProperty("fallbackReason");
+  });
+  it("prints only a fixed reason on stderr and no control character anywhere when the server sends escapes", async () => {
+    const evil = "\u001b]0;pwn\u0007\u001b[2J\u009b\u202e\nspoof";
+    const h = harness({ ZERO_BRAIN_URL: "https://brain.example.com/v1" });
+    const fetch = async () => new Response(JSON.stringify({ v: 1, task: "scenarios", scenarios: [{ [evil]: 1 }] }), { status: 500, headers: { "x-note": "a" } });
+    await runGenerate({ manifest: "/m.json", format: "json" }, { ...h.deps, fetch });
+    const bad = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/;
+    expect(h.err.join("\n")).toContain("(http-500)");
+    expect(h.err.join("\n")).not.toContain("spoof");
+    expect(h.err.join("\n")).not.toMatch(bad);
+    const out = h.out.join("");
+    expect(out).not.toContain("spoof");
+    expect(JSON.parse(out).note).not.toMatch(bad);
+  });
+  it("with a closed generator and a hosted timeout, names the cause once and then the need, and exits 2", async () => {
+    const closed = [...CATALOG_BY_ID.values()].find(g => g.tier !== "open" && !TEMPLATES_BY_ID.has(g.id));
+    expect(closed).toBeDefined();
+    const h = harness({ ZERO_BRAIN_URL: "https://brain.example.com/v1", ZERO_BRAIN_TIMEOUT_SECONDS: "0.05" });
+    const fetch = (_u: string, init: RequestInit) => new Promise<Response>((_res, rej) => { init.signal?.addEventListener("abort", () => rej(new Error("aborted"))); });
+    expect(await runGenerate({ manifest: "/m.json", generator: closed!.id, format: "json" }, { ...h.deps, fetch })).toBe(2);
+    const err = h.err.join("\n");
+    expect(err.match(/hosted brain was not used \(timeout\)/g)).toHaveLength(1);
+    expect(err.indexOf("not used (timeout)")).toBeLessThan(err.indexOf("needs the hosted service"));
+    expect(JSON.parse(h.out.join("")).fallbackReason).toBe("timeout");
   });
   it("rejects bad input with a UsageError", async () => {
     await expect(runGenerate({}, harness().deps)).rejects.toThrow(UsageError);
