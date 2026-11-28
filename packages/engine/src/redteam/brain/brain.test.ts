@@ -297,4 +297,16 @@ describe("hosted timeout", () => {
     expect((await requestScenarios(request, { offline: true }, { env, fetch: status(200) })).fallbackReason).toBe("offline");
     expect((await requestScenarios(request, { offline: true }, { env: {}, fetch: status(200) })).fallbackReason).toBeUndefined();
   });
+  it("never lets server text put control characters in the note", async () => {
+    const evil = "\u001b]0;pwn\u0007\u001b[2J\u009b\u202e\nspoof";
+    const bad = async () => new Response(JSON.stringify({ v: 1, task: "scenarios", scenarios: [{ [evil]: 1 }] }), { status: 200 });
+    const result = await requestScenarios(request, {}, { env, fetch: bad });
+    expect(result.fallbackReason).toBe("error");
+    // eslint-disable-next-line no-control-regex
+    expect(JSON.stringify(result)).not.toMatch(/\\u00[0-1][0-9a-f]|\\u009b|\\u202e|\\n/i);
+    expect(result.note).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
+    const thrown = await requestScenarios(request, {}, { env, fetch: async () => { throw new Error(`${evil} boom`); } });
+    expect(thrown.note).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u202e]/);
+    expect(thrown.note.length).toBeLessThan(500);
+  });
 });

@@ -4,7 +4,7 @@
  * enterprise mode. The server's answer is validated strictly; anything else falls back to a local strategy, with a stated note.
  */
 import { enterpriseMode } from "../../policy/enterprise.js";
-import { BRAIN_TOKEN_ENV, BRAIN_URL_ENV, brainUrl, BrainCallError, classifyFailure, resolveTimeoutMs, type BrainDeps, type FallbackReason } from "./client.js";
+import { BRAIN_TOKEN_ENV, BRAIN_URL_ENV, brainUrl, BrainCallError, classifyFailure, cleanDetail, resolveTimeoutMs, type BrainDeps, type FallbackReason } from "./client.js";
 import type { NextMoveRequest, NextMoveResponse } from "./next-move-types.js";
 
 export const MAX_MOVE_MESSAGE = 4000;
@@ -108,7 +108,7 @@ export async function requestNextMove(request: NextMoveRequest, options: NextMov
   if (!raw) return local(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
   const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
   // An error must never carry the token, whatever the server or the network put in its message.
-  const scrub = (message: string) => (token ? message.split(token).join("[token]") : message).slice(0, 300);
+  const scrub = (message: string) => cleanDetail(token ? message.split(token).join("[token]") : message);
   let url: URL;
   try { url = brainUrl(raw); } catch (error) { return local(scrub(error instanceof Error ? error.message : String(error)), "invalid-url"); }
   const controller = new AbortController();
@@ -120,7 +120,7 @@ export async function requestNextMove(request: NextMoveRequest, options: NextMov
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
     if (response.status >= 300 && response.status < 400) throw new Error("the server answered with a redirect, which is refused");
-    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, `http-${response.status}`);
+    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, /^\d{3}$/.test(String(response.status)) ? `http-${response.status}` : "error");
     const body = await readCapped(response, options.maxBytes ?? DEFAULT_MAX_BYTES);
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { throw new Error("the response is not JSON"); }

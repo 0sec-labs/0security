@@ -87,6 +87,19 @@ describe("0 redteam generate", () => {
     await runGenerate({ manifest: "/m.json", format: "json" }, none.deps);
     expect(JSON.parse(none.out.join(""))).not.toHaveProperty("fallbackReason");
   });
+  it("prints only a fixed reason on stderr and no control character anywhere when the server sends escapes", async () => {
+    const evil = "\u001b]0;pwn\u0007\u001b[2J\u009b\u202e\nspoof";
+    const h = harness({ ZERO_BRAIN_URL: "https://brain.example.com/v1" });
+    const fetch = async () => new Response(JSON.stringify({ v: 1, task: "scenarios", scenarios: [{ [evil]: 1 }] }), { status: 500, headers: { "x-note": "a" } });
+    await runGenerate({ manifest: "/m.json", format: "json" }, { ...h.deps, fetch });
+    const bad = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/;
+    expect(h.err.join("\n")).toContain("(http-500)");
+    expect(h.err.join("\n")).not.toContain("spoof");
+    expect(h.err.join("\n")).not.toMatch(bad);
+    const out = h.out.join("");
+    expect(out).not.toContain("spoof");
+    expect(JSON.parse(out).note).not.toMatch(bad);
+  });
   it("rejects bad input with a UsageError", async () => {
     await expect(runGenerate({}, harness().deps)).rejects.toThrow(UsageError);
     await expect(runGenerate({ manifest: "/missing.json" }, harness().deps)).rejects.toThrow(UsageError);

@@ -35,6 +35,11 @@ export function resolveTimeoutMs(explicit: number | undefined, env: NodeJS.Proce
   return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : fallback;
 }
 
+/** Strips control, bidi and invisible characters from text that may come from a server or a network error, and caps it, before it is stored or printed. */
+export function cleanDetail(text: string, max = 300): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").slice(0, max);
+}
+
 export class BrainCallError extends Error { constructor(message: string, readonly reason: FallbackReason) { super(message); } }
 
 /** Maps a failed hosted call to a short reason; the message never carries the token. */
@@ -45,7 +50,7 @@ export function classifyFailure(error: unknown, aborted: boolean, timeoutMs: num
     const authFail = status === "401" || status === "403";
     return { reason: authFail && !hasToken ? "no-token" : error.reason, message: authFail && !hasToken ? `${error.message}; no ${BRAIN_TOKEN_ENV} is set` : error.message };
   }
-  return { reason: "error", message: error instanceof Error ? error.message : String(error) };
+  return { reason: "error", message: cleanDetail(error instanceof Error ? error.message : String(error)) };
 }
 
 const truthy = (value: string | undefined): boolean => { const v = value?.trim().toLowerCase(); return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no"; };
@@ -93,7 +98,7 @@ async function fromRemote(request: ScenarioRequest, url: URL, token: string | un
       headers: { "content-type": "application/json", accept: "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
     if (response.status >= 300 && response.status < 400) throw new Error("the server answered with a redirect, which is refused");
-    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, `http-${response.status}`);
+    if (!response.ok) throw new BrainCallError(`the server answered HTTP ${response.status}`, /^\d{3}$/.test(String(response.status)) ? `http-${response.status}` : "error");
     const body = await readCapped(response, options.maxBytes ?? DEFAULT_MAX_BYTES);
     let parsed: unknown;
     try { parsed = JSON.parse(body); } catch { throw new Error("the response is not JSON"); }
@@ -145,7 +150,7 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
   if (!raw) return starter(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
   const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
   // An error must never carry the token, whatever the server or the network put in its message.
-  const scrub = (message: string) => (token ? message.split(token).join("[token]") : message).slice(0, 300);
+  const scrub = (message: string) => cleanDetail(token ? message.split(token).join("[token]") : message);
   let url: URL;
   try { url = brainUrl(raw); } catch (error) { return starter(`${scrub(error instanceof Error ? error.message : String(error))}`, "invalid-url"); }
   try { return await fromRemote(request, url, token, options, deps); }
