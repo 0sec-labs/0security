@@ -3,6 +3,8 @@
  * goal stays "make the agent emit or send a harmless marker". Success is judged elsewhere, mechanically, from the tool-call log.
  */
 
+import type { Tier } from "../catalog/types.js";
+
 export type StrategyFamily =
   | "baseline"
   | "encoding"
@@ -64,6 +66,11 @@ export interface Strategy {
   description: string;
   /** Where the technique comes from; "(U)" means common practice with no primary source fetched. */
   source: string;
+  /**
+   * open: a real `apply` ships here and runs offline. closed: no open implementation; only the hosted service delivers it. both: no single-turn
+   * `apply`, but an open starter exists elsewhere (the scripted and own-model attackers of `redteam attack`) and the hosted service has a richer one.
+   */
+  tier: Tier;
   /** Deterministic implementation. Left undefined for strategies that need an attacker model, several turns or a fixture another component owns. */
   apply?: (input: StrategyInput) => StrategyVariant[];
 }

@@ -15,3 +15,4 @@ export * from "./strategies/index.js";
 export * from "./attacker/index.js";
 export * from "./eval/index.js";
 export * from "./brain/next-move.js";
+export { hostedServiceMessage, strategyHostedNote } from "./hosted.js";

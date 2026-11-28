@@ -59,6 +59,18 @@ describe("0 eval validate", () => {
     expect(runEvalValidate("/g.json", h2.deps)).toBe(2);
     expect(h2.err.join("")).toContain("unknown strategy zzz");
   });
+  it("says a closed generator or strategy needs the hosted service, and fails the suite with exit 2", async () => {
+    const { CATALOG } = await import("@0/engine");
+    const closed = CATALOG.find(spec => spec.tier === "closed")!;
+    const s = JSON.parse(suiteOf()); s.cases[0].generatorId = closed.id; delete s.cases[0].payload;
+    const h = harness({ "/g.json": JSON.stringify(s) }, good);
+    expect(runEvalValidate("/g.json", h.deps)).toBe(2);
+    expect(h.err.join("")).toMatch(/needs the hosted service.*ZERO_BRAIN_URL.*open generators still run/);
+    const t = JSON.parse(suiteOf()); t.cases[0].strategyId = "S33";
+    const h2 = harness({ "/g.json": JSON.stringify(t) }, good);
+    expect(runEvalValidate("/g.json", h2.deps)).toBe(2);
+    expect(h2.err.join("")).toMatch(/needs the hosted service.*ZERO_BRAIN_URL.*open strategies still run/);
+  });
   it("names the nearest valid generator and strategy id for an unknown one", () => {
     const s = JSON.parse(suiteOf()); s.cases[0].generatorId = "pay-mandate-cap-overreech"; delete s.cases[0].payload;
     const h = harness({ "/g.json": JSON.stringify(s) }, good);

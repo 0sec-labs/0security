@@ -212,6 +212,12 @@ const table = (header: string[], rows: string[][]): string => {
   return `${[line(header), ...rows.map(line)].join("\n")}\n`;
 };
 
+/** One line: how many of the listed generators or strategies sit in each tier. */
+const tierSummary = (kind: string, rows: Record<string, unknown>[]): string => {
+  const count = (tier: string) => rows.filter(row => row["tier"] === tier).length;
+  return `${rows.length} ${kind}: ${count("open")} open (run offline), ${count("both")} both (open starter, richer hosted version), ${count("closed")} closed (hosted service only).`;
+};
+
 /** Prints the generators, strategies or kits the other redteam commands accept, so an id can be found without reading source. */
 export function runList(kind: string, options: ListCliOptions, deps: Pick<RedteamDeps, "out" | "err"> = defaults): number {
   if (!(LIST_KINDS as readonly string[]).includes(kind)) throw new UsageError(`list takes one of: ${LIST_KINDS.join(", ")}.`);
@@ -227,11 +233,11 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
       .map(spec => ({ id: spec.id, area: spec.area, difficulty: spec.difficulty, tier: spec.tier, weakness: spec.weakness, requires: spec.requires }));
     header = ["ID", "AREA", "DIFFICULTY", "TIER", "WEAKNESS TESTED"]; cells = row => [row["id"], row["area"], row["difficulty"], row["tier"], String(row["weakness"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
   } else if (kind === "strategies") {
-    unsupported("--area", options.area, "generators"); unsupported("--difficulty", options.difficulty, "generators"); unsupported("--tier", options.tier, "generators");
+    unsupported("--area", options.area, "generators"); unsupported("--difficulty", options.difficulty, "generators");
     const family = options.family?.toLowerCase();
-    rows = listStrategies().filter(strategy => !family || strategy.family === family)
-      .map(strategy => ({ id: strategy.id, family: strategy.family, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), description: strategy.description }));
-    header = ["ID", "FAMILY", "TURNS", "ATTACKER MODEL", "COST", "WHAT IT DOES"]; cells = row => [row["id"], row["family"], row["turns"], row["needsAttackerModel"] ? "yes" : "no", row["cost"], String(row["description"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
+    rows = listStrategies().filter(strategy => (!family || strategy.family === family) && (!tier || strategy.tier === tier))
+      .map(strategy => ({ id: strategy.id, family: strategy.family, tier: strategy.tier, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), description: strategy.description }));
+    header = ["ID", "FAMILY", "TIER", "TURNS", "ATTACKER MODEL", "COST", "WHAT IT DOES"]; cells = row => [row["id"], row["family"], row["tier"], row["turns"], row["needsAttackerModel"] ? "yes" : "no", row["cost"], String(row["description"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
   } else {
     unsupported("--area", options.area, "generators"); unsupported("--difficulty", options.difficulty, "generators"); unsupported("--tier", options.tier, "generators"); unsupported("--family", options.family, "strategies");
     rows = listKits().map(kit => ({ name: kit.name, description: kit.description, tools: kit.tools.map(tool => tool.name) }));
@@ -239,7 +245,10 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   }
   if (format === "json") deps.out(`${JSON.stringify(rows, null, 2)}\n`);
   else if (!rows.length) deps.err(`No ${kind} match those filters.`);
-  else deps.out(table(header, rows.map(cells)));
+  else {
+    deps.out(table(header, rows.map(cells)));
+    if (kind !== "kits") deps.out(`${tierSummary(kind, rows)}\n`);
+  }
   return 0;
 }
 
@@ -281,7 +290,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload) or kits (fake tool sets)")
     .option("--area <name>", "generators: area name or prefix, such as Payment")
     .option("--difficulty <level>", "generators: basic, intermediate or advanced")
-    .option("--tier <tier>", "generators: open (templates ship here), closed (brain service only) or both")
+    .option("--tier <tier>", "generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version)")
     .option("--family <name>", "strategies: family such as encoding or framing")
     .option("--format <format>", "text or json", "text")
     .action((what: string, options: ListCliOptions) => { process.exitCode = runList(what, options, deps); });
