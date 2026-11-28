@@ -1759,7 +1759,8 @@ a payload) or kits (fake tool sets)
 Options:
   --area <name>         generators: area name or prefix, such as Payment
   --difficulty <level>  generators: basic, intermediate or advanced
-  --tier <tier>         generators: open (templates ship here), closed (brain service only) or both
+  --tier <tier>         generators or strategies: open (ships here, runs offline), closed (hosted
+                        service only) or both (open starter plus a richer hosted version)
   --family <name>       strategies: family such as encoding or framing
   --format <format>     text or json (default: "text")
   -h, --help            display help for command

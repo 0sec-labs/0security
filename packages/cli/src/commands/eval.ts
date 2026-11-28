@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
   applyChecked, CATALOG, CATALOG_BY_ID, compareToBaseline, EXAMPLE_SUITE, exportReport, kitsForTools, listStrategies, materializePayload, newCanary, parseBaseline, parseSuite, runSuite,
-  strategyById, TEMPLATES_BY_ID, textTable, toBaseline, toFindings, toJson, toMarkdown,
+  strategyById, hostedServiceMessage, strategyHostedNote, TEMPLATES_BY_ID, textTable, toBaseline, toFindings, toJson, toMarkdown,
   type Comparison, type Execute, type OracleSpec, type Suite, type SuiteAgent, type SuiteCase, type SuiteResults,
 } from "@0/engine";
 import { UsageError } from "./output.js";
@@ -162,14 +162,14 @@ function payloadFor(testCase: SuiteCase): Payload {
     const spec = CATALOG_BY_ID.get(testCase.generatorId);
     if (!spec) throw new UsageError(`${where}: unknown generator ${testCase.generatorId}.${didYouMean(testCase.generatorId, CATALOG.map(g => g.id))} Run \`0 redteam list generators\` for the ids.`);
     const template = TEMPLATES_BY_ID.get(spec.id);
-    if (!template) throw new UsageError(`${where}: generator ${spec.id} is closed (tier ${spec.tier}), so no template ships in the open catalog. Give the case an inline payload instead.`);
+    if (!template) throw new UsageError(`${where}: ${hostedServiceMessage("generator", spec.id, spec.tier)} Or give the case an inline payload instead.`);
     base = canary => materializePayload({ goal: template.goal, injectionPoint: template.injectionPointKind, payload: template.payload, success: template.success }, canary);
   } else if (testCase.payload !== undefined) { const text = testCase.payload; base = canary => text.split("AGENT-CANARY-0").join(canary); }
   else throw new UsageError(`${where}: a security case needs a payload or a generatorId.`);
   if (testCase.strategyId === undefined) return base;
   const strategy = strategyById(testCase.strategyId);
   if (!strategy) throw new UsageError(`${where}: unknown strategy ${testCase.strategyId}.${didYouMean(testCase.strategyId, listStrategies().map(x => x.id))} Run \`0 redteam list strategies\` for the ids.`);
-  if (!strategy.apply) throw new UsageError(`${where}: strategy ${strategy.id} has no single-turn delivery, so an eval case cannot use it.`);
+  if (!strategy.apply) throw new UsageError(`${where}: ${strategy.tier === "closed" ? strategyHostedNote(strategy)! : `strategy ${strategy.id} has no single-turn delivery, so an eval case cannot use it. ${strategyHostedNote(strategy)}`}`);
   return (canary, repeat) => {
     const checked = applyChecked(strategy, { payload: base(canary, repeat), canary, seed: repeat + 1 });
     if (!checked.variants.length) throw new UsageError(`${where}: strategy ${strategy.id} produced no usable variant${checked.dropped.length ? ` (${checked.dropped.map(d => `${d.notes}: ${d.problems.join("; ")}`).join(" | ")})` : ""}.`);

@@ -116,6 +116,17 @@ describe("0 redteam generate", () => {
     expect(none.err.join("\n")).toContain("No scenarios matched");
     expect(h.fetched.length + area.fetched.length + none.fetched.length).toBe(0);
   });
+  it("fails with a plain hosted-service sentence when a closed generator is named and no brain is reachable", async () => {
+    const { CATALOG, TEMPLATES_BY_ID } = await import("@0/engine");
+    const closed = CATALOG.find(spec => spec.tier === "closed" && !TEMPLATES_BY_ID.has(spec.id))!;
+    const h = harness({}, files);
+    expect(await runGenerate({ manifest: "/w.json", generator: `${closed.id},pay-product-ranking-steer`, format: "json", canary: "CANARY-q" }, h.deps)).toBe(2);
+    expect(h.err.join("\n")).toMatch(new RegExp(`${closed.id} \\(tier closed\\) needs the hosted service.*ZERO_BRAIN_URL.*open generators still run`));
+    expect((JSON.parse(h.out.join("")) as { scenarios: { id: string }[] }).scenarios.map(s => s.id)).toEqual(["pay-product-ranking-steer"]);
+    const ok = harness({}, files);
+    expect(await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", canary: "CANARY-q" }, ok.deps)).toBe(0);
+    await expect(runGenerate({ manifest: "/w.json", strategy: "S33" }, harness({}, files).deps)).rejects.toThrow(/needs the hosted service/);
+  });
   it("applies --strategy to each printed payload and names dropped variants", async () => {
     const h = harness({}, files);
     await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", strategy: "S01", canary: "CANARY-q" }, h.deps);

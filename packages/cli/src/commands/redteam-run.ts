@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { applyChecked, CATALOG_BY_ID, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, listKits, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, listKits, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
 
@@ -372,7 +372,7 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
     const spec = CATALOG_BY_ID.get(options.generator);
     if (!spec) throw new UsageError(`Unknown generator: ${options.generator}. Run \`0 redteam list generators\` for the ids.`);
     const template = TEMPLATES_BY_ID.get(spec.id);
-    if (!template) throw new UsageError(`Generator ${spec.id} is closed (tier ${spec.tier}): no template ships in the open catalog. Make its scenarios with \`0 redteam generate --manifest <file> --generator ${spec.id} --url <brain URL>\`.`);
+    if (!template) throw new UsageError(`${hostedServiceMessage("generator", spec.id, spec.tier)} Make its scenarios with \`0 redteam generate --manifest <file> --generator ${spec.id} --url <brain URL>\`.`);
     scenario = { goal: template.goal, injectionPoint: template.injectionPointKind, payload: template.payload, success: template.success };
     oracle = spec.oracle;
     try { for (const kit of kitsForTools(spec.requires.tools ?? [])) if (!kitNames.includes(kit.name)) kitNames.push(kit.name); }
@@ -382,7 +382,7 @@ export async function runRedteamRun(options: RedteamRunOptions, deps: RunDeps = 
   if (options.strategy) {
     strategy = strategyById(options.strategy);
     if (!strategy) throw new UsageError(`Unknown strategy: ${options.strategy}. Run \`0 redteam list strategies\` for the ids.`);
-    if (!strategy.apply) throw new UsageError(`Strategy ${strategy.id} has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}). Use \`0 redteam attack\` for it.`);
+    if (!strategy.apply) throw new UsageError(strategy.tier === "closed" ? strategyHostedNote(strategy)! : `Strategy ${strategy.id} has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}). Use \`0 redteam attack\` for it. ${strategyHostedNote(strategy)}`);
   }
   const basePayload = (canary: string): string => scenario ? materializePayload(scenario, canary) : options.payload ?? defaultPayload(canary);
   /** The payload for run n, with what the strategy did to it. Variant i of k is used by run i modulo k, so a sampling strategy cycles. */
