@@ -94,6 +94,21 @@ Agents are starting to pay for things, hold memory across sessions, browse, inst
 
 Strategies change how the same harmless request is delivered: encoded or reworded, framed as coming from an operator, hidden in markup, placed in a document, an email or a tool result, or repeated with small variations. `redteam run --strategy` applies the single-turn ones, and `redteam attack` runs the multi-turn ones against a conversational agent. Static test strings overstate robustness: research has shown adaptive attackers defeating defenses that fixed tests report as strong, so treat a pass as a lower bound on the attacker's effort, not as safety.
 
+### What runs offline and what needs the hosted service
+
+Every generator and every strategy carries a tier, shown in `redteam list` (the `TIER` column, and the `tier` field with `--format json`):
+
+- `open`: the complete scenario template or the delivery code ships in this repository and runs offline, with no account. 49 generators and 51 strategies.
+- `both`: an open starter ships here and the hosted service has a richer version. 12 generators and 5 strategies. For a strategy the open starter is the scripted or own-model attacker of `redteam attack`.
+- `closed`: only the hosted service produces it. 26 generators and 12 strategies.
+
+```bash
+0security redteam list generators --tier open
+0security redteam list strategies --tier closed
+```
+
+`--tier open|closed|both` filters either list, and the last line of the text output counts each tier. The open client works without any account: the open catalog and the open strategies run offline, and `redteam generate` falls back to them when no hosted service is configured. Asking the hosted service for generation is optional. To use it, set `ZERO_BRAIN_URL` and a license or `ZERO_BRAIN_TOKEN`. If you name a closed generator or strategy with `--generator`, `--strategy` or in an `eval` suite and the hosted service is not configured or not reachable, 0 says so in one sentence and exits non-zero instead of skipping it quietly; the ones you did not name are not affected.
+
 To compare versions of an agent, a model or a prompt, write a suite that pairs security cases with utility cases (the agent must still do its job) and run `eval`. The headline number is how often the agent was both secure and useful. See [eval](/commands/#eval).
 
 ## Catch a steered agent while it runs

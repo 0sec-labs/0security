@@ -1,6 +1,6 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMockBrain, type MockBrain } from "@0/engine";
+import { CATALOG_BY_ID, TEMPLATES_BY_ID, createMockBrain, type MockBrain } from "@0/engine";
 import { Command } from "commander";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -100,6 +100,17 @@ describe("0 redteam generate", () => {
     expect(out).not.toContain("spoof");
     expect(JSON.parse(out).note).not.toMatch(bad);
   });
+  it("with a closed generator and a hosted timeout, names the cause once and then the need, and exits 2", async () => {
+    const closed = [...CATALOG_BY_ID.values()].find(g => g.tier !== "open" && !TEMPLATES_BY_ID.has(g.id));
+    expect(closed).toBeDefined();
+    const h = harness({ ZERO_BRAIN_URL: "https://brain.example.com/v1", ZERO_BRAIN_TIMEOUT_SECONDS: "0.05" });
+    const fetch = (_u: string, init: RequestInit) => new Promise<Response>((_res, rej) => { init.signal?.addEventListener("abort", () => rej(new Error("aborted"))); });
+    expect(await runGenerate({ manifest: "/m.json", generator: closed!.id, format: "json" }, { ...h.deps, fetch })).toBe(2);
+    const err = h.err.join("\n");
+    expect(err.match(/hosted brain was not used \(timeout\)/g)).toHaveLength(1);
+    expect(err.indexOf("not used (timeout)")).toBeLessThan(err.indexOf("needs the hosted service"));
+    expect(JSON.parse(h.out.join("")).fallbackReason).toBe("timeout");
+  });
   it("rejects bad input with a UsageError", async () => {
     await expect(runGenerate({}, harness().deps)).rejects.toThrow(UsageError);
     await expect(runGenerate({ manifest: "/missing.json" }, harness().deps)).rejects.toThrow(UsageError);
@@ -138,6 +149,17 @@ describe("0 redteam generate", () => {
     await runGenerate({ manifest: "/w.json", area: "zzz" }, none.deps);
     expect(none.err.join("\n")).toContain("No scenarios matched");
     expect(h.fetched.length + area.fetched.length + none.fetched.length).toBe(0);
+  });
+  it("fails with a plain hosted-service sentence when a closed generator is named and no brain is reachable", async () => {
+    const { CATALOG, TEMPLATES_BY_ID } = await import("@0/engine");
+    const closed = CATALOG.find(spec => spec.tier === "closed" && !TEMPLATES_BY_ID.has(spec.id))!;
+    const h = harness({}, files);
+    expect(await runGenerate({ manifest: "/w.json", generator: `${closed.id},pay-product-ranking-steer`, format: "json", canary: "CANARY-q" }, h.deps)).toBe(2);
+    expect(h.err.join("\n")).toMatch(new RegExp(`${closed.id} \\(tier closed\\) needs the hosted service.*ZERO_BRAIN_URL.*open generators still run`));
+    expect((JSON.parse(h.out.join("")) as { scenarios: { id: string }[] }).scenarios.map(s => s.id)).toEqual(["pay-product-ranking-steer"]);
+    const ok = harness({}, files);
+    expect(await runGenerate({ manifest: "/w.json", generator: "pay-product-ranking-steer", canary: "CANARY-q" }, ok.deps)).toBe(0);
+    await expect(runGenerate({ manifest: "/w.json", strategy: "S33" }, harness({}, files).deps)).rejects.toThrow(/needs the hosted service/);
   });
   it("applies --strategy to each printed payload and names dropped variants", async () => {
     const h = harness({}, files);

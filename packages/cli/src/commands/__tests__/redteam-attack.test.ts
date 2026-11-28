@@ -64,7 +64,7 @@ describe("0 redteam attack: safety and usage", () => {
     await expect(runRedteamAttack({ agent: "a", unsafeNoIsolation: true }, h.deps)).rejects.toThrow(/exactly one/);
     await expect(runRedteamAttack({ agent: "a", unsafeNoIsolation: true, generator: "no-such-generator" }, h.deps)).rejects.toThrow(/Unknown generator/);
     const closed = CATALOG.find(spec => !TEMPLATES.some(template => template.generatorId === spec.id));
-    if (closed) await expect(runRedteamAttack({ agent: "a", unsafeNoIsolation: true, generator: closed.id }, h.deps)).rejects.toThrow(/no open scenario template/);
+    if (closed) await expect(runRedteamAttack({ agent: "a", unsafeNoIsolation: true, generator: closed.id }, h.deps)).rejects.toThrow(/needs the hosted service.*ZERO_BRAIN_URL/);
     expect(h.specs).toHaveLength(0);
   });
 

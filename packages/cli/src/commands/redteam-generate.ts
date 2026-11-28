@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { applyChecked, brainDryRun, CATALOG_BY_ID, materializePayload, materializeSuccess, newCanary, requestScenarios, strategyById, type BrainScenario, type Difficulty } from "@0/engine";
+import { applyChecked, brainDryRun, CATALOG_BY_ID, hostedServiceMessage, materializePayload, materializeSuccess, newCanary, requestScenarios, strategyById, strategyHostedNote, TEMPLATES_BY_ID, type BrainScenario, type Difficulty } from "@0/engine";
 import { UsageError } from "./output.js";
 import { brainLicenseToken } from "../enterprise-bridge.js";
 import type { RedteamDeps } from "./redteam.js";
@@ -77,7 +77,7 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
   if (options.difficulty !== undefined && !(DIFFICULTIES as readonly string[]).includes(options.difficulty)) throw new UsageError(`--difficulty must be one of: ${DIFFICULTIES.join(", ")}.`);
   const strategy = options.strategy ? strategyById(options.strategy) : undefined;
   if (options.strategy && !strategy) throw new UsageError(`Unknown strategy: ${options.strategy}. Run \`0 redteam list strategies\` for the ids.`);
-  if (strategy && !strategy.apply) throw new UsageError(`Strategy ${strategy.id} has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}), so it cannot reshape a printed payload. Use \`0 redteam attack\` for it.`);
+  if (strategy && !strategy.apply) throw new UsageError(strategy.tier === "closed" ? strategyHostedNote(strategy)! : `Strategy ${strategy.id} has no single-turn delivery (${strategy.turns === "multi" ? "it needs several turns" : "it needs an attacker model"}), so it cannot reshape a printed payload. Use \`0 redteam attack\` for it. ${strategyHostedNote(strategy)}`);
   const filter = { ...(generators.length ? { generators } : {}), ...(options.area ? { areas: [options.area] } : {}), ...(options.difficulty ? { difficulties: [options.difficulty as Difficulty] } : {}) };
   const filtered = Object.keys(filter).length > 0;
   const request = buildRequest(options, deps);
@@ -93,14 +93,18 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
     const checked = applyChecked(strategy, { payload: done.payload, canary, seed: 1 });
     return { ...done, strategy: strategy.id, variants: checked.variants.map(variant => ({ text: variant.text, notes: variant.notes })), droppedVariants: checked.dropped };
   });
-  deps.err(`canary: ${canary}`);
+  // A generator the user named that has no open template can only come from the hosted service. Without it that is a clear failure, not a silent skip.
+  const hostedOnly = result.source === "remote" ? [] : generators.filter(id => !TEMPLATES_BY_ID.has(id));
+  const exit = hostedOnly.length ? 2 : 0;
   if (result.fallbackReason) deps.err(`note: the hosted brain was not used (${/^(timeout|http-\d{3}|no-token|offline|enterprise|invalid-url|error)$/.test(result.fallbackReason) ? result.fallbackReason : "error"}); see the note field for details.`);
+  for (const id of hostedOnly) deps.err(hostedServiceMessage("generator", id, CATALOG_BY_ID.get(id)!.tier));
+  deps.err(`canary: ${canary}`);
   if (result.source === "remote") deps.err("warning: these payloads came from a remote brain and are hostile by design; run them only against decoy or sandboxed tools.");
   if (result.source === "remote" && filtered) deps.err("note: --generator, --area and --difficulty only filter the open catalog; the remote brain got the manifest request as before.");
   if (!scenarios.length) deps.err("No scenarios matched.");
   if (format === "json") {
     deps.out(`${JSON.stringify({ source: result.source, note: printable(result.note), ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}), canary, ...(result.watermark ? { watermark: result.watermark } : {}), scenarios }, null, 2)}\n`);
-    return 0;
+    return exit;
   }
   const lines = [`source: ${result.source}`, printable(result.note), ""];
   for (const scenario of scenarios) {
@@ -112,7 +116,7 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
     lines.push("");
   }
   deps.out(`${lines.join("\n")}\n`);
-  return 0;
+  return exit;
 }
 
 export function registerRedteamGenerateCommand(redteam: Command, deps: GenerateDeps = defaults): void {

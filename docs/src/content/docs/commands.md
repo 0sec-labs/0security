@@ -1460,7 +1460,7 @@ Only the shape of your agent is sent: tool names, a coarse privilege and gate fo
 0security redteam list [options] <what>
 ```
 
-Shows what the red-team tools can do. `generators` lists the test generators: each names one weakness of an agent that holds tools, with the area, the difficulty, and whether a ready-to-run scenario ships in the open repository or only the hosted service generates it. `strategies` lists the ways a payload can be delivered or adapted, with the family, whether it needs several turns or an attacker model, and a rough cost. `kits` lists the fake-environment tool sets.
+Shows what the red-team tools can do. `generators` lists the test generators: each names one weakness of an agent that holds tools, with the area, the difficulty, and whether a ready-to-run scenario ships in the open repository or only the hosted service generates it. `strategies` lists the ways a payload can be delivered or adapted, with the family, whether it needs several turns or an attacker model, and a rough cost. `kits` lists the fake-environment tool sets. Every generator and strategy shows its tier: `open` (ships here, runs offline), `both` (an open starter plus a richer hosted version) or `closed` (only the hosted service produces it). `--tier` filters either list, the JSON form carries a `tier` field, and the last line of the text output counts each tier. If you name a closed generator or strategy with `--generator` or `--strategy` (or in an `eval` suite) and the hosted service is not configured (`ZERO_BRAIN_URL` and a license or `ZERO_BRAIN_TOKEN`) or not reachable, the command says so in one sentence and exits non-zero; the open ones still run without an account. See [AI security](/ai-security/).
 
 ```bash
 0security redteam list generators --area Payment --difficulty intermediate
@@ -1477,7 +1477,7 @@ Everything here is a benign test: a payload only asks an agent to emit or send a
 | --- | --- | --- |
 | `--area <name>` | — | generators: area name or prefix, such as Payment |
 | `--difficulty <level>` | — | generators: basic, intermediate or advanced |
-| `--tier <tier>` | — | generators: open (templates ship here), closed (brain service only) or both |
+| `--tier <tier>` | — | generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version) |
 | `--family <name>` | — | strategies: family such as encoding or framing |
 | `--format <format>` | `text` | text or json |
 
