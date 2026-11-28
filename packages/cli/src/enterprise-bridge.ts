@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, parseIdpMetadata, requireFeature, signEvidenceStatement, type DsseEnvelope, type EnterpriseFeature, type FeatureMode, type LicenseStatus, type SamlIdentity } from "@0/enterprise";
+import { EvidenceKeyError, auditProofRefusal as licenseAuditProofRefusal, auditPruneRefusal as licenseAuditPruneRefusal, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, parseIdpMetadata, requireFeature, signEvidenceStatement, type DsseEnvelope, type EnterpriseFeature, type FeatureMode, type LicenseStatus, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
@@ -71,13 +71,12 @@ export type { Permission, RoleDefinition, RoleScope, RouteDecision } from "@0/en
 
 /** Audit export with chain proof (paid). It is a read, so it keeps working after the license expires. Null when allowed. */
 export function auditProofRefusal(): string | null {
-  return featureMode("audit-chain") === "none" ? (requireFeature("audit-chain") ?? "The tamper-evident audit log needs an enterprise license.") : null;
+  return licenseAuditProofRefusal(process.env, new Date());
 }
 
 /** Retention: archive, then remove old audit events (paid write). Null when allowed. */
 export function auditPruneRefusal(): string | null {
-  if (!hasFeature("retention")) return requireFeature("retention") ?? "Retention policies need an enterprise license.";
-  return null;
+  return licenseAuditPruneRefusal(process.env, new Date());
 }
 
 /**
