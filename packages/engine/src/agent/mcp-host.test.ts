@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { getEventListeners } from "node:events";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -94,6 +95,104 @@ describe("McpHost (in-memory e2e)", () => {
     expect(miss.success).toBe(false);
     expect(miss.error).toMatch(/Unknown tool/);
 
+    await host.closeAll();
+    await server.close();
+  });
+
+  it("cancels an in-flight McpHost.callTool promptly on AbortSignal without leaving listeners behind", async () => {
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { resolveEntered = resolve; });
+    let resolveServerAborted!: () => void;
+    const serverAborted = new Promise<void>((resolve) => { resolveServerAborted = resolve; });
+    let releaseServer!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseServer = resolve; });
+
+    const server = new McpServer({ name: "slow-srv", version: "1.0.0" }, { capabilities: {} });
+    server.registerTool(
+      "slow",
+      { description: "Wait until released", inputSchema: {} },
+      async (_args, extra) => {
+        extra.signal.addEventListener("abort", () => resolveServerAborted(), { once: true });
+        if (extra.signal.aborted) resolveServerAborted();
+        resolveEntered();
+        await gate;
+        return { content: [{ type: "text" as const, text: "late" }] };
+      },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const host = new McpHost();
+    await host.register("slowsrv", clientTransport);
+
+    const ac = new AbortController();
+    const pending = host.callTool("mcp__slowsrv__slow", {}, { signal: ac.signal });
+    await entered;
+    expect(getEventListeners(ac.signal, "abort")).toHaveLength(1);
+    ac.abort(new Error("operator cancelled"));
+
+    const res = await pending;
+    await serverAborted;
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/cancelled/i);
+    expect(getEventListeners(ac.signal, "abort")).toHaveLength(0);
+
+    releaseServer();
+    await host.closeAll();
+    await server.close();
+  });
+
+  it("propagates AbortSignal from ToolExecutor.execute() to McpHost.callTool() and handles pre-aborted signals", async () => {
+    let calls = 0;
+    let resolveEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { resolveEntered = resolve; });
+    let releaseServer!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseServer = resolve; });
+
+    const server = new McpServer({ name: "exec-cancel", version: "1.0.0" }, { capabilities: {} });
+    server.registerTool(
+      "slow",
+      { description: "Slow tool", inputSchema: {} },
+      async () => {
+        calls++;
+        resolveEntered();
+        await gate;
+        return { content: [{ type: "text" as const, text: "done" }] };
+      },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const host = new McpHost();
+    await host.register("execcancel", clientTransport);
+
+    const ctx = {
+      target: "https://example.com",
+      scanId: "mcp-cancel",
+      findings: [],
+      attackResults: [],
+      targetInfo: {},
+    } as ToolContext;
+    (ctx as ToolContext & { mcpHost: McpHost }).mcpHost = host;
+    const executor = new ToolExecutor(ctx, null);
+
+    // 1. Pre-aborted signal never invokes the server tool.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const preRes = await executor.execute({ name: "mcp__execcancel__slow", arguments: {} }, { signal: preAborted.signal });
+    expect(preRes.success).toBe(false);
+    expect(calls).toBe(0);
+
+    // 2. Mid-flight abort through ToolExecutor.execute() cancels promptly.
+    const ac = new AbortController();
+    const spy = vi.spyOn(host, "callTool");
+    const pending = executor.execute({ name: "mcp__execcancel__slow", arguments: {} }, { signal: ac.signal });
+    await entered;
+    expect(spy).toHaveBeenCalledWith("mcp__execcancel__slow", {}, { signal: ac.signal });
+    ac.abort();
+    const res = await pending;
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/cancelled/i);
+
+    releaseServer();
     await host.closeAll();
     await server.close();
   });

@@ -19,7 +19,7 @@ export interface McpCallResult { readonly text: string; readonly isError: boolea
 /** A live connection to one server. */
 export interface McpSession {
   tools(): Promise<McpToolInfo[]>;
-  call(name: string, args: Record<string, unknown>): Promise<McpCallResult>;
+  call(name: string, args: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<McpCallResult>;
   close(): Promise<void>;
   /** The server said its tool list changed (`notifications/tools/list_changed`). Must be re-validated before anything is called. */
   onToolsChanged(listener: () => void): void;

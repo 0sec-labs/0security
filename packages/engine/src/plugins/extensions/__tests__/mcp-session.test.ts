@@ -71,6 +71,25 @@ describe("a pinned server stays pinned for the whole session", () => {
     expect(await until(() => !alive(pid))).toBe(true);
     expect(host.stateOf("x-docs-fake")?.state).toBe("idle");
   });
+  it("cancels an in-flight call on AbortSignal without killing the healthy server, and rejects pre-aborted signals", async () => {
+    const { host } = await start({ approve: yes }, 5_000);
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const pre = await host.callTool(tool("echo"), { text: "nope" }, { signal: preAborted.signal });
+    expect(pre.success).toBe(false);
+    expect(pre.error).toMatch(/cancelled/i);
+
+    const ac = new AbortController();
+    const pending = host.callTool(tool("hang"), {}, { signal: ac.signal });
+    // Yield so the JSON-RPC call is dispatched before aborting.
+    await flush(5);
+    ac.abort(new Error("operator cancelled"));
+    const cancelled = await pending;
+    expect(cancelled.success).toBe(false);
+    expect(cancelled.error).toMatch(/cancelled/i);
+    expect(host.stateOf("x-docs-fake")?.state).toBe("ready");
+    expect(out(await host.callTool(tool("echo"), { text: "still-alive" }))).toContain("echo:still-alive");
+  });
   it("stops the child process on closeAll", async () => {
     const { host } = await start();
     const pid = Number(out(await host.callTool(tool("pid"), {}))); expect(alive(pid)).toBe(true);

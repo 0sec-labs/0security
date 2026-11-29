@@ -103,7 +103,7 @@ export interface McpOperatorChannel {
 export interface McpToolHost {
   registeredTools(): ToolDefinition[];
   toolGateFlags?(name: string): McpToolGateFlags | undefined;
-  callTool(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+  callTool(name: string, args: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<ToolResult>;
   closeAll(): Promise<void>;
   /** Lazy servers only. Absent on an eager host. */
   lazyServers?(): McpLazyView;
@@ -240,21 +240,33 @@ export class McpHost implements McpToolHost {
    * output is still routed through the untrusted fence by the caller via the
    * `mcp__` name. Never throws — a transport/tool error is data.
    */
-  async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  async callTool(name: string, args: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<ToolResult> {
+    if (options?.signal?.aborted) return { success: false, output: null, error: "MCP tool call cancelled" };
     const parsed = parseMcpToolName(name);
     if (!parsed) return { success: false, output: null, error: `not an MCP tool name: ${name}` };
     const server = this.servers.get(parsed.server);
     if (!server) return { success: false, output: null, error: `MCP server "${parsed.server}" is not connected` };
+    const callController = options?.signal ? new AbortController() : undefined;
+    const onAbort = callController ? () => callController.abort(options!.signal!.reason) : undefined;
+    if (onAbort) options!.signal!.addEventListener("abort", onAbort, { once: true });
     try {
-      const res = (await server.client.callTool({ name: parsed.tool, arguments: args })) as {
+      const res = (await server.client.callTool(
+        { name: parsed.tool, arguments: args },
+        undefined,
+        callController ? { signal: callController.signal } : undefined,
+      )) as {
         content?: unknown;
         isError?: boolean;
       };
+      if (options?.signal?.aborted) return { success: false, output: null, error: "MCP tool call cancelled" };
       const text = server.redact(mcpResultText(res.content));
       if (res.isError) return { success: false, output: null, error: text || "MCP tool returned an error" };
       return { success: true, output: { text } };
     } catch (err) {
+      if (options?.signal?.aborted) return { success: false, output: null, error: "MCP tool call cancelled" };
       return { success: false, output: null, error: server.redact(err instanceof Error ? err.message : String(err)) };
+    } finally {
+      if (onAbort) options?.signal?.removeEventListener("abort", onAbort);
     }
   }
 

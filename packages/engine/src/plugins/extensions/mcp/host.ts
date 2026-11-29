@@ -287,9 +287,10 @@ export class ExtensionMcpHost implements McpToolHost {
     return tracked;
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
+  async callTool(name: string, args: Record<string, unknown>, options?: { signal?: AbortSignal }): Promise<ToolResult> {
     const own = this.#own(name);
-    if (!own) return this.#o.base ? this.#o.base.callTool(name, args) : { success: false, output: null, error: `MCP tool ${name} is not available` };
+    if (!own) return this.#o.base ? this.#o.base.callTool(name, args, options) : { success: false, output: null, error: `MCP tool ${name} is not available` };
+    if (options?.signal?.aborted) return { success: false, output: null, error: "MCP tool call cancelled" };
     const { server, tool } = own; const { ext, decl } = server;
     const fail = (error: string): ToolResult => ({ success: false, output: null, error });
     if (server.state !== "ready" || !server.session || !server.allowed.has(tool)) return fail(`MCP tool ${name} is blocked${server.reason ? `: ${redactWith(server, server.reason)}` : ": load its server first"}`);
@@ -300,10 +301,14 @@ export class ExtensionMcpHost implements McpToolHost {
     const pinned = pinnedTools && Object.hasOwn(pinnedTools, tool) ? pinnedTools[tool] : undefined;
     if (!cached || pinned === undefined || mcpToolHash(cached) !== pinned) return fail(`MCP tool ${name} is blocked: it no longer matches what you approved`);
     try {
-      const res = await server.session.call(tool, args);
+      const res = await server.session.call(tool, args, options?.signal ? { signal: options.signal } : undefined);
+      if (options?.signal?.aborted) return fail("MCP tool call cancelled");
       const labelled = labelUntrustedOutput({ extension: ext.name, server: server.id, tool }, redactWith(server, res.text), randomUUID().replaceAll("-", ""));
       return res.isError ? fail(labelled.text) : { success: true, output: { text: labelled.text, untrusted: true, truncated: labelled.truncated } };
-    } catch (e) { return fail(redactWith(server, message(e))); }
+    } catch (e) {
+      if (options?.signal?.aborted) return fail("MCP tool call cancelled");
+      return fail(redactWith(server, message(e)));
+    }
   }
 
   async closeAll(): Promise<void> {
