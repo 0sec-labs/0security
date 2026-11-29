@@ -50,7 +50,13 @@ test("docker-publish passes both secrets to every build-push step", () => {
   for (const step of steps) {
     assert.match(step, /secrets: \|/);
     for (const [id, name] of IDS.map((id, i) => [id, NAMES[i]])) {
-      assert.ok(step.includes(`${id}=\${{ secrets.${name} }}`), `${id} missing`);
+      if (id === "zero_release_posthog_key") {
+        // Release images only: the nightly edge image is run by our own CI, and each fresh
+        // container there would count as a user.
+        assert.ok(step.includes(`${id}=\${{ needs.plan.outputs.mode == 'release' && secrets.${name} || '' }}`), `${id} must be release-only`);
+      } else {
+        assert.ok(step.includes(`${id}=\${{ secrets.${name} }}`), `${id} missing`);
+      }
     }
     assert.ok(!/build-args:/.test(step), "no build-args");
   }

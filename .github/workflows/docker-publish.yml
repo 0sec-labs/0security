@@ -241,10 +241,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=0
           # Public ingestion keys embedded in the bundle, passed as BuildKit
           # secrets so they stay out of layers, history and logs. This workflow
-          # never runs on pull_request, so PR/fork builds embed nothing.
+          # never runs on pull_request, so PR/fork builds embed nothing. The PostHog key is
+          # embedded only in release images: the nightly edge image is run by our own CI, and
+          # every container there is a fresh install that would count as a user.
           secrets: |
             zero_release_sentry_dsn=${{ secrets.ZERO_RELEASE_SENTRY_DSN }}
-            zero_release_posthog_key=${{ secrets.ZERO_RELEASE_POSTHOG_KEY }}
+            zero_release_posthog_key=${{ needs.plan.outputs.mode == 'release' && secrets.ZERO_RELEASE_POSTHOG_KEY || '' }}
           no-cache: ${{ github.event_name == 'workflow_dispatch' }}
 
       - name: Re-authenticate to GHCR before retry
@@ -271,10 +273,12 @@ jobs:
           cache-to: type=gha,mode=max,scope=0
           # Public ingestion keys embedded in the bundle, passed as BuildKit
           # secrets so they stay out of layers, history and logs. This workflow
-          # never runs on pull_request, so PR/fork builds embed nothing.
+          # never runs on pull_request, so PR/fork builds embed nothing. The PostHog key is
+          # embedded only in release images: the nightly edge image is run by our own CI, and
+          # every container there is a fresh install that would count as a user.
           secrets: |
             zero_release_sentry_dsn=${{ secrets.ZERO_RELEASE_SENTRY_DSN }}
-            zero_release_posthog_key=${{ secrets.ZERO_RELEASE_POSTHOG_KEY }}
+            zero_release_posthog_key=${{ needs.plan.outputs.mode == 'release' && secrets.ZERO_RELEASE_POSTHOG_KEY || '' }}
           no-cache: true
 
       # Buildx can refresh the registry session used for the push. Re-login
