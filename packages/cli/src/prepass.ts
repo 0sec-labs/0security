@@ -32,9 +32,18 @@ function tail(error: unknown): string {
   return text.replace(/[^\x20-\x7e\n]/g, "").trim().split("\n").slice(-4).join(" | ").slice(0, 500);
 }
 
+function scannerBinaryCandidates(command: string): string[] {
+  if (process.platform === "win32" && !command.toLowerCase().endsWith(".exe")) {
+    return [`${command}.exe`, command];
+  }
+  return [command];
+}
+
 /** The executable a scanner runs as: the path its environment variable names, the copy next to `0`, or its name on PATH. */
 function scannerBinary(spec: NonNullable<ReturnType<typeof scannerById>>, env: NodeJS.ProcessEnv): string | undefined {
-  return [spec.pathEnv ? env[spec.pathEnv] : undefined, join(homeStateDir(), "bin", spec.command), spec.command].filter((value): value is string => !!value).find(candidate => candidate === spec.command || existsSync(candidate));
+  const direct = [spec.pathEnv ? env[spec.pathEnv] : undefined, join(homeStateDir(), "bin", spec.command), spec.command].filter((value): value is string => !!value);
+  const candidates = direct.flatMap(scannerBinaryCandidates);
+  return candidates.find(candidate => candidate === spec.command || candidate === `${spec.command}.exe` || existsSync(candidate));
 }
 
 /** The first line a scanner prints for `--version`, or undefined when it cannot be asked. No shell; five seconds at most. */

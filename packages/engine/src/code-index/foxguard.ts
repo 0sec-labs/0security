@@ -47,9 +47,17 @@ export const graphV1 = z.object({
 const probed = new Map<string, boolean>();
 const probedGuard = new Map<string, boolean>();
 
-function findBinary(env: NodeJS.ProcessEnv): string | undefined {
+function binaryCandidates(basePath: string): string[] {
+  if (process.platform === "win32" && !basePath.toLowerCase().endsWith(".exe")) {
+    return [`${basePath}.exe`, basePath];
+  }
+  return [basePath];
+}
+
+export function findFoxguardBinary(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const explicit = env["ZERO_FOXGUARD_PATH"];
-  const candidates = explicit ? [explicit] : (env["PATH"] ?? "").split(delimiter).filter((d) => d && isAbsolute(d)).map((d) => join(d, "foxguard"));
+  const baseCandidates = explicit ? [explicit] : (env["PATH"] ?? "").split(delimiter).filter((d) => d && isAbsolute(d)).map((d) => join(d, "foxguard"));
+  const candidates = baseCandidates.flatMap(binaryCandidates);
   for (const file of candidates) {
     try { accessSync(file, constants.X_OK); if (statSync(file).isFile()) return file; } catch { /* next */ }
   }
@@ -67,7 +75,7 @@ const SAFE_ENV = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({ PATH: env["PA
 export function graphArgs(root: string, missingGuard = false): string[] { return ["graph", "--file-timeout", GRAPH_FILE_TIMEOUT_SEC, ...(missingGuard ? ["--missing-guard"] : []), root]; }
 
 export async function foxguardGraph(root: string, commit: string, fingerprint: string, env: NodeJS.ProcessEnv = process.env, options: { missingGuard?: boolean } = {}): Promise<CodeIndex | undefined> {
-  const bin = findBinary(env);
+  const bin = findFoxguardBinary(env);
   if (!bin) return undefined;
   try {
     let ok = probed.get(bin);

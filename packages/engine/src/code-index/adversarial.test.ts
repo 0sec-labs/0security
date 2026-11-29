@@ -7,7 +7,7 @@ import { clearIndexCache, DEFAULT_LIMITS, getIndex } from "./build.js";
 import { extractJs } from "./extract-js.js";
 import { extractPy } from "./extract-py.js";
 import { IndexBudgetExceeded, innermostFinder, withDeadline } from "./budget.js";
-import { graphArgs, GRAPH_MAX_BYTES } from "./foxguard.js";
+import { graphArgs, GRAPH_MAX_BYTES, findFoxguardBinary } from "./foxguard.js";
 import { cleanText } from "./sanitize.js";
 import { runCodeIndexTool } from "../agent/tools/code-index.js";
 
@@ -145,5 +145,19 @@ describe("text and graph limits", () => {
   it("asks the Foxguard graph for a per-file time budget and caps what it reads", () => {
     expect(graphArgs("/abs/repo")).toEqual(["graph", "--file-timeout", "30", "/abs/repo"]);
     expect(GRAPH_MAX_BYTES).toBeLessThanOrEqual(128 * 1024 * 1024);
+  });
+
+  it("findFoxguardBinary resolves explicit paths, including .exe binaries", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "foxguard-bin-test-"));
+    try {
+      const binName = process.platform === "win32" ? "foxguard.exe" : "foxguard";
+      const binPath = join(scratch, binName);
+      writeFileSync(binPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      const noExtPath = join(scratch, "foxguard");
+      const found = findFoxguardBinary({ ZERO_FOXGUARD_PATH: process.platform === "win32" ? noExtPath : binPath });
+      expect(found).toBe(binPath);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });
