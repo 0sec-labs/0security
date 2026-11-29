@@ -8,6 +8,18 @@ export const RELEASES_URL = "https://github.com/0sec-labs/0security/releases";
 
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.47.0",
+    date: "2026-11-29",
+    title: "Faster scans, clearer refusals, safer CI templates",
+    summary: "Scans can run more batches at once and slow down together when a provider rate-limits. A model that refuses security work is reported as a refusal, not an empty scan. The CI templates check what they download.",
+    highlights: [
+      { icon: "Gauge", title: "Faster, calmer scans", text: "scan --concurrency accepts up to 8 batches. A rate limit on one request now holds back every request to that provider for the wait it asked for." },
+      { icon: "Bug", title: "Better reports and variant hunts", text: "The scan report lists the helper threads a scan started. The variant hunt builds its list of sites in code before the model runs, and no longer repeats a batch past its budget." },
+      { icon: "ShieldCheck", title: "CI templates check downloads", text: "The Bitbucket, Jenkins, Azure Pipelines and GitLab templates check install.sh and helper scripts against a SHA-256 and stop on a mismatch." },
+      { icon: "ListChecks", title: "Clearer when a model refuses", text: "A refusal from a provider is reported as a provider refusal that names the model, not as an empty scan. Our own CI no longer counts as installs in the anonymous usage numbers." },
+    ],
+  },
+  {
     version: "0.46.0",
     date: "2026-11-26",
     title: "Proof for findings, AI-security checks, and one product",

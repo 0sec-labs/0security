@@ -12,8 +12,15 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-11-29
+
+### Added
+
+- Every anonymous telemetry event carries a boolean `ci`, true when the `CI` environment variable is set, so use inside CI (the GitHub Action, pipelines) can be told apart from use at a terminal. It does not change whether anything is sent. See [Usage metrics](/configuration/#usage-metrics).
+
 ### Changed
 
+- Nightly and dry-run builds, and the nightly `edge` Docker image, no longer embed the PostHog key. Only a release build and a release image do. Our own CI runs those builds on four runners and in containers, and each run is a fresh install, so before this it counted as new users. The smoke script also sets `DO_NOT_TRACK=1`. The 0.46.0 telemetry changes stay as listed under 0.46.0.
 - A model that refuses security work (`cyber_policy` on the Codex route, "flagged for possible cybersecurity risk" on the OpenAI API, a Bedrock guardrail, an Azure content filter, an Anthropic `refusal` stop) is now reported as a provider refusal, not as an empty scan. The error names the provider and model. The batches are listed as not reviewed, `failure.cause` is `provider_refusal`, and the exit code is 1. A refusal is never retried and no longer fails over to a `ZERO_LLM_FALLBACK` model, which would have run the scan on another model without saying so. See "When a model refuses security work" on the models page.
 - Pricing discovery now checks `ZERO_NO_EGRESS`, `ZERO_ENTERPRISE`, `ZERO_OFFLINE` and `DO_NOT_TRACK` before it uses any fetch, including one a caller supplies. Before, a supplied fetch skipped the check. The console never supplied one, so the shipped behaviour is the same.
 - The CI templates (Bitbucket, Jenkins, Azure Pipelines, GitLab) and the GitHub snippet for the SBOM job now check `install.sh` and the helper scripts they download by release tag against a SHA-256 written in the template, and stop on a mismatch. `checksums.txt` covers only the binaries, so these digests are pinned in the templates; `scripts/bump-docs-pins.mjs` rewrites them at release and `pnpm docs:check` fails when one no longer matches the file at the pinned tag.

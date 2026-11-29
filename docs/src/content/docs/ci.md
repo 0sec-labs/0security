@@ -23,9 +23,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           fail-on: high
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -102,9 +102,9 @@ Pass Semgrep rules you already write with `rules`. Rules, tier maps, context, po
         with:
           repository: your-org/security-rules
           path: security-rules
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           scanner: semgrep
           rules: security-rules/semgrep
 ```
@@ -125,9 +125,9 @@ Use the base branch's copy, never the pull request's. A change could otherwise e
           ref: ${{ github.base_ref }}
           path: base
       - uses: actions/checkout@v4
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           scope: base/SECURITY.md
           fail-on: high
 ```
@@ -143,9 +143,9 @@ A tier map decides how much a repository gets scanned, or whether it is skipped.
         with:
           repository: your-org/security-config
           path: security-config
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           tiers: security-config/scan-tiers.yaml
 ```
 
@@ -167,9 +167,9 @@ Give the scan what another tool already found. It looks for other classes of bug
 `mode: sbom` generates a CycloneDX SBOM from the lockfiles in `target`, checks every component against the public OSV database and uploads the advisories to code scanning as `0 sbom`. It also uploads the SBOM as the `0-sbom` artifact. It needs no model key.
 
 ```yaml
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           mode: sbom
           licenses-preset: no-copyleft
           fail-on: high
@@ -182,9 +182,9 @@ Advisories only warn unless `fail-on` is set, and then any advisory fails the jo
 A pull request can change the files AI coding tools read: rules, MCP configuration and settings. `0security sbom agent-config` checks them with no model key and no network. The Action runs it with `mode: agent-config`.
 
 ```yaml
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           mode: agent-config
           fail-on: high
 ```
@@ -217,11 +217,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         env:
           SUPPORT_BOT_KEY: ${{ secrets.SUPPORT_BOT_TEST_KEY }} # A test key with no production access
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           mode: redteam
           redteam-agent: node bot/agent.js
           redteam-env: SUPPORT_BOT_KEY
@@ -275,9 +275,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: 0sec-labs/0security@v0.46.0 # pin to the release's commit SHA for a stricter pin
+      - uses: 0sec-labs/0security@v0.47.0 # pin to the release's commit SHA for a stricter pin
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           fail-on: high
           budget: "3"
         env:
@@ -308,9 +308,9 @@ jobs:
         with:
           persist-credentials: false
       - id: zero
-        uses: 0sec-labs/0security@v0.46.0 # pin to the release's commit SHA for a stricter pin
+        uses: 0sec-labs/0security@v0.47.0 # pin to the release's commit SHA for a stricter pin
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           budget: "20"
           fail-on: critical
           allow-partial: true
@@ -342,9 +342,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 0sec-labs/0security@v0.46.0 # pin to the release's commit SHA for a stricter pin
+      - uses: 0sec-labs/0security@v0.47.0 # pin to the release's commit SHA for a stricter pin
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           mode: sbom
           licenses-preset: no-copyleft
           fail-on: high
@@ -371,9 +371,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Your existing Semgrep or CodeQL step runs here and writes results/other-tool.sarif.
-      - uses: 0sec-labs/0security@v0.46.0 # pin to the release's commit SHA for a stricter pin
+      - uses: 0sec-labs/0security@v0.47.0 # pin to the release's commit SHA for a stricter pin
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           known-sarif: results/other-tool.sarif
           only-new: true
           fail-on: high
@@ -406,9 +406,9 @@ jobs:
           repository: your-org/security-config
           path: security-config
           persist-credentials: false
-      - uses: 0sec-labs/0security@v0.46.0 # pin to the release's commit SHA for a stricter pin
+      - uses: 0sec-labs/0security@v0.47.0 # pin to the release's commit SHA for a stricter pin
         with:
-          version: 0.46.0 # Pin the CLI
+          version: 0.47.0 # Pin the CLI
           tiers: security-config/scan-tiers.yaml
           fail-on: high
         env:
@@ -429,10 +429,10 @@ jobs:
     runs-on: [self-hosted, linux, 0-scan]
     steps:
       - uses: actions/checkout@v4
-      - uses: 0sec-labs/0security@v0.46.0
+      - uses: 0sec-labs/0security@v0.47.0
         id: scan
         with:
-          version: 0.46.0
+          version: 0.47.0
           fail-on: high
           upload: "false"
         env:
@@ -523,7 +523,7 @@ image: node:22
 definitions:
   scripts:
     - &install |
-      VERSION=0.46.0 # Pin the CLI
+      VERSION=0.47.0 # Pin the CLI
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
@@ -565,7 +565,7 @@ The scan records the pull request's own commit. When Jenkins checks out the merg
 pipeline {
   agent any
   environment {
-    VERSION = '0.46.0' // Pin the CLI
+    VERSION = '0.47.0' // Pin the CLI
     BITBUCKET_URL = 'https://bitbucket.example.com' // Data Center server
     ZEROCI_REPO = 'PROJECT/repo'
   }
@@ -623,7 +623,7 @@ pr:
     include: [main]
 
 variables:
-  VERSION: 0.46.0 # Pin the CLI
+  VERSION: 0.47.0 # Pin the CLI
 
 pool:
   vmImage: ubuntu-latest
@@ -685,7 +685,7 @@ zero-security:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   variables:
-    VERSION: 0.46.0 # Pin the CLI
+    VERSION: 0.47.0 # Pin the CLI
     GIT_DEPTH: "0"
     ZEROCI_FAIL_ON: high
   script:
@@ -852,7 +852,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install 0
         run: |
-          VERSION=0.46.0 # Pin the CLI
+          VERSION=0.47.0 # Pin the CLI
           curl -fsSL -o "$RUNNER_TEMP/install.sh" "https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}/install.sh"
           echo "de830d7fb45f6ac90a1e0b7bfaa7df8305f3b924f64ecd4f4afbe8ae99baebe4  $RUNNER_TEMP/install.sh" | sha256sum --check -
           RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" INSTALL_DIR="$RUNNER_TEMP/0" sh "$RUNNER_TEMP/install.sh"
