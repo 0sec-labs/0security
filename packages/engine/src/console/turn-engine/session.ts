@@ -54,6 +54,9 @@ function runtimeUsesServerSideCompaction(runtime: NativeRuntime): boolean {
   return typeof tokens === "number" && tokens > 0;
 }
 
+/** Maximum consecutive transport reconnect attempts per failure streak (mirrors native-loop MAX_TRANSIENT_RETRIES). */
+export const MAX_PLANNER_RECONNECTS = 6;
+
 export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSession {
   const cp = config.initialCheckpoint === undefined
     ? undefined
@@ -936,7 +939,7 @@ export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSessi
           if (hasTurnTokenCap && !receipt) {
             // Copy: the runtime may hand back a shared result object.
             result = { ...result, error: `${result.error} Usage for the disconnected planner request is unknown; automatic reconnect cannot prove the configured token allowance.` };
-          } else {
+          } else if (plannerReconnects < MAX_PLANNER_RECONNECTS) {
             plannerReconnects++;
             callbacks?.onNotice?.("Connection interrupted; reconnecting…");
             const delay = Math.min(30_000, 250 * 2 ** Math.min(plannerReconnects - 1, 7));
@@ -966,7 +969,7 @@ export function createConsoleSession(config: ConsoleSessionConfig): ConsoleSessi
         };
       }
 
-
+      plannerReconnects = 0;
       messages.push({ role: "assistant", content: result.content, ...(result.providerRaw ? { providerRaw: result.providerRaw } : {}) });
 
       // Surface any visible text the runtime didn't stream token-by-token.
