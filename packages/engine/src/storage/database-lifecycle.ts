@@ -53,25 +53,17 @@ function isProcessAlive(pid: number, probe: (pid: number) => void): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
 }
 
-/**
- * Explicit, destructive reset of the database and its sidecars.
- *
- * Refuses to touch anything when the base path is a directory or other
- * non-file, or when a live process holds the `.lock`. Symlinks are removed as
- * links, never followed. `-journal` is removed only when no live holder exists.
- * Recursive removal applies solely to the `.lock` path (node-sqlite3-wasm uses a
- * lock directory), never to the database path.
- */
-export function resetOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {}): string {
-  const path = resolveOsecDbPath(dbPath);
+export function assertOsecDatabaseMutationAllowed(
+  path: string,
+  operation: "reset" | "repair",
+  deps: ResetDatabaseDeps = {},
+): Stats | null {
   const probe = deps.probe ?? ((pid: number) => { process.kill(pid, 0); });
   const now = deps.now ?? Date.now;
 
-  ensureDatabaseDirectory(path);
-
   const baseStat = lstatOrNull(path);
   if (baseStat && !baseStat.isFile() && !baseStat.isSymbolicLink()) {
-    throw new Error(`Refusing to reset ${path}: the database path is not a regular file (is it a directory?). Check ZERO_DB_PATH / --db-path.`);
+    throw new Error(`Refusing to ${operation} ${path}: the database path is not a regular file (is it a directory?). Check ZERO_DB_PATH / --db-path.`);
   }
 
   const lockPath = `${path}.lock`;
@@ -84,16 +76,34 @@ export function resetOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {})
     if (live) {
       throw new Error(
         owner !== undefined
-          ? `Refusing to reset ${path}: process ${owner} holds ${lockPath}. Stop it and retry.`
-          : `Refusing to reset ${path}: ${lockPath} was modified recently and may be held by a running process. Stop other 0 processes and retry.`,
+          ? `Refusing to ${operation} ${path}: process ${owner} holds ${lockPath}. Stop it and retry.`
+          : `Refusing to ${operation} ${path}: ${lockPath} was modified recently and may be held by a running process. Stop other 0 processes and retry.`,
       );
     }
   }
+  return lockStat;
+}
+
+/**
+ * Explicit, destructive reset of the database and its sidecars.
+ *
+ * Refuses to touch anything when the base path is a directory or other
+ * non-file, or when a live process holds the `.lock`. Symlinks are removed as
+ * links, never followed. `-journal` is removed only when no live holder exists.
+ * Recursive removal applies solely to the `.lock` path (node-sqlite3-wasm uses a
+ * lock directory), never to the database path.
+ */
+export function resetOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {}): string {
+  const path = resolveOsecDbPath(dbPath);
+
+  ensureDatabaseDirectory(path);
+  const lockStat = assertOsecDatabaseMutationAllowed(path, "reset", deps);
 
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     // force swallows ENOENT; non-recursive removes symlinks as links and fails on directories.
     rmSync(`${path}${suffix}`, { force: true });
   }
+  const lockPath = `${path}.lock`;
   if (lockStat) rmSync(lockPath, { force: true, recursive: true });
 
   return path;
@@ -111,7 +121,7 @@ export function backupCorruptDatabase(path: string): string | null {
   const backupPath = `${path}.corrupt-${timestampTag()}`;
   renameSync(path, backupPath);
 
-  for (const suffix of ["-wal", "-shm", ".lock"]) {
+  for (const suffix of ["-wal", "-shm", "-journal", ".lock"]) {
     const candidate = `${path}${suffix}`;
     if (!existsSync(candidate)) continue;
     try {

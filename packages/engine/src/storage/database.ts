@@ -27,10 +27,12 @@ import {
   resolveOsecDbPath,
   resetOsecDatabase,
   backupCorruptDatabase,
+  assertOsecDatabaseMutationAllowed,
   assertDatabaseEngineCompatibility,
   ensureDatabaseHealthy,
   explainDatabaseOpenError,
 } from "./database-lifecycle.js";
+import type { ResetDatabaseDeps } from "./database-lifecycle.js";
 import { SCHEMA_TABLES_SQL, SCHEMA_INDEXES_SQL, migrateLegacySchema } from "./schema-migrations.js";
 import type {
   OsecDbOpenOptions,
@@ -69,13 +71,14 @@ export {
   type PersistedFindingReviewFields,
 } from "./finding-helpers.js";
 
-export function repairOsecDatabase(dbPath?: string): { path: string; backupPath?: string } {
+export function repairOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {}): { path: string; backupPath?: string } {
   const path = resolveOsecDbPath(dbPath);
 
   ensureDatabaseDirectory(path);
+  assertOsecDatabaseMutationAllowed(path, "repair", deps);
 
   const backupPath = backupCorruptDatabase(path) ?? undefined;
-  resetOsecDatabase(path);
+  resetOsecDatabase(path, deps);
 
   const db = new osecDB(path);
   db.close();
