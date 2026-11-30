@@ -1,0 +1,37 @@
+# Feature registry
+
+Every entitlement name a license token can carry, what it gates, which component honours it and which limit keys it accepts. The registry lives in `enterprise/src/license.ts` (`FEATURE_REGISTRY`), in `enterprise/tools/feature-registry.mjs` (used by the issuing tool and the vector generator) and in the closed entitlements package that the hosted services use. The shared vectors file (`enterprise/test-vectors/license-vectors.json`, field `registry`) carries a copy, and tests in both repositories fail when an implementation drifts from it.
+
+Rules that do not change with the registry:
+
+- A name that a build does not list is ignored and reported in `unknownFeatures`. The registry only decides what counts as known, so a newer token still works on an older build, minus the names that build does not know.
+- Limits are whole numbers of 0 or more. A verifier accepts any such key; the registry lists the keys a component actually reads. The issuing tool refuses other keys unless `--allow-unknown` is given.
+- v1 tokens grant their `features` with no limits. Grace (30 days) and read-only behaviour are the same for every name.
+- Honoured by uses the token audiences: `cli`, `hub`, `brain`, `runner`. A v2 token must list the asking component in `aud`.
+
+| Name | Gates | Honoured by | Limit keys |
+|---|---|---|---|
+| `findings-server` | Shared findings server with a team workspace. | cli | none |
+| `rbac` | Roles and permissions in the findings server. | cli | none |
+| `scim` | SCIM user and group provisioning for the findings server. | cli | none |
+| `saml` | SAML 2.0 sign-in for the findings server. | cli | none |
+| `evidence-signing` | Signing of evidence bundles with the customer key. | cli | none |
+| `audit-chain` | Audit export with chain proof. | cli | none |
+| `retention` | Audit and findings retention pruning. | cli | none |
+| `ha` | Several server replicas on one PostgreSQL database. | cli | `nodes` |
+| `bb-managed` | Hosted Bitbucket Cloud integration that runs scans for connected repositories. | hub | `repos` |
+| `bb-runner` | Runner that executes Bitbucket scans inside the customer network. | runner, hub | `repos`, `runsPerMonth` |
+| `org-scans` | Scheduled scans across many repositories of an organisation. | hub | `repos`, `runsPerMonth` |
+| `managed-runs` | Scan runs executed and metered by the hosted service. | hub, runner | `runsPerMonth` |
+| `fleet` | Central dashboard over the repositories and scans of an organisation. | hub | `repos`, `seats` |
+| `sso` | Single sign-on for the hosted dashboard. | hub | `seats` |
+| `org-roles` | Roles and permissions across an organisation in the hosted dashboard. | hub | `seats` |
+| `org-audit` | Audit log of actions across an organisation in the hosted dashboard. | hub | none |
+| `policy-distribution` | Central policy set that the hub distributes to repositories and CLIs. | hub, cli | `repos` |
+| `ticket-sync` | Syncing findings to the customer ticket tracker. | hub | `ticketSyncsPerMonth` |
+| `evidence-countersign` | Hosted countersignature on evidence bundles. | hub | none |
+| `brain` | Calls to the hosted attack-generation service. | brain | `callsPerDay`, `callsPerWindow`, `brainCallsPerMonth`, `maxBodyBytes`, `nextMoveMaxBodyBytes` |
+
+Limit keys: `repos` repositories covered; `runsPerMonth` scan runs per calendar month; `brainCallsPerMonth`, `callsPerDay` and `callsPerWindow` calls to the hosted service per month, day and rate window; `maxBodyBytes` and `nextMoveMaxBodyBytes` request size caps; `ticketSyncsPerMonth` ticket syncs per month; `seats` named users; `nodes` server replicas.
+
+Adding a name: edit the three registry copies, this file and the vectors generator together, run `node enterprise/test-vectors/generate.mjs`, and copy the vectors file into the closed package. Issue tokens that use a new name only after the components that honour it ship.

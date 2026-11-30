@@ -15,7 +15,7 @@ Offline tools for issuing and revoking 0security enterprise licenses. They open 
 v2 payload: `v, id, customer, plan, seats, aud, entitlements, issuedAt, nbf, expires, kid, rid`.
 
 - `aud` lists the components that may honour the token: `cli`, `hub`, `brain`, `runner`.
-- `entitlements` maps a name to its limits, for example `{"saml": {}, "bb-managed": {"repos": 200}}`. Limits are whole numbers. Builds ignore names they do not know.
+- `entitlements` maps a name to its limits, for example `{"saml": {}, "bb-managed": {"repos": 200}}`. Limits are whole numbers. Builds ignore names they do not know. The names and limit keys are listed in [FEATURES.md](../FEATURES.md).
 - `rid` is the revocation id; it defaults to `id`.
 - Terms: monthly customers get 35 days, annual customers 400 days. Give `term` in the customer file, or an explicit `expires`.
 
@@ -25,6 +25,8 @@ Customer file:
 { "customer": "Acme", "plan": "team", "seats": 25, "aud": ["cli", "hub"],
   "entitlements": { "saml": {}, "bb-managed": { "repos": 200 } }, "term": "annual" }
 ```
+
+`issue-license.mjs` checks every entitlement name and limit key against the registry (`feature-registry.mjs`) and stops with a clear error on anything else. Pass `--allow-unknown` to issue a name or key the registry does not list on purpose, for example one that a newer component will honour; older builds ignore it and list it in `unknownFeatures`.
 
 Tokens carry no secrets. Anyone holding one can use it until it expires or is revoked, so send it over a private channel.
 

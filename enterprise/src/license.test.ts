@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest";
 import {
   ENTERPRISE_FEATURES,
   ENTERPRISE_URL,
+  FEATURE_REGISTRY,
+  LICENSE_AUDIENCES,
   EnterpriseLicenseError,
   GRACE_DAYS,
   PRODUCTION_PUBLIC_KEYS,
@@ -264,7 +266,7 @@ describe("licenseStatus", () => {
 function payload2(over: Partial<LicensePayloadV2> = {}): LicensePayloadV2 {
   return {
     v: 2, id: "lic_t2", customer: "Test Customer", plan: "team", seats: 25, aud: ["cli", "hub"],
-    entitlements: { saml: {}, ha: { nodes: 3 }, "bb-managed": { repos: 200 } },
+    entitlements: { saml: {}, ha: { nodes: 3 }, "future-thing": { repos: 200 } },
     issuedAt: "2026-12-01T00:00:00Z", nbf: "2026-12-01T00:00:00Z", expires: "2027-12-01T00:00:00Z", kid: "t1", rid: "rid_t2", ...over,
   };
 }
@@ -272,11 +274,11 @@ function payload2(over: Partial<LicensePayloadV2> = {}): LicensePayloadV2 {
 describe("license v2", () => {
   it("grants known entitlements with limits and ignores unknown ones", () => {
     const v = verify(mint(payload2()));
-    expect(v).toMatchObject({ ok: true, state: "valid", features: ["saml", "ha"], unknownFeatures: ["bb-managed"] });
+    expect(v).toMatchObject({ ok: true, state: "valid", features: ["saml", "ha"], unknownFeatures: ["future-thing"] });
     expect(v.entitlements).toEqual({ saml: {}, ha: { nodes: 3 } });
     expect(entitlementLimit(v, "ha", "nodes")).toBe(3);
     expect(entitlementLimit(v, "ha", "repos")).toBeUndefined();
-    expect(entitlementLimit(v, "bb-managed", "repos")).toBeUndefined();
+    expect(entitlementLimit(v, "future-thing", "repos")).toBeUndefined();
     expect(entitlementLimit(v, "__proto__", "x")).toBeUndefined();
   });
 
@@ -337,6 +339,49 @@ describe("license v2", () => {
   it("keeps the vectors file in sync with its generator", () => {
     const gen = fileURLToPath(new URL("../test-vectors/generate.mjs", import.meta.url));
     expect(() => execFileSync(process.execPath, [gen, "--check"], { stdio: "pipe", timeout: 15_000 })).not.toThrow();
+  });
+});
+
+describe("feature registry", () => {
+  const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+  const vectors = JSON.parse(read("../test-vectors/license-vectors.json")) as { known: string[]; registry: unknown };
+
+  it("names are unique, kebab case and each lists audiences and limit keys", () => {
+    const names = FEATURE_REGISTRY.map((f) => f.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const f of FEATURE_REGISTRY) {
+      expect(f.name).toMatch(/^[a-z][a-z0-9-]{0,62}$/);
+      expect(f.honouredBy.length).toBeGreaterThan(0);
+      for (const a of f.honouredBy) expect(LICENSE_AUDIENCES as readonly string[]).toContain(a);
+      for (const k of f.limits) expect(k).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/);
+    }
+    for (const must of ["findings-server", "saml", "scim", "rbac", "ha", "evidence-signing", "audit-chain", "retention", "bb-managed", "bb-runner", "org-scans", "managed-runs", "fleet", "sso", "org-roles", "org-audit", "policy-distribution", "ticket-sync", "evidence-countersign", "brain"]) expect(names).toContain(must);
+  });
+
+  it("keeps the original names first and in order", () => {
+    expect(ENTERPRISE_FEATURES.slice(0, 8)).toEqual(["findings-server", "rbac", "scim", "saml", "evidence-signing", "audit-chain", "retention", "ha"]);
+  });
+
+  it("matches the tool registry and the shared vectors file", async () => {
+    const tool = (await import("../tools/feature-registry.mjs")) as { FEATURE_REGISTRY: unknown };
+    expect(JSON.parse(JSON.stringify(FEATURE_REGISTRY))).toEqual(tool.FEATURE_REGISTRY);
+    expect(vectors.registry).toEqual(JSON.parse(JSON.stringify(FEATURE_REGISTRY)));
+    expect(vectors.known).toEqual([...ENTERPRISE_FEATURES]);
+  });
+
+  it("documents every name in FEATURES.md", () => {
+    const doc = read("../FEATURES.md");
+    for (const f of FEATURE_REGISTRY) {
+      expect(doc, f.name).toContain(`\`${f.name}\``);
+      for (const k of f.limits) expect(doc, `${f.name}.${k}`).toContain(`\`${k}\``);
+    }
+  });
+
+  it("grants a v2 token with fleet and managed-runs limits and still ignores unknown names", () => {
+    const v = verify(mint(payload2({ entitlements: { fleet: { repos: 300, seats: 50 }, "managed-runs": { runsPerMonth: 4000 }, "from-tomorrow": {} } })));
+    expect(v).toMatchObject({ ok: true, features: ["fleet", "managed-runs"], unknownFeatures: ["from-tomorrow"] });
+    expect(entitlementLimit(v, "fleet", "seats")).toBe(50);
+    expect(entitlementLimit(v, "managed-runs", "runsPerMonth")).toBe(4000);
   });
 });
 
@@ -402,7 +447,7 @@ describe("issuing and revoking tools", () => {
       const r = run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("c.json", customer), "--issued", "2026-12-01T00:00:00Z", "--kid", "t1", "--id", "lic_x"]);
       expect(r.status, r.stderr).toBe(0);
       const v = verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub" });
-      expect(v).toMatchObject({ ok: true, state: "valid", features: ["saml", "ha"], unknownFeatures: ["bb-managed"], expires: "2028-01-05T00:00:00Z" });
+      expect(v).toMatchObject({ ok: true, state: "valid", features: ["saml", "ha", "bb-managed"], unknownFeatures: [], expires: "2028-01-05T00:00:00Z" });
       expect(v.payload).toMatchObject({ v: 2, id: "lic_x", rid: "lic_x", plan: "team", nbf: "2026-12-01T00:00:00Z", aud: ["cli", "hub"] });
       expect(entitlementLimit(v, "ha", "nodes")).toBe(3);
       expect(r.stdout + r.stderr).not.toContain("PRIVATE KEY");
@@ -506,6 +551,30 @@ describe("issuing and revoking tools", () => {
       ]) expect(run("sign-revocations.mjs", args).status, args.join(" ")).toBe(2);
       const empty = run("sign-revocations.mjs", [...base, "--seq", "2", "--entries", t.write("e.json", { entries: [] })]);
       expect(empty.status, empty.stderr).toBe(0);
+    } finally {
+      t.done();
+    }
+  });
+
+  it("refuses an unknown entitlement name or limit key unless --allow-unknown is given", () => {
+    const t = setup();
+    try {
+      const base = ["--key", t.keyFile, "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"];
+      const unknownName = t.write("n.json", { ...customer, entitlements: { saml: {}, "future-thing": {} } });
+      const refused = run("issue-license.mjs", [...base, "--customer-file", unknownName]);
+      expect(refused.status).toBe(2);
+      expect(refused.stderr).toContain("unknown entitlement \"future-thing\"");
+      expect(refused.stderr).toContain("--allow-unknown");
+      const unknownKey = t.write("k.json", { ...customer, entitlements: { fleet: { widgets: 3 } } });
+      const badKey = run("issue-license.mjs", [...base, "--customer-file", unknownKey]);
+      expect(badKey.status).toBe(2);
+      expect(badKey.stderr).toContain("limit \"widgets\" is not accepted by \"fleet\"");
+      const allowed = run("issue-license.mjs", [...base, "--customer-file", unknownName, "--allow-unknown"]);
+      expect(allowed.status, allowed.stderr).toBe(0);
+      expect(verify(allowed.stdout.trim())).toMatchObject({ ok: true, features: ["saml"], unknownFeatures: ["future-thing"] });
+      const v1 = run("issue-license.mjs", ["--key", t.keyFile, "--customer", "A", "--seats", "1", "--features", "saml,future-thing", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
+      expect(v1.status).toBe(2);
+      expect(run("issue-license.mjs", ["--key", t.keyFile, "--customer", "A", "--seats", "1", "--features", "saml,fleet", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]).status).toBe(0);
     } finally {
       t.done();
     }

@@ -10,6 +10,8 @@ import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { FEATURE_REGISTRY } from "../tools/feature-registry.mjs";
+
 const out = fileURLToPath(new URL("./license-vectors.json", import.meta.url));
 const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 const seed = Buffer.alloc(32, 7);
@@ -51,7 +53,12 @@ const cases = [
   { name: "v2 bad signature", token: tamper(mint(v2())), expect: { ok: false, state: "invalid", reason: "bad-signature", features: [] } },
   { name: "v2 signed by another key", token: mint(v2(), createPrivateKey({ key: Buffer.concat([PKCS8_ED25519_PREFIX, Buffer.alloc(32, 9)]), format: "der", type: "pkcs8" })), expect: { ok: false, state: "invalid", reason: "bad-signature" } },
   { name: "v2 wrong kid", token: mint(wrongKid()), expect: { ok: false, state: "invalid", reason: "unknown-key", features: [] } },
-  { name: "v2 unknown entitlement ignored", token: mint(v2({ entitlements: { saml: {}, "future-thing": { widgets: 5 }, "bb-managed": { repos: 200 } } })), expect: { ok: true, state: "valid", features: ["saml"], unknownFeatures: ["future-thing", "bb-managed"], entitlements: { saml: {} } } },
+  { name: "v2 unknown entitlement ignored", token: mint(v2({ entitlements: { saml: {}, "future-thing": { widgets: 5 }, "from-tomorrow": { repos: 200 } } })), expect: { ok: true, state: "valid", features: ["saml"], unknownFeatures: ["future-thing", "from-tomorrow"], entitlements: { saml: {} } } },
+  { name: "v2 fleet and managed-runs with limits", audience: "hub", token: mint(v2({ entitlements: { fleet: { repos: 300, seats: 50 }, "managed-runs": { runsPerMonth: 4000 } } })), expect: { ok: true, state: "valid", reason: null, features: ["fleet", "managed-runs"], unknownFeatures: [], entitlements: { fleet: { repos: 300, seats: 50 }, "managed-runs": { runsPerMonth: 4000 } } } },
+  { name: "v2 brain with limits", audience: "brain", token: mint(v2({ aud: ["brain"], entitlements: { brain: { callsPerDay: 1000, callsPerWindow: 60, brainCallsPerMonth: 20000, maxBodyBytes: 1048576, nextMoveMaxBodyBytes: 65536 } } })), expect: { ok: true, state: "valid", features: ["brain"], unknownFeatures: [], entitlements: { brain: { callsPerDay: 1000, callsPerWindow: 60, brainCallsPerMonth: 20000, maxBodyBytes: 1048576, nextMoveMaxBodyBytes: 65536 } } } },
+  { name: "v2 every registry name is granted", audience: "hub", token: mint(v2({ aud: ["cli", "hub", "brain", "runner"], entitlements: Object.fromEntries(FEATURE_REGISTRY.map((f) => [f.name, {}])) })), expect: { ok: true, state: "valid", features: FEATURE_REGISTRY.map((f) => f.name), unknownFeatures: [] } },
+  { name: "v2 new names ignored next to an unknown one", audience: "hub", token: mint(v2({ entitlements: { "org-audit": {}, "ticket-sync": { ticketSyncsPerMonth: 500 }, "future-thing": {} } })), expect: { ok: true, state: "valid", features: ["org-audit", "ticket-sync"], unknownFeatures: ["future-thing"], entitlements: { "org-audit": {}, "ticket-sync": { ticketSyncsPerMonth: 500 } } } },
+  { name: "v1 with a new name", token: mint(v1({ features: ["saml", "fleet", "nope"] })), expect: { ok: true, state: "valid", features: ["saml", "fleet"], unknownFeatures: ["nope"] } },
   { name: "v2 audience mismatch", audience: "brain", token: mint(v2()), expect: { ok: false, state: "invalid", reason: "audience-mismatch", features: [] } },
   { name: "v2 nbf in the future", token: mint(v2({ nbf: day(NOW, 10) })), expect: { ok: false, state: "invalid", reason: "not-yet-valid", features: [] } },
   { name: "v2 nbf reached", now: day(NOW, 10), token: mint(v2({ nbf: day(NOW, 10), expires: day(NOW, 400) })), expect: { ok: true, state: "valid" } },
@@ -61,10 +68,11 @@ const cases = [
 ];
 
 const doc = {
-  description: "License token vectors. A checker passes when, for every case, verifying `token` at `now` (default defaultNow) against `keys`, with `audience` when present, yields every field listed in `expect` (deep equality per field). `known` is the entitlement list the checker is built with; any other name must land in unknownFeatures and be otherwise ignored. Regenerate with node enterprise/test-vectors/generate.mjs; the key is a public test seed and signs nothing real.",
+  description: "License token vectors. A checker passes when, for every case, verifying `token` at `now` (default defaultNow) against `keys`, with `audience` when present, yields every field listed in `expect` (deep equality per field). `known` is the entitlement list the checker is built with and `registry` the full feature registry (name, label, gates, honouredBy, limits) both implementations must carry unchanged; any other name must land in unknownFeatures and be otherwise ignored. Regenerate with node enterprise/test-vectors/generate.mjs; the key is a public test seed and signs nothing real.",
   defaultNow: NOW,
   keys: { t1: pubB64 },
-  known: ["findings-server", "rbac", "scim", "saml", "evidence-signing", "audit-chain", "retention", "ha"],
+  known: FEATURE_REGISTRY.map((f) => f.name),
+  registry: FEATURE_REGISTRY,
   cases: cases.map((c) => ({ ...c, now: c.now ?? NOW })),
 };
 const text = `${JSON.stringify(doc, null, 2)}\n`;

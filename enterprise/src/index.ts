@@ -2,6 +2,7 @@
 export {
   CLOCK_SKEW_MS,
   ENTERPRISE_FEATURES,
+  FEATURE_REGISTRY,
   ENTERPRISE_URL,
   EnterpriseLicenseError,
   GRACE_DAYS,

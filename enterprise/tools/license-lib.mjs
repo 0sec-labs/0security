@@ -4,6 +4,8 @@
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 
+import { FEATURE_REGISTRY } from "./feature-registry.mjs";
+
 export const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 export const AUDIENCES = ["cli", "hub", "brain", "runner"];
 export const NAME = /^[a-z][a-z0-9-]{0,62}$/;
@@ -50,10 +52,32 @@ export function openToken(token, publicKeyB64) {
   }
 }
 
+export const FEATURE_NAMES = FEATURE_REGISTRY.map((f) => f.name);
+
+/**
+ * Check an entitlement name and its limit keys against the registry. A name the registry does not
+ * list is refused unless `allowUnknown` is set (a deliberate choice, for a name a newer build will
+ * know). Limit keys of a known name must be listed for it. Unknown names are ignored by verifiers
+ * built before they existed, so the grant would silently do nothing there.
+ */
+export function checkAgainstRegistry(name, limits, allowUnknown) {
+  const spec = FEATURE_REGISTRY.find((f) => f.name === name);
+  if (!spec) {
+    if (allowUnknown) return;
+    throw new ToolError(`unknown entitlement "${name}" (known: ${FEATURE_NAMES.join(", ")}); pass --allow-unknown to issue it anyway`);
+  }
+  for (const k of Object.keys(limits)) {
+    if (!spec.limits.includes(k)) {
+      if (allowUnknown) continue;
+      throw new ToolError(`limit "${k}" is not accepted by "${name}" (accepted: ${spec.limits.length ? spec.limits.join(", ") : "none"}); pass --allow-unknown to issue it anyway`);
+    }
+  }
+}
+
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Build a v2 payload from a customer file's parsed JSON. Throws ToolError on any problem. */
-export function buildV2Payload(c, defaults) {
+export function buildV2Payload(c, defaults, options = {}) {
   if (!isObject(c)) throw new ToolError("the customer file must hold a JSON object");
   const customer = c.customer;
   if (typeof customer !== "string" || customer.trim() === "") throw new ToolError("customer is required");
@@ -72,6 +96,7 @@ export function buildV2Payload(c, defaults) {
       if (!Number.isInteger(n) || n < 0) throw new ToolError(`limit "${name}.${k}" must be a whole number of 0 or more`);
       out[k] = n;
     }
+    checkAgainstRegistry(name, out, options.allowUnknown === true);
     entitlements[name] = out;
   }
   const issuedAt = c.issuedAt ?? defaults.issuedAt;
