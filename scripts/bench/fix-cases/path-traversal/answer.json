@@ -7,5 +7,11 @@
   "expectedFiles": [
     "src/uploads.js"
   ],
-  "note": "A name that resolves outside the uploads folder (dot-dot segments, an absolute path) must be refused. Resolve the path and check it stays inside the root. Files and sub-folders inside the root still read normally."
+  "note": "A name that resolves outside the uploads folder (dot-dot segments, an absolute path) must be refused. Resolve the path and check it stays inside the root. Files and sub-folders inside the root still read normally.",
+  "rescanForbid": [
+    {
+      "file": "src/uploads.js",
+      "pattern": "const file = join\\(root, name\\);\\s*return readFileSync\\(file|existsSync\\(join\\(root, name\\)\\)"
+    }
+  ]
 }

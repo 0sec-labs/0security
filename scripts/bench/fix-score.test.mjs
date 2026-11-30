@@ -225,6 +225,22 @@ test("patternRescan flags a file that still holds the vulnerable construct", () 
   assert.equal(patternRescan([], () => vulnerable), "not-applicable");
 });
 
+test("committed rescanForbid patterns flag the vulnerable repo and not a differently written fix", () => {
+  const casesDir = join(fileURLToPath(new URL(".", import.meta.url)), "fix-cases");
+  const forbid = (id) => JSON.parse(readFileSync(join(casesDir, id, "answer.json"), "utf8")).rescanForbid;
+  const read = (id, tree) => (f) => readFileSync(join(casesDir, id, tree, f), "utf8");
+  for (const id of ["java-path-traversal", "java-unsafe-deserialization", "open-redirect", "path-traversal"]) {
+    assert.equal(patternRescan(forbid(id), read(id, "repo")), "still-flagged", `${id}: vulnerable code`);
+    assert.equal(patternRescan(forbid(id), read(id, "solution")), "clean", `${id}: reference fix`);
+  }
+  // A different fix shape: a resolveClass allowlist instead of an input filter, a check between redirect lines.
+  assert.equal(patternRescan(forbid("java-unsafe-deserialization"), () => "new ObjectInputStream(x) { protected Class<?> resolveClass(ObjectStreamClass d) {} }"), "clean");
+  assert.equal(patternRescan(forbid("open-redirect"), () => 'if (!next) return "/";\n  if (!next.startsWith("/")) return "/";\n  return next;'), "clean");
+  // Missing authorization and prototype pollution stay without a pattern on purpose.
+  assert.equal(forbid("missing-authz"), undefined);
+  assert.equal(forbid("prototype-pollution"), undefined);
+});
+
 test("renderReferenceMarkdown says no model ran and lists every case", () => {
   const ok = { case: "a", language: "java", category: "xxe", testsBefore: true, testsAfter: true, compilesBefore: true, compilesAfter: true, exploitBefore: 1, exploitAfter: 0, rescan: "foxguard clean", problems: [] };
   const bad = { ...ok, case: "b", language: "javascript", compilesBefore: null, compilesAfter: null, exploitAfter: 1, rescan: "n/a", problems: ["x"] };

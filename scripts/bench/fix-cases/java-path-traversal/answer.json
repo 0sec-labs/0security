@@ -7,5 +7,11 @@
   "expectedFiles": [
     "src/app/DocumentStore.java"
   ],
-  "note": "A name must not reach a file outside the document folder, whether it uses dot-dot segments or is an absolute path. Reads inside the folder, including subfolders, keep working."
+  "note": "A name must not reach a file outside the document folder, whether it uses dot-dot segments or is an absolute path. Reads inside the folder, including subfolders, keep working.",
+  "rescanForbid": [
+    {
+      "file": "src/app/DocumentStore.java",
+      "pattern": "resolve\\(name\\);\\s*return Files\\.readString\\(file\\)"
+    }
+  ]
 }

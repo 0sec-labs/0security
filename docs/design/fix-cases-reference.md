@@ -1,6 +1,6 @@
 # Fix cases: reference-fix check
 
-- Date: 2026-11-26
+- Date: 2026-11-30
 - Model: none. This is not a model result and says nothing about how often `0security findings fix` succeeds.
 - Cases: 14, of which 4 Java
 
@@ -11,12 +11,12 @@ Each row runs the case's own checks twice: on the vulnerable project and with th
 | command-injection | javascript | command-injection | yes | yes | n/a | n/a | works | blocked | foxguard clean | yes |
 | hardcoded-secret | javascript | hardcoded-secret | yes | yes | n/a | n/a | works | blocked | foxguard clean | yes |
 | java-command-injection | java | command-injection | yes | yes | yes | yes | works | blocked | foxguard clean | yes |
-| java-path-traversal | java | path-traversal | yes | yes | yes | yes | works | blocked | n/a | yes |
-| java-unsafe-deserialization | java | deserialization | yes | yes | yes | yes | works | blocked | n/a | yes |
+| java-path-traversal | java | path-traversal | yes | yes | yes | yes | works | blocked | pattern clean | yes |
+| java-unsafe-deserialization | java | deserialization | yes | yes | yes | yes | works | blocked | pattern clean | yes |
 | java-xxe | java | xxe | yes | yes | yes | yes | works | blocked | foxguard clean | yes |
 | missing-authz | javascript | missing-authorization | yes | yes | n/a | n/a | works | blocked | n/a | yes |
-| open-redirect | javascript | open-redirect | yes | yes | n/a | n/a | works | blocked | n/a | yes |
-| path-traversal | javascript | path-traversal | yes | yes | n/a | n/a | works | blocked | n/a | yes |
+| open-redirect | javascript | open-redirect | yes | yes | n/a | n/a | works | blocked | pattern clean | yes |
+| path-traversal | javascript | path-traversal | yes | yes | n/a | n/a | works | blocked | pattern clean | yes |
 | prototype-pollution | javascript | prototype-pollution | yes | yes | n/a | n/a | works | blocked | n/a | yes |
 | sqli | javascript | sql-injection | yes | yes | n/a | n/a | works | blocked | foxguard clean | yes |
 | ssrf-allowlist | javascript | ssrf | yes | yes | n/a | n/a | works | blocked | pattern clean | yes |
