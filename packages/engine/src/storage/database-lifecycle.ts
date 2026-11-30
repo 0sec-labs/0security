@@ -4,7 +4,8 @@ import { homeStateDir } from "../shared/index.js";
 import { ensureDatabaseDirectory } from "./db-directory.js";
 import { and, or } from "drizzle-orm";
 import { join } from "node:path";
-import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, renameSync, rmSync, type Stats } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readSync, renameSync, rmSync, type Stats } from "node:fs";
+import { acquireDatabaseMaintenance, type DatabaseOwnershipDeps } from "./database-ownership.js";
 
 
 export const DEFAULT_DB_DIR = homeStateDir();
@@ -18,13 +19,9 @@ export function resolveOsecDbPath(dbPath?: string): string {
 }
 
 
-/** A lock with no owner evidence is only treated as stale after this long. */
-export const STALE_LOCK_MS = 5 * 60_000;
-
-export interface ResetDatabaseDeps {
-  /** Signal-0 probe; defaults to process.kill. Injectable for tests. */
-  probe?: (pid: number) => void;
-  now?: () => number;
+export interface ResetDatabaseDeps extends DatabaseOwnershipDeps {
+  /** Filesystem rename; injectable to exercise rollback behavior. */
+  rename?: (from: string, to: string) => void;
 }
 
 function lstatOrNull(path: string): Stats | null {
@@ -35,61 +32,36 @@ function lstatOrNull(path: string): Stats | null {
   }
 }
 
-/** PID recorded by a lock owner, if any (`<lock>/pid`, or a numeric lock file). */
-function readLockOwnerPid(lockPath: string, stat: Stats): number | undefined {
-  try {
-    const file = stat.isDirectory() ? `${lockPath}/pid` : lockPath;
-    if (stat.isDirectory() ? lstatSync(file).isSymbolicLink() : false) return undefined;
-    const text = readFileSync(file, "utf8").trim();
-    if (!/^\d{1,10}$/.test(text)) return undefined;
-    const pid = Number(text);
-    return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
-  } catch { return undefined; }
-}
-
-/** ESRCH means no such process; success and EPERM both mean it exists. */
-function isProcessAlive(pid: number, probe: (pid: number) => void): boolean {
-  try { probe(pid); return true; }
-  catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-}
-
 export function assertOsecDatabaseMutationAllowed(
   path: string,
   operation: "reset" | "repair",
-  deps: ResetDatabaseDeps = {},
 ): Stats | null {
-  const probe = deps.probe ?? ((pid: number) => { process.kill(pid, 0); });
-  const now = deps.now ?? Date.now;
-
   const baseStat = lstatOrNull(path);
   if (baseStat && !baseStat.isFile() && !baseStat.isSymbolicLink()) {
     throw new Error(`Refusing to ${operation} ${path}: the database path is not a regular file (is it a directory?). Check ZERO_DB_PATH / --db-path.`);
   }
 
-  const lockPath = `${path}.lock`;
-  const lockStat = lstatOrNull(lockPath);
-  if (lockStat && !lockStat.isSymbolicLink()) {
-    const owner = readLockOwnerPid(lockPath, lockStat);
-    const live = owner !== undefined
-      ? isProcessAlive(owner, probe)
-      : now() - lockStat.mtimeMs < STALE_LOCK_MS;
-    if (live) {
-      throw new Error(
-        owner !== undefined
-          ? `Refusing to ${operation} ${path}: process ${owner} holds ${lockPath}. Stop it and retry.`
-          : `Refusing to ${operation} ${path}: ${lockPath} was modified recently and may be held by a running process. Stop other 0 processes and retry.`,
-      );
-    }
-  }
-  return lockStat;
+  return lstatOrNull(`${path}.lock`);
+}
+
+export function withOsecDatabaseMutation<T>(
+  path: string,
+  operation: "reset" | "repair",
+  deps: ResetDatabaseDeps,
+  mutate: (lockStat: Stats | null) => T,
+): T {
+  const release = acquireDatabaseMaintenance(path, operation, deps);
+  try { return mutate(assertOsecDatabaseMutationAllowed(path, operation)); }
+  finally { release(); }
 }
 
 /**
  * Explicit, destructive reset of the database and its sidecars.
  *
  * Refuses to touch anything when the base path is a directory or other
- * non-file, or when a live process holds the `.lock`. Symlinks are removed as
- * links, never followed. `-journal` is removed only when no live holder exists.
+ * non-file, or when another live process has registered the database open.
+ * Symlinks are removed as links, never followed. Sidecars are removed only
+ * while the exclusive maintenance claim prevents new database opens.
  * Recursive removal applies solely to the `.lock` path (node-sqlite3-wasm uses a
  * lock directory), never to the database path.
  */
@@ -97,16 +69,19 @@ export function resetOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {})
   const path = resolveOsecDbPath(dbPath);
 
   ensureDatabaseDirectory(path);
-  const lockStat = assertOsecDatabaseMutationAllowed(path, "reset", deps);
+  return withOsecDatabaseMutation(path, "reset", deps, lockStat => {
+    resetOsecDatabaseFiles(path, lockStat);
+    return path;
+  });
+}
 
+export function resetOsecDatabaseFiles(path: string, lockStat: Stats | null): void {
   for (const suffix of ["", "-wal", "-shm", "-journal"]) {
     // force swallows ENOENT; non-recursive removes symlinks as links and fails on directories.
     rmSync(`${path}${suffix}`, { force: true });
   }
   const lockPath = `${path}.lock`;
   if (lockStat) rmSync(lockPath, { force: true, recursive: true });
-
-  return path;
 }
 
 
@@ -115,25 +90,35 @@ export function timestampTag(): string {
 }
 
 
-export function backupCorruptDatabase(path: string): string | null {
-  if (!existsSync(path)) return null;
-
+export function backupCorruptDatabase(path: string, deps: ResetDatabaseDeps = {}): string | null {
   const backupPath = `${path}.corrupt-${timestampTag()}`;
-  renameSync(path, backupPath);
-
-  for (const suffix of ["-wal", "-shm", "-journal", ".lock"]) {
+  const rename = deps.rename ?? renameSync;
+  const moved: string[] = [];
+  for (const suffix of ["", "-wal", "-shm", "-journal", ".lock"]) {
     const candidate = `${path}${suffix}`;
     if (!existsSync(candidate)) continue;
     try {
-      renameSync(candidate, `${backupPath}${suffix}`);
-    } catch {
+      rename(candidate, `${backupPath}${suffix}`);
+      moved.push(suffix);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       if (suffix === ".lock") {
+        // The VFS lock is disposable coordination state, not database data.
         rmSync(candidate, { recursive: true, force: true });
+        continue;
       }
+      const rollbackFailures: unknown[] = [];
+      for (const movedSuffix of moved.reverse()) {
+        try { rename(`${backupPath}${movedSuffix}`, `${path}${movedSuffix}`); }
+        catch (rollbackError) { rollbackFailures.push(rollbackError); }
+      }
+      if (rollbackFailures.length > 0) {
+        throw new AggregateError([error, ...rollbackFailures], `Failed to back up ${candidate}; rollback was incomplete.`);
+      }
+      throw new Error(`Failed to back up ${candidate}; all moved files were restored.`, { cause: error });
     }
   }
-
-  return backupPath;
+  return moved.length > 0 ? backupPath : null;
 }
 
 

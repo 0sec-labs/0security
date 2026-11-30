@@ -16,6 +16,7 @@ describe.skipIf(process.platform === "win32")("disk database creation permission
       try {
         const modulePath = join(root, "shim.mjs");
         writeFileSync(modulePath, stripTypeScriptTypes(readFileSync(new URL("./wasm-shim.ts", import.meta.url), "utf8")));
+        writeFileSync(join(root, "database-ownership.js"), stripTypeScriptTypes(readFileSync(new URL("./database-ownership.ts", import.meta.url), "utf8")));
         symlinkSync(new URL("../../node_modules", import.meta.url), join(root, "node_modules"));
         const script = `
           import { createShimmedDatabase } from ${JSON.stringify(pathToFileURL(modulePath).href)};

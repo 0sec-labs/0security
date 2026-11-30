@@ -1,11 +1,69 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { osecDB } from "./database.js";
+import { acquireDatabaseMaintenance } from "./database-ownership.js";
 import { createShimmedDatabase } from "./wasm-shim.js";
 
+const pkgDir = resolve(import.meta.dirname, "../..");
+const maintenanceChild = resolve(import.meta.dirname, "__fixtures__/maintenance-holder-child.ts");
+
 describe("ordinary database open preserves existing storage", () => {
+  it("opens read-only when the database directory cannot accept owner records", () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-readonly-owner-"));
+    const path = join(dir, "test.db");
+    new osecDB(path).close();
+    chmodSync(dir, 0o500);
+    try {
+      const reader = new osecDB(path, { readOnly: true });
+      try {
+        expect(existsSync(`${path}.owners`)).toBe(false);
+        chmodSync(dir, 0o700);
+        expect(() => acquireDatabaseMaintenance(path, "repair")).toThrow(/this process still has the database open/);
+      } finally { reader.close(); }
+      const release = acquireDatabaseMaintenance(path, "repair");
+      release();
+    } finally {
+      chmodSync(dir, 0o700);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an opener while a real process holds the exclusive maintenance claim", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "0-maintenance-open-"));
+    const path = join(dir, "test.db");
+    new osecDB(path).close();
+    const child = spawn(process.execPath, ["--import", "tsx", maintenanceChild, path], {
+      cwd: pkgDir,
+      env: { PATH: process.env["PATH"] ?? "", HOME: dir },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let error = "";
+    child.stderr.on("data", chunk => { error += String(chunk); });
+    try {
+      await new Promise<void>((ready, reject) => {
+        child.stdout.on("data", chunk => { if (String(chunk).includes("READY")) ready(); });
+        child.once("error", reject);
+        child.once("close", code => reject(new Error(`maintenance child exited before READY (${code}): ${error}`)));
+      });
+      expect(() => new osecDB(path)).toThrow(/maintenance is in progress/);
+      expect(existsSync(path)).toBe(true);
+      const exited = new Promise<void>(resolveExit => child.once("close", () => resolveExit()));
+      child.stdin.end("release\n");
+      await exited;
+      expect(() => new osecDB(path).close()).not.toThrow();
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const killed = new Promise<void>(resolveExit => child.once("close", () => resolveExit()));
+        child.kill("SIGKILL");
+        await killed;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it.each([false, true])("rejects unsupported WAL without modifying header or sidecars (readOnly=%s)", readOnly => {
     const dir = mkdtempSync(join(tmpdir(), "0-wal-preserve-"));
     const path = join(dir, "test.db");

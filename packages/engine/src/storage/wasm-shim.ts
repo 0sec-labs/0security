@@ -52,6 +52,7 @@ import {
 } from "drizzle-orm/relations";
 import { createRequire } from "node:module";
 import { closeSync, openSync } from "node:fs";
+import { registerDatabaseOwner } from "./database-ownership.js";
 
 /**
  * Detect the Bun runtime. We check both the global `Bun` object and
@@ -194,9 +195,12 @@ class StatementShim {
  */
 export class ShimmedDatabase {
   private readonly engine: RawDatabase;
+  private readonly releaseOwner: () => void;
+  private closed = false;
 
-  constructor(engine: RawDatabase) {
+  constructor(engine: RawDatabase, releaseOwner: () => void = () => undefined) {
     this.engine = engine;
+    this.releaseOwner = releaseOwner;
   }
 
   prepare(sql: string): StatementShim {
@@ -247,7 +251,10 @@ export class ShimmedDatabase {
   }
 
   close(): void {
-    this.engine.close();
+    if (this.closed) return;
+    this.closed = true;
+    try { this.engine.close(); }
+    finally { this.releaseOwner(); }
   }
 
   get inTransaction(): boolean {
@@ -403,16 +410,22 @@ function createBunEngine(path: string, readOnly = false): RawDatabase {
 
 export function createShimmedDatabase(path: string, options: { readOnly?: boolean } = {}): ShimmedDatabase {
   const readOnly = options.readOnly === true;
+  const releaseOwner = registerDatabaseOwner(path, { readOnly });
   // Reserve ordinary disk files privately before either engine can create them
   // with its own defaults. Exclusive creation leaves existing/read-only files
   // untouched and avoids a window with broader permissions. SQLite special
   // names and URI options retain their engine-defined memory/temp semantics.
-  if (!readOnly && path && path !== ":memory:" && !path.startsWith("file:")) {
-    try { closeSync(openSync(path, "wx", 0o600)); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  try {
+    if (!readOnly && path && path !== ":memory:" && !path.startsWith("file:")) {
+      try { closeSync(openSync(path, "wx", 0o600)); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    }
+    const engine = isBunRuntime() ? createBunEngine(path, readOnly) : createWasmEngine(path, readOnly);
+    return new ShimmedDatabase(engine, releaseOwner);
+  } catch (error) {
+    releaseOwner();
+    throw error;
   }
-  const engine = isBunRuntime() ? createBunEngine(path, readOnly) : createWasmEngine(path, readOnly);
-  return new ShimmedDatabase(engine);
 }
 
 /**

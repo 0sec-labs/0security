@@ -27,10 +27,11 @@ import {
   resolveOsecDbPath,
   resetOsecDatabase,
   backupCorruptDatabase,
-  assertOsecDatabaseMutationAllowed,
   assertDatabaseEngineCompatibility,
   ensureDatabaseHealthy,
   explainDatabaseOpenError,
+  resetOsecDatabaseFiles,
+  withOsecDatabaseMutation,
 } from "./database-lifecycle.js";
 import type { ResetDatabaseDeps } from "./database-lifecycle.js";
 import { SCHEMA_TABLES_SQL, SCHEMA_INDEXES_SQL, migrateLegacySchema } from "./schema-migrations.js";
@@ -50,6 +51,7 @@ import type { TriageDetails } from "./repositories/finding-repository.js";
 import { createRepositories, type Repositories } from "./repositories/index.js";
 import type { ScanRepository } from "./repositories/scan-repository.js";
 import type { FindingHistoryInput, FindingHistoryRow, IngestFindingsInput, IngestFindingsResult, OrgFindingRow } from "./repositories/findings-server-repository.js";
+import { openDuringDatabaseMaintenance } from "./database-ownership.js";
 
 export type { FindingHistoryAction, FindingHistoryInput, FindingHistoryRow, IngestFindingsInput, IngestFindingsResult, OrgFindingRow } from "./repositories/findings-server-repository.js";
 
@@ -75,15 +77,17 @@ export function repairOsecDatabase(dbPath?: string, deps: ResetDatabaseDeps = {}
   const path = resolveOsecDbPath(dbPath);
 
   ensureDatabaseDirectory(path);
-  assertOsecDatabaseMutationAllowed(path, "repair", deps);
+  return withOsecDatabaseMutation(path, "repair", deps, lockStat => {
+    const backupPath = backupCorruptDatabase(path, deps) ?? undefined;
+    resetOsecDatabaseFiles(path, lockStat);
 
-  const backupPath = backupCorruptDatabase(path) ?? undefined;
-  resetOsecDatabase(path, deps);
+    openDuringDatabaseMaintenance(path, () => {
+      const db = new osecDB(path);
+      db.close();
+    });
 
-  const db = new osecDB(path);
-  db.close();
-
-  return { path, backupPath };
+    return { path, backupPath };
+  });
 }
 
 export class osecDB {
