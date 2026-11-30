@@ -1,10 +1,10 @@
 // `0 config get audit` — the local append-only log of privileged actions, as on the web Settings > Audit log page.
-import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, openSync, readFileSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import type { Command } from "commander";
 import { VERSION } from "@0/engine/shared";
-import { AUDIT_EXPORT_FORMATS, auditCheckpointHashAt, checkAuditChainFile, formatAuditChainFile, formatAuditEvent, listAudit, parseAuditTime, planAuditPrune, pruneAuditLog, queryAuditChainRows, queryAuditEvents, resolveOsecDbPath, verifyAuditLog, type AuditEvent, type AuditExportFormat, type AuditRangeQuery } from "@0/engine/storage";
-import { auditProofRefusal, auditPruneRefusal } from "../enterprise-bridge.js";
+import { AUDIT_EXPORT_FORMATS, auditCheckpointHashAt, checkAuditChainFile, formatAuditChainFile, formatAuditEvent, listAudit, parseAuditTime, planAuditPrune, pruneAuditLog, queryAuditChainRows, queryAuditEvents, resolveOsecDbPath, verifyAuditLog, type AuditChainRow, type AuditEvent, type AuditExportFormat, type AuditRangeQuery } from "@0/engine/storage";
+import { AuditRequestError, auditProofExport, auditPrune, type AuditChainSource } from "../enterprise-bridge.js";
 import { printJson, renderTable, sinks, UsageError, type ConsoleCommandDeps, type JsonOption } from "./console-support.js";
 
 export interface AuditLogOptions extends JsonOption { q?: string; limit?: string; before?: string }
@@ -59,6 +59,17 @@ const sleepUnlessAborted = (ms: number, signal: AbortSignal): Promise<void> => n
   signal.addEventListener("abort", done, { once: true });
 });
 
+/** The free chain helpers from the open engine, handed to the license-gated enterprise code. */
+const chainSource: AuditChainSource<AuditChainRow, { dbPath: string }> = {
+  queryRows: (query, target) => queryAuditChainRows(query, target),
+  formatFile: formatAuditChainFile,
+  checkFile: checkAuditChainFile,
+  planPrune: planAuditPrune,
+  pruneLog: pruneAuditLog,
+};
+
+const asUsage = (error: unknown): unknown => error instanceof AuditRequestError ? new UsageError(error.message) : error;
+
 /** Writes the audit log as NDJSON, CEF or RFC 5424 syslog lines, oldest first. Exit 0 ok, 1 failure, 2 usage. */
 export async function runAuditExport(options: AuditExportOptions, deps: AuditExportDeps = {}): Promise<void> {
   const io = sinks(deps);
@@ -80,20 +91,18 @@ export async function runAuditExport(options: AuditExportOptions, deps: AuditExp
     if (options.follow && (range.until || limit)) throw new UsageError("--follow cannot be combined with --until or --limit.");
 
     if (options.withProof) {
-      const refusal = (deps.license?.proofRefusal ?? auditProofRefusal)();
-      if (refusal) throw new UsageError(refusal);
-      if (format !== "ndjson") throw new UsageError("--with-proof writes NDJSON only. Leave out --format.");
-      if (options.follow || types.length) throw new UsageError("--with-proof cannot be combined with --follow or --type: the proof needs an unbroken run of events.");
-      const rows = queryAuditChainRows({ ...(range.since ? { since: range.since } : {}), ...(range.until ? { until: range.until } : {}), ...(range.limit ? { limit: range.limit } : {}) }, { dbPath: resolveOsecDbPath(deps.dbPath) });
-      for (let i = 1; i < rows.length; i++) if (rows[i]!.id !== rows[i - 1]!.id + 1) throw new UsageError("The events in that time range are not one unbroken run, so no proof can be made. Use a wider range.");
-      const text = formatAuditChainFile(rows, now.toISOString());
+      // The paid part (license check, unbroken-run check, proof text) is in enterprise/src/audit/chain.ts.
+      let proof;
+      try {
+        proof = auditProofExport(chainSource, { dbPath: resolveOsecDbPath(deps.dbPath) }, { format, follow: Boolean(options.follow), hasTypeFilter: types.length > 0, range, createdAt: now.toISOString(), ...(deps.license ? { refusal: deps.license.proofRefusal } : {}) });
+      } catch (error) { throw asUsage(error); }
+      const { text } = proof;
       if (options.output) {
         fd = openSync(options.output, "w", 0o600);
         try { chmodSync(options.output, 0o600); } catch { /* not supported on this file system */ }
         writeSync(fd, text);
       } else io.out(text.trimEnd());
-      const trailer = JSON.parse(text.trimEnd().split("\n").at(-1)!) as { rows: number; headHash: string | null };
-      io.err(`${options.output ? `Wrote ${trailer.rows} chained event${trailer.rows === 1 ? "" : "s"} with proof to ${options.output}. ` : ""}Head hash: ${trailer.headHash ?? "none"}. Check the file with: 0security config audit-verify --file <file>`);
+      io.err(`${options.output ? `Wrote ${proof.rows} chained event${proof.rows === 1 ? "" : "s"} with proof to ${options.output}. ` : ""}Head hash: ${proof.headHash ?? "none"}. Check the file with: 0security config audit-verify --file <file>`);
       io.exit(0);
       return;
     }
@@ -209,31 +218,18 @@ export interface AuditPruneDeps extends ConsoleCommandDeps, AuditLicenseDeps { n
 export function runAuditPrune(options: AuditPruneOptions, deps: AuditPruneDeps = {}): void {
   const io = sinks(deps);
   try {
-    const refusal = (deps.license?.pruneRefusal ?? auditPruneRefusal)();
-    if (refusal) throw new UsageError(refusal);
-    if (!options.olderThan) throw new UsageError("--older-than <time> is required: a duration such as 365d, or a date.");
-    if (!options.archive) throw new UsageError("--archive <file> is required: old events are written there before they are removed.");
-    let cutoff: string;
-    try { cutoff = parseAuditTime(options.olderThan, deps.now?.() ?? new Date()); } catch (error) { throw new UsageError(error instanceof Error ? error.message : "Invalid time."); }
-    const target = { dbPath: resolveOsecDbPath(deps.dbPath) };
-    const plan = planAuditPrune(cutoff, target);
-    if (!plan.length) { io.out(`No events older than ${cutoff}. Nothing to do.`); io.exit(0); return; }
-    const span = `${plan.length} event${plan.length === 1 ? "" : "s"} (ids ${plan[0]!.id} to ${plan.at(-1)!.id}) older than ${cutoff}`;
-    if (!options.yes) {
-      io.out(`Would write ${span} to ${options.archive} and remove them from the log. Run again with --yes to do it.`);
+    // The paid part (license check, archive written and read back, then removal) is in enterprise/src/audit/chain.ts.
+    let outcome;
+    try {
+      outcome = auditPrune(chainSource, { dbPath: resolveOsecDbPath(deps.dbPath) }, { ...options, parseTime: parseAuditTime, now: deps.now ?? (() => new Date()), ...(deps.license ? { refusal: deps.license.pruneRefusal } : {}) });
+    } catch (error) { throw asUsage(error); }
+    if (outcome.kind === "nothing") { io.out(`No events older than ${outcome.cutoff}. Nothing to do.`); io.exit(0); return; }
+    if (outcome.kind === "plan") {
+      io.out(`Would write ${outcome.span} to ${outcome.archive} and remove them from the log. Run again with --yes to do it.`);
       io.exit(0);
       return;
     }
-    if (existsSync(options.archive)) throw new UsageError(`'${options.archive}' already exists. Choose a new file name: an archive is never overwritten.`);
-    const created = (deps.now?.() ?? new Date()).toISOString();
-    const result = pruneAuditLog(cutoff, rows => {
-      const text = formatAuditChainFile(rows, created);
-      const fd = openSync(options.archive!, "wx", 0o600);
-      try { writeSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
-      // Read it back before anything is removed: a bad archive must not cost the events.
-      const check = checkAuditChainFile(readFileSync(options.archive!, "utf8"));
-      if (!check.ok) throw new Error(`The archive did not verify (${check.firstBreak?.reason ?? "unknown"}). Nothing was removed.`);
-    }, target);
+    const result = { pruned: outcome.pruned, throughId: outcome.throughId, throughHash: outcome.throughHash };
     io.out(`Archived ${result.pruned} event${result.pruned === 1 ? "" : "s"} to ${options.archive} and removed them from the log.`);
     if (result.throughHash) io.out(`Archive head hash: ${result.throughHash}. The log now continues from a rotation checkpoint at id ${result.throughId}.`);
     io.out("Keep the archive: it is the only copy of those events. Check it any time with: 0security config audit-verify --file <archive>");

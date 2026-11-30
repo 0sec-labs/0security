@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { EvidenceKeyError, auditProofRefusal as licenseAuditProofRefusal, auditPruneRefusal as licenseAuditPruneRefusal, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, parseIdpMetadata, requireFeature, signEvidenceStatement, type DsseEnvelope, type EnterpriseFeature, type FeatureMode, type LicenseStatus, type SamlIdentity } from "@0/enterprise";
+import { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
@@ -69,16 +69,6 @@ export { scimFixtures, ScimError, applyPatch, errorFrom, matchesFilter, paginate
 export { BUILT_IN_ROLES, PERMISSIONS, ROUTE_RULES, decideRoute, nearestBuiltInRole, parseScope, repoOfTarget, resolveRoles, roleFromGroups, routePermission, scopePatterns, targetFilter } from "@0/enterprise";
 export type { Permission, RoleDefinition, RoleScope, RouteDecision } from "@0/enterprise";
 
-/** Audit export with chain proof (paid). It is a read, so it keeps working after the license expires. Null when allowed. */
-export function auditProofRefusal(): string | null {
-  return licenseAuditProofRefusal(process.env, new Date());
-}
-
-/** Retention: archive, then remove old audit events (paid write). Null when allowed. */
-export function auditPruneRefusal(): string | null {
-  return licenseAuditPruneRefusal(process.env, new Date());
-}
-
 /**
  * The raw license token for the hosted attack generation service, or undefined. Only a token that verifies
  * (valid or in grace, and for the brain audience when it names one) is returned. The caller must send it to
@@ -93,4 +83,17 @@ export function brainLicenseToken(env: NodeJS.ProcessEnv = process.env, now: Dat
   } catch {
     return undefined;
   }
+}
+
+// The paid audit logic (export with proof, retention) lives in enterprise/src/audit/chain.ts. These pass it through;
+// the free chain helpers come from the caller, and the license is checked inside the enterprise code.
+export { AuditRequestError };
+export type { AuditChainSource, ProofExport, ProofExportRequest, PruneOutcome, PruneRequest };
+
+export function auditProofExport<Row extends { id: number }, Target>(source: AuditChainSource<Row, Target>, target: Target, request: ProofExportRequest): ProofExport {
+  return buildAuditProofExport(source, target, request);
+}
+
+export function auditPrune<Row extends { id: number }, Target>(source: AuditChainSource<Row, Target>, target: Target, request: PruneRequest): PruneOutcome {
+  return pruneAuditWithArchive(source, target, request);
 }
