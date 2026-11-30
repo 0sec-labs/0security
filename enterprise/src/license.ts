@@ -9,19 +9,40 @@
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 
-/** The single list of paid features. Add a name here and nowhere else. */
-export const ENTERPRISE_FEATURES = [
-  "findings-server",
-  "rbac",
-  "scim",
-  "saml",
-  "evidence-signing",
-  "audit-chain",
-  "retention",
-  "ha",
+/**
+ * The feature registry: every entitlement name a token may carry, what it gates, which component
+ * honours it (`honouredBy`, token audiences) and which limit keys it accepts. This is the single
+ * list; enterprise/tools/feature-registry.mjs and the closed entitlements package carry the same
+ * entries and tests fail when they drift. Documented in enterprise/FEATURES.md.
+ * A name a build does not list is ignored and reported in `unknownFeatures`.
+ */
+export const FEATURE_REGISTRY = [
+  { name: "findings-server", label: "the shared findings server", gates: "Shared findings server with a team workspace.", honouredBy: ["cli"], limits: [] },
+  { name: "rbac", label: "role-based access control", gates: "Roles and permissions in the findings server.", honouredBy: ["cli"], limits: [] },
+  { name: "scim", label: "SCIM provisioning", gates: "SCIM user and group provisioning for the findings server.", honouredBy: ["cli"], limits: [] },
+  { name: "saml", label: "SAML sign-in", gates: "SAML 2.0 sign-in for the findings server.", honouredBy: ["cli"], limits: [] },
+  { name: "evidence-signing", label: "evidence signing", gates: "Signing of evidence bundles with the customer key.", honouredBy: ["cli"], limits: [] },
+  { name: "audit-chain", label: "the tamper-evident audit log", gates: "Audit export with chain proof.", honouredBy: ["cli"], limits: [] },
+  { name: "retention", label: "retention policies", gates: "Audit and findings retention pruning.", honouredBy: ["cli"], limits: [] },
+  { name: "ha", label: "high availability with a shared database", gates: "Several server replicas on one PostgreSQL database.", honouredBy: ["cli"], limits: ["nodes"] },
+  { name: "bb-managed", label: "the managed Bitbucket integration", gates: "Hosted Bitbucket Cloud integration that runs scans for connected repositories.", honouredBy: ["hub"], limits: ["repos"] },
+  { name: "bb-runner", label: "the customer-hosted runner", gates: "Runner that executes Bitbucket scans inside the customer network.", honouredBy: ["runner", "hub"], limits: ["repos", "runsPerMonth"] },
+  { name: "org-scans", label: "organisation-wide scans", gates: "Scheduled scans across many repositories of an organisation.", honouredBy: ["hub"], limits: ["repos", "runsPerMonth"] },
+  { name: "managed-runs", label: "metered scan runs", gates: "Scan runs executed and metered by the hosted service.", honouredBy: ["hub", "runner"], limits: ["runsPerMonth"] },
+  { name: "fleet", label: "the central dashboard", gates: "Central dashboard over the repositories and scans of an organisation.", honouredBy: ["hub"], limits: ["repos", "seats"] },
+  { name: "sso", label: "hosted single sign-on", gates: "Single sign-on for the hosted dashboard.", honouredBy: ["hub"], limits: ["seats"] },
+  { name: "org-roles", label: "organisation roles", gates: "Roles and permissions across an organisation in the hosted dashboard.", honouredBy: ["hub"], limits: ["seats"] },
+  { name: "org-audit", label: "the organisation audit log", gates: "Audit log of actions across an organisation in the hosted dashboard.", honouredBy: ["hub"], limits: [] },
+  { name: "policy-distribution", label: "policy distribution", gates: "Central policy set that the hub distributes to repositories and CLIs.", honouredBy: ["hub", "cli"], limits: ["repos"] },
+  { name: "ticket-sync", label: "ticket sync", gates: "Syncing findings to the customer ticket tracker.", honouredBy: ["hub"], limits: ["ticketSyncsPerMonth"] },
+  { name: "evidence-countersign", label: "evidence countersigning", gates: "Hosted countersignature on evidence bundles.", honouredBy: ["hub"], limits: [] },
+  { name: "brain", label: "hosted attack generation", gates: "Calls to the hosted attack-generation service.", honouredBy: ["brain"], limits: ["callsPerDay", "callsPerWindow", "brainCallsPerMonth", "maxBodyBytes", "nextMoveMaxBodyBytes"] },
 ] as const;
 
-export type EnterpriseFeature = (typeof ENTERPRISE_FEATURES)[number];
+export type EnterpriseFeature = (typeof FEATURE_REGISTRY)[number]["name"];
+
+/** The names of the registry, in registry order. */
+export const ENTERPRISE_FEATURES: readonly EnterpriseFeature[] = FEATURE_REGISTRY.map((f) => f.name);
 
 /** Where to get a license key. */
 export const ENTERPRISE_URL = "https://0.security/enterprise/";
@@ -342,16 +363,7 @@ export function entitlementLimit(lic: Pick<LicenseVerdict, "entitlements">, name
   return limits !== undefined && Object.prototype.hasOwnProperty.call(limits, limit) ? limits[limit] : undefined;
 }
 
-const FEATURE_LABELS: Record<EnterpriseFeature, string> = {
-  "findings-server": "the shared findings server",
-  rbac: "role-based access control",
-  scim: "SCIM provisioning",
-  saml: "SAML sign-in",
-  "evidence-signing": "evidence signing",
-  "audit-chain": "the tamper-evident audit log",
-  retention: "retention policies",
-  ha: "high availability with a shared database",
-};
+const FEATURE_LABELS: Record<string, string> = Object.fromEntries(FEATURE_REGISTRY.map((f) => [f.name, f.label]));
 
 /** User-facing message for a feature that is not available, or null when it is. */
 export function requireFeature(name: EnterpriseFeature, env: Env = process.env, now: Date = new Date(), keys: PublicKeys = PRODUCTION_PUBLIC_KEYS): string | null {

@@ -5,10 +5,13 @@
 // Keep a ledger of issued ids and rids outside this repository (see enterprise/tools/README.md).
 //
 // v2 (default), from a customer file:
-//   node enterprise/tools/issue-license.mjs --key <private-key-file> --customer-file acme.json [--id <id>] [--kid k2] [--issued <iso>]
+//   node enterprise/tools/issue-license.mjs --key <private-key-file> --customer-file acme.json [--id <id>] [--kid k2] [--issued <iso>] [--allow-unknown]
 //   acme.json: { "customer": "Acme", "plan": "team", "seats": 25, "aud": ["cli","hub"],
 //                "entitlements": { "saml": {}, "bb-managed": { "repos": 200 } }, "term": "annual" }
 //   term is monthly (35 days) or annual (400 days); or give "expires". Optional: id, rid, kid, nbf, issuedAt.
+//
+// Entitlement names and limit keys are checked against enterprise/tools/feature-registry.mjs. A name or
+// key outside it is refused unless --allow-unknown is given; older verifiers ignore such names.
 //
 // v1 (kept for tokens older components still read):
 //   node enterprise/tools/issue-license.mjs --key <private-key-file> --customer <name> --seats <n> \
@@ -17,22 +20,22 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
-import { ISO, ToolError, buildV2Payload, isoNow, readPrivateKey, signToken } from "./license-lib.mjs";
+import { FEATURE_NAMES, ISO, ToolError, buildV2Payload, isoNow, readPrivateKey, signToken } from "./license-lib.mjs";
 
-const FEATURES = ["findings-server", "rbac", "scim", "saml", "evidence-signing", "audit-chain", "retention", "ha"];
+const FEATURES = FEATURE_NAMES;
 
 function fail(message) {
   console.error(`error: ${message}`);
   process.exit(2);
 }
 
-function buildV1(values) {
+function buildV1(values, allowUnknown) {
   if (!values.customer) throw new ToolError("--customer is required");
   const seats = Number(values.seats);
   if (!Number.isInteger(seats) || seats < 1) throw new ToolError("--seats must be a whole number of 1 or more");
   const features = (values.features ?? "").split(",").map((f) => f.trim()).filter(Boolean);
   if (features.length === 0) throw new ToolError(`--features is required (${FEATURES.join(", ")})`);
-  for (const f of features) if (!FEATURES.includes(f)) throw new ToolError(`unknown feature "${f}" (known: ${FEATURES.join(", ")})`);
+  for (const f of features) if (!FEATURES.includes(f) && !allowUnknown) throw new ToolError(`unknown feature "${f}" (known: ${FEATURES.join(", ")}); pass --allow-unknown to issue it anyway`);
   const issuedAt = values.issued ?? isoNow();
   if (!values.expires || !ISO.test(values.expires)) throw new ToolError("--expires must be an ISO UTC time like 2027-12-01T00:00:00Z");
   if (!ISO.test(issuedAt)) throw new ToolError("--issued must be an ISO UTC time");
@@ -53,9 +56,11 @@ try {
       issued: { type: "string" },
       id: { type: "string" },
       kid: { type: "string" },
+      "allow-unknown": { type: "boolean" },
     },
     strict: true,
   });
+  const allowUnknown = values["allow-unknown"] === true;
   let payload;
   if (values["customer-file"]) {
     for (const flag of ["customer", "seats", "features", "expires"]) if (values[flag] !== undefined) throw new ToolError(`--${flag} belongs to v1; put it in the customer file`);
@@ -65,9 +70,9 @@ try {
     } catch {
       throw new ToolError("could not read JSON from --customer-file");
     }
-    payload = buildV2Payload(file, { issuedAt: values.issued ?? isoNow(), id: values.id ?? `lic_${randomBytes(8).toString("hex")}`, kid: values.kid ?? "k2" });
+    payload = buildV2Payload(file, { issuedAt: values.issued ?? isoNow(), id: values.id ?? `lic_${randomBytes(8).toString("hex")}`, kid: values.kid ?? "k2" }, { allowUnknown });
   } else {
-    payload = buildV1(values);
+    payload = buildV1(values, allowUnknown);
   }
   const token = signToken(payload, readPrivateKey(values.key));
   process.stdout.write(`${token}\n`);
