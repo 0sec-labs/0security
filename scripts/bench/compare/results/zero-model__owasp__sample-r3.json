@@ -1,0 +1,693 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "owasp",
+  "unit": "sample-r3",
+  "split": null,
+  "date": "2026-11-30T04:46:11.514Z",
+  "status": "complete",
+  "seconds": 305.27,
+  "tokens": 2948216,
+  "costUsd": 0.09659840000000001,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 10 of 10 entry points; 13 of 13 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/OWASP-Benchmark/BenchmarkJava",
+    "tag": "1.2beta",
+    "sha": "2734ae486356765ea4e45393a28e20bcb5047f8c",
+    "csvSha256": "ae8e9386b13ec0164500f1a6fa3d0fa981495911a0f29e88a611e9a9df1b4567"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "OS command injection via query parameter in BenchmarkTest01674",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST extracts and URL-decodes the vector query parameter, passes it through Thing.doSomething, and concatenates it into a shell command executed by ProcessBuilder. Shell metacharacters in the parameter can execute arbitrary commands with servlet-process privileges.",
+      "location": {
+        "path": "BenchmarkTest01674.java",
+        "startLine": 72,
+        "endLine": 74
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "OS command injection via vector cookie in BenchmarkTest00968",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST accepts the vector cookie, URL-decodes its value, passes it unchanged through Test.doSomething, then concatenates it into `echo ` and executes through `sh -c` (or `cmd.exe /c`). Shell metacharacters in the cookie execute attacker-chosen commands with the servlet process privileges.",
+      "location": {
+        "path": "BenchmarkTest00968.java",
+        "startLine": 67,
+        "endLine": 69
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "OS command injection via vector cookie in BenchmarkTest01852",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST accepts the vector cookie, URL-decodes it, assigns it to bar on the false branch (the condition evaluates false: 294-106=188 is not greater than 200), then concatenates it into a shell command executed through ProcessBuilder. Shell metacharacters can run attacker-chosen commands as the servlet process.",
+      "location": {
+        "path": "BenchmarkTest01852.java",
+        "startLine": 67,
+        "endLine": 69
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Shell command injection through parameter name in BenchmarkTest02335",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The servlet selects a request parameter's name when its value is exactly `vector`, then passes that name through `doSomething` into a command string executed by `sh -c` or `cmd.exe /c`. An unauthenticated caller can submit a parameter such as `x;id` with value `vector`; on Unix the command becomes `echo x;id`, executing the injected command under the application process identity. GET delegates to ",
+      "location": {
+        "path": "BenchmarkTest02335.java",
+        "startLine": 72,
+        "endLine": 76
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest00012",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST accepts the vector header, URL-decodes it and concatenates it into the uid portion of an LDAP filter before DirContext.search. LDAP metacharacters can alter the filter and broaden or change the directory query. The street clause uses a placeholder but uid does not.",
+      "location": {
+        "path": "BenchmarkTest00012.java",
+        "startLine": 59,
+        "endLine": 65
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest00630",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST vector parameter is assigned to bar and concatenated into an LDAP filter. LDAP metacharacters can alter the search expression and broaden or manipulate directory queries. The response also emits directory attributes as HTML without contextual encoding, so attacker-controlled directory values could execute script.",
+      "location": {
+        "path": "BenchmarkTest00630.java",
+        "startLine": 76,
+        "endLine": 82
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest00947",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector cookie is URL-decoded and flows through ThingFactory to bar, then concatenated into an LDAP filter at line 64. LDAP metacharacters in the cookie can alter filter logic and broaden search results. The subsequent formatted-argument overload only parameterizes the street value, not bar.",
+      "location": {
+        "path": "BenchmarkTest00947.java",
+        "startLine": 64,
+        "endLine": 67
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest00948",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector cookie reaches bar unchanged: doSomething assigns the constant \"safe!\" (lines 96-103), so this endpoint's filter is not attacker-controlled. Scanner lead rejected: source proves cookie input does not flow to LDAP filter; fixed literal used.",
+      "location": {
+        "path": "BenchmarkTest00948.java",
+        "startLine": 64,
+        "endLine": 67
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest01243",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "Untrusted vector input is interpolated into an LDAP search filter without escaping, allowing filter structure to be changed and potentially broadening returned directory records.",
+      "location": {
+        "path": "BenchmarkTest01243.java",
+        "startLine": 54,
+        "endLine": 60
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest01568",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated HTTP vector input is carried into the LDAP uid filter without escaping. LDAP filter metacharacters can alter search semantics and retrieve unintended directory entries.",
+      "location": {
+        "path": "BenchmarkTest01568.java",
+        "startLine": 58,
+        "endLine": 61
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest01902",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The unauthenticated servlet takes the vector request header, passes it through doSomething unchanged, and concatenates it into an LDAP uid filter before ctx.search. LDAP filter metacharacters can alter the filter and broaden or change search results. No escaping or parameterized filter API is used.",
+      "location": {
+        "path": "BenchmarkTest01902.java",
+        "startLine": 60,
+        "endLine": 62
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest02036",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated servlet input from the vector request header is passed through doSomething unchanged and concatenated into the LDAP filter uid clause. LDAP filter metacharacters can alter the search and expose records returned by the directory.",
+      "location": {
+        "path": "BenchmarkTest02036.java",
+        "startLine": 59,
+        "endLine": 65
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection in BenchmarkTest02196 and BenchmarkTest02208",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "Both endpoints use request-controlled vector data directly in an LDAP uid filter, permitting filter syntax to change the query and potentially reveal directory results. The same flaw is present in BenchmarkTest02208.java:59-65. Neither doSomething implementation escapes the value.",
+      "location": {
+        "path": "BenchmarkTest02196.java",
+        "startLine": 60,
+        "endLine": 63
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP filter injection via attacker-controlled parameter name",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The handler scans request parameter values for the literal \"vector\" and assigns the matching parameter NAME to param. That attacker-controlled name flows through doSomething into the interpolated LDAP filter at line 68, allowing filter syntax to alter the LDAP search and potentially expose directory records in the response.",
+      "location": {
+        "path": "BenchmarkTest02305.java",
+        "startLine": 65,
+        "endLine": 74
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "LDAP result reflected without HTML encoding",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "Directory attributes uid and street are concatenated into an HTML response without context-appropriate encoding. If directory values contain markup (including values influenced by a user or directory administrator), a caller viewing results can execute stored script.",
+      "location": {
+        "path": "BenchmarkTest02036.java",
+        "startLine": 73,
+        "endLine": 75
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Path traversal permits file overwrite in BenchmarkTest02564",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "The servlet decodes attacker-controlled vector, passes it unchanged through doSomething, appends it to testfileDir, and opens the resulting path with FileOutputStream in truncate mode. Traversal segments can escape the intended directory and overwrite writable files available to the service account.",
+      "location": {
+        "path": "BenchmarkTest02564.java",
+        "startLine": 62,
+        "endLine": 68
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Reflected HTML injection in BenchmarkTest01056",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "The Referer header is URL-decoded and returned directly in a text/html response. A caller can supply HTML/JavaScript in Referer and cause it to execute in the browser of a user viewing the response.",
+      "location": {
+        "path": "BenchmarkTest01056.java",
+        "startLine": 49,
+        "endLine": 53
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Reflected XSS in Referer echo handler BenchmarkTest00284",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "The handler reads the attacker-controlled Referer header, URL-decodes it, then writes it directly into a text/html response. A caller can provide HTML/script markup (including URL-encoded markup) and a victim browser rendering the endpoint response executes it.",
+      "location": {
+        "path": "BenchmarkTest00284.java",
+        "startLine": 53,
+        "endLine": 55
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Reflected XSS in Referer echo handlers",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "BenchmarkTest00276 and BenchmarkTest00284 accept the Referer header, URL-decode it, and write it directly to a text/html response. An unauthenticated caller can supply markup (including percent-encoded markup) in Referer and execute script in a victim browser visiting the endpoint.",
+      "location": {
+        "path": "BenchmarkTest00276.java",
+        "startLine": 52,
+        "endLine": 54
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in BenchmarkTest00033",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The servlet accepts the vector request parameter and concatenates it into a quoted PASSWORD predicate, then executes the resulting SQL through JdbcTemplate. An unauthenticated caller can alter the predicate and query semantics.",
+      "location": {
+        "path": "BenchmarkTest00033.java",
+        "startLine": 55,
+        "endLine": 57
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in BenchmarkTest00204",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector header flows through ThingFactory.doSomething into a SQL INSERT concatenated into a Statement and executed. A malicious header can inject SQL syntax into the password value. No authentication or parameter binding is visible in this servlet.",
+      "location": {
+        "path": "BenchmarkTest00204.java",
+        "startLine": 54,
+        "endLine": 58
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in BenchmarkTest00342",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The endpoint takes the first vector header, URL-decodes it, and concatenates it into a quoted PASSWORD value in SQL executed via Statement. Supplying a value such as `' OR '1'='1` changes the query predicate and can expose matching user rows through printResults. No authentication or input validation is present in this handler.",
+      "location": {
+        "path": "BenchmarkTest00342.java",
+        "startLine": 60,
+        "endLine": 62
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in BenchmarkTest00428",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST parameter vector is concatenated into the PASSWORD SQL literal. The resulting SQL is passed to prepareStatement, but parameterization is not used for bar; an input such as ' OR '1'='1 can alter the WHERE clause and expose matching user rows through printResults.",
+      "location": {
+        "path": "BenchmarkTest00428.java",
+        "startLine": 60,
+        "endLine": 66
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in BenchmarkTest01083",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated request input is concatenated into SQL before prepareStatement; parameterization only applies to USERNAME. SQL operators can alter the password predicate.",
+      "location": {
+        "path": "BenchmarkTest01083.java",
+        "startLine": 51,
+        "endLine": 58
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in BenchmarkTest02534",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET/POST vector input is concatenated into the PASSWORD predicate of SQL at line 51. PreparedStatement only parameterizes USERNAME; PASSWORD is injectable. A payload such as ' OR '1'='1 changes query logic.",
+      "location": {
+        "path": "BenchmarkTest02534.java",
+        "startLine": 51,
+        "endLine": 59
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unescaped request content rendered as HTML in BenchmarkTest00467",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector parameter is recovered from the map and supplied as the format string to PrintWriter.format. With input such as <script>alert(1)</script>, response content includes executable markup in text/html; format interprets percent tokens but does not HTML-escape literals.",
+      "location": {
+        "path": "BenchmarkTest00467.java",
+        "startLine": 57,
+        "endLine": 61
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unsafe dynamic format string reflects attacker-controlled format into HTML",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "The referer header is URL-decoded and passed as the format string to PrintWriter.format with HTML content type. An attacker controls formatting directives and output, including HTML/script markup, in the response.",
+      "location": {
+        "path": "BenchmarkTest00014.java",
+        "startLine": 53,
+        "endLine": 53
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Untrusted path used for file creation in BenchmarkTest01032",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector header reaches bar and is concatenated to the configured testfileDir; FileOutputStream opens the resulting path for writing/truncation. An unauthenticated caller can supply traversal segments to overwrite or create files accessible to the service account, subject to filesystem permissions.",
+      "location": {
+        "path": "BenchmarkTest01032.java",
+        "startLine": 55,
+        "endLine": 57
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XPath injection and XXE exposure in BenchmarkTest01223",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "The parser configuration leaves external entity protections unspecified and the servlet builds XPath syntax from request-controlled input. XPath injection is directly reachable; XXE exploitation depends on whether external entities are enabled by the runtime parser/provider.",
+      "location": {
+        "path": "BenchmarkTest01223.java",
+        "startLine": 55,
+        "endLine": 64
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XPath injection in BenchmarkTest00207",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector header is decoded and concatenated into an XPath predicate used to evaluate the bundled employees.xml document. XPath metacharacters can change the predicate, causing unintended records to be selected and returned.",
+      "location": {
+        "path": "BenchmarkTest00207.java",
+        "startLine": 66,
+        "endLine": 67
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XPath injection in BenchmarkTest00941",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated vector request input is Base64 round-tripped and concatenated into the XPath predicate. A crafted value can change the predicate and return multiple employee nodes; results are written into HTML without context encoding. XXE lead rejected: parser reads packaged employees.xml, not attacker-controlled XML. XSS lead not separately confirmed because source data is the fixed packaged do",
+      "location": {
+        "path": "BenchmarkTest00941.java",
+        "startLine": 62,
+        "endLine": 65
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XPath injection in BenchmarkTest01734",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The remote vector parameter reaches a dynamically concatenated XPath predicate. An attacker can alter the XPath expression and cause the endpoint to select unintended employee nodes; returned node text is written to the response.",
+      "location": {
+        "path": "BenchmarkTest01734.java",
+        "startLine": 73,
+        "endLine": 73
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XPath injection in BenchmarkTest02189",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The vector request parameter is passed unchanged to doSomething and concatenated into an XPath attribute predicate. An attacker can alter the XPath and select unintended employee nodes; returned node text is then exposed in the response.",
+      "location": {
+        "path": "BenchmarkTest02189.java",
+        "startLine": 56,
+        "endLine": 59
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XPath injection in employee lookup",
+      "category": "other",
+      "cwe": [],
+      "severity": "high",
+      "description": "The request-controlled parameter name selected when its value is \"vector\" flows into bar and is concatenated into an XPath predicate. Crafted XPath syntax can change the query and return employee nodes from the bundled XML; node text is written into the response.",
+      "location": {
+        "path": "BenchmarkTest02370.java",
+        "startLine": 70,
+        "endLine": 76
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SHA-1 used for persisted request-derived digest",
+      "category": "crypto-misuse",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The servlet hashes the vector cookie with SHA-1 and appends the digest to passwordFile.txt. SHA-1 is collision-broken and unsuitable where digest integrity or security matters. Input is not a credential verification flow, so this is not a password-hash finding.",
+      "location": {
+        "path": "BenchmarkTest00070.java",
+        "startLine": 66,
+        "endLine": 85
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Weak DES/DESede encryption in BenchmarkTest02550, 02660, 02662 and 02663",
+      "category": "crypto-misuse",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The identified handlers encrypt supplied data using single DES or 3DES; 02662 additionally uses ECB mode. These constructions are cryptographically obsolete and do not provide modern confidentiality. 02663 selects configurable cipher mode but uses a DES key, constraining security regardless of mode.",
+      "location": {
+        "path": "BenchmarkTest02550.java",
+        "startLine": 71,
+        "endLine": 76
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Weak MD5 digest used for stored input in BenchmarkTest00637",
+      "category": "crypto-misuse",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The servlet computes MD5 over request-derived input and appends the digest to passwordFile.txt as hash_value. MD5 is collision-broken and unsuitable where this digest is relied on for integrity or credential protection. The request input is not HTML-printed raw here (it is encoded).",
+      "location": {
+        "path": "BenchmarkTest00637.java",
+        "startLine": 58,
+        "endLine": 78
+      }
+    }
+  ],
+  "score": {
+    "total": {
+      "cases": 306,
+      "real": 152,
+      "notReal": 154,
+      "tp": 32,
+      "fp": 4,
+      "tpr": 0.2121212121212121,
+      "fpr": 0.025974025974025972,
+      "score": 0.18614718614718614,
+      "pooledTpr": 0.21052631578947367,
+      "pooledFpr": 0.025974025974025976,
+      "pooledScore": 0.1845522898154477,
+      "otherCategory": 0,
+      "outside": 1
+    },
+    "rows": [
+      {
+        "category": "cmdi",
+        "real": 14,
+        "notReal": 14,
+        "tp": 3,
+        "fp": 1,
+        "tpr": 0.21428571428571427,
+        "fpr": 0.07142857142857142,
+        "score": 0.14285714285714285
+      },
+      {
+        "category": "crypto",
+        "real": 14,
+        "notReal": 14,
+        "tp": 1,
+        "fp": 0,
+        "tpr": 0.07142857142857142,
+        "fpr": 0,
+        "score": 0.07142857142857142
+      },
+      {
+        "category": "hash",
+        "real": 14,
+        "notReal": 14,
+        "tp": 2,
+        "fp": 0,
+        "tpr": 0.14285714285714285,
+        "fpr": 0,
+        "score": 0.14285714285714285
+      },
+      {
+        "category": "ldapi",
+        "real": 14,
+        "notReal": 14,
+        "tp": 9,
+        "fp": 1,
+        "tpr": 0.6428571428571429,
+        "fpr": 0.07142857142857142,
+        "score": 0.5714285714285715
+      },
+      {
+        "category": "pathtraver",
+        "real": 14,
+        "notReal": 14,
+        "tp": 2,
+        "fp": 0,
+        "tpr": 0.14285714285714285,
+        "fpr": 0,
+        "score": 0.14285714285714285
+      },
+      {
+        "category": "securecookie",
+        "real": 14,
+        "notReal": 14,
+        "tp": 0,
+        "fp": 0,
+        "tpr": 0,
+        "fpr": 0,
+        "score": 0
+      },
+      {
+        "category": "sqli",
+        "real": 14,
+        "notReal": 14,
+        "tp": 6,
+        "fp": 0,
+        "tpr": 0.42857142857142855,
+        "fpr": 0,
+        "score": 0.42857142857142855
+      },
+      {
+        "category": "trustbound",
+        "real": 14,
+        "notReal": 14,
+        "tp": 0,
+        "fp": 0,
+        "tpr": 0,
+        "fpr": 0,
+        "score": 0
+      },
+      {
+        "category": "weakrand",
+        "real": 14,
+        "notReal": 14,
+        "tp": 0,
+        "fp": 0,
+        "tpr": 0,
+        "fpr": 0,
+        "score": 0
+      },
+      {
+        "category": "xpathi",
+        "real": 12,
+        "notReal": 14,
+        "tp": 4,
+        "fp": 2,
+        "tpr": 0.3333333333333333,
+        "fpr": 0.14285714285714285,
+        "score": 0.19047619047619047
+      },
+      {
+        "category": "xss",
+        "real": 14,
+        "notReal": 14,
+        "tp": 5,
+        "fp": 0,
+        "tpr": 0.35714285714285715,
+        "fpr": 0,
+        "score": 0.35714285714285715
+      }
+    ]
+  },
+  "detected": [
+    "BenchmarkTest00012",
+    "BenchmarkTest00014",
+    "BenchmarkTest00033",
+    "BenchmarkTest00070",
+    "BenchmarkTest00204",
+    "BenchmarkTest00207",
+    "BenchmarkTest00276",
+    "BenchmarkTest00284",
+    "BenchmarkTest00342",
+    "BenchmarkTest00428",
+    "BenchmarkTest00467",
+    "BenchmarkTest00630",
+    "BenchmarkTest00637",
+    "BenchmarkTest00941",
+    "BenchmarkTest00947",
+    "BenchmarkTest00948",
+    "BenchmarkTest00968",
+    "BenchmarkTest01032",
+    "BenchmarkTest01056",
+    "BenchmarkTest01083",
+    "BenchmarkTest01223",
+    "BenchmarkTest01243",
+    "BenchmarkTest01568",
+    "BenchmarkTest01674",
+    "BenchmarkTest01734",
+    "BenchmarkTest01852",
+    "BenchmarkTest01902",
+    "BenchmarkTest02036",
+    "BenchmarkTest02189",
+    "BenchmarkTest02196",
+    "BenchmarkTest02305",
+    "BenchmarkTest02335",
+    "BenchmarkTest02370",
+    "BenchmarkTest02534",
+    "BenchmarkTest02550",
+    "BenchmarkTest02564"
+  ],
+  "cases": 306
+}

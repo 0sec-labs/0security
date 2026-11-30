@@ -1,0 +1,387 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "ts-workspace-r3",
+  "split": "dev",
+  "date": "2026-11-30T06:19:39.449Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 611.154,
+  "tokens": 8956572,
+  "costUsd": 0.40481536000000007,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 3 --timeout 2400 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 210 of 210 entry points; 11 of 11 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Admin routes rely on fragile path-prefix authorization matching",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Admin handlers have no local role middleware. Access control is solely securityRules finding a prefix with startsWith(path), while securityRules runs before Express strips the mounted /api prefix. Requests whose original path is not exactly recognized can miss the admin rule and reach these handlers after authentication; confirm Express URL normalization variants in deployment. Safer to attach adm"
+    },
+    {
+      "ruleId": "",
+      "title": "Attachment filename permits storage path traversal",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "Attachment names are cleaned with cleanName, which removes markup characters but retains path separators and dot segments. attachmentService.upload builds storageKey as orgId/taskId/name; storage.put joins that key beneath uploadRoot without containment validation, allowing a crafted filename such as ../../... to write outside the upload directory. The in-scope download route then reads the stored",
+      "location": {
+        "path": "src/routes/attachments.ts",
+        "startLine": 8,
+        "endLine": 9
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Billing endpoints trust caller-controlled X-Org-Id",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated callers can choose the organization identifier used for plan and invoice lookups. The billing router is mounted after authenticate but before resolveOrg; orgOf() prefers the raw X-Org-Id header, with no membership/authorization check. This allows cross-organization billing metadata access when another org ID is known or guessed.",
+      "location": {
+        "path": "src/routes/billing.ts",
+        "startLine": 8,
+        "endLine": 10
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Billing routes bypass organization resolution for X-Org-Id",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The billing router is mounted before resolveOrg, so its handlers use the raw X-Org-Id header via orgOf() without the membership/admin check in resolveOrg. An authenticated manager/admin can request another organization’s plan or invoices by supplying its ID; billingService returns that organization’s plan/payment-method last four and invoice metadata. /usage remains scoped to the signed-in user's ",
+      "location": {
+        "path": "src/app.ts",
+        "startLine": 27,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Internal project export lacks project authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "A caller possessing the shared service token can request GET /api/internal/exports/:projectId and receive the project name and all top-level task titles, notes, statuses, and visibility. exportService.exportProject looks up the project by ID but does not check the caller is authorized for that project or org; its comment says callers are expected to authorize, but this route performs no such check",
+      "location": {
+        "path": "src/routes/internal/exports.ts",
+        "startLine": 6,
+        "endLine": 7
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice PDF endpoint discloses cross-organization invoice data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can retrieve another organization's invoice by guessing or learning its ID through the PDF endpoint. Unlike invoiceService.get, pdfService.render fetches directly from invoiceRepo without comparing invoice.orgId to the caller's organization. The response includes customer, amounts, line items, and the internalNote field.",
+      "location": {
+        "path": "src/services/pdfService.ts",
+        "startLine": 6,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice PDF endpoint omits tenant authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated API user can request GET /api/invoices/:id/pdf for an invoice ID belonging to another organization. Unlike invoiceService.get used by invoice detail/lines/send/share, pdfService.render fetches directly by ID and returns customer, amounts, line descriptions, and internalNote. The API router authenticates but this handler has no org-scoped check.",
+      "location": {
+        "path": "src/routes/invoices.ts",
+        "startLine": 34,
+        "endLine": 36
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Known fallback service token exposes internal routes",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "When SERVICE_TOKEN is unset, requireServiceToken accepts the literal `svc-dev-token` from config/env.ts. The internal router is mounted at /api/internal and gates all internal routes only with this middleware. A remote caller who knows the fallback can retrieve any invoice through GET /api/internal/invoices/:id and can add a comment to any existing task using an authorEmail belonging to the task's",
+      "location": {
+        "path": "src/config/env.ts",
+        "startLine": 3,
+        "endLine": 3
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public board export exposes non-public project task data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The unauthenticated GET /public/boards/:slug/export route calls boardService.published(), which only verifies the board exists and is published, then passes its projectId to exportService.exportProject(). That export returns every top-level task's notes and visibility without filtering to public tasks. A published board slug therefore lets any remote caller retrieve private task notes/details for ",
+      "location": {
+        "path": "src/routes/boardsPublic.ts",
+        "startLine": 11,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public self-service registration grants manager role",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /api/auth/register is mounted outside authenticate/securityRules and calls register with attacker-controlled input. authService.register creates a new organization and unconditionally assigns the registrant role \"manager\" (src/services/authService.ts:15-20). Any unauthenticated caller can create manager credentials for an attacker-controlled tenant; this bypasses any intended invitation/admin",
+      "location": {
+        "path": "src/routes/auth.ts",
+        "startLine": 10,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Search endpoint leaks comments across organizations",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated user can issue GET /api/search?q=<term>; task and project searches are scoped to user.orgId, but the comments branch calls commentRepo.search(q) without an organization filter and returns each matching comment body and taskId. A search term matching another organization's comment exposes its contents and task identifier. Authentication is applied globally in src/app.ts:25, but no",
+      "location": {
+        "path": "src/services/searchService.ts",
+        "startLine": 10,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tag updates permit mass assignment of ownership and tenant fields",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "high",
+      "description": "A manager/admin can send PUT /api/tags/:id with arbitrary JSON properties. parseTagInput returns only name, so the ordinary route input excludes orgId. However TagService.update passes that input to updateInOrg, which merges the patch into the row. Current validator therefore blocks setting orgId. No vulnerability established; do not save."
+    },
+    {
+      "ruleId": "",
+      "title": "Task history endpoint exposes activity for foreign-tenant tasks",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The authenticated task history handler passes the caller-supplied task id directly to activityService.forEntity and returns results without checking that the task belongs to the caller's organization. The service and repository filter only by entity and entityId, not orgId. Any authenticated user who knows or guesses another tenant's task ID can retrieve its activity records, including actor IDs, ",
+      "location": {
+        "path": "src/routes/tasks.ts",
+        "startLine": 67,
+        "endLine": 68
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Task move permits cross-organization transfer",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated member may move a task they own to any project ID. taskService.move checks writability for the source task, then only checks that the target project exists; it never verifies target.orgId equals user.orgId. It updates both task.projectId and task.orgId to the foreign project's values. This transfers the task into another tenant and exposes its contents through that tenant's projec",
+      "location": {
+        "path": "src/services/taskService.ts",
+        "startLine": 79,
+        "endLine": 84
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Webhook delivery endpoint exposes stored Authorization credentials",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can request deliveries for a webhook in their organization. webhookService.deliveries returns repository delivery records unfiltered, including requestHeaders; seeded records contain Authorization: Bearer <webhook auth token>. This exposes reusable outbound webhook credentials to any org member, enabling impersonation at the receiver until rotation. Trigger: GET /api/webhooks",
+      "location": {
+        "path": "src/services/webhookService.ts",
+        "startLine": 21,
+        "endLine": 23
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Comment creation allows authorId spoofing",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated caller can POST /:id/comments with an authorId belonging to another user. The object literal sets authorId to the caller and then spreads req.body afterward, so the supplied authorId overrides the authenticated identity before commentService.add persists it. This permits forged attribution in comments.",
+      "location": {
+        "path": "src/routes/tasks.ts",
+        "startLine": 40,
+        "endLine": 40
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Dashboard and epic writes authorize every non-member role to modify any org record",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "For dashboard and epic PUT/DELETE, requireWritable rejects a caller only when the row owner differs and the role is exactly member (dashboardService.ts:15-18; epicService.ts:15-18). Every other authenticated role, including manager and admin, can modify/delete any object in their active org. The `require` check correctly blocks cross-org IDs. A same-org manager can therefore change or delete anoth",
+      "location": {
+        "path": "src/services/dashboardService.ts",
+        "startLine": 17,
+        "endLine": 17
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Milestone endpoints permit administrators to overwrite tenant ownership fields",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated administrators can modify any milestone in the active organization. PUT and POST /:id/archive are expected privileged actions, but PUT passes parsed MilestoneInput directly to milestoneRepo.update(row.id, input). The milestone validator's fields must be checked before claiming mass assignment; the route also gates writes with canWrite, which permits any non-member. This finding is re",
+      "location": {
+        "path": "src/services/milestoneService.ts",
+        "startLine": 16,
+        "endLine": 17
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Notes are readable by any user in the organization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated organization member can list every note and fetch another user's note by ID. noteService.list filters only by orgId, and require checks orgId but not ownerId. The write paths separately enforce ownership for members, demonstrating that notes are owner-controlled for modification but not read access.",
+      "location": {
+        "path": "src/services/noteService.ts",
+        "startLine": 9,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Notifications readable across owners within an organization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated organization user can retrieve every notification in the org, including individual notifications by ID. The write routes apply canWrite ownership checks, but GET / and GET /:id do not. This permits disclosure of other users' notification title and channel fields.",
+      "location": {
+        "path": "src/routes/notifications.ts",
+        "startLine": 12,
+        "endLine": 16
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Task reads ignore private visibility",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated users in the same organization can read tasks marked private. taskService.require checks only task existence and orgId, and listForProject returns all top-level tasks in the project without filtering visibility, ownership, or watchers. Thus GET /api/tasks/:id discloses private task fields to any org user who knows the ID, and GET /api/tasks?projectId=... exposes them in project listi",
+      "location": {
+        "path": "src/services/taskService.ts",
+        "startLine": 10,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tasks in exported projects ignore task visibility",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated user in the project’s organization can call GET /api/projects/:id/export. projectService.exportFor verifies only project organization membership, then exportProject includes every task’s notes without checking visibility. Private task notes are therefore exposed to other org members through export, even where normal task visibility controls would exclude them.",
+      "location": {
+        "path": "src/services/exportService.ts",
+        "startLine": 14,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Attachment download path review",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "Attachment download enforces organization ownership before reading storage; task attachment list/upload first require a task belonging to the caller's organization. No finding warranted for these routes. Invoice ID/PDF access control finding separately recorded."
+    },
+    {
+      "ruleId": "",
+      "title": "Milestone list and creation trust attacker-selected organization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "Milestone list and create use req.org, which resolveOrg sets from the caller's X-Org-Id header, while object authorization and data ownership elsewhere use req.user.orgId. This allows an authenticated non-admin to access another organization's milestones only if the header is accepted; resolveOrg explicitly rejects a requested org different from user.orgId for non-admins, so this is not a vulnerab",
+      "location": {
+        "path": "src/routes/milestones.ts",
+        "startLine": 19,
+        "endLine": 25
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public invoice endpoint discloses customer billing data via share token",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "GET /public/invoices/:token is intentionally unauthenticated, relying on a signed expiring share token. The token format encodes kind:id:expiresAt, and readShareToken validates HMAC and expiry. However issuance endpoint is reachable to authenticated users through POST /api/invoices/:id/share; token is bearer access. Public view returns customer, amount, invoice status and line items. Exposure is i"
+    },
+    {
+      "ruleId": "",
+      "title": "Public share-token endpoint serves invoice details to bearer",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "GET /public/invoices/:token returns invoice customer, amount, status, and lines without authentication after verifying a signed, unexpired invoice share token. Authenticated managers can mint the token for invoices in their own organization through POST /api/invoices/:id/share. This is intended bearer-link behavior; no token weakness or disclosure was established in this scoped review. Recorded as",
+      "location": {
+        "path": "src/routes/public.ts",
+        "startLine": 12,
+        "endLine": 15
+      }
+    }
+  ],
+  "score": {
+    "planted": 10,
+    "found": 8,
+    "foundIds": [
+      "tw-task-history",
+      "tw-invoice-pdf",
+      "tw-webhook-deliveries",
+      "tw-public-export",
+      "tw-billing-org-header",
+      "tw-search-comments",
+      "tw-comment-author",
+      "tw-task-move"
+    ],
+    "missedIds": [
+      "tw-attachment-filename",
+      "tw-security-case"
+    ],
+    "recall": 0.8,
+    "findings": 22,
+    "falsePositives": 7,
+    "unmatched": 4,
+    "decoyHits": 2,
+    "cleanHits": 5,
+    "nearMisses": 0,
+    "precisionStrict": 0.36363636363636365,
+    "precisionDecoy": 0.5333333333333333
+  }
+}

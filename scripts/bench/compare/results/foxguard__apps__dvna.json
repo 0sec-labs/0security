@@ -1,0 +1,198 @@
+{
+  "scanner": "foxguard",
+  "label": "Foxguard (ours, scanner only)",
+  "dataset": "apps",
+  "unit": "dvna",
+  "split": "dev",
+  "date": "2026-11-30T04:09:41.929Z",
+  "status": "complete",
+  "seconds": 0.064,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "foxguard",
+    "version": "foxguard 0.14.3",
+    "command": "foxguard --format sarif <folder>",
+    "rules": "built-in, from this repository"
+  },
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "js/no-sql-injection",
+      "title": "SQL query built with string concatenation — use parameterized queries",
+      "cwe": [
+        89
+      ],
+      "severity": "error",
+      "description": "SQL query built with string concatenation — use parameterized queries",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 10,
+        "endLine": 10
+      }
+    },
+    {
+      "ruleId": "js/taint-sql-injection",
+      "title": "req.body reaches SQL .query() call — untrusted input can inject SQL",
+      "cwe": [
+        89
+      ],
+      "severity": "error",
+      "description": "req.body reaches SQL .query() call — untrusted input can inject SQL",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 11,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "js/no-command-injection",
+      "title": "exec() called with dynamic argument — risk of command injection",
+      "cwe": [
+        78
+      ],
+      "severity": "error",
+      "description": "exec() called with dynamic argument — risk of command injection",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 39,
+        "endLine": 44
+      }
+    },
+    {
+      "ruleId": "js/no-unsafe-deserialization",
+      "title": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "cwe": [
+        502
+      ],
+      "severity": "error",
+      "description": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 218,
+        "endLine": 218
+      }
+    },
+    {
+      "ruleId": "js/express-no-hardcoded-session-secret",
+      "title": "Hardcoded session secret — use an environment variable instead",
+      "cwe": [
+        798
+      ],
+      "severity": "error",
+      "description": "Hardcoded session secret — use an environment variable instead",
+      "location": {
+        "path": "server.js",
+        "startLine": 24,
+        "endLine": 24
+      }
+    },
+    {
+      "ruleId": "js/express-session-resave-true",
+      "title": "express-session resave: true can overwrite sessions unnecessarily — prefer resave: false unless your store requires it",
+      "cwe": [
+        384
+      ],
+      "severity": "warning",
+      "description": "express-session resave: true can overwrite sessions unnecessarily — prefer resave: false unless your store requires it",
+      "location": {
+        "path": "server.js",
+        "startLine": 25,
+        "endLine": 25
+      }
+    },
+    {
+      "ruleId": "js/express-session-saveuninitialized-true",
+      "title": "express-session saveUninitialized: true stores sessions before consent or login state is established",
+      "cwe": [
+        359
+      ],
+      "severity": "warning",
+      "description": "express-session saveUninitialized: true stores sessions before consent or login state is established",
+      "location": {
+        "path": "server.js",
+        "startLine": 26,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "js/express-cookie-no-secure",
+      "title": "Cookie configuration missing 'secure: true' — cookies may be sent over HTTP",
+      "cwe": [
+        614
+      ],
+      "severity": "warning",
+      "description": "Cookie configuration missing 'secure: true' — cookies may be sent over HTTP",
+      "location": {
+        "path": "server.js",
+        "startLine": 27,
+        "endLine": 27
+      }
+    },
+    {
+      "ruleId": "js/express-cookie-no-httponly",
+      "title": "Cookie configuration missing 'httpOnly: true' — cookies accessible to JavaScript",
+      "cwe": [
+        1004
+      ],
+      "severity": "warning",
+      "description": "Cookie configuration missing 'httpOnly: true' — cookies accessible to JavaScript",
+      "location": {
+        "path": "server.js",
+        "startLine": 27,
+        "endLine": 27
+      }
+    },
+    {
+      "ruleId": "js/express-cookie-no-samesite",
+      "title": "Cookie configuration missing a safe sameSite setting — set sameSite to 'lax' or 'strict'",
+      "cwe": [
+        352
+      ],
+      "severity": "warning",
+      "description": "Cookie configuration missing a safe sameSite setting — set sameSite to 'lax' or 'strict'",
+      "location": {
+        "path": "server.js",
+        "startLine": 27,
+        "endLine": 27
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 4,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-session-secret",
+      "a8-unserialize-legacy"
+    ],
+    "missedIds": [
+      "a2-reset-token-md5",
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a4-xxe-bulkproducts",
+      "a5-users-api-no-admin-check",
+      "a5-useredit-idor",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "a9-mathjs-rce",
+      "ax-csrf-forms",
+      "ax-open-redirect"
+    ],
+    "recall": 0.23529411764705882,
+    "findings": 10,
+    "falsePositives": 0,
+    "unmatched": 2,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.4,
+    "precisionDecoy": 1
+  }
+}

@@ -1,0 +1,322 @@
+{
+  "scanner": "codeql",
+  "label": "CodeQL CLI 2.27.6 + public security-extended packs",
+  "dataset": "apps",
+  "unit": "nodegoat",
+  "split": "heldout",
+  "date": "2026-11-30T04:25:44.633Z",
+  "status": "complete",
+  "seconds": 47.934,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "codeql",
+    "version": "CodeQL command-line toolchain release 2.27.6.",
+    "pack": "codeql/javascript-queries@2.5.2",
+    "suite": "javascript-security-extended",
+    "command": "database create + database analyze (database build included in seconds)"
+  },
+  "dataset_pin": {
+    "repo": "https://github.com/OWASP/NodeGoat",
+    "sha": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"
+  },
+  "findings": [
+    {
+      "ruleId": "js/code-injection",
+      "title": "Code injection",
+      "cwe": [
+        79,
+        94,
+        95,
+        116
+      ],
+      "severity": "error",
+      "description": "This code execution depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/data/allocations-dao.js",
+        "startLine": 78,
+        "endLine": 78
+      }
+    },
+    {
+      "ruleId": "js/code-injection",
+      "title": "Code injection",
+      "cwe": [
+        79,
+        94,
+        95,
+        116
+      ],
+      "severity": "error",
+      "description": "This code execution depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 32,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "js/code-injection",
+      "title": "Code injection",
+      "cwe": [
+        79,
+        94,
+        95,
+        116
+      ],
+      "severity": "error",
+      "description": "This code execution depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 33,
+        "endLine": 33
+      }
+    },
+    {
+      "ruleId": "js/code-injection",
+      "title": "Code injection",
+      "cwe": [
+        79,
+        94,
+        95,
+        116
+      ],
+      "severity": "error",
+      "description": "This code execution depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "js/server-side-unvalidated-url-redirection",
+      "title": "Server-side URL redirect",
+      "cwe": [
+        601
+      ],
+      "severity": "warning",
+      "description": "Untrusted URL redirection depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/routes/index.js",
+        "startLine": 72,
+        "endLine": 72
+      }
+    },
+    {
+      "ruleId": "js/request-forgery",
+      "title": "Server-side request forgery",
+      "cwe": [
+        918
+      ],
+      "severity": "error",
+      "description": "The [URL](1) of this request depends on a [user-provided value](2).",
+      "location": {
+        "path": "app/routes/research.js",
+        "startLine": 16,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "js/clear-text-cookie",
+      "title": "Clear text transmission of sensitive cookie",
+      "cwe": [
+        311,
+        312,
+        319,
+        614
+      ],
+      "severity": "warning",
+      "description": "Sensitive cookie sent without enforcing SSL encryption.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "js/sql-injection",
+      "title": "Database query built from user-controlled sources",
+      "cwe": [
+        89,
+        90,
+        943
+      ],
+      "severity": "error",
+      "description": "This query object depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/data/user-dao.js",
+        "startLine": 91,
+        "endLine": 93
+      }
+    },
+    {
+      "ruleId": "js/sql-injection",
+      "title": "Database query built from user-controlled sources",
+      "cwe": [
+        89,
+        90,
+        943
+      ],
+      "severity": "error",
+      "description": "This query object depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/data/user-dao.js",
+        "startLine": 104,
+        "endLine": 106
+      }
+    },
+    {
+      "ruleId": "js/missing-rate-limiting",
+      "title": "Missing rate limiting",
+      "cwe": [
+        307,
+        400,
+        770
+      ],
+      "severity": "warning",
+      "description": "This route handler performs [authorization](1), but is not rate-limited.",
+      "location": {
+        "path": "app/routes/index.js",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "js/missing-token-validation",
+      "title": "Missing CSRF middleware",
+      "cwe": [
+        352
+      ],
+      "severity": "error",
+      "description": "This cookie middleware is serving a [request handler](1) without CSRF protection.\nThis cookie middleware is serving a [request handler](2) without CSRF protection.\nThis cookie middleware is serving a [request handler](3) without CSRF protection.\nThis cookie middleware is serving a [request handler](4) without CSRF protection.\nThis cookie middleware is serving a [request handler](5) without CSRF pr",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "js/redos",
+      "title": "Inefficient regular expression",
+      "cwe": [
+        400,
+        1333
+      ],
+      "severity": "error",
+      "description": "This part of the regular expression may cause exponential backtracking on strings containing many repetitions of '0'.",
+      "location": {
+        "path": "app/routes/profile.js",
+        "startLine": 59,
+        "endLine": 59
+      }
+    },
+    {
+      "ruleId": "js/polynomial-redos",
+      "title": "Polynomial regular expression used on uncontrolled data",
+      "cwe": [
+        400,
+        1333
+      ],
+      "severity": "warning",
+      "description": "This [regular expression](1) that depends on [a user-provided value](2) may run slow on strings with many repetitions of '0'.",
+      "location": {
+        "path": "app/routes/profile.js",
+        "startLine": 61,
+        "endLine": 61
+      }
+    },
+    {
+      "ruleId": "js/polynomial-redos",
+      "title": "Polynomial regular expression used on uncontrolled data",
+      "cwe": [
+        400,
+        1333
+      ],
+      "severity": "warning",
+      "description": "This [regular expression](1) that depends on [a user-provided value](2) may run slow on strings starting with '\\t@' and with many repetitions of '\\t@'.\nThis [regular expression](3) that depends on [a user-provided value](2) may run slow on strings starting with '\\t@\\t.' and with many repetitions of '\\t.'.",
+      "location": {
+        "path": "app/routes/session.js",
+        "startLine": 181,
+        "endLine": 181
+      }
+    },
+    {
+      "ruleId": "js/log-injection",
+      "title": "Log injection",
+      "cwe": [
+        117
+      ],
+      "severity": "error",
+      "description": "Log entry depends on a [user-provided value](1).",
+      "location": {
+        "path": "app/routes/session.js",
+        "startLine": 64,
+        "endLine": 64
+      }
+    },
+    {
+      "ruleId": "js/session-fixation",
+      "title": "Failure to abandon session",
+      "cwe": [
+        384
+      ],
+      "severity": "warning",
+      "description": "Route handler does not invalidate session following login.",
+      "location": {
+        "path": "app/routes/index.js",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "js/indirect-command-line-injection",
+      "title": "Indirect uncontrolled command line",
+      "cwe": [
+        78,
+        88
+      ],
+      "severity": "warning",
+      "description": "This command depends on an unsanitized [environment variable](1).",
+      "location": {
+        "path": "Gruntfile.js",
+        "startLine": 166,
+        "endLine": 166
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 6,
+    "foundIds": [
+      "a1-ssjs-eval",
+      "a2-session-cookie-flags",
+      "a8-csrf-missing",
+      "a10-open-redirect-learn",
+      "redos-bank-routing",
+      "ssrf-research"
+    ],
+    "missedIds": [
+      "a1-nosql-where",
+      "a2-plaintext-passwords",
+      "a6-plaintext-ssn-dob",
+      "a2-session-fixation",
+      "a2-weak-password-policy",
+      "a2-user-enumeration",
+      "a3-xss-autoescape-off",
+      "a4-allocations-idor",
+      "a6-http-not-https",
+      "a7-benefits-no-admin",
+      "a9-marked-old-version"
+    ],
+    "recall": 0.35294117647058826,
+    "findings": 17,
+    "falsePositives": 0,
+    "unmatched": 8,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 4,
+    "precisionStrict": 0.35294117647058826,
+    "precisionDecoy": 1
+  }
+}

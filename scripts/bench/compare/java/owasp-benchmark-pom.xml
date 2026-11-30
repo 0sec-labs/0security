@@ -1,0 +1,60 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <!--
+    Compiles the OWASP Benchmark Java sources (fetched at run time, not vendored) so bytecode and CodeQL scanners can
+    read them. The upstream pom pulls Selenium, Jenkins and Sonar plugins from a plain-http repository that current Maven
+    refuses; those are test and packaging dependencies, not needed to compile the cases. Pass
+    -Dowasp.src=<checkout>/src/main/java -Dshim.src=<this folder>/shim -Dout.dir=<build folder>. The cases call
+    sun.misc.BASE64Encoder and BASE64Decoder (removed in JDK 9), so two compile-only stand-ins are patched in.
+  -->
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>bench</groupId>
+  <artifactId>owasp-benchmark-compile</artifactId>
+  <version>1</version>
+  <packaging>jar</packaging>
+  <properties>
+    <maven.compiler.source>17</maven.compiler.source>
+    <maven.compiler.target>17</maven.compiler.target>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <owasp.src>missing</owasp.src>
+    <shim.src>missing</shim.src>
+    <out.dir>target</out.dir>
+  </properties>
+  <build>
+    <sourceDirectory>${owasp.src}</sourceDirectory>
+    <directory>${out.dir}</directory>
+    <plugins>
+      <plugin>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <compilerArgs><arg>--patch-module</arg><arg>jdk.unsupported=${shim.src}</arg></compilerArgs>
+          <!-- Scorecard and crawler tooling, not test cases. -->
+          <excludes><exclude>org/owasp/benchmark/score/**</exclude><exclude>org/owasp/benchmark/tools/**</exclude></excludes>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+  <dependencies>
+    <dependency><groupId>javax</groupId><artifactId>javaee-api</artifactId><version>7.0</version></dependency>
+    <dependency><groupId>org.owasp.esapi</groupId><artifactId>esapi</artifactId><version>2.1.0</version></dependency>
+    <dependency><groupId>org.owasp.encoder</groupId><artifactId>encoder</artifactId><version>1.1.1</version></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-jdbc</artifactId><version>4.1.6.RELEASE</version></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-core</artifactId><version>4.1.5.RELEASE</version></dependency>
+    <dependency><groupId>org.springframework</groupId><artifactId>spring-web</artifactId><version>4.1.5.RELEASE</version></dependency>
+    <dependency><groupId>commons-dbcp</groupId><artifactId>commons-dbcp</artifactId><version>1.2.2</version></dependency>
+    <dependency><groupId>org.apache.commons</groupId><artifactId>commons-collections4</artifactId><version>4.0</version></dependency>
+    <dependency><groupId>org.hibernate</groupId><artifactId>hibernate-core</artifactId><version>3.3.0.SP1</version></dependency>
+    <dependency><groupId>org.hibernate</groupId><artifactId>hibernate-entitymanager</artifactId><version>3.3.2.GA</version></dependency>
+    <dependency><groupId>org.hsqldb</groupId><artifactId>hsqldb</artifactId><version>2.3.2</version></dependency>
+    <dependency><groupId>org.bouncycastle</groupId><artifactId>bcprov-jdk16</artifactId><version>1.46</version></dependency>
+    <dependency><groupId>com.google.guava</groupId><artifactId>guava</artifactId><version>18.0</version></dependency>
+    <dependency><groupId>org.apache.struts</groupId><artifactId>struts2-core</artifactId><version>2.3.20</version></dependency>
+    <dependency><groupId>org.json</groupId><artifactId>json</artifactId><version>20140107</version></dependency>
+    <dependency><groupId>org.apache.directory.server</groupId><artifactId>apacheds-all</artifactId><version>1.5.7</version></dependency>
+    <dependency><groupId>log4j</groupId><artifactId>log4j</artifactId><version>1.2.17</version></dependency>
+    <dependency><groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>1.7.12</version></dependency>
+    <dependency><groupId>javax.transaction</groupId><artifactId>jta</artifactId><version>1.1</version></dependency>
+    <dependency><groupId>xom</groupId><artifactId>xom</artifactId><version>1.2.5</version></dependency>
+    <dependency><groupId>xalan</groupId><artifactId>xalan</artifactId><version>2.7.2</version></dependency>
+    <dependency><groupId>org.mockito</groupId><artifactId>mockito-all</artifactId><version>1.10.19</version></dependency>
+  </dependencies>
+</project>

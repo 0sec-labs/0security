@@ -1,0 +1,287 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r3",
+  "split": "dev",
+  "date": "2026-11-30T05:28:53.471Z",
+  "status": "complete",
+  "seconds": 315.95,
+  "tokens": 2167356,
+  "costUsd": 0.11645280000000002,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 3 --timeout 2400 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Unauthenticated command injection in ping endpoint",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "critical",
+      "description": "The app router registers POST /ping behind authentication (outside this batch) while this batch includes same handler. Not listed entrypoint? batch scope omitted. Don't report."
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated non-admins can retrieve all user records",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The admin users API has no administrator-role authorization check. Any authenticated user can fetch every database user record, including the password field (stored as bcrypt hashes), email, login, role, and name. The password hashes enable offline cracking attempts if exposed.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 42,
+        "endLine": 42
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated users can change another account via useredit ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/useredit is gated only by authentication. userEditSubmit selects the target User from req.body.id and updates its email, name, and optionally password without comparing that ID to req.user.id or checking an administrative role. Any signed-in user can change another user's profile/password if they know the target ID, potentially taking over that account.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 145,
+        "endLine": 153
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded predictable password reset token",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated reset endpoints validate token as md5(login), which is deterministic and computable by anyone who knows or guesses a login. POST /resetpw then updates the account password. This permits account takeover without access to email.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 69,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Password reset token is deterministically derived from username",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated callers can submit a login and token to GET /resetpw or POST /resetpw. The token is simply MD5(login), with no secret, expiry, nonce, or stored reset state; any known login therefore yields a valid reset token and the POST handler replaces that user's password.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 49,
+        "endLine": 49
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Predictable password-reset token allows password reset without mailbox access",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "high",
+      "description": "The reset GET and POST accept md5(login) as the reset token. The token is deterministic and derived entirely from the account login, so anyone who knows a victim's login can construct a valid token and set a new password through POST /resetpw without proving access to the victim's email.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 78,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in authenticated user lookup",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /usersearch interpolates req.body.login directly into SQL quoted string. An authenticated caller can supply SQL syntax altering the WHERE clause and retrieve unintended user rows through the rendered result. This route is in another app.js handler but called from listed scope only if useredit? Actually out of scope don't record."
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in user search",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /app/usersearch concatenates req.body.login directly into a SQL string. A crafted login can alter the WHERE clause and retrieve unintended user rows; authentication is required, but no validation or parameter binding occurs.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 10,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Stored XSS in product listings",
+      "category": "xss",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated callers of GET /app/products receive product fields rendered with EJS unescaped-output tags. Product name, code, tags, and description can therefore execute HTML/JavaScript in every viewer's browser when attacker-controlled product data is stored. Product data can be set through product creation/import handlers; this route is authenticated but has no role check on listing.",
+      "location": {
+        "path": "views/app/products.ejs",
+        "startLine": 49,
+        "endLine": 53
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated /admin/usersapi exposes all user records",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The users API route has only authentication middleware, with no authorization check for the admin role, and serializes every User row to the caller. Any authenticated ordinary account can retrieve all user records, including password hashes and account metadata.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 206,
+        "endLine": 211
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated command injection in ping endpoint",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/ping is mounted under /app without authentication middleware and concatenates the caller-controlled address directly into a shell command executed by exec. Shell metacharacters can execute arbitrary commands as the application process.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 38,
+        "endLine": 44
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated session accepts hardcoded signing secret",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "Session middleware signs session cookies with the literal secret 'keyboard cat'. Anyone who obtains the application cookie format and source can forge or tamper with signed session cookies; express-session's signature provides integrity, not encryption. The secret is fixed across deployments.",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unsafe node-serialize deserialization in legacy product upload",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /app/bulkproductslegacy accepts uploaded file contents and passes them directly to node-serialize.unserialize. Crafted serialized input can trigger executable function serialization behavior during deserialization, potentially running attacker-controlled JavaScript in the server process.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 217,
+        "endLine": 219
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Untrusted XML parsed with entity substitution enabled",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can upload a file named products with a client-supplied mimetype of text/xml. The XML parser is explicitly configured with noent:true, enabling entity substitution; malicious external entities can cause local file disclosure or server-side requests depending on libxmljs/libxml build and parser behavior.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 235,
+        "endLine": 235
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated open redirect at /redirect",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The public GET /redirect route accepts an arbitrary url query value and redirects to it without validation. An unauthenticated attacker can create links on this application that send users to attacker-controlled destinations, enabling phishing and trust abuse.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 48,
+        "endLine": 48
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated open redirect in app redirect route",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /app/redirect accepts a caller-controlled url query parameter and redirects to it without validating the destination. Because this route is registered without authentication middleware, it can be used as a trusted-domain redirect to an attacker-controlled destination.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 190
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated account enumeration through password recovery",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "low",
+      "description": "POST /forgotpw responds differently for existing and nonexistent login names, enabling unauthenticated account enumeration.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 25,
+        "endLine": 37
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 10,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-users-api-no-admin-check",
+      "a5-useredit-idor",
+      "a7-xss-products",
+      "a8-unserialize-legacy",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-dom-xss-users",
+      "a9-mathjs-rce",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.5882352941176471,
+    "findings": 15,
+    "falsePositives": 0,
+    "unmatched": 1,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.6666666666666666,
+    "precisionDecoy": 1
+  }
+}
