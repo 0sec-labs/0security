@@ -288,6 +288,11 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     if (options.sandboxMavenSettings) validateMavenSettingsFile(options.sandboxMavenSettings, repo);
     // Resolve the target and require credentials before starting work or pushing a fix.
     const host = options.pr ? await selectFixHost({ host: options.host, bitbucketUrl: options.bitbucketUrl, run: (args, input) => deps.gh(tree || repo, args, input), git: args => deps.git(tree || repo, args) }) : undefined;
+    // A wrong token or an unreachable repository costs seconds here, not a finished fix thread.
+    if (host?.preflight) {
+      try { await host.preflight(); }
+      catch (error) { throw new Error(`${firstLine(error)} No fix was started and no pull request was opened; fix the access, then run this again.`); }
+    }
     const base = await defaultBase(deps, repo, options.base);
     // The policy is read before anything is created: a bad pull request setting stops the run first.
     if (options.policyBundle && options.policy) throw new UsageError("Pass either --policy or --policy-bundle, not both.");
@@ -433,8 +438,11 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     // The branch is ours and only ours: never the base, always with a lease so a person's later push is not overwritten.
     if (!host) throw new Error("No pull request host was selected.");
     // Check API access and locate the existing PR before writing to the git remote.
-    const existing = await host.findOpenPullRequest(branch, base.name);
-    await host.pushBranch(branch);
+    // Past this point the fix is committed locally, so a host failure must say what was kept and how to finish by hand.
+    const kept = (error: unknown): Error => new Error(`${firstLine(error)} No pull request was opened. The fix is committed on branch ${branch} in ${repo} and kept; run this command again to retry, or push it yourself with: git push origin ${branch}`);
+    let existing: Awaited<ReturnType<Host["findOpenPullRequest"]>>;
+    try { existing = await host.findOpenPullRequest(branch, base.name); await host.pushBranch(branch); }
+    catch (error) { throw kept(error); }
     const bodyFile = join(temp, "body.md");
     const draft = isDraft(verified, conventions, !checks.length && !options.ready);
     deps.writeFile(bodyFile, pullRequestBody(finding, thread.reply, checks, footerText(conventions), draft && verified && !checks.length, conventions?.bodyTemplate ? { template: conventions.bodyTemplate, ...(ticket ? { ticket } : {}) } : undefined, direct.applied, sandboxNotes));
@@ -446,7 +454,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       if (!existing.isDraft && draft) await host.setPullRequestReady(existing.number, false);
     } else {
       created = true;
-      url = await host.createPullRequest({ base: base.name, head: branch, title: pullRequestTitle(named, conventions), bodyFile, draft });
+      try { url = await host.createPullRequest({ base: base.name, head: branch, title: pullRequestTitle(named, conventions), bodyFile, draft }); }
+      catch (error) { throw kept(error); }
     }
     if (conventions) {
       const reviewers = await chooseReviewers(deps, repo, base.ref, conventions, finding.path);
@@ -464,6 +473,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     if (cache) rmSync(cache, { recursive: true, force: true });
   }
 }
+
+const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!.trim();
 
 /** The reviewers named in the policy plus, when it asks, the CODEOWNERS owners of the file. The file is read from the base branch as committed. */
 async function chooseReviewers(deps: FixDeps, repo: string, baseRef: string, conventions: PullRequestConventions, path: string | undefined): Promise<string[]> {

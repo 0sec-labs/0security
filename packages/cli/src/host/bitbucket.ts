@@ -22,7 +22,7 @@ const unsupported = (): never => { throw new Error("This operation is not suppor
 const branch = (value: string): string => { if (!isSafeGitRef(value) || value.startsWith("refs/")) throw new Error("Invalid branch name."); return value; };
 
 /** A message that says what to change. The server's own error text is kept (one line, bounded); the token never appears. */
-async function failure(method: string, response: Response): Promise<string> {
+async function failure(method: string, response: Response, host: string): Promise<string> {
   let detail = "";
   try {
     const parsed = JSON.parse((await response.text()).slice(0, 8192)) as Json;
@@ -31,10 +31,10 @@ async function failure(method: string, response: Response): Promise<string> {
   } catch { /* the body is not JSON */ }
   const status = response.status;
   const more = detail ? ` Server said: ${detail}` : "";
-  if (status === 401) return `Bitbucket rejected the access token (401). It may be expired, revoked or for another workspace; set BITBUCKET_TOKEN to a current token.${more}`;
-  if (status === 403) return `Bitbucket refused ${method} (403): the token lacks a permission this needs (read the repository, read and write pull requests).${more}`;
-  if (status === 404) return `Bitbucket found no such repository or pull request (404), or this token cannot see it. Check the origin and that the token belongs to this repository.${more}`;
-  return `Bitbucket ${method} failed (${status}); check access rights and server version.${more}`;
+  if (status === 401) return `${host} rejected the access token (401). It may be expired, revoked or for another workspace; set BITBUCKET_TOKEN to a current token.${more}`;
+  if (status === 403) return `${host} refused ${method} (403): the token lacks a permission this needs (read the repository, read and write pull requests).${more}`;
+  if (status === 404) return `${host} found no such repository or pull request (404), or this token cannot see it. Check the origin and that BITBUCKET_TOKEN belongs to this repository.${more}`;
+  return `${host} ${method} failed (${status}); check access rights and server version.${more}`;
 }
 
 export class BitbucketHost implements Host {
@@ -64,20 +64,24 @@ export class BitbucketHost implements Host {
     assertBitbucketDestination(url.toString());
     try {
       const response = await this.request(url.toString(), { method, redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${this.options.token}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
-      if (!response.ok) throw new Error(await failure(method, response));
+      if (!response.ok) throw new Error(await failure(method, response, new URL(this.root).host));
       const text = await response.text();
       if (text.length > 8 * 1024 * 1024) throw new Error("Bitbucket response exceeds 8 MB.");
       const value: unknown = text ? JSON.parse(text) : {};
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid Bitbucket response.");
       return value as Json;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "request failed";
+      const cause = error instanceof Error ? error.message : "request failed";
+      // A rejected fetch (no route, DNS, TLS, timeout) has no HTTP status; say so and name the host to check.
+      const message = error instanceof TypeError || (error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name)) ? `Could not reach ${new URL(this.root).host} (${cause}). Check the network, any proxy and the Bitbucket URL.` : cause;
       throw new Error(message.split(this.options.token).join("***"));
     }
   }
   private url(number: number): string {
     return this.options.platform === "bitbucket-cloud" ? `${this.web}/${this.options.owner}/${this.options.repo}/pull-requests/${id(number)}` : `${this.web}/projects/${this.options.owner}/repos/${this.options.repo}/pull-requests/${id(number)}`;
   }
+  /** One cheap authenticated read of the repository, so a wrong token or an unreachable repository fails before any work is done. */
+  async preflight(): Promise<void> { await this.json("GET", "."); }
   async findOpenPullRequest(head: string, base?: string): Promise<PullRequest | undefined> {
     branch(head); if (base) branch(base);
     // Cloud rejects pagelen above 50 on the pull request list (400 "Invalid pagelen"); the other lists allow 100.

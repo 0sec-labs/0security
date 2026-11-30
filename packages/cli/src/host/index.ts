@@ -40,6 +40,8 @@ export interface Host {
   isValidRepo(name: string): boolean;
   /** The repository of the current clone, or "" when it cannot be told. */
   currentRepo(): Promise<string>;
+  /** Optional cheap authenticated check that the credential and repository work; throws a clear error when not. */
+  preflight?(): Promise<void>;
   findOpenPullRequest(branch: string, base?: string): Promise<PullRequest | undefined>;
   /** Returns the new pull request's URL. */
   createPullRequest(input: { base: string; head: string; title: string; bodyFile: string; draft: boolean }): Promise<string>;

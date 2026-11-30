@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { finishWithError } from "../output.js";
 import {
   BRANCH_PREFIX,
   failedCheckReports,
@@ -494,5 +495,67 @@ describe("failed check report", () => {
       const outcome = await runFix("f-1", options(), h.deps);
       expect(outcome?.advisory).toBeUndefined();
     });
+  });
+});
+
+
+describe("0 findings fix on Bitbucket: access problems", () => {
+  const TOKEN = "tok-very-secret";
+  const saved = process.env.BITBUCKET_TOKEN;
+  afterEach(() => { vi.unstubAllGlobals(); if (saved === undefined) delete process.env.BITBUCKET_TOKEN; else process.env.BITBUCKET_TOKEN = saved; process.exitCode = undefined; });
+  function bitbucket(fetcher: (url: string) => Response | Promise<Response>, token: string | null = TOKEN) {
+    if (token === null) delete process.env.BITBUCKET_TOKEN; else process.env.BITBUCKET_TOKEN = token;
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => { urls.push(String(url)); return fetcher(String(url)); });
+    const h = harness();
+    const git = h.deps.git;
+    h.deps.git = async (cwd, args) => args[0] === "remote" && args[1] === "get-url" ? "https://bitbucket.org/team/repo.git\n" : git(cwd, args);
+    return { h, urls };
+  }
+  const reject = async (h: ReturnType<typeof harness>) => { try { await runFix("f-1", options(), h.deps); } catch (error) { return error as Error; } throw new Error("expected a failure"); };
+  const noThread = (h: ReturnType<typeof harness>) => { expect(h.requests).toHaveLength(0); expect(h.calls.some(call => call.includes("worktree add") || call.includes("push"))).toBe(false); };
+
+  it.each([
+    [401, "rejected the access token (401)", "BITBUCKET_TOKEN"],
+    [403, "refused GET (403)", "permission"],
+    [404, "no such repository", "origin"],
+  ])("checks the token and repository first: a %i stops before any thread, worktree or push", async (status, text, hint) => {
+    const { h, urls } = bitbucket(() => new Response(JSON.stringify({ error: { message: "nope" } }), { status }));
+    const error = await reject(h);
+    expect(error.message).toContain("api.bitbucket.org"); expect(error.message).toContain(text); expect(error.message).toContain(hint);
+    expect(error.message).toContain("no pull request was opened"); expect(error.message).not.toContain(TOKEN);
+    expect(urls).toEqual(["https://api.bitbucket.org/2.0/repositories/team/repo/"]);
+    noThread(h);
+  });
+
+  it("names an unreachable host when the network fails, without the token", async () => {
+    const { h } = bitbucket(() => { throw new TypeError(`fetch failed for ${TOKEN}`); });
+    const error = await reject(h);
+    expect(error.message).toContain("Could not reach api.bitbucket.org"); expect(error.message).toContain("no pull request was opened"); expect(error.message).not.toContain(TOKEN);
+    noThread(h);
+  });
+
+  it("stops at the start when BITBUCKET_TOKEN is missing", async () => {
+    const { h } = bitbucket(() => new Response("{}"), null);
+    expect((await reject(h)).message).toContain("BITBUCKET_TOKEN");
+    noThread(h);
+  });
+
+  it("reports one JSON error object and exit code 1", async () => {
+    const { h } = bitbucket(() => new Response("{}", { status: 401 }));
+    const lines: string[] = [];
+    finishWithError(await reject(h), { err: text => lines.push(text) }, true);
+    expect(lines).toHaveLength(1);
+    expect(Object.keys(JSON.parse(lines[0]!))).toEqual(["error"]); expect(JSON.parse(lines[0]!).error).toContain("rejected the access token");
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("when the host fails after the fix, says nothing was opened and that the branch is kept", async () => {
+    const { h } = bitbucket(url => url.endsWith("/repo/") ? Response.json({}) : new Response("{}", { status: 403 }));
+    const error = await reject(h);
+    expect(error.message).toContain("refused GET (403)"); expect(error.message).toContain("No pull request was opened");
+    expect(error.message).toMatch(/committed on branch 0\/fix-\S+ in \/repo and kept/); expect(error.message).toContain("git push origin 0/fix-"); expect(error.message).not.toContain(TOKEN);
+    expect(h.calls.some(call => call.includes("commit"))).toBe(true);
+    expect(h.calls.some(call => call.includes("branch -D"))).toBe(false);
   });
 });
