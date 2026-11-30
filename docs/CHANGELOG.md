@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- `0security config db repair` and `config db reset` no longer move or delete a database that another 0 process still has open (#780). Writers now register a `<db>.owner.<pid>` session file (pid, start time, token) that is removed on close; repair and reset take an exclusive `<db>.repair.lock` and refuse, naming the process, before touching anything. Idle consoles are covered, stale sessions from crashes and reused pids are cleaned, and repair moves the database with its `-wal`, `-shm` and `-journal` files as one backup set and rolls back if any move fails instead of deleting sidecars without a backup. The old rule that guessed liveness from the `.lock` directory is gone.
 ### Added
 
 - Foxguard scans FreeMarker (`.ftl`, `.ftlh`, `.ftlx`) and JSP (`.jsp`, `.jspf`, `.tag`) templates with text-based rules. FreeMarker: `ftl/no-esc-output` (`?no_esc` or `<#noautoesc>` on a non-literal), `ftl/autoescape-disabled-request-output` (request data printed under `output_format="plainText"`, `"undefined"` or `auto_esc=false`), `ftl/template-injection-eval` (`?eval`/`?interpret` on a non-literal), `ftl/dangerous-new` (`?new` of `Execute`, `ObjectConstructor`, `JythonRuntime` or a run-time class) and `ftl/dynamic-include` (`<#include>`/`<#import>` with a request-derived path). JSP: `jsp/scriptlet-output-xss`, `jsp/el-output-xss` (`isELIgnored="true"` pages are not reported), `jsp/dynamic-include`, `jsp/c-import-request`, `jsp/scriptlet-command-injection` and `jsp/scriptlet-sql-injection`. Each has vulnerable, safe and unsafe-twin fixtures. Not covered: flow across includes, macros, tag files or `c:set`. See `crates/foxguard/docs/precision.md`.

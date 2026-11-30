@@ -52,6 +52,7 @@ import {
 } from "drizzle-orm/relations";
 import { createRequire } from "node:module";
 import { closeSync, openSync } from "node:fs";
+import { registerDatabaseOwnerBestEffort } from "./database-ownership.js";
 
 /**
  * Detect the Bun runtime. We check both the global `Bun` object and
@@ -194,9 +195,11 @@ class StatementShim {
  */
 export class ShimmedDatabase {
   private readonly engine: RawDatabase;
+  private releaseOwner: (() => void) | undefined;
 
-  constructor(engine: RawDatabase) {
+  constructor(engine: RawDatabase, releaseOwner?: () => void) {
     this.engine = engine;
+    this.releaseOwner = releaseOwner;
   }
 
   prepare(sql: string): StatementShim {
@@ -247,7 +250,12 @@ export class ShimmedDatabase {
   }
 
   close(): void {
-    this.engine.close();
+    try { this.engine.close(); }
+    finally {
+      const release = this.releaseOwner;
+      this.releaseOwner = undefined;
+      release?.();
+    }
   }
 
   get inTransaction(): boolean {
@@ -403,16 +411,25 @@ function createBunEngine(path: string, readOnly = false): RawDatabase {
 
 export function createShimmedDatabase(path: string, options: { readOnly?: boolean } = {}): ShimmedDatabase {
   const readOnly = options.readOnly === true;
-  // Reserve ordinary disk files privately before either engine can create them
-  // with its own defaults. Exclusive creation leaves existing/read-only files
-  // untouched and avoids a window with broader permissions. SQLite special
-  // names and URI options retain their engine-defined memory/temp semantics.
-  if (!readOnly && path && path !== ":memory:" && !path.startsWith("file:")) {
-    try { closeSync(openSync(path, "wx", 0o600)); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  // Ordinary disk files only; SQLite special names and URI options keep their engine-defined semantics.
+  const disk = Boolean(path) && path !== ":memory:" && !path.startsWith("file:");
+  // Writable disk opens register a session file (before anything is created) so repair/reset
+  // can prove nobody has the file open.
+  const release = disk && !readOnly ? registerDatabaseOwnerBestEffort(path) : undefined;
+  try {
+    // Reserve ordinary disk files privately before either engine can create them
+    // with its own defaults. Exclusive creation leaves existing/read-only files
+    // untouched and avoids a window with broader permissions.
+    if (disk && !readOnly) {
+      try { closeSync(openSync(path, "wx", 0o600)); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    }
+    const engine = isBunRuntime() ? createBunEngine(path, readOnly) : createWasmEngine(path, readOnly);
+    return new ShimmedDatabase(engine, release);
+  } catch (error) {
+    release?.();
+    throw error;
   }
-  const engine = isBunRuntime() ? createBunEngine(path, readOnly) : createWasmEngine(path, readOnly);
-  return new ShimmedDatabase(engine);
 }
 
 /**

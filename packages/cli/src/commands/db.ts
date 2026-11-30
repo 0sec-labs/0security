@@ -633,7 +633,9 @@ export function registerDbCommand(program: Command): void {
       console.log(chalk.green.bold("  ◆ 0") + chalk.gray(" db repair"));
       console.log(chalk.gray(`  ${repaired.path}`));
       if (repaired.backupPath) {
-        console.log(chalk.gray(`  backup: ${repaired.backupPath}`));
+        console.log(chalk.gray(`  backup: ${repaired.backupPath} (+ any -wal/-shm/-journal sidecars)`));
+      } else {
+        console.log(chalk.gray("  nothing to back up; created a new database"));
       }
     });
 

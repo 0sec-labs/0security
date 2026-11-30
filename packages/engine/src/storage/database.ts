@@ -25,8 +25,9 @@ import type { FindingStatusDB } from "./schema.js";
 import type { RankedFindingOptions } from "./finding-priority.js";
 import {
   resolveOsecDbPath,
-  resetOsecDatabase,
   backupCorruptDatabase,
+  withDatabaseMaintenance,
+  type ResetDatabaseDeps,
   assertDatabaseEngineCompatibility,
   ensureDatabaseHealthy,
   explainDatabaseOpenError,
@@ -69,14 +70,19 @@ export {
   type PersistedFindingReviewFields,
 } from "./finding-helpers.js";
 
-export function repairOsecDatabase(dbPath?: string): { path: string; backupPath?: string } {
+/**
+ * Back up a damaged database with all its sidecars and create a fresh one.
+ * Refuses, before moving anything, when any live process has the database open
+ * or another repair is running. Backup failures abort without deleting data.
+ */
+export function repairOsecDatabase(
+  dbPath?: string,
+  deps: ResetDatabaseDeps = {},
+): { path: string; backupPath?: string } {
   const path = resolveOsecDbPath(dbPath);
+  const backupPath = withDatabaseMaintenance(path, "repair", deps, () => backupCorruptDatabase(path, deps)) ?? undefined;
 
-  ensureDatabaseDirectory(path);
-
-  const backupPath = backupCorruptDatabase(path) ?? undefined;
-  resetOsecDatabase(path);
-
+  // Opened after the claim is released: opening registers a session like any other writer.
   const db = new osecDB(path);
   db.close();
 
