@@ -47,17 +47,23 @@ export const graphV1 = z.object({
 const probed = new Map<string, boolean>();
 const probedGuard = new Map<string, boolean>();
 
-function binaryCandidates(basePath: string): string[] {
-  if (process.platform === "win32" && !basePath.toLowerCase().endsWith(".exe")) {
+/** The file names to try for a base path: on Windows the `.exe` form first, elsewhere the path exactly as given. */
+export function binaryCandidates(basePath: string, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === "win32" && !basePath.toLowerCase().endsWith(".exe")) {
     return [`${basePath}.exe`, basePath];
   }
   return [basePath];
 }
 
-export function findFoxguardBinary(env: NodeJS.ProcessEnv = process.env): string | undefined {
+const isBareName = (name: string): boolean => !name.includes("/") && !name.includes("\\");
+
+export function findFoxguardBinary(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
   const explicit = env["ZERO_FOXGUARD_PATH"];
-  const baseCandidates = explicit ? [explicit] : (env["PATH"] ?? "").split(delimiter).filter((d) => d && isAbsolute(d)).map((d) => join(d, "foxguard"));
-  const candidates = baseCandidates.flatMap(binaryCandidates);
+  const pathDirs = (env["PATH"] ?? "").split(delimiter).filter((d) => d && isAbsolute(d));
+  const baseCandidates = explicit ? [explicit] : pathDirs.map((d) => join(d, "foxguard"));
+  // On Windows a bare name would be resolved against the current directory, which can be the scanned repository, so a bare
+  // name is looked up in the absolute PATH directories here and only an absolute path is ever returned.
+  const candidates = baseCandidates.flatMap((base) => binaryCandidates(base, platform)).flatMap((c) => (platform === "win32" && isBareName(c) ? pathDirs.map((d) => join(d, c)) : [c]));
   for (const file of candidates) {
     try { accessSync(file, constants.X_OK); if (statSync(file).isFile()) return file; } catch { /* next */ }
   }
