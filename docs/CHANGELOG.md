@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Security
+
+- The Rust advisory audit now ignores RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend) in `deny.toml`, with the reason documented. Only `0verse/native/windows-token-capture` is affected, through `ssh-key` 0.6.7 and `ed25519-dalek` 2. The AVX-512 backend needs nightly Rust and explicit cfg flags that this repository never sets. The fix (curve25519-dalek 5.1.0) is blocked until a stable `ssh-key` release supports it.
+
 ### Fixed
 
 - The pull request description written by `0security findings fix` and `findings burndown` can no longer contradict what 0 recorded. It states the checks and their result from the recorded data, adds a "Recorded by 0" line beside the model's explanation, and removes model sentences that claim tests passed, CI is green or the change is verified when a check failed, none ran, or the claim is about CI. It also removes model sentences about what was committed, pushed or published, such as "No commit or publication was made", and says that 0 opened the pull request from a branch it committed and pushed.
