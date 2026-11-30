@@ -12,6 +12,20 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- Three Java taint rules: `java/taint-xxe` (CWE-611), `java/taint-xss` (CWE-79) and `java/taint-open-redirect` (CWE-601). The XXE rule is per factory: it reports a parse of request data only when no hardening call on that parser's own factory runs before it, so it fires where the file-level `java/no-xxe` rule is silenced by a different factory. The XSS rule treats the OWASP Java Encoder, ESAPI, Commons Text and Spring `HtmlUtils` HTML encoders as safe. The open-redirect rule covers `sendRedirect`, `redirect:` views, `RedirectView` and `Location` headers and accepts a dominating allow-list check. See the Java suppression audit in `crates/foxguard/docs/precision.md`.
+- `foxguard diff` accepts `--staged` and `--changed-files-from <FILE|->` (NUL or newline separated, `-` reads stdin), so a pre-commit hook scans and compares only the files it names and reports only findings that are new against the target. Entries that are missing, use `..`, or resolve outside the scanned path (including through symlinks) are reported and skipped. The two flags cannot be combined.
+### Fixed
+
+- `foxguard .` and `foxguard diff` now scan hidden directories such as `.github/` instead of silently skipping them. VCS, editor and cache directories (`.git`, `.hg`, `.svn`, `.bzr`, `.idea`, `.vscode`, `.cache`, `.next`) are still pruned, and the "Skipped" summary now reports how many were not scanned.
+### Added
+
+- A provider refusal (a policy or safety block) is now reported the same way everywhere: single-thread scans say on stderr and in the report that no findings does not mean the code is clean, `scan`, `findings verify` and `findings fix` with `--format json` carry a stable `refusal` object (`provider`, `model`, `signal`) next to `failure.cause`, the evaluation sheet records a refused run as `refused` and not as zero findings, and the console shows a plain notice with the provider, the model and the advice instead of a Retry button. Claude on Bedrock is untested. See [When a model refuses security work](/models/#when-a-model-refuses-security-work).
+### Changed
+
+- `findings verify` now tells the verifier to judge the code at the cited place and not to accept the finding's stated source, algorithm or variable without checking it, and the saved verdict gains optional `confidence` (high, medium, low) and `claimMatchesCode` fields that `findings show` prints. Verdicts stored earlier, and replies without the fields, still work. Not yet measured: the OWASP Benchmark re-run that would show the effect has not been done, so no accuracy change is claimed (#774).
+
 ## [0.47.0] - 2026-11-29
 
 ### Added

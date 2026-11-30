@@ -27,6 +27,7 @@ import { remoteBackendClientId } from "./backend-client-mode.js";
 import { savedConnectionEnvPatch } from "./connection-env.js";
 import { commandPathsOf, crashCommandFromArgv, setCrashCommandPaths } from "./crash-capture.js";
 import { surfaceFromArgv } from "./surface.js";
+import { detectInstallKind } from "./utils/install-origin.js";
 import { createRootProgram } from "./program.js";
 import { invokedProgramName } from "./program-name.js";
 import { registerLazyCommandTree } from "./commands/lazy-tree.js";
@@ -67,6 +68,16 @@ installProcessPresentationStreamBridge();
 if (!isWorkbenchManagement && !isRemoteBackendClient) maybeLoadCodexAuth();
 
 
+/** The fixed install-method label for telemetry, from the same detection the updater uses. */
+function installMethodLabel(): string {
+  try {
+    const kind = detectInstallKind().kind;
+    return kind === "binary" ? "script" : kind;
+  } catch {
+    return "other";
+  }
+}
+
 // The settings store initializes the pipeline and preserves explicit environment
 // restrictions. Do not overwrite the tier env or reinitialize from env alone.
 try {
@@ -74,6 +85,7 @@ try {
   analyticsPipeline.configure({
     surface: surfaceFromArgv(process.argv),
     releaseChannel: getReleaseChannel(),
+    installMethod: installMethodLabel(),
     knownToolNames: Object.values(TOOL_DEFINITIONS).map((tool) => tool.name),
   });
   const settings = getSettings();

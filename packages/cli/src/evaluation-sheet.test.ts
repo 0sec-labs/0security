@@ -210,6 +210,22 @@ describe("hash, README and run facts", () => {
     expect(stored.files[0]!.text).toContain("rebuilt from stored findings");
     expect(JSON.parse(stored.files[3]!.text).model).toBeNull();
   });
+  it("records a refused run as refused, with who refused, and never as a scan with no findings", () => {
+    const message = "The model provider refused the request (a policy or safety block, not an outage): openai, model gpt-6.1-sol declined the request (request flagged for possible cybersecurity risk). Nothing was reviewed by this model, so no findings does not mean the code is clean.";
+    const outcome: ScanOutcome = { target: "repo", threadId: "t", startedAt: "2026-01-01T00:00:00.000Z", completedAt: "2026-01-01T00:00:05.000Z", budgetUsd: 1, budgetExhausted: false, failed: true, failure: { cause: "provider_refusal", message } };
+    const r = sheetRunOf({ outcome, command: "c", cliVersion: "1", now: new Date(0), model: "gpt-6.1-sol" });
+    expect(r.status).toBe("refused");
+    expect(r.refusal).toEqual({ provider: "openai", model: "gpt-6.1-sol", signal: "openai_flagged_cybersecurity", message });
+    expect(r.coverage).toContain("Refused by the model provider");
+    const sheet = buildSheet([], r);
+    const json = JSON.parse(sheet.files[3]!.text);
+    expect(json.status).toBe("refused");
+    expect(json.refusal).toMatchObject({ provider: "openai", model: "gpt-6.1-sol" });
+    expect(json.findings.count).toBe(0);
+    expect(sheet.files[0]!.text).toContain("Scan status: refused");
+    expect(sheet.files[0]!.text).toContain("not a clean result");
+    expect(JSON.parse(buildSheet([], run).files[3]!.text).refusal).toBeNull();
+  });
   it("does not claim a model reviewed a pre-pass-only or empty-diff scan", () => {
     const outcome: ScanOutcome = { target: "repo", threadId: "none", startedAt: "2026-01-01T00:00:00.000Z", completedAt: "2026-01-01T00:00:00.000Z", budgetUsd: 1, budgetExhausted: false, failed: false };
     const r = sheetRunOf({ outcome, command: "c", cliVersion: "1", now: new Date(0), model: "m" });

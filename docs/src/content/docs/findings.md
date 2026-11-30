@@ -619,6 +619,8 @@ To suppress what the threads call false positives, add `--apply`:
 
 With `--apply`, critical and high findings are never suppressed: a person decides those. A finding of lower severity is suppressed only when the verdict is false-positive and it cites a control at `path:line` that exists in the folder. The suppression note starts with `False positive (model-verified):`. Undo it with `0security findings reopen`. Without `--apply`, no status ever changes.
 
+The verifier judges the code at the cited place, not the source, algorithm or variable the finding names: a finding that names the wrong source can still be real, and the reasoning then says what the right one is. The verdict also records a confidence (high, medium or low) and whether the finding's claim matches the code, and `findings show` prints both. Verdicts stored earlier have neither. Use them to keep low-confidence false-positive verdicts for a human instead of trusting them. This change has not been measured yet: the benchmark re-run that would show whether it keeps more real findings has not been done, so do not read it as an accuracy gain.
+
 A re-run skips findings that already have a verdict. Add `--force` to check them again. The model can be wrong in both directions, so read the reasoning in `0security findings show` before you rely on a verdict. See [findings verify](/commands/#findings-verify) for budgets and stop rules.
 
 ## Scan, then verify

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { causeOf, classifyFailure, scrubFailureText } from "./scan-failure.js";
+import { causeOf, classifyFailure, failureJson, scrubFailureText, threadRefusal } from "./scan-failure.js";
 
 describe("causeOf", () => {
   it.each([
@@ -73,5 +73,15 @@ describe("a provider refusal", () => {
     expect(failure.message).toContain("gpt-6.1-sol");
     expect(failure.message).toContain("no findings does not mean the code is clean");
     expect(failure.message).toContain("another model or provider");
+  });
+  it("exposes the stable refusal record next to the cause, from the failure message and from the thread error", () => {
+    const expected = { provider: "openai", model: "gpt-6.1-sol", signal: "openai_flagged_cybersecurity" };
+    expect(failureJson(classifyFailure(text))).toMatchObject({ cause: "provider_refusal", refusal: expected });
+    expect(threadRefusal(text)).toEqual(expected);
+    expect(threadRefusal("Provider refusal: azure declined the request (content filter or responsible AI policy violation). ResponsibleAIPolicyViolation")).toEqual({ provider: "azure", model: null, signal: "azure_content_filter" });
+  });
+  it("adds no refusal record to any other failure", () => {
+    expect(failureJson(classifyFailure("OpenAI API error 429: Rate limit reached"))).toEqual({ cause: "provider_rate_limit", message: expect.any(String) });
+    expect(threadRefusal("OpenAI API error 401: Incorrect API key")).toBeUndefined();
   });
 });

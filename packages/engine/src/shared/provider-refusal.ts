@@ -62,3 +62,24 @@ export function providerRefusalMessage(who: { provider: string; model?: string }
   const model = who.model ? `, model ${who.model}` : "";
   return `Provider refusal: ${who.provider}${model} declined the request (${refusal.signal}). ${providerText}`.trim();
 }
+
+/** The refusal as a stable record for JSON output and the console: who refused, which model, which signal (an id of the table above). */
+export interface ProviderRefusalRecord {
+  provider: string;
+  /** Null when the error text names no model. */
+  model: string | null;
+  signal: RefusalSignalId | "unknown";
+}
+
+/**
+ * Read the record out of a refusal error text: the one {@link providerRefusalMessage} writes, or the scan's failure message
+ * built from it. Undefined when the text is not a provider refusal. A raw provider text without our wording still counts;
+ * the provider is then "unknown".
+ */
+export function parseProviderRefusal(text: string | undefined): ProviderRefusalRecord | undefined {
+  if (!text) return undefined;
+  const who = /([^\s,:]+)(?:, model ([^\s,]+))? declined the request \(([^)]*)\)/.exec(text);
+  const hit = (who ? PROVIDER_REFUSAL_SIGNALS.find(row => row.signal === who[3]) : undefined) ?? classifyProviderRefusal(text);
+  if (!hit && !who) return undefined;
+  return { provider: who?.[1] ?? "unknown", model: who?.[2] ?? null, signal: hit?.id ?? "unknown" };
+}

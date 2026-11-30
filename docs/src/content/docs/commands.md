@@ -240,6 +240,14 @@ A scan without batches has no batch to run again. When its thread fails for one 
 
 When a scan fails or stops early, the error says why, in plain words. The JSON report has the same text in `failure`, with a `cause` such as `provider_connection`, `provider_timeout`, `provider_rate_limit`, `provider_server`, `provider_auth`, `provider_invalid_request`, `provider_refusal`, `no_model`, `budget`, `timeout`, `batch_timeout` or `console_lost`. SARIF has it in the run properties. Keys and tokens are removed from the text.
 
+When the model provider refused the request (`cause` is `provider_refusal`), `failure` also has a `refusal` object, and so does the failed item of `findings verify --format json` and the result of `findings fix --format json`:
+
+```json
+{ "failure": { "cause": "provider_refusal", "message": "...", "refusal": { "provider": "chatgpt-codex", "model": "gpt-6.1-sol", "signal": "openai_cyber_policy" } } }
+```
+
+`provider` and `model` are the ones that refused (`model` is `null` when none was named, `provider` is `"unknown"` when only the provider's raw text was seen). `signal` is a stable id: `openai_cyber_policy`, `openai_policy_code`, `openai_flagged_cybersecurity`, `openai_limited_access_safety`, `anthropic_refusal_stop`, `anthropic_usage_policy`, `bedrock_guardrail`, `azure_content_filter` or `unknown`. A batched scan also counts the refused batches in `coverage.refusedBatches`. A refused scan, single-thread or batched, exits 1 and says on stderr and in the text report that no findings does not mean the code is clean. The evaluation sheet records such a run with the status `refused` and the same object in `run.json`.
+
 #### Files the model did not open
 
 A model does not always open every source file. After a thread ends, 0 checks which files it read, from the tool calls in the thread. If some source files were never opened, 0 sends the same thread a follow-up that names them and asks it to open and review each one. It does this once. Set `--coverage-rounds <n>` (0 to 5) to allow more rounds, or `--coverage-rounds 0` to turn it off.

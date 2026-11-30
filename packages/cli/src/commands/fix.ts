@@ -21,7 +21,8 @@ import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, rescanSummary, rescanVariants, type VariantParent, type VariantStore } from "./variants.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
-import { threadErrorText } from "../scan-failure.js";
+import { threadErrorText, threadRefusal } from "../scan-failure.js";
+import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
 import type { Host } from "../host/index.js";
 import { selectFixHost } from "../host/fix-host.js";
@@ -194,6 +195,8 @@ export interface FixOptions extends ConsoleTransportOptions {
 
 export interface FixOutcome {
   finding: string; branch: string; changed: boolean; committed: boolean; checks: CheckResult[]; verified: boolean;
+  /** Set when the model provider refused the request: nothing was reviewed or changed, and that is not a clean result. */
+  refusal?: ProviderRefusalRecord;
   /** The variant hunt that followed the fix: sites recorded, and the earlier variants checked again in the fixed tree. */
   variants?: { created: number; rescanned: { fixed: number; open: number; unchecked: number }; error?: string };
   pullRequest?: { url: string; created: boolean; draft: boolean }; threadId?: string; costUsd?: number; tokens?: number; budgetExhausted?: boolean; timedOut?: boolean; summary?: string;
@@ -327,7 +330,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       thread = await runThread(client, deps, tree, finding, options, budget, policy, Boolean(sandbox));
     }
     const status = (await deps.git(tree, ["status", "--porcelain", "--untracked-files=all"])).trim();
-    const common = { ...outcomeBase, ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}) };
+    const common = { ...outcomeBase, ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}), ...(threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}) };
     if (!status) {
       deps.err(threadErrorText(thread.error) ?? "The thread made no change; no pull request was opened.");
       const advisory = thread.failed || thread.timedOut || thread.budgetExhausted || !isJavaDependencyFinding(finding) ? undefined : javaAdvisoryNote(finding, direct.applied ? "" : direct.reason);

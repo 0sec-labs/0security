@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { homeStateDir, parseSarif, scannerArguments, scannerById, scannerTakesRules, scrubSecretLead, type PrePassLeads } from "@0/engine/shared";
 
@@ -32,9 +32,29 @@ function tail(error: unknown): string {
   return text.replace(/[^\x20-\x7e\n]/g, "").trim().split("\n").slice(-4).join(" | ").slice(0, 500);
 }
 
-/** The executable a scanner runs as: the path its environment variable names, the copy next to `0`, or its name on PATH. */
-function scannerBinary(spec: NonNullable<ReturnType<typeof scannerById>>, env: NodeJS.ProcessEnv): string | undefined {
-  return [spec.pathEnv ? env[spec.pathEnv] : undefined, join(homeStateDir(), "bin", spec.command), spec.command].filter((value): value is string => !!value).find(candidate => candidate === spec.command || existsSync(candidate));
+function scannerBinaryCandidates(command: string, platform: NodeJS.Platform): string[] {
+  if (platform === "win32" && !command.toLowerCase().endsWith(".exe")) {
+    return [`${command}.exe`, command];
+  }
+  return [command];
+}
+
+/**
+ * The executable a scanner runs as: the path its environment variable names, the copy next to `0`, or its name on PATH.
+ * On Windows a bare name is never returned: it would be resolved against the current directory, which can be the scanned
+ * repository, so it is looked up in the absolute PATH directories and the absolute path is returned.
+ */
+export function scannerBinary(spec: NonNullable<ReturnType<typeof scannerById>>, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | undefined {
+  const direct = [spec.pathEnv ? env[spec.pathEnv] : undefined, join(homeStateDir(), "bin", spec.command), spec.command].filter((value): value is string => !!value);
+  const candidates = direct.flatMap((base) => scannerBinaryCandidates(base, platform));
+  if (platform !== "win32") return candidates.find(candidate => candidate === spec.command || existsSync(candidate));
+  const pathDirs = (env["PATH"] ?? "").split(delimiter).filter(dir => dir && isAbsolute(dir));
+  for (const candidate of candidates) {
+    const resolved = candidate.includes("/") || candidate.includes("\\") ? [candidate] : pathDirs.map(dir => join(dir, candidate));
+    const found = resolved.find(file => existsSync(file));
+    if (found) return found;
+  }
+  return undefined;
 }
 
 /** The first line a scanner prints for `--version`, or undefined when it cannot be asked. No shell; five seconds at most. */

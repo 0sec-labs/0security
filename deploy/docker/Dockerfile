@@ -225,7 +225,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends tini openssh-cl
 # volume inherits uid 1000. One process owns this volume: never mount it twice.
 RUN install -d -o ubuntu -g ubuntu -m 0700 /data
 ENV HOME=/data \
-    ZERO_ALLOWED_HOSTS=localhost,127.0.0.1
+    ZERO_ALLOWED_HOSTS=localhost,127.0.0.1 \
+    ZERO_INSTALL_METHOD=docker
 
 LABEL org.opencontainers.image.title="0" \
       org.opencontainers.image.description="Security agents for your repositories." \

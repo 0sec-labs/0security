@@ -331,6 +331,35 @@ describe("lifecycle events (PostHog only)", () => {
     }
   });
 
+  it("labels every event with install_method: the environment marker wins, then the detected value, else other", async () => {
+    const saved = process.env["ZERO_INSTALL_METHOD"];
+    try {
+      const cases: Array<[string | undefined, string | undefined, string]> = [
+        [undefined, "npm", "npm"],
+        [undefined, "script", "script"],
+        ["docker", "npm", "docker"],
+        ["bogus", "npm", "npm"],
+        ["bogus", undefined, "other"],
+        [undefined, "C:\\Users\\someone\\app", "other"],
+        [undefined, undefined, "other"],
+      ];
+      for (const [env, detected, expected] of cases) {
+        posts.length = 0;
+        analyticsPipeline.__resetForTests();
+        analyticsPipeline.configure({ homeDir: home, fetchImpl: fakeFetch(), knownCommandNames: ["scan"], ...(detected !== undefined ? { installMethod: detected } : {}) });
+        if (env === undefined) delete process.env["ZERO_INSTALL_METHOD"]; else process.env["ZERO_INSTALL_METHOD"] = env;
+        analyticsPipeline.setLevel("usage");
+        analyticsPipeline.recordStartup({ command: "scan" });
+        await analyticsPipeline.flushNow();
+        const events = allEvents();
+        expect(events.length).toBeGreaterThan(0);
+        for (const event of events) expect(event.properties.install_method).toBe(expected);
+      }
+    } finally {
+      if (saved === undefined) delete process.env["ZERO_INSTALL_METHOD"]; else process.env["ZERO_INSTALL_METHOD"] = saved;
+    }
+  });
+
   it("a fresh install sends first_run then command_invoked, each with only its allowlisted properties", async () => {
     analyticsPipeline.configure({ knownCommandNames: ["scan", "scan web"] });
     analyticsPipeline.setLevel("usage");

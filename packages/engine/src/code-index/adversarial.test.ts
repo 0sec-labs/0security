@@ -7,7 +7,7 @@ import { clearIndexCache, DEFAULT_LIMITS, getIndex } from "./build.js";
 import { extractJs } from "./extract-js.js";
 import { extractPy } from "./extract-py.js";
 import { IndexBudgetExceeded, innermostFinder, withDeadline } from "./budget.js";
-import { graphArgs, GRAPH_MAX_BYTES } from "./foxguard.js";
+import { graphArgs, GRAPH_MAX_BYTES, findFoxguardBinary } from "./foxguard.js";
 import { cleanText } from "./sanitize.js";
 import { runCodeIndexTool } from "../agent/tools/code-index.js";
 
@@ -145,5 +145,43 @@ describe("text and graph limits", () => {
   it("asks the Foxguard graph for a per-file time budget and caps what it reads", () => {
     expect(graphArgs("/abs/repo")).toEqual(["graph", "--file-timeout", "30", "/abs/repo"]);
     expect(GRAPH_MAX_BYTES).toBeLessThanOrEqual(128 * 1024 * 1024);
+  });
+
+  describe("findFoxguardBinary platform lookup", () => {
+    const scratches: string[] = [];
+    const makeDir = (...names: string[]): string => {
+      const dir = mkdtempSync(join(tmpdir(), "foxguard-bin-test-"));
+      scratches.push(dir);
+      for (const name of names) writeFileSync(join(dir, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      return dir;
+    };
+    afterEach(() => { for (const dir of scratches.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+    it("win32 prefers foxguard.exe for an explicit extensionless path", () => {
+      const dir = makeDir("foxguard.exe", "foxguard");
+      expect(findFoxguardBinary({ ZERO_FOXGUARD_PATH: join(dir, "foxguard") }, "win32")).toBe(join(dir, "foxguard.exe"));
+    });
+
+    it("win32 finds foxguard.exe on PATH and returns an absolute path", () => {
+      const dir = makeDir("foxguard.exe");
+      expect(findFoxguardBinary({ PATH: dir }, "win32")).toBe(join(dir, "foxguard.exe"));
+    });
+
+    it("win32 resolves a bare explicit name against PATH, never the current directory", () => {
+      const dir = makeDir("foxguard.exe");
+      expect(findFoxguardBinary({ ZERO_FOXGUARD_PATH: "foxguard.exe", PATH: dir }, "win32")).toBe(join(dir, "foxguard.exe"));
+      expect(findFoxguardBinary({ ZERO_FOXGUARD_PATH: "foxguard.exe", PATH: "" }, "win32")).toBeUndefined();
+    });
+
+    it("linux never looks for foxguard.exe, even when asked for it by name", () => {
+      const dir = makeDir("foxguard.exe");
+      expect(findFoxguardBinary({ PATH: dir }, "linux")).toBeUndefined();
+      expect(findFoxguardBinary({ ZERO_FOXGUARD_PATH: "foxguard.exe", PATH: dir }, "linux")).toBeUndefined();
+    });
+
+    it("linux resolves the plain name", () => {
+      const dir = makeDir("foxguard", "foxguard.exe");
+      expect(findFoxguardBinary({ PATH: dir }, "linux")).toBe(join(dir, "foxguard"));
+    });
   });
 });

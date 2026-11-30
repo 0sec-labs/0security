@@ -1,5 +1,6 @@
 // Finding fingerprinting, review-field (de)serialization and workflow-status helpers.
 import { and, or } from "drizzle-orm";
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import type { Finding, SourceVerificationSummary, VerificationResult } from "../shared/index.js";
 import { parseFindingBusinessContext, type FindingBusinessContext } from "../shared/business-context.js";
@@ -321,6 +322,13 @@ export type WorkflowStatus =
 export const MODEL_VERDICTS = ["true-positive", "false-positive", "fixed", "uncertain", "duplicate"] as const;
 export type ModelVerdict = typeof MODEL_VERDICTS[number];
 
+export const MODEL_VERDICT_CONFIDENCES = ["high", "medium", "low"] as const;
+export type ModelVerdictConfidence = typeof MODEL_VERDICT_CONFIDENCES[number];
+
+/** The two optional judgment fields. Each is checked alone: a bad value is dropped, it never invalidates the verdict. */
+const confidenceSchema = z.enum(MODEL_VERDICT_CONFIDENCES);
+const claimMatchesCodeSchema = z.boolean();
+
 /**
  * What a fresh second-pass thread concluded about one finding. It sits next to the finding and never replaces any of
  * its fields: `advisorySeverity` is the thread's opinion, the finding's own severity is untouched.
@@ -333,6 +341,10 @@ export interface FindingModelVerification {
   /** Where the thread says a concrete control is (`path:line`), when it found one. */
   control?: string;
   advisorySeverity?: string;
+  /** How sure the thread is of the verdict. Absent on verdicts stored before this field existed. */
+  confidence?: ModelVerdictConfidence;
+  /** Whether the finding's stated source, algorithm or variable is what the code does. False means the claim was off, whatever the verdict. Absent when unknown. */
+  claimMatchesCode?: boolean;
   model?: string;
   threadId?: string;
   costUsd?: number;
@@ -347,7 +359,14 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   if (!parsed) return undefined;
   if (!(MODEL_VERDICTS as readonly string[]).includes(String(parsed.verdict))) return undefined;
   if (typeof parsed.reasoning !== "string" || typeof parsed.verifiedAt !== "string") return undefined;
-  return parsed as unknown as FindingModelVerification;
+  const { confidence, claimMatchesCode, ...rest } = parsed;
+  const okConfidence = confidenceSchema.safeParse(confidence);
+  const okClaim = claimMatchesCodeSchema.safeParse(claimMatchesCode);
+  return {
+    ...rest,
+    ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
+    ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
+  } as unknown as FindingModelVerification;
 }
 
 export function serializeFindingModelVerification(value: FindingModelVerification): string {

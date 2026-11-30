@@ -227,6 +227,13 @@ jobs:
           cmp "$home/bin/foxguard" dist-bin/foxguard-linux-x64
           "$home/bin/0security" --version
           "$home/bin/0" --version
+      # The npm wrapper packages are generated from these same binaries. A dry run builds them, checks
+      # every binary against checksums.txt, runs `npm pack --dry-run` on each package and installs the
+      # linux-x64 set from tarballs to run `--version` through both package names. Nothing is published.
+      - name: Build and dry-pack the npm packages
+        env:
+          DO_NOT_TRACK: "1"
+        run: node scripts/npm-pack.mjs --dist dist-bin --out npm-out --pack --smoke
 
   release:
     name: publish release
@@ -343,6 +350,97 @@ jobs:
               --notes-file release-notes.md \
               --verify-tag
           fi
+
+  npm-publish:
+    name: publish npm packages
+    # Publishes the thin npm wrappers (0security, 0sec-cli and four platform packages) around the
+    # binaries the `release` job just published. npm trusted publishing: the job's OIDC identity is
+    # the only credential, no npm token exists anywhere (scripts/check-no-npm-publish.mjs enforces
+    # this). It stays off until the repository variable NPM_PUBLISH_ENABLED is "true", which is set
+    # after every package is registered with npm for this workflow.
+    needs: [release]
+    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
+    # Runs in the `npm-publish` deployment environment so a maintainer can add required reviewers
+    # (and restrict it to tags) in the repository settings without changing this file.
+    environment: npm-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Trusted publishing needs npm 11.5.1 or newer, which ships with Node 24.
+          node-version: 24
+      - name: Fetch the released binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir dist-bin
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist-bin \
+            --pattern checksums.txt --pattern checksums.txt.sigstore.json \
+            --pattern 0-darwin-arm64 --pattern 0-linux-x64 --pattern 0-linux-arm64 --pattern 0-windows-x64.exe \
+            --pattern foxguard-darwin-arm64 --pattern foxguard-linux-x64 --pattern foxguard-linux-arm64 --pattern foxguard-windows-x64.exe
+      # The release assets are mutable, so checksums.txt alone proves nothing. Verify its keyless
+      # Sigstore signature with the same identity and issuer install.sh pins: only this
+      # repository's release workflow on a v* tag or main can have signed it. A missing bundle fails.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+      - name: Verify the checksums signature
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test -s dist-bin/checksums.txt.sigstore.json || { echo "release has no checksums.txt.sigstore.json; refusing to publish" >&2; exit 1; }
+          cosign verify-blob --bundle dist-bin/checksums.txt.sigstore.json \
+            --certificate-identity-regexp "^https://github\.com/${REPO//./\\.}/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)\$" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            dist-bin/checksums.txt
+      - name: Check the linux-x64 binaries report the tag's version
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        # Only linux-x64 can run on this runner. The darwin, linux-arm64 and windows binaries rely on
+        # the signed checksums alone (their hashes are checked by npm-pack.mjs below).
+        run: |
+          set -euo pipefail
+          chmod +x dist-bin/0-linux-x64 dist-bin/foxguard-linux-x64
+          reported="$(DO_NOT_TRACK=1 dist-bin/0-linux-x64 --version)"
+          echo "0-linux-x64 --version: $reported"
+          [ "$reported" = "${TAG#v}" ] || { echo "0-linux-x64 reports '$reported', expected '${TAG#v}'" >&2; exit 1; }
+      - name: Build the packages
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        # Checks every binary against the now-verified checksums.txt and the tag against package.json,
+        # then dry-packs. The dist-tag is `latest` only if the version is newer than the registry's
+        # latest; an older tag is published as backport-<version>. A first publish has no latest.
+        run: |
+          set -euo pipefail
+          # Only "not found" (first publish) means no latest; any other npm failure aborts, so a
+          # registry hiccup can never make an old version look like the first release.
+          if ! latest="$(npm view 0security dist-tags.latest 2>npm-view.err)"; then
+            grep -q "E404" npm-view.err || { cat npm-view.err >&2; exit 1; }
+            latest=""
+          fi
+          echo "registry latest for 0security: ${latest:-none}"
+          node scripts/npm-pack.mjs --dist dist-bin --out npm-out --version "${TAG#v}" --latest "${latest:-none}" --pack
+      - name: Publish, platform packages first
+        run: |
+          set -euo pipefail
+          npm --version
+          while IFS=$'\t' read -r dir name version tag; do
+            # A rerun after a partial failure skips what is already published.
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published, skipping"
+              continue
+            fi
+            npm publish "$dir" --provenance --access public --tag "$tag"
+          done < <(jq -r '.packages[] | [.dir, .name, .version, .tag] | @tsv' npm-out/packages.json)
 
   install-e2e:
     name: ${{ matrix.method }} install (nightly)

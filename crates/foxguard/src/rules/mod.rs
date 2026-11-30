@@ -620,6 +620,9 @@ impl RuleRegistry {
                 java::TaintLdapInjection,
                 java::TaintXpathInjection,
                 java::TaintArgumentInjection,
+                java::TaintXxe,
+                java::TaintXss,
+                java::TaintOpenRedirect,
             ]
         );
         registry.register_opt_in(Box::new(java::HardcodedCryptoAlgorithm));

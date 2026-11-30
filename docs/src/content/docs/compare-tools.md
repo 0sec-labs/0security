@@ -42,6 +42,7 @@ Open `review.csv`. For each row read the code at the location and mark exactly o
 ## What the result means
 
 - The marks are an opinion about this repository, from these reviewers.
+- A run the model provider refused has the status `refused` in `run.json` and the README, with who refused. It reviewed nothing, so do not count its empty list as a clean result.
 - A tool that reports little may have reviewed little. Read the coverage line in `run.json` before you count its findings.
 - Counting the real flaws no tool found needs a labelled answer key. That is a different job from this sheet.
 - The sheet says `not verified` for a finding nothing checked. A model's own explanation of a fix has not been tried.

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { firstCitation, parseVerdicts, verifyPrompt } from "./verify-prompt.js";
 
@@ -18,7 +19,7 @@ describe("verifyPrompt", () => {
     expect(lines.filter(line => line === "</finding>")).toHaveLength(1);
     expect(lines.filter(line => line === "<finding>")).toHaveLength(1);
     expect(text).toContain("\\u003c/finding\\u003e");
-    expect(text.length).toBeLessThan(9000);
+    expect(text.length).toBeLessThan(9500);
   });
 
   it("refuses an empty or oversized batch", () => {
@@ -56,5 +57,29 @@ describe("firstCitation", () => {
     expect(firstCitation("see (app.py:7) here")).toEqual({ path: "app.py", line: 7 });
     expect(firstCitation("no citation")).toBeUndefined();
     expect(firstCitation(undefined)).toBeUndefined();
+  });
+});
+
+describe("judge the code, not the claim (issue 774; not yet measured)", () => {
+  const block = (o: unknown) => `text\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
+  const skill = readFileSync(new URL("../agent/skills/techniques/verify-finding.yaml", import.meta.url), "utf8");
+  const generated = readFileSync(new URL("../agent/skills/skills.generated.ts", import.meta.url), "utf8");
+
+  it("tells the verifier to check the stated source against the code and not dismiss a real flaw over it", () => {
+    expect(skill).toContain("Judge the code, not the claim");
+    expect(skill).toContain("A wrong stated source is never by itself a reason for `false-positive`");
+    expect(generated).toContain("Judge the code, not the claim");
+  });
+
+  it("asks for confidence and claim_matches_code", () => {
+    expect(verifyPrompt([finding])).toMatch(/confidence \(high, medium or low/);
+    expect(verifyPrompt([finding])).toContain("claim_matches_code");
+  });
+
+  it("reads both fields, drops invalid values, and still parses a reply without them", () => {
+    const withBoth = parseVerdicts(block({ finding: "f-1", verdict: "true-positive", reasoning: "r", confidence: "Low", claim_matches_code: false }), ["f-1"]).get("f-1");
+    expect(withBoth).toMatchObject({ confidence: "low", claimMatchesCode: false });
+    const bad = parseVerdicts(block({ finding: "f-1", verdict: "fixed", reasoning: "r", confidence: "certain", claim_matches_code: "yes" }), ["f-1"]).get("f-1");
+    expect(bad).toEqual({ finding: "f-1", verdict: "fixed", reasoning: "r" });
   });
 });

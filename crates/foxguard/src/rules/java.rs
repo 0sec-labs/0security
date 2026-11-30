@@ -1362,8 +1362,50 @@ fn java_taint_trust_boundary_desc(src: &str, sink: &str) -> String {
     format!("{src} reaches {sink} — unvalidated request data is stored in the trusted session")
 }
 
+fn java_taint_xxe_desc(src: &str, sink: &str) -> String {
+    format!("{src} reaches {sink} — untrusted XML can read local files or reach internal hosts through external entities")
+}
+
+fn java_taint_xss_desc(src: &str, sink: &str) -> String {
+    format!(
+        "{src} reaches {sink} — untrusted input can inject script into the page (reflected XSS)"
+    )
+}
+
+fn java_taint_open_redirect_desc(src: &str, sink: &str) -> String {
+    format!("{src} reaches {sink} — untrusted input can send users to an attacker-chosen site")
+}
+
 fn java_taint_meta(rule_id: &str) -> Option<JavaTaintRuleMeta<'static>> {
     match rule_id {
+        // XXE, reflected XSS and open redirect (see `java_taint/guards.rs`).
+        "java/taint-xxe" => Some(JavaTaintRuleMeta {
+            rule_id: "java/taint-xxe",
+            severity: Severity::High,
+            cwe: Some("CWE-611"),
+            fix_suggestion: Some(
+                "On the factory that created the parser, set disallow-doctype-decl to true (or FEATURE_SECURE_PROCESSING plus ACCESS_EXTERNAL_DTD set to the empty string) before parsing untrusted XML",
+            ),
+            format_description: java_taint_xxe_desc,
+        }),
+        "java/taint-xss" => Some(JavaTaintRuleMeta {
+            rule_id: "java/taint-xss",
+            severity: Severity::High,
+            cwe: Some("CWE-79"),
+            fix_suggestion: Some(
+                "HTML-encode request data before writing it to the response (OWASP Encode.forHtml, StringEscapeUtils.escapeHtml4, HtmlUtils.htmlEscape) or render it through an auto-escaping template",
+            ),
+            format_description: java_taint_xss_desc,
+        }),
+        "java/taint-open-redirect" => Some(JavaTaintRuleMeta {
+            rule_id: "java/taint-open-redirect",
+            severity: Severity::Medium,
+            cwe: Some("CWE-601"),
+            fix_suggestion: Some(
+                "Redirect only to a fixed path or to a target found in an allow-list; reject request values that are not in it before redirecting",
+            ),
+            format_description: java_taint_open_redirect_desc,
+        }),
         "java/taint-sql-injection" => Some(JavaTaintRuleMeta {
             rule_id: "java/taint-sql-injection",
             severity: Severity::Critical,
@@ -1745,6 +1787,53 @@ impl_rule! {
         run_java_taint_single(_self.id(), source, tree, &spec)
     }
 }
+
+// ─── XXE, reflected XSS and open redirect taint rules ─────────────────────
+
+macro_rules! java_taint_rule {
+    ($name:ident, $id:literal, $sev:expr, $cwe:literal, $desc:literal) => {
+        pub struct $name;
+
+        impl_rule! {
+            $name,
+            id = $id,
+            severity = $sev,
+            cwe = Some($cwe),
+            description = $desc,
+            language = Language::Java,
+            fn check(_self, source, tree) {
+                let spec = java_taint::java_taint_rule_specs()
+                    .into_iter()
+                    .find(|(id, _)| *id == _self.id())
+                    .map(|(_, spec)| spec)
+                    .unwrap_or_default();
+                run_java_taint_single(_self.id(), source, tree, &spec)
+            }
+        }
+    };
+}
+
+java_taint_rule!(
+    TaintXxe,
+    "java/taint-xxe",
+    Severity::High,
+    "CWE-611",
+    "Untrusted XML reaches a Java parser whose factory has no XXE hardening"
+);
+java_taint_rule!(
+    TaintXss,
+    "java/taint-xss",
+    Severity::High,
+    "CWE-79",
+    "Untrusted Java servlet or Spring input is written to the response without HTML encoding"
+);
+java_taint_rule!(
+    TaintOpenRedirect,
+    "java/taint-open-redirect",
+    Severity::Medium,
+    "CWE-601",
+    "Untrusted Java servlet or Spring input decides a redirect target without an allow-list"
+);
 
 #[cfg(test)]
 mod precision_tests {

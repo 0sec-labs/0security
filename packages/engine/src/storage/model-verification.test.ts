@@ -35,6 +35,18 @@ describe("finding model verification", () => {
     expect(parseFindingModelVerification(null)).toBeUndefined();
   });
 
+  it("parses a verdict with and without confidence and claimMatchesCode, and drops invalid values", () => {
+    const old = parseFindingModelVerification(JSON.stringify(record));
+    expect(old).toMatchObject({ verdict: "false-positive" });
+    expect(old).not.toHaveProperty("confidence");
+    expect(old).not.toHaveProperty("claimMatchesCode");
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, confidence: "low", claimMatchesCode: false }))).toMatchObject({ confidence: "low", claimMatchesCode: false });
+    const bad = parseFindingModelVerification(JSON.stringify({ ...record, confidence: 0.9, claimMatchesCode: "no" }));
+    expect(bad?.verdict).toBe("false-positive");
+    expect(bad).not.toHaveProperty("confidence");
+    expect(bad).not.toHaveProperty("claimMatchesCode");
+  });
+
   it("stores an acceptance with expiry and approver on the whole family, and does not carry a lapsed one onto a new scan", () => {
     const dir = mkdtempSync(join(tmpdir(), "0-db-accept-"));
     const db = new osecDB(join(dir, "t.db"));

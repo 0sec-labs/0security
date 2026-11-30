@@ -481,6 +481,22 @@ pub struct DiffArgs {
     #[arg(long, default_value_t = false)]
     pub no_builtins: bool,
 
+    /// Compare only the files staged in the index against <TARGET>. The
+    /// staged paths pick the files; their current content is read from the
+    /// working tree (a notice lists staged files that also have unstaged edits).
+    #[arg(long, default_value_t = false, conflicts_with = "changed_files_from")]
+    pub staged: bool,
+
+    /// Restrict the diff to exactly the paths listed in <FILE> (or `-` for
+    /// stdin), NUL or newline separated and relative to the scanned path.
+    /// Both sides scan only those files, so the run is fast. Entries that do
+    /// not exist, use `..`, or resolve outside the scanned path (including
+    /// through symlinks) are reported and skipped. An empty list yields no
+    /// findings. Replaces the default "files changed since <TARGET>" set;
+    /// <TARGET> is still the base the files are compared against.
+    #[arg(long = "changed-files-from", value_name = "FILE")]
+    pub changed_files_from: Option<String>,
+
     /// Write machine-readable output to a file instead of stdout
     #[arg(long)]
     pub output: Option<String>,

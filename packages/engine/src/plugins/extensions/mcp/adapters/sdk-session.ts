@@ -37,17 +37,28 @@ export async function connectSdk(transport: Transport, options: SessionOptions =
       }
       return out;
     },
-    async call(name, args): Promise<McpCallResult> {
+    async call(name, args, options): Promise<McpCallResult> {
       if (ended !== null) throw new Error(`the server is not running: ${ended}`);
+      if (options?.signal?.aborted) throw new Error("MCP tool call cancelled");
+      const callController = options?.signal ? new AbortController() : undefined;
+      const onAbort = callController ? () => callController.abort(options!.signal!.reason) : undefined;
+      if (onAbort) options!.signal!.addEventListener("abort", onAbort, { once: true });
       try {
-        const res = await client.callTool({ name, arguments: args }, undefined, { timeout: callTimeout }) as { content?: unknown; isError?: boolean };
+        const res = await client.callTool(
+          { name, arguments: args },
+          undefined,
+          { timeout: callTimeout, ...(callController ? { signal: callController.signal } : {}) },
+        ) as { content?: unknown; isError?: boolean };
         // Bounded BEFORE any text is joined or scanned: block count, total size, no nested walk.
         const bounded = boundedText(res.content);
         return { text: bounded.clipped ? `${bounded.text}\n[response clipped by the host]` : bounded.text, isError: res.isError === true };
       } catch (error) {
+        if (options?.signal?.aborted) throw new Error("MCP tool call cancelled");
         // A hung server is shut down (the child is killed by closing its transport), never left running behind a failed call.
         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) { end("a call timed out and the server was shut down"); await close(); throw new Error(`the server did not answer within ${Math.round(callTimeout / 1000)}s and was shut down`); }
         throw error;
+      } finally {
+        if (onAbort) options?.signal?.removeEventListener("abort", onAbort);
       }
     },
     close,

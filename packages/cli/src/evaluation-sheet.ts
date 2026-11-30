@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { compareFindingsByBusinessContext, parseFindingBusinessContext, type Finding } from "@0/engine/shared";
 import { repoRelativePath, scanStatus, type ScanOutcome } from "./scan-report.js";
 import { UsageError } from "./commands/output.js";
+import { failureJson } from "./scan-failure.js";
 
 export const SHEET_FILES = ["README.md", "review.csv", "findings.json", "run.json"] as const;
 export const SHEET_SCHEMA = "0.evaluation-sheet.v1";
@@ -41,6 +42,8 @@ export interface SheetRun {
   budgetUsd?: number;
   tokens?: number;
   status?: string;
+  /** Set when the model provider refused the scan (fully or in some batches): the findings, if any, come from the part that ran, and an empty list is not a clean result. */
+  refusal?: { provider: string; model: string | null; signal: string; message: string };
   /** What the scan did and did not review, in words. */
   coverage?: string;
   warnings?: string[];
@@ -182,6 +185,7 @@ function runJson(run: SheetRun, count: number, findingsSha256: string): Record<s
     budgetUsd: run.budgetUsd ?? null,
     tokens: run.tokens ?? null,
     status: run.status ?? null,
+    refusal: run.refusal ?? null,
     coverage: run.coverage ?? null,
     warnings: run.warnings ?? [],
     findings: { count, sha256: findingsSha256 },
@@ -212,6 +216,7 @@ function readme(run: SheetRun, rows: readonly SheetFinding[], findingsSha256: st
     `- Cost: ${money(run.costUsd)}${run.budgetUsd !== undefined ? ` (budget $${run.budgetUsd})` : ""}${run.tokens !== undefined ? `, ${run.tokens} tokens` : ""}`,
     `- Time: ${seconds(run.durationMs)}`,
     `- Scan status: ${run.status ?? NOT_RECORDED}`,
+    ...(run.refusal ? [`- **Refused by the model provider: ${oneLine(run.refusal.message)}** The model did not review the code (or not all of it), so the empty or short list below is not a clean result and must not be compared with another tool as if it were.`] : []),
     `- Coverage: ${run.coverage ?? NOT_RECORDED}`,
     ...(run.warnings?.length ? ["", "Warnings from the scan:", ...run.warnings.map(w => `- ${oneLine(w)}`)] : []),
     ...(run.source === "stored" ? ["", "This sheet was rebuilt from stored findings. The findings database does not keep the cost, model, scanner versions or coverage of a scan, so those are written as not recorded here. Write the sheet with `0security scan --evaluation-sheet <folder>` to keep them."] : []),
@@ -263,6 +268,7 @@ export function coverageStatement(outcome: ScanOutcome): string {
   if (outcome.coverage) parts.push(`${outcome.coverage.statement}.`);
   else if (outcome.fileCoverage) parts.push(`The scan opened ${outcome.fileCoverage.opened} of ${outcome.fileCoverage.inScope} source files in scope${outcome.fileCoverage.unopenedCount ? `; ${outcome.fileCoverage.unopenedCount} not opened` : ""}.`);
   else if (!parts.length) parts.push("No file-level coverage was recorded for this scan; a model reviewed the folder in one thread and its own summary is not a coverage guarantee.");
+  if (outcome.failure?.cause === "provider_refusal") parts.unshift("Refused by the model provider: the model did not review the code, or not all of it. No findings from the refused part does not mean the code is clean.");
   if (outcome.budgetExhausted) parts.push(`Stopped at the $${outcome.budgetUsd} budget; findings are partial.`);
   if (outcome.timedOut) parts.push("Stopped at the time limit; findings are partial.");
   if (outcome.shallowReview) parts.push(oneLine(outcome.shallowReview));
@@ -285,6 +291,8 @@ export function sheetRunOf(input: SheetRunInput): SheetRun {
   const { outcome } = input;
   const warnings = [outcome.failure ? `The scan did not finish cleanly: ${oneLine(outcome.failure.message)}` : undefined, outcome.error && !outcome.failure ? oneLine(outcome.error) : undefined, outcome.unbatched ? oneLine(outcome.unbatched) : undefined].filter((text): text is string => text !== undefined);
   const duration = Date.parse(outcome.completedAt) - Date.parse(outcome.startedAt);
+  // A refused run is recorded as refused, never as a scan with zero findings: a comparison must not read it as clean.
+  const refusal = outcome.failure?.cause === "provider_refusal" ? failureJson(outcome.failure).refusal : undefined;
   return {
     source: "scan", generatedAt: input.now.toISOString(), command: input.command, cliVersion: input.cliVersion, target: outcome.target,
     ...(input.commit ? { commit: input.commit } : {}), ...(input.uncommittedChanges !== undefined ? { uncommittedChanges: input.uncommittedChanges } : {}),
@@ -292,7 +300,8 @@ export function sheetRunOf(input: SheetRunInput): SheetRun {
     ...(outcome.threadId === "none" || outcome.tier?.prepassOnly ? {} : { model: input.model, ...(input.reasoning ? { reasoning: input.reasoning } : {}) }),
     startedAt: outcome.startedAt, completedAt: outcome.completedAt, ...(Number.isFinite(duration) ? { durationMs: Math.max(0, duration) } : {}),
     ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}), budgetUsd: outcome.budgetUsd, ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
-    status: scanStatus(outcome), coverage: coverageStatement(outcome), warnings,
+    status: outcome.failure?.cause === "provider_refusal" ? "refused" : scanStatus(outcome), coverage: coverageStatement(outcome), warnings,
+    ...(outcome.failure?.cause === "provider_refusal" ? { refusal: { provider: refusal?.provider ?? "unknown", model: refusal?.model ?? null, signal: refusal?.signal ?? "unknown", message: outcome.failure.message } } : {}),
     ...(input.scanners ? { scanners: input.scanners } : {}),
   };
 }

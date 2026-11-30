@@ -9,7 +9,7 @@ use crate::config::{
     FoxguardConfig,
 };
 use crate::deps::{scan_dependency_vulnerabilities, DependencyScanOptions};
-use crate::diff::run_diff_with_coccinelle_warnings;
+use crate::diff::{run_diff_with_coccinelle_warnings, DiffScope};
 use crate::engine::{
     coccinelle, codeql, scan_directory_with_notices, scan_paths_with_root_with_notices, ScanResult,
     ScanStats,
@@ -660,12 +660,20 @@ pub fn execute_diff(args: &DiffArgs) -> Result<DiffExecution, String> {
     } else {
         registry.apply_rule_filter_with_known(&[], &[], &external_rule_ids)
     };
+    let diff_scope = if args.staged {
+        DiffScope::Staged
+    } else if let Some(source) = args.changed_files_from.as_deref() {
+        DiffScope::List(read_changed_files_source(source)?)
+    } else {
+        DiffScope::Default
+    };
     let ((mut scan_result, mut diff_result), mut notices) = run_diff_with_coccinelle_warnings(
         &args.path,
         &args.target,
         &registry,
         &coccinelle_rules,
         args.max_file_size,
+        &diff_scope,
     )?;
     notices.append(&mut coccinelle_notices);
     append_scan_stats_notice(&mut notices, &scan_result.stats);
@@ -764,6 +772,21 @@ pub fn execute_diff(args: &DiffArgs) -> Result<DiffExecution, String> {
     })
 }
 
+/// Read a changed-files list from a file, or from stdin when `source` is `-`.
+fn read_changed_files_source(source: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if source == "-" {
+        let mut buf = Vec::new();
+        std::io::stdin()
+            .read_to_end(&mut buf)
+            .map_err(|error| format!("failed to read changed-files list from stdin: {error}"))?;
+        Ok(buf)
+    } else {
+        std::fs::read(source)
+            .map_err(|error| format!("failed to read changed-files list '{source}': {error}"))
+    }
+}
+
 fn resolve_codeql_diff_databases(
     args: &DiffArgs,
     config: Option<&FoxguardConfig>,
@@ -801,12 +824,16 @@ fn codeql_diff_database_pair(
 
 fn append_scan_stats_notice(notices: &mut Vec<String>, stats: &ScanStats) {
     if let Some(summary) = stats.skipped_summary() {
-        notices.push(format!(
-            "Skipped {} file{}: {}.",
-            stats.files_skipped,
-            if stats.files_skipped == 1 { "" } else { "s" },
-            summary
-        ));
+        notices.push(if stats.files_skipped == 0 {
+            format!("Skipped: {summary}.")
+        } else {
+            format!(
+                "Skipped {} file{}: {}.",
+                stats.files_skipped,
+                if stats.files_skipped == 1 { "" } else { "s" },
+                summary
+            )
+        });
     }
 }
 
@@ -914,6 +941,8 @@ fn tui_diff_args(args: &TuiArgs, target: &str) -> DiffArgs {
         codeql_base_db: None,
         codeql_head_db: None,
         no_builtins: args.no_builtins,
+        staged: false,
+        changed_files_from: None,
         output: None,
         github_pr: None,
         pr_security_policy: PrSecurityPolicyArgs::default(),
@@ -1273,6 +1302,8 @@ mod tests {
             codeql_base_db: None,
             codeql_head_db: None,
             no_builtins: false,
+            staged: false,
+            changed_files_from: None,
             output: None,
             github_pr: None,
             pr_security_policy: PrSecurityPolicyArgs {
