@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
-  ALIAS_PACKAGE, MAIN_PACKAGE, PLATFORMS, assertWellFormed, buildPackages, distTag, dryPack,
+  ALIAS_PACKAGE, MAIN_PACKAGE, PLATFORMS, assertWellFormed, buildPackages, copyLicenses, distTag, dryPack,
   platformPackageName, readChecksums, smoke, stableVersion, verifyBinaries,
 } from "./npm-pack.mjs";
 
@@ -50,10 +50,40 @@ function build() {
 
 const manifestOf = (pkg) => JSON.parse(readFileSync(join(pkg.dir, "package.json"), "utf8"));
 
-test("versions: only stable x.y.z is published, always to latest", () => {
+test("versions: only stable x.y.z is published", () => {
   assert.equal(stableVersion("0.47.0"), "0.47.0");
   for (const bad of ["0.47", "0.47.0-rc.1", "v0.47.0", "", undefined]) assert.throws(() => stableVersion(bad));
+});
+
+test("distTag never moves latest backwards", () => {
   assert.equal(distTag("1.2.3"), "latest");
+  assert.equal(distTag("1.2.3", null), "latest");
+  assert.equal(distTag("1.2.3", ""), "latest");
+  assert.equal(distTag("1.2.4", "1.2.3"), "latest");
+  assert.equal(distTag("1.10.0", "1.9.9"), "latest");
+  assert.equal(distTag("1.2.3", "1.2.3"), "latest");
+  assert.equal(distTag("0.46.0", "0.47.0"), "backport-0.46.0");
+  assert.equal(distTag("1.9.9", "1.10.0"), "backport-1.9.9");
+  assert.throws(() => distTag("1.2.3", "1.2.3-rc.1"));
+  assert.throws(() => distTag("1.2.3-rc.1", "1.2.0"));
+});
+
+test("buildPackages tags every package from the registry's latest", () => {
+  const dist = fakeDist();
+  const out = mkdtempSync(join(tmpdir(), "npm-out-"));
+  const tags = (currentLatest) => buildPackages({ distDir: dist, outDir: out, version: VERSION, currentLatest }).map((p) => p.tag);
+  assert.ok(tags(null).every((t) => t === "latest"));
+  assert.ok(tags("99.0.0").every((t) => t === `backport-${VERSION}`));
+});
+
+test("copyLicenses throws when a license file is missing", () => {
+  const root = mkdtempSync(join(tmpdir(), "lic-root-"));
+  const dir = mkdtempSync(join(tmpdir(), "lic-dir-"));
+  writeFileSync(join(root, "LICENSE-MIT"), "mit");
+  assert.throws(() => copyLicenses(dir, root), /LICENSE-APACHE/);
+  writeFileSync(join(root, "LICENSE-APACHE"), "apache");
+  copyLicenses(dir, root);
+  assert.equal(readFileSync(join(dir, "LICENSE-APACHE"), "utf8"), "apache");
 });
 
 test("checksums.txt parsing handles both sha256sum spellings", () => {

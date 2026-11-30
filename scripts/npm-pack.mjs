@@ -3,7 +3,7 @@
 // workflow runs `npm publish` on the directories this script writes, and only when the
 // repository variable NPM_PUBLISH_ENABLED is "true".
 //
-//   node scripts/npm-pack.mjs --dist dist-bin --out npm-out [--version 0.47.0] [--pack] [--smoke]
+//   node scripts/npm-pack.mjs --dist dist-bin --out npm-out [--version 0.47.0] [--latest <registry latest|none>] [--pack] [--smoke]
 //
 // Packages, in publish order (platform packages first, so the main package never points at a
 // version that does not exist yet):
@@ -49,10 +49,25 @@ export function stableVersion(version) {
   return version;
 }
 
-/** The dist-tag for a version. Only stable versions get here, so this is always `latest`. */
-export function distTag(version) {
+const parts = (version) => version.split(".").map(Number);
+
+/** True when stable version `a` is greater than stable version `b`. */
+export function isGreater(a, b) {
+  const [x, y] = [parts(stableVersion(a)), parts(stableVersion(b))];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
+/**
+ * The dist-tag for a version, given the registry's current `latest` (null, undefined or "" when the
+ * package was never published). A version takes `latest` unless the registry's is newer; an older
+ * one (a manual dispatch for an old tag) is published as `backport-<version>` so `latest` never moves
+ * backwards. Republishing the current latest keeps `latest`.
+ */
+export function distTag(version, currentLatest) {
   stableVersion(version);
-  return "latest";
+  if (currentLatest === null || currentLatest === undefined || currentLatest === "") return "latest";
+  return isGreater(currentLatest, version) ? `backport-${version}` : "latest";
 }
 
 /** Parses `sha256sum` output: `<64 hex>  <name>` or `<64 hex> *<name>`. */
@@ -99,9 +114,10 @@ function writeJson(path, value) {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-function copyLicenses(dir) {
+export function copyLicenses(dir, root = ROOT) {
   for (const name of ["LICENSE-MIT", "LICENSE-APACHE"]) {
-    if (existsSync(join(ROOT, name))) copyFileSync(join(ROOT, name), join(dir, name));
+    if (!existsSync(join(root, name))) throw new Error(`npm-pack: missing ${name} in ${root}; the packages must ship both licenses`);
+    copyFileSync(join(root, name), join(dir, name));
   }
 }
 
@@ -113,8 +129,9 @@ function platformReadme(platform) {
  * Writes every package under outDir and returns them in publish order. Reads binaries from
  * distDir and checks them against distDir/checksums.txt. Writes outDir/packages.json.
  */
-export function buildPackages({ distDir, outDir, version }) {
+export function buildPackages({ distDir, outDir, version, currentLatest = null }) {
   stableVersion(version);
+  const tag = distTag(version, currentLatest);
   const checksumsPath = join(distDir, "checksums.txt");
   if (!existsSync(checksumsPath)) throw new Error(`npm-pack: missing checksums.txt in ${distDir}`);
   verifyBinaries(distDir, readChecksums(readFileSync(checksumsPath, "utf8")));
@@ -143,7 +160,7 @@ export function buildPackages({ distDir, outDir, version }) {
       files: ["bin", "README.md", "LICENSE-MIT", "LICENSE-APACHE"],
       publishConfig,
     });
-    packages.push({ name, dir, version, kind: "platform", tag: distTag(version) });
+    packages.push({ name, dir, version, kind: "platform", tag });
   }
 
   const mainDir = join(outDir, MAIN_PACKAGE);
@@ -163,7 +180,7 @@ export function buildPackages({ distDir, outDir, version }) {
     engines: { node: ">=18" },
     publishConfig,
   });
-  packages.push({ name: MAIN_PACKAGE, dir: mainDir, version, kind: "main", tag: distTag(version) });
+  packages.push({ name: MAIN_PACKAGE, dir: mainDir, version, kind: "main", tag });
 
   const aliasDir = join(outDir, ALIAS_PACKAGE);
   mkdirSync(join(aliasDir, "bin"), { recursive: true });
@@ -181,7 +198,7 @@ export function buildPackages({ distDir, outDir, version }) {
     engines: { node: ">=18" },
     publishConfig,
   });
-  packages.push({ name: ALIAS_PACKAGE, dir: aliasDir, version, kind: "alias", tag: distTag(version) });
+  packages.push({ name: ALIAS_PACKAGE, dir: aliasDir, version, kind: "alias", tag });
 
   for (const pkg of packages) assertWellFormed(pkg);
   writeJson(join(outDir, "packages.json"), { version, packages: packages.map(({ name, dir, version: v, tag }) => ({ name, dir, version: v, tag })) });
@@ -267,17 +284,18 @@ export function smoke(packages, { expectVersion }) {
 }
 
 function parseArgs(argv) {
-  const options = { dist: null, out: null, version: null, pack: false, smoke: false };
+  const options = { dist: null, out: null, version: null, latest: null, pack: false, smoke: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--dist") options.dist = argv[++i];
     else if (arg === "--out") options.out = argv[++i];
     else if (arg === "--version") options.version = argv[++i];
+    else if (arg === "--latest") options.latest = argv[++i];
     else if (arg === "--pack") options.pack = true;
     else if (arg === "--smoke") options.smoke = true;
     else throw new Error(`npm-pack: unknown argument ${arg}`);
   }
-  if (!options.dist || !options.out) throw new Error("usage: npm-pack.mjs --dist <dir with release binaries and checksums.txt> --out <dir> [--version x.y.z] [--pack] [--smoke]");
+  if (!options.dist || !options.out) throw new Error("usage: npm-pack.mjs --dist <dir with release binaries and checksums.txt> --out <dir> [--version x.y.z] [--latest x.y.z|none] [--pack] [--smoke]");
   return options;
 }
 
@@ -286,7 +304,7 @@ function main() {
   const rootVersion = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version;
   const version = options.version ?? rootVersion;
   if (version !== rootVersion) throw new Error(`npm-pack: version ${version} does not match package.json (${rootVersion}); build from the tagged commit`);
-  const packages = buildPackages({ distDir: resolve(options.dist), outDir: resolve(options.out), version });
+  const packages = buildPackages({ distDir: resolve(options.dist), outDir: resolve(options.out), version, currentLatest: options.latest === "none" ? null : options.latest });
   for (const pkg of packages) console.log(`npm-pack: ${pkg.name}@${pkg.version} -> ${pkg.dir}`);
   if (options.pack) {
     for (const pkg of packages) console.log(`npm-pack: ${pkg.name} would publish ${dryPack(pkg).length} files`);

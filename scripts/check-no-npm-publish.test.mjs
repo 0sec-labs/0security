@@ -8,10 +8,17 @@ import { checkNoNpmPublish } from "./check-no-npm-publish.mjs";
 const GOOD_JOB = `  npm-publish:
     needs: [release]
     if: \${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
+    environment: npm-publish
     permissions:
       contents: read
       id-token: write
     steps:
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - run: |
+          cosign verify-blob --bundle checksums.txt.sigstore.json \\
+            --certificate-identity-regexp "$IDENTITY" \\
+            --certificate-oidc-issuer "$ISSUER" checksums.txt
+      - run: node scripts/npm-pack.mjs --dist dist-bin --out npm-out
       - run: npm publish "$dir" --provenance --access public
 `;
 
@@ -52,6 +59,21 @@ test("the publish job must use trusted publishing, no secrets, the enable variab
   assert.ok(without(" || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)").some((e) => e.includes("only for a tag push")));
   const withSecret = GOOD_JOB.replace("steps:", "env:\n      X: ${{ secrets.ANYTHING }}\n    steps:");
   assert.ok(checkNoNpmPublish(repo({ "release.yml": release("", withSecret) })).some((e) => e.includes("must not use secrets")));
+});
+
+test("the publish job must verify the checksums signature before packing, in the npm-publish environment", () => {
+  const errorsFor = (job) => checkNoNpmPublish(repo({ "release.yml": release("", job) }));
+  const cosignRun = /      - run: \|\n          cosign verify-blob[\s\S]*?checksums\.txt\n/;
+  assert.ok(errorsFor(GOOD_JOB.replace(cosignRun, "")).some((e) => e.includes("cosign")));
+  assert.ok(errorsFor(GOOD_JOB.replace("      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532\n", "")).some((e) => e.includes("cosign")));
+  assert.ok(errorsFor(GOOD_JOB.replace("            --certificate-identity-regexp \"$IDENTITY\" \\\n", "")).some((e) => e.includes("cosign")));
+  assert.ok(errorsFor(GOOD_JOB.replace("            --certificate-oidc-issuer \"$ISSUER\" ", "            ")).some((e) => e.includes("cosign")));
+  assert.ok(errorsFor(GOOD_JOB.replace("checksums.txt.sigstore.json", "other.json")).some((e) => e.includes("cosign")));
+  assert.ok(errorsFor(GOOD_JOB.replace("    environment: npm-publish\n", "")).some((e) => e.includes("npm-publish` deployment environment")));
+  const reordered = GOOD_JOB.replace(cosignRun, "").replace("      - run: npm publish", "      - run: cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity-regexp x --certificate-oidc-issuer y checksums.txt\n      - run: npm publish");
+  assert.ok(errorsFor(reordered).some((e) => e.includes("before it runs")));
+  // A commented-out verification does not count.
+  assert.ok(errorsFor(GOOD_JOB.replace(/cosign verify-blob/, "# cosign verify-blob").replace("      - run: |\n          # cosign", "      # - run: |\n          # cosign")).length > 0);
 });
 
 test("comments are ignored", () => {

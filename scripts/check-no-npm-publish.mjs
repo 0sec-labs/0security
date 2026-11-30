@@ -63,6 +63,13 @@ export function checkNoNpmPublish(root) {
     });
     if (job) {
       const body = job.body.filter((line) => !line.trim().startsWith("#")).join("\n");
+      if (!/^\s*environment:\s*npm-publish\s*$/m.test(body)) errors.push(`${rel}: the ${PUBLISH_JOB} job must run in the \`npm-publish\` deployment environment (reviewer gating is configured there).`);
+      const verify = body.search(/cosign verify-blob\b/);
+      if (verify === -1 || !/checksums\.txt\.sigstore\.json/.test(body) || !/--certificate-identity-regexp/.test(body) || !/--certificate-oidc-issuer/.test(body) || !/sigstore\/cosign-installer@/.test(body)) {
+        errors.push(`${rel}: the ${PUBLISH_JOB} job must install cosign and \`cosign verify-blob\` checksums.txt against checksums.txt.sigstore.json with a pinned identity and issuer.`);
+      } else if (verify > body.search(/scripts\/npm-pack\.mjs/)) {
+        errors.push(`${rel}: the ${PUBLISH_JOB} job must verify the checksums signature before it runs scripts/npm-pack.mjs.`);
+      }
       if (!/id-token:\s*write/.test(body)) errors.push(`${rel}: the ${PUBLISH_JOB} job needs \`id-token: write\` (trusted publishing).`);
       if (/\bsecrets\./.test(body)) errors.push(`${rel}: the ${PUBLISH_JOB} job must not use secrets; trusted publishing needs none.`);
       if (!/vars\.NPM_PUBLISH_ENABLED\s*==\s*'true'/.test(body)) errors.push(`${rel}: the ${PUBLISH_JOB} job must stay behind vars.NPM_PUBLISH_ENABLED == 'true'.`);
