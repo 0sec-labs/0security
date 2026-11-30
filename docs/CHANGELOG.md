@@ -12,6 +12,15 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `npx 0security` and `npm install -g 0security` work again. The package is a thin wrapper: a launcher plus one optional package per platform (`@0security/cli-linux-x64`, `-linux-arm64`, `-darwin-arm64`, `-win32-x64`) holding the same release binary and `foxguard`. It has no install script, makes no network call when it runs, and is published from the release workflow with npm trusted publishing and provenance. `0sec-cli` forwards to `0security`, so the old name runs the current build.
+- Every anonymous event carries `install_method` (`script`, `npm`, `docker`, `source` or `other`), so we can see which way 0 was installed.
+
+### Changed
+
+- An npm install updates with `npm install -g 0security@latest`. It is no longer told that npm is retired.
+
 ## [0.47.0] - 2026-11-29
 
 ### Added

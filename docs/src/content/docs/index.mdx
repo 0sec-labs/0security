@@ -26,6 +26,14 @@ import { Tabs, TabItem, Steps, CardGrid, LinkCard } from "@astrojs/starlight/com
 
     Windows is experimental. Download `0security-windows-x64.exe` from [Releases](https://github.com/0sec-labs/0security/releases/latest). The same file is also published as `0-windows-x64.exe`, which is kept so existing installs can update. Rename the file to the command name you want.
   </TabItem>
+  <TabItem label="npm">
+    ```bash
+    npx 0security scan ./your-repo   # run it once
+    npm install -g 0security         # or install it
+    ```
+
+    The package is a thin wrapper around the same release binary that the install script fetches, and it carries `foxguard`. npm installs the one for your machine (Linux x64 or ARM64, Apple Silicon macOS, Windows x64) as an optional dependency, so keep optional dependencies on. There is no install script and no network call when it runs. You need Node.js 18 or newer. Update with `npm install -g 0security@latest`. The old `0sec-cli` package name forwards to it.
+  </TabItem>
   <TabItem label="Docker">
     ```bash
     docker run --rm -e OPENAI_API_KEY \

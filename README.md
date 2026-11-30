@@ -55,6 +55,8 @@ export OPENAI_API_KEY="your-api-key"
 0security scan ./your-repo
 ```
 
+Prefer npm? `npx 0security scan ./your-repo` runs it once, and `npm install -g 0security` installs it. The package is a thin wrapper around the same release binary and carries `foxguard` too; it needs Node 18 or newer.
+
 The installer adds the command as `0security` and as the short alias `0`. Both run the same program. It also installs `foxguard`, the static analysis engine that `0 scan` runs first; it is built from [`crates/foxguard`](crates/foxguard) in this repository and verified against the same `checksums.txt`. Set `INSTALL_FOXGUARD=0` to skip it.
 
 That scans the folder, prints a report and stops at a $5 budget. Any model provider works: set its key instead (see [Models](https://docs.0.security/models/)).
