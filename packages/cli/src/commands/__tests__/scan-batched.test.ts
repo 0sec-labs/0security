@@ -502,6 +502,7 @@ describe("batched scan failures", () => {
     expect(json.failure.message).toContain("gpt-6.1-sol");
     expect(json.coverage.retries.total).toBe(0);
     expect(json.coverage.refusedBatches).toBe(1);
+    expect(json.failure.refusal).toEqual({ provider: "chatgpt-codex", model: "gpt-6.1-sol", signal: "openai_cyber_policy" });
     expect(json.coverage.complete).toBe(false);
     expect(json.coverage.statement).toContain("refused by the model provider and not reviewed");
     expect(json.coverage.statement).toContain("not that the code is clean");
@@ -532,6 +533,22 @@ describe("single thread failures", () => {
     expect(json.failure).toMatchObject({ cause: "provider_connection" });
     expect(h.err.join("\n")).toMatch(/scan failed: The model provider dropped the connection.*The 1 finding recorded so far is in the report/);
     expect(process.exitCode).toBe(1);
+  });
+
+  it("says a refused scan is not a clean result on stderr and in the JSON report, with the refusal record", async () => {
+    const dir = app(3);
+    const db = join(temp(), "db.sqlite");
+    const refusal = "error:Provider refusal: chatgpt-codex, model gpt-6.1-sol declined the request (error code cyber_policy on a failed response). cyber_policy: request refused";
+    const h = harness(db, () => refusal);
+    await runScan(dir, opts(db), h.deps);
+    const json = report(h);
+    expect(json.status).toBe("failed");
+    expect(json.failure).toMatchObject({ cause: "provider_refusal", refusal: { provider: "chatgpt-codex", model: "gpt-6.1-sol", signal: "openai_cyber_policy" } });
+    expect(h.messages).toHaveLength(1);
+    expect(h.err.join("\n")).toMatch(/scan failed: The model provider refused the request.*gpt-6\.1-sol.*no findings does not mean the code is clean/);
+    expect(h.err.join("\n")).toMatch(/not reviewed: the model provider refused the request/);
+    expect(process.exitCode).toBe(1);
+    process.exitCode = undefined;
   });
 
   it("asks the thread once to continue after a transient failure", async () => {

@@ -1535,7 +1535,7 @@ export interface ScanReport extends ScanPlanExecution {
   /** How the scan ended (complete, partial, budget_exhausted, timed_out, skipped, prepass_only, failed); written to the SARIF run properties. */
   scanStatus?: string;
   /** Why a failed or stopped scan did not finish: a cause such as provider_connection or timeout, and a plain message without secrets. Written to the SARIF run properties. */
-  scanFailure?: { cause: string; message: string };
+  scanFailure?: { cause: string; message: string; refusal?: { provider: string; model: string | null; signal: string } };
   target: string;
   scanDepth: ScanDepth;
   startedAt: string;

@@ -1,4 +1,5 @@
 import type { Finding } from "./types.js";
+import { classifyProviderRefusal } from "./provider-refusal.js";
 import type { VerifierResult } from "../verifier/result.js";
 
 /**
@@ -318,6 +319,8 @@ export function turnEndingKind(turn: {
   if (turn.stopReason === "cancelled") return undefined;
   const hasText = Boolean(turn.assistantText?.trim());
   if (turn.error) {
+    // A provider refusal has its own notice (provider, model, advice); it is not the generic "blocked reply" ending.
+    if (classifyProviderRefusal(turn.error)) return undefined;
     if (/content[_ -]?filter|blocked by (?:the )?(?:provider|safety)|safety (?:filter|system|policy)/i.test(turn.error)) return "filtered";
     // A stream that ends with nothing at all is an empty reply; one that ends after some text was cut off in transit.
     if (/without finish_reason|no choices|empty (?:response|completion)/i.test(turn.error)) return hasText ? "disconnected" : "no_reply";

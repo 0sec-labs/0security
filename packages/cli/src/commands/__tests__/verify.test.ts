@@ -11,7 +11,7 @@ const cand = (id: string, extra: Partial<VerifyCandidate> = {}): VerifyCandidate
 const block = (o: unknown) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
 const options = (extra: Partial<VerifyOptions> = {}): VerifyOptions => ({ folder: "/work", budget: "2", perFinding: "0.3", concurrency: "1", batch: "1", maxConsecutiveFailures: "3", timeout: "60", ...extra });
 
-function harness(candidates: VerifyCandidate[], answer: (message: string, thread: number) => string | undefined, overrides: Partial<{ missing: string[]; costs: Array<number | undefined> }> = {}) {
+function harness(candidates: VerifyCandidate[], answer: (message: string, thread: number) => string | undefined, overrides: Partial<{ missing: string[]; costs: Array<number | undefined>; error: string }> = {}) {
   const saved = new Map<string, FindingModelVerification>();
   const suppressed: Array<[string, string]> = [];
   const messages: string[] = [];
@@ -23,7 +23,7 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
     if (method === "POST" && path.endsWith("/messages")) { messages.push(body!.text!); sessions.set(path.split("/")[4]!, answer(body!.text!, threads)); return {}; }
     if (method === "GET") {
       const reply = sessions.get(path.split("/")[4]!);
-      return { snapshot: { session: { status: "ready" }, messages: reply ? [{ role: "assistant", content: [{ type: "text", text: reply }] }] : [], lastOutcome: {}, usage: { inputTokens: 10, outputTokens: 5, costUsd: overrides.costs ? overrides.costs[threads - 1] : 0.1 } } };
+      return { snapshot: { session: { status: "ready" }, messages: reply ? [{ role: "assistant", content: [{ type: "text", text: reply }] }] : [], lastOutcome: overrides.error ? { error: overrides.error } : {}, usage: { inputTokens: 10, outputTokens: 5, costUsd: overrides.costs ? overrides.costs[threads - 1] : 0.1 } } };
     }
     return {};
   } };
@@ -111,6 +111,17 @@ describe("runVerify", () => {
     const report = await runVerify([], options(), h.deps);
     expect(h.saved.size).toBe(0);
     expect(report.failed).toBe(1);
+  });
+
+  it("reports a provider refusal as a refusal record on the item, with the not-clean message", async () => {
+    const error = "Provider refusal: chatgpt-codex, model gpt-6.1-sol declined the request (error code cyber_policy on a failed response). cyber_policy: request refused";
+    const h = harness([cand("a")], () => undefined, { error });
+    const report = await runVerify([], options(), h.deps);
+    expect(h.saved.size).toBe(0);
+    expect(report.items[0]).toMatchObject({ result: "failed", refusal: { provider: "chatgpt-codex", model: "gpt-6.1-sol", signal: "openai_cyber_policy" } });
+    expect(report.items[0]!.reason).toContain("no findings does not mean the code is clean");
+    const other = await runVerify([], options(), harness([cand("a")], () => undefined, { error: "OpenAI API error 503: overloaded" }).deps);
+    expect(other.items[0]!.refusal).toBeUndefined();
   });
 
   it("skips verified, suppressed, fixed and false-positive findings unless forced", async () => {

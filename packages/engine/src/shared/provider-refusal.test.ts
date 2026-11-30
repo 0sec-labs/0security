@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROVIDER_REFUSAL_SIGNALS, classifyProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
+import { PROVIDER_REFUSAL_SIGNALS, classifyProviderRefusal, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
 
 describe("classifyProviderRefusal", () => {
   const refusals: Array<[string, string, string]> = [
@@ -54,5 +54,20 @@ describe("classifyProviderRefusal", () => {
     const refusal = classifyProviderRefusal("cyber_policy: request refused")!;
     expect(providerRefusalMessage({ provider: "chatgpt-codex", model: "gpt-6.1-sol" }, refusal, "cyber_policy: request refused"))
       .toBe("Provider refusal: chatgpt-codex, model gpt-6.1-sol declined the request (error code cyber_policy on a failed response). cyber_policy: request refused");
+  });
+});
+
+describe("parseProviderRefusal", () => {
+  it("reads back what providerRefusalMessage wrote, for every signal in the table", () => {
+    for (const row of PROVIDER_REFUSAL_SIGNALS) {
+      const message = providerRefusalMessage({ provider: "p", model: "m" }, { id: row.id, source: row.source, signal: row.signal }, "x");
+      expect(parseProviderRefusal(message)).toEqual({ provider: "p", model: "m", signal: row.id });
+    }
+  });
+  it("has no model when none was named, an unknown provider for raw provider text, and nothing for other errors", () => {
+    expect(parseProviderRefusal("Provider refusal: p declined the request (error code cyber_policy on a failed response). x")).toEqual({ provider: "p", model: null, signal: "openai_cyber_policy" });
+    expect(parseProviderRefusal("cyber_policy: request refused")).toEqual({ provider: "unknown", model: null, signal: "openai_cyber_policy" });
+    expect(parseProviderRefusal("OpenAI API error 429: rate limit")).toBeUndefined();
+    expect(parseProviderRefusal(undefined)).toBeUndefined();
   });
 });

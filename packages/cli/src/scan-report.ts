@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { classifyFinding, classifyKnown, labelWithScope, linesWithin, orderByScope, sameFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
 import { labelBusinessContext, type BusinessContext } from "./business-context.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
+import { failureJson } from "./scan-failure.js";
 import { tagCustomFindings } from "./scan-rules.js";
 import type { ScopeDeclaration } from "./scan-steering.js";
 
@@ -227,14 +228,14 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
     summary: { totalAttacks: 0, totalFindings: inScopeOf(findings).length, critical: count(inScopeOf(findings), "critical"), high: count(inScopeOf(findings), "high"), medium: count(inScopeOf(findings), "medium"), low: count(inScopeOf(findings), "low"), info: count(inScopeOf(findings), "info") },
     ...(outcome.scope ? { scopeInfo: { source: outcome.scope.source, inScopeVectors: outcome.scope.inScopeVectors, outOfScopeVectors: outcome.scope.outOfScopeVectors, ...(outcome.scope.unmatched ? { unmatched: outcome.scope.unmatched } : {}), ...(outcome.scopeSarifSuppress ? { sarifSuppress: true } : {}) } } : {}),
     scanStatus: scanStatus(outcome),
-    ...(outcome.failure ? { scanFailure: { cause: outcome.failure.cause, message: outcome.failure.message } } : {}),
+    ...(outcome.failure ? { scanFailure: failureJson(outcome.failure) } : {}),
     ...(outcome.coverage ? { coverage: outcome.coverage } : {}),
     ...(outcome.fileCoverage ? { fileCoverage: outcome.fileCoverage } : {}),
     ...(outcome.children ? { children: outcome.children } : {}),
     ...(outcome.tier ? { tier: outcome.tier } : {}),
     ...(known.summary ? { known: known.summary } : {}),
     // The stored rows carry a note that the export was rebuilt from a legacy record; a scan is not one.
-    warnings: [...(outcome.tier?.skipped ? [{ stage: "report" as const, message: `Skipped by tier ${outcome.tier.name}${outcome.tier.reason ? `: ${outcome.tier.reason}` : ""}. Nothing was scanned.` }] : []), ...(outcome.tier?.prepassOnly ? [{ stage: "report" as const, message: `Tier ${outcome.tier.name} is pre-pass only: the findings are scanner hits, not reviewed by a model.` }] : []), ...(outcome.coverage && !outcome.coverage.complete ? [{ stage: "report" as const, message: `Partial review: ${outcome.coverage.statement}.${outcome.coverage.resume ? ` ${outcome.coverage.stoppedBy ? `Stopped by ${outcome.coverage.stoppedBy}. ` : ""}Continue with: ${outcome.coverage.resume}` : ""}` }] : []),...(outcome.shallowReview ? [{ stage: "report" as const, message: outcome.shallowReview }] : []),...(outcome.unbatched ? [{ stage: "report" as const, message: outcome.unbatched }] : []),...(outcome.passes && outcome.passes.failed > 0 ? [{ stage: "report" as const, message: `${outcome.passes.failed} of ${outcome.passes.requested} scan passes could not finish; the findings may be incomplete.` }] : [])].concat(outcome.budgetExhausted ? [{ stage: "report" as const, message: `Stopped at the $${outcome.budgetUsd} budget; findings are partial.` }] : outcome.timedOut ? [{ stage: "report" as const, message: "Stopped at the time limit; findings are partial." }] : []),
+    warnings: [...(outcome.tier?.skipped ? [{ stage: "report" as const, message: `Skipped by tier ${outcome.tier.name}${outcome.tier.reason ? `: ${outcome.tier.reason}` : ""}. Nothing was scanned.` }] : []), ...(outcome.tier?.prepassOnly ? [{ stage: "report" as const, message: `Tier ${outcome.tier.name} is pre-pass only: the findings are scanner hits, not reviewed by a model.` }] : []), ...(outcome.coverage && !outcome.coverage.complete ? [{ stage: "report" as const, message: `Partial review: ${outcome.coverage.statement}.${outcome.coverage.resume ? ` ${outcome.coverage.stoppedBy ? `Stopped by ${outcome.coverage.stoppedBy}. ` : ""}Continue with: ${outcome.coverage.resume}` : ""}` }] : []),...(outcome.failure?.cause === "provider_refusal" && !outcome.coverage && !outcome.failed ? [{ stage: "report" as const, message: outcome.failure.message }] : []),...(outcome.shallowReview ? [{ stage: "report" as const, message: outcome.shallowReview }] : []),...(outcome.unbatched ? [{ stage: "report" as const, message: outcome.unbatched }] : []),...(outcome.passes && outcome.passes.failed > 0 ? [{ stage: "report" as const, message: `${outcome.passes.failed} of ${outcome.passes.requested} scan passes could not finish; the findings may be incomplete.` }] : [])].concat(outcome.budgetExhausted ? [{ stage: "report" as const, message: `Stopped at the $${outcome.budgetUsd} budget; findings are partial.` }] : outcome.timedOut ? [{ stage: "report" as const, message: "Stopped at the time limit; findings are partial." }] : []),
     executionSuccessful: !outcome.failed,
     ...(outcome.costUsd !== undefined ? { estimatedCostUsd: outcome.costUsd } : {}),
     ...(outcome.budgetExhausted ? { costCeilingExceeded: true, exitReason: "cost_ceiling_exceeded" as const } : {}),
@@ -275,7 +276,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     ...(outcome.threadIds && outcome.threadIds.length > 1 ? { threadIds: outcome.threadIds } : {}),
     ...(outcome.passes && outcome.passes.requested > 1 ? { passes: outcome.passes } : {}),
     status: scanStatus(outcome),
-    ...(outcome.failure ? { failure: { cause: outcome.failure.cause, message: outcome.failure.message } } : {}),
+    ...(outcome.failure ? { failure: failureJson(outcome.failure) } : {}),
     ...(outcome.coverage ? { coverage: outcome.coverage } : {}),
     ...(outcome.fileCoverage ? { fileCoverage: outcome.fileCoverage } : {}),
     ...(outcome.children ? { children: outcome.children } : {}),
@@ -326,6 +327,8 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
  */
 export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[], failOn: ScanSeverity | undefined): number {
   if (outcome.failed) return 1;
+  // A refusal in any pass or batch comes again: a failure, not a stop that --resume or --allow-partial can clear.
+  if (outcome.failure?.cause === "provider_refusal") return 1;
   // A refused batch will be refused again, so it is a failure, not a "not finished" stop that --resume or --allow-partial can clear.
   if ((outcome.coverage?.refusedBatches ?? 0) > 0) return 1;
   if (outcome.tier?.skipped) return outcome.failOnSkip ? 1 : 0;

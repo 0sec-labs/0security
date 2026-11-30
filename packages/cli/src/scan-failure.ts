@@ -33,7 +33,7 @@ export interface ScanFailure {
   message: string;
 }
 
-import { PROVIDER_REFUSAL_ADVICE, classifyProviderRefusal } from "@0/engine/shared";
+import { PROVIDER_REFUSAL_ADVICE, classifyProviderRefusal, parseProviderRefusal, type ProviderRefusalRecord } from "@0/engine/shared";
 
 const MAX_MESSAGE = 240;
 
@@ -128,4 +128,15 @@ export function classifyFailure(raw: string | undefined, override?: FailureCause
 export function threadErrorText(error: string | undefined): string | undefined {
   const failure = error ? classifyFailure(error) : undefined;
   return failure?.cause === "provider_refusal" ? failure.message : error;
+}
+
+/** The failure as every JSON report writes it: cause and message, plus the stable `refusal` record ({ provider, model, signal }) for a provider refusal. */
+export function failureJson(failure: { cause: string; message: string }): { cause: string; message: string; refusal?: ProviderRefusalRecord } {
+  const refusal = failure.cause === "provider_refusal" ? parseProviderRefusal(failure.message) : undefined;
+  return { cause: failure.cause, message: failure.message, ...(refusal ? { refusal } : {}) };
+}
+
+/** The `refusal` record of a thread error text, or undefined when that error is not a provider refusal. */
+export function threadRefusal(error: string | undefined): ProviderRefusalRecord | undefined {
+  return error && classifyFailure(error).cause === "provider_refusal" ? parseProviderRefusal(error) : undefined;
 }

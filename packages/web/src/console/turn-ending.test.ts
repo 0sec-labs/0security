@@ -30,6 +30,11 @@ describe("a turn that ended without a visible answer", () => {
     expect(turnEnding(turn)).toBe("filtered");
     expect(TURN_ENDING_TEXT.filtered).toBe("The provider blocked this reply.");
   });
+  it("a provider refusal is not the generic blocked-reply ending, even when its text names a content filter", () => {
+    const turn = turnFor(finish(2, { stopReason: "error", error: "Provider refusal: azure, model gpt-x declined the request (content filter or responsible AI policy violation). ResponsibleAIPolicyViolation content_filter" }));
+    expect(turnEnding(turn)).toBeUndefined();
+    expect(turn.error).toContain("Provider refusal");
+  });
   it("(e) tool calls that all failed, then nothing, is no reply with the failed work kept", () => {
     const turn = turnFor(
       ev(2, { type: "tool-start", call: { id: "t1", name: "read_file", arguments: {} } }),

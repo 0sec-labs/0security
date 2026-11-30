@@ -363,7 +363,11 @@ Some providers restrict security tooling by model. A provider policy or safety b
 - The error names the provider, the model and the signal, then repeats what the provider said.
 - 0 does not retry it. 0 also does not move to another model on its own, not even one listed in `ZERO_LLM_FALLBACK`, because a different model would run your scan without you knowing.
 - In a batched scan, the batches the provider refused stay pending with the reason `refused by the model provider`. The coverage statement lists them as not reviewed and says that no findings from them means they did not run, not that the code is clean. The JSON `failure.cause` is `provider_refusal` and `coverage.refusedBatches` counts them.
-- The exit code is 1, with or without `--allow-partial`, so a CI job cannot take a refused scan for a clean one. `findings verify` and `findings fix` show the same message.
+- The exit code is 1, with or without `--allow-partial`, so a CI job cannot take a refused scan for a clean one. `findings verify` and `findings fix` show the same message. A single-thread scan says the same on stderr and in the text report, and `--format json` carries a `refusal` object (`provider`, `model`, `signal`) next to `failure.cause`; see [the scan reference](/commands/#scan).
+- An evaluation sheet written for a refused scan has the status `refused`, never zero findings read as a clean result.
+- In the console, a thread turn the provider refused shows a notice with the provider, the model and this advice, and no Retry button.
+
+This is tested for the OpenAI and Codex signals above in the scan and the console. Claude on Bedrock is not tested: the guardrail signal is recognised from its documented text, but no refusal from a Bedrock-hosted Claude model has been checked.
 
 To continue, choose another model or provider whose policy permits the work, then run the scan again. `--resume` continues the same scan with the model you now select. 0 cannot promise that any provider will allow a given scan; check the provider's own terms and access programs.
 

@@ -1,3 +1,4 @@
+import { PROVIDER_REFUSAL_ADVICE, classifyProviderRefusal, parseProviderRefusal } from "@0/engine/shared/provider-refusal";
 import { v } from "@/lib/vocabulary";
 import { isModelDisabledText, mapErrorText } from "@/lib/api-error";
 /** The selected model is turned off in Connections. */
@@ -7,11 +8,11 @@ export function needsModelSourceReconnect(message: string): boolean {
   return /provider relay (?:grant )?(?:expired|closed|unavailable)|provider relay grant expired|reconnect (?:the |your )?local model source|local model (?:source|connection).*(?:lost|expired|closed|unavailable)|relay.*\bremote_timeout\b/i.test(message);
 }
 export function needsProviderSignIn(message: string): boolean {
-  if (needsModelSourceReconnect(message)) return false;
+  if (needsModelSourceReconnect(message) || classifyProviderRefusal(message)) return false;
   return /(?:HTTP|API error|status(?: code)?)\s*[:=]?\s*40[13]\b|unauthorized|authentication[_ ](?:error|fail)|invalid[_ ]api[_ ]key|(?:Codex|ChatGPT).*(?:sign in|(?:OAuth|token|credentials?|session) (?:has |have )?expired)/i.test(message);
 }
 export type RunErrorKind =
-  | "model-source" | "sign-in" | "model-disabled" | "model-unavailable" | "folder" | "context"
+  | "refusal" | "model-source" | "sign-in" | "model-disabled" | "model-unavailable" | "folder" | "context"
   | "rate-limit" | "provider-busy" | "timeout" | "network" | "send" | "rejected" | "other";
 
 export interface RunError {
@@ -31,6 +32,11 @@ const KEPT = "Your progress is kept.";
  */
 export function classifyRunError(message: string): RunError {
   const result = (kind: RunErrorKind, text: string, retryable: boolean): RunError => ({ kind, message: text, retryable });
+  // First: a refusal's text can mention policy, access or safety, and must not read as a sign-in, quota or rejected-request problem. The same model refuses again, so no retry.
+  if (classifyProviderRefusal(message)) {
+    const who = parseProviderRefusal(message);
+    return result("refusal", `The model provider refused this request${who && who.provider !== "unknown" ? `: ${who.provider}${who.model ? `, model ${who.model}` : ""}` : ""}. ${PROVIDER_REFUSAL_ADVICE}`, false);
+  }
   if (needsModelSourceReconnect(message)) return result("model-source", v("This {mission} lost its connection to your local model source. Reconnect it, then retry your message."), false);
   if (needsProviderSignIn(message)) {
     if (/Codex|ChatGPT/i.test(message)) return result("sign-in", "Your ChatGPT connection needs attention. Sign in again in Connections, then retry your message.", false);

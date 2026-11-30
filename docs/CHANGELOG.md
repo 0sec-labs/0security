@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- A provider refusal (a policy or safety block) is now reported the same way everywhere: single-thread scans say on stderr and in the report that no findings does not mean the code is clean, `scan`, `findings verify` and `findings fix` with `--format json` carry a stable `refusal` object (`provider`, `model`, `signal`) next to `failure.cause`, the evaluation sheet records a refused run as `refused` and not as zero findings, and the console shows a plain notice with the provider, the model and the advice instead of a Retry button. Claude on Bedrock is untested. See [When a model refuses security work](/models/#when-a-model-refuses-security-work).
 ### Changed
 
 - `findings verify` now tells the verifier to judge the code at the cited place and not to accept the finding's stated source, algorithm or variable without checking it, and the saved verdict gains optional `confidence` (high, medium, low) and `claimMatchesCode` fields that `findings show` prints. Verdicts stored earlier, and replies without the fields, still work. Not yet measured: the OWASP Benchmark re-run that would show the effect has not been done, so no accuracy change is claimed (#774).

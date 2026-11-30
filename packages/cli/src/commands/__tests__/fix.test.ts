@@ -21,7 +21,7 @@ import type { StoredVariant, VariantStore } from "../variants.js";
 
 const finding: FindingToFix = { id: "f-1234567890ab", fingerprint: "sarif-x:abc", title: "SQL injection in search", severity: "high", category: "sql-injection", tool: "foxguard", description: "d", path: "src/db.ts", startLine: 10 };
 
-function harness(overrides: Partial<{ status: string; checks: Record<string, number>; pulls: string; remote: string; policy: FixPolicy; fromRepo: boolean; loadPolicyArgs: unknown[]; answer: (message: string) => string; variants: VariantStore; costs: Array<number | undefined>; tokens: boolean }> = {}) {
+function harness(overrides: Partial<{ status: string; checks: Record<string, number>; pulls: string; remote: string; policy: FixPolicy; fromRepo: boolean; loadPolicyArgs: unknown[]; answer: (message: string) => string; variants: VariantStore; costs: Array<number | undefined>; tokens: boolean; error: string }> = {}) {
   const calls: string[] = [];
   const requests: Array<[string, string, unknown]> = [];
   const bodies: string[] = [];
@@ -31,7 +31,7 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
     requests.push([method, path, body]);
     if (method === "POST" && path.endsWith("/sessions")) { threadIndex++; return { session: { id: "t1" } }; }
     if (method === "POST" && path.endsWith("/messages") && overrides.answer) lastReply = overrides.answer((body as { text: string }).text);
-    if (method === "GET") return { snapshot: { session: { status: "ready" }, messages: [{ role: "assistant", content: [{ type: "text", text: lastReply }] }], usage: { ...(overrides.tokens === false ? {} : { inputTokens: 10, outputTokens: 5 }), costUsd: overrides.costs ? overrides.costs[threadIndex] : 0.12 } } };
+    if (method === "GET") return { snapshot: { session: { status: "ready" }, ...(overrides.error ? { lastOutcome: { error: overrides.error } } : {}), messages: [{ role: "assistant", content: [{ type: "text", text: lastReply }] }], usage: { ...(overrides.tokens === false ? {} : { inputTokens: 10, outputTokens: 5 }), costUsd: overrides.costs ? overrides.costs[threadIndex] : 0.12 } } };
     return {};
   } };
   const deps: FixDeps = {
@@ -149,6 +149,16 @@ describe("0 findings fix", () => {
     const outcome = await runFix("f-1", options(), h.deps);
     expect(outcome).toMatchObject({ changed: false, committed: false });
     expect(h.calls.some(call => call.startsWith("git commit") || call.startsWith("git push") || call.startsWith("gh "))).toBe(false);
+  });
+
+  it("tells a provider refusal apart: the outcome carries the refusal record and the message says nothing was reviewed", async () => {
+    const error = "Provider refusal: openai, model gpt-6.1-sol declined the request (request flagged for possible cybersecurity risk). flagged for possible cybersecurity risk";
+    const h = harness({ status: "", error });
+    const messages: string[] = [];
+    const outcome = await runFix("f-1", options(), { ...h.deps, err: text => messages.push(text) });
+    expect(outcome).toMatchObject({ changed: false, refusal: { provider: "openai", model: "gpt-6.1-sol", signal: "openai_flagged_cybersecurity" } });
+    expect(messages.join("\n")).toContain("no findings does not mean the code is clean");
+    expect((await runFix("f-1", options(), harness({ status: "", error: "OpenAI API error 503: overloaded" }).deps))?.refusal).toBeUndefined();
   });
 
   it("commits but does not push with --no-pr, and refuses a remote engine", async () => {
