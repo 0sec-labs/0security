@@ -25,6 +25,8 @@ on the GitHub Release tag.
 
 ### Changed
 
+- Audit proof export and the retention prune flow moved into `enterprise/src/audit`, where the license is checked. The chain format, the proof file format, database reads, the checkpoint write, audit-log listing and the offline verifier (`audit-verify`, including `--file`) stay free, and the formats are unchanged.
+- `findings verify --apply` suppresses a finding only when the verdict is false-positive, cites a control at `path:line`, has `confidence` `high` and `claimMatchesCode` true. A missing value counts as not safe, and the refusal says which condition failed. `findings list` and the text report show the confidence, and a note when the claim does not match the code, next to a false-positive verdict. Before, a verdict with the optional fields missing or low could suppress.
 - `findings verify` now tells the verifier to judge the code at the cited place and not to accept the finding's stated source, algorithm or variable without checking it, and the saved verdict gains optional `confidence` (high, medium, low) and `claimMatchesCode` fields that `findings show` prints. Verdicts stored earlier, and replies without the fields, still work. Not yet measured: the OWASP Benchmark re-run that would show the effect has not been done, so no accuracy change is claimed (#774).
 - Nightly and dry-run builds, and the nightly `edge` Docker image, no longer embed the PostHog key. Only a release build and a release image do. Our own CI runs those builds on four runners and in containers, and each run is a fresh install, so before this it counted as new users. The smoke script also sets `DO_NOT_TRACK=1`. The 0.46.0 telemetry changes stay as listed under 0.46.0.
 - A model that refuses security work (`cyber_policy` on the Codex route, "flagged for possible cybersecurity risk" on the OpenAI API, a Bedrock guardrail, an Azure content filter, an Anthropic `refusal` stop) is now reported as a provider refusal, not as an empty scan. The error names the provider and model. The batches are listed as not reviewed, `failure.cause` is `provider_refusal`, and the exit code is 1. A refusal is never retried and no longer fails over to a `ZERO_LLM_FALLBACK` model, which would have run the scan on another model without saying so. See "When a model refuses security work" on the models page.
@@ -47,6 +49,10 @@ on the GitHub Release tag.
 - `foxguard .` and `foxguard diff` now scan hidden directories such as `.github/` instead of silently skipping them. VCS, editor and cache directories (`.git`, `.hg`, `.svn`, `.bzr`, `.idea`, `.vscode`, `.cache`, `.next`) are still pruned, and the "Skipped" summary now reports how many were not scanned.
 - `java/cookie-missing-secure` no longer treats a `setSecure(true)` (or `setSecure(<expression>)`) as covering `addCookie` when it sits inside an `if`, loop, `switch`, ternary, `try`/`catch`, lambda, anonymous class or `&&`/`||` operand, or comes after the `addCookie` call. Only a guard that runs on every path to each `addCookie` suppresses the finding (#782).
 - A variant hunt that gets no verdict from a batch repeats it with only what the first attempt left of that batch's share of `--budget`, and does not repeat when the first attempt reports no cost. It could spend up to twice the batch's share before.
+
+### Security
+
+- The control-file check in `findings verify` now resolves symlinks and requires the real path to stay inside the scanned folder. Before, a symlink could make a file outside the folder count as the control that justified suppressing a finding.
 
 ## [0.46.0] - 2026-11-26
 
