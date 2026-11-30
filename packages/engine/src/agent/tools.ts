@@ -403,7 +403,8 @@ export class ToolExecutor {
         // host connects and forwards the result without rewriting its content.
         if (call.name.startsWith(MCP_TOOL_PREFIX)) {
           const host = mcpHostOf(this.ctx);
-          if (host) return await host.callTool(call.name, (call.arguments ?? {}) as Record<string, unknown>);
+          const signal = this._executionContext.getStore()?.signal;
+          if (host) return await host.callTool(call.name, (call.arguments ?? {}) as Record<string, unknown>, signal ? { signal } : undefined);
         }
         return { success: false, output: null, error: `Unknown tool: ${call.name}` };
       }

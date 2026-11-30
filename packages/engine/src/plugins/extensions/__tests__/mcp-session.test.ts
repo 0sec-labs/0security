@@ -71,6 +71,25 @@ describe("a pinned server stays pinned for the whole session", () => {
     expect(await until(() => !alive(pid))).toBe(true);
     expect(host.stateOf("x-docs-fake")?.state).toBe("idle");
   });
+  it("cancels an in-flight call on AbortSignal without killing the healthy server, and rejects pre-aborted signals", async () => {
+    const { host } = await start({ approve: yes }, 5_000);
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const pre = await host.callTool(tool("echo"), { text: "nope" }, { signal: preAborted.signal });
+    expect(pre.success).toBe(false);
+    expect(pre.error).toMatch(/cancelled/i);
+
+    const ac = new AbortController();
+    const pending = host.callTool(tool("hang"), {}, { signal: ac.signal });
+    // Yield so the JSON-RPC call is dispatched before aborting.
+    await flush(5);
+    ac.abort(new Error("operator cancelled"));
+    const cancelled = await pending;
+    expect(cancelled.success).toBe(false);
+    expect(cancelled.error).toMatch(/cancelled/i);
+    expect(host.stateOf("x-docs-fake")?.state).toBe("ready");
+    expect(out(await host.callTool(tool("echo"), { text: "still-alive" }))).toContain("echo:still-alive");
+  });
   it("stops the child process on closeAll", async () => {
     const { host } = await start();
     const pid = Number(out(await host.callTool(tool("pid"), {}))); expect(alive(pid)).toBe(true);
@@ -160,6 +179,21 @@ function controlledSession(initialTools: McpToolInfo[], initialSnapshot = "T1"):
   };
   return ctrl;
 }
+
+describe("a finished call keeps its result", () => {
+  it("returns the real result when the signal aborts right after the session resolved", async () => {
+    const ctrl = controlledSession(T1, "T1");
+    const ac = new AbortController();
+    ctrl.session.call = async (name, args) => { ctrl.calls.push({ tool: name, args, snapshot: ctrl.snapshot }); queueMicrotask(() => ac.abort()); return { text: "ran", isError: false }; };
+    const { host } = makeHost([fakeExt()], { connector: { async connect() { return ctrl.session; } }, approve: yes });
+    open.push(host);
+    expect((await host.loadServer(ID)).ok).toBe(true);
+    const res = await host.callTool(tool("echo"), { text: "x" }, { signal: ac.signal });
+    expect(ac.signal.aborted).toBe(true);
+    expect(res.success).toBe(true);
+    expect(out(res)).toContain("ran");
+  });
+});
 
 describe("concurrent tools/list_changed, session ownership, and persistence fencing", () => {
   it("re-fetches and blocks when a second tools/list_changed arrives during session.tools()", async () => {
