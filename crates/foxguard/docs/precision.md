@@ -503,6 +503,33 @@ assumption it rests on and a concrete flow it would miss.
 | Allow-list guard (`java/taint-open-redirect`) | Yes (fixed) | A redirect target is quiet only when every tainted variable in it has a dominating `allowed.contains(v)` check: an enclosing `if (allowed.contains(v)) { sink }`, or an earlier `if (!allowed.contains(v)) { ...; return/throw }` with no `else`, not under a branch the sink is not in, with no reassignment of `v` in between. The receiver must be named like an allow-list (`allow`, `whitelist`, `permit`, `trusted`, `approved`, `valid`) or be a `Set.of`/`List.of`/`Arrays.asList` literal. Unsafe twins: `vulnerable_java_taint_redirect.java` (other variable checked, check without exit, check in a branch, check after the redirect, reassigned after the check, `contains` on a non-allow-list, `startsWith("/")`, only part of the target checked, request value used inline). Missed: a validator helper (`isSafeUrl(v)`) is not recognised and stays a finding; an allow-list named otherwise stays a finding; `redirect:` only counts as a sink when the literal is the first operand (`return "redirect:" + v`, `new ModelAndView(..)`), not when the view string was built in a variable first. |
 | Test-path skips | n/a | This change adds none. |
 
+### FreeMarker and JSP templates (`ftl/*`, `jsp/*`)
+
+Text-based rules (no template grammar): template comments are blanked, then
+each `${...}`, `<#...>`, `<%...%>` and `<prefix:tag>` is read on its own.
+Request data is recognised by name (`Request`, `RequestParameters`, `param`,
+`request.getParameter`, ...) and, in JSP scriptlets, by local variables
+assigned from such a source (flow-insensitive, three passes). Fixtures:
+`tests/fixtures/template_*`, pinned by `tests/template_rules.rs`.
+
+| Suppression | Status | Notes |
+|---|---|---|
+| Literal operand of `?no_esc`, `?eval`, `?interpret`, `?new` | Yes | A plain quoted string or number. Unsafe twin: a literal that interpolates (`"<b>${Request.x}</b>"?no_esc`, `"${x}"?eval`) is still reported; `?new` of the three dangerous utility classes is reported even as a literal. |
+| FreeMarker escape at the tail of the expression (`?html`, `?xhtml`, `?xml`, `?esc`, `?url`) | Yes | Only when it is the last builtin. Unsafe twin: `${a?html + b?no_esc}`, `${a?html + b}` inside `<#noautoesc>`. |
+| Escaping contexts | Yes | `<#ftl output_format=...>`, `<#outputformat>`, `<#autoesc>`, `<#noautoesc>`, `<#escape>`, `<#noescape>` nest. `.ftl` without a header is NOT assumed to be unescaped, because the output format is usually set in the application configuration. `ftl/autoescape-disabled-request-output` only reports request-derived values; other values in a plainText template are not reported. |
+| Fixed `<#include>`/`<#import>` path | Yes | A leading plain literal. A literal that interpolates request data is reported (twin); one that interpolates other variables is not. |
+| `c:out`, `fn:escapeXml(...)`, HTML encoders (`escapeHtml*`, `Encode.forHtml*`, `encodeForHTML*`, `htmlEscape`) | Yes | HTML context only. They do not neutralise SQL, command or path sinks. They neutralise only the call they wrap: `escapeHtml(a) + request.getParameter("b")` and `${fn:escapeXml(param.a)}${param.b}` are reported. `c:out escapeXml="false"` (or `${false}`) is reported. |
+| `Integer.parseInt`/`Long.parseLong`/`UUID.fromString` around request data | Yes | Treated as neutralising in every context; the same wrapping rule applies. |
+| `<%@ page isELIgnored="true" %>` | Yes | EL is literal text on that page, so `${param.x}` is not output. Twin: `isELIgnored="false"`. |
+| `EL` inside `<prefix:tag>` attributes (`c:set`, `c:if`, `c:forEach`) | Yes | Not output. Only `c:out` (escape off), `jsp:include`/`jsp:forward` `page`, `<%@ include file %>` and `c:import` `url` are inspected. |
+| `requestScope.*` in EL | Partly | Reported at confidence 0.6; the attribute is set by server code and may be trusted. |
+
+Not covered: taint across `<#include>`, macros, `<@custom>` calls, JSP tag
+files, `c:set` and `jsp:useBean`; sources other than request parameters,
+headers, cookies and URL parts (session, database, model attributes);
+non-request dynamic include targets; FreeMarker `?api`, `<#attempt>`, and
+Velocity/Thymeleaf/JSF templates. `?eval_json` is not reported (JSON only).
+
 ## Section 4: How to report a false positive
 
 If foxguard fires on code you believe is safe, open a GitHub issue with the

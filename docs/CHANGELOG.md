@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- Foxguard scans FreeMarker (`.ftl`, `.ftlh`, `.ftlx`) and JSP (`.jsp`, `.jspf`, `.tag`) templates with text-based rules. FreeMarker: `ftl/no-esc-output` (`?no_esc` or `<#noautoesc>` on a non-literal), `ftl/autoescape-disabled-request-output` (request data printed under `output_format="plainText"`, `"undefined"` or `auto_esc=false`), `ftl/template-injection-eval` (`?eval`/`?interpret` on a non-literal), `ftl/dangerous-new` (`?new` of `Execute`, `ObjectConstructor`, `JythonRuntime` or a run-time class) and `ftl/dynamic-include` (`<#include>`/`<#import>` with a request-derived path). JSP: `jsp/scriptlet-output-xss`, `jsp/el-output-xss` (`isELIgnored="true"` pages are not reported), `jsp/dynamic-include`, `jsp/c-import-request`, `jsp/scriptlet-command-injection` and `jsp/scriptlet-sql-injection`. Each has vulnerable, safe and unsafe-twin fixtures. Not covered: flow across includes, macros, tag files or `c:set`. See `crates/foxguard/docs/precision.md`.
 ### Security
 
 - A remote MCP server is now reached at the address 0 checked. Before, the check resolved the host name and then the connection resolved it again, so a name that answered with a public address for the check and a private, loopback or cloud-metadata address for the connection (DNS rebinding) was not refused. Each request now resolves the name once, checks every answer and connects to that address, keeping the original Host and TLS server name (#804).

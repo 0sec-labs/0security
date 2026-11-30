@@ -34,9 +34,14 @@ fn parse_source_for_path(
         Language::Solidity => tree_sitter_solidity::LANGUAGE.into(),
         Language::Yaml => tree_sitter_yaml::LANGUAGE.into(),
         Language::Dockerfile => tree_sitter_containerfile::LANGUAGE.into(),
-        Language::NginxConf | Language::ApacheConf | Language::HAProxyConf | Language::Manifest => {
-            super::language::BASH_LANGUAGE.into()
-        }
+        // Template rules are text-based; a throwaway Bash tree satisfies the
+        // `Rule::check` signature and is never inspected.
+        Language::NginxConf
+        | Language::ApacheConf
+        | Language::HAProxyConf
+        | Language::Manifest
+        | Language::Freemarker
+        | Language::Jsp => super::language::BASH_LANGUAGE.into(),
         Language::Bash => super::language::BASH_LANGUAGE.into(),
         Language::Ocaml => tree_sitter_ocaml::LANGUAGE_OCAML.into(),
         Language::Scala => tree_sitter_scala::LANGUAGE.into(),

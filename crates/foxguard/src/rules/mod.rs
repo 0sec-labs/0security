@@ -42,6 +42,7 @@ pub mod solidity_taint;
 pub mod swift;
 pub mod swift_taint;
 pub mod taint_engine;
+pub mod templates;
 
 use crate::{Finding, Language, Severity};
 use std::path::Path;
@@ -731,6 +732,8 @@ impl RuleRegistry {
                 kotlin::TaintSsrf,
             ]
         );
+
+        templates::register(&mut registry);
 
         register_rules!(
             registry,

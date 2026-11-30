@@ -638,6 +638,8 @@ pub fn detect_language(path: &Path) -> Option<Language> {
         "dart" => Some(Language::Dart),
         "hs" | "lhs" | "hsc" => Some(Language::Haskell),
         "groovy" | "gradle" | "gvy" | "gy" | "gsh" => Some(Language::Groovy),
+        "ftl" | "ftlh" | "ftlx" => Some(Language::Freemarker),
+        "jsp" | "jspf" | "tag" => Some(Language::Jsp),
         _ => None,
     }
 }
@@ -1106,6 +1108,8 @@ pub(crate) fn comment_markers(language: Language) -> &'static [&'static str] {
         Language::Apex | Language::Dart => &["//", "/*"],
         Language::Clojure => &[";"],
         Language::Html | Language::Xml => &["<!--"],
+        Language::Freemarker => &["<#--"],
+        Language::Jsp => &["<%--"],
         Language::Haskell => &["--"],
         // Regex-mode rules run against raw text with no guaranteed comment syntax.
         // Use `#` as a safe fallback (it works for most config/script files).
@@ -3200,6 +3204,8 @@ fn treats_tree_errors_as_parse_failures(language: Language, _path: &Path) -> boo
             | Language::HAProxyConf
             | Language::Dockerfile
             | Language::Manifest
+            | Language::Freemarker
+            | Language::Jsp
             // Regex-mode rules match raw text and never use the syntax tree;
             // don't gate them behind tree-sitter parse success.
             | Language::Regex
