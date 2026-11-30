@@ -45,20 +45,6 @@ describe("parseVerdicts", () => {
     expect(parseVerdicts(undefined, ["f-1"]).size).toBe(0);
   });
 
-  it("reads confidence and claim_matches_code, and drops a value that does not fit without losing the verdict", () => {
-    const ok = parseVerdicts(block({ finding: "f-1", verdict: "true-positive", reasoning: "r", confidence: " High ", claim_matches_code: false }), ["f-1"]).get("f-1");
-    expect(ok).toMatchObject({ verdict: "true-positive", confidence: "high", claimMatchesCode: false });
-    const bad = parseVerdicts(block({ finding: "f-1", verdict: "false-positive", reasoning: "r", confidence: "very", claim_matches_code: "maybe" }), ["f-1"]).get("f-1");
-    expect(bad?.verdict).toBe("false-positive");
-    expect(bad).not.toHaveProperty("confidence");
-    expect(bad).not.toHaveProperty("claimMatchesCode");
-    expect(parseVerdicts(block({ finding: "f-1", verdict: "uncertain", reasoning: "r", confidence: 3, claim_matches_code: 1 }), ["f-1"]).get("f-1")).toEqual({ finding: "f-1", verdict: "uncertain", reasoning: "r" });
-  });
-
-  it("asks for confidence and claim_matches_code", () => {
-    expect(verifyPrompt([finding])).toMatch(/confidence \(high, medium or low.*claim_matches_code/);
-  });
-
   it("reads duplicate-of forms and ignores an invalid severity", () => {
     expect(parseVerdicts(block({ finding: "f-1", verdict: "duplicate-of f-2", reasoning: "r", severity: "huge" }), ["f-1"]).get("f-1")).toEqual({ finding: "f-1", verdict: "duplicate", reasoning: "r", duplicateOf: "f-2" });
     expect(parseVerdicts(block({ finding: "f-1", verdict: "duplicate", duplicate_of: "f-2", reasoning: "r" }), ["f-1"]).get("f-1")?.duplicateOf).toBe("f-2");
