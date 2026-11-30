@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { buildConsoleSystemPrompt, createConsoleSession, describeCaughtError } from "./turn-engine.js";
+import { MAX_PLANNER_RECONNECTS } from "./turn-engine/session.js";
 import type { ConsoleUsageReport } from "./turn-engine.js";
 import type {
   NativeContentBlock,
@@ -1744,6 +1745,117 @@ describe("console planner reconnect", () => {
       expect(result.error).toContain("Usage for the disconnected planner request is unknown");
       expect(runtime.calls).toHaveLength(1);
     } finally { await session.cleanup(); }
+  });
+
+  it("recovers after two consecutive transport failures within the retry budget", async () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = new ScriptedRuntime([
+        disconnected,
+        disconnected,
+        { ...endTurn("Recovered after two drops"), usage: { inputTokens: 4, outputTokens: 2 } },
+      ]);
+      const session = createConsoleSession({ runtime, refineObjective: false });
+      const notice = vi.fn();
+      try {
+        const pending = session.send("Review", { onNotice: notice });
+        await vi.runAllTimersAsync();
+        const result = await pending;
+        expect(result.stopReason).toBe("end_turn");
+        expect(result.assistantText).toBe("Recovered after two drops");
+        expect(runtime.calls).toHaveLength(3);
+        expect(notice).toHaveBeenCalledTimes(2);
+      } finally { await session.cleanup(); }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("terminates after exhausting MAX_PLANNER_RECONNECTS, propagates the error, and allows subsequent sends", async () => {
+    vi.useFakeTimers();
+    try {
+      const runtime = new ScriptedRuntime([
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS + 2 }, () => disconnected),
+        endTurn("Follow-up succeeded"),
+      ]);
+      const session = createConsoleSession({ runtime, refineObjective: false });
+      const notice = vi.fn();
+      try {
+        const pending = session.send("Review", { onNotice: notice });
+        await vi.runAllTimersAsync();
+        const result = await pending;
+        expect(result.stopReason).toBe("error");
+        expect(result.error).toBe(disconnected.error);
+        expect(runtime.calls).toHaveLength(MAX_PLANNER_RECONNECTS + 1);
+        expect(notice).toHaveBeenCalledTimes(MAX_PLANNER_RECONNECTS);
+
+        // Next send must succeed after cleanup releases turnInProgress.
+        vi.useRealTimers();
+        runtime.calls.length = 0;
+        const next = await session.send("Follow-up");
+        expect(next.stopReason).toBe("end_turn");
+        expect(next.assistantText).toBe("Follow-up succeeded");
+      } finally { await session.cleanup(); }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resets the reconnect counter after a successful planner response for independent failure streaks", async () => {
+    vi.useFakeTimers();
+    try {
+      const toolTurn: NativeRuntimeResult = {
+        content: [{ type: "tool_use", id: "t1", name: "update_todos", input: { todos: [{ content: "Step", status: "in_progress" }] } }],
+        stopReason: "tool_use",
+        durationMs: 0,
+        usage: { inputTokens: 2, outputTokens: 1 },
+      };
+      const runtime = new ScriptedRuntime([
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS - 1 }, () => disconnected),
+        toolTurn,
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS }, () => disconnected),
+        endTurn("Completed both streaks"),
+      ]);
+      const session = createConsoleSession({ runtime, refineObjective: false });
+      try {
+        const pending = session.send("Review");
+        await vi.runAllTimersAsync();
+        const result = await pending;
+        expect(result.stopReason).toBe("end_turn");
+        expect(result.assistantText).toBe("Completed both streaks");
+        expect(runtime.calls).toHaveLength(MAX_PLANNER_RECONNECTS * 2 + 1);
+      } finally { await session.cleanup(); }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves previously accumulated usage when a later planner request exhausts reconnects", async () => {
+    vi.useFakeTimers();
+    try {
+      const toolTurn: NativeRuntimeResult = {
+        content: [{ type: "tool_use", id: "t-usage", name: "update_todos", input: { todos: [{ content: "Step", status: "in_progress" }] } }],
+        stopReason: "tool_use",
+        durationMs: 0,
+        usage: { inputTokens: 10, outputTokens: 5 },
+      };
+      const runtime = new ScriptedRuntime([
+        toolTurn,
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS + 1 }, () => disconnected),
+      ]);
+      const session = createConsoleSession({ runtime, refineObjective: false });
+      try {
+        const pending = session.send("Review");
+        await vi.runAllTimersAsync();
+        const result = await pending;
+        expect(result.stopReason).toBe("error");
+        expect(result.error).toBe(disconnected.error);
+        expect(result.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
+        expect(runtime.calls).toHaveLength(1 + MAX_PLANNER_RECONNECTS + 1);
+      } finally { await session.cleanup(); }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("enforces approvals: ask and invokes approveTool for effectful tool calls inside spawned subagents", async () => {
