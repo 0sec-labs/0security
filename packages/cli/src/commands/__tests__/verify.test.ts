@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRefusal, firstSentence, groupFindings, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
+import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
 import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
 
@@ -162,8 +162,8 @@ describe("runVerify", () => {
   it("with --apply suppresses only a false-positive that cites a control", async () => {
     const h = harness([cand("a", { severity: "medium" }), cand("b", { path: "src/b.ts", severity: "medium" }), cand("c", { path: "src/c.ts", severity: "medium" })], m => {
       const id = idIn(m);
-      if (id === "a") return block({ finding: id, verdict: "false-positive", control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9. More text." });
-      if (id === "b") return block({ finding: id, verdict: "false-positive", reasoning: "Looks safe." });
+      if (id === "a") return block({ finding: id, verdict: "false-positive", confidence: "high", claim_matches_code: true, control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9. More text." });
+      if (id === "b") return block({ finding: id, verdict: "false-positive", confidence: "high", claim_matches_code: true, reasoning: "Looks safe." });
       return block({ finding: id, verdict: "true-positive", reasoning: "Real at c.ts:1." });
     });
     const report = await runVerify([], options({ apply: true }), h.deps);
@@ -173,8 +173,41 @@ describe("runVerify", () => {
     expect(report.applied).toBe(1);
   });
 
+  it("with --apply never suppresses on a confidence below high, a missing confidence or a claim that does not match the code", async () => {
+    const answers: Record<string, object> = {
+      low: { confidence: "low", claim_matches_code: true },
+      medium: { confidence: "medium", claim_matches_code: true },
+      none: { claim_matches_code: true },
+      mismatch: { confidence: "high", claim_matches_code: false },
+      unsaid: { confidence: "high" },
+      junk: { confidence: "certain", claim_matches_code: "maybe" },
+    };
+    const h = harness(Object.keys(answers).map(id => cand(id, { severity: "medium" })), m => block({ finding: idIn(m), verdict: "false-positive", control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9.", ...answers[idIn(m)] }));
+    const report = await runVerify([], options({ apply: true }), h.deps);
+    expect(h.suppressed).toEqual([]);
+    expect(report.applied).toBe(0);
+    const refusal = (id: string) => report.items.find(i => i.finding === id)!.applyRefused;
+    expect(refusal("low")).toMatch(/confidence is low/);
+    expect(refusal("medium")).toMatch(/confidence is medium/);
+    expect(refusal("none")).toMatch(/not given/);
+    expect(refusal("mismatch")).toMatch(/does not match the code/);
+    expect(refusal("unsaid")).toMatch(/did not say/);
+    expect(refusal("junk")).toMatch(/not given/);
+    expect(h.saved.get("mismatch")).toMatchObject({ confidence: "high", claimMatchesCode: false });
+    expect(h.saved.get("junk")).not.toHaveProperty("confidence");
+    expect(h.saved.get("junk")).not.toHaveProperty("claimMatchesCode");
+    expect(report.items.find(i => i.finding === "mismatch")).toMatchObject({ confidence: "high", claimMatchesCode: false });
+  });
+
+  it("records confidence and the claim flag on a true-positive and shows them in the text report", async () => {
+    const h = harness([cand("a")], m => block({ finding: idIn(m), verdict: "true-positive", confidence: "medium", claim_matches_code: false, reasoning: "The code requests SHA-1 at src/a.ts:3, not MD5." }));
+    const report = await runVerify([], options(), h.deps);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "true-positive", confidence: "medium", claimMatchesCode: false });
+    expect(renderVerifyReport(report)).toMatch(/medium confidence; claim does not match the code/);
+  });
+
   it("with --apply never suppresses a critical or high finding, whatever the verdict says", async () => {
-    const h = harness([cand("a", { severity: "high" }), cand("b", { path: "src/b.ts", severity: "critical" })], m => block({ finding: idIn(m), verdict: "false-positive", control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9." }));
+    const h = harness([cand("a", { severity: "high" }), cand("b", { path: "src/b.ts", severity: "critical" })], m => block({ finding: idIn(m), confidence: "high", claim_matches_code: true, verdict: "false-positive", control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9." }));
     const report = await runVerify([], options({ apply: true }), h.deps);
     expect(h.suppressed).toEqual([]);
     expect(report.applied).toBe(0);
@@ -230,6 +263,14 @@ describe("finding verification display", () => {
     expect(rowVerification({ modelVerification: null })).toBeUndefined();
     expect(verificationPhrase(undefined)).toBeUndefined();
   });
+
+  it("says when a false-positive verdict is shaky, and reads old and new records alike", async () => {
+    const { rowVerification, verificationPhrase } = await import("../../finding-verification.js");
+    const read = (extra: object) => verificationPhrase(rowVerification({ modelVerification: JSON.stringify({ verdict: "false-positive", reasoning: "r", verifiedAt: "x", ...extra }) }));
+    expect(read({ confidence: "high", claimMatchesCode: true })).toBe("verified: likely false positive");
+    expect(read({ confidence: "low" })).toBe("verified: likely false positive (low confidence)");
+    expect(read({ confidence: "high", claimMatchesCode: false })).toMatch(/claim does not match the code/);
+  });
 });
 
 describe("helpers", () => {
@@ -242,7 +283,7 @@ describe("helpers", () => {
     expect(firstSentence("no stop")).toBe("no stop");
   });
   it("refuses to apply on a missing control file", () => {
-    const record = { verdict: "false-positive" as const, reasoning: "see x.ts:1", control: "x.ts:1" };
+    const record = { verdict: "false-positive" as const, reasoning: "see x.ts:1", control: "x.ts:1", confidence: "high" as const, claimMatchesCode: true };
     expect(applyRefusal({ severity: "low" }, record, "/w", () => false)).toMatch(/not in the folder/);
     expect(applyRefusal({ severity: "low" }, record, "/w", () => true)).toBeUndefined();
     expect(applyRefusal({ severity: "medium", variantOf: "parent" }, record, "/w", () => true)).toMatch(/variant found by a hunt/);

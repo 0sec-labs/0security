@@ -4,13 +4,14 @@
  * Experimental. The thread gets only the finding's own text, not the scan that produced it, reads the code itself and
  * answers true-positive, false-positive, fixed, uncertain or duplicate. The answer is stored next to the finding as an
  * advisory record: the finding's severity and status do not change. Only `--apply` acts on it, and only for a
- * false-positive verdict that cites a concrete control.
+ * false-positive verdict that cites a concrete control, that the thread is highly confident in, and whose claim matched
+ * the code.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
-import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, type FindingModelVerification, type ModelVerdict } from "@0/engine/storage";
+import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
@@ -64,7 +65,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
 
 export interface VerifyItem {
   finding: string; title: string; severity: string; result: "verified" | "failed" | "skipped" | "planned";
-  verdict?: ModelVerdict; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
+  verdict?: ModelVerdict; confidence?: ModelVerdictConfidence; claimMatchesCode?: boolean; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
   applied?: boolean; applyRefused?: string; reason?: string; /** Set when the model provider refused this check: nothing was reviewed. */ refusal?: ProviderRefusalRecord; rootCause?: RootCause; variants?: HuntResult;
 }
 
@@ -142,7 +143,12 @@ export const defaultVerifyDeps: VerifyDeps = {
     const root = resolve(folder);
     const full = resolve(root, relative);
     if (full !== root && !full.startsWith(root + sep)) return false;
-    try { return statSync(join(root, relative)) !== undefined; } catch { return false; }
+    // The real path must stay inside the folder too: a symlink must not make a file outside it count as the control.
+    try {
+      const real = realpathSync(full);
+      const realRoot = realpathSync(root);
+      return (real === realRoot || real.startsWith(realRoot + sep)) && statSync(real) !== undefined;
+    } catch { return false; }
   },
   now: () => new Date(),
   metrics: record => appendRunMetric(record),
@@ -167,8 +173,11 @@ export function firstSentence(text: string, max = 200): string {
 }
 
 /** Why `--apply` may not suppress this finding on this verdict, or undefined when it may. */
-export function applyRefusal(candidate: Pick<VerifyCandidate, "severity"> & { variantOf?: string }, record: Pick<FindingModelVerification, "verdict" | "reasoning" | "control">, folder: string, exists: VerifyDeps["exists"]): string | undefined {
+export function applyRefusal(candidate: Pick<VerifyCandidate, "severity"> & { variantOf?: string }, record: Pick<FindingModelVerification, "verdict" | "reasoning" | "control" | "confidence" | "claimMatchesCode">, folder: string, exists: VerifyDeps["exists"]): string | undefined {
   if (record.verdict !== "false-positive") return "the verdict is not false-positive";
+  // A missing value counts as not high and not matching: only an explicit high confidence and an explicit match suppress.
+  if (record.confidence !== "high") return `the confidence is ${record.confidence ?? "not given"}, not high`;
+  if (record.claimMatchesCode !== true) return record.claimMatchesCode === false ? "the finding's claim does not match the code, which may be weak anyway" : "the thread did not say whether the claim matches the code";
   const control = firstCitation(record.control);
   if (!control) return "no control is cited at path:line";
   if (!firstCitation(record.reasoning)) return "the reasoning cites no path:line";
@@ -322,7 +331,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       try { deps.variants.saveRootCause(toParent(c, rootCause), rootCause); c.rootCause = rootCause; }
       catch (error) { deps.err(`warning: could not store the root cause (${error instanceof Error ? error.message.split("\n")[0] : "unknown error"})`); }
     }
-    return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
+    return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
   };
 
   const work = async () => {
@@ -415,7 +424,7 @@ export function renderVerifyReport(report: VerifyReport): string {
   if (report.items.length) lines.push("");
   for (const i of report.items) {
     const label = i.verdict ?? i.result;
-    const detail = [i.advisorySeverity && i.advisorySeverity !== i.severity ? `advisory severity ${i.advisorySeverity}` : undefined, i.applied ? "suppressed" : undefined, i.applyRefused ? `not suppressed: ${i.applyRefused}` : undefined, i.reason].filter(Boolean).join("; ");
+    const detail = [i.confidence ? `${i.confidence} confidence` : undefined, i.claimMatchesCode === false ? "claim does not match the code" : undefined, i.advisorySeverity && i.advisorySeverity !== i.severity ? `advisory severity ${i.advisorySeverity}` : undefined, i.applied ? "suppressed" : undefined, i.applyRefused ? `not suppressed: ${i.applyRefused}` : undefined, i.reason].filter(Boolean).join("; ");
     lines.push(`  ${label.padEnd(14)} ${i.severity.padEnd(8)} ${shortFindingId(i.finding)} ${i.title.slice(0, 70)}${detail ? `  [${detail}]` : ""}`);
   }
   return lines.join("\n");
@@ -431,7 +440,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--scan <id>", "Only findings of this scan (id prefix)")
     .option("--limit <n>", "Check at most this many findings in this run; the next run continues with the rest")
     .option("--force", "Check findings again that already have a verdict")
-    .option("--apply", "Suppress findings called false-positive when the verdict cites a control at path:line (default: never change a status)")
+    .option("--apply", "Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status)")
     .option("--batch <n>", `Findings in one file that share a thread (1 to ${MAX_VERIFY_FINDINGS_PER_PROMPT})`, "1")
     .option("--concurrency <n>", `Threads at the same time (1 to ${MAX_VERIFY_CONCURRENCY})`, "1")
     .option("--budget <usd>", "Total spend for this run in USD; no new thread starts once it is used", "2")
@@ -443,7 +452,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--variant-budget <usd>", "Spend cap for each variant hunt, in USD", String(DEFAULT_VARIANT_BUDGET_USD))
     .option("--dry-run", "List what would be checked and skipped; change nothing")
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"])))
-    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict that cites a control at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
+    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
     .action(async (findings: string[], options: VerifyOptions, command: Command) => {
       const json = options.format === "json";
       const err = (text: string) => process.stderr.write(`${text}\n`);
