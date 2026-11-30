@@ -1,0 +1,292 @@
+{
+  "scanner": "semgrep",
+  "label": "Semgrep CE + semgrep-rules (pinned)",
+  "dataset": "apps",
+  "unit": "nodegoat",
+  "split": "heldout",
+  "date": "2026-11-30T04:16:07.092Z",
+  "status": "complete",
+  "seconds": 9.977,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "semgrep",
+    "version": "1.176.0",
+    "rules": "semgrep-rules@a5ad1714f00c dirs javascript",
+    "command": "semgrep scan --config <rules>/<lang> --sarif"
+  },
+  "dataset_pin": {
+    "repo": "https://github.com/OWASP/NodeGoat",
+    "sha": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"
+  },
+  "findings": [
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.lang.correctness.useless-assignment",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.lang.correctness.useless-assignment",
+      "cwe": [],
+      "severity": "note",
+      "description": "`const` is assigned twice; the first assignment is useless",
+      "location": {
+        "path": "app/routes/benefits.js",
+        "startLine": 1,
+        "endLine": 6
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.browser.security.eval-detected",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.browser.security.eval-detected",
+      "cwe": [
+        95
+      ],
+      "severity": "warning",
+      "description": "Detected the use of eval(). eval() can be dangerous if used to evaluate dynamic content. If this content can be input from outside the program, this may be a code injection vulnerability. Ensure evaluated content is not definable by external sources.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 32,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.code-string-concat",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.code-string-concat",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "Found data from an Express or Next web request flowing to `eval`. If this data is user-controllable this can lead to execution of arbitrary system commands in the context of your application process. Avoid `eval` whenever possible.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 32,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.browser.security.eval-detected",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.browser.security.eval-detected",
+      "cwe": [
+        95
+      ],
+      "severity": "warning",
+      "description": "Detected the use of eval(). eval() can be dangerous if used to evaluate dynamic content. If this content can be input from outside the program, this may be a code injection vulnerability. Ensure evaluated content is not definable by external sources.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 33,
+        "endLine": 33
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.code-string-concat",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.code-string-concat",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "Found data from an Express or Next web request flowing to `eval`. If this data is user-controllable this can lead to execution of arbitrary system commands in the context of your application process. Avoid `eval` whenever possible.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 33,
+        "endLine": 33
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.browser.security.eval-detected",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.browser.security.eval-detected",
+      "cwe": [
+        95
+      ],
+      "severity": "warning",
+      "description": "Detected the use of eval(). eval() can be dangerous if used to evaluate dynamic content. If this content can be input from outside the program, this may be a code injection vulnerability. Ensure evaluated content is not definable by external sources.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.code-string-concat",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.code-string-concat",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "Found data from an Express or Next web request flowing to `eval`. If this data is user-controllable this can lead to execution of arbitrary system commands in the context of your application process. Avoid `eval` whenever possible.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-open-redirect",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-open-redirect",
+      "cwe": [
+        601
+      ],
+      "severity": "warning",
+      "description": "The application redirects to a URL specified by user-supplied input `req` that is not validated. This could redirect users to malicious locations. Consider using an allow-list approach to validate URLs, or warn users they are being redirected to a third-party website.",
+      "location": {
+        "path": "app/routes/index.js",
+        "startLine": 72,
+        "endLine": 72
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.detect-redos",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.lang.security.audit.detect-redos",
+      "cwe": [
+        1333
+      ],
+      "severity": "warning",
+      "description": "Detected the use of a regular expression `([0-9]+)+\\#` which appears to be vulnerable to a Regular expression Denial-of-Service (ReDoS). For this reason, it is recommended to review the regex and ensure it is not vulnerable to catastrophic backtracking, and if possible use a library which offers default safety against ReDoS vulnerabilities.",
+      "location": {
+        "path": "app/routes/profile.js",
+        "startLine": 61,
+        "endLine": 61
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.lang.correctness.useless-assignment",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.lang.correctness.useless-assignment",
+      "cwe": [],
+      "severity": "note",
+      "description": "`const` is assigned twice; the first assignment is useless",
+      "location": {
+        "path": "artifacts/db-reset.js",
+        "startLine": 9,
+        "endLine": 10
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-check-csurf-middleware-usage",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-check-csurf-middleware-usage",
+      "cwe": [
+        352
+      ],
+      "severity": "note",
+      "description": "A CSRF middleware was not detected in your express application. Ensure you are either using one such as `csurf` or `csrf` (see rule references) and/or you are properly doing CSRF validation in your routes with a token or cookies.",
+      "location": {
+        "path": "server.js",
+        "startLine": 15,
+        "endLine": 15
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-default-name",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-default-name",
+      "cwe": [
+        522
+      ],
+      "severity": "warning",
+      "description": "Don’t use the default session cookie name Using the default session cookie name can open your app to attacks. The security issue posed is similar to X-Powered-By: a potential attacker can use it to fingerprint the server and target attacks accordingly.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-domain",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-domain",
+      "cwe": [
+        522
+      ],
+      "severity": "warning",
+      "description": "Default session middleware settings: `domain` not set. It indicates the domain of the cookie; use it to compare against the domain of the server in which the URL is being requested. If they match, then check the path attribute next.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-expires",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-expires",
+      "cwe": [
+        522
+      ],
+      "severity": "warning",
+      "description": "Default session middleware settings: `expires` not set. Use it to set expiration date for persistent cookies.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-httponly",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-httponly",
+      "cwe": [
+        522
+      ],
+      "severity": "warning",
+      "description": "Default session middleware settings: `httpOnly` not set. It ensures the cookie is sent only over HTTP(S), not client JavaScript, helping to protect against cross-site scripting attacks.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-path",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-path",
+      "cwe": [
+        522
+      ],
+      "severity": "warning",
+      "description": "Default session middleware settings: `path` not set. It indicates the path of the cookie; use it to compare against the request path. If this and domain match, then send the cookie in the request.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    },
+    {
+      "ruleId": "tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-secure",
+      "title": "Semgrep Finding: tmp.cmp-data.semgrep-rules.javascript.express.security.audit.express-cookie-session-no-secure",
+      "cwe": [
+        522
+      ],
+      "severity": "warning",
+      "description": "Default session middleware settings: `secure` not set. It ensures the browser only sends the cookie over HTTPS.",
+      "location": {
+        "path": "server.js",
+        "startLine": 78,
+        "endLine": 102
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 4,
+    "foundIds": [
+      "a1-ssjs-eval",
+      "a2-session-cookie-flags",
+      "a10-open-redirect-learn",
+      "redos-bank-routing"
+    ],
+    "missedIds": [
+      "a1-nosql-where",
+      "a2-plaintext-passwords",
+      "a6-plaintext-ssn-dob",
+      "a2-session-fixation",
+      "a2-weak-password-policy",
+      "a2-user-enumeration",
+      "a3-xss-autoescape-off",
+      "a4-allocations-idor",
+      "a6-http-not-https",
+      "a7-benefits-no-admin",
+      "a8-csrf-missing",
+      "a9-marked-old-version",
+      "ssrf-research"
+    ],
+    "recall": 0.23529411764705882,
+    "findings": 17,
+    "falsePositives": 0,
+    "unmatched": 8,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 6,
+    "precisionStrict": 0.23529411764705882,
+    "precisionDecoy": 1
+  }
+}

@@ -1,0 +1,563 @@
+{
+  "scanner": "foxguard",
+  "label": "Foxguard (ours, scanner only)",
+  "dataset": "apps",
+  "unit": "juice-shop",
+  "split": "heldout",
+  "date": "2026-11-30T04:09:43.611Z",
+  "status": "complete",
+  "seconds": 1.006,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "foxguard",
+    "version": "foxguard 0.14.3",
+    "command": "foxguard --format sarif <folder>",
+    "rules": "built-in, from this repository"
+  },
+  "dataset_pin": {
+    "repo": "https://github.com/juice-shop/juice-shop",
+    "sha": "ab1f9935be5aaaaab0e9f9cfe5daf6f237764f23"
+  },
+  "findings": [
+    {
+      "ruleId": "js/no-hardcoded-secret",
+      "title": "Hardcoded secret in variable 'ONE_PASSWORD' — avoid committing credentials",
+      "cwe": [
+        798
+      ],
+      "severity": "error",
+      "description": "Hardcoded secret in variable 'ONE_PASSWORD' — avoid committing credentials",
+      "location": {
+        "path": "frontend/src/app/manage-passkeys/manage-passkeys.component.spec.ts",
+        "startLine": 16,
+        "endLine": 16
+      }
+    },
+    {
+      "ruleId": "js/no-hardcoded-secret",
+      "title": "Hardcoded secret in variable 'ONE_PASSWORD' — avoid committing credentials",
+      "cwe": [
+        798
+      ],
+      "severity": "error",
+      "description": "Hardcoded secret assigned to 'component.privateKey' — use environment variables instead",
+      "location": {
+        "path": "frontend/src/app/nft-unlock/nft-unlock.component.spec.ts",
+        "startLine": 74,
+        "endLine": 74
+      }
+    },
+    {
+      "ruleId": "js/no-hardcoded-secret",
+      "title": "Hardcoded secret in variable 'ONE_PASSWORD' — avoid committing credentials",
+      "cwe": [
+        798
+      ],
+      "severity": "error",
+      "description": "Hardcoded secret assigned to 'component.privateKey' — use environment variables instead",
+      "location": {
+        "path": "frontend/src/app/nft-unlock/nft-unlock.component.spec.ts",
+        "startLine": 83,
+        "endLine": 83
+      }
+    },
+    {
+      "ruleId": "js/no-hardcoded-secret",
+      "title": "Hardcoded secret in variable 'ONE_PASSWORD' — avoid committing credentials",
+      "cwe": [
+        798
+      ],
+      "severity": "error",
+      "description": "Hardcoded secret assigned to 'component.privateKey' — use environment variables instead",
+      "location": {
+        "path": "frontend/src/app/nft-unlock/nft-unlock.component.spec.ts",
+        "startLine": 90,
+        "endLine": 90
+      }
+    },
+    {
+      "ruleId": "js/no-unsafe-regex",
+      "title": "Regex with nested quantifiers may cause catastrophic backtracking (ReDoS)",
+      "cwe": [
+        1333
+      ],
+      "severity": "warning",
+      "description": "Regex with nested quantifiers may cause catastrophic backtracking (ReDoS)",
+      "location": {
+        "path": "frontend/src/app/password-strength/password-strength.component.ts",
+        "startLine": 64,
+        "endLine": 64
+      }
+    },
+    {
+      "ruleId": "js/no-xss-innerhtml",
+      "title": "Assignment to innerHTML with dynamic content — use textContent or sanitize HTML",
+      "cwe": [
+        79
+      ],
+      "severity": "error",
+      "description": "Assignment to innerHTML with dynamic content — use textContent or sanitize HTML",
+      "location": {
+        "path": "frontend/src/hacking-instructor/index.ts",
+        "startLine": 126,
+        "endLine": 126
+      }
+    },
+    {
+      "ruleId": "js/no-prototype-pollution",
+      "title": "Nested dynamic property assignment — risk of prototype pollution",
+      "cwe": [
+        1321
+      ],
+      "severity": "error",
+      "description": "Nested dynamic property assignment — risk of prototype pollution",
+      "location": {
+        "path": "lib/accuracy.ts",
+        "startLine": 71,
+        "endLine": 71
+      }
+    },
+    {
+      "ruleId": "js/no-unsafe-deserialization",
+      "title": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "cwe": [
+        502
+      ],
+      "severity": "error",
+      "description": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "location": {
+        "path": "lib/scripts/lintConfig.ts",
+        "startLine": 22,
+        "endLine": 22
+      }
+    },
+    {
+      "ruleId": "js/no-ssrf",
+      "title": "fetch called with dynamic URL — validate and allowlist outbound destinations to prevent SSRF",
+      "cwe": [
+        918
+      ],
+      "severity": "error",
+      "description": "fetch called with dynamic URL — validate and allowlist outbound destinations to prevent SSRF",
+      "location": {
+        "path": "lib/startup/validatePreconditions.ts",
+        "startLine": 165,
+        "endLine": 165
+      }
+    },
+    {
+      "ruleId": "js/no-ssrf",
+      "title": "fetch called with dynamic URL — validate and allowlist outbound destinations to prevent SSRF",
+      "cwe": [
+        918
+      ],
+      "severity": "error",
+      "description": "fetch called with dynamic URL — validate and allowlist outbound destinations to prevent SSRF",
+      "location": {
+        "path": "lib/startup/validatePreconditions.ts",
+        "startLine": 243,
+        "endLine": 246
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "lib/utils.ts",
+        "startLine": 123,
+        "endLine": 123
+      }
+    },
+    {
+      "ruleId": "js/no-ssrf",
+      "title": "fetch called with dynamic URL — validate and allowlist outbound destinations to prevent SSRF",
+      "cwe": [
+        918
+      ],
+      "severity": "error",
+      "description": "fetch called with dynamic URL — validate and allowlist outbound destinations to prevent SSRF",
+      "location": {
+        "path": "lib/webhook.ts",
+        "startLine": 18,
+        "endLine": 39
+      }
+    },
+    {
+      "ruleId": "js/no-eval",
+      "title": "Use of eval() allows arbitrary code execution",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "Use of eval() allows arbitrary code execution",
+      "location": {
+        "path": "routes/captcha.ts",
+        "startLine": 22,
+        "endLine": 22
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "sendFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/fileServer.ts",
+        "startLine": 32,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "createWriteStream() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/fileUpload.ts",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "sendFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/keyServer.ts",
+        "startLine": 14,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "readFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/languages.ts",
+        "startLine": 31,
+        "endLine": 31
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "readFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/languages.ts",
+        "startLine": 40,
+        "endLine": 40
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "sendFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/logfileServer.ts",
+        "startLine": 14,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "js/taint-sql-injection",
+      "title": "req.body reaches SQL .query() call — untrusted input can inject SQL",
+      "cwe": [
+        89
+      ],
+      "severity": "error",
+      "description": "req.body reaches SQL .query() call — untrusted input can inject SQL",
+      "location": {
+        "path": "routes/login.ts",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "js/taint-ssrf",
+      "title": "req.body reaches fetch() call — untrusted input can cause server-side request forgery",
+      "cwe": [
+        918
+      ],
+      "severity": "error",
+      "description": "req.body reaches fetch() call — untrusted input can cause server-side request forgery",
+      "location": {
+        "path": "routes/profileImageUrlUpload.ts",
+        "startLine": 24,
+        "endLine": 24
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "createWriteStream() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/profileImageUrlUpload.ts",
+        "startLine": 29,
+        "endLine": 29
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "sendFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/quarantineServer.ts",
+        "startLine": 14,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "js/taint-sql-injection",
+      "title": "req.body reaches SQL .query() call — untrusted input can inject SQL",
+      "cwe": [
+        89
+      ],
+      "severity": "error",
+      "description": "req.query reaches SQL .query() call — untrusted input can inject SQL",
+      "location": {
+        "path": "routes/search.ts",
+        "startLine": 23,
+        "endLine": 23
+      }
+    },
+    {
+      "ruleId": "js/taint-eval",
+      "title": "req.cookies reaches eval() call — untrusted input can execute arbitrary code",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "req.cookies reaches eval() call — untrusted input can execute arbitrary code",
+      "location": {
+        "path": "routes/userProfile.ts",
+        "startLine": 65,
+        "endLine": 65
+      }
+    },
+    {
+      "ruleId": "js/jwt-decode-without-verify",
+      "title": "JWT decoded without verification — use jwt.verify() when authenticity matters",
+      "cwe": [
+        347
+      ],
+      "severity": "error",
+      "description": "JWT decoded without verification — use jwt.verify() when authenticity matters",
+      "location": {
+        "path": "routes/verify.ts",
+        "startLine": 119,
+        "endLine": 119
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "readFileSync() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/videoHandler.ts",
+        "startLine": 82,
+        "endLine": 82
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "readFileSync() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/vulnCodeFixes.ts",
+        "startLine": 30,
+        "endLine": 30
+      }
+    },
+    {
+      "ruleId": "js/no-unsafe-deserialization",
+      "title": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "cwe": [
+        502
+      ],
+      "severity": "error",
+      "description": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "location": {
+        "path": "routes/vulnCodeFixes.ts",
+        "startLine": 83,
+        "endLine": 83
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "readFileSync() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/vulnCodeFixes.ts",
+        "startLine": 83,
+        "endLine": 83
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "stat() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/vulnCodeSnippet.ts",
+        "startLine": 89,
+        "endLine": 89
+      }
+    },
+    {
+      "ruleId": "js/no-unsafe-deserialization",
+      "title": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "cwe": [
+        502
+      ],
+      "severity": "error",
+      "description": "Avoid deserializing untrusted data with node-serialize. Use JSON.parse() for structured data.",
+      "location": {
+        "path": "routes/vulnCodeSnippet.ts",
+        "startLine": 90,
+        "endLine": 90
+      }
+    },
+    {
+      "ruleId": "js/no-path-traversal",
+      "title": "download() called with dynamic path — validate and sanitize to prevent path traversal",
+      "cwe": [
+        22
+      ],
+      "severity": "error",
+      "description": "readFile() called with dynamic path — validate and sanitize to prevent path traversal",
+      "location": {
+        "path": "routes/vulnCodeSnippet.ts",
+        "startLine": 90,
+        "endLine": 90
+      }
+    },
+    {
+      "ruleId": "js/no-command-injection",
+      "title": "spawnSync() called with dynamic argument — risk of command injection",
+      "cwe": [
+        78
+      ],
+      "severity": "error",
+      "description": "spawnSync() called with dynamic argument — risk of command injection",
+      "location": {
+        "path": "scripts/install-frontend.mjs",
+        "startLine": 14,
+        "endLine": 17
+      }
+    },
+    {
+      "ruleId": "js/no-weak-crypto",
+      "title": "createHash('md5') uses a weak hash — use sha256 or stronger",
+      "cwe": [
+        327
+      ],
+      "severity": "warning",
+      "description": "createHash('md5') uses a weak hash — use sha256 or stronger",
+      "location": {
+        "path": "scripts/package.mjs",
+        "startLine": 122,
+        "endLine": 122
+      }
+    }
+  ],
+  "score": {
+    "planted": 32,
+    "found": 2,
+    "foundIds": [
+      "dbSchemaChallenge",
+      "loginAdminChallenge"
+    ],
+    "missedIds": [
+      "adminSectionChallenge",
+      "changeProductChallenge",
+      "chatbotGreedyInjectionChallenge",
+      "chatbotPromptInjectionChallenge",
+      "directoryListingChallenge",
+      "forgedReviewChallenge",
+      "iacLeakedKeyChallenge",
+      "localXssChallenge",
+      "loginBenderChallenge",
+      "loginJimChallenge",
+      "nftMintChallenge",
+      "nftUnlockChallenge",
+      "noSqlReviewsChallenge",
+      "passkeyCredentialOverwriteChallenge",
+      "passkeySignatureChallenge",
+      "redirectChallenge",
+      "redirectCryptoCurrencyChallenge",
+      "registerAdminChallenge",
+      "resetPasswordBenderChallenge",
+      "resetPasswordBjoernChallenge",
+      "resetPasswordBjoernOwaspChallenge",
+      "resetPasswordJimChallenge",
+      "resetPasswordMortyChallenge",
+      "resetPasswordUvoginChallenge",
+      "restfulXssChallenge",
+      "unionSqlInjectionChallenge",
+      "vulnerableDockerImageChallenge",
+      "weakPasswordChallenge",
+      "web3SandboxChallenge",
+      "xssBonusChallenge"
+    ],
+    "recall": 0.0625,
+    "findings": 35,
+    "falsePositives": 0,
+    "unmatched": 33,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.05714285714285714,
+    "precisionDecoy": 1
+  }
+}

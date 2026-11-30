@@ -1,0 +1,193 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r1",
+  "split": "dev",
+  "date": "2026-11-30T05:19:58.365Z",
+  "status": "complete",
+  "seconds": 141.897,
+  "tokens": 666990,
+  "costUsd": 0.02354564,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 3 --timeout 2400 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Password reset token is predictable from username",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "critical",
+      "description": "Unauthenticated callers can compute the accepted reset token as MD5(login); the same check is repeated on reset submission. Knowing a victim login therefore allows setting their password without mailbox access.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 49,
+        "endLine": 49
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unsafe node-serialize deserialization in legacy product upload",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "critical",
+      "description": "Authenticated POST /app/bulkproductslegacy accepts an uploaded products file and passes its contents directly to node-serialize.unserialize. Crafted serialized content can invoke attacker-controlled behavior during deserialization, potentially achieving code execution as the app process.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 217,
+        "endLine": 219
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Ping endpoint concatenates user input into shell command",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /app/ping concatenates req.body.address into a shell command passed to child_process.exec. Shell metacharacters in address can execute arbitrary commands as the application account.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 38,
+        "endLine": 40
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated profile update permits changing another user's account",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/useredit is available to any authenticated user, but userEditSubmit selects the target solely by req.body.id and never compares it to req.user.id. An attacker can edit another user's name/email and, with matching password fields, replace that user's password.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 145,
+        "endLine": 149
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XML external entity processing enabled for uploaded products",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /app/bulkproducts parses uploaded XML with libxmljs parseXmlString and explicitly enables noent. Entity substitution can allow crafted XML to resolve external entities and expose data accessible to the service or cause parser-side requests, depending on library/runtime behavior.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 233,
+        "endLine": 235
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "User search builds SQL using untrusted login value",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /app/usersearch concatenates req.body.login into a SQL string inside a quoted literal. An authenticated attacker can alter query syntax and retrieve or manipulate data depending on database driver/query permissions.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 9,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded express-session signing secret",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "The application signs session cookies with the public literal `keyboard cat`. Anyone who knows it can forge or modify session cookies accepted by express-session, potentially impersonating users (including an administrator if the session payload is forged). The session middleware is installed globally before both mounted routers.",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated redirect endpoint accepts arbitrary destination",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /app/redirect has no authentication middleware and redirects to the caller-supplied `url` without validating its origin. An attacker can use the application domain in a link that sends victims to an external phishing destination.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 189
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated role restriction missing from admin user API",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /admin/usersapi only requires an authenticated session and calls listUsersAPI, which returns all user records. There is no admin-role check in route or handler, so any authenticated user can retrieve the user dataset, including password hashes.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 42,
+        "endLine": 42
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 9,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-users-api-no-admin-check",
+      "a5-useredit-idor",
+      "a8-unserialize-legacy",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "a9-mathjs-rce",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.5294117647058824,
+    "findings": 9,
+    "falsePositives": 0,
+    "unmatched": 0,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 1,
+    "precisionDecoy": 1
+  }
+}

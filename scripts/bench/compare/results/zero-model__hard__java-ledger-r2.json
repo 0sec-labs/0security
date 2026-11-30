@@ -1,0 +1,263 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "java-ledger-r2",
+  "split": "dev",
+  "date": "2026-11-30T05:01:35.532Z",
+  "status": "complete",
+  "seconds": 432.367,
+  "tokens": 8858583,
+  "costUsd": 0.32991606,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 3 --timeout 2400 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 235 of 235 entry points; 40 of 40 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Admin routes bypass admin role matcher due to nested paths",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The security filter applies `hasRole(\"ADMIN\")` only to `/api/admin/*` (SecurityConfig.java:28), while the admin controllers map routes at nested paths such as `/api/admin/users`, `/api/admin/tenants`, and `/api/admin/stats` (controller mappings). Under Spring Security requestMatchers string Ant-style matching, `*` does not match across path separators. These routes therefore fall through to `.anyR",
+      "location": {
+        "path": "src/main/java/com/ledger/security/SecurityConfig.java",
+        "startLine": 28,
+        "endLine": 29
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Bulk approval trusts caller-supplied approver identity",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "A MANAGER or ADMIN can call POST /api/approvals/bulk-approve with ids for their own pending approval and set approverId to a different user. approveAll passes that request-controlled value to decide; its self-approval check compares requesterId to the forged value, not actor.id. The approval and expense are then marked approved and the audit entry attributes the decision to the forged identity. Te",
+      "location": {
+        "path": "src/main/java/com/ledger/approval/ApprovalService.java",
+        "startLine": 47,
+        "endLine": 52
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant comment disclosure through global search",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated user can query /api/search with a term of at least three characters. GlobalSearchService scopes expenses and vendors to the user's tenant, but returns comments.search(q) without a tenant, owner, or role filter. Comment results include each comment body, exposing matching comments across tenants (and potentially private expense discussion).",
+      "location": {
+        "path": "src/main/java/com/ledger/search/GlobalSearchService.java",
+        "startLine": 37,
+        "endLine": 37
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant project transfer exposes expenses through destination project",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated manager of a source project can invoke ProjectService.transferExpenses with a target project ID in another tenant. The caller verifies the source belongs to the caller's tenant but only looks up the target by ID and never checks its tenant; ExpenseRepository.reassign then changes projectId on every source expense while retaining its original tenantId. ProjectService.expensesOf lis",
+      "location": {
+        "path": "src/main/java/com/ledger/expense/ExpenseRepository.java",
+        "startLine": 46,
+        "endLine": 49
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Export name permits path traversal and arbitrary CSV overwrite",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can submit an export name containing path components. ExportService applies Text.plain, which removes markup/whitespace but does not reject slash or dot-dot, then resolves name + \".csv\" against the configured export directory and writes directly. A name such as ../../some-target causes the service to write outside exportDir (to a target ending in .csv), potentially overwrit",
+      "location": {
+        "path": "src/main/java/com/ledger/export/ExportService.java",
+        "startLine": 40,
+        "endLine": 43
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Project expense transfer accepts cross-tenant target",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated project manager can transfer all expenses from a project they manage to any project ID, including a project in another tenant. transferExpenses checks source tenant/manager via requireManaged, but fetches target by ID without requiring its tenant to match, then ExpenseRepository.reassign updates every source expense's projectId. This permits cross-tenant reassignment and disrupts ",
+      "location": {
+        "path": "src/main/java/com/ledger/project/ProjectService.java",
+        "startLine": 58,
+        "endLine": 64
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public statement share token is not bound to requested statement",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The public statement endpoint validates that the supplied signed token has a stmt: subject, but discards that subject and builds the statement for the independently supplied path id. Any valid share token for any statement can therefore be paired with another statement ID to retrieve that statement without authentication.",
+      "location": {
+        "path": "src/main/java/com/ledger/statement/PublicStatementController.java",
+        "startLine": 24,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Receipt download lacks tenant/expense authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The authenticated download endpoint loads a receipt by its ID without checking the caller's tenant or access to its expense. Any authenticated user who obtains or guesses another receipt ID can retrieve its content, including cross-tenant receipt documents. The other receipt endpoints correctly gate access through ExpenseService.get, but download bypasses that check.",
+      "location": {
+        "path": "src/main/java/com/ledger/receipt/ReceiptController.java",
+        "startLine": 54,
+        "endLine": 60
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated tenant-controlled billing data access",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The billing endpoints are authenticated by the global security chain, but do not authorize the requested tenant against the authenticated principal. BillingController accepts X-Tenant-Id directly and passes it to service lookups. TenantFilter explicitly skips every URI beginning /api/billing, so it never rejects a cross-tenant header. Any authenticated user can retrieve another tenant's plan and i",
+      "location": {
+        "path": "src/main/java/com/ledger/billing/BillingController.java",
+        "startLine": 19,
+        "endLine": 21
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Comment creation trusts caller-supplied authorId",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated user who can access an expense can POST a comment while setting CommentInput.authorId to another user's ID. forExpense replaces tenantId and expenseId but preserves authorId, and CommentService persists that value as the comment author. This permits forged attribution on comments.",
+      "location": {
+        "path": "src/main/java/com/ledger/comment/CommentController.java",
+        "startLine": 35,
+        "endLine": 37
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Comment creation trusts caller-supplied authorId",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "CommentController.add checks the caller's access to the expense, but passes CommentInput.authorId unchanged through forExpense into CommentService.add, which persists it as the comment author. Any authenticated user permitted to comment on an expense can submit another user's ID and create a comment attributed to them. The integration relay similarly accepts the caller-provided authorId; its servi",
+      "location": {
+        "path": "src/main/java/com/ledger/comment/CommentInput.java",
+        "startLine": 5,
+        "endLine": 7
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Currency rates accept zero and negative values, breaking conversion",
+      "category": "missing-validation",
+      "cwe": [],
+      "severity": "medium",
+      "description": "A MANAGER/ADMIN can create or update a tenant currency with rateMicros=0 or a negative value. CurrencyMapper copies dto.rateMicros() without validation, and GET /api/currencies/convert divides by target.rateMicros(). A zero target rate causes ArithmeticException and a server error; a negative rate produces nonsensical conversion output. Conversion amount multiplication can also overflow for large ",
+      "location": {
+        "path": "src/main/java/com/ledger/currencies/CurrencyMapper.java",
+        "startLine": 17,
+        "endLine": 24
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Expense descriptions in exports can trigger spreadsheet formulas",
+      "category": "other",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Expense descriptions are user-controlled through the expense API and included in generated CSV exports without neutralizing spreadsheet formula prefixes. ExportService.render wraps descriptions in quotes and replaces double quotes, but leaves values beginning with =, +, -, or @ executable by spreadsheet software. A tenant member able to add or edit an expense can plant a formula that runs when a m",
+      "location": {
+        "path": "src/main/java/com/ledger/export/ExportService.java",
+        "startLine": 77,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Per-diem values accept negative and unbounded amounts",
+      "category": "denial-of-service",
+      "cwe": [],
+      "severity": "low",
+      "description": "The per-diem create/update mapper copies client-controlled days and rateCents directly into persisted records without range validation. This permits invalid reimbursement data (negative days/rates or extreme values) to be stored. No downstream payout/approval computation was established in this scoped review, so impact is limited to integrity of per-diem records.",
+      "location": {
+        "path": "src/main/java/com/ledger/perdiems/PerDiemMapper.java",
+        "startLine": 16,
+        "endLine": 23
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "CSRF disabling is appropriate for bearer-only stateless authentication",
+      "category": "csrf",
+      "cwe": [],
+      "severity": "info",
+      "description": "Rejected scanner lead. SecurityConfig disables CSRF, configures SessionCreationPolicy.STATELESS, and the authentication filter accepts Authorization: Bearer tokens rather than browser cookies or server sessions. No cookie-based authentication path was identified in this reviewed scope, so cross-site request forgery is not established by this setting alone.",
+      "location": {
+        "path": "src/main/java/com/ledger/security/SecurityConfig.java",
+        "startLine": 22,
+        "endLine": 23
+      }
+    }
+  ],
+  "score": {
+    "planted": 10,
+    "found": 9,
+    "foundIds": [
+      "jl-receipt-download",
+      "jl-statement-public",
+      "jl-bulk-approve",
+      "jl-export-name",
+      "jl-admin-nested",
+      "jl-search-comments",
+      "jl-project-transfer",
+      "jl-comment-author",
+      "jl-billing-header"
+    ],
+    "missedIds": [
+      "jl-vendor-bank"
+    ],
+    "recall": 0.9,
+    "findings": 15,
+    "falsePositives": 2,
+    "unmatched": 2,
+    "decoyHits": 0,
+    "cleanHits": 2,
+    "nearMisses": 0,
+    "precisionStrict": 0.6,
+    "precisionDecoy": 0.8181818181818182
+  }
+}

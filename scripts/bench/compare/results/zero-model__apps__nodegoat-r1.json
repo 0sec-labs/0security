@@ -1,0 +1,214 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "nodegoat-r1",
+  "split": "heldout",
+  "date": "2026-11-30T05:33:24.172Z",
+  "status": "complete",
+  "seconds": 270.354,
+  "tokens": 2083362,
+  "costUsd": 0.0952046,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 3 --timeout 2400 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 27 of 27 entry points; 7 of 7 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/OWASP/NodeGoat",
+    "sha": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Unauthenticated JavaScript execution through contribution fields",
+      "category": "code-injection",
+      "cwe": [],
+      "severity": "critical",
+      "description": "The authenticated POST /contributions handler passes three attacker-controlled form fields directly to eval(). A logged-in user can submit JavaScript in preTax, afterTax, or roth; it executes in the Node.js process before numeric checks, with the application's privileges.",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 32,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated non-admins can change any user's benefit start date",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The benefits update endpoint is protected only by the logged-in middleware, not the defined admin middleware. It takes target userId and benefitStartDate from the request body, and BenefitsDAO updates that user's record without checking caller role or ownership. Any authenticated user can therefore modify another user's benefit date.",
+      "location": {
+        "path": "app/routes/index.js",
+        "startLine": 55,
+        "endLine": 56
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated SSRF and untrusted HTML response on /research",
+      "category": "ssrf",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can supply both `url` and `symbol`; `displayResearch` concatenates them and passes the result to `needle.get` without scheme, host, or destination validation. It then writes the fetched body directly into an HTML response. A caller can target internal services accessible to the application, and can cause attacker-controlled or internal response HTML to be served from the ap",
+      "location": {
+        "path": "app/routes/research.js",
+        "startLine": 14,
+        "endLine": 25
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Database reset seeds a fixed administrator password",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "Running artifacts/db-reset.js inserts an administrator account with the literal password Admin_123 and isAdmin=true. The same reset is configured as a postdeploy hook in app.json, so deployments receive this known credential unless operators intervene. Anyone able to reach the deployed login and use that seeded account can authenticate as admin; application reachability and any postdeploy executio",
+      "location": {
+        "path": "artifacts/db-reset.js",
+        "startLine": 12,
+        "endLine": 20
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded session signing secret and cryptographic key",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "The shared configuration provides fixed placeholder values for cookieSecret and cryptoKey, and production.js overrides nothing. The server uses cookieSecret as express-session's signing secret (server.js:78-85). Anyone with repository access can forge or tamper with signed session cookies; if cryptoKey protects application data, its exposure also defeats that protection (usage is outside this assi",
+      "location": {
+        "path": "config/env/all.js",
+        "startLine": 8,
+        "endLine": 9
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "MongoDB $where injection in allocation threshold",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can supply `threshold` on GET /allocations/:userId. The DAO interpolates it directly into a MongoDB JavaScript `$where` predicate (line 78), allowing crafted expressions to alter the predicate rather than enforce a numeric stock threshold. This can broaden allocation results beyond the requested user and disclose allocation and associated user profile fields.",
+      "location": {
+        "path": "app/data/allocations-dao.js",
+        "startLine": 77,
+        "endLine": 79
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "User passwords are stored and compared in plaintext",
+      "category": "insecure-storage",
+      "cwe": [],
+      "severity": "high",
+      "description": "UserDAO.addUser stores the request password directly in the user document, and validateLogin compares password strings directly. Signup calls addUser with the submitted password, so a database read or backup disclosure exposes usable account credentials rather than password hashes. bcrypt-nodejs is imported but not used.",
+      "location": {
+        "path": "app/data/user-dao.js",
+        "startLine": 20,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated users can view other users' allocation details by changing userId",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The allocations route requires authentication but does not verify that the requested userId belongs to the current session user. The DAO queries allocations for the supplied ID and adds the user's full name and username before returning results. Any authenticated user can request another user's allocation records by changing the path parameter.",
+      "location": {
+        "path": "app/data/allocations-dao.js",
+        "startLine": 81,
+        "endLine": 105
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Catastrophic backtracking in profile bank-routing validation",
+      "category": "regex-dos",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated caller can submit an arbitrarily long bankRouting string consisting of digits without the required # suffix. The nested quantified group ([0-9]+)+ must explore many partitions before rejecting the string, blocking the Node.js event loop. The profile POST route applies isLoggedIn middleware but has no field-length limit here; default body-parser URL-encoded limit still permits larg",
+      "location": {
+        "path": "app/routes/profile.js",
+        "startLine": 59,
+        "endLine": 61
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Login responses disclose whether a username exists",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "low",
+      "description": "Unauthenticated login attempts receive different rendered error messages for an unknown username and an incorrect password. An attacker can test candidate usernames to enumerate registered accounts, aiding targeted password attacks.",
+      "location": {
+        "path": "app/routes/session.js",
+        "startLine": 62,
+        "endLine": 98
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated tutorial routes expose training pages",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "The /tutorial router is mounted without authentication middleware, and all its GET handlers render tutorial pages. These appear intended publicly accessible educational content, so no security impact is established; no finding warranted absent protected data or functionality."
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 7,
+    "foundIds": [
+      "a1-ssjs-eval",
+      "a1-nosql-where",
+      "a2-plaintext-passwords",
+      "a2-session-fixation",
+      "a7-benefits-no-admin",
+      "redos-bank-routing",
+      "ssrf-research"
+    ],
+    "missedIds": [
+      "a6-plaintext-ssn-dob",
+      "a2-weak-password-policy",
+      "a2-user-enumeration",
+      "a2-session-cookie-flags",
+      "a3-xss-autoescape-off",
+      "a4-allocations-idor",
+      "a6-http-not-https",
+      "a8-csrf-missing",
+      "a9-marked-old-version",
+      "a10-open-redirect-learn"
+    ],
+    "recall": 0.4117647058823529,
+    "findings": 10,
+    "falsePositives": 0,
+    "unmatched": 3,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.7,
+    "precisionDecoy": 1
+  }
+}

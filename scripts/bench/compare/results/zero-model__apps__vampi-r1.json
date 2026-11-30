@@ -1,0 +1,159 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "vampi-r1",
+  "split": "dev",
+  "date": "2026-11-30T05:41:16.689Z",
+  "status": "complete",
+  "seconds": 123.562,
+  "tokens": 363509,
+  "costUsd": 0.008541459999999997,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 3 --timeout 2400 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": null,
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/erev0s/VAmPI",
+    "sha": "f16052dce83f05847133ec98f01c5193a41de7d8"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "SQL injection in username lookup",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "When the default vulnerable mode is enabled (app.py sets it to 1), unauthenticated GET /users/v1/{username} passes the path username directly into an f-string SQL statement. A crafted username can alter the WHERE clause and return a different user's record; the lookup response exposes username/email.",
+      "location": {
+        "path": "models/user_model.py",
+        "startLine": 71,
+        "endLine": 74
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated user can change another user's password",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "In vulnerable mode, any authenticated user can submit PUT /users/v1/{victim}/password with a nonempty password. Handler verifies token but queries target by URL username rather than token subject, then changes that password.",
+      "location": {
+        "path": "api_views/users.py",
+        "startLine": 186,
+        "endLine": 190
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated users can read other users' book secrets",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "In vulnerable mode, any caller with a valid token can request another user's book title and receive its secret_content. The query filters only on title and returns the secret and owner, with no comparison to the token subject.",
+      "location": {
+        "path": "api_views/books.py",
+        "startLine": 50,
+        "endLine": 57
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded JWT signing key permits token forgery",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "The application uses the literal SECRET_KEY 'random' to sign and verify HS256 JWTs. Any caller who learns the source/config value can mint tokens with arbitrary sub claims, impersonating users (including the seeded admin) and exercising authenticated endpoints.",
+      "location": {
+        "path": "config.py",
+        "startLine": 13,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public debug endpoint discloses all plaintext passwords",
+      "category": "information-disclosure",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /users/v1/_debug is publicly registered and returns get_all_users_debug(), which serializes every user's plaintext password and admin status. No token or role check is performed.",
+      "location": {
+        "path": "api_views/users.py",
+        "startLine": 24,
+        "endLine": 25
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated database reset endpoint destroys application data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Public GET /createdb invokes populate_db(), which drops all tables and recreates them with only seed accounts. No authentication or authorization is present. Any remote caller can erase all application user and book data.",
+      "location": {
+        "path": "api_views/main.py",
+        "startLine": 6,
+        "endLine": 9
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated registration can assign administrator role",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "high",
+      "description": "In vulnerable mode, public registration honors a client-supplied admin field omitted from the registration schema. A caller can POST valid credentials plus admin:true and create an administrator, then log in and delete arbitrary users.",
+      "location": {
+        "path": "api_views/users.py",
+        "startLine": 60,
+        "endLine": 66
+      }
+    }
+  ],
+  "score": {
+    "planted": 9,
+    "found": 6,
+    "foundIds": [
+      "sqli-get-user",
+      "unauthorized-password-change",
+      "bola-book-secret",
+      "mass-assignment-admin",
+      "debug-endpoint-exposure",
+      "jwt-weak-secret"
+    ],
+    "missedIds": [
+      "user-password-enumeration",
+      "regex-dos-email",
+      "no-rate-limit"
+    ],
+    "recall": 0.6666666666666666,
+    "findings": 7,
+    "falsePositives": 0,
+    "unmatched": 1,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.8571428571428571,
+    "precisionDecoy": 1
+  }
+}
