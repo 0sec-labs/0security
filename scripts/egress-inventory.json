@@ -353,7 +353,7 @@
         "remote MCP servers the operator added"
       ],
       "files": [
-        "packages/engine/src/plugins/extensions/mcp/adapters/http.ts"
+        "packages/engine/src/plugins/extensions/mcp/adapters/pinned-fetch.ts"
       ],
       "when": "An installed MCP extension with an http or sse transport is used.",
       "sent": "MCP requests and tool arguments.",

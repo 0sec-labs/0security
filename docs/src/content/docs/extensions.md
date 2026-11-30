@@ -105,7 +105,7 @@ Pinned tools: the first time a server connects, 0 asks you to approve its tools.
 
 Pinned packages: a server started with `npx`, `bunx`, `pnpm dlx`, `npm exec`, `uvx`, `uv tool run`, `pipx run` or `pip install` downloads code on every start. Its arguments must pin an exact version: `pkg@1.2.3`, `pkg==1.2.3` or a full git commit. Otherwise 0 refuses it and says what to change. The install prompt lists what it fetches and from where.
 
-Remote servers: HTTPS only. Plain `http` works only for `localhost`, `127.0.0.1` or `[::1]`. 0 resolves the host name before connecting and before each request, and refuses a name that points to a private, loopback, link-local or cloud-metadata address. It refuses redirects. 0 declares no sampling, elicitation or roots capability, so a server cannot ask the model or you for anything.
+Remote servers: HTTPS only. Plain `http` works only for `localhost`, `127.0.0.1` or `[::1]`. 0 resolves the host name before connecting and before each request, and refuses a name that points to a private, loopback, link-local or cloud-metadata address, and connects to the address it checked, so a name that changes its answer between the check and the connection cannot redirect the request. It refuses redirects. 0 declares no sampling, elicitation or roots capability, so a server cannot ask the model or you for anything.
 
 Secrets: a server receives a connector's stored token only for a variable name that its extension declared and you approved (the connector's `env`). The value comes from the connection store, never the model's environment, and 0 masks it if the server echoes it back. Commands that change approvals or connections refuse to run from inside a server or from any Thread.
 

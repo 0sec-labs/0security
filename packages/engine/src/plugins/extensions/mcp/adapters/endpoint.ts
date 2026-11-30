@@ -68,17 +68,30 @@ export function isBlockedAddress(raw: string): boolean {
 
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+export interface CheckedEndpoint {
+  readonly url: URL;
+  /** The validated address to connect to; null for a literal loopback http endpoint, which is not resolved. */
+  readonly address: { readonly address: string; readonly family: 4 | 6 } | null;
+}
+
 /** Throws a plain sentence when the endpoint must not be used; returns the parsed URL otherwise. */
 export async function checkRemoteEndpoint(raw: string, resolve: Resolver = systemResolver): Promise<URL> {
+  return (await resolveRemoteEndpoint(raw, resolve)).url;
+}
+
+/** Judges the endpoint and returns the one validated address a connection must be pinned to (resolve once, connect to that). */
+export async function resolveRemoteEndpoint(raw: string, resolve: Resolver = systemResolver): Promise<CheckedEndpoint> {
   let url: URL; try { url = new URL(raw); } catch { throw new Error("MCP HTTP endpoint is not a valid URL"); }
   if (url.username || url.password || url.hash) throw new Error("MCP HTTP endpoint must not carry URL credentials or a fragment");
-  if (url.protocol === "http:" && LOOPBACK_NAMES.has(url.hostname)) return url;
+  if (url.protocol === "http:" && LOOPBACK_NAMES.has(url.hostname)) return { url, address: null };
   if (url.protocol !== "https:") throw new Error("MCP HTTP endpoint requires HTTPS (plain HTTP only to localhost, 127.0.0.1 or [::1])");
   const host = url.hostname;
   if (host === "localhost" || host.endsWith(".localhost")) throw new Error("MCP HTTP endpoint points at a local name; use http://localhost for a local server");
-  const addresses = isIP(host.replace(/^\[|\]$/g, "")) ? [host] : await resolve(host).catch(() => { throw new Error(`MCP HTTP endpoint host ${host} could not be resolved`); });
+  const bare = host.replace(/^\[|\]$/g, "");
+  const addresses = isIP(bare) ? [bare] : await resolve(host).catch(() => { throw new Error(`MCP HTTP endpoint host ${host} could not be resolved`); });
   if (!addresses.length) throw new Error(`MCP HTTP endpoint host ${host} did not resolve to any address`);
   const bad = addresses.find(isBlockedAddress);
   if (bad !== undefined) throw new Error(`MCP HTTP endpoint host ${host} resolves to a private, loopback, link-local or metadata address and is refused`);
-  return url;
+  const first = addresses[0]!;
+  return { url, address: { address: first, family: isIP(first) === 6 ? 6 : 4 } };
 }
