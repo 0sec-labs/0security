@@ -275,6 +275,29 @@ describe.skipIf(!macReal)("real macOS sandbox-exec", () => {
   });
 });
 
+/** Live check that `sandbox.programs` confines exec under bubblewrap (the macOS Seatbelt probe in #732; argument generation alone is not enough). Skips when bwrap is missing or unusable (no user namespaces). */
+const linuxReal = process.platform === "linux" && status.backend === "bwrap";
+describe.skipIf(!linuxReal)("real Linux bubblewrap programs allowlist (needs bwrap + user namespaces)", () => {
+  const script = (name: string, body: string) => { const p = path.join(ext, "scripts", name); fs.writeFileSync(p, body, { mode: 0o755 }); return p; };
+  const exec = async (scriptPath: string, d: SandboxDecl) => {
+    const plan = planSandbox({ decl: d, extensionDir: ext, workspace: null, argv: ["/bin/sh", scriptPath], interpreters: ["sh", "bash", "node"], env: { PATH: "/usr/bin:/bin", HOME: os.homedir() }, cwd: tmp, label: "test script" }, { env: {}, status });
+    if (plan.kind !== "sandboxed") throw new Error(`not sandboxed: ${JSON.stringify(plan)}`);
+    try {
+      const r = await run(plan.file, plan.args, { cwd: plan.cwd, env: plan.env, timeout: 15_000 }).then(x => ({ code: 0, ...x }), (e: { code?: number; stdout?: string; stderr?: string }) => ({ code: e.code ?? 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" }));
+      return { ...r, plan };
+    } finally { plan.cleanup(); }
+  };
+
+  it("allows a named program and denies one that is not listed", async () => {
+    const cat = whichIn("cat", "/usr/bin:/bin"); const ls = whichIn("ls", "/usr/bin:/bin");
+    if (!cat || !ls) throw new Error("cat or ls missing from /usr/bin:/bin");
+    const s = script("progs.sh", `${cat} "${ext}/data/in.txt" >/dev/null && echo cat-ok || echo cat-denied; ${ls} / >/dev/null 2>&1 && echo LEAK-LS || echo ls-denied`);
+    const r = await exec(s, decl({ programs: ["cat"] }));
+    console.log("[Linux] programs cat allow / ls deny:", r.stdout.trim().replace(/\n/g, " | "), "| status:", r.plan.status);
+    expect(r.stdout).toContain("cat-ok"); expect(r.stdout).toContain("ls-denied"); expect(r.stdout).not.toContain("LEAK");
+  });
+});
+
 describe("per-binary program allowlist and host filtering", () => {
   const ok: SandboxStatus = { platform: "linux", seatbelt: { present: false, detail: "" }, bwrap: { present: true, path: "/usr/bin/bwrap", usable: true, detail: "works" }, docker: { present: false, detail: "" }, backend: "bwrap", reason: "" };
   const noOs: SandboxStatus = { ...ok, backend: null, bwrap: { present: false, detail: "none" }, reason: "none" };
