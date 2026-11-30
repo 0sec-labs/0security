@@ -2431,7 +2431,7 @@ The report reads `~/.0/burndown.json`. Both `0security findings burndown` and `0
 
 It writes `fix-outcomes.md` and `fix-outcomes.json` to the folder you pass with `-o`, or prints one to the terminal. Each fix lists the finding id, title, severity, branch, pull request link, whether the checks passed, cost and when it was recorded. The summary counts fixes attempted, proposed, pull requests opened, drafts, checks passed and failed.
 
-Without `--check-merged` nothing leaves your machine, and merged, closed and edited are shown as not measured. With it, 0 asks GitHub about each pull request, one request each, through `gh`. The summary then counts merged, closed without merging and still open, and gives an acceptance rate: merged divided by merged plus closed. A pull request counts as edited when it has more than one commit. That is an estimate, because a person may also have rebased it.
+Without `--check-merged` nothing leaves your machine, and merged, closed and edited are shown as not measured. With it, 0 asks the code host of the repository each fix was made in, one request each: GitHub through `gh`, Bitbucket through its REST API with `BITBUCKET_TOKEN`. A fix whose host cannot be selected is shown as unknown. The summary then counts merged, closed without merging and still open, and gives an acceptance rate: merged divided by merged plus closed. A pull request counts as edited when it has more than one commit. That is an estimate, because a person may also have rebased it.
 
 Evidence and proof-of-concept text are never included. Titles are flattened and stripped of mentions, issue references and markup in the Markdown.
 
