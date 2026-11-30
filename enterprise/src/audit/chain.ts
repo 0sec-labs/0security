@@ -3,14 +3,18 @@
 // The paid audit work: building an export with its chain proof (`audit-chain`) and pruning old events into a
 // verified archive (`retention`). The chain format, the file format, the database reads and the offline verifier stay
 // free in the open engine. The CLI hands those free helpers in through AuditChainSource, so this folder needs no
-// dependency on the engine and the engine needs none on this folder. Each entry point checks the license itself.
+// dependency on the engine and the engine needs none on this folder. Each entry point checks the license itself,
+// from the process license, before it reads, writes or deletes anything. No parameter carries a license decision.
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
 import { auditProofRefusal, auditPruneRefusal } from "./index.js";
 
 /** A problem with what the operator asked for (exit code 2 in the CLI), including a license refusal. */
 export class AuditRequestError extends Error {}
 
-/** The free helpers the paid logic builds on. Row and target types belong to the open engine. */
+/**
+ * The free helpers the paid logic builds on (storage reads, the file format, the verifier, the row removal). They are
+ * open engine code that the CLI passes in. They carry no license decision: that is made inside this file only.
+ */
 export interface AuditChainSource<Row extends { id: number }, Target> {
   queryRows(query: { since?: string; until?: string; limit?: number }, target: Target): Row[];
   formatFile(rows: readonly Row[], createdAt: string): string;
@@ -25,15 +29,13 @@ export interface ProofExportRequest {
   hasTypeFilter: boolean;
   range: { since?: string; until?: string; limit?: number };
   createdAt: string;
-  /** Replaces the license check (tests). */
-  refusal?: () => string | null;
 }
 
 export interface ProofExport { text: string; rows: number; headHash: string | null }
 
 /** The text of an audit export with proof: rows with their hashes and a trailer, one unbroken run. */
 export function buildAuditProofExport<Row extends { id: number }, Target>(source: AuditChainSource<Row, Target>, target: Target, request: ProofExportRequest): ProofExport {
-  const refusal = (request.refusal ?? (() => auditProofRefusal()))();
+  const refusal = auditProofRefusal();
   if (refusal) throw new AuditRequestError(refusal);
   if (request.format !== "ndjson") throw new AuditRequestError("--with-proof writes NDJSON only. Leave out --format.");
   if (request.follow || request.hasTypeFilter) throw new AuditRequestError("--with-proof cannot be combined with --follow or --type: the proof needs an unbroken run of events.");
@@ -52,8 +54,6 @@ export interface PruneRequest {
   /** Turns a duration or date into an ISO cutoff; throws a plain Error for a bad value. */
   parseTime(value: string, now: Date): string;
   now(): Date;
-  /** Replaces the license check (tests). */
-  refusal?: () => string | null;
 }
 
 export type PruneOutcome =
@@ -63,7 +63,7 @@ export type PruneOutcome =
 
 /** Export-then-prune. Writes the old events to a new archive file, reads it back, and only then removes them. */
 export function pruneAuditWithArchive<Row extends { id: number }, Target>(source: AuditChainSource<Row, Target>, target: Target, request: PruneRequest): PruneOutcome {
-  const refusal = (request.refusal ?? (() => auditPruneRefusal()))();
+  const refusal = auditPruneRefusal();
   if (refusal) throw new AuditRequestError(refusal);
   if (!request.olderThan) throw new AuditRequestError("--older-than <time> is required: a duration such as 365d, or a date.");
   if (!request.archive) throw new AuditRequestError("--archive <file> is required: old events are written there before they are removed.");

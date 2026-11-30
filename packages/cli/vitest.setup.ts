@@ -15,3 +15,19 @@ vi.mock("@0/enterprise", async (importOriginal) => {
     loadLicense: (env?: Parameters<typeof real.loadLicense>[0], now?: Date, keys?: Parameters<typeof real.loadLicense>[2]) => real.loadLicense(env, now, keys ?? merged()),
   };
 });
+
+// The enterprise code's own functions with no key parameter (for example the audit export and prune) check the
+// compiled-in keys. In tests that set is a live view that also holds the throwaway test keys. The product has no
+// way to add a key.
+vi.mock("../../enterprise/src/license.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../enterprise/src/license.js")>();
+  const { testPublicKeys } = await import("./src/web/__fixtures__/test-license.js");
+  const live = () => ({ ...real.PRODUCTION_PUBLIC_KEYS, ...testPublicKeys });
+  const view = new Proxy({} as typeof real.PRODUCTION_PUBLIC_KEYS, {
+    get: (_t, key) => (live() as Record<string | symbol, unknown>)[key],
+    has: (_t, key) => key in live(),
+    ownKeys: () => Reflect.ownKeys(live()),
+    getOwnPropertyDescriptor: (_t, key) => ({ value: (live() as Record<string | symbol, unknown>)[key], enumerable: true, configurable: true, writable: false }),
+  });
+  return { ...real, PRODUCTION_PUBLIC_KEYS: view };
+});

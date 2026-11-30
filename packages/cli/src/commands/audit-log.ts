@@ -42,9 +42,7 @@ export interface AuditExportOptions {
   withProof?: boolean;
 }
 
-/** The paid-feature checks. Defaults to the license-gated enterprise code; tests pass their own. */
-export interface AuditLicenseDeps { license?: { proofRefusal(): string | null; pruneRefusal(): string | null } }
-export interface AuditExportDeps extends ConsoleCommandDeps, AuditLicenseDeps {
+export interface AuditExportDeps extends ConsoleCommandDeps {
   /** Stops --follow (tests). Defaults to Ctrl+C. */
   signal?: AbortSignal;
   /** Milliseconds between polls with --follow. */
@@ -94,7 +92,7 @@ export async function runAuditExport(options: AuditExportOptions, deps: AuditExp
       // The paid part (license check, unbroken-run check, proof text) is in enterprise/src/audit/chain.ts.
       let proof;
       try {
-        proof = auditProofExport(chainSource, { dbPath: resolveOsecDbPath(deps.dbPath) }, { format, follow: Boolean(options.follow), hasTypeFilter: types.length > 0, range, createdAt: now.toISOString(), ...(deps.license ? { refusal: deps.license.proofRefusal } : {}) });
+        proof = auditProofExport(chainSource, { dbPath: resolveOsecDbPath(deps.dbPath) }, { format, follow: Boolean(options.follow), hasTypeFilter: types.length > 0, range, createdAt: now.toISOString() });
       } catch (error) { throw asUsage(error); }
       const { text } = proof;
       if (options.output) {
@@ -209,7 +207,7 @@ function runAuditVerifyFile(file: string, options: JsonOption, deps: ConsoleComm
 }
 
 export interface AuditPruneOptions { olderThan?: string; archive?: string; yes?: boolean }
-export interface AuditPruneDeps extends ConsoleCommandDeps, AuditLicenseDeps { now?: () => Date }
+export interface AuditPruneDeps extends ConsoleCommandDeps { now?: () => Date }
 
 /**
  * Export-then-prune: writes the old events to an archive file, checks the archive, then removes them and leaves a chain
@@ -221,7 +219,7 @@ export function runAuditPrune(options: AuditPruneOptions, deps: AuditPruneDeps =
     // The paid part (license check, archive written and read back, then removal) is in enterprise/src/audit/chain.ts.
     let outcome;
     try {
-      outcome = auditPrune(chainSource, { dbPath: resolveOsecDbPath(deps.dbPath) }, { ...options, parseTime: parseAuditTime, now: deps.now ?? (() => new Date()), ...(deps.license ? { refusal: deps.license.pruneRefusal } : {}) });
+      outcome = auditPrune(chainSource, { dbPath: resolveOsecDbPath(deps.dbPath) }, { ...options, parseTime: parseAuditTime, now: deps.now ?? (() => new Date()) });
     } catch (error) { throw asUsage(error); }
     if (outcome.kind === "nothing") { io.out(`No events older than ${outcome.cutoff}. Nothing to do.`); io.exit(0); return; }
     if (outcome.kind === "plan") {

@@ -4,13 +4,26 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 import { closeAuditLog, recordAudit } from "@0/engine/storage";
-import { runAuditExport, runAuditPrune, runAuditVerify, type AuditLicenseDeps } from "../audit-log.js";
+import { runAuditExport, runAuditPrune, runAuditVerify } from "../audit-log.js";
 
+
+// Real signed test licenses, applied to the process the way the product reads them. "readOnly" is expired past the grace period.
+type Mode = "full" | "readOnly" | "none";
+const restores: Array<() => void> = [];
+const full: Mode = "full"; const readOnly: Mode = "readOnly"; const none: Mode = "none";
+function lic(mode: Mode): Record<string, never> {
+  while (restores.length) restores.pop()!();
+  const features = ["audit-chain", "retention"];
+  if (mode === "full") restores.push(applyTestLicense(features));
+  else if (mode === "readOnly") restores.push(applyTestLicense(features, { issuedAt: new Date(Date.now() - 400 * 86_400_000).toISOString(), expires: new Date(Date.now() - 60 * 86_400_000).toISOString() }));
+  else { const saved = { a: process.env.ZERO_LICENSE, b: process.env.ZERO_LICENSE_FILE }; delete process.env.ZERO_LICENSE; delete process.env.ZERO_LICENSE_FILE; restores.push(() => { if (saved.a !== undefined) process.env.ZERO_LICENSE = saved.a; if (saved.b !== undefined) process.env.ZERO_LICENSE_FILE = saved.b; }); }
+  return {};
+}
 const dirs: string[] = [];
-afterEach(() => { closeAuditLog(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { while (restores.length) restores.pop()!(); closeAuditLog(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const fixtures = join(import.meta.dirname, "__fixtures__");
-const full: AuditLicenseDeps["license"] = { proofRefusal: () => null, pruneRefusal: () => null };
 const now = () => new Date("2026-02-10T00:00:00.000Z");
 const sinks = () => ({ out: () => {}, err: () => {}, setExitCode: () => {} });
 
@@ -30,21 +43,21 @@ describe("audit chain files are byte-stable", () => {
   it("export with proof matches the golden", async () => {
     const { dir, dbPath } = setup();
     const file = join(dir, "proof.ndjson");
-    await runAuditExport({ withProof: true, output: file }, { dbPath, ...sinks(), license: full, now });
+    await runAuditExport({ withProof: true, output: file }, { dbPath, ...sinks(), ...lic(full), now });
     check("audit-proof.golden.ndjson", readFileSync(file, "utf8"));
   });
 
   it("a range export with proof matches the golden", async () => {
     const { dir, dbPath } = setup();
     const file = join(dir, "proof.ndjson");
-    await runAuditExport({ withProof: true, output: file, since: "2026-01-03T00:00:00.000Z", until: "2026-01-06T00:00:00.000Z" }, { dbPath, ...sinks(), license: full, now });
+    await runAuditExport({ withProof: true, output: file, since: "2026-01-03T00:00:00.000Z", until: "2026-01-06T00:00:00.000Z" }, { dbPath, ...sinks(), ...lic(full), now });
     check("audit-proof-range.golden.ndjson", readFileSync(file, "utf8"));
   });
 
   it("the retention archive matches the golden and the free verifier accepts it", () => {
     const { dir, dbPath } = setup();
     const archive = join(dir, "archive.ndjson");
-    runAuditPrune({ olderThan: "2026-01-05T00:00:00.000Z", archive, yes: true }, { dbPath, ...sinks(), license: full, now });
+    runAuditPrune({ olderThan: "2026-01-05T00:00:00.000Z", archive, yes: true }, { dbPath, ...sinks(), ...lic(full), now });
     check("audit-archive.golden.ndjson", readFileSync(archive, "utf8"));
     let code = -1;
     runAuditVerify({ file: archive }, { dbPath, out: () => {}, err: () => {}, setExitCode: v => { code = v; } });
