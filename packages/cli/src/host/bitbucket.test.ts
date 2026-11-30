@@ -44,6 +44,8 @@ async function server(platform: "bitbucket-cloud" | "bitbucket-dc") {
     requests.push({ method: req.method!, url: req.url!, body: parsed });
     if (req.headers.authorization !== "Bearer secret-token") { res.writeHead(401); res.end(); return; }
     res.setHeader("content-type", "application/json");
+    // Bitbucket Cloud answers 400 "Invalid pagelen" when the pull request list asks for more than 50.
+    if (platform === "bitbucket-cloud" && /\/pullrequests\?/.test(req.url!) && Number(new URL(req.url!, "http://x").searchParams.get("pagelen")) > 50) { res.writeHead(400); res.end(JSON.stringify({ type: "error", error: { message: "Invalid pagelen" } })); return; }
     if (req.url!.includes("/statuses") || req.url!.includes("/builds")) { res.end(JSON.stringify({ values: [{ state }], isLastPage: true })); return; }
     if (req.url!.includes("/commits")) { res.end(JSON.stringify({ values: [{ hash: "a" }, { hash: "b" }], isLastPage: true })); return; }
     if (req.method === "POST") {
@@ -141,4 +143,12 @@ it("refuses initial and mid-run git URL rewrite rules before publishing", async 
   const host = await selectFixHost({ git: async args => args[0] === "config" ? rewriting ? "url.https://evil.example/.pushinsteadof" : "" : "https://bitbucket.org/team/repo.git", run: async () => "", env: { BITBUCKET_TOKEN: "secret" } });
   rewriting = true;
   await expect(host.pushBranch("0/fix-test")).rejects.toThrow("rewriting");
+});
+
+it("says what to change for rejected tokens, missing permission, unseen repositories and bad requests, without the token", async () => {
+  const reply = (status: number, body: unknown) => new BitbucketHost({ platform: "bitbucket-cloud", owner: "P", repo: "r", token: "secret-token", git: async () => "", fetch: async () => new Response(JSON.stringify(body), { status }) });
+  await expect(reply(401, {}).findOpenPullRequest("0/fix-a")).rejects.toThrow("rejected the access token (401)");
+  await expect(reply(403, { error: { message: "Your credentials lack one or more required privilege scopes." } }).findOpenPullRequest("0/fix-a")).rejects.toThrow(/lacks a permission.*privilege scopes/);
+  await expect(reply(404, {}).findOpenPullRequest("0/fix-a")).rejects.toThrow("cannot see it");
+  await expect(reply(400, { error: { message: "Invalid pagelen secret-token" } }).findOpenPullRequest("0/fix-a")).rejects.toThrow(/Invalid pagelen \*\*\*$/);
 });
