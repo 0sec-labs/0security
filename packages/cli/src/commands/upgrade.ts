@@ -11,7 +11,7 @@
 import type { Command } from "commander";
 import chalk from "chalk";
 import { performAutoUpdate } from "../utils/update-check.js";
-import { isNpmStyleInstall, NPM_MIGRATION_HINT } from "../utils/install-origin.js";
+import { isNpmStyleInstall, NPM_UPDATE_HINT } from "../utils/install-origin.js";
 
 const RELEASES_URL = "https://github.com/0sec-labs/0security/releases/latest";
 
@@ -40,7 +40,7 @@ export function registerUpgradeCommand(program: Command): void {
       }
       if (isNpmStyleInstall()) {
         console.log("");
-        console.log(chalk.yellow(`  ${NPM_MIGRATION_HINT}`));
+        console.log(chalk.yellow(`  ${NPM_UPDATE_HINT}`));
       }
       console.log("");
       console.log(`  ${chalk.bold("0security config doctor upgrade")} — fetching the latest binary\u2026`);

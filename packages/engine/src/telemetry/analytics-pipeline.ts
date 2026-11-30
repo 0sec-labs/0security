@@ -77,6 +77,14 @@ function runsInCi(env: NodeJS.ProcessEnv = process.env): boolean {
   return value !== undefined && value !== "" && value !== "0" && value !== "false" && value !== "no";
 }
 
+/** How this copy of 0 was installed. A fixed list: any other value is reported as "other". */
+export const INSTALL_METHODS = ["script", "npm", "docker", "source"] as const;
+export const INSTALL_METHOD_ENV = "ZERO_INSTALL_METHOD";
+
+function finiteInstallMethod(value: unknown): string | undefined {
+  return typeof value === "string" && (INSTALL_METHODS as readonly string[]).includes(value) ? value : undefined;
+}
+
 /**
  * The COMPLETE set of properties a PostHog usage event may carry. Anything not
  * listed here cannot be sent; adding a field is a deliberate, reviewed change.
@@ -84,13 +92,13 @@ function runsInCi(env: NodeJS.ProcessEnv = process.env): boolean {
 export const POSTHOG_PROPERTY_KEYS = [
   "tool_counts", "error_counts", "finding_severity_counts", "finding_class_counts",
   "turn_count", "duration_ms", "cost_usd",
-  "version", "surface", "os", "arch", "runtime", "channel", "ci",
+  "version", "surface", "os", "arch", "runtime", "channel", "ci", "install_method",
   "$lib", "$geoip_disable", "$process_person_profile", "$ip",
 ] as const;
 
 /** Common properties every PostHog event carries (usage and lifecycle alike). */
 const POSTHOG_COMMON_KEYS = [
-  "version", "surface", "os", "arch", "runtime", "channel", "ci",
+  "version", "surface", "os", "arch", "runtime", "channel", "ci", "install_method",
   "$lib", "$geoip_disable", "$process_person_profile", "$ip",
 ] as const;
 
@@ -413,6 +421,8 @@ export interface AnalyticsPipelineOptions {
   surface?: AnalyticsSurface;
   /** Release channel label (finite, e.g. "beta" | "dev"); anything else becomes "unknown". */
   releaseChannel?: string;
+  /** How 0 was installed: "script" | "npm" | "docker" | "source". The ZERO_INSTALL_METHOD variable wins; anything else becomes "other". */
+  installMethod?: string;
   /**
    * Built-in tool names. Only these appear as `tool_counts` labels in PostHog
    * events; MCP tools count as "mcp", everything else (plugins, unknown) as "other".
@@ -460,6 +470,7 @@ class AnalyticsPipeline {
 
   private surface: AnalyticsSurface = "cli";
   private releaseChannel = "unknown";
+  private installMethod: string | undefined;
   private knownTools: ReadonlySet<string> = new Set();
   private knownCommands: ReadonlySet<string> = new Set(BUILT_IN_COMMAND_NAMES);
   /** True once this process minted the install id and has not yet reported `first_run`. */
@@ -482,6 +493,7 @@ class AnalyticsPipeline {
     if (opts.homeDir !== undefined) this.homeDir = opts.homeDir;
     if (opts.fetchImpl !== undefined) this.fetchImpl = opts.fetchImpl;
     if (opts.surface !== undefined) this.surface = opts.surface === "web" ? "web" : "cli";
+    if (opts.installMethod !== undefined) this.installMethod = finiteInstallMethod(opts.installMethod);
     if (opts.releaseChannel !== undefined) {
       this.releaseChannel = /^[a-z][a-z0-9-]{0,15}$/.test(opts.releaseChannel) ? opts.releaseChannel : "unknown";
     }
@@ -896,6 +908,7 @@ class AnalyticsPipeline {
       runtime: runtime === "node" || runtime === "bun" ? runtime : "other",
       channel: this.releaseChannel,
       ci: runsInCi(),
+      install_method: this.resolveInstallMethod(),
       $lib: "0security",
       $geoip_disable: true,
       $process_person_profile: false,
@@ -915,6 +928,11 @@ class AnalyticsPipeline {
     };
   }
 
+  /** The environment marker (the npm launcher and the Docker image set it) wins over what the CLI detected. */
+  private resolveInstallMethod(): string {
+    return finiteInstallMethod(process.env[INSTALL_METHOD_ENV]) ?? this.installMethod ?? "other";
+  }
+
   /** Build one lifecycle event with ONLY that event's allowlisted properties. */
   private buildLifecycleEvent(entry: { ts: number; lifecycle: LifecycleEntry }, distinctId: string): Record<string, unknown> | null {
     const l = entry.lifecycle;
@@ -927,6 +945,7 @@ class AnalyticsPipeline {
       runtime: runtime === "node" || runtime === "bun" ? runtime : "other",
       channel: this.releaseChannel,
       ci: runsInCi(),
+      install_method: this.resolveInstallMethod(),
       $lib: "0security",
       $geoip_disable: true,
       $process_person_profile: false,
@@ -1054,6 +1073,7 @@ class AnalyticsPipeline {
     this.installId = null;
     this.surface = "cli";
     this.releaseChannel = "unknown";
+    this.installMethod = undefined;
     this.knownTools = new Set();
     this.knownCommands = new Set(BUILT_IN_COMMAND_NAMES);
     this.installMinted = false;

@@ -6,7 +6,7 @@ import { enterpriseMode, parseFlag, type FlagParseOptions } from "@0/engine";
 import { loadLayeredSettings } from "../state/settings.js";
 import { terminalProgress } from "./terminal-progress.js";
 
-import { defaultInstallDir, isNpmStyleInstall, NPM_MIGRATION_HINT } from "./install-origin.js";
+import { defaultInstallDir, isNpmStyleInstall, NPM_UPDATE_HINT } from "./install-origin.js";
 
 const REPO = "0sec-labs/0security";
 /** The slug before the rename. GitHub redirects it today; it is only a fallback if that ever stops. */
@@ -312,8 +312,9 @@ async function maybeNotifyUpdate(currentVersion: string, options: NotifyOptions 
   const candidate = tag ? parseVersion(tag) : null;
   if (!tag || !candidate?.complete || candidate.prerelease.length > 0 || compareVersions(tag, currentVersion) <= 0) return;
   if (policy !== "automatic" || isNpmStyleInstall()) {
-    process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. Run 0security config doctor upgrade.\n`);
-    if (isNpmStyleInstall()) process.stderr.write(`[0] ${NPM_MIGRATION_HINT}\n`);
+    // An npm install updates through npm, so the doctor command is the wrong thing to suggest there.
+    if (isNpmStyleInstall()) process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. ${NPM_UPDATE_HINT}\n`);
+    else process.stderr.write(`[0] Update available: ${currentVersion} → ${tag}. Run 0security config doctor upgrade.\n`);
     return;
   }
   if (attemptedAutomaticTags.has(tag) || (cache.lastInstallTag === tag && recent(cache.lastInstallAttemptAt, now))) return;

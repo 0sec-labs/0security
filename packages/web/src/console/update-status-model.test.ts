@@ -51,7 +51,7 @@ describe("updateCardView", () => {
     const expected: Record<InstallKind, string> = {
       docker: "docker pull ghcr.io/0sec-labs/0security:latest",
       source: "git pull",
-      npm: "npm uninstall -g 0sec-cli && curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash",
+      npm: "npm install -g 0security@latest",
       binary: "0security config doctor upgrade",
     };
     for (const kind of Object.keys(expected) as InstallKind[]) {

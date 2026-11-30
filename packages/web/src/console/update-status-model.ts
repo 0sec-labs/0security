@@ -42,7 +42,7 @@ export function showUpdateCard(status: UpdateStatus | null, dismissedVersion: st
 export const UPDATE_COMMAND = "0security config doctor upgrade";
 export const DOCKER_UPDATE_COMMAND = "docker pull ghcr.io/0sec-labs/0security:latest";
 export const SOURCE_UPDATE_COMMAND = "git pull";
-export const NPM_UPDATE_COMMAND = "npm uninstall -g 0sec-cli && curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash";
+export const NPM_UPDATE_COMMAND = "npm install -g 0security@latest";
 
 /** What a card that cannot update itself tells the person to run, per install kind. */
 export function updateCommandFor(kind: InstallKind): string {
@@ -74,7 +74,7 @@ export function updateCardView(status: UpdateStatus, ui: UpdateCardUi): UpdateCa
   const failure = ui.failure;
   if (!status.canApply) {
     const note = status.install.kind === "docker" ? "Docker images are replaced, not changed in place. Pull the new image and recreate the container."
-      : status.install.kind === "npm" ? "Installed with npm, which is no longer updated. Move to the standalone install."
+      : status.install.kind === "npm" ? "Installed with npm. Update it with npm, then restart."
       : status.install.kind === "source" ? "Running from a source checkout. Pull, then rebuild."
       : undefined;
     return { title, detail: `You have ${status.current}`, action: { kind: "copy", label: "Copy update command", command: updateCommandFor(status.install.kind), ...(note ? { note } : {}) } };

@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import chalk from "chalk";
 import { getRuntimeAvailability } from "../utils.js";
-import { isNpmStyleInstall, NPM_MIGRATION_HINT } from "../utils/install-origin.js";
+import { isNpmStyleInstall, NPM_UPDATE_HINT } from "../utils/install-origin.js";
 
 export function registerDoctorCommand(program: Command): void {
   program
@@ -60,7 +60,7 @@ export function registerDoctorCommand(program: Command): void {
       console.log(sandboxLine("docker", sandbox.docker));
       console.log("");
       if (isNpmStyleInstall()) {
-        console.log(chalk.yellow(`  ${NPM_MIGRATION_HINT}`));
+        console.log(chalk.yellow(`  ${NPM_UPDATE_HINT}`));
         console.log("");
       }
       if (waiting > 0) {

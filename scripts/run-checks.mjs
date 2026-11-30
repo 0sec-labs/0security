@@ -64,6 +64,7 @@ export const GROUPS = {
     "pnpm test:workflow-triggers",
     "pnpm test:release-notes",
     "pnpm test:no-npm-publish",
+    "pnpm test:npm-pack",
     "pnpm check:no-npm-publish",
     "pnpm test:script-quotes",
     "pnpm check:script-quotes",
