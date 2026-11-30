@@ -26,7 +26,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
-import { homeStateDir } from "@0/engine/shared";
+import { homeStateDir, writeFileAtomic } from "@0/engine/shared";
 
 type SettingKind = "boolean" | "enum" | "number" | "text";
 
@@ -920,7 +920,7 @@ export function saveProjectOverrides(patch: Partial<TuiSettings>, projectDir?: s
   try {
     const path = projectSettingsFilePath(projectDir);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(sanitizeOverrides(patch), null, 2)}\n`, "utf8");
+    writeFileAtomic(path, `${JSON.stringify(sanitizeOverrides(patch), null, 2)}\n`, 0o644);
     return true;
   } catch {
     return false;

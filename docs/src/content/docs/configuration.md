@@ -93,6 +93,10 @@ One console owns a database. A second `0security --headless` on the same databas
 
 The database is a SQLite file in rollback-journal mode. The npm package serializes processes with a `0.db.lock` directory, so a process that finds the file busy waits up to 5 seconds and then fails with `database is locked`. Processes that open the file at the same moment do not corrupt it. Several processes writing in a loop can run out of that wait.
 
+This holds for any number of 0 processes of the npm package on one `HOME`, such as parallel `0security scan` runs, and it holds when they reach the file by different names, including a symlink to `0.db` (such as a `ZERO_DB_PATH` that points at a link). The lock is taken on the real file, so every name shares it. A test starts six processes that write scans and findings together, half of them through a symlink, and checks that no row is lost and `PRAGMA integrity_check` returns `ok`. Nothing moves, repairs or deletes a database that another process has open: `config db repair` and `config db reset` refuse while any process has it open. Small state files in `~/.0` (settings, credentials, the engine identity, the access note) are replaced whole, so a second process never reads half a file. Two processes that save the same settings at the same moment still end with one of the two versions, not a mix.
+
+The wait is the limit. A process that holds the database for more than 5 seconds makes the others fail with `database is locked`, so a heavy parallel run is serialized on the database and each process retries. For many parallel runs, give each its own `HOME` or `--db-path`.
+
 These break the file. Do none of them:
 
 - Copy `0.db` or a whole `HOME` while a console or scan is running. Copy it after the process exits.

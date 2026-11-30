@@ -35,7 +35,8 @@
  * console.
  */
 
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { writeFileAtomic } from "@0/engine/shared";
 import { dirname, join } from "node:path";
 
 import { homeStateDir } from "@0/engine/shared";
@@ -581,10 +582,7 @@ export function saveAccountStore(store: AccountStore, homeDir?: string): boolean
     chmodSync(dir, DIR_MODE);
     const normalized = normalizeAccountStore(store);
     const payload = { ...normalized, providers: { ...readPreservedRemovedEntries(path), ...normalized.providers } };
-    writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, {
-      encoding: "utf8",
-      mode: FILE_MODE,
-    });
+    writeFileAtomic(path, `${JSON.stringify(payload, null, 2)}\n`, FILE_MODE);
     chmodSync(path, FILE_MODE);
     return true;
   } catch {

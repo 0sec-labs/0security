@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { resolveOsecDbPath } from "@0/engine/storage";
-import { BackendDescriptorSchema, BackendHandshakeSchema, BackendRequestIdSchema, backendCapabilitiesForApiPath, BACKEND_PROTOCOL_VERSION, homeStateDir, parseBackendHandshake, type BackendDescriptor, type BackendHandshake } from "@0/engine/shared";
+import { BackendDescriptorSchema, BackendHandshakeSchema, BackendRequestIdSchema, createFileOnce, backendCapabilitiesForApiPath, BACKEND_PROTOCOL_VERSION, homeStateDir, parseBackendHandshake, type BackendDescriptor, type BackendHandshake } from "@0/engine/shared";
 
 export class BackendConnectionError extends Error {
   constructor(message: string, readonly statusCode = 502) { super(message); this.name = "BackendConnectionError"; }
@@ -63,8 +63,8 @@ export function createBackendHandshake(dbPath?: string, capabilities: string[] =
   if (db !== ":memory:") {
     const path = `${resolve(db)}.engine-id`;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    try { writeFileSync(path, `${engineId}\n`, { flag: "wx", mode: 0o600 }); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+    // Published complete: a second console starting on this database at the same moment must never read an empty file.
+    createFileOnce(path, `${engineId}\n`);
     const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       if (!fstatSync(fd).isFile() || fstatSync(fd).size > 256) throw new BackendConnectionError("Invalid persisted backend engine identity.", 500);
