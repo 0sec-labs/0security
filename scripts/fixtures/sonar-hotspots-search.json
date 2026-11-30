@@ -1,0 +1,29 @@
+{
+  "paging": { "pageIndex": 1, "pageSize": 100, "total": 2 },
+  "hotspots": [
+    {
+      "key": "AYy9hotspot0000000001",
+      "component": "shop-backend:src/main/java/com/acme/shop/Crypto.java",
+      "project": "shop-backend",
+      "securityCategory": "weak-cryptography",
+      "vulnerabilityProbability": "MEDIUM",
+      "status": "TO_REVIEW",
+      "line": 33,
+      "message": "Make sure that using this pseudorandom number generator is safe here.",
+      "ruleKey": "java:S2245",
+      "textRange": { "startLine": 33, "endLine": 33, "startOffset": 20, "endOffset": 38 }
+    },
+    {
+      "key": "AYy9hotspot0000000002",
+      "component": "shop-backend:src/main/java/com/acme/shop/Http.java",
+      "project": "shop-backend",
+      "securityCategory": "dos",
+      "vulnerabilityProbability": "LOW",
+      "status": "REVIEWED",
+      "resolution": "SAFE",
+      "line": 7,
+      "message": "Make sure the regex used here cannot lead to denial of service.",
+      "ruleKey": "java:S5852"
+    }
+  ]
+}

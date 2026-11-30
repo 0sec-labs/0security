@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/sonar-to-sarif.mjs` converts JSON saved from SonarQube's `api/issues/search` and `api/hotspots/search` into SARIF 2.1.0, so a team leaving SonarQube can run `findings import` and `scan --known` on its existing issues. It works offline on saved files, drops resolved and closed issues unless `--keep-resolved` is given, and refuses absolute paths and `..`. It does not map quality gates or carry other statuses over. See [Migrate from SonarQube](/findings/#migrate-from-sonarqube).
 ### Changed
 
 - The model refusal section in the model docs now links the OpenAI Trusted Access for Cyber and Anthropic Cyber Verification Program pages, and tells customers of other providers to ask about security-research access (#781).

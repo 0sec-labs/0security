@@ -540,6 +540,33 @@ Each result becomes a finding that keeps the scanner's name, rule, severity, CWE
 
 Stop a running console on the same database before you import. See [findings import](/commands/#findings-import) for every option.
 
+### Migrate from SonarQube
+
+SonarQube Community Edition has no SARIF export, and Developer Edition and above can export SARIF directly (use that file as is). For the other editions, 0 ships a small converter, `scripts/sonar-to-sarif.mjs`, in the repository. It needs only Node and reads JSON files you saved yourself. 0 does not contact your SonarQube server, and nothing is sent anywhere.
+
+Fetch the issues with your own token, one page at a time (`ps` is at most 500; repeat with `p=2` and so on while `paging.total` is larger):
+
+```bash
+curl -s -u "$SONAR_TOKEN:" "https://sonar.example.com/api/issues/search?componentKeys=my-project&ps=500&p=1" -o sonar-issues-1.json
+curl -s -u "$SONAR_TOKEN:" "https://sonar.example.com/api/hotspots/search?projectKey=my-project&ps=500&p=1" -o sonar-hotspots-1.json
+```
+
+Convert, import, and use the same file as the known set:
+
+```bash
+node scripts/sonar-to-sarif.mjs sonar-issues-1.json sonar-hotspots-1.json -o sonar.sarif
+0security findings import sonar.sarif --tool SonarQube --root .
+0security scan . --known sonar.sarif
+```
+
+The converter maps:
+
+- the rule key to the rule id, and `BLOCKER` or `CRITICAL` to error, `MAJOR` to warning, `MINOR` or `INFO` to note (hotspots use their vulnerability probability: high, medium, low);
+- the component `project:path/File.java` to the repository-relative path `path/File.java`, with `textRange` as the line range. It refuses a path that is absolute or contains `..`;
+- the issue key to a fingerprint, and the type, severity, status and tags to result properties.
+
+Issues with status `RESOLVED` or `CLOSED` and hotspots that are `REVIEWED` are left out; add `--keep-resolved` to keep them. Limits: Sonar quality gates are not mapped. No other status is carried over, so accepted and false-positive issues come in as ordinary findings and nothing is suppressed because Sonar accepted it. Sonar comments and assignees are not imported. A project-level issue with no file is imported without a location and is never matched by `--known`. Run the converter from the folder you scan, or pass `--root`, so the paths line up.
+
 ## Dependencies
 
 Check the packages your project uses against known advisories, import the results as findings, and fix them with a version bump. [Dependency audit](/dependency-audit/) covers every check, including licenses and newer versions.

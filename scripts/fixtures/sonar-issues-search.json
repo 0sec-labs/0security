@@ -1,0 +1,82 @@
+{
+  "total": 5,
+  "p": 1,
+  "ps": 100,
+  "paging": { "pageIndex": 1, "pageSize": 100, "total": 5 },
+  "issues": [
+    {
+      "key": "AYx1a2b3c4d5e6f7g8h9",
+      "rule": "javasecurity:S3649",
+      "severity": "BLOCKER",
+      "component": "shop-backend:src/main/java/com/acme/shop/OrderDao.java",
+      "project": "shop-backend",
+      "line": 88,
+      "hash": "4b3c1f0a",
+      "textRange": { "startLine": 88, "endLine": 90, "startOffset": 12, "endOffset": 40 },
+      "status": "OPEN",
+      "message": "Change this code to not construct SQL queries directly from user-controlled data.",
+      "effort": "30min",
+      "author": "dev@acme.example",
+      "tags": ["cwe", "owasp-a1", "sql"],
+      "type": "VULNERABILITY",
+      "scope": "MAIN"
+    },
+    {
+      "key": "AYx1a2b3c4d5e6f7g8i0",
+      "rule": "java:S2095",
+      "severity": "MAJOR",
+      "component": "shop-backend:src/main/java/com/acme/shop/ExportService.java",
+      "project": "shop-backend",
+      "line": 41,
+      "textRange": { "startLine": 41, "endLine": 41, "startOffset": 8, "endOffset": 61 },
+      "status": "CONFIRMED",
+      "message": "Use try-with-resources or close this \"FileInputStream\" in a \"finally\" clause.",
+      "tags": ["cert", "cwe"],
+      "type": "BUG"
+    },
+    {
+      "key": "AYx1a2b3c4d5e6f7g8j1",
+      "rule": "java:S1135",
+      "severity": "INFO",
+      "component": "shop-backend:src/main/java/com/acme/shop/Cart.java",
+      "project": "shop-backend",
+      "line": 12,
+      "textRange": { "startLine": 12, "endLine": 12, "startOffset": 6, "endOffset": 30 },
+      "status": "ACCEPTED",
+      "message": "Complete the task associated to this TODO comment.",
+      "tags": [],
+      "type": "CODE_SMELL"
+    },
+    {
+      "key": "AYx1a2b3c4d5e6f7g8k2",
+      "rule": "java:S106",
+      "severity": "MINOR",
+      "component": "shop-backend:src/main/java/com/acme/shop/Main.java",
+      "project": "shop-backend",
+      "line": 20,
+      "status": "RESOLVED",
+      "resolution": "FIXED",
+      "message": "Replace this use of System.out by a logger.",
+      "tags": ["bad-practice"],
+      "type": "CODE_SMELL"
+    },
+    {
+      "key": "AYx1a2b3c4d5e6f7g8l3",
+      "rule": "java:S4507",
+      "severity": "CRITICAL",
+      "component": "shop-backend",
+      "project": "shop-backend",
+      "status": "OPEN",
+      "message": "Remove this debug feature or make sure it is not activated in production.",
+      "tags": ["owasp-a3"],
+      "type": "VULNERABILITY"
+    }
+  ],
+  "components": [
+    { "key": "shop-backend:src/main/java/com/acme/shop/OrderDao.java", "qualifier": "FIL", "name": "OrderDao.java", "path": "src/main/java/com/acme/shop/OrderDao.java" },
+    { "key": "shop-backend:src/main/java/com/acme/shop/ExportService.java", "qualifier": "FIL", "name": "ExportService.java", "path": "src/main/java/com/acme/shop/ExportService.java" },
+    { "key": "shop-backend:src/main/java/com/acme/shop/Cart.java", "qualifier": "FIL", "name": "Cart.java", "path": "src/main/java/com/acme/shop/Cart.java" },
+    { "key": "shop-backend:src/main/java/com/acme/shop/Main.java", "qualifier": "FIL", "name": "Main.java", "path": "src/main/java/com/acme/shop/Main.java" },
+    { "key": "shop-backend", "qualifier": "TRK", "name": "shop-backend" }
+  ]
+}
