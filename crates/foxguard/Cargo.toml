@@ -50,7 +50,7 @@ fs2 = "0.4"
 # Use Ratatui's own wrapping measurements to bound terminal scrolling.
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 crossterm = "0.29"
-toml = "0.8"
+toml = "1.2"
 shlex = "1"
 unicode-segmentation = "1"
 unicode-width = "0.2"

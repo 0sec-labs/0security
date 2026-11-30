@@ -401,7 +401,7 @@ fn parse_lockfile_packages(source: &str, path: &Path) -> Vec<PackageRef> {
 }
 
 fn parse_cargo_lock(source: &str, path: &Path) -> Vec<PackageRef> {
-    let Ok(doc) = source.parse::<toml::Value>() else {
+    let Ok(doc) = source.parse::<toml::Table>() else {
         return Vec::new();
     };
     let Some(packages) = doc.get("package").and_then(|value| value.as_array()) else {
@@ -455,7 +455,7 @@ fn parse_requirements_txt(source: &str, path: &Path) -> Vec<PackageRef> {
 }
 
 fn parse_poetry_lock(source: &str, path: &Path) -> Vec<PackageRef> {
-    let Ok(doc) = source.parse::<toml::Value>() else {
+    let Ok(doc) = source.parse::<toml::Table>() else {
         return Vec::new();
     };
     let Some(packages) = doc.get("package").and_then(|value| value.as_array()) else {
