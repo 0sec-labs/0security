@@ -620,6 +620,10 @@ impl RuleRegistry {
                 java::TaintLdapInjection,
                 java::TaintXpathInjection,
                 java::TaintArgumentInjection,
+                // expression-language, JNDI and log injection (issue #642)
+                java::TaintExpressionLanguageInjection,
+                java::TaintJndiInjection,
+                java::TaintLogInjection,
                 java::TaintXxe,
                 java::TaintXss,
                 java::TaintOpenRedirect,

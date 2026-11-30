@@ -1362,6 +1362,22 @@ fn java_taint_trust_boundary_desc(src: &str, sink: &str) -> String {
     format!("{src} reaches {sink} — unvalidated request data is stored in the trusted session")
 }
 
+// --- expression-language, JNDI and log injection (issue #642) ---
+
+fn java_taint_expression_language_injection_desc(src: &str, sink: &str) -> String {
+    format!("{src} reaches {sink} — untrusted input can run arbitrary code through the expression evaluator")
+}
+
+fn java_taint_jndi_injection_desc(src: &str, sink: &str) -> String {
+    format!("{src} reaches {sink} — untrusted input can steer a JNDI lookup to an attacker-controlled server")
+}
+
+fn java_taint_log_injection_desc(src: &str, sink: &str) -> String {
+    format!("{src} reaches {sink} — untrusted input with CR/LF can forge log entries")
+}
+
+// --- end expression-language, JNDI and log injection ---
+
 fn java_taint_xxe_desc(src: &str, sink: &str) -> String {
     format!("{src} reaches {sink} — untrusted XML can read local files or reach internal hosts through external entities")
 }
@@ -1485,6 +1501,35 @@ fn java_taint_meta(rule_id: &str) -> Option<JavaTaintRuleMeta<'static>> {
             ),
             format_description: java_taint_trust_boundary_desc,
         }),
+        // --- expression-language, JNDI and log injection (issue #642) ---
+        "java/taint-expression-language-injection" => Some(JavaTaintRuleMeta {
+            rule_id: "java/taint-expression-language-injection",
+            severity: Severity::Critical,
+            cwe: Some("CWE-917"),
+            fix_suggestion: Some(
+                "Never build an expression from request data; bind values as variables, or evaluate with a SimpleEvaluationContext (SpEL) and a fixed expression",
+            ),
+            format_description: java_taint_expression_language_injection_desc,
+        }),
+        "java/taint-jndi-injection" => Some(JavaTaintRuleMeta {
+            rule_id: "java/taint-jndi-injection",
+            severity: Severity::High,
+            cwe: Some("CWE-74"),
+            fix_suggestion: Some(
+                "Map the request value to a fixed JNDI name through an allow-list before the lookup, or check it against a constant prefix such as java:comp/env/",
+            ),
+            format_description: java_taint_jndi_injection_desc,
+        }),
+        "java/taint-log-injection" => Some(JavaTaintRuleMeta {
+            rule_id: "java/taint-log-injection",
+            severity: Severity::Medium,
+            cwe: Some("CWE-117"),
+            fix_suggestion: Some(
+                "Strip or escape CR and LF before logging request data (replaceAll(\"[\\r\\n]\", \"_\") or StringEscapeUtils.escapeJava); parameterised logging alone does not do this",
+            ),
+            format_description: java_taint_log_injection_desc,
+        }),
+        // --- end expression-language, JNDI and log injection ---
         _ => None,
     }
 }
@@ -1788,6 +1833,66 @@ impl_rule! {
     }
 }
 
+// --- expression-language, JNDI and log injection (issue #642) ---
+
+pub struct TaintExpressionLanguageInjection;
+
+impl_rule! {
+    TaintExpressionLanguageInjection,
+    id = "java/taint-expression-language-injection",
+    severity = Severity::Critical,
+    cwe = Some("CWE-917"),
+    description = "Untrusted Java servlet or Spring input is evaluated as an expression (SpEL, OGNL, MVEL, EL)",
+    language = Language::Java,
+    fn check(_self, source, tree) {
+        let spec = java_taint::java_taint_rule_specs()
+            .into_iter()
+            .find(|(id, _)| *id == _self.id())
+            .map(|(_, spec)| spec)
+            .unwrap_or_default();
+        run_java_taint_single(_self.id(), source, tree, &spec)
+    }
+}
+
+pub struct TaintJndiInjection;
+
+impl_rule! {
+    TaintJndiInjection,
+    id = "java/taint-jndi-injection",
+    severity = Severity::High,
+    cwe = Some("CWE-74"),
+    description = "Untrusted Java servlet or Spring input is used as a JNDI lookup name",
+    language = Language::Java,
+    fn check(_self, source, tree) {
+        let spec = java_taint::java_taint_rule_specs()
+            .into_iter()
+            .find(|(id, _)| *id == _self.id())
+            .map(|(_, spec)| spec)
+            .unwrap_or_default();
+        run_java_taint_single(_self.id(), source, tree, &spec)
+    }
+}
+
+pub struct TaintLogInjection;
+
+impl_rule! {
+    TaintLogInjection,
+    id = "java/taint-log-injection",
+    severity = Severity::Medium,
+    cwe = Some("CWE-117"),
+    description = "Untrusted Java servlet or Spring input is logged without neutralising CR and LF",
+    language = Language::Java,
+    fn check(_self, source, tree) {
+        let spec = java_taint::java_taint_rule_specs()
+            .into_iter()
+            .find(|(id, _)| *id == _self.id())
+            .map(|(_, spec)| spec)
+            .unwrap_or_default();
+        run_java_taint_single(_self.id(), source, tree, &spec)
+    }
+}
+
+// --- end expression-language, JNDI and log injection ---
 // ─── XXE, reflected XSS and open redirect taint rules ─────────────────────
 
 macro_rules! java_taint_rule {

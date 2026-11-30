@@ -23,12 +23,12 @@ use crate::rules::taint_engine::{
 pub use crate::rules::taint_engine::{
     LabelPolicy, NodeMatcher, Propagator, TaintFinding, TaintSpec,
 };
+mod guards;
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use tree_sitter::Node;
-
-mod guards;
 
 #[derive(Clone, Debug)]
 struct TaintInfo {
@@ -228,6 +228,14 @@ pub fn java_taint_rule_specs() -> Vec<(&'static str, TaintSpec)> {
             unsafe_deserialization_spec(),
         ),
         ("java/taint-trust-boundary", trust_boundary_spec()),
+        // --- expression-language, JNDI and log injection (issue #642) ---
+        (
+            "java/taint-expression-language-injection",
+            expression_language_injection_spec(),
+        ),
+        ("java/taint-jndi-injection", jndi_injection_spec()),
+        ("java/taint-log-injection", log_injection_spec()),
+        // --- end expression-language, JNDI and log injection ---
         // XXE, reflected XSS and open redirect: specs and guards in `guards.rs`.
         (guards::XXE_RULE, guards::xxe_spec()),
         (guards::XSS_RULE, guards::xss_spec()),
@@ -616,6 +624,167 @@ fn trust_boundary_spec() -> TaintSpec {
             },
         ],
         sanitizers: vec![],
+    }
+}
+
+// ─── Expression-language, JNDI and log injection (issue #642) ───────────────
+
+/// Expression strings built from request data and handed to an evaluator that
+/// can call methods: Spring SpEL, OGNL, MVEL and `javax.el` / `jakarta.el`.
+///
+/// Sink descriptions that start with `SpEL ` also take the
+/// `SimpleEvaluationContext` guard (see `guards.rs`): the expression is
+/// recognised as safe only when every evaluation of it passes such a context.
+/// Template text that merely contains `#{..}` is not a sink; only the
+/// expression argument is checked.
+fn expression_language_injection_spec() -> TaintSpec {
+    TaintSpec {
+        sources: java_taint_sources(),
+        sinks: vec![
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&[
+                    "ExpressionParser",
+                    "SpelExpressionParser",
+                    "TemplateAwareExpressionParser",
+                ]),
+                receiver_hints: strings(&["expressionparser", "spelparser"]),
+                methods: strings(&["parseExpression", "parseRaw"]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "SpEL ExpressionParser.parseExpression() with tainted expression"
+                    .into(),
+            },
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&["Ognl", "OgnlUtil"]),
+                receiver_hints: vec![],
+                methods: strings(&[
+                    "getValue",
+                    "setValue",
+                    "parseExpression",
+                    "compileExpression",
+                ]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "OGNL expression with tainted text".into(),
+            },
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&["MVEL"]),
+                receiver_hints: vec![],
+                methods: strings(&[
+                    "eval",
+                    "evalToString",
+                    "evalToBoolean",
+                    "compileExpression",
+                    "compileGetExpression",
+                    "executeExpression",
+                ]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "MVEL expression with tainted text".into(),
+            },
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&["ExpressionFactory"]),
+                receiver_hints: strings(&["expressionfactory", "exprfactory"]),
+                methods: strings(&["createValueExpression", "createMethodExpression"]),
+                arg_indices: vec![1],
+                fixed_program_safe: false,
+                description: "EL ExpressionFactory expression with tainted text".into(),
+            },
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&["ELProcessor"]),
+                receiver_hints: vec![],
+                methods: strings(&["eval", "getValue", "setValue", "defineBean"]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "EL ELProcessor expression with tainted text".into(),
+            },
+        ],
+        sanitizers: vec![],
+    }
+}
+
+/// JNDI names built from request data. A lookup of an attacker-chosen name can
+/// reach a remote LDAP or RMI server and load a hostile object. Sink
+/// descriptions start with `JNDI ` so the allow-list / constant-prefix guard in
+/// `guards.rs` applies to every one of them.
+fn jndi_injection_spec() -> TaintSpec {
+    TaintSpec {
+        sources: java_taint_sources(),
+        sinks: vec![
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&[
+                    "InitialContext",
+                    "Context",
+                    "DirContext",
+                    "InitialDirContext",
+                    "LdapContext",
+                    "InitialLdapContext",
+                    "JndiTemplate",
+                    "JndiLocatorDelegate",
+                ]),
+                receiver_hints: strings(&["initialcontext", "jndi"]),
+                methods: strings(&["lookup", "lookupLink"]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "JNDI Context.lookup() with tainted name".into(),
+            },
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&["JdbcRowSetImpl", "JdbcRowSet"]),
+                receiver_hints: vec![],
+                methods: strings(&["setDataSourceName"]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "JNDI JdbcRowSetImpl.setDataSourceName() with tainted name".into(),
+            },
+            NodeMatcher::TypedReceiverCall {
+                receiver_types: strings(&["JndiObjectFactoryBean", "JndiObjectLocator"]),
+                receiver_hints: vec![],
+                methods: strings(&["setJndiName"]),
+                arg_indices: vec![0],
+                fixed_program_safe: false,
+                description: "JNDI setJndiName() with tainted name".into(),
+            },
+        ],
+        sanitizers: vec![],
+    }
+}
+
+/// Request data written into a log record without neutralising CR and LF, so an
+/// attacker can forge log lines. Parameterised logging (`log.info("x {}", v)`)
+/// does not neutralise line breaks, so every argument is checked.
+///
+/// Log4Shell-style message lookups (`${jndi:..}` expanded by a vulnerable
+/// Log4j) are out of scope: that is a library flaw, reported by dependency
+/// scanning, not a property of the logging call.
+fn log_injection_spec() -> TaintSpec {
+    TaintSpec {
+        sources: java_taint_sources(),
+        sinks: vec![NodeMatcher::TypedReceiverCall {
+            receiver_types: strings(&[
+                "Logger",
+                "Log",
+                "ExtendedLogger",
+                "LocationAwareLogger",
+                "Category",
+            ]),
+            receiver_hints: strings(&["logger"]),
+            methods: strings(&[
+                "trace", "debug", "info", "warn", "error", "fatal", "log", "severe", "warning",
+                "config", "fine", "finer", "finest",
+            ]),
+            arg_indices: vec![],
+            fixed_program_safe: false,
+            description: "log call with tainted message".into(),
+        }],
+        sanitizers: vec![
+            // Routed to `guards::is_crlf_neutraliser`: replace / replaceAll that
+            // removes both CR and LF, the escapers in `ESCAPE_CALLS`, and the
+            // log-sanitising helpers in `LOG_HELPER_NAMES`.
+            NodeMatcher::MethodName {
+                method: "<crlf-neutraliser>".into(),
+                description: guards::CRLF_NEUTRALISER.into(),
+            },
+        ],
     }
 }
 
@@ -1684,6 +1853,10 @@ fn check_typed_sinks(
                 continue;
             }
         }
+        // Mitigation that dominates the sink (SpEL context, JNDI name check).
+        if guards::sink_is_guarded(node, source, description) {
+            continue;
+        }
         let mut finding = taint_finding_for_node(node, info, description.clone());
         if fixed_program {
             finding.rule_id_hint = Some(ARGUMENT_INJECTION_RULE.to_string());
@@ -2360,9 +2533,13 @@ fn is_plain_identifier(s: &str) -> bool {
 }
 
 fn is_sanitizer_call(node: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
-    spec.sanitizers
-        .iter()
-        .any(|matcher| matcher_matches_call(matcher, node, source))
+    spec.sanitizers.iter().any(|matcher| {
+        if matcher.description() == guards::CRLF_NEUTRALISER {
+            guards::is_crlf_neutraliser(node, source)
+        } else {
+            matcher_matches_call(matcher, node, source)
+        }
+    })
 }
 
 /// True when an `execute(...)` call can plausibly be `Statement.execute`.
@@ -3007,6 +3184,48 @@ class Controller {
             findings.is_empty(),
             "literal command should not trigger taint: {findings:?}"
         );
+    }
+
+    // --- expression-language, JNDI and log injection (issue #642) ---
+
+    const EL: &str = "java/taint-expression-language-injection";
+    const JNDI: &str = "java/taint-jndi-injection";
+    const LOG: &str = "java/taint-log-injection";
+
+    #[test]
+    fn el_sinks_take_the_expression_argument_only() {
+        let tainted = "class C { void f(HttpServletRequest request, ExpressionParser parser) { parser.parseExpression(request.getParameter(\"e\")); } }";
+        let constant = "class C { void f(HttpServletRequest request, ExpressionParser parser) { parser.parseExpression(\"a.b\").getValue(request.getParameter(\"x\")); } }";
+        assert_eq!(run_rule(EL, tainted), 1);
+        assert_eq!(run_rule(EL, constant), 0);
+    }
+
+    #[test]
+    fn spel_simple_context_suppresses_only_when_every_evaluation_uses_it() {
+        let chained = "class C { void f(HttpServletRequest request, ExpressionParser parser) { parser.parseExpression(request.getParameter(\"e\")).getValue(SimpleEvaluationContext.forReadOnlyDataBinding().build()); } }";
+        let unsafe_second = "class C { void f(HttpServletRequest request, ExpressionParser parser) { EvaluationContext c = SimpleEvaluationContext.forReadOnlyDataBinding().build(); Expression x = parser.parseExpression(request.getParameter(\"e\")); x.getValue(c); x.getValue(); } }";
+        assert_eq!(run_rule(EL, chained), 0);
+        assert_eq!(run_rule(EL, unsafe_second), 1);
+    }
+
+    #[test]
+    fn jndi_lookup_needs_a_dominating_check() {
+        let bare = "class C { void f(HttpServletRequest request, Context ctx) throws Exception { ctx.lookup(request.getParameter(\"n\")); } }";
+        let guarded = "class C { static final Set<String> OK = Set.of(\"a\"); void f(HttpServletRequest request, Context ctx) throws Exception { String n = request.getParameter(\"n\"); if (!OK.contains(n)) { return; } ctx.lookup(n); } }";
+        let weak = "class C { static final Set<String> OK = Set.of(\"a\"); void f(HttpServletRequest request, Context ctx) throws Exception { String n = request.getParameter(\"n\"); if (!OK.contains(n)) { log(); } ctx.lookup(n); } }";
+        assert_eq!(run_rule(JNDI, bare), 1);
+        assert_eq!(run_rule(JNDI, guarded), 0);
+        assert_eq!(run_rule(JNDI, weak), 1);
+    }
+
+    #[test]
+    fn log_injection_needs_both_cr_and_lf_removed() {
+        let raw = "class C { Logger log; void f(HttpServletRequest request) { log.info(\"u {}\", request.getParameter(\"u\")); } }";
+        let both = "class C { Logger log; void f(HttpServletRequest request) { log.info(\"u {}\", request.getParameter(\"u\").replaceAll(\"[\\r\\n]\", \"_\")); } }";
+        let lf_only = "class C { Logger log; void f(HttpServletRequest request) { log.info(\"u {}\", request.getParameter(\"u\").replace(\"\\n\", \"_\")); } }";
+        assert_eq!(run_rule(LOG, raw), 1);
+        assert_eq!(run_rule(LOG, both), 0);
+        assert_eq!(run_rule(LOG, lf_only), 1);
     }
 
     fn summaries(src: &str) -> Vec<FunctionTaintSummary> {

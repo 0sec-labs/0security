@@ -813,3 +813,678 @@ fn name_is_checked(sink: Node<'_>, scope: Node<'_>, name: &str, source: &str) ->
     });
     found
 }
+
+// --- Expression-language, JNDI and log injection guards (issue #642) ---
+//
+// Guards and sanitisers for the Java expression-language, JNDI and log
+// injection taint families.
+//
+// The shared taint engine only knows "a sanitiser call yields a clean value"
+// and "a flow-sensitive veto proves the argument constant". These three
+// families also need checks that depend on the shape of the surrounding code,
+// so they live here. Every check follows the recall-first policy in
+// `docs/precision.md`: a guard suppresses a sink only when it provably
+// dominates it, and anything the check cannot read keeps the finding. Each
+// suppression has an unsafe-twin fixture under `tests/fixtures/`.
+//
+// * SpEL: the parsed expression is only ever evaluated with a
+//   `SimpleEvaluationContext`.
+// * JNDI: the name was checked against a fixed allow-list, an equality with a
+//   literal, or a constant prefix, on every path to the lookup.
+// * Log injection: a value was passed through a CR/LF neutraliser.
+
+/// Marker description of the sanitiser matcher that routes to
+/// [`is_crlf_neutraliser`] instead of the generic call matching.
+pub(super) const CRLF_NEUTRALISER: &str = "CR/LF neutraliser";
+/// Sink descriptions of the SpEL parse sinks start with this; only they take the
+/// `SimpleEvaluationContext` guard.
+pub(super) const SPEL_SINK_PREFIX: &str = "SpEL ";
+/// Sink descriptions of the JNDI sinks start with this; all take the name guard.
+pub(super) const JNDI_SINK_PREFIX: &str = "JNDI ";
+
+/// True when `sink` (a call that already has a tainted argument) is dominated by
+/// the mitigation of its family.
+pub(super) fn sink_is_guarded(sink: Node<'_>, source: &str, description: &str) -> bool {
+    if description.starts_with(SPEL_SINK_PREFIX) {
+        spel_evaluated_in_simple_context(sink, source)
+    } else if description.starts_with(JNDI_SINK_PREFIX) {
+        jndi_name_is_checked(sink, source)
+    } else {
+        false
+    }
+}
+
+fn same(a: Node<'_>, b: Node<'_>) -> bool {
+    a.id() == b.id()
+}
+
+fn descendants(root: Node<'_>) -> Vec<Node<'_>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        out.push(node);
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    out
+}
+
+fn named_args(call: Node<'_>) -> Vec<Node<'_>> {
+    let Some(args) = call.child_by_field_name("arguments") else {
+        return Vec::new();
+    };
+    let mut cursor = args.walk();
+    let list: Vec<Node<'_>> = args.named_children(&mut cursor).collect();
+    list
+}
+
+/// Content of a plain (non text-block) string literal.
+fn literal_content<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    if node.kind() != "string_literal" {
+        return None;
+    }
+    let text = node_text(node, source);
+    if text.starts_with("\"\"\"") {
+        return None;
+    }
+    text.strip_prefix('"')?.strip_suffix('"')
+}
+
+fn is_assigned(scope: Node<'_>, name: &str, source: &str) -> bool {
+    descendants(scope).into_iter().any(|n| {
+        let target = match n.kind() {
+            "assignment_expression" => n.child_by_field_name("left"),
+            "update_expression" => n.named_child(0),
+            _ => None,
+        };
+        target.is_some_and(|t| t.kind() == "identifier" && node_text(t, source) == name)
+    })
+}
+
+// ─── SpEL: SimpleEvaluationContext ──────────────────────────────────────────
+
+const SPEL_EVAL_METHODS: &[&str] = &[
+    "getValue",
+    "setValue",
+    "getValueType",
+    "getValueTypeDescriptor",
+    "isWritable",
+];
+
+/// The parsed expression is evaluated only with a `SimpleEvaluationContext`:
+/// either chained straight into an evaluation call, or held in a local that is
+/// used for nothing but evaluation calls that all pass such a context. Any other
+/// use of the expression (returned, passed on, reassigned, evaluated without a
+/// context or with another one) keeps the finding.
+fn spel_evaluated_in_simple_context(sink: Node<'_>, source: &str) -> bool {
+    let (Some(parent), Some(scope)) = (sink.parent(), enclosing_scope(sink)) else {
+        return false;
+    };
+    if parent.kind() == "method_invocation"
+        && parent
+            .child_by_field_name("object")
+            .is_some_and(|o| same(o, sink))
+    {
+        return is_simple_eval_call(parent, scope, source);
+    }
+    if parent.kind() == "variable_declarator"
+        && parent
+            .child_by_field_name("value")
+            .is_some_and(|v| same(v, sink))
+    {
+        let Some(name) = parent.child_by_field_name("name") else {
+            return false;
+        };
+        let name = node_text(name, source);
+        let mut evaluations = 0;
+        for id in descendants(scope) {
+            if id.kind() != "identifier" || node_text(id, source) != name {
+                continue;
+            }
+            let Some(p) = id.parent() else {
+                return false;
+            };
+            if p.kind() == "variable_declarator"
+                && p.child_by_field_name("name").is_some_and(|n| same(n, id))
+            {
+                continue;
+            }
+            if p.kind() == "method_invocation"
+                && p.child_by_field_name("object").is_some_and(|o| same(o, id))
+                && is_simple_eval_call(p, scope, source)
+            {
+                evaluations += 1;
+                continue;
+            }
+            return false;
+        }
+        return evaluations > 0;
+    }
+    false
+}
+
+fn is_simple_eval_call(call: Node<'_>, scope: Node<'_>, source: &str) -> bool {
+    call_method_name(call, source).is_some_and(|m| SPEL_EVAL_METHODS.contains(&m))
+        && named_args(call)
+            .first()
+            .is_some_and(|arg| is_simple_context(*arg, scope, source))
+}
+
+/// `SimpleEvaluationContext.forReadOnlyDataBinding()...build()` chain.
+fn rooted_at_simple_context(node: Node<'_>, source: &str) -> bool {
+    // Only `build()` yields the context; the builder or any other result is
+    // not an evaluation context (it would be taken as a root object).
+    if call_method_name(node, source) != Some("build") {
+        return false;
+    }
+    let mut current = node;
+    while current.kind() == "method_invocation" {
+        let Some(object) = current.child_by_field_name("object") else {
+            return false;
+        };
+        current = object;
+    }
+    type_final_segment(node_text(current, source)) == "SimpleEvaluationContext"
+}
+
+fn is_simple_context(arg: Node<'_>, scope: Node<'_>, source: &str) -> bool {
+    if arg.kind() == "method_invocation" {
+        return rooted_at_simple_context(arg, source);
+    }
+    if arg.kind() != "identifier" {
+        return false;
+    }
+    let name = node_text(arg, source);
+    // A variable of the type `SimpleEvaluationContext` cannot hold another
+    // context, whatever it is assigned.
+    if declared_type_of(arg, name, source).as_deref() == Some("SimpleEvaluationContext") {
+        return true;
+    }
+    // Otherwise (`EvaluationContext ctx = ...`) it must have exactly one
+    // declaration, initialised from the builder, and never be assigned again.
+    let declarators: Vec<Node<'_>> = descendants(scope)
+        .into_iter()
+        .filter(|n| {
+            n.kind() == "variable_declarator"
+                && n.child_by_field_name("name")
+                    .is_some_and(|nm| node_text(nm, source) == name)
+        })
+        .collect();
+    let [declarator] = declarators.as_slice() else {
+        return false;
+    };
+    // Declared as a context (or `var`): `Object root = ...build()` would make
+    // `getValue(root)` the root-object overload with the default context.
+    let context_typed = declarator
+        .parent()
+        .and_then(|decl| decl.child_by_field_name("type"))
+        .is_some_and(|ty| {
+            matches!(
+                type_final_segment(node_text(ty, source)),
+                "EvaluationContext" | "SimpleEvaluationContext" | "var"
+            )
+        });
+    context_typed
+        && declarator
+            .child_by_field_name("value")
+            .is_some_and(|value| rooted_at_simple_context(value, source))
+        && !is_assigned(scope, name, source)
+}
+
+// ─── JNDI: allow-list / constant-prefix check ──────────────────────────────
+
+/// The looked-up name is a plain variable that was checked, on every path to the
+/// call, against a fixed allow-list, an equality with a literal or a constant
+/// prefix, and is never reassigned in the method.
+fn jndi_name_is_checked(sink: Node<'_>, source: &str) -> bool {
+    let args = named_args(sink);
+    let Some(arg) = args.first().filter(|a| a.kind() == "identifier") else {
+        return false;
+    };
+    let name = node_text(*arg, source);
+    // The method (or constructor) the sink sits in bounds the search.
+    let mut boundary = sink;
+    while let Some(parent) = boundary.parent() {
+        boundary = parent;
+        if matches!(
+            parent.kind(),
+            "method_declaration" | "constructor_declaration"
+        ) {
+            break;
+        }
+    }
+    if is_assigned(boundary, name, source) {
+        return false;
+    }
+    let root = {
+        let mut r = sink;
+        while let Some(p) = r.parent() {
+            r = p;
+        }
+        r
+    };
+
+    let mut child = sink;
+    while let Some(parent) = child.parent() {
+        match parent.kind() {
+            // Guard clause earlier in an enclosing block.
+            "block" => {
+                let mut cursor = parent.walk();
+                for stmt in parent.named_children(&mut cursor) {
+                    if same(stmt, child) {
+                        break;
+                    }
+                    if stmt.kind() == "if_statement" && is_guard_clause(stmt, name, source, root) {
+                        return true;
+                    }
+                }
+            }
+            // The call sits in the branch the check selects.
+            "if_statement" => {
+                let cond = parent.child_by_field_name("condition");
+                let in_consequence = parent
+                    .child_by_field_name("consequence")
+                    .is_some_and(|c| same(c, child));
+                let in_alternative = parent
+                    .child_by_field_name("alternative")
+                    .is_some_and(|a| same(a, child));
+                if let Some(cond) = cond {
+                    if in_consequence && holds_when_true(cond, name, source, root) {
+                        return true;
+                    }
+                    if in_alternative && implies_check_when_false(cond, name, source, root) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        if parent.id() == boundary.id() {
+            break;
+        }
+        child = parent;
+    }
+    false
+}
+
+fn is_guard_clause(stmt: Node<'_>, name: &str, source: &str, root: Node<'_>) -> bool {
+    if stmt.child_by_field_name("alternative").is_some() {
+        return false;
+    }
+    let (Some(cond), Some(consequence)) = (
+        stmt.child_by_field_name("condition"),
+        stmt.child_by_field_name("consequence"),
+    ) else {
+        return false;
+    };
+    ends_in_jump(consequence) && implies_check_when_false(cond, name, source, root)
+}
+
+fn ends_in_jump(stmt: Node<'_>) -> bool {
+    let last = if stmt.kind() == "block" {
+        let mut cursor = stmt.walk();
+        let last = stmt
+            .named_children(&mut cursor)
+            .filter(|n| !n.kind().ends_with("comment"))
+            .last();
+        match last {
+            Some(n) => n,
+            None => return false,
+        }
+    } else {
+        stmt
+    };
+    matches!(
+        last.kind(),
+        "return_statement" | "throw_statement" | "continue_statement" | "break_statement"
+    )
+}
+
+fn unwrap_parens(node: Node<'_>) -> Node<'_> {
+    let mut current = node;
+    while current.kind() == "parenthesized_expression" {
+        match current.named_child(0) {
+            Some(inner) => current = inner,
+            None => break,
+        }
+    }
+    current
+}
+
+fn binary_operator<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    node.child_by_field_name("operator")
+        .map(|o| node_text(o, source))
+}
+
+/// The condition is a check of `name`, or a conjunction with one.
+fn holds_when_true(cond: Node<'_>, name: &str, source: &str, root: Node<'_>) -> bool {
+    let cond = unwrap_parens(cond);
+    match cond.kind() {
+        "binary_expression" if binary_operator(cond, source) == Some("&&") => [
+            cond.child_by_field_name("left"),
+            cond.child_by_field_name("right"),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|side| holds_when_true(side, name, source, root)),
+        "method_invocation" => is_fixed_check(cond, name, source, root),
+        _ => false,
+    }
+}
+
+/// When the condition is false the name has passed a check: `!check`, or a
+/// disjunction with such a term.
+fn implies_check_when_false(cond: Node<'_>, name: &str, source: &str, root: Node<'_>) -> bool {
+    let cond = unwrap_parens(cond);
+    match cond.kind() {
+        "unary_expression"
+            if cond
+                .child_by_field_name("operator")
+                .is_some_and(|o| node_text(o, source) == "!") =>
+        {
+            cond.child_by_field_name("operand")
+                .is_some_and(|operand| holds_when_true(operand, name, source, root))
+        }
+        "binary_expression" if binary_operator(cond, source) == Some("||") => [
+            cond.child_by_field_name("left"),
+            cond.child_by_field_name("right"),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|side| implies_check_when_false(side, name, source, root)),
+        _ => false,
+    }
+}
+
+fn is_identifier_named(node: Node<'_>, name: &str, source: &str) -> bool {
+    node.kind() == "identifier" && node_text(node, source) == name
+}
+
+/// `ALLOWED.contains(name)`, `"lit".equals(name)`, `name.equals("lit")` or
+/// `name.startsWith("<constant prefix>")`.
+fn is_fixed_check(call: Node<'_>, name: &str, source: &str, root: Node<'_>) -> bool {
+    let Some(method) = call_method_name(call, source) else {
+        return false;
+    };
+    let Some(receiver) = call.child_by_field_name("object") else {
+        return false;
+    };
+    let args = named_args(call);
+    let [arg] = args.as_slice() else {
+        return false;
+    };
+    match method {
+        "contains" => {
+            is_identifier_named(*arg, name, source) && is_fixed_collection(receiver, source, root)
+        }
+        "equals" | "equalsIgnoreCase" => {
+            (literal_content(receiver, source).is_some() && is_identifier_named(*arg, name, source))
+                || (is_identifier_named(receiver, name, source)
+                    && literal_content(*arg, source).is_some())
+        }
+        "startsWith" => {
+            is_identifier_named(receiver, name, source)
+                && literal_content(*arg, source).is_some_and(is_pinning_prefix)
+        }
+        _ => false,
+    }
+}
+
+/// A prefix that fixes where the lookup goes: not empty and not just a scheme
+/// (`ldap://`, `java:`), which leaves the host to the attacker.
+fn is_pinning_prefix(prefix: &str) -> bool {
+    !prefix.is_empty() && !prefix.ends_with(':') && !prefix.ends_with("//")
+}
+
+fn is_upper_snake(name: &str) -> bool {
+    name.chars().any(|c| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A collection built only from string literals: inline, or a `static final`
+/// UPPER_SNAKE field of this file that nothing else touches.
+fn is_fixed_collection(receiver: Node<'_>, source: &str, root: Node<'_>) -> bool {
+    let receiver = unwrap_parens(receiver);
+    if receiver.kind() != "identifier" {
+        return is_literal_collection(receiver, source);
+    }
+    let name = node_text(receiver, source);
+    if !is_upper_snake(name) {
+        return false;
+    }
+    let mut field_inits = 0;
+    let mut literal_init = false;
+    for node in descendants(root) {
+        if node.kind() != "identifier" || node_text(node, source) != name {
+            continue;
+        }
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        match parent.kind() {
+            "variable_declarator"
+                if parent
+                    .child_by_field_name("name")
+                    .is_some_and(|n| same(n, node)) =>
+            {
+                field_inits += 1;
+                let is_static_final_field = parent.parent().is_some_and(|decl| {
+                    decl.kind() == "field_declaration" && {
+                        let mut cursor = decl.walk();
+                        let modifiers = decl
+                            .children(&mut cursor)
+                            .find(|c| c.kind() == "modifiers")
+                            .map(|m| node_text(m, source))
+                            .unwrap_or_default();
+                        modifiers.split_whitespace().any(|w| w == "static")
+                            && modifiers.split_whitespace().any(|w| w == "final")
+                    }
+                });
+                literal_init = is_static_final_field
+                    && parent
+                        .child_by_field_name("value")
+                        .is_some_and(|v| is_literal_collection(v, source));
+            }
+            // Read-only uses of the collection.
+            "method_invocation"
+                if parent
+                    .child_by_field_name("object")
+                    .is_some_and(|o| same(o, node))
+                    && call_method_name(parent, source)
+                        .is_some_and(|m| matches!(m, "contains" | "isEmpty" | "size")) => {}
+            _ => return false,
+        }
+    }
+    field_inits == 1 && literal_init
+}
+
+fn is_literal_collection(expr: Node<'_>, source: &str) -> bool {
+    match expr.kind() {
+        "string_literal" => literal_content(expr, source).is_some(),
+        "parenthesized_expression" => expr
+            .named_child(0)
+            .is_some_and(|inner| is_literal_collection(inner, source)),
+        "method_invocation" => {
+            let (Some(receiver), Some(method)) = (
+                expr.child_by_field_name("object"),
+                call_method_name(expr, source),
+            ) else {
+                return false;
+            };
+            let receiver = type_final_segment(node_text(receiver, source));
+            let known = matches!(
+                (receiver, method),
+                ("Set" | "List", "of" | "copyOf")
+                    | ("Arrays", "asList")
+                    | (
+                        "Collections",
+                        "unmodifiableSet" | "unmodifiableList" | "unmodifiableCollection"
+                    )
+            );
+            let args = named_args(expr);
+            known && !args.is_empty() && args.iter().all(|a| is_literal_collection(*a, source))
+        }
+        "object_creation_expression" => {
+            let Some(ty) = expr.child_by_field_name("type") else {
+                return false;
+            };
+            let ty = type_final_segment(node_text(ty, source).split('<').next().unwrap_or(""));
+            let args = named_args(expr);
+            matches!(
+                ty,
+                "HashSet" | "LinkedHashSet" | "TreeSet" | "ArrayList" | "LinkedList"
+            ) && !args.is_empty()
+                && args.iter().all(|a| is_literal_collection(*a, source))
+        }
+        _ => false,
+    }
+}
+
+// ─── Log injection: CR/LF neutralisers ─────────────────────────────────────
+
+/// Names of the repo helpers that are trusted to neutralise CR and LF. A helper
+/// of this name that is defined in the same file is trusted only when its body
+/// does neutralise them; one defined elsewhere is assumed to.
+const LOG_HELPER_NAMES: &[&str] = &[
+    "sanitizeforlog",
+    "sanitizelog",
+    "sanitizeloginput",
+    "sanitizelogmessage",
+    "neutralizeforlog",
+    "neutralizecrlf",
+    "escapeforlog",
+    "stripcrlf",
+    "removecrlf",
+    "cleanforlog",
+];
+
+/// Escapers that turn CR and LF into escape sequences.
+const ESCAPE_CALLS: &[&str] = &[
+    "escapeJava",
+    "escapeJson",
+    "escapeEcmaScript",
+    "forJava",
+    "forJavaScript",
+    "encodeForJavaScript",
+];
+
+/// True when the call yields a value without raw CR/LF: a `replace` /
+/// `replaceAll` chain that removes both (`[\r\n]`, `\R`, `\s`, `\p{Cntrl}`, or
+/// one call for each), an escaper such as `StringEscapeUtils.escapeJava`, or a
+/// log-sanitising helper.
+pub(super) fn is_crlf_neutraliser(node: Node<'_>, source: &str) -> bool {
+    if node.kind() != "method_invocation" {
+        return false;
+    }
+    let Some(method) = call_method_name(node, source) else {
+        return false;
+    };
+    if ESCAPE_CALLS.contains(&method) {
+        return true;
+    }
+    if LOG_HELPER_NAMES.contains(&method.to_ascii_lowercase().as_str()) {
+        return helper_neutralises(node, method, source);
+    }
+    replace_chain_covers_crlf(node, source)
+}
+
+/// A `sanitizeForLog(..)` style helper is trusted unless this file defines it
+/// without neutralising CR and LF.
+fn helper_neutralises(call: Node<'_>, name: &str, source: &str) -> bool {
+    let mut root = call;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let nodes = descendants(root);
+    for def in nodes
+        .iter()
+        .filter(|n| n.kind() == "method_declaration")
+        .filter(|n| {
+            n.child_by_field_name("name")
+                .is_some_and(|nm| node_text(nm, source) == name)
+        })
+    {
+        let ok = descendants(*def).into_iter().any(|n| {
+            n.kind() == "method_invocation"
+                && call_method_name(n, source).is_some_and(|m| m != name)
+                && is_crlf_neutraliser(n, source)
+        });
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn replace_chain_covers_crlf(node: Node<'_>, source: &str) -> bool {
+    let (mut lf, mut cr) = (false, false);
+    let mut current = node;
+    while current.kind() == "method_invocation" {
+        let Some(method) = call_method_name(current, source) else {
+            break;
+        };
+        if method != "replace" && method != "replaceAll" {
+            break;
+        }
+        let args = named_args(current);
+        if let [pattern, replacement] = args.as_slice() {
+            let pattern = node_text(*pattern, source);
+            let replacement = node_text(*replacement, source);
+            let reintroduces = has_escape(replacement, 'n') || has_escape(replacement, 'r');
+            if !reintroduces {
+                let (l, c) = if method == "replaceAll" {
+                    regex_coverage(pattern)
+                } else {
+                    literal_coverage(pattern)
+                };
+                lf |= l;
+                cr |= c;
+            }
+        }
+        match current.child_by_field_name("object") {
+            Some(object) => current = object,
+            None => break,
+        }
+    }
+    lf && cr
+}
+
+fn has_escape(text: &str, letter: char) -> bool {
+    text.contains(&format!("\\{letter}"))
+}
+
+/// `replaceAll` pattern source text. `\n` is a Java escape for LF or a regex
+/// escape for it; after collapsing doubled backslashes both read `\n`. A
+/// pattern removes both CR and LF only when it is a class or an alternation of
+/// single characters (`[\r\n]`, `\r|\n`) or a class such as `\R`, `\s`,
+/// `\p{Cntrl}`. A sequence like `\r\n` leaves a lone LF or CR, and a negated
+/// class keeps the listed characters, so neither counts.
+fn regex_coverage(pattern: &str) -> (bool, bool) {
+    let text = pattern.replace("\\\\", "\\");
+    if text.contains("[^") {
+        return (false, false);
+    }
+    let classes = ["\\R", "\\s", "\\p{Cntrl}", "\\p{Cc}"];
+    if classes.iter().any(|c| text.contains(c)) {
+        return (true, true);
+    }
+    if let Some(start) = text.find('[') {
+        let body = text[start + 1..].split(']').next().unwrap_or("");
+        return (has_escape(body, 'n'), has_escape(body, 'r'));
+    }
+    let inner = text.trim_matches('"');
+    let alternatives: Vec<&str> = inner.split('|').collect();
+    if alternatives.len() > 1 && alternatives.iter().all(|a| *a == "\\n" || *a == "\\r") {
+        return (has_escape(inner, 'n'), has_escape(inner, 'r'));
+    }
+    (inner == "\\n", inner == "\\r")
+}
+
+/// `replace` pattern source text: only a Java escape of the character works;
+/// `"\\n"` replaces a backslash followed by `n`.
+fn literal_coverage(pattern: &str) -> (bool, bool) {
+    let plain = pattern.replace("\\\\", "");
+    (has_escape(&plain, 'n'), has_escape(&plain, 'r'))
+}
