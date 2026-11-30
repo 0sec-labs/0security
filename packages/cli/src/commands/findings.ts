@@ -12,7 +12,7 @@ import {
 } from "@0/engine/storage";
 import { buildFindingConsoleCommand } from "../finding-handoff.js";
 import { resolveFindingId, shortFindingId, shortFingerprint } from "../finding-id.js";
-import { rowVerification, verificationPhrase } from "../finding-verification.js";
+import { rowVerification, verificationJudgment, verificationPhrase } from "../finding-verification.js";
 import { readVariantLinks, VARIANT_FIXED_PENDING_MERGE, rowRootCause, rowVariantOf, variantLines, type VariantLink } from "../finding-variants.js";
 import { executedPocPhrase, rowExecutedPoc, reproductionDetail, reproductionPhrase, rowReproduction } from "../finding-reproduction.js";
 import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "./findings-triage.js";
@@ -422,7 +422,7 @@ export function registerFindingsCommand(program: Command): void {
         }
         const verification = rowVerification(finding);
         if (verification) {
-          console.log(`  ${chalk.gray("Verification:")} ${verification.verdict}${verification.advisorySeverity ? `, advisory severity ${verification.advisorySeverity}` : ""} (${verification.model ?? "model"}, ${verification.verifiedAt.slice(0, 10)}; advice only, severity and status are unchanged)`);
+          console.log(`  ${chalk.gray("Verification:")} ${verification.verdict}${verification.advisorySeverity ? `, advisory severity ${verification.advisorySeverity}` : ""}${verificationJudgment(verification)} (${verification.model ?? "model"}, ${verification.verifiedAt.slice(0, 10)}; advice only, severity and status are unchanged)`);
           console.log(`  ${chalk.dim(verification.reasoning)}`);
           if (verification.applied) console.log(`  ${chalk.gray("Suppressed by 0security findings verify --apply.")}`);
         }

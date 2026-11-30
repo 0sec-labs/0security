@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Changed
+
+- `findings verify` now tells the verifier to judge the code at the cited place and not to accept the finding's stated source, algorithm or variable without checking it, and the saved verdict gains optional `confidence` (high, medium, low) and `claimMatchesCode` fields that `findings show` prints. Verdicts stored earlier, and replies without the fields, still work. Not yet measured: the OWASP Benchmark re-run that would show the effect has not been done, so no accuracy change is claimed (#774).
+
 ## [0.47.0] - 2026-11-29
 
 ### Added

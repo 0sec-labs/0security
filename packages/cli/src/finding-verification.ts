@@ -15,6 +15,11 @@ export function verificationPhrase(record: Pick<FindingModelVerification, "verdi
   }
 }
 
+/** The confidence and claim-match signal as a suffix for `findings show`; empty for a verdict stored without them. */
+export function verificationJudgment(record: Pick<FindingModelVerification, "confidence" | "claimMatchesCode">): string {
+  return `${record.confidence ? `, ${record.confidence} confidence` : ""}${record.claimMatchesCode === false ? ", the finding's claim does not match the code" : ""}`;
+}
+
 /** The record stored in a finding row's `modelVerification` column, when it holds a usable one. Absent for anything else. */
 export function rowVerification(row: { modelVerification?: unknown }): FindingModelVerification | undefined {
   const raw = row.modelVerification;

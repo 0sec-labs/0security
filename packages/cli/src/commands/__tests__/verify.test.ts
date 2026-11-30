@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
+import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
 
 const cand = (id: string, extra: Partial<VerifyCandidate> = {}): VerifyCandidate => ({
@@ -38,6 +39,27 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
 }
 
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
+
+describe("runVerify confidence and claim match", () => {
+  it("saves confidence and claimMatchesCode from the reply, and leaves them off when the reply has none", async () => {
+    const h = harness([cand("a"), cand("b")], m => {
+      const id = idIn(m);
+      return id === "a"
+        ? block({ finding: id, verdict: "true-positive", reasoning: "src/a.ts:3 reads a request parameter, not a header.", confidence: "medium", claim_matches_code: false })
+        : block({ finding: id, verdict: "uncertain", reasoning: "r" });
+    });
+    await runVerify([], options(), h.deps);
+    expect(h.saved.get("a")).toMatchObject({ confidence: "medium", claimMatchesCode: false });
+    expect(h.saved.get("b")).not.toHaveProperty("confidence");
+    expect(h.saved.get("b")).not.toHaveProperty("claimMatchesCode");
+  });
+
+  it("shows the signal in findings show and nothing for an old verdict", () => {
+    expect(verificationJudgment({ confidence: "low", claimMatchesCode: false })).toBe(", low confidence, the finding's claim does not match the code");
+    expect(verificationJudgment({ confidence: "high", claimMatchesCode: true })).toBe(", high confidence");
+    expect(verificationJudgment({})).toBe("");
+  });
+});
 
 describe("runVerify", () => {
   it("stops new verification and variant threads when the base receipt is unavailable", async () => {

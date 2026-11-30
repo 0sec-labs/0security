@@ -289,11 +289,11 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     const share = thread.costUsd !== undefined ? Number((thread.costUsd / group.length).toFixed(6)) : undefined;
     const got = parsed.get(c.id);
     let verdict: ModelVerdict; let reasoning: string; let failed = false;
-    let duplicateOf: string | undefined; let control: string | undefined; let advisory: string | undefined;
+    let duplicateOf: string | undefined; let control: string | undefined; let advisory: string | undefined; let confidence: FindingModelVerification["confidence"]; let claimMatchesCode: boolean | undefined;
     if (!got) {
       verdict = "uncertain"; reasoning = `no verdict returned${thread.budgetExhausted ? " (the thread stopped at its budget)" : thread.timedOut ? " (the thread timed out)" : ""}`; failed = true;
     } else {
-      verdict = got.verdict; reasoning = got.reasoning; control = got.control; advisory = got.severity;
+      verdict = got.verdict; reasoning = got.reasoning; control = got.control; advisory = got.severity; confidence = got.confidence; claimMatchesCode = got.claimMatchesCode;
       if (verdict === "duplicate") {
         const target = got.duplicateOf ? group.find(other => other.id !== c.id && (other.id === got.duplicateOf || shortFindingId(other.id) === got.duplicateOf || other.id.startsWith(got.duplicateOf!))) : undefined;
         if (target) duplicateOf = target.id;
@@ -303,6 +303,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     const stored: FindingModelVerification = {
       verdict, reasoning, verifiedAt: deps.now().toISOString(), model: scanModelLabel(options),
       ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(advisory ? { advisorySeverity: advisory } : {}),
+      ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}),
       ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}),
     };
     let applied = false; let applyRefused: string | undefined;
