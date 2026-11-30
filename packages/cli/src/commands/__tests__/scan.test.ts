@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
+import { analyticsPipeline } from "@0/engine";
+import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
 import { UsageError } from "../output.js";
 import { ConsoleGateway } from "../../web/console-gateway.js";
 import { loadSession } from "../../state/session-store.js";
@@ -677,5 +678,83 @@ describe("scan --evaluation-sheet", () => {
     expect(run.model).toBeNull();
     expect(run.coverage).toBe("Nothing was scanned.");
     expect(g.requests).toHaveLength(0);
+  });
+});
+
+describe("scan_finished telemetry", () => {
+  const finished = () => vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => {});
+  const calls = (spy: ReturnType<typeof finished>) => spy.mock.calls.map(([input]) => input as Record<string, unknown>).filter(input => input["event"] === "scan_finished");
+
+  it("sends one event for a finished scan, with fixed labels and counts and nothing from the target or the findings", async () => {
+    const spy = finished();
+    const { deps } = fakes(finishedSnapshot());
+    const dir = folder();
+    await runScan(dir, options({ model: "claude-sonnet-4" }), deps);
+    const sent = calls(spy);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ event: "scan_finished", outcome: "completed", findingCount: 1, targetKind: "folder", provider: "anthropic" });
+    expect(typeof sent[0]!["durationMs"]).toBe("number");
+    expect(Object.keys(sent[0]!).sort()).toEqual(["durationMs", "event", "findingCount", "outcome", "provider", "targetKind"]);
+    expect(JSON.stringify(sent[0])).not.toContain(dir);
+    expect(JSON.stringify(sent[0])).not.toContain(storedFinding.title);
+    spy.mockRestore();
+  });
+
+  it("reports a scan that changed the target as failed", async () => {
+    const spy = finished();
+    const { deps } = fakes(finishedSnapshot());
+    deps.changedFiles = vi.fn().mockResolvedValueOnce(new Set()).mockResolvedValueOnce(new Set([" M lib/insecurity.ts"]));
+    await runScan(folder(), options(), deps);
+    expect(calls(spy)).toMatchObject([{ outcome: "failed", findingCount: 1 }]);
+    spy.mockRestore();
+  });
+
+  it("sends nothing for a usage error, an empty diff or a plan", async () => {
+    const spy = finished();
+    await runScan(undefined, options({ budget: "nope" }), fakes(finishedSnapshot()).deps);
+    const empty = fakes(finishedSnapshot());
+    empty.deps.diffFiles = vi.fn(async () => []);
+    await runScan(folder(), options({ diff: "origin/main" }), empty.deps);
+    await runScan(folder(), options({ plan: true }), fakes(finishedSnapshot()).deps);
+    expect(calls(spy)).toHaveLength(0);
+    spy.mockRestore();
+  });
+
+  it("a telemetry failure never changes how the scan ends", async () => {
+    const spy = vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => { throw new Error("telemetry down"); });
+    const { deps, out } = fakes(finishedSnapshot());
+    await runScan(folder(), options(), deps);
+    expect(JSON.parse(String(out[0])).status).not.toBe("failed");
+    expect(process.exitCode ?? 0).toBe(0);
+    spy.mockRestore();
+  });
+
+  it("maps an outcome to one of the four labels, or to none when no scan ran", () => {
+    const base = { target: "t", roots: [], threadId: "t1", startedAt: "", completedAt: "", budgetUsd: 1, budgetExhausted: false, failed: false } as never;
+    const run = (over: Record<string, unknown>, extra: Partial<{ started: boolean; errored: boolean }> = {}) => ({ started: false, errored: false, findings: 0, outcome: { ...(base as object), ...over } as never, ...extra });
+    expect(scanOutcomeLabel(run({}), "folder")).toBe("completed");
+    expect(scanOutcomeLabel(run({ failed: true }), "folder")).toBe("failed");
+    expect(scanOutcomeLabel(run({ timedOut: true }), "folder")).toBe("partial");
+    expect(scanOutcomeLabel(run({ budgetExhausted: true }), "folder")).toBe("partial");
+    expect(scanOutcomeLabel(run({ failure: { cause: "provider_refusal", message: "m" } }), "folder")).toBe("partial");
+    expect(scanOutcomeLabel(run({ passes: { requested: 3, completed: 2, failed: 1 } }), "folder")).toBe("partial");
+    expect(scanOutcomeLabel(run({ failure: { cause: "cancelled", message: "m" } }), "folder")).toBe("cancelled");
+    expect(scanOutcomeLabel(run({ threadId: "none" }), "folder")).toBeUndefined();
+    expect(scanOutcomeLabel(run({ threadId: "none", tier: { skipped: true } }), "folder")).toBeUndefined();
+    expect(scanOutcomeLabel(run({ threadId: "none", tier: { prepassOnly: true } }), "folder")).toBe("completed");
+    expect(scanOutcomeLabel(run({ threadId: "none" }), "url")).toBe("completed");
+    expect(scanOutcomeLabel({ started: true, errored: true, findings: 0 }, "folder")).toBe("failed");
+    expect(scanOutcomeLabel({ started: false, errored: true, findings: 0 }, "folder")).toBeUndefined();
+    expect(scanOutcomeLabel({ started: false, errored: false, findings: 0 }, "folder")).toBeUndefined();
+  });
+
+  it("reads the provider from the flag, the environment or the model prefix, and falls back to other", () => {
+    expect(scanProviderOf({ provider: "OpenAI" }, {})).toBe("openai");
+    expect(scanProviderOf({}, { ZERO_SELECTED_PROVIDER: "bedrock" })).toBe("bedrock");
+    expect(scanProviderOf({ model: "anthropic/claude-sonnet-4" }, {})).toBe("anthropic");
+    expect(scanProviderOf({ model: "claude-opus" }, {})).toBe("anthropic");
+    expect(scanProviderOf({ model: "gpt-5" }, {})).toBe("openai");
+    expect(scanProviderOf({ model: "o3-mini" }, {})).toBe("openai");
+    expect(scanProviderOf({}, {})).toBe("other");
   });
 });

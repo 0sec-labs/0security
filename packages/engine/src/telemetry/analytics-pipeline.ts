@@ -103,7 +103,7 @@ const POSTHOG_COMMON_KEYS = [
 ] as const;
 
 /** Lifecycle events sent to PostHog. */
-export type LifecycleEventName = "first_run" | "command_invoked" | "update" | "error_exit";
+export type LifecycleEventName = "first_run" | "command_invoked" | "update" | "error_exit" | "scan_finished";
 
 /**
  * Per-event property allowlists for lifecycle events. An event can carry ONLY
@@ -114,6 +114,7 @@ export const POSTHOG_LIFECYCLE_PROPERTY_KEYS: Readonly<Record<LifecycleEventName
   command_invoked: [...POSTHOG_COMMON_KEYS, "command"],
   update: [...POSTHOG_COMMON_KEYS, "from_version", "to_version"],
   error_exit: [...POSTHOG_COMMON_KEYS, "error_category", "command"],
+  scan_finished: [...POSTHOG_COMMON_KEYS, "outcome", "finding_count", "duration_ms", "target_kind", "provider"],
 };
 
 /** File (under `~/.0`) holding the last version that ran, to detect an update. */
@@ -334,18 +335,89 @@ const FINDING_CLASS_PATTERNS: ReadonlyArray<readonly [string, RegExp]> = [
   ["secrets", /\bsecrets?\b|\bcredentials?\b|\bapi[\s_-]?keys?\b|\bhard[\s_-]?coded\b|\bpasswords?\b/],
   ["crypto", /\bcrypto(?:graph)?|\bcipher|\btls\b|\bweak[\s_-]?(?:hash|random)|\binsecure[\s_-]?random|\b(?:predictable|insufficient)[\s_-]?random/],
   ["auth", /\bauth(?:n|z|entication|orization|orisation)?\b|\bbroken[\s_-]?auth|\baccess[\s_-]?control|\bidor\b|\bprivilege|\bjwt\b|\bsession[\s_-]?(?:fixation|hijack|management)|\bcsrf\b/],
-  ["dependency", /\bdependenc(?:y|ies)\b|\bvulnerable[\s_-]?component|\bsca\b|\bcve\b|\boutdated/],
+  ["dependency", /\bdependenc(?:y|ies)\b|\bvulnerable[\s_-]?(?:component|package|librar)|\bsupply[\s_-]?chain|\b(?:malicious|typosquat\w*|slopsquat\w*)[\s_-]?package|\bsca\b|\bcve\b|\boutdated/],
   ["misconfiguration", /\bmisconfig|\bcors\b|\b(?:security|http|missing)[\s_-]?headers?\b|\binsecure[\s_-]?default/],
 ];
 
 /**
- * Map a raw finding category onto the fixed class set. The input is only ever
- * pattern-tested, never copied, so no category text can reach an event.
+ * The category ids findings really carry (`AttackCategory` in shared/types.ts: the model's label is normalised to
+ * one of these before a finding is saved), mapped onto the fixed class set. Ids not listed here, such as
+ * `information-disclosure`, `xxe` or `regex-dos`, count as "other".
+ */
+const FINDING_CLASS_BY_CATEGORY: Readonly<Record<string, string>> = {
+  "sql-injection": "sql-injection",
+  "xss": "xss",
+  "ssrf": "ssrf",
+  "command-injection": "rce",
+  "code-injection": "rce",
+  "path-traversal": "path-traversal",
+  "unsafe-deserialization": "deserialization",
+  "crypto-misuse": "crypto",
+  "insecure-randomness": "crypto",
+  "insecure-storage": "crypto",
+  "insecure-transport": "crypto",
+  "hardcoded-secret": "secrets",
+  "broken-access-control": "auth",
+  "broken-authentication": "auth",
+  "csrf": "auth",
+  "mass-assignment": "auth",
+  "security-misconfiguration": "misconfiguration",
+  "cors": "misconfiguration",
+  "missing-rate-limit": "misconfiguration",
+  "known-vulnerable-package": "dependency",
+  "supply-chain": "dependency",
+};
+
+/** CWE numbers that name one class. A model that files under a CWE id instead of one of our ids still lands in a class. */
+const FINDING_CLASS_BY_CWE: Readonly<Record<string, string>> = Object.fromEntries([
+  ...["89", "564"].map((id) => [id, "sql-injection"] as const),
+  ...["79", "80", "83", "87"].map((id) => [id, "xss"] as const),
+  ...["918"].map((id) => [id, "ssrf"] as const),
+  ...["77", "78", "94", "95", "96", "917"].map((id) => [id, "rce"] as const),
+  ...["22", "23", "24", "36", "73"].map((id) => [id, "path-traversal"] as const),
+  ...["502"].map((id) => [id, "deserialization"] as const),
+  ...["259", "321", "798", "540"].map((id) => [id, "secrets"] as const),
+  ...["310", "311", "319", "326", "327", "328", "329", "330", "331", "338"].map((id) => [id, "crypto"] as const),
+  ...["284", "285", "287", "288", "306", "307", "352", "384", "613", "620", "639", "862", "863"].map((id) => [id, "auth"] as const),
+  ...["937", "1035", "1104"].map((id) => [id, "dependency"] as const),
+  ...["2", "16", "614", "693", "942", "1004", "1021"].map((id) => [id, "misconfiguration"] as const),
+]);
+
+/**
+ * Map a raw finding category onto the fixed class set: an exact category id first, then a CWE number, then the
+ * patterns above for free text. The input is only ever looked up or pattern-tested, never copied, so no category
+ * text can reach an event.
  */
 export function classifyFindingClass(raw: string): string {
-  const text = raw.toLowerCase();
+  const text = raw.trim().toLowerCase();
+  const exact = FINDING_CLASS_BY_CATEGORY[text];
+  if (exact !== undefined) return exact;
+  const cwe = /\bcwe[\s_-]?(\d{1,4})\b/.exec(text);
+  const byCwe = cwe ? FINDING_CLASS_BY_CWE[String(Number(cwe[1]))] : undefined;
+  if (byCwe !== undefined) return byCwe;
   for (const [name, pattern] of FINDING_CLASS_PATTERNS) if (pattern.test(text)) return name;
   return "other";
+}
+
+/** How a scan run ended. Anything else is not sent. */
+export const SCAN_OUTCOMES = ["completed", "partial", "failed", "cancelled"] as const;
+/** What kind of target a scan was started on (never the target itself). */
+export const SCAN_TARGET_KINDS = ["folder", "git", "url", "other"] as const;
+/** The model providers `scan_finished` may name. Anything else is "other". */
+export const SCAN_PROVIDERS = [
+  "anthropic", "openai", "bedrock", "azure", "openrouter", "deepseek", "xai", "together",
+  "opencode", "kimi", "qwen", "z-ai", "chatgpt-codex", "chatgpt-plan", "other",
+] as const;
+/** Largest finding count and duration a `scan_finished` event reports; larger values are capped. */
+const MAX_SCAN_FINDINGS = 10_000;
+const MAX_SCAN_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+function oneOf<T extends string>(list: readonly T[], value: unknown): T | undefined {
+  return typeof value === "string" && (list as readonly string[]).includes(value) ? (value as T) : undefined;
+}
+
+function cappedInt(value: unknown, max: number): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(Math.round(value), max) : undefined;
 }
 
 /** Finite error labels a lifecycle `error_exit` may carry. */
@@ -442,6 +514,11 @@ interface LifecycleEntry {
   errorCategory?: string;
   fromVersion?: string;
   toVersion?: string;
+  outcome?: string;
+  findingCount?: number;
+  durationMs?: number;
+  targetKind?: string;
+  provider?: string;
 }
 
 /**
@@ -706,6 +783,11 @@ class AnalyticsPipeline {
     category?: unknown;
     fromVersion?: unknown;
     toVersion?: unknown;
+    outcome?: unknown;
+    findingCount?: unknown;
+    durationMs?: unknown;
+    targetKind?: unknown;
+    provider?: unknown;
   }): void {
     try {
       if (!this.lifecycleAllowed()) return;
@@ -730,6 +812,17 @@ class AnalyticsPipeline {
           const explicit = typeof input.category === "string" && FINITE_EXIT_CATEGORIES.has(input.category) ? input.category : undefined;
           entry.errorCategory = explicit ?? classifyFailureText(text) ?? "other";
           if (command !== undefined) entry.command = command;
+          break;
+        }
+        case "scan_finished": {
+          // Only fixed labels and capped numbers: the target, the model and every finding stay out.
+          const outcome = oneOf(SCAN_OUTCOMES, input.outcome);
+          if (outcome === undefined) return;
+          entry.outcome = outcome;
+          entry.findingCount = cappedInt(input.findingCount, MAX_SCAN_FINDINGS) ?? 0;
+          entry.durationMs = cappedInt(input.durationMs, MAX_SCAN_DURATION_MS) ?? 0;
+          entry.targetKind = oneOf(SCAN_TARGET_KINDS, input.targetKind) ?? "other";
+          entry.provider = oneOf(SCAN_PROVIDERS, typeof input.provider === "string" ? input.provider.trim().toLowerCase() : undefined) ?? "other";
           break;
         }
         default:
@@ -954,6 +1047,11 @@ class AnalyticsPipeline {
       ...(l.errorCategory !== undefined ? { error_category: l.errorCategory } : {}),
       ...(l.fromVersion !== undefined ? { from_version: l.fromVersion } : {}),
       ...(l.toVersion !== undefined ? { to_version: l.toVersion } : {}),
+      ...(l.outcome !== undefined ? { outcome: l.outcome } : {}),
+      ...(l.findingCount !== undefined ? { finding_count: l.findingCount } : {}),
+      ...(l.durationMs !== undefined ? { duration_ms: l.durationMs } : {}),
+      ...(l.targetKind !== undefined ? { target_kind: l.targetKind } : {}),
+      ...(l.provider !== undefined ? { provider: l.provider } : {}),
     };
     const allowed = POSTHOG_LIFECYCLE_PROPERTY_KEYS[l.event];
     for (const key of Object.keys(properties)) {

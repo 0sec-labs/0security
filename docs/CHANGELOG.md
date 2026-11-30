@@ -24,11 +24,14 @@ on the GitHub Release tag.
 - A remote MCP server is now reached at the address 0 checked. Before, the check resolved the host name and then the connection resolved it again, so a name that answered with a public address for the check and a private, loopback or cloud-metadata address for the connection (DNS rebinding) was not refused. Each request now resolves the name once, checks every answer and connects to that address, keeping the original Host and TLS server name (#804).
 ### Added
 
+- Anonymous telemetry has a `scan_finished` event, sent once when a `0security scan` run ends: its outcome (`completed`, `partial`, `failed` or `cancelled`), the finding count, the duration, the kind of target (`folder`, `git` or `url`, never the target) and the model provider from a fixed list. It follows the same rules as the other lifecycle events and `DO_NOT_TRACK` stops it.
 - `scripts/sonar-to-sarif.mjs` converts JSON saved from SonarQube's `api/issues/search` and `api/hotspots/search` into SARIF 2.1.0, so a team leaving SonarQube can run `findings import` and `scan --known` on its existing issues. It works offline on saved files, drops resolved and closed issues unless `--keep-resolved` is given, and refuses absolute paths and `..`. It does not map quality gates or carry other statuses over. See [Migrate from SonarQube](/findings/#migrate-from-sonarqube).
 ### Changed
 
 - The model refusal section in the model docs now links the OpenAI Trusted Access for Cyber and Anthropic Cyber Verification Program pages, and tells customers of other providers to ask about security-research access (#781).
 ### Fixed
+
+- `finding_class_counts` now recognises the category ids findings really carry (`command-injection`, `hardcoded-secret`, `known-vulnerable-package`, `broken-access-control` and others) and CWE numbers, so the class breakdown is no longer empty for real scans.
 
 - `findings fix` on Bitbucket now checks the token and the repository with one read before it starts the model thread or the tests, so a wrong or expired `BITBUCKET_TOKEN` (401, 403), an unknown repository (404) or an unreachable host fails in seconds with a message that names the host and credential and says no pull request was opened. A failure after the fix was committed says the branch is kept and how to push it by hand. The JSON error is one `{error}` object and the exit code is 1 (#799).
 

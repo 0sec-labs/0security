@@ -12,6 +12,9 @@ import {
   POSTHOG_LIFECYCLE_PROPERTY_KEYS,
   POSTHOG_PROPERTY_KEYS,
   POSTHOG_TIMEOUT_MS,
+  SCAN_OUTCOMES,
+  SCAN_PROVIDERS,
+  SCAN_TARGET_KINDS,
   classifyFindingClass,
 } from "./analytics-pipeline.js";
 import { VERSION } from "../shared/index.js";
@@ -272,6 +275,42 @@ describe("finding classes on the usage event", () => {
     expect(posts[0].body).not.toContain("login.php");
     for (const name of Object.keys(event.properties.finding_class_counts as object)) expect(FINDING_CLASSES as readonly string[]).toContain(name);
   });
+  it("maps the category ids findings really carry (AttackCategory) onto the class list", () => {
+    const real: Array<[string, string]> = [
+      ["sql-injection", "sql-injection"], ["xss", "xss"], ["ssrf", "ssrf"],
+      ["command-injection", "rce"], ["code-injection", "rce"], ["path-traversal", "path-traversal"],
+      ["unsafe-deserialization", "deserialization"], ["crypto-misuse", "crypto"], ["insecure-randomness", "crypto"],
+      ["insecure-storage", "crypto"], ["insecure-transport", "crypto"], ["hardcoded-secret", "secrets"],
+      ["broken-access-control", "auth"], ["broken-authentication", "auth"], ["csrf", "auth"], ["mass-assignment", "auth"],
+      ["security-misconfiguration", "misconfiguration"], ["cors", "misconfiguration"], ["missing-rate-limit", "misconfiguration"],
+      ["known-vulnerable-package", "dependency"], ["supply-chain", "dependency"],
+      ["information-disclosure", "other"], ["xxe", "other"], ["open-redirect", "other"], ["regex-dos", "other"], ["prototype-pollution", "other"],
+      ["missing-validation", "other"], ["policy-violation", "other"], ["heap-overflow", "other"], ["other", "other"],
+    ];
+    for (const [raw, expected] of real) expect(classifyFindingClass(raw), raw).toBe(expected);
+  });
+  it("maps CWE ids that name one class, and leaves unknown CWEs in other", () => {
+    const cwe: Array<[string, string]> = [
+      ["CWE-89", "sql-injection"], ["cwe-79", "xss"], ["CWE-918", "ssrf"], ["CWE-78", "rce"], ["CWE-94", "rce"], ["CWE-22", "path-traversal"],
+      ["CWE-502", "deserialization"], ["CWE-798", "secrets"], ["CWE-327", "crypto"], ["CWE-862", "auth"], ["CWE-352", "auth"],
+      ["CWE-1104", "dependency"], ["CWE-16", "misconfiguration"], ["cwe 89", "sql-injection"], ["CWE-0089", "sql-injection"],
+      ["CWE-20", "other"], ["CWE-9999", "other"], ["cwe-", "other"],
+    ];
+    for (const [raw, expected] of cwe) expect(classifyFindingClass(raw), raw).toBe(expected);
+  });
+  it("real findings through the bus give a non-empty finding_class_counts, with no category text", async () => {
+    analyticsPipeline.setLevel("usage");
+    for (const category of ["sql-injection", "command-injection", "hardcoded-secret", "known-vulnerable-package", "broken-access-control", "information-disclosure", "CWE-79"]) {
+      eventBus.emit("finding_ingested", { severity: "high", category, title: "Secret title at victim.example", evidence: "token=abc123" });
+    }
+    await analyticsPipeline.flushNow();
+    const [event] = allEvents();
+    expect(event.properties.finding_class_counts).toEqual({ "sql-injection": 1, rce: 1, secrets: 1, dependency: 1, auth: 1, other: 1, xss: 1 });
+    expect(event.properties.finding_severity_counts).toEqual({ high: 7 });
+    expect(posts[0].body).not.toContain("victim.example");
+    expect(posts[0].body).not.toContain("abc123");
+    expect(posts[0].body).not.toContain("command-injection");
+  });
   it("does not match class words inside unrelated words", () => {
     for (const raw of ["random", "random number display", "session", "session list", "header", "page header", "author", "authors page", "authority", "authored by", "dependable", "secretary", "keyboard"]) {
       expect(classifyFindingClass(raw), raw).toBe("other");
@@ -475,5 +514,63 @@ describe("lifecycle events (PostHog only)", () => {
     const log = readFileSync(logPath(), "utf8");
     expect(log).toContain("command_invoked");
     expect(log).not.toContain(FAKE_KEY);
+  });
+});
+
+describe("scan_finished (PostHog only)", () => {
+  const SCAN_KEYS = [...POSTHOG_LIFECYCLE_PROPERTY_KEYS.scan_finished];
+
+  it("sends one event with exactly its allowlisted properties", async () => {
+    analyticsPipeline.setLevel("usage");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed", findingCount: 7, durationMs: 123456, targetKind: "git", provider: "Anthropic" });
+    await analyticsPipeline.flushNow();
+    const events = allEvents().filter((e) => e.event === "scan_finished");
+    expect(events).toHaveLength(1);
+    const [event] = events;
+    expect(Object.keys(event.properties).every((k) => SCAN_KEYS.includes(k))).toBe(true);
+    expect(Object.keys(event.properties).sort()).toEqual([...SCAN_KEYS].sort());
+    expect(event.properties).toMatchObject({ outcome: "completed", finding_count: 7, duration_ms: 123456, target_kind: "git", provider: "anthropic", surface: "web", channel: "beta" });
+    expect(SCAN_KEYS).toEqual(expect.arrayContaining(["outcome", "finding_count", "duration_ms", "target_kind", "provider"]));
+  });
+
+  it("collapses anything outside the fixed lists and caps the numbers", async () => {
+    analyticsPipeline.setLevel("usage");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "partial", findingCount: 9_999_999, durationMs: 9e12, targetKind: "/Users/alice/acme-secret-repo", provider: "acme-internal-gateway" });
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed", findingCount: -3, durationMs: Number.NaN, targetKind: 42, provider: undefined });
+    await analyticsPipeline.flushNow();
+    const [first, second] = allEvents().filter((e) => e.event === "scan_finished");
+    expect(first.properties).toMatchObject({ outcome: "partial", finding_count: 10_000, duration_ms: 7 * 24 * 60 * 60 * 1000, target_kind: "other", provider: "other" });
+    expect(second.properties).toMatchObject({ outcome: "completed", finding_count: 0, duration_ms: 0, target_kind: "other", provider: "other" });
+    for (const post of posts) {
+      expect(post.body).not.toContain("alice");
+      expect(post.body).not.toContain("acme");
+    }
+    expect(SCAN_OUTCOMES).toEqual(["completed", "partial", "failed", "cancelled"]);
+    expect(SCAN_TARGET_KINDS).toContain("other");
+    expect(SCAN_PROVIDERS).toContain("other");
+  });
+
+  it("sends nothing for an outcome that is not one of the four", async () => {
+    analyticsPipeline.setLevel("usage");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "exploded", findingCount: 1 });
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", findingCount: 1 });
+    expect(analyticsPipeline.hasPending()).toBe(false);
+    await analyticsPipeline.flushNow();
+    expect(posts).toHaveLength(0);
+  });
+
+  it("follows the same gates: suppressed runs, opt-out and level off send nothing and mint no install id", async () => {
+    analyticsPipeline.setLevel("usage");
+    analyticsPipeline.setLifecycleSuppressed(true);
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed" });
+    analyticsPipeline.setLifecycleSuppressed(false);
+    vi.stubEnv("DO_NOT_TRACK", "1");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed" });
+    vi.stubEnv("DO_NOT_TRACK", undefined);
+    analyticsPipeline.setLevel("off");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed" });
+    await analyticsPipeline.flushNow();
+    expect(posts).toHaveLength(0);
+    expect(existsSync(join(home, ".0", "analytics-id"))).toBe(false);
   });
 });

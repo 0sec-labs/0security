@@ -11,8 +11,8 @@
       "files": [
         "packages/engine/src/telemetry/analytics-pipeline.ts"
       ],
-      "when": "Batched while a command or the console runs, when analyticsLevel is usage and the build embeds a key. Also one small event at first run, at each command, on a version change and on an error exit; not for --help, --version, shell completion, config, or CI and machine-output runs unless analyticsLevel usage is set in a settings file.",
-      "sent": "Anonymous counters and lifecycle events: version, OS, command name from a fixed list, outcome class, finding class counts.",
+      "when": "Batched while a command or the console runs, when analyticsLevel is usage and the build embeds a key. Also one small event at first run, at each command, on a version change, on an error exit and when a scan ends; not for --help, --version, shell completion, config, or CI and machine-output runs unless analyticsLevel usage is set in a settings file.",
+      "sent": "Anonymous counters and lifecycle events: version, OS, command name from a fixed list, outcome class, finding class counts, and for a finished scan its outcome, finding count, duration, target kind (folder, git, url) and model provider from a fixed list.",
       "disable": "DO_NOT_TRACK, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
     },
     {
