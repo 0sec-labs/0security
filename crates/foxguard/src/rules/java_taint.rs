@@ -1838,10 +1838,14 @@ fn check_typed_sinks(
         if !guards::sink_allowed(node, source, spec, state, description, args) {
             continue;
         }
+        // The XSS writer sink is the one place HTML encoders are sanitisers, for the flow veto
+        // as well as for the taint walk: it follows the value through helper methods and inner
+        // classes, which the walk above does not, so an encoder applied in a helper still
+        // counts.
         if crate::rules::java_flow::sink_args_safe_with(
             node,
             source,
-            false,
+            guards::is_xss_sink(description),
             &selected,
             trusted_helper_names(spec),
         ) {

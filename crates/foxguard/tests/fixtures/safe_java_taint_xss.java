@@ -46,4 +46,41 @@ class XssSafe {
     void serverSide(HttpServletResponse response, String computed) throws Exception {
         response.getWriter().println(computed);
     }
+
+    // An encoder applied inside a helper method (or an inner class) still dominates the write.
+    void encodedInHelper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String bar = new Encoder().encode(request.getParameter("name"));
+        response.getWriter().write("Parameter value: " + bar);
+    }
+
+    void encodedInStaticHelper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(encodeIt(request.getParameter("name")));
+    }
+
+    // A project-local encoder with an encoder name, whatever its receiver.
+    void projectEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String bar = request.getParameter("name");
+        response.getWriter().println("Item: '" + org.example.helpers.Utils.encodeForHTML(bar) + "'");
+        response.getWriter().println(org.example.helpers.Utils.escapeHtml(bar));
+    }
+
+    // A helper that ignores its argument returns a constant.
+    void constantFromHelper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String bar = fixedGreeting(request.getParameter("name"));
+        response.getWriter().println(bar);
+    }
+
+    private static String encodeIt(String param) {
+        return HtmlUtils.htmlEscape(param);
+    }
+
+    private static String fixedGreeting(String ignored) {
+        return "hello";
+    }
+
+    private class Encoder {
+        String encode(String param) {
+            return ESAPI.encoder().encodeForHTML(param);
+        }
+    }
 }

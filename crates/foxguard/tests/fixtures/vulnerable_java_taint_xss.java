@@ -70,4 +70,23 @@ class XssVulnerable {
     void writerParameter(HttpServletRequest request, PrintWriter out) {
         out.println(request.getParameter("name"));
     }
+
+    // UNSAFE TWIN of the helper rules: a helper that returns the value raw, or encodes it for
+    // another context, is not a sanitiser.
+    void rawHelper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String bar = passThrough(request.getParameter("name"));
+        response.getWriter().println(bar);
+    }
+
+    void wrongEncoderHelper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(uriEncoded(request.getParameter("name")));
+    }
+
+    private static String passThrough(String param) {
+        return param.trim();
+    }
+
+    private static String uriEncoded(String param) {
+        return Encode.forUriComponent(param);
+    }
 }
