@@ -224,7 +224,7 @@ impl_rule! {
     cnsa2_deadline = MANIFEST_PQ_DEADLINE,
     applies_to_filename = "Cargo.lock",
     fn check(_self, source, _tree) {
-        let Ok(doc) = source.parse::<toml::Value>() else {
+        let Ok(doc) = source.parse::<toml::Table>() else {
             return Vec::new();
         };
 
@@ -660,7 +660,7 @@ impl_rule! {
     fn check(_self, source, _tree) {
         // poetry.lock is TOML with [[package]] sections containing
         // name and version fields.
-        let Ok(doc) = source.parse::<toml::Value>() else {
+        let Ok(doc) = source.parse::<toml::Table>() else {
             return Vec::new();
         };
 
