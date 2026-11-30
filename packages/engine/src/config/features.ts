@@ -23,7 +23,7 @@
  *
  *   env ZERO_FEATURE_PRESET=fp-moat 0 scan …
  *
- * The preset's membership lives in `agent/feature-presets.ts` and is pinned by
+ * The preset's membership lives in `config/feature-presets.ts` and is pinned by
  * test. Applying it never overwrites a flag that is already set, so
  * `env ZERO_FEATURE_POV_GATE=0 0 …` alongside the preset gives you a clean
  * single-layer ablation.
@@ -39,7 +39,7 @@
  * of a moat claim.
  */
 import { enterpriseMode } from "../policy/enterprise.js";
-import { parseFlag, type FlagParseOptions } from "../config/env.js";
+import { parseFlag, type FlagParseOptions } from "./env.js";
 import { FEATURE_PRESETS, resolveFeaturePreset } from "./feature-presets.js";
 
 export const features = {

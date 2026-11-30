@@ -55,11 +55,21 @@ Enforced by `pnpm check:architecture` (`scripts/check-architecture.mjs`, run in
 4. Cross-package imports go through a package's `exports` map. The only deep
    entries are listed in `ALLOWED_DEEP` in the check script. Relative imports
    that reach into another package are rejected.
-5. Top-level directories inside `packages/engine/src` must not form new import
-   cycles. Existing cycles are recorded in `scripts/architecture-baseline.json`
-   (a warning count only); a new or grown cycle fails. Refresh the baseline
-   with `node scripts/check-architecture.mjs --update-baseline` only when a
-   cycle is unavoidable, and never to hide a regression.
+5. Top-level directories inside `packages/engine/src` must not form import
+   cycles. The baseline in `scripts/architecture-baseline.json` is empty; any
+   cycle fails. Break it by moving the shared type or function to a leaf
+   directory (`shared/`, `config/`, `sandbox/`), not by refreshing the baseline.
+   Where a lower layer needs something a higher one owns, register it through a
+   provider (see `registerExtensionSkillRootsProvider` in
+   `agent/skills/agent-skills.ts`).
+
+6. File-size ratchet: a non-test, non-generated source file (TypeScript, JavaScript
+   or Rust under `packages/`, `enterprise/`, `crates/`, `scripts/`) over 1,200
+   lines must be listed in `fileSizes` in the baseline with its size. A listed
+   file may grow by at most 5 percent and any unlisted file over the limit
+   fails; shrinking only warns (run `--update-baseline` to lock the lower size
+   in). The baseline records what exists today and never grows to admit a new
+   giant: split the file instead.
 
 The checker reads `package.json` dependencies and every `import`, `export ...
 from`, dynamic `import()` and `vi.mock()` string under `packages/*/src`,

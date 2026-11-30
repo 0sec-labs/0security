@@ -24,7 +24,7 @@ import { TOOL_DEFINITIONS } from "./tools.js";
 import { shellPentestPrompt, specialistSection, VULN_CLASS_LABELS } from "./prompts.js";
 import type { VulnClass } from "./prompts.js";
 import { skillIdForVulnClass } from "./skills/index.js";
-import { features } from "./features.js";
+import { features } from "../config/features.js";
 import type { ToolDefinition } from "./types.js";
 import type { osecDB } from "../storage/index.js";
 

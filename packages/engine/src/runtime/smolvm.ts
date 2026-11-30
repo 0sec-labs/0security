@@ -7,7 +7,7 @@ import { isAbsolute, join, posix } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
-import { allowlistedChildEnv } from "../agent/sanitized-env.js";
+import { allowlistedChildEnv } from "../shared/sanitized-env.js";
 import type { InteractiveExecutionChannel } from "./interactive.js";
 import { runSmolvmDarwinProgram } from "./smolvm-darwin.js";
 

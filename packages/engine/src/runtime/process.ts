@@ -1,4 +1,4 @@
-import { trackExecutionResourceSpawn } from "../agent/execution-resource-registry.js";
+import { trackExecutionResourceSpawn } from "../shared/execution-resource-registry.js";
 import { type ChildProcessByStdio, spawn } from "node:child_process";
 import type { Readable } from "node:stream";
 import { tmpdir } from "node:os";

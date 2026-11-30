@@ -5,7 +5,7 @@ import { assertRequestAdmission, isLocalAdmissionFailure, LOCAL_ADMISSION_UNAVAI
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { VERSION } from "../../shared/index.js";
-import { features } from "../../agent/features.js";
+import { features } from "../../config/features.js";
 import { diag } from "../../diagnostics/channel.js";
 import { MESSAGE_CACHE_BREAKPOINTS, planMessageBreakpoints, providerSupportsPromptCache, readCacheUsage, withCacheControl, type WireBlock } from "../prompt-cache.js";
 import { type CodexCatalogModel } from "../codex-models.js";

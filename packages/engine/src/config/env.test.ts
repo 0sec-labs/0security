@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { features } from "../agent/features.js";
+import { features } from "./features.js";
 import { envFlag, envInt, envString } from "./env.js";
 
 const ENV = (o: Record<string, string>) => o as NodeJS.ProcessEnv;

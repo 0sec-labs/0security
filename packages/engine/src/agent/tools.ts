@@ -41,8 +41,8 @@ import type { osecDB } from "../storage/index.js";
 import { searchParallel } from "./tools/web-search-parallel.js";
 import { searchKeenable, selectedWebSearchProvider } from "./tools/web-search-keenable.js";
 import { parseDuckDuckGoResults, readWebSearchResponse } from "./tools/web-search-response.js";
-import { features as featureFlags } from "./features.js";
-import { sanitizedEnv } from "./sanitized-env.js";
+import { features as featureFlags } from "../config/features.js";
+import { sanitizedEnv } from "../shared/sanitized-env.js";
 import { extractPocStepsFromProse } from "./poc-steps-from-prose.js";
 import { computeFindingConfidence } from "./finding-confidence.js";
 import { validateFindingDraft, type FindingDraft } from "./finding-validator.js";
@@ -89,7 +89,7 @@ export {
 // off the instance by this name, replacing the hand-written switch so adding a
 // tool no longer edits a shared dispatch chokepoint.
 
-export { sanitizedEnv } from "./sanitized-env.js";
+export { sanitizedEnv } from "../shared/sanitized-env.js";
 
 // ── Public API moved to ./tools/*.ts (re-exported unchanged) ──
 export { MIN_OPERATOR_QUESTIONS, MAX_OPERATOR_QUESTIONS, MIN_OPERATOR_OPTIONS, MAX_OPERATOR_OPTIONS, buildOperatorQuestionRequest, toolExecutorCheckpointSchema } from "./tools/agent-args.js";

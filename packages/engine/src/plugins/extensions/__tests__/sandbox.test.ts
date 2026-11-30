@@ -9,10 +9,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { capabilitiesOf, capabilityKey, capabilityLines } from "../core/capabilities.js";
 import type { FolderFile } from "../core/files.js";
 import { parseManifest } from "../core/manifest.js";
-import { bwrapArgs, type HostLayout } from "../sandbox/bwrap.js";
-import { detectSandbox, planSandbox, sandboxMode, whichIn, withLimits, type DetectHost, type SandboxStatus } from "../sandbox/backend.js";
-import { parseSandboxDecl, resolveDeclaredPath, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "../sandbox/policy.js";
-import { seatbeltArgs, seatbeltProfile } from "../sandbox/seatbelt.js";
+import { bwrapArgs, type HostLayout } from "../../../sandbox/bwrap.js";
+import { detectSandbox, planSandbox, sandboxMode, whichIn, withLimits, type DetectHost, type SandboxStatus } from "../../../sandbox/backend.js";
+import { parseSandboxDecl, resolveDeclaredPath, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "../../../sandbox/policy.js";
+import { seatbeltArgs, seatbeltProfile } from "../../../sandbox/seatbelt.js";
 
 const run = promisify(execFile);
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sbx-test-")));

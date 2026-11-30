@@ -13,7 +13,7 @@ import { connectorProblem, connectorShape, toConnectorDecl, type ConnectorDecl }
 import { isSafeExtensionEnvName } from "./env.js";
 import { type FolderFile, textOf } from "./files.js";
 import { err, ok, type Result } from "./result.js";
-import { parseSandboxDecl, type SandboxDecl } from "../sandbox/policy.js";
+import { parseSandboxDecl, type SandboxDecl } from "../../../sandbox/policy.js";
 
 export type ManifestFormat = "extension" | "claude" | "plugin-json" | "skill-folder";
 export interface McpServerDecl { name: string; transport: "stdio" | "http" | "sse"; command?: string; args: string[]; url?: string; env: string[]; headers: string[]; /** One line shown to the model in the tool index. Not part of the approval. */ description?: string }

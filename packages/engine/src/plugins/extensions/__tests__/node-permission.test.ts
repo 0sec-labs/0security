@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { planSandbox, type SandboxStatus } from "../sandbox/backend.js";
-import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "../sandbox/node-permission.js";
-import type { ResolvedSandbox, SandboxDecl } from "../sandbox/policy.js";
+import { planSandbox, type SandboxStatus } from "../../../sandbox/backend.js";
+import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "../../../sandbox/node-permission.js";
+import type { ResolvedSandbox, SandboxDecl } from "../../../sandbox/policy.js";
 
 const run = promisify(execFile);
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nodeperm-test-")));

@@ -98,11 +98,11 @@ export {
 } from "./agent/mcp-host.js";
 export type { ExtensionRunPort } from "./agent/types.js";
 // Named bundles of ZERO_FEATURE_* vars — the documented way to enable the
-// full FP moat for an A/B run. See `agent/feature-presets.ts`.
+// full FP moat for an A/B run. See `config/feature-presets.ts`.
 export {
   FEATURE_PRESETS,
   resolveFeaturePreset,
-} from "./agent/feature-presets.js";
+} from "./config/feature-presets.js";
 export {
   scoreEvidence,
 } from "./agent/egats.js";
@@ -308,11 +308,11 @@ export * from "./engine-service.js";
 
 export * from "./report-export.js";
 
-export { sanitizedEnv } from "./agent/sanitized-env.js";
+export { sanitizedEnv } from "./shared/sanitized-env.js";
 
 export {
   observeExecutionResources,
-} from "./agent/execution-resource-registry.js";
+} from "./shared/execution-resource-registry.js";
 
 export {
   parseFlag,

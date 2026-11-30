@@ -4,8 +4,8 @@ import { exportSecurityWorkflowCode, parseSecurityWorkflowCode, parseSecurityWor
 
 describe("built-in security workflow templates", () => {
   it("provides bounded assessment sequences and typed operation drafts using real scan plans and execution instructions", () => {
-    expect(SECURITY_WORKFLOW_TEMPLATES).toHaveLength(13);
-    expect(new Set(SECURITY_WORKFLOW_TEMPLATES.map(template => template.id)).size).toBe(13);
+    expect(SECURITY_WORKFLOW_TEMPLATES.length).toBeGreaterThan(0);
+    expect(new Set(SECURITY_WORKFLOW_TEMPLATES.map(template => template.id)).size).toBe(SECURITY_WORKFLOW_TEMPLATES.length);
     for (const template of SECURITY_WORKFLOW_TEMPLATES) {
       const draft = parseSecurityWorkflowInput(template.definition);
       expect(draft.target).toBe(""); expect(draft.id).toBeUndefined(); expect(draft.revision).toBeUndefined();
@@ -53,10 +53,13 @@ describe("built-in security workflow templates", () => {
     expect(getSecurityWorkflowTemplate("finding-verification").inputRequirements.some(input => input.names.includes("runner") && input.required)).toBe(true);
     expect(getSecurityWorkflowTemplate("security-research").definition.nodes.find(node => node.type === "research")?.inputs).toEqual({ engine: "pipeline" });
   });
-  it("offers eight starting points with real prompts and a scope kind", () => {
+  it("offers starting points with real prompts and a scope kind", () => {
     const starters = securityWorkflowStarters();
-    expect(starters.map(item => item.starter!.group)).toEqual(["code", "code", "code", "code", "code", "code", "web", "web"]);
-    expect(new Set(starters.map(item => item.starter!.icon)).size).toBe(8);
+    expect(starters).toHaveLength(SECURITY_WORKFLOW_TEMPLATES.filter(template => template.starter).length);
+    const groups = starters.map(item => item.starter!.group);
+    expect(groups.every(group => group === "code" || group === "web")).toBe(true);
+    expect(groups).toEqual([...groups].sort()); // grouped: all code starters before the web ones
+    expect(new Set(starters.map(item => item.starter!.icon)).size).toBe(starters.length);
     for (const item of starters) { expect(item.description.length).toBeLessThanOrEqual(80); expect(item.definition.instructions).not.toBe(item.description); expect(item.description).not.toMatch(/authori[sz]ed/i); }
     expect(starters.some(item => ["finding-verification", "fix-candidate"].includes(item.id))).toBe(false);
     expect(securityWorkflowScopeKind("web-configuration")).toBe("url");

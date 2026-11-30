@@ -864,7 +864,7 @@ export class SentinelRunner {
 
   /**
    * Pull request runs execute in the repository's checked-out folder. Shell commands get the
-   * allowlisted environment (no provider keys or tokens; see agent/sanitized-env.ts). Under the SmolVM execution profile
+   * allowlisted environment (no provider keys or tokens; see shared/sanitized-env.ts). Under the SmolVM execution profile
    * the console gateway already runs every thread in the sandbox; otherwise the run is on the host and says so.
    */
   #executionNote(checkout: string | undefined, kind = "github-pr"): string {

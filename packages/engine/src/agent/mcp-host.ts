@@ -1,4 +1,4 @@
-import { beginExecutionResource } from "./execution-resource-registry.js";
+import { beginExecutionResource } from "../shared/execution-resource-registry.js";
 /**
  * MCP client host — the networked half of the MCP client.
  *
@@ -21,7 +21,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 
-import { DEFAULT_DECL, parseSandboxDecl, planSandbox, TRUSTED_INTERPRETER_NAMES, type SandboxDecl } from "../plugins/extensions/sandbox/index.js";
+import { DEFAULT_DECL, parseSandboxDecl, planSandbox, TRUSTED_INTERPRETER_NAMES, type SandboxDecl } from "../sandbox/index.js";
 import type { ToolDefinition, ToolResult } from "./types.js";
 import {
   isSafeMcpServerId,

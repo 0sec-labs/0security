@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ExtensionRunPort } from "../../agent/types.js";
 import { BASE_ENV } from "./core/env.js";
-import { planSandbox, TRUSTED_INTERPRETER_NAMES, type TrustedInterpreter } from "./sandbox/index.js";
+import { planSandbox, TRUSTED_INTERPRETER_NAMES, type TrustedInterpreter } from "../../sandbox/index.js";
 import type { ConnectionSecrets, ExtensionStore } from "./ports.js";
 import { loadable, type LoadedExtension } from "./runtime.js";
 

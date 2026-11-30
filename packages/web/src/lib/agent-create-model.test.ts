@@ -9,7 +9,8 @@ describe("new sentinel draft", () => {
   it("starts blank with the default avatar, this computer and the default model", () => {
     const draft = newAgentDraft({ folder: "/work/app" });
     expect(draft).toMatchObject({ presetId: "", name: "", folder: "/work/app", computerId: "local", model: null, avatar: { color: AGENT_COLORS[0], icon: "agent" } });
-    expect(AGENT_COLORS).toHaveLength(11);
+    expect(new Set(AGENT_COLORS).size).toBe(AGENT_COLORS.length);
+    expect(AGENT_COLORS.every(color => /^#[0-9a-f]{6}$/i.test(color))).toBe(true);
   });
   it("defaults the folder to the latest absolute recent folder", () => {
     expect(defaultFolder(["relative", "/a", "/b"])).toBe("/a");

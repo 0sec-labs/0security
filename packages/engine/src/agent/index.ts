@@ -18,14 +18,14 @@ export type {
   ToolHealthTrackerOptions,
 } from "./tool-health.js";
 export { discoveryPrompt, attackPrompt, verifyPrompt, reportPrompt, sourceVerifyPrompt, researchPrompt, blindVerifyPrompt } from "./prompts.js";
-export { features } from "./features.js";
+export { features } from "../config/features.js";
 export {
   FEATURE_PRESETS,
   applyFeaturePreset,
   applyFeaturePresetFromEnv,
   resolveFeaturePreset,
-} from "./feature-presets.js";
-export type { FeaturePresetName, PresetApplication } from "./feature-presets.js";
+} from "../config/feature-presets.js";
+export type { FeaturePresetName, PresetApplication } from "../config/feature-presets.js";
 export { estimateCost } from "./cost.js";
 export { PLAYBOOKS, detectPlaybooks, buildPlaybookInjection } from "./playbooks.js";
 export {

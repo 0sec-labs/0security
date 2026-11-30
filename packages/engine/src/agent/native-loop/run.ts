@@ -12,7 +12,7 @@ import { toNativeToolDef } from "../native-tooldef.js";
 import { ToolExecutor, getToolsForRole, getPackToolDefinitions, TOOL_DEFINITIONS } from "../tools.js";
 import { DeferredToolRegistry } from "../deferred-tools.js";
 import { ToolHealthTracker } from "../tool-health.js";
-import { features } from "../features.js";
+import { features } from "../../config/features.js";
 import { LootLedger } from "../loot.js";
 import { DriftMonitor } from "../drift.js";
 import { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";

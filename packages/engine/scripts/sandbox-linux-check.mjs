@@ -7,7 +7,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { detectSandbox, planSandbox } from "../dist/plugins/extensions/sandbox/index.js";
+import { detectSandbox, planSandbox } from "../dist/sandbox/index.js";
 
 const status = detectSandbox();
 console.log("detect:", JSON.stringify({ backend: status.backend, bwrap: status.bwrap.detail }));

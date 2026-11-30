@@ -39,7 +39,7 @@ and [architecture guide](https://github.com/0sec-labs/0security/blob/main/docs/d
 
 ## Feature flags
 
-Feature flags are declared in `src/agent/features.ts`. Each flag maps to a
+Feature flags are declared in `src/config/features.ts`. Each flag maps to a
 `ZERO_FEATURE_<NAME>` environment variable. The `@0/cli` `scan` command
 has no flag for them; set the environment variable before running it:
 
@@ -48,14 +48,14 @@ env ZERO_FEATURE_WEB_SEARCH=0 0security scan ./app
 env ZERO_FEATURE_PRESET=fp-moat ZERO_FEATURE_POV_GATE=0 0security scan ./app
 ```
 
-Use the exact environment-variable suffix from `src/agent/features.ts`, not a
+Use the exact environment-variable suffix from `src/config/features.ts`, not a
 guessed camelCase property name. The current feature properties are getters:
 they re-read the environment when accessed. Explicit `0` or `false` disables a
 flag; an unset flag uses its declared default (or a recognized preset).
 Enabling a flag does not bypass tool availability or
 workflow-specific prerequisites.
 
-Named presets (e.g. `fp-moat`) are defined in `src/agent/feature-presets.ts`.
+Named presets (e.g. `fp-moat`) are defined in `src/config/feature-presets.ts`.
 Applying a preset never overwrites a flag already set in the environment.
 
 ## Playbooks

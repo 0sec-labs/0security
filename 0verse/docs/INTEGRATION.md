@@ -62,10 +62,10 @@ those variables must be configured in its own launch environment; use the
 standalone Python/CLI workflow for advanced execution and model configuration.
 Do not interpret missing-backend output as a clean security result.
 
-Sources: `packages/engine/src/agent/features.ts`,
+Sources: `packages/engine/src/config/features.ts`,
 `packages/engine/src/agent/tools.ts::analyzeBinary`,
 `packages/engine/src/agent/tools/0verse.ts`, and
-`packages/engine/src/agent/sanitized-env.ts` (paths relative to the monorepo root).
+`packages/engine/src/shared/sanitized-env.ts` (paths relative to the monorepo root).
 
 ---
 

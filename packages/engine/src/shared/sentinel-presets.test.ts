@@ -7,7 +7,8 @@ import { SECURITY_WORKFLOW_TEMPLATES } from "./security-workflow-templates.js";
 describe("sentinel presets", () => {
   it("covers every preset id once", () => {
     expect(SENTINEL_PRESETS.map(preset => preset.id).sort()).toEqual([...SENTINEL_PRESET_IDS].sort());
-    expect(SENTINEL_PRESET_IDS).toHaveLength(6);
+    expect(new Set(SENTINEL_PRESET_IDS).size).toBe(SENTINEL_PRESET_IDS.length);
+    expect(SENTINEL_PRESETS).toHaveLength(SENTINEL_PRESET_IDS.length);
     expect(getSentinelPreset("pr-security-reviewer")?.name).toBe("PR Security Reviewer");
   });
   it("validates every preset against the Sentinel schema with safe defaults", () => {

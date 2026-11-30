@@ -25,7 +25,7 @@ test("each binary is copied to the 0security name and checksums.txt lists both s
     const names = platforms.flatMap((p) => [`0-${p}`, `0security-${p}`, `foxguard-${p}`]);
     assert.deepEqual(readdirSync(dir).sort(), [...names, "checksums.txt"].sort());
     const lines = readFileSync(join(dir, "checksums.txt"), "utf8").trim().split("\n");
-    assert.equal(lines.length, 12);
+    assert.equal(lines.length, names.length); // one checksum line per staged binary
     for (const p of platforms) {
       const oldBytes = readFileSync(join(dir, `0-${p}`));
       assert.deepEqual(readFileSync(join(dir, `0security-${p}`)), oldBytes);
