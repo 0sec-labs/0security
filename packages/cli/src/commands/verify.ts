@@ -7,7 +7,7 @@
  * false-positive verdict that cites a concrete control, that the thread is highly confident in, and whose claim matched
  * the code.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
@@ -143,7 +143,12 @@ export const defaultVerifyDeps: VerifyDeps = {
     const root = resolve(folder);
     const full = resolve(root, relative);
     if (full !== root && !full.startsWith(root + sep)) return false;
-    try { return statSync(join(root, relative)) !== undefined; } catch { return false; }
+    // The real path must stay inside the folder too: a symlink must not make a file outside it count as the control.
+    try {
+      const real = realpathSync(full);
+      const realRoot = realpathSync(root);
+      return (real === realRoot || real.startsWith(realRoot + sep)) && statSync(real) !== undefined;
+    } catch { return false; }
   },
   now: () => new Date(),
   metrics: record => appendRunMetric(record),
