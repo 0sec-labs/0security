@@ -10,12 +10,12 @@ export const RELEASES: readonly Release[] = [
   {
     version: "0.47.0",
     date: "2026-11-29",
-    title: "Faster scans, clearer refusals, safer CI templates",
-    summary: "Scans can run more batches at once and slow down together when a provider rate-limits. A model that refuses security work is reported as a refusal, not an empty scan. The CI templates check what they download.",
+    title: "Faster scans, red-team checks, clearer refusals, safer CI",
+    summary: "Scans can run more batches at once and slow down together when a provider rate-limits. 0security can test an agent with red-team generators and an eval runner, and a scan can write a sheet for judging findings by hand. A model that refuses security work is reported as a refusal, and a hostile .gitignore or lockfile can no longer hang a scan.",
     highlights: [
-      { icon: "Gauge", title: "Faster, calmer scans", text: "scan --concurrency accepts up to 8 batches. A rate limit on one request now holds back every request to that provider for the wait it asked for." },
-      { icon: "Bug", title: "Better reports and variant hunts", text: "The scan report lists the helper threads a scan started. The variant hunt builds its list of sites in code before the model runs, and no longer repeats a batch past its budget." },
-      { icon: "ShieldCheck", title: "CI templates check downloads", text: "The Bitbucket, Jenkins, Azure Pipelines and GitLab templates check install.sh and helper scripts against a SHA-256 and stop on a mismatch." },
+      { icon: "Gauge", title: "Faster, calmer scans", text: "scan --concurrency accepts up to 8 batches. A rate limit on one request now holds back every request to that provider for the wait it asked for. The scan report lists the helper threads a scan started." },
+      { icon: "ShieldAlert", title: "Red-team checks and evaluation sheets", text: "0security redteam has test generators, attack strategies and multi-turn attackers, and 0security eval runs suites of paired security and utility cases. scan --evaluation-sheet writes a folder for judging findings by hand." },
+      { icon: "ShieldCheck", title: "Safer scanning and CI", text: "The CI templates check install.sh and helper scripts against a SHA-256 and stop on a mismatch. A repository's own .gitignore and a hostile lockfile are parsed in linear time, so they cannot hang a scan. findings verify --apply suppresses only on a high-confidence verdict that matches the code." },
       { icon: "ListChecks", title: "Clearer when a model refuses", text: "A refusal from a provider is reported as a provider refusal that names the model, not as an empty scan. Our own CI no longer counts as installs in the anonymous usage numbers." },
     ],
   },
