@@ -76,6 +76,11 @@ export function checkNoNpmPublish(root) {
       if (!/startsWith\(github\.ref,\s*'refs\/tags\/'\)/.test(body) || !/!inputs\.dry_run/.test(body)) {
         errors.push(`${rel}: the ${PUBLISH_JOB} job must run only for a tag push or a non-dry-run dispatch.`);
       }
+      // A manual dispatch runs the workflow file of the ref it is started from, so it must be restricted to main or a tag:
+      // a writable branch with an edited copy of this workflow must never reach `npm publish` with id-token.
+      if (!/workflow_dispatch'\s*&&\s*!inputs\.dry_run\s*&&\s*\(github\.ref\s*==\s*'refs\/heads\/main'\s*\|\|\s*startsWith\(github\.ref,\s*'refs\/tags\/'\)\)/.test(body)) {
+        errors.push(`${rel}: the ${PUBLISH_JOB} job's manual dispatch must be limited to main or a tag (github.ref), never an arbitrary branch.`);
+      }
     }
   }
 

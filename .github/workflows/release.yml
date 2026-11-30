@@ -359,7 +359,7 @@ jobs:
     # this). It stays off until the repository variable NPM_PUBLISH_ENABLED is "true", which is set
     # after every package is registered with npm for this workflow.
     needs: [release]
-    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
+    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
     # Runs in the `npm-publish` deployment environment so a maintainer can add required reviewers
     # (and restrict it to tags) in the repository settings without changing this file.
     environment: npm-publish

@@ -7,7 +7,7 @@ import { checkNoNpmPublish } from "./check-no-npm-publish.mjs";
 
 const GOOD_JOB = `  npm-publish:
     needs: [release]
-    if: \${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
+    if: \${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))) }}
     environment: npm-publish
     permissions:
       contents: read
@@ -56,7 +56,9 @@ test("the publish job must use trusted publishing, no secrets, the enable variab
   const without = (pattern) => checkNoNpmPublish(repo({ "release.yml": release("", GOOD_JOB.replace(pattern, "")) }));
   assert.ok(without("      id-token: write\n").some((e) => e.includes("id-token: write")));
   assert.ok(without("vars.NPM_PUBLISH_ENABLED == 'true' && ").some((e) => e.includes("NPM_PUBLISH_ENABLED")));
-  assert.ok(without(" || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)").some((e) => e.includes("only for a tag push")));
+  assert.ok(without(" || (github.event_name == 'workflow_dispatch' && !inputs.dry_run && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')))").some((e) => e.includes("only for a tag push")));
+  // The manual dispatch arm must name main or a tag: dropping the ref restriction is an error.
+  assert.ok(without(" && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))").some((e) => e.includes("limited to main or a tag")));
   const withSecret = GOOD_JOB.replace("steps:", "env:\n      X: ${{ secrets.ANYTHING }}\n    steps:");
   assert.ok(checkNoNpmPublish(repo({ "release.yml": release("", withSecret) })).some((e) => e.includes("must not use secrets")));
 });
