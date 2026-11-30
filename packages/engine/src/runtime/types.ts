@@ -10,10 +10,10 @@ export interface SubagentModelSelection {
 }
 
 export interface GrantedProviderTransport {
-  readonly provider: "chatgpt-codex";
+  readonly provider: import("./workbench-provider-broker.js").WorkbenchBrokerProvider;
   readonly models: readonly string[];
   readonly identity: string;
-  request(envelope: { provider: "chatgpt-codex"; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
+  request(envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
 }
 export type CyberAccessProgram = "standard" | "daybreak_blue" | "daybreak_red";
 

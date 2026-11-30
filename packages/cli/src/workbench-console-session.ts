@@ -25,13 +25,13 @@ interface WorkbenchExecutionSnapshot {
   runId?: string; workspacePath?: string; guestWorkspacePath?: string; imageDigest?: string; cpus?: number; memoryMb?: number; message?: string;
 }
 export interface WorkbenchProviderTransport {
-  provider: "chatgpt-codex"; models: readonly string[];
-  request(envelope: { provider: "chatgpt-codex"; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
+  provider: import("@0/engine").WorkbenchBrokerProvider; models: readonly string[];
+  request(envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
   close?(): Promise<void>;
 }
 interface WorkbenchControllerOptions {
   workbench: WorkbenchConfig;
-  selection: { model: string; provider?: "chatgpt-codex"; contextWindowTokens?: number | null; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean };
+  selection: { model: string; provider?: import("@0/engine").WorkbenchBrokerProvider; contextWindowTokens?: number | null; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean };
   provider: WorkbenchProviderTransport;
   network: boolean;
   onExecution?: (snapshot: WorkbenchExecutionSnapshot) => void;
@@ -52,7 +52,7 @@ export interface WorkbenchConsoleSessionOptions extends WorkbenchControllerOptio
 const EVENTS = new Set(["onHarnessUpdate", "onAssistantDelta", "onReasoningDelta", "onToolStart", "onToolResult", "onUsage", "onNotice", "onCompaction", "onRetry"]);
 const DECISIONS = new Set(["approveTool", "askOperator", "historyList", "historyRead", "sourceLessons", "workflowList", "workflowSave", "workflowEditorRead", "workflowInvoke", "skillRead", "skillCreate", "skillSave", "skillCopy", "skillEditorRead"]);
 function validateOptions(options: WorkbenchControllerOptions): void {
-  if (options.provider.provider !== "chatgpt-codex" || (options.selection.provider && options.selection.provider !== "chatgpt-codex") || !options.provider.models.includes(options.selection.model)) throw new Error("Workbench requires an explicit host provider/model grant");
+  if ((options.selection.provider && options.selection.provider !== options.provider.provider) || !options.provider.models.includes(options.selection.model)) throw new Error("Workbench requires an explicit host provider/model grant");
   for (const model of Object.values(options.selection.agentModels ?? {})) if (model !== "auto" && !options.provider.models.includes(model)) throw new Error("Workbench worker model is outside the host provider grant");
   for (const [name, value, max] of [["lifetimeMs", options.lifetimeMs ?? 30 * 60_000, 60 * 60_000], ["idleMs", options.idleMs ?? 5 * 60_000, 15 * 60_000]] as const) if (!Number.isSafeInteger(value) || value < 1000 || value > max) throw new Error(`Invalid workbench ${name}`);
 }
@@ -104,10 +104,10 @@ class Controller {
       const reader = new WorkbenchFrameReader(); const launch = guestCommand(this.options, this.cli);
       this.done = runSmolvmWorkbench({ image: this.options.workbench.image, stateRoot: this.options.workbench.stateRoot, workspaceRoot: this.workspace,
         onStartupProgress: message => this.status("pending", message),
-        command: launch.command, environment: { ZERO_PROVIDER: "chatgpt-codex", DO_NOT_TRACK: "1" }, network: this.options.network,
+        command: launch.command, environment: { ZERO_PROVIDER: this.options.provider.provider, ZERO_WORKBENCH_PROVIDER: this.options.provider.provider, DO_NOT_TRACK: "1" }, network: this.options.network,
         tty: false, cpus: this.options.workbench.cpus, memoryMb: this.options.workbench.memoryMb, storageGb: this.options.workbench.storageGb,
         approvedImages: this.options.workbench.approvedImages, signal: this.abort.signal, workspaceMode: "snapshot", artifactDirectory: artifacts,
-        readOnlyMounts: [...(launch.mounts ?? [])], transport: { initialInput: encodeWorkbenchFrame({ type: "init", ...this.init, guestSettings: this.options.guestSettings, selection: { ...this.options.selection, provider: "chatgpt-codex" } }), onReady: input => { this.input = input; }, onStdout: data => reader.push(data, frame => this.dispatch(frame)), onStderr: data => { this.startupStderr = (this.startupStderr + data).slice(-4096); } },
+        readOnlyMounts: [...(launch.mounts ?? [])], transport: { initialInput: encodeWorkbenchFrame({ type: "init", ...this.init, guestSettings: this.options.guestSettings, selection: { ...this.options.selection, provider: this.options.provider.provider } }), onReady: input => { this.input = input; }, onStdout: data => reader.push(data, frame => this.dispatch(frame)), onStderr: data => { this.startupStderr = (this.startupStderr + data).slice(-4096); } },
       });
       void this.done.then(async result => {
         const error = new Error((result.error ?? "Workbench VM exited") + (!this.guestReady && this.startupStderr.trim() ? `: ${this.startupStderr.trim()}` : ""));
@@ -140,11 +140,11 @@ class Controller {
   }
   private async provider(frame: WorkbenchFrame): Promise<void> {
     if (!frame.id || this.providers.size >= 4 || this.providers.has(frame.id)) { this.abort.abort(new Error("Invalid guest provider request")); return; }
-    const envelope = frame.envelope as { provider: "chatgpt-codex"; model: string; body: unknown };
+    const envelope = frame.envelope as { provider: string; model: string; body: unknown };
     const abort = new AbortController(); this.providers.set(frame.id, abort);
     const cancel = () => abort.abort(); this.abort.signal.addEventListener("abort", cancel, { once: true });
     try {
-      if (!envelope || envelope.provider !== "chatgpt-codex" || !this.options.provider.models.includes(envelope.model) || typeof envelope.body !== "string") throw new Error("Invalid guest provider envelope");
+      if (!envelope || envelope.provider !== this.options.provider.provider || !this.options.provider.models.includes(envelope.model) || typeof envelope.body !== "string") throw new Error("Invalid guest provider envelope");
       const response = await this.options.provider.request({ provider: envelope.provider, model: envelope.model, body: envelope.body as string }, abort.signal);
       this.write({ type: "provider-headers", id: frame.id, status: response.status, contentType: response.headers.get("content-type") ?? "text/event-stream" });
       let bytes = 0;
@@ -335,7 +335,7 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
       webSearchEnabled = enabled; serial.webSearchEnabled = enabled;
     },
     configureWorkspace(path) { if (realpathSync(path) !== workspace) throw new Error("The SmolVM workspace grant is fixed for this chat; start a new chat to change it"); },
-    reconfigureRuntime(selection) { if (selection.env !== undefined || (selection.provider && selection.provider !== "chatgpt-codex") || (selection.model && !options.provider.models.includes(selection.model)) || Object.values(selection.agentModels ?? {}).some(model => model !== "auto" && !options.provider.models.includes(model))) throw new Error("Runtime selection is outside workbench provider grant");
+    reconfigureRuntime(selection) { if (selection.env !== undefined || (selection.provider && selection.provider !== options.provider.provider) || (selection.model && !options.provider.models.includes(selection.model)) || Object.values(selection.agentModels ?? {}).some(model => model !== "auto" && !options.provider.models.includes(model))) throw new Error("Runtime selection is outside workbench provider grant");
       Object.assign(options.selection, selection); if (controller.done) queue("reconfigure", selection); },
     clearConversation() { messages = []; checkpoint = undefined; sourceContext = undefined; if (!controller.done) { serial.initialMessages = []; delete serial.initialCheckpoint; } else queue("clear"); },
     async send(text, callbacks, sendOptions) {

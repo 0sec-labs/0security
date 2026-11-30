@@ -3,7 +3,7 @@ import { resolveInvocation } from "./command-grammar.js";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { homeStateDir } from "@0/engine/shared";
-import { ANALYTICS_LEVEL_ENV, getSmolvmWorkbenchStatus, isAdmittedSmolvmWorkbench, levelAtLeast, resolveAnalyticsLevel, createConsoleRuntime, createWorkbenchProviderBroker } from "@0/engine";
+import { ANALYTICS_LEVEL_ENV, getSmolvmWorkbenchStatus, isAdmittedSmolvmWorkbench, isWorkbenchBrokerProvider, levelAtLeast, resolveAnalyticsLevel, createConsoleRuntime, createWorkbenchProviderBroker } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage, SmolvmWorkbenchResult } from "@0/engine";
 import { currentWorkbenchAssets } from "./workbench-assets.js";
 import { mapWorkbenchCliArguments } from "./workbench-console-protocol.js";
@@ -57,7 +57,9 @@ export function normalizeWorkbenchConfig(raw: unknown): WorkbenchConfig {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("Invalid workbench operator choices.");
   const config = raw as Record<string, unknown>;
   if (config.github === true) throw new Error("GitHub credential forwarding is not supported by the isolated workbench. Revoke the GitHub grant before launch.");
-  if (Array.isArray(config.providers) && config.providers.some(provider => provider !== "chatgpt-codex")) throw new Error("The isolated workbench currently supports only host-brokered chatgpt-codex grants.");
+  if (Array.isArray(config.providers) && config.providers.some(provider => !isWorkbenchBrokerProvider(provider))) {
+    throw new Error("The isolated workbench supports only host-brokered provider grants listed by doctor workbench providers.");
+  }
   const approvedImages: SmolvmWorkbenchApprovedImage[] = [];
   if (config.approvedImages !== undefined) {
     if (!Array.isArray(config.approvedImages)) throw new Error("Invalid workbench sandbox image catalog.");
@@ -172,12 +174,14 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   const modelArgument = modelIndex >= 0 ? args[modelIndex + 1] : args.find(argument => argument.startsWith("--model="))?.slice("--model=".length);
   const runtime = createConsoleRuntime({ model: modelArgument });
   const providerId = runtime.resolvedProvider();
-  if (providerId !== "chatgpt-codex" || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered chatgpt-codex provider. Host fallback is refused.");
+  if (!isWorkbenchBrokerProvider(providerId) || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   const model = runtime.resolvedModel();
   const routing = runtime.modelSelection();
+  const route = runtime.workbenchBrokerRoute();
   const broker = createWorkbenchProviderBroker({ provider: providerId,
     models: [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])],
     resolveCredentials: runtime.workbenchCredentialResolver(),
+    baseUrl: route.baseUrl, wireApi: route.wireApi,
   });
   const network = workbenchNetworkEnabled();
   const controller = new AbortController();

@@ -256,7 +256,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   }
 
   workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> {
-    throw new Error("Host workbench credential broker requires a captured chatgpt-codex account");
+    throw new Error("Host workbench credential broker requires a captured provider credential");
+  }
+  workbenchBrokerRoute(): { baseUrl: string; wireApi: "responses" | "chat_completions" | "anthropic_messages" | "google_generate_content" } {
+    throw new Error("Host workbench credential broker requires a captured provider credential");
   }
 
   setCyberAccessProgram(value: CyberAccessProgram | null): void {

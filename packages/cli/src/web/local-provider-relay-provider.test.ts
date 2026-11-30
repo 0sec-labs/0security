@@ -6,7 +6,7 @@ import { createLocalRelayProvider } from "./local-provider-relay.js";
 
 beforeEach(() => {
   vi.clearAllMocks();
-  fixture.createRuntime.mockResolvedValue({ runtime: { resolvedProvider: () => "chatgpt-codex", resolvedModel: () => "selected", modelSelection: () => ({ agentModels: { audit: "auto", verify: "worker-model" } }), workbenchCredentialResolver: () => fixture.credentials }, info: { configured: true, diagnostics: { valid: true }, model: "selected" } });
+  fixture.createRuntime.mockResolvedValue({ runtime: { resolvedProvider: () => "chatgpt-codex", resolvedModel: () => "selected", modelSelection: () => ({ agentModels: { audit: "auto", verify: "worker-model" } }), workbenchCredentialResolver: () => fixture.credentials, workbenchBrokerRoute: () => ({ baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses" }) }, info: { configured: true, diagnostics: { valid: true }, model: "selected" } });
   fixture.createBroker.mockImplementation(options => ({ grant: { provider: options.provider, models: options.models, protocol: 1, limits: {} }, request: vi.fn(), close: vi.fn() }));
 });
 it("binds exact local model routing to a private credential resolver without serializing credentials", async () => {

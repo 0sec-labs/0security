@@ -10,16 +10,17 @@ import { diag } from "../../diagnostics/channel.js";
 import { MESSAGE_CACHE_BREAKPOINTS, planMessageBreakpoints, providerSupportsPromptCache, readCacheUsage, withCacheControl, type WireBlock } from "../prompt-cache.js";
 import { type CodexCatalogModel } from "../codex-models.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
+import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
 import { completionTokenLimit, isWireBlockArray, parseResponsesFunctionCall, readChatUsage, readGoogleUsage, readResponsesCachedTokens, readResponsesUsage, safeParseJson } from "./usage-parsing.js";
 import { appendNativeTrace, logProviderStartup } from "./startup-log.js";
 import { modelFetch } from "./transport.js";
 import { providerRefusalMessage } from "../../shared/provider-refusal.js";
 import { OperatorAbortError, QuotaExhaustedError, classifyTransportFailure, composeCallAbort, delayWithAbort, providerRefusalOf, isRetryableHttpStatus, llm429MaxRetries, llm429MaxRetryWaitMs, llmMaxRetries, llmMaxRetryWaitMs, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, llmStreamMaxAttempts, noteRateLimitCooldown, parseRetryAfterMs, parseUsageLimitReached, retryAfterMsFromHeaders, retryBackoffMs, retryNoticeFor, notifyRetry, withRetryListener, shouldRetryNativeStream, sleepWithAbort, streamRetryBackoffMs, waitForRateLimitCooldown, type CallAbort, unknownTransportOutcome } from "./retry.js";
-import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi, zaiThinkingBudget } from "./provider-config.js";
+import { BEDROCK_CREDENTIAL_CHAIN_MARKER, CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi, zaiThinkingBudget } from "./provider-config.js";
 import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "./fallback.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "./codex-auth.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
-import { assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "./azure-entra.js";
+import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "./azure-entra.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, detectProvider, providerForModel, type ApiRuntimeDiagnostics } from "./provider-detect.js";
 
 let googleFunctionCallSequence = 0;
@@ -77,7 +78,7 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
   private requestAdmissionIdentity?: string;
   private codexAuthState?: ChatGptCodexAuthState;
   private grantedProviderTransport?: RuntimeConfig["providerTransport"];
-  private workbenchProviderProxy?: { url: string; model: string };
+  private workbenchProviderProxy?: { url: string; model: string; provider: ApiProvider };
   private siwcConnection?: SiwcConnection;
   private siwcModels?: Promise<ReadonlySet<string>>;
   private provider!: ApiProvider;
@@ -213,12 +214,16 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
     this.grantedProviderTransport = config.providerTransport;
     if (config.providerTransport) {
       const grant = config.providerTransport;
-      if (grant.provider !== "chatgpt-codex" || (config.provider && config.provider !== grant.provider) || !config.model || !grant.models.includes(config.model)) throw new Error("Model is outside the explicit provider transport grant");
+      if ((config.provider && config.provider !== grant.provider) || !config.model || !grant.models.includes(config.model)) throw new Error("Model is outside the explicit provider transport grant");
       for (const model of Object.values(config.agentModels ?? {})) if (model !== "auto" && !grant.models.includes(model)) throw new Error("Worker model is outside the explicit provider transport grant");
       this.env = Object.freeze({ ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" });
       this.workbenchProviderProxy = undefined; this.azureConfig = parseCodexAzureConfig({});
       this.fallbackChain = []; this.fallbackIndex = 0; this.provider = grant.provider; this.apiKey = "";
-      this.baseUrl = "https://provider-relay.invalid"; this.wireApi = "responses"; this.model = config.model;
+      this.baseUrl = "https://provider-relay.invalid";
+      this.wireApi = grant.provider === "chatgpt-codex" || grant.provider === "deepseek" ? "responses"
+        : grant.provider === "anthropic" || grant.provider === "z-ai" || grant.provider === "kimi" ? "anthropic_messages"
+        : "chat_completions";
+      this.model = config.model;
       this.codexAuthState = undefined; this.reasoningEffort = undefined;
       this.serverCompactionTokens = config.serverCompactionTokens === undefined ? undefined : Math.max(1000, config.serverCompactionTokens); return;
     }
@@ -504,11 +509,40 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
    * later logins or runtime reconfiguration. Never serialize the closure or
    * its result into guest admission, workspace files or environment. */
   workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> {
-    const state = this.codexAuthState;
-    if (this.workbenchProviderProxy || this.provider !== "chatgpt-codex" || !state) {
-      throw new Error("Host workbench credential broker requires a captured chatgpt-codex account");
+    if (this.workbenchProviderProxy) {
+      throw new Error("Host workbench credential broker requires a captured provider credential");
     }
-    return () => refreshChatGptCodexAuthState(state);
+    if (this.provider === "chatgpt-codex") {
+      const state = this.codexAuthState;
+      if (!state) throw new Error("Host workbench credential broker requires a captured chatgpt-codex account");
+      return () => refreshChatGptCodexAuthState(state);
+    }
+    if (this.provider === "chatgpt-plan") {
+      throw new Error("Host workbench credential broker does not support chatgpt-plan SIWC credentials");
+    }
+    if (this.provider === "bedrock" && this.apiKey === BEDROCK_CREDENTIAL_CHAIN_MARKER) {
+      throw new Error("Host workbench credential broker requires an explicit Bedrock bearer token; the AWS credential chain stays on the host SDK path");
+    }
+    if (this.provider === "azure" && this.apiKey === AZURE_ENTRA_PLACEHOLDER) {
+      const tokens = this.entraTokens;
+      if (!tokens) throw new Error("Host workbench credential broker requires a captured Azure Entra token source");
+      return async () => ({ accessToken: await tokens.getToken(), accountId: "entra" });
+    }
+    const apiKey = this.apiKey;
+    if (!apiKey || apiKey === WORKBENCH_CREDENTIAL_PLACEHOLDER) {
+      throw new Error(`Host workbench credential broker requires a captured ${this.provider} credential`);
+    }
+    return async () => ({ accessToken: apiKey });
+  }
+
+  /** Host-resolved upstream route for the provider broker. Never serialize into guest admission. */
+  workbenchBrokerRoute(): { baseUrl: string; wireApi: WireApi } {
+    if (this.workbenchProviderProxy) throw new Error("Host workbench credential broker requires a captured provider credential");
+    if (this.provider === "chatgpt-codex") return { baseUrl: CODEX_API_ENDPOINT, wireApi: "responses" };
+    if (!this.baseUrl || this.baseUrl.includes("provider-relay.invalid") || this.baseUrl.startsWith("http://127.0.0.1")) {
+      throw new Error("Host workbench credential broker requires a captured upstream base URL");
+    }
+    return { baseUrl: this.baseUrl, wireApi: this.wireApi };
   }
 
 
@@ -644,7 +678,7 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
   accessibleProviders(): ApiProvider[] {
     if (this.siwcConnection) return ["chatgpt-plan"];
     if (this.grantedProviderTransport) return [this.grantedProviderTransport.provider];
-    if (this.workbenchProviderProxy) return ["chatgpt-codex"];
+    if (this.workbenchProviderProxy) return [this.workbenchProviderProxy.provider];
     const out: ApiProvider[] = [];
     for (const provider of Object.keys(DEFAULT_PROVIDER_MODELS) as ApiProvider[]) {
       const probeModel = DEFAULT_PROVIDER_MODELS[provider] || "probe";
@@ -1364,7 +1398,7 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
         // provider config / ZERO_* env), never user/attacker input; same
         // trusted endpoint the client already POSTed to, now wrapped in retry.
         // foxguard: ignore[js/no-ssrf]
-        res = this.grantedProviderTransport ? await this.grantedProviderTransport.request({ provider: "chatgpt-codex", model: this.model, body }, signal) : this.workbenchProviderProxy ? await fetch(this.workbenchProviderProxy.url, {
+        res = this.grantedProviderTransport ? await this.grantedProviderTransport.request({ provider: this.provider, model: this.model, body }, signal) : this.workbenchProviderProxy ? await fetch(this.workbenchProviderProxy.url, {
           method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider: this.provider, model: this.model, body }), signal,
         }) : await modelFetch(this.buildUrl(), {

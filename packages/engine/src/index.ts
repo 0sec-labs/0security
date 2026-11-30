@@ -298,9 +298,14 @@ export {
 } from "./runtime/smolvm-broker.js";
 export {
   createWorkbenchProviderBroker,
+  isWorkbenchBrokerProvider,
+  WORKBENCH_BROKER_PROVIDERS,
+  WORKBENCH_CREDENTIAL_PLACEHOLDER,
 } from "./runtime/workbench-provider-broker.js";
 export type {
   WorkbenchProviderGrant,
+  WorkbenchBrokerProvider,
+  WorkbenchProviderCredentials,
 } from "./runtime/workbench-provider-broker.js";
 
 // Transport-independent workflow execution and owned lifecycle.

@@ -39,7 +39,8 @@ describe("workbench authority boundary", () => {
     const choices = { schemaVersion: 1, image: "/approved.tar", imageDigest: "sha256:" + "a".repeat(64), stateRoot: "/private/workbench", providers: ["chatgpt-codex"], github: false, cpus: 2, memoryMb: 2048, storageGb: 4 };
     expect(normalizeWorkbenchConfig(choices).providers).toEqual(["chatgpt-codex"]);
     expect(() => normalizeWorkbenchConfig({ ...choices, github: true })).toThrow("GitHub credential forwarding");
-    expect(() => normalizeWorkbenchConfig({ ...choices, providers: ["openai"] })).toThrow("only host-brokered");
+    expect(normalizeWorkbenchConfig({ ...choices, providers: ["openai"] }).providers).toEqual(["openai"]);
+    expect(() => normalizeWorkbenchConfig({ ...choices, providers: ["chatgpt-plan"] })).toThrow("host-brokered provider grants");
   });
 
   it("never broadens saved consent and keeps privacy opt-outs separate from VM network policy", () => {

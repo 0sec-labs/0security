@@ -1139,7 +1139,7 @@ Verify or provision the signed native runtime, approve a local archive by digest
 | `--image <archive>` | — | Local OCI/Docker archive to digest-pin and approve; never a mutable registry tag |
 | `--state <directory>` | — | Private VM state directory (defaults to ~/.0/workbench) |
 | `--workspace <directory>` | — | Explicit workspace mount; otherwise each invocation mounts its current directory |
-| `--provider <id>` | — | Grant chatgpt-codex requests through the host provider broker; credentials stay on the host |
+| `--provider <id>` | — | Grant a host-brokered provider; credentials stay on the host (see doctor workbench providers) |
 | `--github` | — | Unsupported: GitHub credential forwarding is refused |
 | `--no-github` | — | Revoke the GitHub token grant |
 | `--cpus <count>` | — | Guest virtual CPUs |
@@ -1147,7 +1147,9 @@ Verify or provision the signed native runtime, approve a local archive by digest
 | `--storage <GiB>` | — | Guest private writable storage in GiB |
 | `--sandbox-image <reference=archive>` | — | Approve an immutable image reference for brokered isolated container actions; repeat for multiple images |
 
-The supported provider grant is `chatgpt-codex`: model requests go through the host broker and credentials stay on the host. GitHub credential forwarding is refused. The host HOME, SSH configuration and Docker socket are not mounted into the guest.
+Supported provider grants are the host-brokered IDs from `doctor workbench providers` (ChatGPT Codex OAuth, OpenAI/Anthropic API keys, Azure, OpenRouter, and the other key-based providers). Model requests go through the host broker; the guest receives only a non-secret placeholder and never the real key. `chatgpt-plan` (SIWC) and Bedrock's AWS credential chain are not brokered this way. GitHub credential forwarding is refused. The host HOME, SSH configuration and Docker socket are not mounted into the guest.
+
+Run modes that keep the model credential outside the agent's trust domain: SmolVM workbench (CLI and console), and the in-process / remote ChatGPT Codex provider relay. Host-local execution and pi-ai without a workbench proxy still resolve keys in-process.
 
 #### doctor workbench status
 

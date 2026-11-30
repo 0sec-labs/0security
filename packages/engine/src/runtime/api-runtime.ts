@@ -164,6 +164,7 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   refreshConnection(env: NodeJS.ProcessEnv): void { this.#impl.refreshConnection(env); }
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics { return this.#impl.getConfigurationDiagnostics(); }
   workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> { return this.#impl.workbenchCredentialResolver(); }
+  workbenchBrokerRoute(): { baseUrl: string; wireApi: import("./llm-api/provider-config.js").WireApi } { return this.#impl.workbenchBrokerRoute(); }
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
     if (this.#kind !== "legacy") {
       // A granted transport is a legacy-only route: rebuild under the factory decision, then apply.
