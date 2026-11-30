@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Changed
+
+- The model refusal section in the model docs now links the OpenAI Trusted Access for Cyber and Anthropic Cyber Verification Program pages, and tells customers of other providers to ask about security-research access (#781).
 ### Fixed
 
 - `findings fix` on Bitbucket now checks the token and the repository with one read before it starts the model thread or the tests, so a wrong or expired `BITBUCKET_TOKEN` (401, 403), an unknown repository (404) or an unreachable host fails in seconds with a message that names the host and credential and says no pull request was opened. A failure after the fix was committed says the branch is kept and how to push it by hand. The JSON error is one `{error}` object and the exit code is 1 (#799).

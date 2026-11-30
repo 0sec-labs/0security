@@ -371,6 +371,12 @@ This is tested for the OpenAI and Codex signals above in the scan and the consol
 
 To continue, choose another model or provider whose policy permits the work, then run the scan again. `--resume` continues the same scan with the model you now select. 0 cannot promise that any provider will allow a given scan; check the provider's own terms and access programs.
 
+These are the providers' own pages on access for security work. 0 does not run these programs and cannot promise that a provider will allow anything:
+
+- OpenAI: [Trusted access for the next era of cyber defense](https://openai.com/index/scaling-trusted-access-for-cyber-defense/) describes OpenAI's Trusted Access for Cyber program.
+- Anthropic: [Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program) in the Claude Help Center describes Anthropic's program for cybersecurity work, and the [Cyber Use Case form](https://claude.com/form/cyber-use-case) is its adjustment request form. Claude on Bedrock behaviour stays untested, as above.
+- Google Cloud, Azure and AWS: no program page for security-research access could be verified. Ask your provider about their security-research access.
+
 ## Advanced settings
 
 | Variable | Default | Effect |
