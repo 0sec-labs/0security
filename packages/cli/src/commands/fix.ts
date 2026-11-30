@@ -216,7 +216,11 @@ export function fixMetric(outcome: FixOutcome | undefined, options: Pick<FixOpti
 }
 
 async function defaultBase(deps: FixDeps, repo: string, requested?: string): Promise<{ ref: string; name: string }> {
-  if (requested) return { ref: requested, name: requested.replace(/^origin\//, "") };
+  if (requested) {
+    try { await deps.git(repo, ["rev-parse", "--verify", "--quiet", `${requested}^{commit}`]); }
+    catch { throw new UsageError(`--base ${requested} does not exist in this repository. Pass a branch you have locally or as origin/<branch>.`); }
+    return { ref: requested, name: requested.replace(/^origin\//, "") };
+  }
   try {
     const head = (await deps.git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).trim();
     if (head) return { ref: head, name: head.replace(/^origin\//, "") };

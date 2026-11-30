@@ -169,6 +169,14 @@ describe("0 findings fix", () => {
     await expect(runFix("f-1", options({ computer: "box" }), harness().deps)).rejects.toThrow("local console");
   });
 
+  it("names a --base that does not exist before any work starts", async () => {
+    const h = harness();
+    const git = h.deps.git;
+    h.deps.git = async (cwd, args) => { if (args[0] === "rev-parse" && args[1] === "--verify") throw new Error("Command failed: git worktree add"); return git(cwd, args); };
+    await expect(runFix("f-1", options({ base: "no-such-branch" }), h.deps)).rejects.toThrow("--base no-such-branch does not exist");
+    expect(h.calls.some(call => call.includes("worktree add"))).toBe(false);
+  });
+
   it("keeps report text from notifying anyone in the pull request", () => {
     const body = pullRequestBody({ ...finding, title: "ping @victim about #12" }, "see @team", [{ command: "a|b", code: 1, output: "```x```" }]);
     expect(body).not.toMatch(/@(?!​)/);
