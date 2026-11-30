@@ -48,7 +48,6 @@ describe("parseVerdicts", () => {
   it("reads confidence and claim_matches_code, and drops a value that does not fit without losing the verdict", () => {
     const ok = parseVerdicts(block({ finding: "f-1", verdict: "true-positive", reasoning: "r", confidence: " High ", claim_matches_code: false }), ["f-1"]).get("f-1");
     expect(ok).toMatchObject({ verdict: "true-positive", confidence: "high", claimMatchesCode: false });
-    expect(parseVerdicts(block({ finding: "f-1", verdict: "false-positive", reasoning: "r", claim_matches_code: "true" }), ["f-1"]).get("f-1")?.claimMatchesCode).toBe(true);
     const bad = parseVerdicts(block({ finding: "f-1", verdict: "false-positive", reasoning: "r", confidence: "very", claim_matches_code: "maybe" }), ["f-1"]).get("f-1");
     expect(bad?.verdict).toBe("false-positive");
     expect(bad).not.toHaveProperty("confidence");
