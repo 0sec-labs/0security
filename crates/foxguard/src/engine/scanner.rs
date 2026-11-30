@@ -1,4 +1,7 @@
-use crate::rules::cross_file::{CrossFileSummaryMap, FunctionTaintSummary};
+use crate::rules::cross_file::{
+    build_sibling_name_index, name_referenced_siblings, referenced_names, CrossFileSummaryMap,
+    FunctionTaintSummary, SiblingNameIndex,
+};
 use crate::rules::csharp_taint;
 use crate::rules::go_taint::{self, go_aliases_from_tree};
 use crate::rules::java_taint;
@@ -1823,18 +1826,12 @@ fn scan_files(
                 // order) of the siblings that currently define it. A file only
                 // depends on siblings defining a name it invokes (resolution
                 // is name-based), not on every same-package sibling.
-                let mut name_index: HashMap<&Path, HashMap<&str, Vec<usize>>> = HashMap::new();
-                for (dir, siblings) in &dir_index {
-                    let mut by_name: HashMap<&str, Vec<usize>> = HashMap::new();
-                    for (pos, sibling) in siblings.iter().enumerate() {
-                        if let Some(summaries) = snapshot.get(sibling) {
-                            for s in summaries {
-                                by_name.entry(s.name.as_str()).or_default().push(pos);
-                            }
-                        }
-                    }
-                    name_index.insert(dir.as_path(), by_name);
-                }
+                let name_index: HashMap<&Path, SiblingNameIndex<'_>> = dir_index
+                    .iter()
+                    .map(|(dir, siblings)| {
+                        (dir.as_path(), build_sibling_name_index(siblings, &snapshot))
+                    })
+                    .collect();
                 // Every file composes against the immutable snapshot, so the
                 // per-file work is independent: compute it in parallel, then
                 // merge sequentially in file order (identical to the former
@@ -1852,20 +1849,8 @@ fn scan_files(
                             // Dependencies: siblings (excluding self) defining an
                             // invoked name, kept in sibling order so the
                             // first-match lookup is unchanged.
-                            let mut positions: Vec<usize> = invoked
-                                .iter()
-                                .filter_map(|name| by_name.get(name.as_str()))
-                                .flatten()
-                                .copied()
-                                .collect();
-                            positions.sort_unstable();
-                            positions.dedup();
-                            let same_package_paths: Vec<PathBuf> = positions
-                                .into_iter()
-                                .map(|pos| &siblings[pos])
-                                .filter(|p| **p != canonical)
-                                .cloned()
-                                .collect();
+                            let same_package_paths =
+                                name_referenced_siblings(siblings, by_name, invoked, &canonical);
                             if same_package_paths.is_empty() {
                                 return None;
                             }
@@ -1959,6 +1944,7 @@ fn scan_files(
                     None,
                     &ruby_rule_specs,
                 );
+                let referenced = referenced_names(tree.root_node(), &source);
                 let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
                 Some((
                     path.clone(),
@@ -1971,11 +1957,14 @@ fn scan_files(
                         tree_leases: None,
                     },
                     summaries,
+                    referenced,
                 ))
             })
             .collect();
         let mut ruby_summaries = CrossFileSummaryMap::new();
-        for (path, prepared, file_summaries) in prepared_ruby {
+        let mut ruby_referenced: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for (path, prepared, file_summaries, referenced) in prepared_ruby {
+            ruby_referenced.insert(prepared.canonical_path.clone(), referenced);
             if !file_summaries.is_empty() {
                 ruby_summaries.insert(prepared.canonical_path.clone(), file_summaries);
             }
@@ -2021,23 +2010,25 @@ fn scan_files(
             let mut dirty: Option<std::collections::HashSet<PathBuf>> = None;
             for _round in 0..MAX_MULTIHOP_ROUNDS {
                 let snapshot = ruby_summaries.clone();
+                // Per directory: summary name -> positions of the siblings defining it.
+                let name_index: HashMap<&Path, SiblingNameIndex<'_>> = dir_index
+                    .iter()
+                    .map(|(dir, siblings)| {
+                        (dir.as_path(), build_sibling_name_index(siblings, &snapshot))
+                    })
+                    .collect();
                 let composed_by_file: Vec<Option<(PathBuf, Vec<FunctionTaintSummary>)>> =
                     ruby_files
                         .par_iter()
                         .map(|(path, _)| {
                             let stored = prepared_files.get(path)?;
                             let canonical = stored.canonical_path.clone();
-                            let same_package_paths: Vec<PathBuf> = path
-                                .parent()
-                                .and_then(|dir| dir_index.get(dir))
-                                .map(|siblings| {
-                                    siblings
-                                        .iter()
-                                        .filter(|p| **p != canonical)
-                                        .cloned()
-                                        .collect()
-                                })
-                                .unwrap_or_default();
+                            let dir = path.parent()?;
+                            let siblings = dir_index.get(dir)?;
+                            let by_name = name_index.get(dir)?;
+                            let referenced = ruby_referenced.get(&canonical)?;
+                            let same_package_paths =
+                                name_referenced_siblings(siblings, by_name, referenced, &canonical);
                             if same_package_paths.is_empty() {
                                 return None;
                             }
@@ -2131,6 +2122,7 @@ fn scan_files(
                     None,
                     &php_rule_specs,
                 );
+                let referenced = referenced_names(tree.root_node(), &source);
                 let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
                 Some((
                     path.clone(),
@@ -2143,11 +2135,14 @@ fn scan_files(
                         tree_leases: None,
                     },
                     summaries,
+                    referenced,
                 ))
             })
             .collect();
         let mut php_summaries = CrossFileSummaryMap::new();
-        for (path, prepared, file_summaries) in prepared_php {
+        let mut php_referenced: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for (path, prepared, file_summaries, referenced) in prepared_php {
+            php_referenced.insert(prepared.canonical_path.clone(), referenced);
             if !file_summaries.is_empty() {
                 php_summaries.insert(prepared.canonical_path.clone(), file_summaries);
             }
@@ -2193,22 +2188,24 @@ fn scan_files(
             let mut dirty: Option<std::collections::HashSet<PathBuf>> = None;
             for _round in 0..MAX_MULTIHOP_ROUNDS {
                 let snapshot = php_summaries.clone();
+                // Per directory: summary name -> positions of the siblings defining it.
+                let name_index: HashMap<&Path, SiblingNameIndex<'_>> = dir_index
+                    .iter()
+                    .map(|(dir, siblings)| {
+                        (dir.as_path(), build_sibling_name_index(siblings, &snapshot))
+                    })
+                    .collect();
                 let composed_by_file: Vec<Option<(PathBuf, Vec<FunctionTaintSummary>)>> = php_files
                     .par_iter()
                     .map(|(path, _)| {
                         let stored = prepared_files.get(path)?;
                         let canonical = stored.canonical_path.clone();
-                        let same_package_paths: Vec<PathBuf> = path
-                            .parent()
-                            .and_then(|dir| dir_index.get(dir))
-                            .map(|siblings| {
-                                siblings
-                                    .iter()
-                                    .filter(|p| **p != canonical)
-                                    .cloned()
-                                    .collect()
-                            })
-                            .unwrap_or_default();
+                        let dir = path.parent()?;
+                        let siblings = dir_index.get(dir)?;
+                        let by_name = name_index.get(dir)?;
+                        let referenced = php_referenced.get(&canonical)?;
+                        let same_package_paths =
+                            name_referenced_siblings(siblings, by_name, referenced, &canonical);
                         if same_package_paths.is_empty() {
                             return None;
                         }
@@ -2302,6 +2299,7 @@ fn scan_files(
                     None,
                     &csharp_rule_specs,
                 );
+                let referenced = referenced_names(tree.root_node(), &source);
                 let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
                 Some((
                     path.clone(),
@@ -2314,11 +2312,14 @@ fn scan_files(
                         tree_leases: None,
                     },
                     summaries,
+                    referenced,
                 ))
             })
             .collect();
         let mut csharp_summaries = CrossFileSummaryMap::new();
-        for (path, prepared, file_summaries) in prepared_csharp {
+        let mut csharp_referenced: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for (path, prepared, file_summaries, referenced) in prepared_csharp {
+            csharp_referenced.insert(prepared.canonical_path.clone(), referenced);
             if !file_summaries.is_empty() {
                 csharp_summaries.insert(prepared.canonical_path.clone(), file_summaries);
             }
@@ -2363,23 +2364,25 @@ fn scan_files(
             let mut dirty: Option<std::collections::HashSet<PathBuf>> = None;
             for _round in 0..MAX_MULTIHOP_ROUNDS {
                 let snapshot = csharp_summaries.clone();
+                // Per directory: summary name -> positions of the siblings defining it.
+                let name_index: HashMap<&Path, SiblingNameIndex<'_>> = dir_index
+                    .iter()
+                    .map(|(dir, siblings)| {
+                        (dir.as_path(), build_sibling_name_index(siblings, &snapshot))
+                    })
+                    .collect();
                 let composed_by_file: Vec<Option<(PathBuf, Vec<FunctionTaintSummary>)>> =
                     csharp_files
                         .par_iter()
                         .map(|(path, _)| {
                             let stored = prepared_files.get(path)?;
                             let canonical = stored.canonical_path.clone();
-                            let same_package_paths: Vec<PathBuf> = path
-                                .parent()
-                                .and_then(|dir| dir_index.get(dir))
-                                .map(|siblings| {
-                                    siblings
-                                        .iter()
-                                        .filter(|p| **p != canonical)
-                                        .cloned()
-                                        .collect()
-                                })
-                                .unwrap_or_default();
+                            let dir = path.parent()?;
+                            let siblings = dir_index.get(dir)?;
+                            let by_name = name_index.get(dir)?;
+                            let referenced = csharp_referenced.get(&canonical)?;
+                            let same_package_paths =
+                                name_referenced_siblings(siblings, by_name, referenced, &canonical);
                             if same_package_paths.is_empty() {
                                 return None;
                             }
@@ -2473,6 +2476,7 @@ fn scan_files(
                     None,
                     &kotlin_rule_specs,
                 );
+                let referenced = referenced_names(tree.root_node(), &source);
                 let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
                 Some((
                     path.clone(),
@@ -2485,11 +2489,14 @@ fn scan_files(
                         tree_leases: None,
                     },
                     summaries,
+                    referenced,
                 ))
             })
             .collect();
         let mut kotlin_summaries = CrossFileSummaryMap::new();
-        for (path, prepared, file_summaries) in prepared_kotlin {
+        let mut kotlin_referenced: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+        for (path, prepared, file_summaries, referenced) in prepared_kotlin {
+            kotlin_referenced.insert(prepared.canonical_path.clone(), referenced);
             if !file_summaries.is_empty() {
                 kotlin_summaries.insert(prepared.canonical_path.clone(), file_summaries);
             }
@@ -2535,23 +2542,25 @@ fn scan_files(
             let mut dirty: Option<std::collections::HashSet<PathBuf>> = None;
             for _round in 0..MAX_MULTIHOP_ROUNDS {
                 let snapshot = kotlin_summaries.clone();
+                // Per directory: summary name -> positions of the siblings defining it.
+                let name_index: HashMap<&Path, SiblingNameIndex<'_>> = dir_index
+                    .iter()
+                    .map(|(dir, siblings)| {
+                        (dir.as_path(), build_sibling_name_index(siblings, &snapshot))
+                    })
+                    .collect();
                 let composed_by_file: Vec<Option<(PathBuf, Vec<FunctionTaintSummary>)>> =
                     kotlin_files
                         .par_iter()
                         .map(|(path, _)| {
                             let stored = prepared_files.get(path)?;
                             let canonical = stored.canonical_path.clone();
-                            let same_package_paths: Vec<PathBuf> = path
-                                .parent()
-                                .and_then(|dir| dir_index.get(dir))
-                                .map(|siblings| {
-                                    siblings
-                                        .iter()
-                                        .filter(|p| **p != canonical)
-                                        .cloned()
-                                        .collect()
-                                })
-                                .unwrap_or_default();
+                            let dir = path.parent()?;
+                            let siblings = dir_index.get(dir)?;
+                            let by_name = name_index.get(dir)?;
+                            let referenced = kotlin_referenced.get(&canonical)?;
+                            let same_package_paths =
+                                name_referenced_siblings(siblings, by_name, referenced, &canonical);
                             if same_package_paths.is_empty() {
                                 return None;
                             }
@@ -3204,6 +3213,10 @@ fn treats_tree_errors_as_parse_failures(language: Language, _path: &Path) -> boo
             | Language::HAProxyConf
             | Language::Dockerfile
             | Language::Manifest
+            // tree-sitter-groovy reports an ERROR node for `println "x".trim()`
+            // (command call with a string-method argument). Rules still work on
+            // the partial tree, so skipping the whole file would lose findings.
+            | Language::Groovy
             | Language::Freemarker
             | Language::Jsp
             // Regex-mode rules match raw text and never use the syntax tree;
@@ -3757,6 +3770,28 @@ mod tests {
             Some(Language::Kotlin)
         );
         assert_eq!(detect_language(Path::new("Jenkinsfilex")), None);
+    }
+
+    #[test]
+    fn groovy_file_with_println_string_method_is_still_scanned() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let file = tmp.path().join("build.gradle");
+        std::fs::write(
+            &file,
+            "println \"str\".toUpperCase()\ndef password = \"hunter2hunter2\"\n",
+        )
+        .expect("write");
+        let registry = RuleRegistry::new();
+        let result = scan_directory(file.to_str().expect("utf8"), &registry, 1_048_576, None);
+        assert_eq!(result.stats.files_scanned, 1);
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|f| f.rule_id == "groovy/no-hardcoded-secret"),
+            "{:?}",
+            result.findings
+        );
     }
 
     #[test]

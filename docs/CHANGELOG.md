@@ -34,6 +34,17 @@ on the GitHub Release tag.
 - `finding_class_counts` now recognises the category ids findings really carry (`command-injection`, `hardcoded-secret`, `known-vulnerable-package`, `broken-access-control` and others) and CWE numbers, so the class breakdown is no longer empty for real scans.
 
 - `findings fix` on Bitbucket now checks the token and the repository with one read before it starts the model thread or the tests, so a wrong or expired `BITBUCKET_TOKEN` (401, 403), an unknown repository (404) or an unreachable host fails in seconds with a message that names the host and credential and says no pull request was opened. A failure after the fix was committed says the branch is kept and how to push it by hand. The JSON error is one `{error}` object and the exit code is 1 (#799).
+### Added
+
+- The labeled precision corpus has a Groovy entry (`groovy-ci-samples`): an original in-repo Jenkinsfile, Gradle build, shared-library var and class under `crates/foxguard/benchmarks/precision/samples/groovy-ci`, with 5 reviewed findings (all true positives). It is registered in the harness (`LOCAL_SAMPLES` in `precision.py`), not in the sealed `corpus.toml`. It is a regression baseline for the Groovy rules, not a measurement of noise on real Groovy code.
+
+### Fixed
+
+- A Groovy file containing `println "text".method()` is no longer skipped as a parse error. tree-sitter-groovy reports a syntax error for that shape; the Groovy rules now run on the partial tree instead of dropping the whole file. A test pins the grammar limitation (#640).
+
+### Changed
+
+- Foxguard's multi-hop cross-file taint for C#, Kotlin, Ruby and PHP now treats a same-directory sibling as a dependency only when the file references a name the sibling declares, as Java already did, through one shared helper in `rules/cross_file.rs`. With many files in one namespace this skips recomposing unrelated siblings every round. Findings are unchanged on the fixtures and on generated trees (compared sorted, before and after); on synthetic trees of 3,000 files in one directory the compose phase went from about 0.3-0.8 s to about 0.1 s per language (release binary), a smaller gain at 400 files (#666).
 
 ## [0.47.0] - 2026-11-29
 
