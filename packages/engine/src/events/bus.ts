@@ -20,7 +20,7 @@
  *      exceptions thrown by a sink are caught and logged to stderr.
  */
 import type { ScanEvent, ScanListener } from "./scan-event.js";
-import type { ToolCall, ToolResult } from "../agent/types.js";
+import type { ToolCall, ToolResult } from "../shared/tool-types.js";
 import {
   createPresentationEvent,
   type PresentationEvent,

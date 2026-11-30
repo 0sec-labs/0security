@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import type { ToolResultMeta } from "../types.js";
 import { BASH_TIMEOUT_MS, resolveLimit } from "../../shared/limits.js";
-import { trackExecutionResourceSpawn } from "../execution-resource-registry.js";
+import { trackExecutionResourceSpawn } from "../../shared/execution-resource-registry.js";
 
 // ── Bash tool wallclock ceiling ──
 //

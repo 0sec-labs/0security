@@ -19,7 +19,7 @@ import type { AgentRole, ToolCall, ToolContext, ToolDefinition, ToolResult } fro
 import { classifyToolRisk } from "../../agent/destructive-classifier.js";
 import { eventBus } from "../../events/bus.js";
 import { createSessionObjectiveService } from "../session-objective.js";
-import { features } from "../../agent/features.js";
+import { features } from "../../config/features.js";
 import { consoleSessionCheckpointSchema } from "../session-checkpoint.js";
 import type { ConsoleSessionCheckpoint } from "../session-checkpoint.js";
 import { drainInbox } from "../../hub/mailbox.js";

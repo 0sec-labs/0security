@@ -1,4 +1,4 @@
-import { trackExecutionResourceSpawn } from "../agent/execution-resource-registry.js";
+import { trackExecutionResourceSpawn } from "../shared/execution-resource-registry.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import type {
   NativeRuntime,

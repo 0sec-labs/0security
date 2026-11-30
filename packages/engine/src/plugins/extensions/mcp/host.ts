@@ -17,7 +17,7 @@ import type { ToolDefinition, ToolResult } from "../../../agent/types.js";
 import type { McpLazyView, McpOperatorChannel, McpToolGateFlags, McpToolHost } from "../../../agent/mcp-host.js";
 import { parseMcpToolName } from "../../../agent/mcp-adapt.js";
 import type { LoadedExtension } from "../runtime.js";
-import { planSandbox, TRUSTED_INTERPRETER_NAMES } from "../sandbox/index.js";
+import { planSandbox, TRUSTED_INTERPRETER_NAMES } from "../../../sandbox/index.js";
 import { buildDefinitions, indexDefinition, indexEntry, indexName, serverId } from "./core/definitions.js";
 import { launchFor, launchHookInput } from "./core/launch.js";
 import { safeText } from "./core/sanitize.js";

@@ -13,7 +13,7 @@ import { analyticsOptedOut, resolveAnalyticsLevel } from "../telemetry/analytics
 import { discoverAndRegisterPricing } from "../shared/pricing-discovery.js";
 import { checkBomAgainstOsv } from "../sbom/osv.js";
 import { GitSource } from "../plugins/extensions/adapters/git-source.js";
-import { features as featureFlags } from "../agent/features.js";
+import { features as featureFlags } from "../config/features.js";
 import { ToolExecutor } from "../agent/tools.js";
 import { resolveSmolvmRuntime } from "../runtime/smolvm-provision.js";
 

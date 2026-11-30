@@ -55,11 +55,13 @@ Enforced by `pnpm check:architecture` (`scripts/check-architecture.mjs`, run in
 4. Cross-package imports go through a package's `exports` map. The only deep
    entries are listed in `ALLOWED_DEEP` in the check script. Relative imports
    that reach into another package are rejected.
-5. Top-level directories inside `packages/engine/src` must not form new import
-   cycles. Existing cycles are recorded in `scripts/architecture-baseline.json`
-   (a warning count only); a new or grown cycle fails. Refresh the baseline
-   with `node scripts/check-architecture.mjs --update-baseline` only when a
-   cycle is unavoidable, and never to hide a regression.
+5. Top-level directories inside `packages/engine/src` must not form import
+   cycles. The baseline in `scripts/architecture-baseline.json` is empty; any
+   cycle fails. Break it by moving the shared type or function to a leaf
+   directory (`shared/`, `config/`, `sandbox/`), not by refreshing the baseline.
+   Where a lower layer needs something a higher one owns, register it through a
+   provider (see `registerExtensionSkillRootsProvider` in
+   `agent/skills/agent-skills.ts`).
 
 The checker reads `package.json` dependencies and every `import`, `export ...
 from`, dynamic `import()` and `vi.mock()` string under `packages/*/src`,

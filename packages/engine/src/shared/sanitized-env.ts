@@ -1,4 +1,4 @@
-import { AGENT_SESSION_ENV } from "../shared/agent-session.js";
+import { AGENT_SESSION_ENV } from "./agent-session.js";
 
 // Credentials supplied to the 0 process must not reach agent-controlled
 // child processes. This is defense in depth only: credentials retained by the

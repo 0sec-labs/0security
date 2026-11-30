@@ -12,7 +12,7 @@
  *
  * This is the cheap, deterministic 80% — explicitly NOT EGATS tree-search
  * (that was tried, regressed, and is disabled by default; see
- * `agent/features.ts`). There is no new search layer here. A `LootLedger` is a
+ * `config/features.ts`). There is no new search layer here. A `LootLedger` is a
  * typed, deduped store that the EXISTING single agent loop writes to (from
  * `finding` and from evidence-bearing tool results) and reads from (a
  * compact "known footholds" block re-injected each turn). The ledger survives

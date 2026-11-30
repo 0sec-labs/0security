@@ -1,6 +1,6 @@
 import { isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import type { NativeRuntime, NativeMessage, NativeContentBlock, NativeRuntimeResult } from "../../runtime/types.js";
-import { features } from "../features.js";
+import { features } from "../../config/features.js";
 
 // ── Context Window Compaction (BoxPwnr-style) ──
 // When the conversation grows too large, replace middle messages with a summary

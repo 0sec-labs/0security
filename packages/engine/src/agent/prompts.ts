@@ -1,5 +1,5 @@
 import type { TargetInfo, Finding, AuthConfig } from "../shared/index.js";
-import { features as featureFlags } from "./features.js";
+import { features as featureFlags } from "../config/features.js";
 
 /**
  * Build a model-safe prompt instruction block for an authenticated target.

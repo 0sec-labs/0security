@@ -4,7 +4,7 @@ import { connectorCanDo, healthLine, type ConnectorDecl } from "./connector.js";
 import { isProviderKeyName } from "./env.js";
 import type { ExtensionManifest } from "./manifest.js";
 import { inspectLauncher } from "../mcp/core/launcher.js";
-import { sandboxLine, type SandboxDecl } from "../sandbox/policy.js";
+import { sandboxLine, type SandboxDecl } from "../../../sandbox/policy.js";
 
 export interface Capabilities {
   skills: string[];

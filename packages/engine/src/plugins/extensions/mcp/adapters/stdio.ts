@@ -1,5 +1,5 @@
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { beginExecutionResource } from "../../../../agent/execution-resource-registry.js";
+import { beginExecutionResource } from "../../../../shared/execution-resource-registry.js";
 import type { McpConnector, McpLaunch, McpSession } from "../ports.js";
 import { connectSdk, type SessionOptions } from "./sdk-session.js";
 

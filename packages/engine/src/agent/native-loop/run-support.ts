@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import type { NativeMessage } from "../../runtime/types.js";
 import type { ToolContext } from "../types.js";
-import { features } from "../features.js";
+import { features } from "../../config/features.js";
 import { loadJournal, rehydrateContext, renderSeedMessages } from "../journal/index.js";
 import { formatJitSkillsInstruction } from "../skills/index.js";
 import type { osecDB } from "../../storage/index.js";

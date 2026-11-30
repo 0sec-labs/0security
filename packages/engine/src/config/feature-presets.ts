@@ -3,7 +3,7 @@
  *
  * ## Why this exists
  *
- * `agent/features.ts` states the blocker plainly: the v0.6.0 FP-moat layers
+ * `config/features.ts` states the blocker plainly: the v0.6.0 FP-moat layers
  * "need explicit enablement in CI before any FP-moat A/B claim can be made."
  * Every one of those layers is default-OFF and gated behind its own env var,
  * so "enable the moat" currently means setting seven separate variables and
@@ -62,7 +62,7 @@ export type FeaturePresetName = "fp-moat";
 /**
  * The full opt-in false-positive moat.
  *
- * Every entry is a layer that `agent/features.ts` documents as default-OFF and
+ * Every entry is a layer that `config/features.ts` documents as default-OFF and
  * requiring explicit enablement before an A/B claim. The always-on filters
  * (`holding_it_wrong`, `evidence_gate`) and the unconditional `oracle` layer
  * are absent on purpose — they already run, so including them would imply the
@@ -130,7 +130,7 @@ export interface PresetApplication {
  * `env` is injectable so tests can assert against a plain object rather than
  * mutating the real process environment.
  *
- * Timing note: every flag in `agent/features.ts` is a getter that reads
+ * Timing note: every flag in `config/features.ts` is a getter that reads
  * `process.env` at access time, so applying a preset inside a CLI action
  * handler — after the module graph has loaded — is still honoured. That is why
  * this can be wired into command setup rather than requiring a shell export.

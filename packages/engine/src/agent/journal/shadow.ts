@@ -19,7 +19,7 @@
  * `docs/research/agent-execution-journal-design.md`.
  */
 
-import { features } from "../features.js";
+import { features } from "../../config/features.js";
 import { createJournalWriter, type JournalWriter } from "./writer.js";
 import type { JournalEntryInput } from "./types.js";
 

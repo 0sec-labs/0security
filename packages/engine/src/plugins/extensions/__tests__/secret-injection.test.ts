@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createExtensionService, unwrap } from "../index.js";
 import { runBashWithWallclock } from "../../../agent/tools/exec-helpers.js";
-import { sanitizedEnv } from "../../../agent/sanitized-env.js";
+import { sanitizedEnv } from "../../../shared/sanitized-env.js";
 import { cleanup, makeRepo, tmp, approve } from "./fixtures.js";
 import { FAKE_STDIO, allow, unfence } from "./mcp-fixtures.js";
 

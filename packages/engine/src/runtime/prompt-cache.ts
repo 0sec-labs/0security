@@ -149,7 +149,7 @@ export function providerSupportsPromptCache(provider: string): boolean {
  * Parse `ZERO_PROMPT_CACHE_EXTRA_PROVIDERS` (comma-separated provider ids).
  * Read per call rather than cached at import so the CLI `--features`-style
  * late env mutation is honoured, matching the getter convention in
- * `agent/features.ts`.
+ * `config/features.ts`.
  */
 function readExtraCacheProviders(): ReadonlySet<string> {
   const raw = process.env["ZERO_PROMPT_CACHE_EXTRA_PROVIDERS"];

@@ -24,7 +24,7 @@ import {
   buildToolCallsPayload,
   type ToolCallLogEntry,
 } from "./action-log.js";
-import { features } from "./features.js";
+import { features } from "../config/features.js";
 import { formatJitSkillsInstruction } from "./skills/index.js";
 import {
   computeBudgetWarningTurns,

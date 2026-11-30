@@ -3,9 +3,19 @@ import { homedir } from "node:os";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { extensionSkillRoots, type ExtensionSkillRoot } from "../../plugins/extensions/skills.js";
 import { parseVerifySpec, type VerifySpec } from "../../verifier/spec.js";
 import type { SkillDefinition } from "./types.js";
+
+/** A skill folder an enabled extension provides. */
+export interface ExtensionSkillRoot { extension: string; revision: string; /** Absolute folder that contains one SKILL.md. */ folder: string }
+
+type ExtensionSkillRootsProvider = (options: { home?: string; project?: string | null }) => ExtensionSkillRoot[];
+let extensionSkillRootsProvider: ExtensionSkillRootsProvider = () => [];
+/**
+ * The extension store lives in `plugins/`, which depends on the agent, so discovery cannot import it without a
+ * directory cycle. `plugins/extensions/skills.ts` registers itself here when it loads (the engine index loads it).
+ */
+export function registerExtensionSkillRootsProvider(provider: ExtensionSkillRootsProvider): void { extensionSkillRootsProvider = provider; }
 
 export interface AgentSkillDiscoveryOptions {
   projectRoot?: string;
@@ -126,7 +136,7 @@ export function discoverAgentSkills(options: AgentSkillDiscoveryOptions = {}): A
     }
     roots.push({ path: mountPath, source: "mount", namespace: `mount/${id}` });
   }
-  const extensionRoots = options.extensionRoots ?? (options.homeDir === null ? [] : extensionSkillRoots({ ...(options.homeDir ? { home: options.homeDir } : {}), project: options.projectRoot ?? null }));
+  const extensionRoots = options.extensionRoots ?? (options.homeDir === null ? [] : extensionSkillRootsProvider({ ...(options.homeDir ? { home: options.homeDir } : {}), project: options.projectRoot ?? null }));
   for (const root of extensionRoots) roots.push({ path: root.folder, source: "extension", namespace: `extension/${root.extension}`, extension: root.extension });
   const seen = new Set<string>();
   const scopedNames = new Set<string>();

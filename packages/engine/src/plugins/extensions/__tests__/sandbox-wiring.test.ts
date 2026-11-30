@@ -2,12 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { sanitizedEnv } from "../../../agent/sanitized-env.js";
+import { sanitizedEnv } from "../../../shared/sanitized-env.js";
 import { runBashWithWallclock } from "../../../agent/tools/exec-helpers.js";
 import { McpHost, parseMcpConfig } from "../../../agent/mcp-host.js";
 import { createExtensionService, unwrap } from "../index.js";
 import type { McpConnector, McpLaunch } from "../mcp/ports.js";
-import { detectSandbox, resetSandboxDetection } from "../sandbox/index.js";
+import { detectSandbox, resetSandboxDetection } from "../../../sandbox/index.js";
 import { approve, cleanup, makeRepo, tmp } from "./fixtures.js";
 import { loaded, makeHost } from "./mcp-fixtures.js";
 
