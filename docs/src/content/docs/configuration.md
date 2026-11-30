@@ -271,6 +271,7 @@ Every event also carries these common fields:
 | `version`, `channel` | 0security version and release channel (`beta` or `dev`). |
 | `surface` | `web` for the console, otherwise `cli`. |
 | `ci` | `true` when the `CI` environment variable is set, so use inside CI can be told apart from use at a terminal. It does not change whether anything is sent. |
+| `install_method` | How 0 was installed: `script`, `npm`, `docker` or `source`. Any other value is sent as `other`. |
 | `os`, `arch`, `runtime` | Operating system, CPU architecture, and `node` or `bun`. |
 | `$lib`, `$geoip_disable`, `$process_person_profile`, `$ip` | Fixed values (`0security`, `true`, `false`, `null`) that turn off IP lookup and person profiles. |
 

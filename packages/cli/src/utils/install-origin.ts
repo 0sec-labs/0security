@@ -1,8 +1,9 @@
 import { accessSync, constants, realpathSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
-export const NPM_MIGRATION_HINT =
-  "This 0 was installed with npm, which is no longer updated (last version 0.21.4). Run `npm uninstall -g 0sec-cli`, then `curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash`.";
+/** The command that updates an npm install of the `0security` wrapper package. */
+export const NPM_UPDATE_COMMAND = "npm install -g 0security@latest";
+export const NPM_UPDATE_HINT = `This 0 was installed with npm. Update it with \`${NPM_UPDATE_COMMAND}\` (or run \`npx 0security@latest\`).`;
 
 interface Origin { argv1?: string; execPath?: string }
 
@@ -65,12 +66,12 @@ function runningInContainer(env: NodeJS.ProcessEnv = process.env): boolean {
 
 /**
  * What kind of install is this process? Only a standalone `0security` or `0` binary in a writable folder is managed:
- * Docker images are replaced, never patched; npm installs are retired; source checkouts update with git.
+ * Docker images are replaced, never patched; npm installs update through npm; source checkouts update with git.
  */
 export function detectInstallKind(probe: InstallProbe = {}): InstallInfo {
   const origin: Origin = { argv1: probe.argv1 ?? process.argv[1], execPath: probe.execPath ?? process.execPath };
   if ((probe.inContainer ?? runningInContainer)()) return { kind: "docker", managed: false, instruction: DOCKER_UPDATE_COMMAND };
-  if (isNpmStyleInstall(origin)) return { kind: "npm", managed: false, instruction: NPM_MIGRATION_HINT };
+  if (isNpmStyleInstall(origin)) return { kind: "npm", managed: false, instruction: NPM_UPDATE_COMMAND };
   if (!origin.execPath || !BINARY_NAME.test(basename(realBinaryPath(origin.execPath)))) return { kind: "source", managed: false, instruction: SOURCE_UPDATE_COMMAND };
   if ((probe.platform ?? process.platform) === "win32") return { kind: "binary", managed: false, instruction: "Download the latest 0-windows-x64.exe from https://github.com/0sec-labs/0security/releases/latest and replace this one." };
   const dir = defaultInstallDir(origin, probe.writable);

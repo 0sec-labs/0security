@@ -227,6 +227,13 @@ jobs:
           cmp "$home/bin/foxguard" dist-bin/foxguard-linux-x64
           "$home/bin/0security" --version
           "$home/bin/0" --version
+      # The npm wrapper packages are generated from these same binaries. A dry run builds them, checks
+      # every binary against checksums.txt, runs `npm pack --dry-run` on each package and installs the
+      # linux-x64 set from tarballs to run `--version` through both package names. Nothing is published.
+      - name: Build and dry-pack the npm packages
+        env:
+          DO_NOT_TRACK: "1"
+        run: node scripts/npm-pack.mjs --dist dist-bin --out npm-out --pack --smoke
 
   release:
     name: publish release
@@ -343,6 +350,57 @@ jobs:
               --notes-file release-notes.md \
               --verify-tag
           fi
+
+  npm-publish:
+    name: publish npm packages
+    # Publishes the thin npm wrappers (0security, 0sec-cli and four platform packages) around the
+    # binaries the `release` job just published. npm trusted publishing: the job's OIDC identity is
+    # the only credential, no npm token exists anywhere (scripts/check-no-npm-publish.mjs enforces
+    # this). It stays off until the repository variable NPM_PUBLISH_ENABLED is "true", which is set
+    # after every package is registered with npm for this workflow.
+    needs: [release]
+    if: ${{ vars.NPM_PUBLISH_ENABLED == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Trusted publishing needs npm 11.5.1 or newer, which ships with Node 24.
+          node-version: 24
+      - name: Fetch the released binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir dist-bin
+          gh release download "$TAG" --repo "${{ github.repository }}" --dir dist-bin \
+            --pattern checksums.txt \
+            --pattern 0-darwin-arm64 --pattern 0-linux-x64 --pattern 0-linux-arm64 --pattern 0-windows-x64.exe \
+            --pattern foxguard-darwin-arm64 --pattern foxguard-linux-x64 --pattern foxguard-linux-arm64 --pattern foxguard-windows-x64.exe
+      - name: Build the packages
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        # Checks every binary against checksums.txt and the tag against package.json, then dry-packs.
+        run: node scripts/npm-pack.mjs --dist dist-bin --out npm-out --version "${TAG#v}" --pack
+      - name: Publish, platform packages first
+        run: |
+          set -euo pipefail
+          npm --version
+          while IFS=$'\t' read -r dir name version tag; do
+            # A rerun after a partial failure skips what is already published.
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              echo "$name@$version is already published, skipping"
+              continue
+            fi
+            npm publish "$dir" --provenance --access public --tag "$tag"
+          done < <(jq -r '.packages[] | [.dir, .name, .version, .tag] | @tsv' npm-out/packages.json)
 
   install-e2e:
     name: ${{ matrix.method }} install (nightly)
