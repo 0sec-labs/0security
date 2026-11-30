@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- Bench: CVE pre-fix harness (`scripts/bench/cve-bench.mjs`) pins public repos at commits before known CVE fixes, scores with `match.mjs`, and reports recall, precision, F2, cost and wall time. Model, budgets, repeats and run caps are explicit config printed in the report. Includes a synthetic offline fixture for dry-run and tests; live model results are not committed.
+
 ### Fixed
 
 - The pull request description written by `0security findings fix` and `findings burndown` can no longer contradict what 0 recorded. It states the checks and their result from the recorded data, adds a "Recorded by 0" line beside the model's explanation, and removes model sentences that claim tests passed, CI is green or the change is verified when a check failed, none ran, or the claim is about CI. It also removes model sentences about what was committed, pushed or published, such as "No commit or publication was made", and says that 0 opened the pull request from a branch it committed and pushed.
