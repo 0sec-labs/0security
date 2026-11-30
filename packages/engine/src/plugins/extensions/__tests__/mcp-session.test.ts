@@ -180,6 +180,21 @@ function controlledSession(initialTools: McpToolInfo[], initialSnapshot = "T1"):
   return ctrl;
 }
 
+describe("a finished call keeps its result", () => {
+  it("returns the real result when the signal aborts right after the session resolved", async () => {
+    const ctrl = controlledSession(T1, "T1");
+    const ac = new AbortController();
+    ctrl.session.call = async (name, args) => { ctrl.calls.push({ tool: name, args, snapshot: ctrl.snapshot }); queueMicrotask(() => ac.abort()); return { text: "ran", isError: false }; };
+    const { host } = makeHost([fakeExt()], { connector: { async connect() { return ctrl.session; } }, approve: yes });
+    open.push(host);
+    expect((await host.loadServer(ID)).ok).toBe(true);
+    const res = await host.callTool(tool("echo"), { text: "x" }, { signal: ac.signal });
+    expect(ac.signal.aborted).toBe(true);
+    expect(res.success).toBe(true);
+    expect(out(res)).toContain("ran");
+  });
+});
+
 describe("concurrent tools/list_changed, session ownership, and persistence fencing", () => {
   it("re-fetches and blocks when a second tools/list_changed arrives during session.tools()", async () => {
     const ctrl = controlledSession(T1, "T1");

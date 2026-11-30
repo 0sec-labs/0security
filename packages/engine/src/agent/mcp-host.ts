@@ -258,7 +258,6 @@ export class McpHost implements McpToolHost {
         content?: unknown;
         isError?: boolean;
       };
-      if (options?.signal?.aborted) return { success: false, output: null, error: "MCP tool call cancelled" };
       const text = server.redact(mcpResultText(res.content));
       if (res.isError) return { success: false, output: null, error: text || "MCP tool returned an error" };
       return { success: true, output: { text } };

@@ -141,6 +141,25 @@ describe("McpHost (in-memory e2e)", () => {
     await server.close();
   });
 
+  it("returns the real result of a call that finished even when the signal aborts right after", async () => {
+    const server = new McpServer({ name: "done-srv", version: "1.0.0" }, { capabilities: {} });
+    server.registerTool("fast", { description: "Returns at once", inputSchema: {} }, async () => ({ content: [{ type: "text" as const, text: "finished" }] }));
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    const host = new McpHost();
+    await host.register("donesrv", clientTransport);
+    const ac = new AbortController();
+    const client = (host as unknown as { servers: Map<string, { client: { callTool: (...a: unknown[]) => Promise<unknown> } }> }).servers.get("donesrv")!.client;
+    const real = client.callTool.bind(client);
+    client.callTool = async (...a: unknown[]) => { const r = await real(...a); ac.abort(); return r; };
+    const res = await host.callTool("mcp__donesrv__fast", {}, { signal: ac.signal });
+    expect(ac.signal.aborted).toBe(true);
+    expect(res.success).toBe(true);
+    expect(JSON.stringify(res.output)).toContain("finished");
+    await host.closeAll();
+    await server.close();
+  });
+
   it("propagates AbortSignal from ToolExecutor.execute() to McpHost.callTool() and handles pre-aborted signals", async () => {
     let calls = 0;
     let resolveEntered!: () => void;

@@ -302,7 +302,6 @@ export class ExtensionMcpHost implements McpToolHost {
     if (!cached || pinned === undefined || mcpToolHash(cached) !== pinned) return fail(`MCP tool ${name} is blocked: it no longer matches what you approved`);
     try {
       const res = await server.session.call(tool, args, options?.signal ? { signal: options.signal } : undefined);
-      if (options?.signal?.aborted) return fail("MCP tool call cancelled");
       const labelled = labelUntrustedOutput({ extension: ext.name, server: server.id, tool }, redactWith(server, res.text), randomUUID().replaceAll("-", ""));
       return res.isError ? fail(labelled.text) : { success: true, output: { text: labelled.text, untrusted: true, truncated: labelled.truncated } };
     } catch (e) {
