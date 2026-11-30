@@ -282,7 +282,7 @@ Every event also carries these common fields:
 | `tool_counts` | How many times each built-in tool ran. MCP tools count as `mcp`, any other name as `other`. |
 | `error_counts` | Tool failures by category (`timeout`, `network`, `permission`, `not-found`, `rate-limit`, `parse`, `resource`, `nonzero-exit`, `stream-incomplete`, `tool-error`, `other`). |
 | `finding_severity_counts` | Findings by severity (`critical`, `high`, `medium`, `low`, `info`, `unknown`, `other`). |
-| `finding_class_counts` | Findings by vulnerability class: `sql-injection`, `xss`, `ssrf`, `rce`, `path-traversal`, `auth`, `crypto`, `secrets`, `deserialization`, `misconfiguration`, `dependency` or `other`. Counts only. |
+| `finding_class_counts` | Findings by vulnerability class: `sql-injection`, `xss`, `ssrf`, `rce`, `path-traversal`, `auth`, `crypto`, `secrets`, `deserialization`, `misconfiguration`, `dependency` or `other`. A finding is filed under its category id (for example `command-injection` counts as `rce`, `hardcoded-secret` as `secrets`, `known-vulnerable-package` as `dependency`) or under a CWE number that names one class. Any other category counts as `other`. Counts only: the category text is never sent. |
 | `turn_count`, `duration_ms`, `cost_usd` | Agent turns, time spent, and model spend in USD when known. |
 
 **Lifecycle events** say that something happened, not what it was about:
@@ -293,12 +293,13 @@ Every event also carries these common fields:
 | `command_invoked` | Each time you start a command or the console. | `command`: the command name from a fixed list of known commands. Anything else is `other`. Arguments are never sent. |
 | `update` | The first run after the version changed. | `from_version`, `to_version`. |
 | `error_exit` | A command ends with an error. | `error_category`: one of the error categories above. The message is never sent. |
+| `scan_finished` | A `0security scan` run ends. | `outcome`: `completed`, `partial`, `failed` or `cancelled`. `finding_count`: how many findings, at most 10000. `duration_ms`. `target_kind`: `folder`, `git`, `url` or `other`, never the target itself. `provider`: the model provider (`anthropic`, `openai`, `bedrock`, `azure`, `openrouter`, `deepseek`, `xai`, `together`, `opencode`, `kimi`, `qwen`, `z-ai`, `chatgpt-codex`, `chatgpt-plan`) or `other`, never the model name, a key or a URL. A plan, a tier skip, an empty diff and a usage error send nothing. Scans started from the web console report through `usage` only. |
 
 Each event also has a timestamp and a `distinct_id`, which is a random UUID (the install ID). It is not derived from your name, email, hostname, MAC address or machine ID. 0 sends counts as increments, shortly after they happen and when the process exits. A send has a 3 second limit and no retries, and failures are silent.
 
 PostHog discards IP addresses, and 0security disables GeoIP lookup. To get a new install ID, delete `~/.0/analytics-id`. `~/.0/analytics-sent.log` records every payload sent, without the project key.
 
-Lifecycle events are not sent for `--help`, `--version`, `help`, shell completion, or the `config`, `reports` and `workbench` commands. They are also not sent in CI (`CI` set) or with machine output (`--json`, `--format json`, `ZERO_LOG_FORMAT=json`), because the notice is not shown there. To send them anyway, run `0security config set analyticsLevel usage`.
+Lifecycle events (this includes `scan_finished`) are not sent for `--help`, `--version`, `help`, shell completion, or the `config`, `reports` and `workbench` commands. They are also not sent in CI (`CI` set) or with machine output (`--json`, `--format json`, `ZERO_LOG_FORMAT=json`), because the notice is not shown there. To send them anyway, run `0security config set analyticsLevel usage`.
 
 `DO_NOT_TRACK=1` stops every event. So does `ZERO_NO_EGRESS=1`.
 

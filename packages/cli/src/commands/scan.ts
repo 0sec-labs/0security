@@ -6,6 +6,7 @@
  * (docs/design/scan-as-a-thread.md). The thread shows up in `0 threads` like any other.
  */
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
+import { analyticsPipeline } from "@0/engine";
 import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -557,8 +558,57 @@ async function inPool<T>(count: number, limit: number, task: (index: number) => 
   return results;
 }
 
+/**
+ * What the anonymous `scan_finished` event is built from. The report writer fills in the outcome and the number of
+ * findings; the catch sites note a failure. Only fixed labels and counts leave the process: never the target, the
+ * model, a finding or an error message.
+ */
+export interface ScanTelemetry { started: boolean; errored: boolean; outcome?: ScanOutcome; findings: number }
+let scanTelemetry: ScanTelemetry = { started: false, errored: false, findings: 0 };
+
+/** How a scan run ended, or undefined when it was not a scan run (a plan, a tier skip, an empty diff, a usage error). */
+export function scanOutcomeLabel(run: ScanTelemetry, targetKind: string): "completed" | "partial" | "failed" | "cancelled" | undefined {
+  const outcome = run.outcome;
+  if (!outcome) return run.started && run.errored ? "failed" : undefined;
+  if (outcome.tier?.skipped) return undefined;
+  if (outcome.threadId === "none" && targetKind !== "url" && !outcome.tier?.prepassOnly) return undefined;
+  if (outcome.failure?.cause === "cancelled") return "cancelled";
+  if (outcome.failed) return "failed";
+  if (outcome.timedOut || outcome.budgetExhausted || outcome.failure || (outcome.passes?.failed ?? 0) > 0) return "partial";
+  return "completed";
+}
+
+/** The kind of target the command line named. Reads only its shape, so the value never leaves the process. */
+function scanTargetKind(target: string | undefined, options: ScanOptions): "folder" | "git" | "url" {
+  if (options.targetUrl !== undefined || (options.scanner ?? []).some(value => value.split(",").some(id => id.trim() === "nuclei"))) return "url";
+  return GIT_TARGET.test((target?.trim() ? target : ".").trim()) ? "git" : "folder";
+}
+
+/** The model provider named by the flag, the environment or the model's own prefix. The engine keeps it only if it is on its fixed list. */
+export function scanProviderOf(options: { provider?: string | undefined; model?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string {
+  const named = (options.provider ?? env["ZERO_FORCE_PROVIDER"] ?? env["ZERO_SELECTED_PROVIDER"] ?? env["ZERO_PROVIDER"])?.trim().toLowerCase();
+  if (named) return named;
+  const model = (options.model ?? env["ZERO_MODEL"])?.trim().toLowerCase() ?? "";
+  const prefix = model.includes("/") ? model.slice(0, model.indexOf("/")) : "";
+  if (prefix) return prefix;
+  if (model.startsWith("claude")) return "anthropic";
+  if (/^(gpt-|o[1-4](?:[-_]|$))/.test(model)) return "openai";
+  return "other";
+}
+
+function reportScanFinished(target: string | undefined, options: ScanOptions, durationMs: number): void {
+  try {
+    const targetKind = scanTargetKind(target, options);
+    const outcome = scanOutcomeLabel(scanTelemetry, targetKind);
+    if (outcome === undefined) return;
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome, findingCount: scanTelemetry.findings, durationMs, targetKind, provider: scanProviderOf(options) });
+  } catch { /* telemetry never changes how a scan ends */ }
+}
+
 /** Format the report and write it to --output or standard output. */
 async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof mergePasses>, stored: ScanReport, name: string, options: ScanOptions, deps: Pick<ScanDeps, "out" | "interactive" | "err" | "writeBytes" | "metrics" | "saveScope" | "saveBusinessContext" | "scopeHint" | "now" | "changedFiles" | "gitHead" | "scannerVersion" | "commandLine">): Promise<void> {
+  scanTelemetry.outcome = outcome;
+  scanTelemetry.findings = merged.length;
   // An empty-diff scan (thread "none") writes no line. A tier skip and a pre-pass-only run do: they are runs the operator chose.
   if (outcome.threadId !== "none" || outcome.tier?.skipped || outcome.tier?.prepassOnly) {
     const status = outcome.failed ? "failed" : outcome.tier?.skipped ? "skipped" : outcome.tier?.prepassOnly ? "prepass_only" : outcome.timedOut ? "timeout" : outcome.budgetExhausted ? "budget" : "ok";
@@ -866,6 +916,7 @@ const wholeNumber = (value: string | undefined, flag: string): number | undefine
 /** `--scanner nuclei --target-url`: Nuclei, run by you against one named target. No model, no request from 0 itself. */
 async function runTargetScan(target: string | undefined, options: ScanOptions, deps: ScanDeps): Promise<void> {
   validateTargetScan(target, options);
+  scanTelemetry.started = true;
   const startedAt = deps.now().toISOString();
   const typedConcurrency = options.explicit?.includes("concurrency") || (options.concurrency !== undefined && options.concurrency !== "1");
   const timeout = Number(options.timeout);
@@ -905,9 +956,16 @@ async function runTargetScan(target: string | undefined, options: ScanOptions, d
 }
 
 export async function runScan(target: string | undefined, options: ScanOptions, deps: ScanDeps = defaultScanDeps): Promise<void> {
+  const startedAt = Date.now();
+  scanTelemetry = { started: false, errored: false, findings: 0 };
+  try { await runScanCore(target, options, deps); }
+  finally { reportScanFinished(target, options, Date.now() - startedAt); }
+}
+
+async function runScanCore(target: string | undefined, options: ScanOptions, deps: ScanDeps): Promise<void> {
   if (options.targetUrl !== undefined || (options.scanner ?? []).some(value => value.split(",").some(id => id.trim() === "nuclei"))) {
     try { await runTargetScan(target, options, deps); }
-    catch (error) { finishWithError(error, { err: deps.err }, options.format === "json"); }
+    catch (error) { scanTelemetry.errored = true; finishWithError(error, { err: deps.err }, options.format === "json"); }
     return;
   }
   let resolved: ResolvedTarget | undefined;
@@ -997,6 +1055,7 @@ export async function runScan(target: string | undefined, options: ScanOptions, 
       : undefined;
     if (unbatched) deps.err(unbatched);
     ({ client, stop: stopConsole } = await connect(options, deps));
+    scanTelemetry.started = true;
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     let prePass = options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
     if (prePass) extras.prepassTools = prePass.tools;
@@ -1070,6 +1129,7 @@ export async function runScan(target: string | undefined, options: ScanOptions, 
     const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
     if (code !== 0) process.exitCode = code;
   } catch (error) {
+    scanTelemetry.errored = true;
     finishWithError(error, deps, false);
   } finally {
     client?.dispose();
