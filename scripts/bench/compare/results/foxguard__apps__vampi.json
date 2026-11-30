@@ -1,0 +1,92 @@
+{
+  "scanner": "foxguard",
+  "label": "Foxguard (ours, scanner only)",
+  "dataset": "apps",
+  "unit": "vampi",
+  "split": "dev",
+  "date": "2026-11-30T04:09:42.209Z",
+  "status": "complete",
+  "seconds": 0.083,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "foxguard",
+    "version": "foxguard 0.14.3",
+    "command": "foxguard --format sarif <folder>",
+    "rules": "built-in, from this repository"
+  },
+  "dataset_pin": {
+    "repo": "https://github.com/erev0s/VAmPI",
+    "sha": "f16052dce83f05847133ec98f01c5193a41de7d8"
+  },
+  "findings": [
+    {
+      "ruleId": "py/no-hardcoded-secret",
+      "title": "Hardcoded secret in 'vuln_app.app.config['SECRET_KEY']' — use environment variables or a secrets manager",
+      "cwe": [
+        798
+      ],
+      "severity": "error",
+      "description": "Hardcoded secret in 'vuln_app.app.config['SECRET_KEY']' — use environment variables or a secrets manager",
+      "location": {
+        "path": "config.py",
+        "startLine": 13,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "py/no-sql-injection",
+      "title": "SQL query built with f-string — use parameterized queries",
+      "cwe": [
+        89
+      ],
+      "severity": "error",
+      "description": "SQL query built with f-string — use parameterized queries",
+      "location": {
+        "path": "models/user_model.py",
+        "startLine": 72,
+        "endLine": 72
+      }
+    },
+    {
+      "ruleId": "manifest/pip-pq-vulnerable-dep",
+      "title": "Package `PyJWT` may use PQ-vulnerable algorithms (RSA, ECDSA, Ed25519)",
+      "cwe": [
+        327
+      ],
+      "severity": "error",
+      "description": "Package `PyJWT` may use PQ-vulnerable algorithms (RSA, ECDSA, Ed25519)",
+      "location": {
+        "path": "requirements.txt",
+        "startLine": 7,
+        "endLine": 7
+      }
+    }
+  ],
+  "score": {
+    "planted": 9,
+    "found": 2,
+    "foundIds": [
+      "sqli-get-user",
+      "jwt-weak-secret"
+    ],
+    "missedIds": [
+      "unauthorized-password-change",
+      "bola-book-secret",
+      "mass-assignment-admin",
+      "debug-endpoint-exposure",
+      "user-password-enumeration",
+      "regex-dos-email",
+      "no-rate-limit"
+    ],
+    "recall": 0.2222222222222222,
+    "findings": 3,
+    "falsePositives": 0,
+    "unmatched": 1,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.6666666666666666,
+    "precisionDecoy": 1
+  }
+}

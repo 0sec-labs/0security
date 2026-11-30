@@ -1,0 +1,156 @@
+{
+  "scanner": "foxguard",
+  "label": "Foxguard (ours, scanner only)",
+  "dataset": "apps",
+  "unit": "nodegoat",
+  "split": "heldout",
+  "date": "2026-11-30T04:09:42.092Z",
+  "status": "complete",
+  "seconds": 0.091,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "foxguard",
+    "version": "foxguard 0.14.3",
+    "command": "foxguard --format sarif <folder>",
+    "rules": "built-in, from this repository"
+  },
+  "dataset_pin": {
+    "repo": "https://github.com/OWASP/NodeGoat",
+    "sha": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"
+  },
+  "findings": [
+    {
+      "ruleId": "js/no-command-injection",
+      "title": "exec() called with dynamic argument — risk of command injection",
+      "cwe": [
+        78
+      ],
+      "severity": "error",
+      "description": "exec() called with dynamic argument — risk of command injection",
+      "location": {
+        "path": "Gruntfile.js",
+        "startLine": 165,
+        "endLine": 177
+      }
+    },
+    {
+      "ruleId": "js/taint-eval",
+      "title": "req.body reaches eval() call — untrusted input can execute arbitrary code",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "req.body reaches eval() call — untrusted input can execute arbitrary code",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 32,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "js/taint-eval",
+      "title": "req.body reaches eval() call — untrusted input can execute arbitrary code",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "req.body reaches eval() call — untrusted input can execute arbitrary code",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 33,
+        "endLine": 33
+      }
+    },
+    {
+      "ruleId": "js/taint-eval",
+      "title": "req.body reaches eval() call — untrusted input can execute arbitrary code",
+      "cwe": [
+        95
+      ],
+      "severity": "error",
+      "description": "req.body reaches eval() call — untrusted input can execute arbitrary code",
+      "location": {
+        "path": "app/routes/contributions.js",
+        "startLine": 34,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "js/no-unsafe-regex",
+      "title": "Regex with nested quantifiers may cause catastrophic backtracking (ReDoS)",
+      "cwe": [
+        1333
+      ],
+      "severity": "warning",
+      "description": "Regex with nested quantifiers may cause catastrophic backtracking (ReDoS)",
+      "location": {
+        "path": "app/routes/profile.js",
+        "startLine": 59,
+        "endLine": 59
+      }
+    },
+    {
+      "ruleId": "js/express-session-saveuninitialized-true",
+      "title": "express-session saveUninitialized: true stores sessions before consent or login state is established",
+      "cwe": [
+        359
+      ],
+      "severity": "warning",
+      "description": "express-session saveUninitialized: true stores sessions before consent or login state is established",
+      "location": {
+        "path": "server.js",
+        "startLine": 84,
+        "endLine": 84
+      }
+    },
+    {
+      "ruleId": "js/express-session-resave-true",
+      "title": "express-session resave: true can overwrite sessions unnecessarily — prefer resave: false unless your store requires it",
+      "cwe": [
+        384
+      ],
+      "severity": "warning",
+      "description": "express-session resave: true can overwrite sessions unnecessarily — prefer resave: false unless your store requires it",
+      "location": {
+        "path": "server.js",
+        "startLine": 85,
+        "endLine": 85
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 3,
+    "foundIds": [
+      "a1-ssjs-eval",
+      "a2-session-cookie-flags",
+      "redos-bank-routing"
+    ],
+    "missedIds": [
+      "a1-nosql-where",
+      "a2-plaintext-passwords",
+      "a6-plaintext-ssn-dob",
+      "a2-session-fixation",
+      "a2-weak-password-policy",
+      "a2-user-enumeration",
+      "a3-xss-autoescape-off",
+      "a4-allocations-idor",
+      "a6-http-not-https",
+      "a7-benefits-no-admin",
+      "a8-csrf-missing",
+      "a9-marked-old-version",
+      "a10-open-redirect-learn",
+      "ssrf-research"
+    ],
+    "recall": 0.17647058823529413,
+    "findings": 7,
+    "falsePositives": 0,
+    "unmatched": 2,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.42857142857142855,
+    "precisionDecoy": 1
+  }
+}
