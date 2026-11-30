@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `foxguard diff` accepts `--staged` and `--changed-files-from <FILE|->` (NUL or newline separated, `-` reads stdin), so a pre-commit hook scans and compares only the files it names and reports only findings that are new against the target. Entries that are missing, use `..`, or resolve outside the scanned path (including through symlinks) are reported and skipped. The two flags cannot be combined.
 ### Fixed
 
 - `foxguard .` and `foxguard diff` now scan hidden directories such as `.github/` instead of silently skipping them. VCS, editor and cache directories (`.git`, `.hg`, `.svn`, `.bzr`, `.idea`, `.vscode`, `.cache`, `.next`) are still pruned, and the "Skipped" summary now reports how many were not scanned.

@@ -40,6 +40,8 @@ Set `ZERO_FOXGUARD_PATH` to make `0 scan` use a specific binary. The MCP server 
 ```sh
 foxguard .                              # scan everything
 foxguard diff main .                    # only new findings vs main
+foxguard diff main . --staged           # pre-commit: new findings in staged files only
+git diff --name-only -z main | foxguard diff main . --changed-files-from -   # only those files
 foxguard tui .                          # interactive terminal review
 foxguard secrets .                      # leaked credentials and keys
 foxguard sca .                          # dependency vulnerabilities from OSV
