@@ -661,7 +661,8 @@
       "destinations": [
         "the PostgreSQL server you set in ZERO_HA_DATABASE_URL or ZERO_HA_DATABASE_URL_FILE"
       ],
-      "files": [
+      "files": [],
+      "editionFiles": [
         "enterprise/src/ha/postgres.ts"
       ],
       "when": "Server mode with the ha license feature, only when ZERO_HA_DATABASE_URL or ZERO_HA_DATABASE_URL_FILE is set in the process environment. Off by default. Never read from a repository, a project file or the database.",

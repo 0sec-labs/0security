@@ -1,50 +1,31 @@
 # enterprise/
 
-This folder holds the paid features of 0security. The source is public so you can read it. Running it in production needs a license key.
-
-The rest of the repository is open source under MIT OR Apache-2.0 and needs no key. See [LICENSING.md](../LICENSING.md).
+This folder is the seam between the open build and the paid enterprise edition of 0security. Everything in it is MIT OR Apache-2.0. The paid code is not here: it lives in a closed repository and is copied over this folder when the enterprise edition is built.
 
 ## What is here
 
-- The license check: a signed key, verified offline with a public key. It never contacts a server.
-- The list of paid features, with what each gates, which component honours it and which limits it accepts: [FEATURES.md](FEATURES.md). Names a build does not know are ignored, so a newer key still works on an older build.
-- Shared-database storage for running several server replicas (`ha`), in `src/ha/`. It needs a PostgreSQL database that you run. See [High availability design](../docs/design/ha-server.md).
-- The license gates for audit export with chain proof (`audit-chain`) and audit retention (`retention`), in `src/audit/`. The hash chain, the proof file format and the offline `audit-verify` stay free in the open engine and never need a key. Export with proof is a read and keeps working after a license expires; pruning stops.
-- SAML 2.0 sign-in for the team workspace (`saml`), in `src/saml/`. It uses the node-saml library for XML signatures and adds the SAML profile checks. See [SAML sign-in](../docs/src/content/docs/server-mode.md).
-- Tools to create a signing keypair and to issue a key.
+- **The license check** (`src/license.ts`): a signed key, verified offline with a public key. It never contacts a server. It reads a key only from `ZERO_LICENSE` or from the file `ZERO_LICENSE_FILE` names; a repository or project file cannot supply one.
+- **The feature registry** ([FEATURES.md](FEATURES.md), `tools/feature-registry.mjs`): every entitlement name a key can carry, what it gates, which component honours it and which limits it accepts. Names a build does not know are ignored, so a newer key still works on an older build.
+- **The shared test vectors** (`test-vectors/license-vectors.json`): the contract that every verifier implementation, here and in the closed repository, must pass.
+- **The free roles** (`src/rbac/`): the built-in roles, permissions and route rules the open team console uses. Whether finer roles are allowed is decided by the `rbac` license gate in open code.
+- **Stubs** at the places where the enterprise edition plugs in: `src/saml/`, `src/scim/`, `src/ha/`, `src/audit/chain.ts`, `src/evidence-signing.ts`, `src/findings-server.ts`. Each one has the same exports as the real implementation and throws "enterprise edition required" when called.
+- `src/edition.ts`: says whether this build contains the enterprise edition (`EDITION_INCLUDED`) and which license features the edition implements (`EDITION_FEATURES`). In the open build those features are unavailable even with a valid key, because there is nothing here for the key to unlock.
 
-## Use it
+## How the enterprise edition is built
 
-Set one of these in the environment of the process that runs 0security:
+The closed repository holds the real files at the same paths. Its build checks out this repository, copies its package over this folder (stubs are overwritten, `src/edition.ts` is replaced with `EDITION_INCLUDED = true`), installs, builds, runs the tests and bundles the enterprise image. There is no plugin loading at run time and no hook protocol. The rule that keeps this honest is `scripts/check-enterprise-boundary.mjs`: it fails if real paid code, a proprietary license or a dependency of the paid code lands in this folder.
+
+## Check what a key unlocks
 
 ```bash
 export ZERO_LICENSE="<your key>"
-export ZERO_LICENSE_FILE=/path/to/license.txt
-```
-
-Check what the key unlocks:
-
-```bash
 0security config get license
 ```
-
-A key is read only from the environment or from the file that ZERO_LICENSE_FILE names. A repository or project file cannot supply one.
 
 ## When a key expires
 
 Paid features keep working for 30 days with a warning. After that, paid writes stop. Reading, exporting and verifying your data keeps working, and the server always starts.
 
-## Rules
+## History
 
-Read [LICENSE](LICENSE). You can view and modify the code, and use it freely for development and testing. Production use needs a valid key. You cannot redistribute it, offer it as a service or remove the key check.
-
-We do not accept outside pull requests for this folder.
-
-## Develop
-
-```bash
-cd enterprise
-npx vitest run
-```
-
-Every source file starts with a one-line header that points to `enterprise/LICENSE`. `node scripts/check-enterprise-boundary.mjs` enforces that, and keeps code outside this folder from importing it.
+Until November 2026 this folder published the paid code as source-available under the 0security Enterprise License. That code remains in the git history and in older releases under the license it was published with. New work on it happens in the closed repository. See [LICENSING.md](../LICENSING.md).

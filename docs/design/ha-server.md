@@ -2,6 +2,8 @@
 
 Tracking issue: #476 (R61). Status: design, with phase 1 built and the coordination steps shipped as a preview. The steps that followed phase 1 are listed under "Delivery steps after phase 1". The user page is [Replicas and a shared database](/high-availability/).
 
+> Where the code lives: the paths below named `enterprise/src/...` (the SAML guard, the shared-database pool, queue, workers and leader election) are the real implementation in the closed enterprise edition. This repository holds stubs at the same paths with the same exports; the bridge files in `packages/cli/src` are the open side.
+
 Server mode runs as one process on one SQLite file. This page lists the state that blocks a second replica, picks the storage approach, and splits the work into phases that each ship alone.
 
 ## Why it was deferred

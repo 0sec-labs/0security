@@ -4,15 +4,14 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { ALLOWED_BRIDGES, FREE_FEATURES_FILE, checkEnterpriseBoundary, checkFreeFeatures, gateNames, moduleSpecifiers, xmldomLines } from "./check-enterprise-boundary.mjs";
+import { ALLOWED_BRIDGES, FREE_FEATURES_FILE, checkEnterpriseBoundary, checkFreeFeatures, gateNames, moduleSpecifiers } from "./check-enterprise-boundary.mjs";
 
-const HEADER = "// Licensed under the 0security Enterprise License. See enterprise/LICENSE.\n";
+const HEADER = "// Licensed under MIT OR Apache-2.0 (see LICENSING.md).\n";
 
 function fixture(files) {
   const root = mkdtempSync(join(tmpdir(), "ent-boundary-"));
   const base = {
-    "enterprise/LICENSE": "license text",
-    "enterprise/package.json": JSON.stringify({ name: "@0/enterprise", private: true, license: "SEE LICENSE IN LICENSE" }),
+    "enterprise/package.json": JSON.stringify({ name: "@0/enterprise", private: true, license: "MIT OR Apache-2.0" }),
     "enterprise/src/a.ts": `${HEADER}export const a = 1;\n`,
     "package.json": JSON.stringify({ name: "root", private: true }),
     "LICENSE-MIT": "MIT",
@@ -71,8 +70,8 @@ test("a missing header fails, also after a shebang", () => {
 test("a wrong license field, a public package or publish settings fail", () => {
   const bad = (pkg) => checkEnterpriseBoundary(fixture({ "enterprise/package.json": JSON.stringify(pkg) }), []);
   assert.match(bad({ private: true, license: "MIT" })[0], /"license" must be/);
-  assert.match(bad({ license: "SEE LICENSE IN LICENSE" })[0], /private/);
-  assert.match(bad({ private: true, license: "SEE LICENSE IN LICENSE", files: ["src"] })[0], /npm publishing/);
+  assert.match(bad({ license: "MIT OR Apache-2.0" })[0], /private/);
+  assert.match(bad({ private: true, license: "MIT OR Apache-2.0", files: ["src"] })[0], /npm publishing/);
 });
 
 test("a package manifest that would ship enterprise in an npm tarball fails", () => {
@@ -102,7 +101,7 @@ test("an environment variable that could add a trusted license key fails", () =>
 });
 
 test("the license code may read only ZERO_LICENSE and ZERO_LICENSE_FILE", () => {
-  const root = fixture({ "enterprise/src/license.ts": `// Licensed under the 0security Enterprise License. See enterprise/LICENSE.\nexport const a = env.ZERO_LICENSE; export const b = env.ZERO_LICENSE_FILE; export const c = env.ZERO_EXTRA_ANCHORS;\n` });
+  const root = fixture({ "enterprise/src/license.ts": `// Licensed under MIT OR Apache-2.0 (see LICENSING.md).\nexport const a = env.ZERO_LICENSE; export const b = env.ZERO_LICENSE_FILE; export const c = env.ZERO_EXTRA_ANCHORS;\n` });
   const errors = checkEnterpriseBoundary(root, []);
   assert.ok(errors.some((e) => e.includes("ZERO_EXTRA_ANCHORS")));
   assert.ok(!errors.some((e) => e.includes("reads ZERO_LICENSE_FILE") || e.includes("reads ZERO_LICENSE.")));
@@ -111,25 +110,6 @@ test("the license code may read only ZERO_LICENSE and ZERO_LICENSE_FILE", () => 
 test("tests and fixtures may name such variables", () => {
   const root = fixture({ "packages/cli/src/a.test.ts": "process.env.ZERO_LICENSE_TEST_PUBLIC_KEYS;\n" });
   assert.deepEqual(checkEnterpriseBoundary(root, []), []);
-});
-
-const lockWith = (...versions) => versions.map(v => `  '@xmldom/xmldom@${v}':\n    resolution: {integrity: x}\n`).join("\n") + versions.map(v => `      '@xmldom/xmldom': ${v}\n`).join("");
-
-test("xmldomLines reads package keys and dependency lines", () => {
-  assert.deepEqual(xmldomLines(lockWith("0.8.15")), ["0.8"]);
-  assert.deepEqual(xmldomLines(lockWith("0.8.15", "0.9.12")), ["0.8", "0.9"]);
-  assert.deepEqual(xmldomLines("nothing here"), []);
-});
-
-test("one xmldom line in the lockfile passes", () => {
-  assert.deepEqual(checkEnterpriseBoundary(fixture({ "pnpm-lock.yaml": lockWith("0.8.15") }), []), []);
-  assert.deepEqual(checkEnterpriseBoundary(fixture({ "pnpm-lock.yaml": lockWith("0.8.15", "0.8.16") }), []), []);
-});
-
-test("two xmldom lines in the lockfile fail, so the SAML guard and verifier cannot split", () => {
-  const errors = checkEnterpriseBoundary(fixture({ "pnpm-lock.yaml": lockWith("0.8.15", "0.9.12") }), []);
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /@xmldom\/xmldom resolves to more than one line \(0\.8, 0\.9\)/);
 });
 
 const BRIDGE = "packages/cli/src/bridge.ts";
@@ -197,4 +177,16 @@ test("the real list never mentions prices or plans", async () => {
   const { join: j } = await import("node:path");
   const text = (await import("node:fs")).readFileSync(j(import.meta.dirname, "..", FREE_FEATURES_FILE), "utf8");
   assert.doesNotMatch(text, /\b(price|pricing|plans?|tier|subscription|paid|enterprise)\b/i);
+});
+
+test("a proprietary LICENSE file or a dependency of the paid code in enterprise/ fails", () => {
+  assert.match(checkEnterpriseBoundary(fixture({ "enterprise/LICENSE": "proprietary" }), [])[0], /enterprise\/LICENSE exists/);
+  const withDep = checkEnterpriseBoundary(fixture({ "enterprise/package.json": JSON.stringify({ private: true, license: "MIT OR Apache-2.0", dependencies: { "@node-saml/node-saml": "5.2.0" } }) }), []);
+  assert.match(withDep[0], /@node-saml\/node-saml, a dependency of the paid code/);
+});
+
+test("a file at a paid path must be an open stub", () => {
+  const real = checkEnterpriseBoundary(fixture({ "enterprise/src/saml/provider.ts": `${HEADER}export const x = 1;\n` }), []);
+  assert.match(real[0], /enterprise\/src\/saml\/provider\.ts: sits at a paid path but is not an open stub/);
+  assert.deepEqual(checkEnterpriseBoundary(fixture({ "enterprise/src/saml/index.ts": `${HEADER}// Open stub: replaced in the enterprise edition.\nexport const x = 1;\n` }), []), []);
 });
