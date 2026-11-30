@@ -2883,7 +2883,7 @@ Exit codes:
 | `--scan <id>` | — | Only findings of this scan (id prefix) |
 | `--limit <n>` | — | Check at most this many findings in this run; the next run continues with the rest |
 | `--force` | — | Check findings again that already have a verdict |
-| `--apply` | — | Suppress findings called false-positive when the verdict cites a control at path:line (default: never change a status) |
+| `--apply` | — | Suppress findings called false-positive with high confidence, a matching claim and a control at path:line (default: never change a status) |
 | `--batch <n>` | `1` | Findings in one file that share a thread (1 to 5) |
 | `--concurrency <n>` | `1` | Threads at the same time (1 to 3) |
 | `--budget <usd>` | `2` | Total spend for this run in USD; no new thread starts once it is used |
