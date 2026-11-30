@@ -14,7 +14,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isMain } from "../lib.mjs";
-import { HARD, OWASP, appKeys, hardAnswer, here, modelSampleNames, owaspCases, owaspDir, stageApp, stageHard, stageOwaspCases } from "./datasets.mjs";
+import { HARD, OWASP, appKeys, hardAnswer, heldOutOwaspNames, here, modelSampleNames, owaspCases, owaspDir, stageApp, stageHard, stageOwaspCases } from "./datasets.mjs";
 import { SCANNERS } from "./scanners.mjs";
 import { caseOf, scoreKeyed, scoreOwasp } from "./score.mjs";
 
@@ -82,7 +82,7 @@ async function prepare(dataset, unit, scannerId) {
   const base = unit.replace(/-r\d+$/, "");
   if (dataset === "owasp") {
     if (unit === "all") return { folder: join(owaspDir(), "src/main/java"), language: "java", cases: owaspCases() };
-    const names = modelSampleNames();
+    const names = unit.startsWith("heldout") ? [...heldOutOwaspNames()] : modelSampleNames();
     const { folder } = stageOwaspCases(names);
     return { folder, language: "java", cases: owaspCases().filter((c) => names.includes(c.name)) };
   }
