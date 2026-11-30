@@ -28,6 +28,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use tree_sitter::Node;
 
+mod guards;
+
 #[derive(Clone, Debug)]
 struct TaintInfo {
     description: String,
@@ -226,6 +228,10 @@ pub fn java_taint_rule_specs() -> Vec<(&'static str, TaintSpec)> {
             unsafe_deserialization_spec(),
         ),
         ("java/taint-trust-boundary", trust_boundary_spec()),
+        // XXE, reflected XSS and open redirect: specs and guards in `guards.rs`.
+        (guards::XXE_RULE, guards::xxe_spec()),
+        (guards::XSS_RULE, guards::xss_spec()),
+        (guards::OPEN_REDIRECT_RULE, guards::open_redirect_spec()),
     ]
 }
 
@@ -1417,6 +1423,10 @@ fn find_sinks(
             check_method_arg_sinks(node, src, spec, policy, state, out);
         }
 
+        if node.kind() == "return_statement" {
+            guards::check_return_redirect(node, src, spec, policy, state, out);
+            return;
+        }
         if node.kind() != "method_invocation" && node.kind() != "object_creation_expression" {
             return;
         }
@@ -1654,6 +1664,9 @@ fn check_typed_sinks(
         if node.kind() == "object_creation_expression"
             && is_wrapped_by_typed_sink(node, source, spec)
         {
+            continue;
+        }
+        if !guards::sink_allowed(node, source, spec, state, description, args) {
             continue;
         }
         if crate::rules::java_flow::sink_args_safe_with(

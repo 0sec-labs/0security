@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- Three Java taint rules: `java/taint-xxe` (CWE-611), `java/taint-xss` (CWE-79) and `java/taint-open-redirect` (CWE-601). The XXE rule is per factory: it reports a parse of request data only when no hardening call on that parser's own factory runs before it, so it fires where the file-level `java/no-xxe` rule is silenced by a different factory. The XSS rule treats the OWASP Java Encoder, ESAPI, Commons Text and Spring `HtmlUtils` HTML encoders as safe. The open-redirect rule covers `sendRedirect`, `redirect:` views, `RedirectView` and `Location` headers and accepts a dominating allow-list check. See the Java suppression audit in `crates/foxguard/docs/precision.md`.
 - `foxguard diff` accepts `--staged` and `--changed-files-from <FILE|->` (NUL or newline separated, `-` reads stdin), so a pre-commit hook scans and compares only the files it names and reports only findings that are new against the target. Entries that are missing, use `..`, or resolve outside the scanned path (including through symlinks) are reported and skipped. The two flags cannot be combined.
 ### Fixed
 
