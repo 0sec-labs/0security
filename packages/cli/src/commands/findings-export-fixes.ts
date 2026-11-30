@@ -15,7 +15,8 @@ import { findingDatabasePaths } from "../finding-focus.js";
 import { shortFindingId } from "../finding-id.js";
 import { settleVariantsOfMergedFix } from "../finding-variants.js";
 import { runGh } from "../host/gh.js";
-import { selectHost, type Host } from "../host/index.js";
+import type { Host } from "../host/index.js";
+import { selectFixHost } from "../host/fix-host.js";
 import { fileStore, type FindingRecord, type StateStore } from "./burndown.js";
 import { neutralise } from "./fix-conventions.js";
 import { finishWithError, UsageError } from "./output.js";
@@ -58,8 +59,8 @@ export interface ExportFixesDeps {
   store: StateStore;
   /** Titles and severities by finding id. */
   lookup(): Map<string, FixLookup>;
-  /** The code host; only asked for with --check-merged. */
-  host(): Host;
+  /** The code host of the repository a fix was made in; only asked for with --check-merged. */
+  host(repo: string): Host | Promise<Host>;
   repoRoot(dir: string): Promise<string>;
   /** Called with a finding id when its fix pull request was observed merged; flips its fixed-pending-merge variants to fixed. */
   settleVariants?(findingId: string): number;
@@ -131,10 +132,13 @@ export async function buildFixReport(options: ExportFixesOptions, deps: ExportFi
   rows.sort((a, b) => (options.ranking ? compareFindingsByBusinessContext(a, b) : 0) || a.recordedAt.localeCompare(b.recordedAt) || a.finding.localeCompare(b.finding));
   if (rows.length > MAX_ROWS) rows.length = MAX_ROWS;
   if (options.checkMerged) {
-    const host = deps.host();
+    const hosts = new Map<string, Promise<Host>>();
     for (const row of rows) {
       if (!row.pullRequestUrl) continue;
       try {
+        // The host follows each fix's own repository origin, so GitHub and Bitbucket fixes can sit in one report.
+        if (!hosts.has(row.repo)) hosts.set(row.repo, Promise.resolve().then(() => deps.host(row.repo)));
+        const host = await hosts.get(row.repo)!;
         const state = await host.pullRequestState(row.pullRequestUrl);
         row.pullRequest = { state: state.state, draft: state.draft, commits: state.commits, editedAfterOpening: state.commits > 1 };
         if (state.state === "merged") { const settled = deps.settleVariants?.(row.finding) ?? 0; if (settled) deps.err(`${shortFindingId(row.finding)}: fix merged, ${settled} variant${settled === 1 ? "" : "s"} marked fixed`); }
@@ -196,7 +200,7 @@ const defaults: ExportFixesDeps = {
   store: fileStore(),
   lookup: lookupFromDatabases,
   settleVariants: findingId => settleVariantsOfMergedFix(findingId, findingDatabasePaths()),
-  host: () => selectHost({ run: runGh }),
+  host: repo => selectFixHost({ git: async args => (await exec("git", ["-C", repo, ...UNTRUSTED_GIT_BASE_CONFIG, ...args])).stdout, run: args => runGh(args) }),
   repoRoot: async dir => (await exec("git", ["-C", dir, ...UNTRUSTED_GIT_BASE_CONFIG, "rev-parse", "--show-toplevel"])).stdout.trim(),
   now: () => new Date(),
   out: text => process.stdout.write(`${text}\n`),

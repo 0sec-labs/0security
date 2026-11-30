@@ -67,6 +67,15 @@ describe("0 findings export-fixes", () => {
     expect(renderFixReportMarkdown(report)).toContain("67%");
   });
 
+  it("asks for the code host of each fix's own repository, and keeps going when one cannot be selected", async () => {
+    const repos: string[] = [];
+    const states = { "https://github.com/o/r/pull/1": { state: "open", draft: false, commits: 1 }, "https://github.com/o/r/pull/2": { state: "open", draft: false, commits: 1 }, "https://github.com/o/r/pull/3": { state: "open", draft: false, commits: 1 } } as Record<string, PullRequestState>;
+    const base = deps({ states });
+    const report = await buildFixReport({ checkMerged: true }, { ...base, host: repo => { repos.push(repo); if (repo === "/other") throw new Error("Set BITBUCKET_TOKEN"); return base.host(repo) as Host; } });
+    expect(repos.sort()).toEqual(["/other", "/repo"]);
+    expect(report.summary).toMatchObject({ stillOpen: 3, unknown: 1 });
+  });
+
   it("settles variants only for fixes seen merged, and only with --check-merged", async () => {
     const states = {
       "https://github.com/o/r/pull/1": { state: "merged", draft: false, commits: 1 },
