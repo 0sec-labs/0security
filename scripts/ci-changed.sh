@@ -47,6 +47,7 @@ while IFS= read -r f; do
   esac
   case "$f" in
     crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;
+    scripts/bench/compare/owasp-guard.*|scripts/bench/compare/score.mjs|scripts/bench/compare/normalize.mjs|scripts/bench/compare/datasets.mjs) rust=true ;;  # the OWASP precision guard runs in the rust group
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;

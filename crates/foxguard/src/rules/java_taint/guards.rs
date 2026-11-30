@@ -179,6 +179,11 @@ pub(super) fn open_redirect_spec() -> TaintSpec {
 
 // ─── Hook called for every typed sink that matched with a tainted argument ─
 
+/// Whether `description` names the reflected-XSS response writer sink.
+pub(super) fn is_xss_sink(description: &str) -> bool {
+    description == D_XSS_WRITER
+}
+
 /// Whether a typed sink that matched shape and taint is still a finding.
 pub(super) fn sink_allowed(
     node: Node<'_>,

@@ -486,6 +486,20 @@ jobs:
             echo "::error::Expected foxguard to find issues in test fixtures but it exited clean"
             exit 1
           fi
+      - name: Cache the pinned OWASP Benchmark checkout
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: ${{ runner.temp }}/bench-compare
+          # The checkout is pinned by commit (scripts/bench/compare/datasets.mjs), so the key never needs to change.
+          key: owasp-benchmark-2734ae486356765ea4e45393a28e20bcb5047f8c
+      - name: OWASP Benchmark precision guard
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          BENCH_COMPARE_CACHE: ${{ runner.temp }}/bench-compare
+        # All 2,740 cases (no subset): one scan takes seconds. Fails when false positives rise above, or true
+        # positives fall below, the recorded limits in scripts/bench/compare/owasp-guard.json.
+        run: node scripts/bench/compare/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/target/release/foxguard" --check
 
   verify:
     name: verify
