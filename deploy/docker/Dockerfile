@@ -35,7 +35,7 @@ RUN cargo build --locked --release -p foxguard --bin foxguard \
     && install -D -m 0755 target/release/foxguard /out/foxguard
 
 # Shared Node payload; the toolbox does not depend on application compilation.
-FROM node:24.22.3-bookworm@sha256:9d266751ca3d7fdbe651c878ffd5ad0a42fed49a18c283509267c97f025b7496 AS node-runtime
+FROM node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-runtime
 
 # ---------- Stage 1: builder ----------
 FROM node-runtime AS builder
