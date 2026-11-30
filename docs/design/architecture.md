@@ -63,6 +63,14 @@ Enforced by `pnpm check:architecture` (`scripts/check-architecture.mjs`, run in
    provider (see `registerExtensionSkillRootsProvider` in
    `agent/skills/agent-skills.ts`).
 
+6. File-size ratchet: a non-test, non-generated source file (TypeScript, JavaScript
+   or Rust under `packages/`, `enterprise/`, `crates/`, `scripts/`) over 1,200
+   lines must be listed in `fileSizes` in the baseline with its size. A listed
+   file may grow by at most 5 percent and any unlisted file over the limit
+   fails; shrinking only warns (run `--update-baseline` to lock the lower size
+   in). The baseline records what exists today and never grows to admit a new
+   giant: split the file instead.
+
 The checker reads `package.json` dependencies and every `import`, `export ...
 from`, dynamic `import()` and `vi.mock()` string under `packages/*/src`,
 `packages/*/test` and the top-level files of each package. Its own rules are
