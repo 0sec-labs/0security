@@ -6,6 +6,8 @@ foxguard is the static analysis engine of [0security](https://github.com/0sec-la
 It lives in this repository as `crates/foxguard`, and `0 scan` runs it first and hands
 its findings to the scan as leads. It also works on its own as a CLI and an MCP server.
 
+This directory is the one place where foxguard's scanner source, rules and tests are developed, and where its issues and pull requests are handled. The older repository [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) only keeps what lives outside the scanner for now (the GitHub App, the GitHub Action, the pre-commit hook, the VS Code extension and the standalone package publishing) and points here.
+
 ## Why
 
 - <img height="14" src="https://raw.githubusercontent.com/0sec-labs/.github/main/profile/assets/icons/checklist.png" alt="">&nbsp; 200+ built-in rules across 13 source languages, plus config and manifest checks
