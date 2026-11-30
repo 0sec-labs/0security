@@ -1,6 +1,6 @@
 /** The last accepted bundle version per signing key, kept in ~/.0/policy-bundle-state.json so an older bundle cannot be replayed. */
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { homeStateDir } from "@0/engine/shared";
 import { PolicyBundleError, type VerifiedBundle } from "./verify.js";
@@ -22,28 +22,53 @@ function readState(path: string): State {
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 10_000;
 
-/** Run fn while holding an exclusive lock file (O_EXCL). A stale lock is taken over only by renaming it to a unique name, which only one process can win, and then creating the new lock with O_EXCL like everyone else. */
-function withLock<T>(path: string, fn: () => T): T {
+/** Test seams only. They let a test force the interleavings that are otherwise a matter of scheduling luck. */
+export const stateTestHooks: { afterStaleObserved?: () => void; beforeRename?: () => void; lockWaitMs?: number } = {};
+
+const sleep = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const readToken = (lock: string): string | undefined => { try { return readFileSync(lock, "utf8"); } catch { return undefined; } };
+
+/**
+ * Remove a stale lock. Only one process at a time may do this (a second O_EXCL file), and the lock is looked at again under that guard,
+ * so a fresh lock that replaced the stale one meanwhile is never removed. Nothing is ever renamed away and put back, so there is no moment
+ * where the lock slot is empty while a live owner believes it holds it.
+ */
+function reapStale(lock: string, observed: { ino: number; mtimeMs: number }): void {
+  const guard = `${lock}.reap`;
+  try { closeSync(openSync(guard, "wx", 0o600)); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    // A guard left behind by a crashed reaper is itself stale after the same period.
+    try { if (Date.now() - statSync(guard).mtimeMs > LOCK_STALE_MS) unlinkSync(guard); } catch { /* gone */ }
+    return;
+  }
+  try {
+    const now = statSync(lock);
+    if (now.ino === observed.ino && now.mtimeMs === observed.mtimeMs && Date.now() - now.mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+  } catch { /* lock already gone */ } finally { try { unlinkSync(guard); } catch { /* already gone */ } }
+}
+
+/** Run fn while holding an exclusive lock file (O_EXCL) that records a unique owner token. fn gets a check that throws if the lock is no longer ours. If the lock cannot be taken in time this throws and fn never runs. */
+function withLock<T>(path: string, fn: (stillOwner: () => void) => T): T {
   const lock = `${path}.lock`;
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const token = randomBytes(16).toString("hex");
+  const deadline = Date.now() + (stateTestHooks.lockWaitMs ?? LOCK_WAIT_MS);
   for (;;) {
-    try { closeSync(openSync(lock, "wx", 0o600)); break; } catch (error) {
+    try { writeFileSync(lock, token, { flag: "wx", mode: 0o600 }); break; } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       try {
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          const taken = `${lock}.stale.${process.pid}.${randomBytes(6).toString("hex")}`;
-          renameSync(lock, taken);
-          // If what we moved was a fresh lock that replaced the stale one meanwhile, put it back when the slot is free.
-          try { if (Date.now() - statSync(taken).mtimeMs <= LOCK_STALE_MS) linkSync(taken, lock); } catch { /* slot taken or file gone */ }
-          try { unlinkSync(taken); } catch { /* already gone */ }
+        const info = statSync(lock);
+        if (Date.now() - info.mtimeMs > LOCK_STALE_MS) {
+          stateTestHooks.afterStaleObserved?.();
+          reapStale(lock, info);
           continue;
         }
       } catch { continue; }
-      if (Date.now() > deadline) throw new PolicyBundleError(`Policy bundle state is locked by another run (${lock}); remove it if no run is active.`);
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      if (Date.now() > deadline) throw new PolicyBundleError(`Policy bundle state is locked by another run (${lock}); the bundle was not accepted. Remove the lock if no run is active.`);
+      sleep(25);
     }
   }
-  try { return fn(); } finally { try { unlinkSync(lock); } catch { /* already gone */ } }
+  const stillOwner = (): void => { if (readToken(lock) !== token) throw new PolicyBundleError("Policy bundle state lock was lost while recording; the bundle was not accepted. Run again."); };
+  try { return fn(stillOwner); } finally { if (readToken(lock) === token) { try { unlinkSync(lock); } catch { /* already gone */ } } }
 }
 
 function refuseIfNotNewer(state: State, bundle: VerifiedBundle): boolean {
@@ -58,14 +83,23 @@ function refuseIfNotNewer(state: State, bundle: VerifiedBundle): boolean {
 export function acceptPolicyBundle(bundle: VerifiedBundle, home?: string): void {
   const path = policyBundleStatePath(home);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  withLock(path, () => {
+  withLock(path, stillOwner => {
     if (!refuseIfNotNewer(readState(path), bundle)) return;
     // Last line of defence if the lock failed: read again just before writing, keep the maximum.
     const fresh = readState(path);
     if (!refuseIfNotNewer(fresh, bundle)) return;
+    const read = JSON.parse(JSON.stringify(fresh)) as State;
     fresh[bundle.keyId] = { version: Math.max(bundle.version, fresh[bundle.keyId]?.version ?? 0), digest: bundle.digest };
     const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(fresh, null, 2)}\n`, { mode: 0o600 });
-    renameSync(tmp, path);
+    const fd = openSync(tmp, "w", 0o600);
+    try { writeSync(fd, `${JSON.stringify(fresh, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
+    stateTestHooks.beforeRename?.();
+    try {
+      // Never publish a view that a later owner may already have superseded: still ours, and the floor on disk has not moved past what we read.
+      stillOwner();
+      if (JSON.stringify(readState(path)) !== JSON.stringify(read)) throw new PolicyBundleError("Policy bundle state changed while recording; the bundle was not accepted. Run again.");
+      renameSync(tmp, path);
+    } catch (error) { try { unlinkSync(tmp); } catch { /* already gone */ } throw error; }
+    try { const dfd = openSync(dirname(path), "r"); try { fsyncSync(dfd); } finally { closeSync(dfd); } } catch { /* directory sync is best effort */ }
   });
 }
