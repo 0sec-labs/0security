@@ -30,8 +30,13 @@ function supportsGraph(bin: string): boolean {
 }
 
 function findBinary(): string | undefined {
-  const onPath = (process.env["PATH"] ?? "").split(delimiter).filter(Boolean).map((d) => join(d, "foxguard"));
-  const local = [join(REPO, "target/release/foxguard"), join(REPO, "target/debug/foxguard")];
+  const binaryNames = process.platform === "win32" ? ["foxguard.exe", "foxguard"] : ["foxguard"];
+  const onPath = (process.env["PATH"] ?? "").split(delimiter).filter(Boolean).flatMap((d) => binaryNames.map((name) => join(d, name)));
+  const local = [
+    ...(process.platform === "win32" ? [join(REPO, "target/release/foxguard.exe"), join(REPO, "target/debug/foxguard.exe")] : []),
+    join(REPO, "target/release/foxguard"),
+    join(REPO, "target/debug/foxguard"),
+  ];
   // In CI the setup action puts the freshly built binary on PATH; a target/ directory left in a persistent
   // workspace by an earlier run can be stale, so PATH goes first there.
   const ordered = process.env["CI"] ? [...onPath, ...local] : [...local, ...onPath];
