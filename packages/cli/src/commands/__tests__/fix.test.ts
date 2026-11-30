@@ -195,6 +195,42 @@ describe("0 findings fix", () => {
     expect(body.match(/### Checks/g)).toHaveLength(1);
   });
 
+  it("does not let the model claim a passing result when the recorded check failed", () => {
+    const reply = "Used a bound parameter.\nAll tests pass. CI is green and there are no regressions. The query is now parameterised.";
+    const body = pullRequestBody(finding, reply, [{ command: "npm test", code: 1, output: "boom" }]);
+    expect(body).toContain("Recorded by 0: 1 of 1 check failed. The change is not verified.");
+    expect(body).toContain("| `npm test` | failed (exit 1) |");
+    expect(body).not.toMatch(/all tests pass|ci is green|no regressions/i);
+    expect(body).toContain("The query is now parameterised.");
+    expect(body).toContain("not a check result");
+    expect(body).toContain("were removed");
+  });
+
+  it("does not let the model claim a passing result when no check ran", () => {
+    const body = pullRequestBody(finding, "All tests pass. I verified the fix.", []);
+    expect(body).toContain("Recorded by 0: No checks were run. Nothing was verified.");
+    expect(body).not.toMatch(/all tests pass|i verified/i);
+  });
+
+  it("keeps a test claim after all checks passed but never a CI claim", () => {
+    const body = pullRequestBody(finding, "The tests pass locally. CI passed too.", [{ command: "npm test", code: 0, output: "" }]);
+    expect(body).toContain("Recorded by 0: 1 check passed");
+    expect(body).toContain("The tests pass locally.");
+    expect(body).not.toContain("CI passed too");
+  });
+
+  it("removes model sentences about what was committed or published, whatever the checks say, and keeps descriptive ones", () => {
+    const reply = "Parameterised the query. No commit or publication was made. Nothing was committed or pushed. I did not open a pull request. I pushed the branch. The fix changes the commit parser in git.ts.";
+    for (const checks of [[{ command: "t", code: 1, output: "" }], [{ command: "t", code: 0, output: "" }], []]) {
+      const body = pullRequestBody(finding, reply, checks);
+      expect(body).not.toMatch(/No commit or publication|Nothing was committed|did not open|pushed the branch/);
+      expect(body).toContain("Parameterised the query.");
+      expect(body).toContain("The fix changes the commit parser in git.ts.");
+      expect(body).toContain("4 sentences of the model's text that claimed");
+      expect(body).toContain("This pull request was opened by 0 from a branch it committed and pushed.");
+    }
+  });
+
   it("escapes table cells and the command inside <summary>", () => {
     const body = pullRequestBody({ ...finding, category: "a|b <i>", tool: "t|x" }, undefined, [{ command: "echo </summary><script>", code: 1, output: "o" }]);
     expect(body).toContain("| high | a\\|b &lt;i&gt; | t\\|x |");

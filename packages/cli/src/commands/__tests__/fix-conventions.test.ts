@@ -205,6 +205,16 @@ describe("pull request conventions: ticket key, body template and CODEOWNERS rev
     expect(missing.calls.some(c => c.includes("worktree add"))).toBe(false);
   });
 
+  it("keeps the recorded result next to the model text in a template that leaves out {checks}", () => {
+    const body = pullRequestBody(finding, "All tests pass. Used a bound parameter.", [], undefined, false, { template: "{finding}\n\n{summary}" });
+    expect(body).toContain("Recorded by 0: No checks were run");
+    expect(body).not.toMatch(/all tests pass/i);
+    expect(body).toContain("Used a bound parameter.");
+    const failed = pullRequestBody(finding, "All checks passed.", [{ command: "t", code: 2, output: "" }], undefined, false, { template: "{summary}\n\n{checks}" });
+    expect(failed).toContain("Recorded by 0: 1 of 1 check failed.");
+    expect(failed).not.toMatch(/all checks passed/i);
+  });
+
   it("lays the body out from the template and keeps the footer", () => {
     const body = pullRequestBody(finding, "Used a bound parameter.", [{ command: "t", code: 0, output: "" }], "Tracked in SEC-9", false,
       { template: "<!-- ticket -->\nTicket: {ticket}\n\n{checks}\n\n## Notes @team #12\n{summary}", ticket: "SEC-9" });

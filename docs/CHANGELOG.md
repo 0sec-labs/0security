@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- The pull request description written by `0security findings fix` and `findings burndown` can no longer contradict what 0 recorded. It states the checks and their result from the recorded data, adds a "Recorded by 0" line beside the model's explanation, and removes model sentences that claim tests passed, CI is green or the change is verified when a check failed, none ran, or the claim is about CI. It also removes model sentences about what was committed, pushed or published, such as "No commit or publication was made", and says that 0 opened the pull request from a branch it committed and pushed.
 - `0security config db repair` and `config db reset` no longer move or delete a database that another 0 process still has open (#780). Writers now register a `<db>.owner.<pid>` session file (pid, start time, token) that is removed on close; repair and reset take an exclusive `<db>.repair.lock` and refuse, naming the process, before touching anything. Idle consoles are covered, stale sessions from crashes and reused pids are cleaned, and repair moves the database with its `-wal`, `-shm` and `-journal` files as one backup set and rolls back if any move fails instead of deleting sidecars without a backup. The old rule that guessed liveness from the `.lock` directory is gone.
 ### Added
 

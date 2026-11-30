@@ -146,6 +146,54 @@ const withoutCheckHeadings = (text: string): string => {
   }).join("\n").trim();
 };
 
+/** Words that claim a check, CI or verification outcome. Deliberately broad: a false hit only drops a sentence of prose. */
+const RESULT_CLAIM = [
+  /\b(?:tests?|test suite|checks?|builds?|lint|linting|ci|pipeline|type-?checks?)\b.{0,50}\b(?:pass(?:es|ed|ing)?|green|succe\w+|clean|ok|okay|work(?:s|ed)?)\b/i,
+  /\ball (?:tests|checks)\b/i, /\bverified\b/i, /\bCI\b/, /\bno regressions?\b/i, /\b(?:tests?|checks?) (?:were|was|are|is) (?:run|ran|green)\b/i,
+  /\b(?:i|we) (?:ran|tested|verified|checked|confirmed)\b/i, /\b(?:has|have|was|were) been (?:tested|verified|confirmed)\b/i,
+];
+const claimsResult = (sentence: string): boolean => RESULT_CLAIM.some(pattern => pattern.test(sentence));
+/** 0 commits, pushes and opens the pull request; the model must not narrate or deny it. Needs a negation or a first-person claim, so "changes the commit parser" stays. */
+const GIT_WORD = String.raw`(?:commit(?:s|ted)?|publish(?:ed|es)?|publication|push(?:ed|es)?|pull requests?|branch(?:es)?|open(?:ed)?|creat(?:e|ed))`;
+const NEGATION = String.raw`(?:no|not|never|without|nothing|none|neither|nor|cannot|can't|couldn't|unable|\w+n't)`;
+const GIT_CLAIM = [
+  new RegExp(String.raw`\b${NEGATION}\b.{0,40}\b${GIT_WORD}\b`, "i"),
+  new RegExp(String.raw`\b${GIT_WORD}\b.{0,25}\b${NEGATION}\b`, "i"),
+  /\b(?:i|we)(?:'ve| have)?\s+(?:\w+\s+)?(?:committed|pushed|published|opened|created|open|push|commit|publish)\b/i,
+  /\b(?:pushed|committed|published) (?:the|this|a|my|these|those) (?:branch|changes?|fix|commit|work)\b/i,
+  /\b(?:opened|created) (?:a|the|this) (?:pull request|pr|branch|commit)\b/i,
+];
+const claimsGit = (sentence: string): boolean => GIT_CLAIM.some(pattern => pattern.test(sentence));
+const claimsCi = (sentence: string): boolean => /\bCI\b|continuous integration|\bpipeline\b/i.test(sentence) && claimsResult(sentence);
+
+/**
+ * The model cannot state a check result. 0 never records CI, so a CI claim always goes. A test or verification claim
+ * stays only when 0 recorded checks and every one passed. Sentences about what was committed, pushed or published always go. Dropped sentences are counted so the body can say so.
+ */
+export function withoutResultClaims(text: string, checks: CheckResult[]): { text: string; dropped: number } {
+  const allPassed = checks.length > 0 && checks.every(check => check.code === 0);
+  let dropped = 0;
+  const kept = text.split("\n").map(line => line.split(/(?<=[.!?])\s+/).filter(sentence => {
+    if (!claimsGit(sentence) && (allPassed ? !claimsCi(sentence) : !claimsResult(sentence))) return true;
+    dropped++;
+    return false;
+  }).join(" "));
+  return { text: kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(), dropped };
+}
+
+/** One line of what 0 recorded: that it opened this pull request from a branch it committed and pushed, and the checks. */
+export function recordedResultLine(checks: CheckResult[]): string {
+  const opened = " This pull request was opened by 0 from a branch it committed and pushed.";
+  return recordedChecksLine(checks) + opened;
+}
+function recordedChecksLine(checks: CheckResult[]): string {
+  if (!checks.length) return "Recorded by 0: No checks were run. Nothing was verified. CI state was not recorded.";
+  const failed = checks.filter(check => check.code !== 0);
+  return failed.length
+    ? `Recorded by 0: ${failed.length} of ${checks.length} check${checks.length === 1 ? "" : "s"} failed. The change is not verified. CI state was not recorded.`
+    : `Recorded by 0: ${checks.length} check${checks.length === 1 ? "" : "s"} passed on the machine that ran 0. CI state was not recorded.`;
+}
+
 /** The sandbox line is written only when every check ran in a container and passed. */
 export interface SandboxNotes { /** A setup step ran first with the network on. */ setup: boolean; pinned: boolean }
 export function sandboxVerifiedLine(checks: CheckResult[], notes?: SandboxNotes): string | undefined {
@@ -162,7 +210,8 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
   const rows = checks.length ? checks.map(check => `| \`${escapeHtml(check.command.replace(/`/g, "'").replace(/\s+/g, " ")).replace(/\|/g, "\\|")}\` | ${check.code === 0 ? "passed" : `failed (exit ${check.code})`} |`).join("\n") : "| none were run | |";
   const failed = checks.filter(check => check.code !== 0);
   const tails = failed.map(check => `<details><summary>${inert(escapeHtml(check.command.replace(/\s+/g, " ")))}</summary>\n\n\`\`\`\n${check.output.slice(-2000).replace(/```/g, "'''")}\n\`\`\`\n</details>`).join("\n");
-  const modelText = withoutCheckHeadings((summary ?? "").slice(0, 5000));
+  const claims = withoutResultClaims(withoutCheckHeadings((summary ?? "").slice(0, 5000)), checks);
+  const modelText = claims.text;
   const blocks = {
     finding: `Fixes finding ${shortFindingId(finding.id)}: ${inert(finding.title)}`,
     details: `| Severity | Category | Reported by | Where |\n| --- | --- | --- | --- |\n| ${cell(finding.severity)} | ${cell(finding.category)} | ${cell(finding.tool ?? "0")} | ${where} |`,
@@ -174,11 +223,13 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
     ].join("\n"),
     summary: [
       "### What changed",
-      direct ? "Written by 0 from the edit it made. The Checks section is what 0 ran." : layout ? "Summary written by the model (not verified). The Checks section is what 0 ran." : "Summary written by the model (not verified). The Checks table above is what 0 ran.",
+      recordedResultLine(checks),
+      "",
+      direct ? "Written by 0 from the edit it made. It is not a check result; the Checks section is what 0 ran." : "Summary written by the model (not verified). It is an explanation, not a check result; the Checks section is what 0 ran.",
       "",
       inert(modelText || "The change is in the diff."),
+      ...(claims.dropped ? ["", `${claims.dropped} sentence${claims.dropped === 1 ? "" : "s"} of the model's text that claimed a test, CI, verification or commit result ${claims.dropped === 1 ? "was" : "were"} removed. Only the recorded result above counts.`] : []),
       "",
-      ...(!checks.length ? ["No checks were run."] : []),
       failed.length ? "Opened as a draft because a check failed. Review it before it is marked ready." : draftUnchecked ? "Opened as a draft because no check ran. Review it before it is marked ready." : "A person should review this before merging; 0 does not merge.",
     ].join("\n"),
   };

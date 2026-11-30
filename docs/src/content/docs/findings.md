@@ -662,6 +662,8 @@ A re-run skips findings that already have a verdict. Add `--force` to check them
 0security findings fix 3f2a --test "npm test"
 ```
 
+The pull request description states the checks from what 0 recorded: each `--test` command and whether it passed or failed, and a "Recorded by 0" line that says so again next to the explanation. 0 does not record CI, and says that. The model's explanation sits under a heading that says it is not a check result. A sentence in it about what was committed, pushed, published or opened (for example "No commit or publication was made") is always removed, because 0 does those steps and the description says so. A sentence in it that claims tests passed, CI is green or the change is verified is removed unless every recorded check passed (a CI claim is always removed), and the description says how many were removed. This holds for `bodyTemplate` layouts too, because the recorded line is part of `{summary}`.
+
 Nothing is pushed to the base branch and nothing is merged. Running the command again updates the same pull request. It edits files on this machine, so it needs the local console.
 
 To work through many findings, batch them. Each gets its own branch and pull request, and you get a report:
