@@ -801,12 +801,16 @@ fn codeql_diff_database_pair(
 
 fn append_scan_stats_notice(notices: &mut Vec<String>, stats: &ScanStats) {
     if let Some(summary) = stats.skipped_summary() {
-        notices.push(format!(
-            "Skipped {} file{}: {}.",
-            stats.files_skipped,
-            if stats.files_skipped == 1 { "" } else { "s" },
-            summary
-        ));
+        notices.push(if stats.files_skipped == 0 {
+            format!("Skipped: {summary}.")
+        } else {
+            format!(
+                "Skipped {} file{}: {}.",
+                stats.files_skipped,
+                if stats.files_skipped == 1 { "" } else { "s" },
+                summary
+            )
+        });
     }
 }
 

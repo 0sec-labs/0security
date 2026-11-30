@@ -19,7 +19,8 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 /// A normalized taint-runner signature. Every per-language batched taint
@@ -213,6 +214,9 @@ pub struct ScanStats {
     pub files_ignored: usize,
     pub unsupported_files: usize,
     pub noise_files: usize,
+    /// Hidden directories (VCS/editor/tool metadata, caches) pruned without
+    /// being walked; their files are not part of `files_discovered`.
+    pub skipped_hidden_dirs: usize,
     pub too_large_files: usize,
     pub metadata_error_files: usize,
     pub binary_files: usize,
@@ -257,6 +261,7 @@ impl ScanStats {
         self.files_ignored += other.files_ignored;
         self.unsupported_files += other.unsupported_files;
         self.noise_files += other.noise_files;
+        self.skipped_hidden_dirs += other.skipped_hidden_dirs;
         self.too_large_files += other.too_large_files;
         self.metadata_error_files += other.metadata_error_files;
         self.binary_files += other.binary_files;
@@ -268,7 +273,7 @@ impl ScanStats {
     }
 
     pub fn skipped_summary(&self) -> Option<String> {
-        if self.files_skipped == 0 {
+        if self.files_skipped == 0 && self.skipped_hidden_dirs == 0 {
             return None;
         }
 
@@ -283,6 +288,17 @@ impl ScanStats {
         push_count(&mut parts, self.minified_files, "minified");
         push_count(&mut parts, self.parse_error_files, "parse error");
         push_count(&mut parts, self.timed_out_files, "timed out");
+        if self.skipped_hidden_dirs > 0 {
+            parts.push(format!(
+                "{} hidden metadata/cache dir{} not scanned",
+                self.skipped_hidden_dirs,
+                if self.skipped_hidden_dirs == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            ));
+        }
 
         Some(parts.join(", "))
     }
@@ -722,19 +738,32 @@ fn collect_scan_files(
         return (files, stats);
     }
 
+    // Hidden directories such as `.github/` hold CI scripts that run with
+    // secrets, so they are walked; only metadata/cache dirs are pruned (and
+    // counted).
+    let pruned_hidden_dirs = Arc::new(AtomicUsize::new(0));
     let mut walker = WalkBuilder::new(root_path);
-    walker.follow_links(false).hidden(true).git_ignore(true);
-    if let Some(excludes) = excludes {
-        let excludes = excludes.clone();
+    walker.follow_links(false).hidden(false).git_ignore(true);
+    {
+        let excludes = excludes.cloned();
         let scan_root = scan_root.to_path_buf();
+        let pruned = Arc::clone(&pruned_hidden_dirs);
         walker.filter_entry(move |entry| {
-            !entry.file_type().is_some_and(|kind| kind.is_dir())
-                || !excludes.is_excluded_directory(
+            if !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                return true;
+            }
+            if entry.depth() > 0 && is_hidden_non_source_dir(&entry.file_name().to_string_lossy()) {
+                pruned.fetch_add(1, Ordering::Relaxed);
+                return false;
+            }
+            !excludes.as_ref().is_some_and(|excludes| {
+                excludes.is_excluded_directory(
                     entry
                         .path()
                         .strip_prefix(&scan_root)
                         .unwrap_or(entry.path()),
                 )
+            })
         });
     }
 
@@ -761,6 +790,7 @@ fn collect_scan_files(
         );
     }
 
+    stats.skipped_hidden_dirs = pruned_hidden_dirs.load(Ordering::Relaxed);
     (files, stats)
 }
 
@@ -819,6 +849,16 @@ const NOISE_DIRS: &[&str] = &[
     "generated",
     "gen",
 ];
+
+/// VCS and editor/tool metadata directories; never source.
+const METADATA_DIRS: &[&str] = &[".git", ".hg", ".svn", ".bzr", ".idea", ".vscode"];
+
+/// Hidden directories the walker prunes: metadata dirs plus the hidden
+/// entries of `NOISE_DIRS` (`.next`, `.cache`). Other hidden dirs, notably
+/// `.github/`, are scanned.
+fn is_hidden_non_source_dir(name: &str) -> bool {
+    METADATA_DIRS.contains(&name) || (name.starts_with('.') && NOISE_DIRS.contains(&name))
+}
 
 /// Path of `path` below `scan_root`, so ancestors of the scan root (a CI
 /// checkout under `/.../build/`, a clone under `~/.cache/`) never count.
@@ -3503,6 +3543,39 @@ mod tests {
             result.stats.noise_files,
             notices,
         )
+    }
+
+    #[test]
+    fn hidden_source_dirs_are_scanned_and_metadata_dirs_are_counted() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        write_fixture(root, ".github/scripts/bot.js");
+        write_fixture(root, "src/app.js");
+        write_fixture(root, ".git/hooks/pre-commit.js");
+        write_fixture(root, ".idea/x.js");
+        write_fixture(root, ".cache/y.js");
+        let (result, _) = scan_directory_with_notices(
+            root.to_str().expect("utf8"),
+            &RuleRegistry::empty(),
+            1_048_576,
+            None,
+        );
+        assert_eq!(result.stats.files_scanned, 2);
+        assert_eq!(result.stats.skipped_hidden_dirs, 3);
+        let summary = result.stats.skipped_summary().expect("summary");
+        assert!(
+            summary.contains("3 hidden metadata/cache dirs not scanned"),
+            "{summary}"
+        );
+    }
+
+    #[test]
+    fn hidden_scan_root_is_not_pruned() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path().join(".git");
+        write_fixture(&root, "a.js");
+        let (scanned, _, _) = scan_counts(root.to_str().expect("utf8"));
+        assert_eq!(scanned, 1);
     }
 
     #[test]

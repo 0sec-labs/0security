@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- `foxguard .` and `foxguard diff` now scan hidden directories such as `.github/` instead of silently skipping them. VCS, editor and cache directories (`.git`, `.hg`, `.svn`, `.bzr`, `.idea`, `.vscode`, `.cache`, `.next`) are still pruned, and the "Skipped" summary now reports how many were not scanned.
 ### Added
 
 - A provider refusal (a policy or safety block) is now reported the same way everywhere: single-thread scans say on stderr and in the report that no findings does not mean the code is clean, `scan`, `findings verify` and `findings fix` with `--format json` carry a stable `refusal` object (`provider`, `model`, `signal`) next to `failure.cause`, the evaluation sheet records a refused run as `refused` and not as zero findings, and the console shows a plain notice with the provider, the model and the advice instead of a Retry button. Claude on Bedrock is untested. See [When a model refuses security work](/models/#when-a-model-refuses-security-work).
