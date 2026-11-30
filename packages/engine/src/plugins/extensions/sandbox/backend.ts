@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { bwrapArgs } from "./bwrap.js";
 import { DEFAULT_DECL, describeSandbox, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
+import { createEgressNetns, endpointsFromHosts, parseEgressAllowEnv } from "./netns-egress.js";
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
@@ -168,10 +169,11 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   const childEnv: Record<string, string> = usesEnvNode && launch?.ok ? launch.env : { ...req.env };
   // Node's permission model: a layer for programs started with node, and the only one where no OS sandbox works.
   const nodeSupport = nodePermissionWanted(env) && program && path.isAbsolute(program) && isNodeProgram(program, real(program)) ? (options.nodeSupport ?? detectNodePermission(program)) : undefined;
+  const declNetwork = (req.decl ?? DEFAULT_DECL).network;
   if (!detected.backend) {
     const nodeOnly = nodeSupport?.supported === true;
-    // require means every declared limit is enforced. Node's model cannot enforce "no network", so it only stands in when the network is declared on.
-    if (m.mode === "require" && !(nodeOnly && (req.decl ?? DEFAULT_DECL).network)) return { kind: "refused", error: `ZERO_SANDBOX=require but no sandbox is available (${detected.reason}). Run \`0security doctor\` to see what is missing, or set ZERO_SANDBOX=auto to run without one.` };
+    // require means every declared limit is enforced. Node's model cannot enforce "no network" or a host allowlist, so it only stands in when the network is fully on.
+    if (m.mode === "require" && !(nodeOnly && declNetwork === true)) return { kind: "refused", error: `ZERO_SANDBOX=require but no sandbox is available (${detected.reason}). Run \`0security doctor\` to see what is missing, or set ZERO_SANDBOX=auto to run without one.` };
     if (!nodeOnly) return { kind: "unsandboxed", status: `sandbox: not available (${detected.reason}); ran without it` };
   }
   const decl = req.decl ?? DEFAULT_DECL;
@@ -192,7 +194,7 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
 
   let scratch: string;
   try { scratch = fs.mkdtempSync(path.join(real(options.scratchRoot ?? os.tmpdir()), "0-sandbox-")); } catch (e) { return { kind: "refused", error: `cannot create a scratch folder for ${req.label}: ${e instanceof Error ? e.message : String(e)}` }; }
-  const cleanup = (): void => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ } };
+  let cleanup = (): void => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort */ } };
   const resolved = resolveSandbox({ decl, extensionDir: req.extensionDir, scratchDir: scratch, workspace, execAllow, limits: sandboxLimits(env) });
   if (!resolved.ok) { cleanup(); return { kind: "refused", error: `cannot sandbox ${req.label}: ${resolved.error}` }; }
   const policy = resolved.value;
@@ -212,10 +214,43 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
     else if (!detected.backend) { cleanup(); return { kind: "unsandboxed", status: `sandbox: not available (${detected.reason}; ${flags.error}); ran without it` }; }
   }
   const limitNote = policy.limits.cpuSeconds || policy.limits.memoryMb ? `, limits ${[policy.limits.cpuSeconds ? `${policy.limits.cpuSeconds}s cpu` : "", policy.limits.memoryMb ? `${policy.limits.memoryMb} MB memory` : ""].filter(Boolean).join(" ")}` : "";
+
+  // Operator allowlist (ZERO_EGRESS_ALLOW) narrows a full network declaration; it never widens a tighter host list from the manifest.
+  const envAllow = parseEgressAllowEnv(env);
+  if (!envAllow.ok) { cleanup(); return { kind: "refused", error: envAllow.error }; }
+  let allowHosts = policy.allowHosts;
+  if (allowHosts === null && policy.network && envAllow.value) {
+    allowHosts = envAllow.value.map(e => e.port === undefined ? e.host : `${e.host}:${e.port}`);
+  } else if (allowHosts && envAllow.value) {
+    const envSet = new Set(envAllow.value.map(e => e.port === undefined ? e.host : `${e.host}:${e.port}`));
+    allowHosts = allowHosts.filter(h => envSet.has(h));
+  }
+  const policyForRun: ResolvedSandbox = allowHosts === policy.allowHosts ? policy : { ...policy, allowHosts, network: true };
+
+  if (allowHosts) {
+    // Host allowlists need a Linux netns; Seatbelt and node --permission cannot enforce them.
+    if (detected.backend === "seatbelt" || !detected.backend) {
+      cleanup();
+      return { kind: "refused", error: `cannot start ${req.label} with a network host allowlist: that needs a Linux network namespace (bubblewrap + ip/iptables). ${detected.backend === "seatbelt" ? "macOS Seatbelt only supports network on or off" : detected.reason}` };
+    }
+  }
+
   if (!detected.backend) {
     const alone = withLimits(argv[0]!, argv.slice(1), policy.limits);
     return { kind: "sandboxed", ...alone, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1" }, status: `sandbox: applied (${nodeNote}; writes only to a scratch folder${policy.writePaths.length ? " and declared paths" : ""}; the network is NOT restricted by this layer${limitNote})`, cleanup };
   }
-  const cmd = sandboxedCommand(detected.backend, policy, argv, cwd, backendPath);
-  return { kind: "sandboxed", ...cmd, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1" }, status: `sandbox: applied (${describeSandbox(detected.backend, policy)}${nodeNote ? `; ${nodeNote}` : ""}${limitNote})`, cleanup };
+  let cmd = sandboxedCommand(detected.backend, policyForRun, argv, cwd, backendPath);
+  let netNote = "";
+  if (allowHosts) {
+    const endpoints = endpointsFromHosts(allowHosts);
+    if (!endpoints.ok) { cleanup(); return { kind: "refused", error: `cannot start ${req.label}: ${endpoints.error}` }; }
+    const netns = createEgressNetns({ endpoints: endpoints.value, env });
+    if (!netns.ok) { cleanup(); return { kind: "refused", error: `cannot start ${req.label} with a network host allowlist: ${netns.error}` }; }
+    const wrapped = netns.value.wrap(cmd.file, cmd.args);
+    cmd = wrapped;
+    const prevCleanup = cleanup;
+    cleanup = (): void => { try { netns.value.destroy(); } catch { /* best effort */ } prevCleanup(); };
+    netNote = `; egress netns ${netns.value.name}`;
+  }
+  return { kind: "sandboxed", ...cmd, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1", ...(allowHosts ? { ZERO_SANDBOX_EGRESS: allowHosts.join(",") } : {}) }, status: `sandbox: applied (${describeSandbox(detected.backend, policyForRun)}${nodeNote ? `; ${nodeNote}` : ""}${limitNote}${netNote})`, cleanup };
 }

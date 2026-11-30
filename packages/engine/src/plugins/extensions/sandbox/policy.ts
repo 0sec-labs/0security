@@ -20,10 +20,18 @@ export type TrustedInterpreter = (typeof TRUSTED_INTERPRETER_NAMES)[number];
 /** The only token a path entry may use besides a relative path: the folder the operator runs the extension in. */
 export const WORKSPACE_TOKEN = "$WORKSPACE";
 
+/**
+ * Network policy for a sandboxed process.
+ * - `false`: no network (default).
+ * - `true`: full host network (legacy on/off).
+ * - `{ hosts }`: deny-by-default allowlist, enforced on Linux via a network namespace (see netns-egress.ts).
+ */
+export type NetworkDecl = boolean | { hosts: string[] };
+
 /** What the manifest declares, normalised. Paths are relative to the extension folder, or the workspace token. */
 export interface SandboxDecl {
-  /** The extension may open network connections. Off unless declared and approved. */
-  network: boolean;
+  /** Network access: off, full, or an allowlisted host list (Linux netns). */
+  network: NetworkDecl;
   /** The extension may start programs from the system binary folders, not only the interpreter allowlist. */
   process: boolean;
   /** Names of programs (not paths) the extension may start, resolved from PATH at launch. Narrower than `process`. */
@@ -46,32 +54,78 @@ const entries = z.array(entry).max(MAX_PATHS).default([]).transform(list => [...
 const programName = z.string().min(1).max(64).regex(/^[A-Za-z0-9][A-Za-z0-9._+-]*$/, "must be a bare program name such as curl, not a path");
 const programs = z.array(programName).max(MAX_PATHS).default([]).transform(list => [...new Set(list)].sort());
 
-/** Strict: an unknown key is an error, so a typo never silently widens or narrows a policy. */
-export const sandboxShape = z.object({ network: z.boolean().default(false), process: z.boolean().default(false), programs, readPaths: entries, writePaths: entries }).strict();
+/** Host or host:port entries for an allowlisted network policy. */
+const egressHost = z.string().min(1).max(253).superRefine((value, ctx) => {
+  // Keep validation local so policy does not import the netns module at parse time for every extension.
+  const s = value.trim().toLowerCase();
+  if (!s || /[\s/?#@[\]]/.test(s) || s.includes("*") || s.includes("://")) {
+    ctx.addIssue({ code: "custom", message: "must be host or host:port (no URL, no wildcard)" });
+    return;
+  }
+  let host = s;
+  const colon = s.lastIndexOf(":");
+  if (colon > 0 && /^\d+$/.test(s.slice(colon + 1))) {
+    const port = Number(s.slice(colon + 1));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) { ctx.addIssue({ code: "custom", message: "port must be 1-65535" }); return; }
+    host = s.slice(0, colon);
+  }
+  const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+  const name = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*\.?$/;
+  if (ipv4.test(host)) {
+    if (host.split(".").some(p => Number(p) > 255)) ctx.addIssue({ code: "custom", message: "invalid IPv4 address" });
+  } else if (!name.test(host)) {
+    ctx.addIssue({ code: "custom", message: "invalid hostname" });
+  }
+}).transform(value => value.trim().toLowerCase());
 
-/** Keys people reach for to limit the network by host. The OS layers cannot enforce them, so they are refused by name. */
+const networkDecl = z.union([
+  z.boolean(),
+  z.object({ hosts: z.array(egressHost).max(MAX_PATHS) }).strict()
+    .transform(o => ({ hosts: [...new Set(o.hosts)].sort() })),
+]).default(false);
+
+/** Strict: an unknown key is an error, so a typo never silently widens or narrows a policy. */
+export const sandboxShape = z.object({ network: networkDecl, process: z.boolean().default(false), programs, readPaths: entries, writePaths: entries }).strict();
+
+/** Top-level keys that mean "filter by host" but sit outside `network.hosts`. Refused so a typo never silently becomes full network. */
 const HOST_FILTER_KEYS = new Set(["hosts", "allowHosts", "allowedHosts", "networkHosts", "domains", "allowDomains", "allowedDomains"]);
 
 export function parseSandboxDecl(raw: unknown): { ok: true; value: SandboxDecl } | { ok: false; error: string } {
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     const o = raw as Record<string, unknown>;
     const hostKey = Object.keys(o).find(k => HOST_FILTER_KEYS.has(k));
-    if (hostKey || (o.network !== undefined && typeof o.network === "object" && o.network !== null)) return { ok: false, error: `sandbox: filtering the network by host is not supported (neither macOS Seatbelt nor Linux bubblewrap can enforce it). Set network to true or false` };
+    if (hostKey) return { ok: false, error: `sandbox: put allowlisted hosts under network.hosts (refusing top-level ${hostKey})` };
+    if (o.network !== undefined && Array.isArray(o.network)) return { ok: false, error: "sandbox: network must be true, false, or { hosts: [...] }" };
   }
   const parsed = sandboxShape.safeParse(raw);
   if (parsed.success) return { ok: true, value: parsed.data };
   return { ok: false, error: parsed.error.issues.slice(0, 3).map(i => `sandbox${i.path.length ? `.${i.path.join(".")}` : ""}: ${i.message}`).join("; ") };
 }
 
+/** True when the declaration allows any network (full or allowlisted). */
+export const networkEnabled = (n: NetworkDecl): boolean => n === true || (typeof n === "object" && n !== null);
+
+/** Allowlisted hosts when the declaration uses `{ hosts }`, otherwise null. */
+export const networkAllowHosts = (n: NetworkDecl): string[] | null => (typeof n === "object" && n !== null ? n.hosts : null);
+
+const networkLine = (n: NetworkDecl): string => {
+  if (n === true) return "ON";
+  if (n === false) return "off";
+  return `allowlist ${n.hosts.join(",") || "(deny all)"}`;
+};
+
 /** One stable line per declaration: part of the approval, so a changed block asks the operator again. */
 export const sandboxLine = (s: SandboxDecl): string =>
-  `sandbox: network ${s.network ? "ON" : "off"}, programs ${s.process ? "system folders" : s.programs.length ? `interpreters + ${s.programs.join(",")}` : "interpreters only"}, read ${s.readPaths.join(",") || "-"}, write ${s.writePaths.join(",") || "-"}`;
+  `sandbox: network ${networkLine(s.network)}, programs ${s.process ? "system folders" : s.programs.length ? `interpreters + ${s.programs.join(",")}` : "interpreters only"}, read ${s.readPaths.join(",") || "-"}, write ${s.writePaths.join(",") || "-"}`;
 
 export interface ResolvedSandbox {
   extensionDir: string;
   scratchDir: string;
   workspace: string | null;
+  /** True when the process may use a network at all (full share or allowlist). */
   network: boolean;
+  /** When set, only these host[:port] entries are reachable (Linux netns). Null means full network when `network` is true. */
+  allowHosts: string[] | null;
   process: boolean;
   /** Names of the extra programs that may start (already resolved to execAllow). */
   programs: string[];
@@ -126,7 +180,18 @@ export function resolveSandbox(input: ResolveInput): { ok: true; value: Resolved
     }
   }
   const execAllow = [...new Set(input.execAllow.filter(p => path.isAbsolute(p)))].sort();
-  return { ok: true, value: { extensionDir, scratchDir, workspace: input.workspace, network: input.decl.network, process: input.decl.process, programs: input.decl.programs, readPaths: [...new Set(lists.readPaths)].sort(), writePaths: [...new Set(lists.writePaths)].sort(), execAllow, limits: input.limits ?? {}, ...homeOf(input.home) } };
+  const allowHosts = networkAllowHosts(input.decl.network);
+  return {
+    ok: true,
+    value: {
+      extensionDir, scratchDir, workspace: input.workspace,
+      network: networkEnabled(input.decl.network),
+      allowHosts,
+      process: input.decl.process, programs: input.decl.programs,
+      readPaths: [...new Set(lists.readPaths)].sort(), writePaths: [...new Set(lists.writePaths)].sort(),
+      execAllow, limits: input.limits ?? {}, ...homeOf(input.home),
+    },
+  };
 }
 
 const homeOf = (home: string | undefined): { home?: string } => { try { return { home: fs.realpathSync(home ?? os.homedir()) }; } catch { return {}; } };
@@ -136,6 +201,7 @@ export const DEFAULT_DECL: SandboxDecl = { network: false, process: false, progr
 
 /** A short description for the per-run status line. */
 export function describeSandbox(backend: string, s: ResolvedSandbox): string {
+  const net = s.allowHosts ? `allowlist ${s.allowHosts.join(",") || "(deny all)"}` : s.network ? "ON" : "off";
   const extra = [s.readPaths.length ? `${s.readPaths.length} extra read path${s.readPaths.length === 1 ? "" : "s"}` : "", s.writePaths.length ? `${s.writePaths.length} extra write path${s.writePaths.length === 1 ? "" : "s"}` : ""].filter(Boolean);
-  return `${backend}, network ${s.network ? "ON" : "off"}, programs ${s.process ? "system folders" : s.programs.length ? `interpreters + ${s.programs.join(", ")}` : "interpreters only"}, writes to a scratch folder${s.writePaths.length ? " and declared paths" : " only"}${extra.length ? `, ${extra.join(", ")}` : ""}`;
+  return `${backend}, network ${net}, programs ${s.process ? "system folders" : s.programs.length ? `interpreters + ${s.programs.join(", ")}` : "interpreters only"}, writes to a scratch folder${s.writePaths.length ? " and declared paths" : " only"}${extra.length ? `, ${extra.join(", ")}` : ""}`;
 }

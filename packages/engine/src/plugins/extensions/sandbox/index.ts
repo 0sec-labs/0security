@@ -1,7 +1,8 @@
 export { bwrapArgs, hostLayout, type HostLayout } from "./bwrap.js";
 export { detectSandbox, planSandbox, resetSandboxDetection, sandboxLimits, sandboxMode, sandboxedCommand, whichIn, withLimits, type SandboxBackend, type SandboxMode, type SandboxPlan, type SandboxRequest, type SandboxStatus } from "./backend.js";
 export { TRUSTED_INTERPRETER_NAMES, type TrustedInterpreter } from "./policy.js";
-export { DEFAULT_DECL, describeSandbox, parseSandboxDecl, resolveDeclaredPath, resolveSandbox, sandboxLine, sandboxShape, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
+export { DEFAULT_DECL, describeSandbox, networkAllowHosts, networkEnabled, parseSandboxDecl, resolveDeclaredPath, resolveSandbox, sandboxLine, sandboxShape, WORKSPACE_TOKEN, type NetworkDecl, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
+export { createEgressNetns, endpointsFromHosts, formatEgressAllow, parseEgressAllowEnv, parseEgressEndpoint, probeNetnsEgress, resetNetnsEgressProbe, type EgressEndpoint, type EgressNetns, type NetnsProbe } from "./netns-egress.js";
 export { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
 export { detectNodePermission, isNodeProgram, nodePermissionArgs, resetNodePermissionDetection, type NodePermissionSupport } from "./node-permission.js";
 export { applyEnvOps, parseEnvCall, resolveLaunch, splitEnvString, type EnvOp } from "./launcher.js";
