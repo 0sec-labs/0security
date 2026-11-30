@@ -1,4 +1,4 @@
-// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
+// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
 import { describe, expect, it } from "vitest";
 import { BUILT_IN_ROLES, PERMISSIONS, decideRoute, nearestBuiltInRole, repoMatches, repoOfTarget, resolveRoles, roleFromGroups, routePermission, scopePatterns, targetFilter } from "./index.js";
 

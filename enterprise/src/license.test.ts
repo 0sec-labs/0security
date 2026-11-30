@@ -1,12 +1,14 @@
-// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
+// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
 // All tests are offline. The signing key is generated in memory; no private key is stored anywhere.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync, rmdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, unlinkSync, writeFileSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+
+import { EDITION_FEATURES, EDITION_INCLUDED } from "./edition.js";
 
 import {
   ENTERPRISE_FEATURES,
@@ -187,7 +189,7 @@ describe("loadLicense and hasFeature", () => {
     try {
       const env = { ZERO_LICENSE_FILE: file };
       expect(loadLicense(env, NOW, KEYS)).toMatchObject({ ok: true, source: "file" });
-      expect(hasFeature("findings-server", env, NOW, KEYS)).toBe(true);
+      expect(hasFeature("rbac", env, NOW, KEYS)).toBe(true);
       expect(loadLicense({ ZERO_LICENSE_FILE: join(dir, "missing") }, NOW, KEYS)).toMatchObject({ ok: false, reason: "unreadable", source: "file" });
       writeFileSync(file, "x".repeat(20_000));
       expect(loadLicense(env, NOW, KEYS).reason).toBe("unreadable");
@@ -303,11 +305,11 @@ describe("license v2", () => {
   });
 
   it("keeps grace and read-only behaviour", () => {
-    const token = mint(payload2());
+    const token = mint(payload2({ entitlements: { rbac: {} } }));
     expect(verify(token, new Date("2027-12-20T00:00:00Z"))).toMatchObject({ ok: true, state: "grace" });
     expect(verify(token, new Date("2028-02-01T00:00:00Z"))).toMatchObject({ ok: false, state: "expired" });
-    expect(featureMode("saml", { ZERO_LICENSE: token }, new Date("2028-02-01T00:00:00Z"), KEYS)).toBe("read-only");
-    expect(hasFeature("saml", { ZERO_LICENSE: token }, NOW, KEYS)).toBe(true);
+    expect(featureMode("rbac", { ZERO_LICENSE: token }, new Date("2028-02-01T00:00:00Z"), KEYS)).toBe("read-only");
+    expect(hasFeature("rbac", { ZERO_LICENSE: token }, NOW, KEYS)).toBe(true);
   });
 
   it("rejects malformed v2 payloads even when signed", () => {
@@ -396,187 +398,19 @@ describe("module hygiene", () => {
       expect(text, file).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|WebSocket/);
     }
   });
-
-  it("starts every source file with the license header", () => {
-    for (const file of sources) {
-      expect(readFileSync(join(src, file), "utf8").split("\n")[0], file).toContain("enterprise/LICENSE");
-    }
-  });
 });
 
-describe("issue-license tool", () => {
-  it("signs a token the verifier accepts, without printing the key", () => {
-    const dir = mkdtempSync(join(tmpdir(), "0ent-issue-"));
-    const keyFile = join(dir, "k.pem");
-    writeFileSync(keyFile, pair.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
-    const tool = fileURLToPath(new URL("../tools/issue-license.mjs", import.meta.url));
-    try {
-      const out = execFileSync(process.execPath, [tool, "--key", keyFile, "--customer", "Acme Test", "--seats", "10", "--features", "rbac,audit-chain", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
-      const v = verify(out.trim());
-      expect(v).toMatchObject({ ok: true, state: "valid" });
-      expect(v.features).toEqual(["rbac", "audit-chain"]);
-      expect(v.payload).toMatchObject({ customer: "Acme Test", seats: 10, kid: "t1" });
-      expect(out).not.toContain("PRIVATE KEY");
-    } finally {
-      unlinkSync(keyFile);
-      rmdirSync(dir);
+describe.skipIf(EDITION_INCLUDED)("the open build", () => {
+  const token = mint(payload2({ entitlements: { saml: {}, ha: { nodes: 3 }, rbac: {} } }));
+  it("treats a feature of the enterprise edition as unavailable even with a valid license, and says so", () => {
+    expect(EDITION_INCLUDED).toBe(false);
+    for (const name of EDITION_FEATURES) {
+      expect(featureMode(name as never, { ZERO_LICENSE: token }, NOW, KEYS), name).toBe("none");
+      expect(requireFeature(name as never, { ZERO_LICENSE: token }, NOW, KEYS), name).toContain("enterprise edition");
     }
+    expect(hasFeature("rbac", { ZERO_LICENSE: token }, NOW, KEYS)).toBe(true);
   });
-});
-
-describe("issuing and revoking tools", () => {
-  const tools = (n: string) => fileURLToPath(new URL(`../tools/${n}`, import.meta.url));
-  const run = (tool: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
-    spawnSync(process.execPath, [tools(tool), ...args], { encoding: "utf8", timeout: 15_000, env: { ...process.env, ...env } });
-  const setup = () => {
-    const dir = mkdtempSync(join(tmpdir(), "0ent-tools-"));
-    const keyFile = join(dir, "k.pem");
-    writeFileSync(keyFile, pair.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
-    const write = (name: string, data: unknown) => {
-      const f = join(dir, name);
-      writeFileSync(f, typeof data === "string" ? data : JSON.stringify(data));
-      return f;
-    };
-    return { dir, keyFile, write, done: () => rmSync(dir, { recursive: true, force: true }) };
-  };
-  const customer = { customer: "Acme Test", plan: "team", seats: 10, aud: ["cli", "hub"], entitlements: { saml: {}, ha: { nodes: 3 }, "bb-managed": { repos: 200 } }, term: "annual" };
-
-  it("issues a v2 token from a customer file that the verifier accepts", () => {
-    const t = setup();
-    try {
-      const r = run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("c.json", customer), "--issued", "2026-12-01T00:00:00Z", "--kid", "t1", "--id", "lic_x"]);
-      expect(r.status, r.stderr).toBe(0);
-      const v = verifyLicense(r.stdout.trim(), NOW, KEYS, { audience: "hub" });
-      expect(v).toMatchObject({ ok: true, state: "valid", features: ["saml", "ha", "bb-managed"], unknownFeatures: [], expires: "2028-01-05T00:00:00Z" });
-      expect(v.payload).toMatchObject({ v: 2, id: "lic_x", rid: "lic_x", plan: "team", nbf: "2026-12-01T00:00:00Z", aud: ["cli", "hub"] });
-      expect(entitlementLimit(v, "ha", "nodes")).toBe(3);
-      expect(r.stdout + r.stderr).not.toContain("PRIVATE KEY");
-    } finally {
-      t.done();
-    }
-  });
-
-  it("issues a monthly term of 35 days and an explicit rid and expiry", () => {
-    const t = setup();
-    try {
-      const month = run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("m.json", { ...customer, term: "monthly" }), "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
-      expect(verify(month.stdout.trim()).expires).toBe("2027-01-05T00:00:00Z");
-      const exp = run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("e.json", { ...customer, term: undefined, expires: "2027-06-01T00:00:00Z", rid: "rid_9" }), "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
-      expect(verify(exp.stdout.trim()).payload).toMatchObject({ rid: "rid_9", expires: "2027-06-01T00:00:00Z" });
-    } finally {
-      t.done();
-    }
-  });
-
-  it("still issues v1 tokens, now including ha", () => {
-    const t = setup();
-    try {
-      const r = run("issue-license.mjs", ["--key", t.keyFile, "--customer", "Old Co", "--seats", "3", "--features", "ha,rbac", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
-      expect(r.status, r.stderr).toBe(0);
-      expect(verify(r.stdout.trim())).toMatchObject({ ok: true, features: ["ha", "rbac"] });
-      expect(verify(r.stdout.trim()).payload?.v).toBe(1);
-    } finally {
-      t.done();
-    }
-  });
-
-  it("rejects bad customer files", () => {
-    const t = setup();
-    try {
-      const bad: Record<string, unknown>[] = [
-        { plan: undefined }, { seats: 0 }, { aud: [] }, { aud: ["nowhere"] }, { entitlements: {} }, { entitlements: { Bad_Name: {} } },
-        { entitlements: { saml: { n: -1 } } }, { entitlements: { saml: 3 } }, { term: "weekly" }, { term: undefined }, { expires: "2027-06-01T00:00:00Z" }, { nbf: "2090-01-01T00:00:00Z" },
-      ];
-      for (const over of bad) {
-        const r = run("issue-license.mjs", ["--key", t.keyFile, "--customer-file", t.write("b.json", { ...customer, ...over }), "--issued", "2026-12-01T00:00:00Z"]);
-        expect(r.status, JSON.stringify(over)).toBe(2);
-        expect(r.stdout).toBe("");
-      }
-    } finally {
-      t.done();
-    }
-  });
-
-  it("never reads a key from the environment and never prints one", () => {
-    const t = setup();
-    try {
-      const pem = pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-      const env = { ZERO_LICENSE_KEY: pem, ZERO_SIGNING_KEY: pem, ZERO_PRIVATE_KEY: pem, ZERO_LICENSE_PRIVATE_KEY: pem };
-      for (const [tool, args] of [["issue-license.mjs", ["--customer-file", t.write("c.json", customer)]], ["sign-revocations.mjs", ["--kid", "t1", "--seq", "1", "--revoke", "a@2027-01-01T00:00:00Z"]]] as const) {
-        const r = run(tool, args as unknown as string[], env);
-        expect(r.status, tool).toBe(2);
-        expect(r.stdout + r.stderr).not.toContain("PRIVATE KEY");
-        expect(readFileSync(tools(tool), "utf8"), tool).not.toMatch(/process\.env/);
-      }
-      expect(readFileSync(tools("license-lib.mjs"), "utf8")).not.toMatch(/process\.env/);
-    } finally {
-      t.done();
-    }
-  });
-
-  it("signs a revocation list that verifies and rejects tampering and other keys", () => {
-    const t = setup();
-    try {
-      const pubFile = t.write("k.pub.b64", `${pub(pair)}\n`);
-      const entries = t.write("r.json", { entries: [{ rid: "lic_b", effective: "2027-03-01T00:00:00Z" }, { rid: "lic_a", effective: "2027-02-01T00:00:00Z" }] });
-      const r = run("sign-revocations.mjs", ["--key", t.keyFile, "--kid", "t1", "--seq", "4", "--entries", entries, "--revoke", "lic_c@2027-04-01T00:00:00Z", "--revoke", "lic_a@2027-05-01T00:00:00Z", "--issued", "2027-01-10T00:00:00Z"]);
-      expect(r.status, r.stderr).toBe(0);
-      const token = r.stdout.trim();
-      const [p] = token.split(".");
-      expect(JSON.parse(Buffer.from(p, "base64url").toString())).toEqual({
-        v: 1, kind: "revocations", kid: "t1", seq: 4, issuedAt: "2027-01-10T00:00:00Z",
-        entries: [{ rid: "lic_a", effective: "2027-02-01T00:00:00Z" }, { rid: "lic_b", effective: "2027-03-01T00:00:00Z" }, { rid: "lic_c", effective: "2027-04-01T00:00:00Z" }],
-      });
-      const ok = run("sign-revocations.mjs", ["--verify", t.write("list.txt", token), "--pub", pubFile]);
-      expect(ok.status, ok.stderr).toBe(0);
-      expect(ok.stdout).toContain("seq 4");
-      const flipped = token.slice(0, 5) + (token[5] === "A" ? "B" : "A") + token.slice(6);
-      expect(run("sign-revocations.mjs", ["--verify", t.write("bad.txt", flipped), "--pub", pubFile]).status).toBe(2);
-      expect(run("sign-revocations.mjs", ["--verify", t.write("list2.txt", token), "--pub", t.write("o.pub", `${pub(other)}\n`)]).status).toBe(2);
-    } finally {
-      t.done();
-    }
-  });
-
-  it("rejects bad revocation input", () => {
-    const t = setup();
-    try {
-      const base = ["--key", t.keyFile, "--kid", "t1"];
-      for (const args of [
-        [...base, "--seq", "0", "--revoke", "a@2027-01-01T00:00:00Z"],
-        [...base, "--seq", "1", "--revoke", "a@tomorrow"],
-        [...base, "--seq", "1", "--revoke", "a"],
-        [...base, "--seq", "1"],
-        ["--kid", "t1", "--seq", "1", "--revoke", "a@2027-01-01T00:00:00Z"],
-      ]) expect(run("sign-revocations.mjs", args).status, args.join(" ")).toBe(2);
-      const empty = run("sign-revocations.mjs", [...base, "--seq", "2", "--entries", t.write("e.json", { entries: [] })]);
-      expect(empty.status, empty.stderr).toBe(0);
-    } finally {
-      t.done();
-    }
-  });
-
-  it("refuses an unknown entitlement name or limit key unless --allow-unknown is given", () => {
-    const t = setup();
-    try {
-      const base = ["--key", t.keyFile, "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"];
-      const unknownName = t.write("n.json", { ...customer, entitlements: { saml: {}, "future-thing": {} } });
-      const refused = run("issue-license.mjs", [...base, "--customer-file", unknownName]);
-      expect(refused.status).toBe(2);
-      expect(refused.stderr).toContain("unknown entitlement \"future-thing\"");
-      expect(refused.stderr).toContain("--allow-unknown");
-      const unknownKey = t.write("k.json", { ...customer, entitlements: { fleet: { widgets: 3 } } });
-      const badKey = run("issue-license.mjs", [...base, "--customer-file", unknownKey]);
-      expect(badKey.status).toBe(2);
-      expect(badKey.stderr).toContain("limit \"widgets\" is not accepted by \"fleet\"");
-      const allowed = run("issue-license.mjs", [...base, "--customer-file", unknownName, "--allow-unknown"]);
-      expect(allowed.status, allowed.stderr).toBe(0);
-      expect(verify(allowed.stdout.trim())).toMatchObject({ ok: true, features: ["saml"], unknownFeatures: ["future-thing"] });
-      const v1 = run("issue-license.mjs", ["--key", t.keyFile, "--customer", "A", "--seats", "1", "--features", "saml,future-thing", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]);
-      expect(v1.status).toBe(2);
-      expect(run("issue-license.mjs", ["--key", t.keyFile, "--customer", "A", "--seats", "1", "--features", "saml,fleet", "--expires", "2027-12-01T00:00:00Z", "--issued", "2026-12-01T00:00:00Z", "--kid", "t1"]).status).toBe(0);
-    } finally {
-      t.done();
-    }
+  it("lists only features the registry knows", () => {
+    for (const name of EDITION_FEATURES) expect(ENTERPRISE_FEATURES as readonly string[]).toContain(name);
   });
 });

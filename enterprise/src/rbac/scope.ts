@@ -1,4 +1,4 @@
-// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
+// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
 //
 // Repository scope. A scan target names a repository when it is a GitHub URL or "owner/name".
 // Local paths and other targets name no repository, so a scoped account never sees them.

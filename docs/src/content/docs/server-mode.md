@@ -577,13 +577,13 @@ The core is open source under MIT OR Apache-2.0: the CLI, engine, browser app, G
 
 Everything you use today is free: scans, fixes, findings, SBOMs, the web console, the team workspace and audit log export. Verifying a compliance bundle or an audit log is always free.
 
-The `enterprise/` folder in the same repository holds the paid features:
+The enterprise edition holds the paid features:
 
 - A shared findings server for many repositories and teams.
 - Finer roles, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
 
-That code is source-available under the 0security Enterprise License, not open source. You can read and modify it. Running it in production needs a license key. Development and testing need none. Features already in the open core will not move into `enterprise/`. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See [LICENSING.md](https://github.com/0sec-labs/0security/blob/main/LICENSING.md).
+The enterprise edition is a separate build with closed-source code and a commercial license; it is not in this repository. The open build verifies your key but cannot run these features, and says so when you try. Features already in the open core will not move into the enterprise edition. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See [LICENSING.md](https://github.com/0sec-labs/0security/blob/main/LICENSING.md).
 
 A key is a signed string. 0 checks it on your machine and never contacts a server. Set it in the environment of the process that runs 0:
 

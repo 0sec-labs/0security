@@ -108,13 +108,17 @@ export function checkInventory(root = ROOT) {
   const problems = [];
   const inventory = JSON.parse(readFileSync(join(root, INVENTORY), "utf8"));
   const registered = new Set();
-  for (const entry of inventory.entries) for (const file of entry.files) registered.add(file);
+  // `editionFiles` are call sites that exist only in the enterprise edition (the paid code is not in this repository).
+  // They are registered so the edition build passes the same check, but the open build does not need them to exist.
+  for (const entry of inventory.entries) for (const file of [...entry.files, ...(entry.editionFiles ?? [])]) registered.add(file);
+  const editionOnly = new Set(inventory.entries.flatMap(entry => entry.editionFiles ?? []));
   const found = scanOutbound(root);
 
   for (const [file, hits] of found) {
     if (!registered.has(file)) problems.push(`${file} makes an outbound call (${hits.join(", ")}) but is not in ${INVENTORY}. Add it with its destination, trigger, payload and how ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) treats it.`);
   }
   for (const file of registered) {
+    if (editionOnly.has(file)) continue;
     if (!existsSync(join(root, file))) problems.push(`${INVENTORY} lists ${file}, which does not exist.`);
     else if (!found.has(file)) problems.push(`${INVENTORY} lists ${file}, but it no longer matches an outbound pattern. Remove the stale entry.`);
   }

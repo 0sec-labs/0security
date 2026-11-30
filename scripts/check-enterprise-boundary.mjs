@@ -1,36 +1,51 @@
 #!/usr/bin/env node
-// Guard for the key-gated enterprise/ folder. Plain node, no dependencies.
+// Guard for the open `enterprise/` folder (the edition seam). Plain node, no dependencies.
+//
+// The paid enterprise code is NOT in this repository. It lives in a closed repository and is copied over this
+// folder when the enterprise edition is built. What stays here is the open part (license check, free roles and the
+// feature registry) and stub files at the paid paths that throw "enterprise edition required".
 //
 //   1. Nothing outside enterprise/ imports from it, except the bridge files listed in ALLOWED_BRIDGES.
-//   2. Every source file in enterprise/ starts with the license header line.
-//   3. enterprise/package.json says "SEE LICENSE IN LICENSE", is private and has no publish settings;
-//      enterprise/LICENSE exists.
-//   4. No package manifest outside enterprise/ lists enterprise/ in "files", and no .npmignore or
-//      .npmrc rule could pull it into an npm tarball.
+//   2. Every source file in enterprise/ starts with the MIT OR Apache-2.0 header line.
+//   3. enterprise/package.json is private, says "MIT OR Apache-2.0", has no publish settings and none of the
+//      dependencies of the paid code (SAML, XML signatures, PostgreSQL). enterprise/LICENSE must not exist:
+//      a proprietary license has no place in this repository.
+//   4. Every file at a paid path (STUB_PATHS) is an open stub: it carries the stub marker, so real paid code
+//      cannot be committed here by accident.
+//   5. No package manifest lists enterprise/ in "files", and no .npmignore or .npmrc rule could pull it into an
+//      npm tarball.
 //   6. No environment variable, outside tests, can add a trusted license signing key. The only variables the license
 //      code may read are ZERO_LICENSE and ZERO_LICENSE_FILE, and no source file reads a variable whose name pairs
 //      license, enterprise or trust with key, public or anchor.
-//   5. The root LICENSE-MIT and LICENSE-APACHE do not mention enterprise/ (they must stay the plain
+//   7. The root LICENSE-MIT and LICENSE-APACHE do not mention enterprise/ (they must stay the plain
 //      standard texts so GitHub keeps showing the Apache-2.0 license).
-//   6. The lockfile resolves one @xmldom/xmldom line (major.minor) only. enterprise/src/saml/ guards
-//      responses with the same XML parser that @node-saml/node-saml and xml-crypto verify signatures
-//      with. Two parser versions would let the guard and the verifier read one text as two documents,
-//      which is how signature-wrapping bypasses work. Move all of them together or none.
-//   7. Released free features stay ungated. scripts/released-free-features.json lists features that shipped free
+//   8. Released free features stay ungated. scripts/released-free-features.json lists features that shipped free
 //      and the files that implement them. None of those files may call a license gate (requireFeature,
 //      hasFeature, assertFeature, featureMode or a bridge wrapper such as evidenceSigningRefusal). Wrappers are
 //      found by scanning the bridge files, so a new one is covered without editing this script.
 //
-// npm decision: enterprise/ is not published to npm. 0 ships as release binaries, install.sh and the
-// container image; enterprise/ is compiled into those. Every manifest is private and `files` is
-// forbidden everywhere (check-no-npm-publish.mjs), so no npm tarball exists to carry it.
+// The closed repository runs its own boundary check against the overlay it copies here.
 //
 // Usage: node scripts/check-enterprise-boundary.mjs [repo-root]
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
-export const HEADER_MARKER = "enterprise/LICENSE";
-export const LICENSE_FIELD = "SEE LICENSE IN LICENSE";
+export const HEADER_MARKER = "MIT OR Apache-2.0";
+export const LICENSE_FIELD = "MIT OR Apache-2.0";
+export const STUB_MARKER = "Open stub";
+
+/** Repo-relative paths (files or directories) where the enterprise edition puts its real code. Here they are stubs. */
+export const STUB_PATHS = [
+  "enterprise/src/saml",
+  "enterprise/src/scim",
+  "enterprise/src/ha",
+  "enterprise/src/audit",
+  "enterprise/src/evidence-signing.ts",
+  "enterprise/src/findings-server.ts",
+];
+
+/** Dependencies of the paid code. They belong in the closed package, never in the manifest of this folder. */
+export const PAID_DEPENDENCIES = ["@node-saml/node-saml", "@xmldom/xmldom", "xml-crypto", "pg", "@types/pg"];
 
 /**
  * Repo-relative files outside enterprise/ that may import it. Each one is a thin bridge that gates a
@@ -82,13 +97,6 @@ export function moduleSpecifiers(text) {
   const re = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*(["'`])([^"'`\n]+)\1/g;
   for (let m = re.exec(text); m; m = re.exec(text)) out.push(m[2]);
   return out;
-}
-
-/** Distinct @xmldom/xmldom major.minor lines named anywhere in a pnpm lockfile text, sorted. */
-export function xmldomLines(lockText) {
-  const lines = new Set();
-  for (const m of lockText.matchAll(/@xmldom\/xmldom'?(?:@|: )(\d+)\.(\d+)\.\d+/g)) lines.add(`${m[1]}.${m[2]}`);
-  return [...lines].sort();
 }
 
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
@@ -181,7 +189,7 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
     if (!existsSync(join(root, bridge))) errors.push(`${bridge}: listed in ALLOWED_BRIDGES but does not exist. Remove the entry.`);
   }
 
-  // 2. Header on every enterprise source file; 3. manifest and LICENSE.
+  // 2. Header on every enterprise source file; 3. manifest; 4. stubs at the paid paths.
   if (existsSync(entDir)) {
     for (const file of walk(entDir)) {
       const rel = toPosix(relative(root, file));
@@ -189,7 +197,7 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
       const lines = readFileSync(file, "utf8").split("\n");
       const first = lines[0].startsWith("#!") ? lines[1] ?? "" : lines[0];
       if (!first.startsWith("//") || !first.includes(HEADER_MARKER)) {
-        errors.push(`${rel}: first line must be a comment pointing to ${HEADER_MARKER}.`);
+        errors.push(`${rel}: first line must be a comment that says ${HEADER_MARKER}.`);
       }
     }
     const manifestPath = join(entDir, "package.json");
@@ -201,11 +209,28 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
       for (const key of ["publishConfig", "files", "prepublishOnly", "prepack"]) {
         if (key in pkg) errors.push(`enterprise/package.json: "${key}" is for npm publishing; enterprise/ is not published to npm.`);
       }
+      for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
+        for (const name of Object.keys(pkg[field] ?? {})) {
+          if (PAID_DEPENDENCIES.includes(name)) errors.push(`enterprise/package.json: ${field} lists ${name}, a dependency of the paid code. It belongs in the closed enterprise package.`);
+        }
+      }
     }
-    if (!existsSync(join(entDir, "LICENSE"))) errors.push("enterprise/LICENSE is missing.");
+    if (existsSync(join(entDir, "LICENSE"))) errors.push("enterprise/LICENSE exists. A proprietary license has no place in this repository; the paid code is in the closed repository.");
+    for (const stub of STUB_PATHS) {
+      const target = join(root, stub);
+      if (!existsSync(target)) continue;
+      const files = statSync(target).isDirectory() ? [...walk(target)] : [target];
+      for (const file of files) {
+        const rel = toPosix(relative(root, file));
+        if (!CODE_EXT.test(rel) || isTestFile(rel)) continue;
+        if (!readFileSync(file, "utf8").split("\n").slice(0, 3).join("\n").includes(STUB_MARKER)) {
+          errors.push(`${rel}: sits at a paid path but is not an open stub (first lines must say "${STUB_MARKER}"). The paid code lives in the closed repository.`);
+        }
+      }
+    }
   }
 
-  // 4. No npm tarball can include enterprise/.
+  // 5. No npm tarball can include enterprise/.
   const manifests = [];
   for (const file of walk(root)) {
     const rel = toPosix(relative(root, file));
@@ -225,7 +250,7 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
     }
   }
 
-  // 5. Root licenses stay plain.
+  // 7. Root licenses stay plain.
   for (const name of ["LICENSE-MIT", "LICENSE-APACHE"]) {
     const p = join(root, name);
     if (existsSync(p) && /enterprise/i.test(readFileSync(p, "utf8"))) {
@@ -251,15 +276,7 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
       if (!ALLOWED_LICENSE_ENV.has(m[1])) errors.push(`enterprise/src/license.ts: reads ${m[1]}. The license code may read only ZERO_LICENSE and ZERO_LICENSE_FILE.`);
     }
   }
-  // 6. One XML parser version for the guard and the signature verifier.
-  const lock = join(root, "pnpm-lock.yaml");
-  if (existsSync(entDir) && existsSync(lock)) {
-    const lines = xmldomLines(readFileSync(lock, "utf8"));
-    if (lines.length > 1) {
-      errors.push(`pnpm-lock.yaml: @xmldom/xmldom resolves to more than one line (${lines.join(", ")}). The SAML guard in enterprise/src/saml/ and the signature library (@node-saml/node-saml, xml-crypto) must parse with the same copy. Keep one version; do not add an override that splits them.`);
-    }
-  }
-  // 7. Released free features stay ungated (only when the list exists; the command line below requires it).
+  // 8. Released free features stay ungated (only when the list exists; the command line below requires it).
   if (existsSync(join(root, FREE_FEATURES_FILE))) errors.push(...checkFreeFeatures(root, join(root, FREE_FEATURES_FILE), allowedBridges));
   return errors;
 }
