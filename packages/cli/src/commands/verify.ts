@@ -24,6 +24,9 @@ import type { ResolveHost } from "@0/engine";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { asJson, finishedThread } from "./thread-output.js";
+import { loadGlobalSettings } from "../state/settings.js";
+import { resolveTriageModel } from "../triage-model.js";
+import { classifyVerifyClarity } from "../verify-clarity.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -75,7 +78,9 @@ export interface VerifyOptions extends ConsoleTransportOptions {
   folder?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; recipe?: string;
-  variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; format?: string;
+  variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string;
+  /** Small/triage model for a first pass; unclear cases escalate to `--model`. Flag wins over ZERO_TRIAGE_MODEL and the triageModel setting. */
+  triageModel?: string; format?: string;
 }
 
 export interface VerifyItem {
@@ -271,9 +276,9 @@ export function groupFindings(findings: VerifyCandidate[], size: number): Verify
 
 interface ThreadOutcome { id?: string; reply?: string; error?: string; costUsd?: number; tokens?: number; budgetExhausted?: boolean; timedOut?: boolean }
 
-async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number): Promise<ThreadOutcome> {
+async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number, modelOptions: { model?: string | undefined } = options): Promise<ThreadOutcome> {
   const title = group.length === 1 ? `Verify: ${group[0]!.title}` : `Verify ${group.length} findings in ${group[0]!.path}`;
-  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(options) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
+  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(modelOptions) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
@@ -373,7 +378,15 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   let spent = 0, reserved = 0, next = 0, consecutive = 0, finished = 0, tokens = 0;
   const waiting: Array<() => void> = [];
 
-  const record = (c: VerifyCandidate, group: VerifyCandidate[], thread: ThreadOutcome, parsed: ReturnType<typeof parseVerdicts>): { item: VerifyItem; failed: boolean } => {
+  const triageSetting = (() => { try { return loadGlobalSettings().triageModel; } catch { return undefined; } })();
+  const triageResolved = resolveTriageModel({ flag: options.triageModel, setting: triageSetting, env: deps.env ?? process.env });
+  const fullLabel = scanModelLabel(options);
+  const smallModel = triageResolved.kind === "chosen" ? triageResolved.model : undefined;
+  const smallFirst = smallModel !== undefined && smallModel !== fullLabel;
+  const smallOptions = smallFirst ? { ...options, model: smallModel } : options;
+  const smallLabel = smallModel ?? fullLabel;
+
+  const record = (c: VerifyCandidate, group: VerifyCandidate[], thread: ThreadOutcome, parsed: ReturnType<typeof parseVerdicts>, modelLabel: string): { item: VerifyItem; failed: boolean } => {
     const share = thread.costUsd !== undefined ? Number((thread.costUsd / group.length).toFixed(6)) : undefined;
     const got = parsed.get(c.id);
     let verdict: ModelVerdict; let reasoning: string; let failed = false;
@@ -389,7 +402,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
     }
     const stored: FindingModelVerification = {
-      verdict, reasoning, verifiedAt: deps.now().toISOString(), model: scanModelLabel(options),
+      verdict, reasoning, verifiedAt: deps.now().toISOString(), model: modelLabel,
       ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(advisory ? { advisorySeverity: advisory } : {}),
       ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}),
       ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}),
@@ -412,6 +425,12 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
   };
 
+  const charge = (thread: ThreadOutcome, allowance: number) => {
+    gate.record(thread.costUsd, thread.tokens === 0 ? 0 : allowance); spent = gate.spent; tokens += thread.tokens ?? 0;
+    if (thread.tokens === undefined) tokensKnown = false;
+    if (!gate.known) stoppedReason = gate.stoppedReason;
+  };
+
   const work = async () => {
     while (!options.dryRun && client) {
       const group = groups[next];
@@ -425,11 +444,9 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       next++; reserved += allowance;
       let thread: ThreadOutcome = {};
       let failure: string | undefined;
-      try { thread = await runThread(client, deps, folder, group, options, allowance); }
+      try { thread = await runThread(client, deps, folder, group, options, allowance, smallOptions); }
       catch (error) { failure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
-      reserved -= allowance; gate.record(thread.costUsd, thread.tokens === 0 ? 0 : allowance); spent = gate.spent; tokens += thread.tokens ?? 0;
-      if (thread.tokens === undefined) tokensKnown = false;
-      if (!gate.known) stoppedReason = gate.stoppedReason;
+      reserved -= allowance; charge(thread, allowance);
       let failed = false;
       if (failure || !thread.reply) {
         // The thread itself did not run to an answer: nothing is stored, so the next run tries again.
@@ -437,10 +454,52 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         for (const c of group) items.set(c.id, { ...base(c), result: "failed", reason: failure ?? threadErrorText(thread.error) ?? "the thread returned no answer", ...(!failure && threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}), ...(thread.id ? { threadId: thread.id } : {}) });
       } else {
         const parsed = parseVerdicts(thread.reply, group.map(c => c.id));
+        const escalate: VerifyCandidate[] = [];
         for (const c of group) {
-          const outcome = record(c, group, thread, parsed);
-          items.set(c.id, outcome.item);
-          if (outcome.failed) failed = true;
+          if (!smallFirst) {
+            const outcome = record(c, group, thread, parsed, fullLabel);
+            items.set(c.id, outcome.item);
+            if (outcome.failed) failed = true;
+            continue;
+          }
+          const clarity = classifyVerifyClarity(parsed.get(c.id));
+          if (clarity.clarity === "clear") {
+            const outcome = record(c, group, thread, parsed, smallLabel);
+            items.set(c.id, outcome.item);
+            if (outcome.failed) failed = true;
+          } else {
+            escalate.push(c);
+          }
+        }
+        if (escalate.length && !stoppedReason) {
+          const escalateAllowance = Math.min(perFinding * escalate.length, total - spent - reserved);
+          if (escalateAllowance < 0.01) {
+            // No budget left for the full model: keep the small-model reply as recorded uncertain/failed.
+            for (const c of escalate) {
+              const outcome = record(c, escalate, thread, parsed, smallLabel);
+              items.set(c.id, outcome.item);
+              if (outcome.failed) failed = true;
+            }
+            if (reserved === 0 && total - spent < 0.01) stoppedReason ??= BUDGET_SPENT;
+          } else {
+            reserved += escalateAllowance;
+            let fullThread: ThreadOutcome = {};
+            let fullFailure: string | undefined;
+            try { fullThread = await runThread(client, deps, folder, escalate, options, escalateAllowance, options); }
+            catch (error) { fullFailure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
+            reserved -= escalateAllowance; charge(fullThread, escalateAllowance);
+            if (fullFailure || !fullThread.reply) {
+              failed = true;
+              for (const c of escalate) items.set(c.id, { ...base(c), result: "failed", reason: fullFailure ?? threadErrorText(fullThread.error) ?? "the thread returned no answer", ...(!fullFailure && threadRefusal(fullThread.error) ? { refusal: threadRefusal(fullThread.error)! } : {}), ...(fullThread.id ? { threadId: fullThread.id } : {}) });
+            } else {
+              const fullParsed = parseVerdicts(fullThread.reply, escalate.map(c => c.id));
+              for (const c of escalate) {
+                const outcome = record(c, escalate, fullThread, fullParsed, fullLabel);
+                items.set(c.id, outcome.item);
+                if (outcome.failed) failed = true;
+              }
+            }
+          }
         }
       }
       if (failed) consecutive++; else consecutive = 0;
@@ -525,6 +584,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--per-finding <usd>", "Spend cap for one finding, in USD", "0.3")
     .option("--max-consecutive-failures <n>", "Stop after this many checks in a row that return no verdict", "3")
     .option("--model <model>", `Model for the threads (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--triage-model <model>", "Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run")
     .option("--timeout <seconds>", "Maximum seconds to wait for one thread", "600")
     .option("--no-variants", "Do not hunt for the same bug at other sites after a true-positive verdict")
     .option("--variant-budget <usd>", "Spend cap for each variant hunt, in USD", String(DEFAULT_VARIANT_BUDGET_USD))

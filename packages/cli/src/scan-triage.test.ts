@@ -6,7 +6,7 @@ import type { Batch, InventoryUnit } from "@0/engine";
 import { completionTokenLimit } from "@0/engine";
 import { getRates } from "@0/engine/shared";
 import { estimateTriage, HIGH_RISK_KINDS, maxOutputTokens, OUT_TOKENS_OVERHEAD, OUT_TOKENS_PER_UNIT, orderBatches, parseTriageScores, recordSkips, triageBudget, triagePlanLines, triagePrompt, triageUnits, TRIAGE_UNIT_CHAR_CAP, unitText, validateTriageFlags, type TriageModel } from "./scan-triage.js";
-import { directTriageModel, runTriageStage } from "./scan-triage-stage.js";
+import { directTriageModel, runTriageStage, triageModelChoice } from "./scan-triage-stage.js";
 import { planScan } from "./scan-plan.js";
 import type { BatchedSetup } from "./scan-batched.js";
 
@@ -189,6 +189,19 @@ describe("untrusted unit text", () => {
       if (!result.ok) throw new Error(result.reason);
       expect(result.decisions.map(item => [item.unitId, item.skipped, item.kept])).toEqual([["l", false, "path not readable"], ["g", false, "path not readable"], ["ok", true, undefined]]);
     } finally { rmSync(outside, { recursive: true, force: true }); }
+  });
+});
+
+describe("triageModelChoice", () => {
+  it("prefers --triage over env and the setting, and uses the setting before the scan model", () => {
+    expect(triageModelChoice({ triage: "cli-model" }, { model: "scan" }, "scan", { ZERO_TRIAGE_MODEL: "env-model" }, "setting-model"))
+      .toEqual({ runtime: { model: "cli-model" }, label: "cli-model" });
+    expect(triageModelChoice({ triage: true }, { model: "scan" }, "scan", { ZERO_TRIAGE_MODEL: "env-model" }, "setting-model"))
+      .toEqual({ runtime: { model: "env-model" }, label: "env-model" });
+    expect(triageModelChoice({ triage: true }, { model: "scan" }, "scan", {}, "setting-model"))
+      .toEqual({ runtime: { model: "setting-model" }, label: "setting-model" });
+    expect(triageModelChoice({ triage: true }, { model: "scan" }, "scan-label", {}, undefined))
+      .toEqual({ runtime: { model: "scan" }, label: "scan-label" });
   });
 });
 

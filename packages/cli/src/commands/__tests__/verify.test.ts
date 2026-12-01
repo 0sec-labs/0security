@@ -16,10 +16,11 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
   const suppressed: Array<[string, string]> = [];
   const messages: string[] = [];
   const caps: number[] = [];
+  const models: Array<string | undefined> = [];
   let threads = 0;
   const sessions = new Map<string, string | undefined>();
-  const client = { request: async (method: string, path: string, body?: { text?: string; costCeilingUsd?: number }) => {
-    if (method === "POST" && path.endsWith("/sessions")) { threads++; caps.push(body!.costCeilingUsd!); return { session: { id: `t${threads}` } }; }
+  const client = { request: async (method: string, path: string, body?: { text?: string; costCeilingUsd?: number; runtime?: { model?: string } }) => {
+    if (method === "POST" && path.endsWith("/sessions")) { threads++; caps.push(body!.costCeilingUsd!); models.push(body?.runtime?.model); return { session: { id: `t${threads}` } }; }
     if (method === "POST" && path.endsWith("/messages")) { messages.push(body!.text!); sessions.set(path.split("/")[4]!, answer(body!.text!, threads)); return {}; }
     if (method === "GET") {
       const reply = sessions.get(path.split("/")[4]!);
@@ -34,11 +35,43 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
     suppress: (c, note) => { suppressed.push([c.id, note]); },
     exists: (_folder, relative) => !(overrides.missing ?? []).includes(relative),
     now: () => new Date("2026-11-22T00:00:00Z"),
+    env: {},
   };
-  return { deps, saved, suppressed, messages, caps };
+  return { deps, saved, suppressed, messages, caps, models };
 }
 
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
+
+describe("runVerify triage-model escalate", () => {
+  it("keeps a clear small-model verdict without calling the full model", async () => {
+    const h = harness([cand("a")], m => block({
+      finding: idIn(m), verdict: "true-positive", confidence: "high", claim_matches_code: true,
+      reasoning: "src/a.ts:3 reads the request body into a sink.",
+    }));
+    await runVerify([], options({ model: "full-model", triageModel: "small-model" }), h.deps);
+    expect(h.models).toEqual(["small-model"]);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "true-positive", confidence: "high", model: "small-model" });
+  });
+
+  it("escalates an unclear small-model verdict to the full model", async () => {
+    const h = harness([cand("a")], (_m, thread) => {
+      if (thread === 1) return block({ finding: "a", verdict: "uncertain", reasoning: "not sure about src/a.ts:3.", confidence: "low" });
+      return block({
+        finding: "a", verdict: "false-positive", confidence: "high", claim_matches_code: true,
+        control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9.",
+      });
+    });
+    await runVerify([], options({ model: "full-model", triageModel: "small-model", budget: "2", perFinding: "0.3" }), h.deps);
+    expect(h.models).toEqual(["small-model", "full-model"]);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "false-positive", confidence: "high", model: "full-model" });
+  });
+
+  it("does not enable a small-model pass when no triage model is configured", async () => {
+    const h = harness([cand("a")], m => block({ finding: idIn(m), verdict: "uncertain", reasoning: "r" }));
+    await runVerify([], options({ model: "full-model" }), h.deps);
+    expect(h.models).toEqual(["full-model"]);
+  });
+});
 
 describe("runVerify confidence and claim match", () => {
   it("saves confidence and claimMatchesCode from the reply, and leaves them off when the reply has none", async () => {
