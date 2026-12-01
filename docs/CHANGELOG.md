@@ -31,6 +31,7 @@ on the GitHub Release tag.
 - `scripts/sonar-to-sarif.mjs` converts JSON saved from SonarQube's `api/issues/search` and `api/hotspots/search` into SARIF 2.1.0, so a team leaving SonarQube can run `findings import` and `scan --known` on its existing issues. It works offline on saved files, drops resolved and closed issues unless `--keep-resolved` is given, and refuses absolute paths and `..`. It does not map quality gates or carry other statuses over. See [Migrate from SonarQube](/findings/#migrate-from-sonarqube).
 ### Changed
 
+- **Breaking:** `DO_NOT_TRACK=1` is the only telemetry opt-out again. `ZERO_NO_EGRESS` (and its alias `ZERO_ENTERPRISE`) and `ZERO_OFFLINE` no longer stop usage counts, lifecycle events, crash reports or feedback; they keep their other jobs (update check, model catalog and price lookups, web search, remote extension sources). A build with only `ZERO_NO_EGRESS` or `ZERO_ENTERPRISE` set now sends anonymous telemetry unless `DO_NOT_TRACK=1` is also set. The Helm chart (with `enterprise` on), the AWS reference and the air-gap verifier set both. `ZERO_ANALYTICS_LEVEL` is no longer documented as a switch; the saved `analyticsLevel` setting still works, and `DO_NOT_TRACK` overrides it.
 - The model refusal section in the model docs now links the OpenAI Trusted Access for Cyber and Anthropic Cyber Verification Program pages, and tells customers of other providers to ask about security-research access (#781).
 ### Fixed
 

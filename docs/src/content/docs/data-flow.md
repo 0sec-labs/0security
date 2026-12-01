@@ -7,7 +7,7 @@ This page lists every place 0 can send data off the computer it runs on. It exis
 
 ## What leaves your machine
 
-Your code stays on your machine. 0 sends what you choose to your model provider. By default it also sends anonymous usage counts and lifecycle events (first run, which command ran, an update, an error exit) and crash reports, and it checks GitHub for updates. `DO_NOT_TRACK=1` stops the telemetry and crash reports. `ZERO_NO_UPDATE_CHECK=1` stops the update check. `ZERO_NO_EGRESS=1` is the no-egress mode below. It blocks every automatic outbound call, including telemetry, lifecycle events and crash reports.
+Your code stays on your machine. 0 sends what you choose to your model provider. By default it also sends anonymous usage counts and lifecycle events (first run, which command ran, an update, an error exit) and crash reports, and it checks GitHub for updates. `DO_NOT_TRACK=1` stops the telemetry and crash reports. `ZERO_NO_UPDATE_CHECK=1` stops the update check. `ZERO_NO_EGRESS=1` is the no-egress mode below. It blocks every automatic third-party call except telemetry and crash reports, which only `DO_NOT_TRACK=1` stops. Set both on a no-egress install.
 
 ## No-egress mode
 
@@ -19,11 +19,12 @@ export ZERO_NO_EGRESS=1
 
 Any value except empty, `0`, `false` or `no` turns it on. `ZERO_ENTERPRISE` is the original name of this switch. It still works and behaves identically; it is an alias, not a license. Set either one. With it on, 0:
 
-- sends no telemetry, lifecycle events or crash reports;
 - makes no update check and refuses `0security doctor upgrade`;
 - skips the public model catalog and price lookups, so models without a built-in price show no cost;
 - removes the `web_search` tool and refuses the advisory lookup, remote extension sources, the sandbox runtime download, GitHub repository and skills directory reads, SARIF upload through `gh`, and remote worker provisioning;
 - still talks to the model endpoint you configured, and to the destinations in the "Chosen by you" table, because you named them.
+
+The mode does not stop telemetry, lifecycle events or crash reports. Only `DO_NOT_TRACK=1` does, so set both on a no-egress install.
 
 It is read from the process environment only. A project file such as `<project>/.0/tui-settings.json` cannot set or clear it, so a repository you open cannot switch egress back on. It also counts as an opt-out for the public model and price lookups, which already honor `ZERO_OFFLINE` and `DO_NOT_TRACK`, so those gates cannot drift apart from it.
 
@@ -43,7 +44,7 @@ This is an application allowlist, not a network firewall. Configure DNS, TLS tru
 
 The switch is off by default. An ordinary install keeps its current behavior. For a container, set it in the container environment; for a managed laptop, set it in the shell profile or the device policy.
 
-`DO_NOT_TRACK=1` stops telemetry on its own, without the rest of the mode. For belt and braces, set both on a no-egress install. `~/.0/analytics-sent.log` records every analytics payload that leaves, so it stays empty.
+The no-egress mode does not stop telemetry. `DO_NOT_TRACK=1` does, on its own, without the rest of the mode. Set both on a no-egress install. `~/.0/analytics-sent.log` records every analytics payload that leaves, so it stays empty once `DO_NOT_TRACK=1` is set.
 
 ## Verify it yourself
 
@@ -55,12 +56,12 @@ For a stronger guarantee than a test, also block egress at the network: run 0 in
 
 ## Telemetry
 
-`DO_NOT_TRACK=1` or `ZERO_NO_EGRESS=1` stops every row here. `ZERO_OFFLINE` does not.
+`DO_NOT_TRACK=1` stops every row here. `ZERO_NO_EGRESS`, `ZERO_ENTERPRISE` and `ZERO_OFFLINE` do not.
 
 | Entry | Destination | When | What is sent | How to disable |
 | --- | --- | --- | --- | --- |
-| `usage-analytics-posthog` | `eu.i.posthog.com` | Batched while a command or the console runs, in a release build. Lifecycle events are skipped for `--help`, `--version`, shell completion, `config`, and CI or machine-output runs unless you set `analyticsLevel usage` yourself. | Anonymous counters, plus lifecycle events (`first_run`, `command_invoked`, `update`, `error_exit`, `scan_finished`) that name a known command, an error category or a scan outcome and nothing else. The field list is under [Usage metrics](/configuration/#usage-metrics). | `DO_NOT_TRACK`, `ZERO_NO_EGRESS`. |
-| `crash-and-feedback` | Sentry (embedded project or `ZERO_SENTRY_DSN`), the feedback endpoint | A crash with `diagnosticReporting automatic`, or feedback you send. | A redacted crash envelope or the feedback text you reviewed. | `diagnosticReporting off`, `DO_NOT_TRACK`, `ZERO_NO_EGRESS`. |
+| `usage-analytics-posthog` | `eu.i.posthog.com` | Batched while a command or the console runs, in a release build. Lifecycle events are skipped for `--help`, `--version`, shell completion, `config`, and CI or machine-output runs unless you set `analyticsLevel usage` yourself. | Anonymous counters, plus lifecycle events (`first_run`, `command_invoked`, `update`, `error_exit`, `scan_finished`) that name a known command, an error category or a scan outcome and nothing else. The field list is under [Usage metrics](/configuration/#usage-metrics). | `DO_NOT_TRACK`. |
+| `crash-and-feedback` | Sentry (embedded project or `ZERO_SENTRY_DSN`), the feedback endpoint | A crash with `diagnosticReporting automatic`, or feedback you send. | A redacted crash envelope or the feedback text you reviewed. | `diagnosticReporting off`, `DO_NOT_TRACK`. |
 
 ## Blocked by `ZERO_NO_EGRESS`
 

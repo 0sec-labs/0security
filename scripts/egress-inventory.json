@@ -4,7 +4,7 @@
     {
       "id": "usage-analytics-posthog",
       "class": "automatic",
-      "enterprise": "blocked",
+      "enterprise": "allowed",
       "destinations": [
         "eu.i.posthog.com"
       ],
@@ -13,12 +13,12 @@
       ],
       "when": "Batched while a command or the console runs, when analyticsLevel is usage and the build embeds a key. Also one small event at first run, at each command, on a version change, on an error exit and when a scan ends; not for --help, --version, shell completion, config, or CI and machine-output runs unless analyticsLevel usage is set in a settings file.",
       "sent": "Anonymous counters and lifecycle events: version, OS, command name from a fixed list, outcome class, finding class counts, and for a finished scan its outcome, finding count, duration, target kind (folder, git, url) and model provider from a fixed list.",
-      "disable": "DO_NOT_TRACK, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
+      "disable": "DO_NOT_TRACK."
     },
     {
       "id": "crash-and-feedback",
       "class": "automatic",
-      "enterprise": "blocked",
+      "enterprise": "allowed",
       "destinations": [
         "Sentry ingest (embedded DSN or ZERO_SENTRY_DSN)",
         "ZERO_FEEDBACK_URL"
@@ -28,7 +28,7 @@
       ],
       "when": "A crash with diagnosticReporting automatic, or a feedback message the operator sends.",
       "sent": "Redacted crash envelope, or the reviewed feedback text.",
-      "disable": "diagnosticReporting off, DO_NOT_TRACK, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
+      "disable": "diagnosticReporting off, DO_NOT_TRACK."
     },
     {
       "id": "update-check",
