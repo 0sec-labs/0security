@@ -70,6 +70,21 @@ class XssSafe {
         response.getWriter().println(bar);
     }
 
+    // Numeric and boolean conversions cannot carry HTML markup.
+    void numericAndBooleanWrites(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        int id = Integer.parseInt(request.getParameter("id"));
+        double score = Double.parseDouble(request.getParameter("score"));
+        boolean ok = request.getParameter("mode").equals("fast");
+        float rand = new java.util.Random().nextFloat();
+        response.getWriter().println(id);
+        response.getWriter().println("Score: " + score + ", ok=" + ok + ", r=" + rand);
+    }
+
+    // Inline FileWriter PrintWriter is not a response writer.
+    void inlineFileWriter(HttpServletRequest request) throws Exception {
+        new PrintWriter(new FileWriter("audit.log")).println(request.getParameter("name"));
+    }
+
     private static String encodeIt(String param) {
         return HtmlUtils.htmlEscape(param);
     }

@@ -79,6 +79,15 @@ pub(super) fn xxe_spec() -> TaintSpec {
     }
 }
 
+pub(super) fn drops_numeric_taint(spec: &TaintSpec) -> bool {
+    spec.sinks.iter().any(|s| {
+        matches!(
+            s.description(),
+            D_XSS_WRITER | D_SEND_REDIRECT | "log call with tainted message"
+        )
+    })
+}
+
 pub(super) fn xss_spec() -> TaintSpec {
     let html_encoders = [
         "Encode.forHtml",
@@ -99,6 +108,14 @@ pub(super) fn xss_spec() -> TaintSpec {
         "HtmlUtils.htmlEscapeDecimal",
         "HtmlUtils.htmlEscapeHex",
     ];
+    let mut sanitizers: Vec<NodeMatcher> = html_encoders
+        .iter()
+        .map(|c| NodeMatcher::Call {
+            canonical: (*c).into(),
+            description: format!("{c}()"),
+        })
+        .collect();
+    sanitizers.extend(super::numeric_or_boolean_sanitizers());
     TaintSpec {
         sources: java_taint_sources(),
         sinks: vec![NodeMatcher::TypedReceiverCall {
@@ -109,13 +126,7 @@ pub(super) fn xss_spec() -> TaintSpec {
             fixed_program_safe: false,
             description: D_XSS_WRITER.into(),
         }],
-        sanitizers: html_encoders
-            .iter()
-            .map(|c| NodeMatcher::Call {
-                canonical: (*c).into(),
-                description: format!("{c}()"),
-            })
-            .collect(),
+        sanitizers,
     }
 }
 
@@ -173,7 +184,7 @@ pub(super) fn open_redirect_spec() -> TaintSpec {
                 description: D_RETURN_REDIRECT.into(),
             },
         ],
-        sanitizers: vec![],
+        sanitizers: super::numeric_or_boolean_sanitizers(),
     }
 }
 
@@ -300,6 +311,13 @@ fn writer_is_response(node: Node<'_>, source: &str) -> bool {
     let Some(receiver) = node.child_by_field_name("object") else {
         return true;
     };
+    if receiver.kind() == "object_creation_expression" {
+        return false;
+    }
+    if receiver.kind() == "method_invocation" {
+        let t = node_text(receiver, source).to_ascii_lowercase();
+        return t.contains("getwriter") || t.contains("getoutputstream");
+    }
     if receiver.kind() != "identifier" {
         return true;
     }
