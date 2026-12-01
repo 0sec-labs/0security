@@ -10,6 +10,8 @@ import { LINE_MATCHERS, loadBuiltinMatchers, WEBHOOK_NAME } from "./matchers.js"
 import { BUILTIN_MATCHERS_YAML } from "./matchers.generated.js";
 import { MAX_TOTAL_MATCHES_PER_MATCHER } from "./schema.js";
 import { unsafeRegexReason } from "./safe-regex.js";
+import { IsolatedRegex, liveIsolatedWorkers, startedIsolatedWorkers } from "./isolated-regex.js";
+import type { LineMatcher } from "./schema.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const dirs: string[] = [];
@@ -402,5 +404,81 @@ describe("bounds on operator matchers", () => {
     expect(inventory.units.some(unit => unit.kind === "cron")).toBe(false);
     expect(inventory.units.some(unit => unit.kind === "http-route")).toBe(true);
     expect(inventory.summary.skipped.extraMatcherLimits).toEqual(["time budget"]);
+  });
+});
+describe("added matchers run isolated, with a hard time limit", () => {
+  const CATASTROPHIC = /^(a+)+$/;
+  const evil = "a".repeat(64) + "!";
+
+  it("terminates a catastrophic pattern at the deadline and starts a fresh worker for the next call", () => {
+    const runner = new IsolatedRegex(300);
+    try {
+      const began = performance.now();
+      const outcome = runner.test([{ source: "x", flags: "", text: "x" }, { source: CATASTROPHIC.source, flags: "", text: evil }]);
+      const elapsed = performance.now() - began;
+      expect(outcome).toEqual({ ok: false, timedOut: true, current: 1 });
+      expect(elapsed).toBeLessThan(2500);
+      expect(liveIsolatedWorkers()).toBe(0);
+      const again = runner.test([{ source: "b+", flags: "", text: "abbc" }]);
+      expect(again).toEqual({ ok: true, value: [true] });
+    } finally { runner.close(); }
+    expect(liveIsolatedWorkers()).toBe(0);
+  });
+
+  it("disables only the matcher that ran too long, says so, and keeps scanning with the others and the built-ins", () => {
+    const slow: LineMatcher = { kind: "cron", exts: ["ts"], lineRe: CATASTROPHIC, extra: { label: "lineMatchers[0] (cron)", maxTotal: 500 } };
+    const fine: LineMatcher = { kind: "queue-consumer", exts: ["ts"], lineRe: /\bticker\(/, extra: { label: "lineMatchers[1] (queue-consumer)", maxTotal: 500 } };
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 6; i++) files[`f${i}.ts`] = `${evil}\nticker(${i});\napp.get('/r${i}', h);\n`;
+    const root = tree(files);
+    const began = performance.now();
+    const inventory = buildInventory(root, { testExtras: [{ lineMatchers: [slow, fine], pathMatchers: [] }], extraMatcherDeadlineMs: 300, extraMatcherBudgetMs: 10_000 });
+    const elapsed = performance.now() - began;
+    expect(elapsed).toBeLessThan(5000); // one deadline, not one per file
+    expect(inventory.summary.skipped.extraMatcherLimits).toEqual(["lineMatchers[0] (cron) exceeded its time limit and was disabled"]);
+    expect(inventory.units.filter(unit => unit.kind === "queue-consumer")).toHaveLength(6);
+    expect(inventory.units.filter(unit => unit.kind === "cron")).toHaveLength(0);
+    expect(inventory.units.filter(unit => unit.kind === "http-route")).toHaveLength(6);
+    expect(liveIsolatedWorkers()).toBe(0);
+  });
+
+  it("gives the same units as the in-process path for ordinary patterns", () => {
+    const config = asJson({
+      lineMatchers: [
+        line("defineEndpoint\\(\"([^\"]+)\"", ex(["defineEndpoint(\"/a\")"], ["defineEndpoint(x)"]), { nameTemplate: "ENDPOINT ${1}", perFile: 3 }),
+        line("^\\s*@(Get|Post)\\((?:'([^']*)')?", ex(["@Get('/a')", "@Post()"], ["x"]), { nameTemplate: "@${1} ${2|none}", stopPattern: "^// end" }),
+        { kind: "cron", exts: ["ts"], pathPattern: "^jobs/", linePattern: "\\brun\\(", examples: ex(["run()"], ["walk()"]) },
+      ],
+      pathMatchers: [{ kind: "webhook", pathPattern: "^hooks/", name: "hook", examples: ex(["hooks/a.ts"], ["src/a.ts"]) }],
+    });
+    const root = tree({
+      "api.ts": "defineEndpoint(\"/a\");\ndefineEndpoint(\"/b\");\ndefineEndpoint(\"/c\");\ndefineEndpoint(\"/d\");\n@Get('/x')\n@Post()\n// end\n@Get('/after')\n",
+      "jobs/j.ts": "run();\nwalk();\nrun();\n",
+      "other/j.ts": "run();\n",
+      "hooks/h.ts": "x();\n",
+    });
+    const viaWorker = buildInventory(root, { testExtras: [parseMatcherConfig(config, "json")] });
+    const inProcess = buildInventory(root, { testExtras: [parseMatcherConfig(config, "json", { trusted: true })] });
+    expect(viaWorker.units.length).toBeGreaterThan(5);
+    expect(viaWorker.units).toEqual(inProcess.units);
+    expect(viaWorker.summary.skipped.extraMatcherLimits).toBeUndefined();
+  });
+
+  it("is cleaned up when the scan ends and when it fails", () => {
+    const root = tree({ "a.ts": "ticker(1);\n" });
+    const boom: LineMatcher = { kind: "cron", exts: ["ts"], lineRe: /\bticker\(/, name: () => { throw new Error("boom"); }, extra: { label: "x", maxTotal: 5 } };
+    expect(() => buildInventory(root, { testExtras: [{ lineMatchers: [boom], pathMatchers: [] }] })).toThrow(/boom/);
+    expect(liveIsolatedWorkers()).toBe(0);
+    buildInventory(tree({ "a.ts": "ticker(1);\n" }), { matchersFile: join(tree({ "m.json": CUSTOM }), "m.json") });
+    expect(liveIsolatedWorkers()).toBe(0);
+  });
+
+  it("is not used for the bundled matchers", () => {
+    const before = startedIsolatedWorkers();
+    buildInventory(tree({ "a.ts": "app.get('/x', h);\nexec(cmd);\n", "hooks/w.ts": "x();\n" }));
+    parseMatcherConfig(BUILTIN_MATCHERS_YAML, "yaml", { trusted: true });
+    expect(startedIsolatedWorkers()).toBe(before);
+    parseMatcherConfig(CUSTOM, "json");
+    expect(startedIsolatedWorkers()).toBe(before + 1);
   });
 });

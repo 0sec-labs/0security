@@ -4,6 +4,7 @@
  */
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
+import { IsolatedRegex } from "./isolated-regex.js";
 import { unsafeRegexReason } from "./safe-regex.js";
 
 export const UNIT_KINDS = ["http-route", "webhook", "queue-consumer", "cron", "cli-main", "deserialization", "file-upload", "exec", "other"] as const;
@@ -113,10 +114,24 @@ export function compileSafeRegex(pattern: string, flags = "", options: CompileOp
   }
 }
 
-/** Throws when an example disagrees with the pattern it documents. */
-function checkExamples(label: string, re: RegExp, examples: { match: string[]; noMatch: string[] }): void {
-  for (const text of examples.match) if (!re.test(text)) throw new Error(`${label}: example "${text}" is listed under examples.match but the pattern does not match it`);
-  for (const text of examples.noMatch) if (re.test(text)) throw new Error(`${label}: example "${text}" is listed under examples.noMatch but the pattern matches it`);
+type ExampleCheck = (label: string, re: RegExp, examples: { match: string[]; noMatch: string[] }) => void;
+
+/**
+ * Throws when an example disagrees with the pattern it documents. Examples of added matchers run in the isolated worker, with a
+ * time limit: the pattern is untrusted and so is its example text. The bundled matchers run them in this thread.
+ */
+function exampleChecker(runner: IsolatedRegex | undefined): ExampleCheck {
+  return (label, re, examples) => {
+    const texts = [...examples.match, ...examples.noMatch];
+    let results: boolean[];
+    if (runner) {
+      const outcome = runner.test(texts.map(text => ({ source: re.source, flags: re.flags, text })));
+      if (!outcome.ok) throw new Error(`${label}: the pattern ran too long on its examples and was stopped`);
+      results = outcome.value;
+    } else results = texts.map(text => re.test(text));
+    examples.match.forEach((text, i) => { if (!results[i]) throw new Error(`${label}: example "${text}" is listed under examples.match but the pattern does not match it`); });
+    examples.noMatch.forEach((text, i) => { if (results[examples.match.length + i]) throw new Error(`${label}: example "${text}" is listed under examples.noMatch but the pattern matches it`); });
+  };
 }
 
 /**
@@ -139,6 +154,11 @@ export interface CompiledMatchers {
 
 /** Compile every pattern of a validated config, run its examples, and return the matchers. Throws on the first problem. */
 function compileConfig(parsed: MatcherConfigSpec, options: CompileOptions): CompiledMatchers {
+  const runner = options.trusted ? undefined : new IsolatedRegex();
+  try { return compileConfigWith(parsed, options, exampleChecker(runner)); } finally { runner?.close(); }
+}
+
+function compileConfigWith(parsed: MatcherConfigSpec, options: CompileOptions, checkExamples: ExampleCheck): CompiledMatchers {
   if (parsed.lineMatchers.length + parsed.pathMatchers.length > MAX_MATCHERS_PER_FILE) {
     throw new Error(`Matcher file exceeds ${MAX_MATCHERS_PER_FILE} total matchers`);
   }
