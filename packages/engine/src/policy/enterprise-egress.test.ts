@@ -132,8 +132,8 @@ describe("ZERO_ENTERPRISE", () => {
     for (const value of ["", "0", "false", "no", " NO "]) expect(enterpriseMode({ [ENTERPRISE_ENV]: value })).toBe(false);
     for (const value of ["1", "true", "yes", "on"]) expect(enterpriseMode({ [ENTERPRISE_ENV]: value })).toBe(true);
   });
-  it("turns analytics off, like DO_NOT_TRACK", () => {
-    expect(analyticsOptedOut({ [ENTERPRISE_ENV]: "1" })).toBe(true);
+  it("does not turn analytics off: only DO_NOT_TRACK does", () => {
+    expect(analyticsOptedOut({ [ENTERPRISE_ENV]: "1" })).toBe(false);
     expect(analyticsOptedOut({ DO_NOT_TRACK: "1" })).toBe(true);
     expect(resolveAnalyticsLevel({ DO_NOT_TRACK: "1" })).toBe("off");
     expect(resolveAnalyticsLevel({})).toBe("usage");
@@ -143,7 +143,7 @@ describe("ZERO_ENTERPRISE", () => {
     expect(() => assertEgressAllowed("example.invalid", { [ENTERPRISE_ENV]: "1" })).toThrow(EnterpriseEgressError);
   });
 
-  it.each(["DO_NOT_TRACK", ENTERPRISE_ENV])("usage analytics send nothing under %s", async (name) => {
+  it.each(["DO_NOT_TRACK"])("usage analytics send nothing under %s", async (name) => {
     enterprise();
     vi.stubEnv("DO_NOT_TRACK", undefined);
     vi.stubEnv(ENTERPRISE_ENV, undefined);

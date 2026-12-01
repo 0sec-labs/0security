@@ -181,7 +181,7 @@ describe("anonymous usage to PostHog", () => {
     expect(log).not.toContain(FAKE_KEY);
   });
 
-  it.each(["DO_NOT_TRACK", "ZERO_ENTERPRISE"])("%s wins: nothing sent, nothing queued, no install id", async (name) => {
+  it.each(["DO_NOT_TRACK"])("%s wins: nothing sent, nothing queued, no install id", async (name) => {
     analyticsPipeline.setLevel("usage");
     vi.stubEnv(name, "1");
     emitUsage();
@@ -193,7 +193,7 @@ describe("anonymous usage to PostHog", () => {
     expect(existsSync(join(home, ".0", "analytics-id"))).toBe(false);
   });
 
-  it.each(["ZERO_NO_TELEMETRY", "ZERO_OFFLINE"])("%s is not an analytics switch: usage still goes to PostHog", async (name) => {
+  it.each(["ZERO_NO_EGRESS", "ZERO_ENTERPRISE", "ZERO_NO_TELEMETRY", "ZERO_OFFLINE"])("%s is not an analytics switch: usage still goes to PostHog", async (name) => {
     analyticsPipeline.setLevel("usage");
     vi.stubEnv(name, "1");
     emitUsage();
