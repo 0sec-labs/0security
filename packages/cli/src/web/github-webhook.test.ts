@@ -177,6 +177,15 @@ describe("receiver", () => {
     expect(dedupe.size).toBeLessThanOrEqual(3);
   });
 
+  it("a captured delivery sent again under a fresh X-GitHub-Delivery id is still a duplicate", async () => {
+    const f = await fixture();
+    expect((await f.post(prPayload(), { "x-github-delivery": "captured-0001-aaaa" })).status).toBe(202);
+    for (let i = 0; i < 3; i++) expect((await f.post(prPayload(), { "x-github-delivery": `forged-000${i}-bbbb` })).status).toBe(202);
+    await f.receiver.settled();
+    expect(f.checks).toHaveLength(1);
+    expect(f.receiver.status().lastReason).toBe("duplicate_delivery");
+  });
+
   it("an unsigned request cannot burn a delivery id", async () => {
     const f = await fixture();
     const headers = { "x-github-delivery": "victim-id-0001" };

@@ -12,8 +12,8 @@
 //     HMAC-SHA256 of "<timestamp>.<raw body>". For your own scripts. Rejected outside a five minute window.
 // A Bitbucket pull request trigger uses the same route and secret: the payload only names a pull request (see sentinel-bitbucket.ts).
 // Checks, cheapest first and always before the body is parsed: method, rate limit, secret exists, content type,
-// Content-Length cap, streamed body cap and deadline, signature (constant-time), global limit, replay (delivery id,
-// or a digest of the body), JSON. The payload never chooses a trigger or authorises anything: it is reduced to a few
+// Content-Length cap, streamed body cap and deadline, signature (constant-time), global limit, replay (a digest of the
+// signed bytes; the sender's id only for GitLab, whose token signs nothing), JSON. The payload never chooses a trigger or authorises anything: it is reduced to a few
 // short neutralised strings that the run sees as untrusted data.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -61,7 +61,8 @@ const constantTimeEqual = (a: string, b: string): boolean => timingSafeEqual(cre
 type Headers = IncomingMessage["headers"];
 const header = (headers: Headers, name: string): string | undefined => { const value = headers[name]; return typeof value === "string" ? value : undefined; };
 
-export type SignatureCheck = { ok: true; scheme: "github" | "bitbucket" | "gitlab" | "own" } | { ok: false; reason: string };
+export type SignedScheme = "github" | "bitbucket" | "gitlab" | "own";
+export type SignatureCheck = { ok: true; scheme: SignedScheme } | { ok: false; reason: string };
 
 const hmacHeader = (value: string, raw: Buffer, secrets: readonly string[], scheme: "github" | "bitbucket"): SignatureCheck =>
   verifySignature(raw, value, secrets) ? { ok: true, scheme } : { ok: false, reason: SIGNATURE_SHAPE.test(value) ? "invalid_signature" : "signature_missing_or_malformed" };
@@ -92,8 +93,14 @@ export function verifyDelivery(headers: Headers, raw: Buffer, secrets: readonly 
   return { ok: false, reason: "signature_missing_or_malformed" };
 }
 
-/** Delivery id the sender gave us, else a digest of the exact bytes (a replayed body is a replayed delivery). */
-export function deliveryKey(headers: Headers, raw: Buffer): string {
+/**
+ * The replay key of a verified delivery. For the HMAC schemes it is a digest of exactly the bytes the signature covers
+ * (the body, and for X-0 the timestamp too): the delivery id headers are not signed, so a captured delivery sent again
+ * with a fresh id would otherwise start the trigger again. A GitLab token signs nothing, so its sender's id is used.
+ */
+export function deliveryKey(headers: Headers, raw: Buffer, scheme: SignedScheme = "gitlab"): string {
+  if (scheme === "own") return `signed-${createHash("sha256").update(`${header(headers, "x-0-timestamp") ?? ""}.`).update(raw).digest("hex")}`;
+  if (scheme !== "gitlab") return `signed-${createHash("sha256").update(raw).digest("hex")}`;
   for (const name of ["x-0-delivery", "x-github-delivery", "x-request-uuid", "x-request-id", "x-gitlab-event-uuid", "x-gitlab-webhook-uuid"]) {
     const value = header(headers, name);
     if (value !== undefined && DELIVERY_SHAPE.test(value)) return `id-${value}`;
@@ -188,7 +195,7 @@ export class SignedWebhookReceiver {
     const checked = verifyDelivery(req.headers, raw, this.options.secrets.active(triggerId), this.now());
     if (!checked.ok) { this.reject(res, 401, client, triggerId, checked.reason); return; }
     if (!this.global.take(this.now())) { this.record("rejected", client, triggerId, "rate_limited_global"); res.setHeader("Retry-After", "60"); reply(res, 429); return; }
-    const key = deliveryKey(req.headers, raw);
+    const key = deliveryKey(req.headers, raw, checked.scheme);
     const claim = `${triggerId}:${key}`;
     if (!this.dedupe.claim(claim)) { this.record("ignored", client, triggerId, "duplicate_delivery"); reply(res, 202, { ok: true }); return; }
     let payload: unknown = {};

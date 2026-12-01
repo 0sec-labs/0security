@@ -6,13 +6,13 @@
 //   no secret configured -> 404 | method -> 405 | per-source rate limit -> 429 | content type -> 415 |
 //   Content-Length cap -> 413 | signature header shape -> 401 | body read with a streaming cap and a deadline ->
 //   413/408 | HMAC-SHA256 of the RAW bytes with timingSafeEqual (current secret, plus the previous one during
-//   the rotation grace window) -> 401 | global cap on verified deliveries -> 429 | X-GitHub-Delivery dedupe ->
+//   the rotation grace window) -> 401 | global cap on verified deliveries -> 429 | X-GitHub-Delivery shape -> replay dedupe on the signed bytes ->
 //   event allow-list -> JSON parse -> payload shape.
 // Payload fields only LOCATE enabled `github-pr` triggers (repo full name and base branch). The webhook never
 // launches anything itself: it asks the same routine the poller uses to check that trigger now, so draft, fork,
 // closed, comment and baseline rules and the per-PR head-SHA cursor stay identical and one head SHA launches once.
 // Audit events carry a reason and counts, never payload content, headers, the secret or the signature.
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join } from "node:path";
@@ -242,7 +242,9 @@ export class GitHubWebhookReceiver {
     const event = eventHeader && /^[a-z_]{1,40}$/.test(eventHeader) ? eventHeader : undefined;
     const delivery = req.headers["x-github-delivery"];
     if (typeof delivery !== "string" || !DELIVERY_SHAPE.test(delivery)) { this.reject(res, 400, client, event, "delivery_id", { error: "Bad request." }); return; }
-    if (!this.dedupe.claim(delivery)) { this.ignore(res, client, event, "duplicate_delivery"); return; }
+    // The delivery id is not covered by the signature: key replays on the signed bytes, so a captured delivery sent
+    // again under a fresh X-GitHub-Delivery is still a duplicate. GitHub's own redelivery resends the same body.
+    if (!this.dedupe.claim(`signed-${createHash("sha256").update(raw).digest("hex")}`)) { this.ignore(res, client, event, "duplicate_delivery"); return; }
     if (event === "ping") { this.record("received", client, "ping"); reply(res, 202, { ok: true }); return; }
     if (event !== "pull_request" && !(event && GITHUB_EVENT_ALLOWLIST.has(event))) { this.ignore(res, client, event, "event_not_allowed"); return; }
 
