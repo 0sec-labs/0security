@@ -1,0 +1,47 @@
+name: "0: KVM probe"
+
+# Manual only. Records whether a runner label has a usable /dev/kvm, so the Linux microVM profile is never
+# claimed for a runner that was not measured. It starts no VM, reads no secret and uploads nothing. Read the
+# result in docs/src/content/docs/linux-microvm.md ("Reading the KVM probe"). GitHub-hosted runners are unqualified.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label to measure (for example ubuntu-latest, ubuntu-24.04-arm, or a self-hosted label)"
+        required: true
+        default: "ubuntu-latest"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 0-kvm-probe-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe /dev/kvm
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/kvm-probe.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Record the verdict
+        env:
+          PROBE_LABEL: ${{ inputs.runner }}
+        run: |
+          bash scripts/kvm-probe.sh "$PROBE_LABEL" | tee kvm-probe.log
+          {
+            echo "### KVM probe"
+            echo
+            echo '```'
+            tail -n 1 kvm-probe.log
+            echo '```'
+            echo
+            echo "Full output is in the job log. A line with usable means /dev/kvm can be opened read-write by the runner user; it does not mean the profile is qualified."
+          } >> "$GITHUB_STEP_SUMMARY"

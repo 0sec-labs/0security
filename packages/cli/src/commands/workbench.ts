@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Option } from "commander";
 import type { Command } from "commander";
-import { DEFAULT_WORKBENCH_BROKER_LIMITS, approveSmolvmWorkbenchImage, getSmolvmWorkbenchStatus, resolveSmolvmRuntime } from "@0/engine";
+import { DEFAULT_WORKBENCH_BROKER_LIMITS, approveSmolvmWorkbenchImage, getSmolvmWorkbenchStatus, preflightSmolvmLinux, resolveSmolvmRuntime, smolvmLinuxConfigFromEnv } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage } from "@0/engine";
 import { DEFAULT_SETTINGS, loadGlobalSettings } from "../state/settings.js";
 import { PROVIDERS } from "../state/provider-status.js";
@@ -94,6 +94,8 @@ export async function workbenchStatus(home: string = process.env.HOME || homedir
   const stateRoot = config?.stateRoot ?? defaultWorkbenchStateRoot(home);
   const status = await getSmolvmWorkbenchStatus({ stateRoot, ...(config ? { image: config.image } : {}) });
   const hostSettings = loadGlobalSettings(home, { requireExecutionProfile: !!config });
+  // Linux KVM profile: the same checks the profile runs before it will start, so an operator can see what is missing.
+  const linuxProfile = process.platform === "linux" ? { linuxProfile: await preflightSmolvmLinux(smolvmLinuxConfigFromEnv()) } : {};
   const guestSettings = resolveWorkbenchGuestSettings(hostSettings);
   return {
     profile: hostSettings.executionProfile,
@@ -111,6 +113,7 @@ export async function workbenchStatus(home: string = process.env.HOME || homedir
     privacy: { analyticsLevel: guestSettings.analyticsLevel, diagnosticReporting: guestSettings.diagnosticReporting },
     brokerLimits: DEFAULT_WORKBENCH_BROKER_LIMITS,
     ...status,
+    ...linuxProfile,
   };
 }
 

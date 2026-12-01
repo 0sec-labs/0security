@@ -13,7 +13,7 @@
  * the machine: a run never pulls from a registry.
  */
 import type { ContainerRunner, StepRequest } from "../verifier/port.js";
-import { OciRunner } from "../verifier/docker-runner.js";
+import { defaultContainerRunner } from "../runtime/default-runner.js";
 import { isGitRepo, looksSecret, snapshotWorktree } from "../verifier/snapshot.js";
 import { runVerifier } from "../verifier/runner.js";
 import { redactLog } from "../verifier/redact.js";
@@ -134,7 +134,7 @@ export async function executePocForFinding(input: ExecutePocInput): Promise<Exec
   const plan = planPocSpec(input.finding.pocSteps, { image: config.image, timeoutSec: config.timeoutSec ?? POC_DEFAULT_TIMEOUT_SEC });
   if (!plan.ok) return staticOnly(plan.reason);
   if (!input.folder) return staticOnly("no-scanned-folder");
-  const runner = input.runtime.runner ?? new OciRunner();
+  const runner = input.runtime.runner ?? defaultContainerRunner();
   if (runner.isolation !== "container") return staticOnly("no-container-isolation", plan.stepIds);
   if (!budget.reserve()) return staticOnly("budget-exhausted", plan.stepIds);
 

@@ -5,6 +5,7 @@ import { findingSchema, type ConsoleExecutionSnapshot, type Finding } from "@0/e
 import { osecDB } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { currentWorkbenchAssets } from "./workbench-assets.js";
+import { LINUX_PROFILE_SCOPE } from "./linux-profile.js";
 import { loadGlobalSettings } from "./state/settings.js";
 import { loadWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled, resolveWorkbenchGuestSettings } from "./workbench.js";
 import { createWorkbenchConsoleSession } from "./workbench-console-session.js";
@@ -16,6 +17,8 @@ export interface ConsoleExecutionOptions {
   /** Trusted host/test asset selection; never read from browser or guest input. */
   assets?: { cliDist: string; dependencies?: string };
   onExecution?: (execution: ConsoleExecutionSnapshot) => void;
+  /** Tests only. The host platform decides between the macOS workbench and the Linux microVM profile. */
+  platform?: string;
 }
 
 /** Host UI selection is independent of model/provider selection and guest admission. */
@@ -30,6 +33,8 @@ export function createIsolatedConsoleSession(
   options: ConsoleExecutionOptions = {},
 ): ConsoleSession | undefined {
   if (consoleExecutionProfile(options.homeDir) !== "smolvm") return undefined;
+  // Linux KVM profile: the guest cannot host the agent yet. Refuse; never run its tools on the host.
+  if ((options.platform ?? process.platform) === "linux") throw new Error(LINUX_PROFILE_SCOPE);
   const workbench = loadWorkbenchConfig(options.homeDir);
   if (!workbench) throw new Error("SmolVM is selected but no workbench is configured. Run 0security config doctor workbench setup --image <approved archive>. Host fallback is refused.");
   const requestedWorkspace = options.workspaceRoot ?? config.workspaceRoot;
