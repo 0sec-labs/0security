@@ -9,10 +9,11 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, join, sep } from "node:path";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import { untrustedGitConfig } from "@0/engine";
 import type { SteeringFile } from "@0/engine/shared";
+import { folderPathProblem, readFolderFile } from "./folder-files.js";
 
 export const OVERVIEW_PATH = join(".0", "overview.md");
 export const OVERVIEW_HEADINGS = ["Stack and languages", "Entry points", "Auth helpers and middleware", "Trust boundaries", "Internal-only routes", "Data stores"];
@@ -133,29 +134,11 @@ export function overviewSteering(text: string): SteeringFile {
  * operator's run would otherwise read or overwrite a file elsewhere on this machine.
  */
 export function overviewPathProblem(folder: string): string | undefined {
-  const dir = join(folder, ".0");
-  const file = join(folder, OVERVIEW_PATH);
-  try {
-    const root = realpathSync(folder);
-    for (const [path, kind] of [[dir, "folder"], [file, "file"]] as const) {
-      let info;
-      try { info = lstatSync(path); } catch (error) { if ((error as { code?: string }).code === "ENOENT") return undefined; throw error; }
-      if (info.isSymbolicLink()) return `${path === dir ? ".0" : OVERVIEW_PATH} is a symbolic link`;
-      if (kind === "folder" ? !info.isDirectory() : !info.isFile()) return `${path === dir ? ".0" : OVERVIEW_PATH} is not a regular ${kind}`;
-      const real = realpathSync(path);
-      if (real !== root && !real.startsWith(root + sep)) return `${path === dir ? ".0" : OVERVIEW_PATH} resolves outside the folder`;
-    }
-    return undefined;
-  } catch { return `${OVERVIEW_PATH} could not be checked`; }
+  return folderPathProblem(folder, OVERVIEW_PATH);
 }
 
 /** `.0/overview.md` of the scanned folder, only when it is a regular file that really lives inside the folder. */
 export function readRepoOverview(folder: string): string | undefined {
-  const path = join(folder, OVERVIEW_PATH);
-  try {
-    if (overviewPathProblem(folder) !== undefined) return undefined; // a symbolic link could point anywhere on this machine
-    if (!lstatSync(path).isFile()) return undefined;
-    if (statSync(path).size > MAX_OVERVIEW_BYTES) return undefined;
-    return readFileSync(path, "utf8");
-  } catch { return undefined; }
+  try { return readFolderFile(folder, OVERVIEW_PATH, { maxBytes: MAX_OVERVIEW_BYTES }); } // a link anywhere on the path could lead anywhere on this machine
+  catch { return undefined; } // too large
 }

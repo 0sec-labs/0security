@@ -232,7 +232,10 @@ describe("overview and links", () => {
     put(join(outsideDir, "overview.md"), "OUTSIDE-DIR-ORIGINAL");
     const b = folder(); symlinkSync(outsideDir, join(b, ".0"));
     const second = tmDeps(() => {});
-    const outcomeB = await runThreatModel(b, { budget: "3", timeout: "60" } as never, second.deps);
+    // The default threat-model path under a linked .0 is refused before the thread starts; an explicit --output still skips the overview.
+    await expect(runThreatModel(b, { budget: "3", timeout: "60" } as never, second.deps)).rejects.toThrow(/\.0 is a symbolic link/);
+    const third = tmDeps(workspace => put(join(workspace, "THREAT_MODEL.md"), model));
+    const outcomeB = await runThreatModel(b, { budget: "3", timeout: "60", output: "THREAT_MODEL.md" } as never, third.deps);
     expect(readFileSync(join(outsideDir, "overview.md"), "utf8")).toBe("OUTSIDE-DIR-ORIGINAL");
     expect(outcomeB.overview).toBeUndefined();
   });
