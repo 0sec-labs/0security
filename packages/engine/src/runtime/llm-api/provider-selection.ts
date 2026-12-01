@@ -48,6 +48,9 @@ export function describeProviderSelection(
   else if (providerForModel(model, env) === name) why = `chosen because model ${model} belongs to ${name}`;
   else if (name === "chatgpt-codex") why = "a ChatGPT sign-in is present, which ranks first";
   else {
+    // The fallback provider (anthropic) is returned even when no credential resolved; saying "the only provider configured" then would suggest readiness.
+    const own = PROVIDER_PRECEDENCE.find(entry => entry.provider === name);
+    if (own && !env[own.env]?.trim()) return undefined;
     const others = PROVIDER_PRECEDENCE.filter(entry => entry.provider !== name && env[entry.env]?.trim()).map(entry => entry.env);
     why = others.length > 0
       ? `no explicit selection; first key in the precedence order (also set but not used: ${others.join(", ")}). Set ZERO_SELECTED_PROVIDER to choose`

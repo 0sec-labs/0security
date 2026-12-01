@@ -80,7 +80,11 @@ export interface FoxguardStatus {
 /** Whether the foxguard scanner is installed, its version and whether it still matches the installer's checksum record. Offline and read-only. */
 export async function foxguardStatus(env: NodeJS.ProcessEnv = process.env): Promise<FoxguardStatus> {
   const spec = scannerById("foxguard");
-  const binary = spec ? scannerBinary(spec, env) : undefined;
+  const found = spec ? scannerBinary(spec, env) : undefined;
+  // `scannerBinary` answers with the bare command when no copy exists at a known path, because the pre-pass lets the spawn look it up on PATH. Resolve it the same way here.
+  const binary = found && !found.includes("/") && !found.includes("\\")
+    ? (env["PATH"] ?? "").split(delimiter).filter(dir => dir && isAbsolute(dir)).map(dir => join(dir, found)).find(file => existsSync(file))
+    : found;
   if (!binary || !existsSync(binary)) return { installed: false };
   const version = await scannerVersion("foxguard", env);
   let checksum: FoxguardStatus["checksum"] = "no record";

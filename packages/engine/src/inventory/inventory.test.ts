@@ -18,6 +18,13 @@ function tree(files: Record<string, string>): string {
 }
 const kinds = (units: Array<{ kind: string; path: string; name?: string }>) => units.map(unit => `${unit.kind} ${unit.path} ${unit.name ?? ""}`.trim());
 
+describe("buildInventory source languages", () => {
+  it("counts Groovy, Gradle and Jenkinsfile sources the way Foxguard recognises them, beside a Python file", () => {
+    const root = tree({ "a.py": "x = 1\n", "b.groovy": "println 1\n", "build.gradle": "plugins {}\n", "ci/Jenkinsfile": "pipeline {}\n", "ci/Jenkinsfile.release": "pipeline {}\n", "notes.txt": "x", "Jenkinsfiles.md": "x" });
+    expect(buildInventory(root).summary.sourceFiles).toBe(5);
+  });
+});
+
 describe("buildInventory line numbers", () => {
   // The line a unit names is what a batch's prompt shows and what a reviewer opens: it must be the editor's line number
   // (1-based, counted from the top of the file), whatever the line endings and however many files share a batch.
