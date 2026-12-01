@@ -1,5 +1,5 @@
 import type { FindingModelVerification } from "@0/engine/storage";
-import { redactEvidence } from "@0/engine/shared/sarif-import";
+import { redactEvidence } from "@0/engine/shared";
 import { shortFindingId } from "./finding-id.js";
 
 const VERDICTS = new Set(["true-positive", "false-positive", "fixed", "uncertain", "duplicate"]);

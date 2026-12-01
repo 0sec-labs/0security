@@ -8,7 +8,7 @@
  */
 import { parse as parseYaml } from "yaml";
 import { assertScopedTarget, createScopedFetch, EnterpriseEgressError, ProbeScopeError, ScopedTargetError, type ResolveHost } from "@0/engine";
-import { redactEvidence } from "@0/engine/shared/sarif-import";
+import { redactEvidence } from "@0/engine/shared";
 import { expandHeaderValue, headerEnvNames } from "@0/engine/storage";
 import type { FindingLiveVerification, LiveVerdict, LiveVerification, ReplayMatcher, ReplayRecipe, ReplayRequest } from "@0/engine/storage";
 
