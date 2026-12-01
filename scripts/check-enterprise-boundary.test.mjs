@@ -198,3 +198,29 @@ test("the real list never mentions prices or plans", async () => {
   const text = (await import("node:fs")).readFileSync(j(import.meta.dirname, "..", FREE_FEATURES_FILE), "utf8");
   assert.doesNotMatch(text, /\b(price|pricing|plans?|tier|subscription|paid|enterprise)\b/i);
 });
+
+test("the Bitbucket harness stays on the free list and the moved review trigger is off it", async () => {
+  const { join: j } = await import("node:path");
+  const { readFileSync, existsSync } = await import("node:fs");
+  const root = j(import.meta.dirname, "..");
+  const list = JSON.parse(readFileSync(j(root, FREE_FEATURES_FILE), "utf8"));
+  const ids = list.features.map((f) => f.id);
+  // Free for good: the Pipe, Code Insights upload from CI, findings upload, SARIF and scan.
+  for (const id of ["bitbucket-pipe", "code-insights", "findings-upload", "sarif", "scan"]) assert.ok(ids.includes(id), `${id} must stay on the free list`);
+  // Moved behind the bitbucket-native license feature; the changelog names it.
+  assert.ok(!ids.includes("bitbucket-review"));
+  const moved = /### Moved to the paid edition([\s\S]*?)\n### /.exec(readFileSync(j(root, "docs/CHANGELOG.md"), "utf8"))?.[1] ?? "";
+  for (const word of ["bitbucket-native", "bitbucket-review", "v0.45.0", "Bitbucket Pipe"]) assert.ok(moved.includes(word), `the changelog entry must name ${word}`);
+  // The listed free files call no license gate, and the gate for the moved parts is found as a gate name.
+  assert.deepEqual(checkFreeFeatures(root), []);
+  assert.ok(gateNames(root).has("bitbucketNativeRefusal"));
+  assert.ok(existsSync(j(root, "enterprise/src/bitbucket/index.ts")));
+});
+
+test("a free feature that calls the bitbucket-native gate fails", () => {
+  const bridge = 'import { hasFeature } from "@0/enterprise";\nexport function bitbucketNativeRefusal() {\n  return hasFeature("bitbucket-native") ? null : "no";\n}\n';
+  const root = guarded({ [BRIDGE]: bridge, "packages/cli/src/free.ts": "export const ok = bitbucketNativeRefusal();\n" });
+  const errors = checkFreeFeatures(root, undefined, [BRIDGE]);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /calls the license gate bitbucketNativeRefusal/);
+});

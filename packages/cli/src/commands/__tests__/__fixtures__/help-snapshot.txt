@@ -1473,13 +1473,21 @@ Usage: 0security findings suppress [options] <id>
 Suppress a finding family across duplicate occurrences
 
 Arguments:
-  id                 Finding ID (full or prefix)
+  id                     Finding ID (full or prefix)
 
 Options:
-  --db-path <path>   Path to SQLite database
-  --note <text>      Suppression reason
-  --approver <name>  Who approved it: a label you type, not a login
-  -h, --help         display help for command
+  --db-path <path>       Path to SQLite database
+  --note <text>          Suppression reason
+  --approver <name>      Who approved it: a label you type, not a login
+  --write [file]         Instead of the local database, append a committed suppression to this YAML
+                         file (default .0security/suppressions.yaml). Needs --reason, --approver and
+                         --expires (at most 90 days). Scans read it with --suppressions or
+                         --suppressions-ref
+  --expires <date|days>  With --write: when the suppression ends, at most 90 days out
+  --path <file>          With --write: the repo-relative file, when the finding stores an absolute
+                         path
+  --line <n>             With --write: the line, when the finding stores none
+  -h, --help             display help for command
 
 ### 0security findings update
 Usage: 0security findings update [options] <id>
@@ -2329,6 +2337,13 @@ Options:
                                as extra entry-point matchers. Off by default: a change under review
                                can edit that file and decide which code the scan looks at; in CI
                                keep the file outside the checkout and pass it with --matchers
+  --suppressions <file>        Read committed suppressions (accepted risks with a reason, approver
+                               and expiry of at most 90 days) from this YAML file. Covered findings
+                               stay in the report with their reason and are left out of the counts,
+                               --fail-on and the exit code. In CI pass the base branch's copy
+  --suppressions-ref <ref>     Read .0security/suppressions.yaml at this git ref of the scanned
+                               folder instead, for example origin/main. Never read from the working
+                               tree: a change under review could edit it
   --repo-scope                 Read SECURITY.md from the scanned folder as the declared scope. Off
                                by default: a change under review can edit that file; in CI pass the
                                base branch's copy with --scope instead
@@ -2479,7 +2494,8 @@ Commands:
   run [options] <id>  Run a Sentinel now; starts a thread (needs a running engine)
   set [options] <id>  Create a Sentinel (--create), or change one: name, purpose, state, triggers,
                       files
-  bitbucket           Review Bitbucket pull requests from this machine (Cloud and Data Center)
+  bitbucket           Review Bitbucket pull requests from this machine (Cloud and Data Center; paid,
+                      needs the bitbucket-native license)
   help [command]      display help for command
 
 ### 0security sentinels acknowledge (hidden)
@@ -2516,7 +2532,8 @@ Options:
 ### 0security sentinels bitbucket
 Usage: 0security sentinels bitbucket [options] [command]
 
-Review Bitbucket pull requests from this machine (Cloud and Data Center)
+Review Bitbucket pull requests from this machine (Cloud and Data Center; paid, needs the
+bitbucket-native license)
 
 Options:
   -h, --help        display help for command

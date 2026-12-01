@@ -200,6 +200,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--scope <file>` | — | Read the declared scope from the '## Scope' section of this Markdown file (usually SECURITY.md). Findings that match a vector it lists as out of scope are labelled, listed apart and left out of the counts, --fail-on and the exit code; none are removed. In CI pass the base branch's copy |
 | `--matchers <file>` | — | Add entry-point matchers from this YAML or JSON file to the built-in ones (see Entry-point matchers under Large repositories). The file's patterns are checked for unsafe constructs, every matcher needs examples that must hold, and a file's matchers are capped in total units, line length and time. A webhook name pattern adds to the built-in one |
 | `--repo-matchers` | — | Also read .0/matchers.yaml (or .yml, .json) from the scanned folder as extra entry-point matchers. Off by default: a change under review can edit that file and decide which code the scan looks at; in CI keep the file outside the checkout and pass it with --matchers |
+| `--suppressions <file>` | — | Read committed suppressions (accepted risks with a reason, approver and expiry of at most 90 days) from this YAML file. Covered findings stay in the report with their reason and are left out of the counts, --fail-on and the exit code. In CI pass the base branch's copy |
+| `--suppressions-ref <ref>` | — | Read .0security/suppressions.yaml at this git ref of the scanned folder instead, for example origin/main. Never read from the working tree: a change under review could edit it |
 | `--repo-scope` | — | Read SECURITY.md from the scanned folder as the declared scope. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --scope instead |
 | `--scope-sarif <mode>` | `label` | With --scope: label (default) writes the scope as result properties; suppress also marks out-of-scope results suppressed, which GitHub code scanning then dismisses |
 | `--repo-context` | — | Also read .0/threat-model.md from the scanned folder as context. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --context instead |
@@ -2380,6 +2382,10 @@ Suppress a finding family across duplicate occurrences
 | `--db-path <path>` | — | Path to SQLite database |
 | `--note <text>` | — | Suppression reason |
 | `--approver <name>` | — | Who approved it: a label you type, not a login |
+| `--write [file]` | — | Instead of the local database, append a committed suppression to this YAML file (default .0security/suppressions.yaml). Needs --reason, --approver and --expires (at most 90 days). Scans read it with --suppressions or --suppressions-ref |
+| `--expires <date\|days>` | — | With --write: when the suppression ends, at most 90 days out |
+| `--path <file>` | — | With --write: the repo-relative file, when the finding stores an absolute path |
+| `--line <n>` | — | With --write: the line, when the finding stores none |
 
 #### findings reopen
 
@@ -4769,7 +4775,7 @@ Review Bitbucket pull requests from this machine (Cloud and Data Center).
 
 Subcommands: [review](#sentinels-bitbucket-review) · [watch](#sentinels-bitbucket-watch) · [doctor](#sentinels-bitbucket-doctor).
 
-Both commands scan what a pull request changes, publish a Code Insights report and keep one summary comment up to date. See [Review Bitbucket pull requests on your own machine](/ci/#review-bitbucket-pull-requests-on-your-own-machine).
+The review commands are part of the paid native Bitbucket integration (the `bitbucket-native` license feature); `doctor` is free. Both review commands scan what a pull request changes, publish a Code Insights report and keep one summary comment up to date. See [Review Bitbucket pull requests on your own machine](/ci/#review-bitbucket-pull-requests-on-your-own-machine).
 
 #### sentinels bitbucket doctor
 

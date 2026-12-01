@@ -6,6 +6,7 @@
  * (the thread itself or a helper agent), so the report reads the store and never the transcript.
  */
 import { createHash } from "node:crypto";
+import { applySuppressions, type SuppressionDeclaration } from "./committed-suppressions-load.js";
 import { categoryFamily, classifyFinding, countedFindings, findingTotals, totalsLine, type FindingTotals, classifyKnown, isReportableFinding, labelWithScope, orderByScope, prepareFlaw, sameFlawPrepared, type PreparedFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
 import { labelBusinessContext, type BusinessContext } from "./business-context.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
@@ -95,6 +96,8 @@ export interface ScanOutcome {
   known?: { items: readonly KnownItem[]; tools: readonly string[]; onlyNew?: boolean };
   /** `--scope` or `--repo-scope`: the declared scope. Findings it names out of scope are labelled, listed apart and left out of the counts and the exit code. */
   scope?: ScopeDeclaration;
+  /** `--suppressions` or `--suppressions-ref`: committed accepted risks. Findings an active entry covers are labelled accepted, kept in every report and left out of the counts and the exit code. */
+  suppressions?: SuppressionDeclaration;
   /** `--scope-sarif suppress`: SARIF results labelled out of scope carry a suppression. */
   scopeSarifSuppress?: boolean;
   /** Pre-pass hits from rules the user supplied with --rules; findings at the same rule or place are tagged. */
@@ -230,6 +233,12 @@ export function markKnown<T extends Finding>(outcome: ScanOutcome, findings: rea
   return { findings: kept, summary: { tools: [...outcome.known.tools], total: outcome.known.items.length, findings: tally, ...(hidden ? { hidden } : {}) } };
 }
 
+/** The findings an active committed suppression covers, labelled accepted. Nothing is removed. */
+export function applySuppressionsOf<T extends Finding>(outcome: ScanOutcome, findings: readonly T[]): T[] {
+  const at = Date.parse(outcome.completedAt);
+  return applySuppressions(outcome.suppressions, findings, Number.isFinite(at) ? at : Date.now());
+}
+
 /** The findings with the declared scope's label (in-scope or out-of-scope) where an entry names them. Nothing is removed. */
 export function applyScope<T extends Finding>(outcome: ScanOutcome, findings: readonly T[]): T[] {
   if (!outcome.scope) return [...findings];
@@ -256,7 +265,7 @@ export function applyBusinessContext<T extends Finding>(outcome: ScanOutcome, fi
 
 /** The stored findings as every output of this scan sees them: reported paths, tags, known set, scope and business context; not yet ordered. */
 function shapeFindings(outcome: ScanOutcome, stored: readonly Finding[]): { shaped: Finding[]; known: ReturnType<typeof markKnown> } {
-  const known = markKnown(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads)));
+  const known = markKnown(outcome, applySuppressionsOf(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads))));
   return { shaped: applyBusinessContext(outcome, known.findings), known };
 }
 
@@ -381,6 +390,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       title: finding.title,
       ...(finding.ruleSource ? { ruleSource: finding.ruleSource } : {}),
       ...(finding.knownStatus ? { knownStatus: finding.knownStatus } : {}),
+      ...(finding.triageStatus === "accepted" || finding.triageStatus === "suppressed" ? { triage: { status: finding.triageStatus, ...(finding.triageNote ? { reason: finding.triageNote } : {}), ...(finding.triageApprover ? { approver: finding.triageApprover } : {}), ...(finding.triageExpiresAt ? { expiresAt: finding.triageExpiresAt } : {}) } } : {}),
       ...(finding.confirmedIndependently ? { confirmedIndependently: true } : {}),
       ...(finding.knownBy ? { knownBy: finding.knownBy } : {}),
       severity: finding.severity,
@@ -424,7 +434,7 @@ export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[],
   // With --only-new, a finding that was already known does not fail the run.
   findings = markKnown(outcome, findings.map(finding => reportFinding(finding, outcome.roots ?? []))).findings;
   // A finding the declared scope names out of scope is listed in the report but does not fail the run.
-  findings = inScopeOf(applyScope(outcome, findings));
+  findings = inScopeOf(applySuppressionsOf(outcome, applyScope(outcome, findings)));
   if (failOn && findings.some(finding => rank(finding.severity) <= rank(failOn))) return 1;
   // Units not reviewed mean the review is partial, whatever stopped it.
   return isPartial(outcome) && !outcome.allowPartial ? 3 : 0;

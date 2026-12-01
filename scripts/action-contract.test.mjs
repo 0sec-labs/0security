@@ -27,7 +27,7 @@ test("existing inputs keep their names and defaults", () => {
 });
 
 test("new inputs exist with safe defaults", () => {
-  const defaults = { mode: "scan", scanner: "", rules: "", tiers: "", "known-sarif": "", "only-new": "false", context: "", scope: "", policy: "", skill: "", "allow-partial": "false", "licenses-preset": "" };
+  const defaults = { mode: "scan", scanner: "", rules: "", tiers: "", "known-sarif": "", "only-new": "false", context: "", scope: "", suppressions: "", policy: "", skill: "", "allow-partial": "false", "licenses-preset": "" };
   for (const [name, def] of Object.entries(defaults)) assert.equal(action.inputs[name]?.default, def, `default of ${name}`);
 });
 
@@ -71,6 +71,7 @@ function fixture() {
   writeFileSync(join(ws, "cfg/known.sarif"), "{}\n");
   writeFileSync(join(ws, "cfg/ctx.md"), "# ctx\n");
   writeFileSync(join(ws, "cfg/scope.md"), "## Scope\\n");
+  writeFileSync(join(ws, "cfg/suppressions.yaml"), "version: 1\\n");
   const log = join(root, "argv.log");
   const sarif = join(root, "fake.sarif");
   writeFileSync(sarif, JSON.stringify({ runs: [{ results: [] }] }));
@@ -104,7 +105,7 @@ const calls = (argv) => argv.split("--\n").filter(Boolean).map(c => c.trim().spl
 
 test("a full set of inputs becomes one argv array", () => {
   const f = fixture();
-  const r = f.run("scan", { SCANNER: "foxguard,semgrep", RULES: "rules", TIERS: "cfg/tiers.yaml", KNOWN_SARIF: "cfg/known.sarif", ONLY_NEW: "true", CONTEXT: "cfg/ctx.md", SCOPE: "cfg/scope.md", POLICY: "cfg", SKILL: "scan", ALLOW_PARTIAL: "true", FAIL_ON: "high", MODEL: "gpt-6-luna", BUDGET: "0.5", PASSES: "2", DIFF_BASE: "origin/main" });
+  const r = f.run("scan", { SCANNER: "foxguard,semgrep", RULES: "rules", TIERS: "cfg/tiers.yaml", KNOWN_SARIF: "cfg/known.sarif", ONLY_NEW: "true", CONTEXT: "cfg/ctx.md", SCOPE: "cfg/scope.md", SUPPRESSIONS: "cfg/suppressions.yaml", POLICY: "cfg", SKILL: "scan", ALLOW_PARTIAL: "true", FAIL_ON: "high", MODEL: "gpt-6-luna", BUDGET: "0.5", PASSES: "2", DIFF_BASE: "origin/main" });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const [argv] = calls(r.argv);
   const real = (p) => spawnSync("realpath", [join(f.ws, p)], { encoding: "utf8" }).stdout.trim();
@@ -116,6 +117,7 @@ test("a full set of inputs becomes one argv array", () => {
   assert.deepEqual(at("--known"), [real("cfg/known.sarif")]);
   assert.deepEqual(at("--context"), [real("cfg/ctx.md")]);
   assert.deepEqual(at("--scope"), [real("cfg/scope.md")]);
+  assert.deepEqual(at("--suppressions"), [real("cfg/suppressions.yaml")]);
   assert.deepEqual(at("--policy"), [real("cfg")]);
   assert.deepEqual(at("--skill"), ["scan"]);
   assert.deepEqual(at("--diff"), ["origin/main"]);
@@ -131,7 +133,7 @@ test("defaults pass no optional flags", () => {
   const r = f.run("scan", {});
   assert.equal(r.status, 0, r.stderr);
   const [argv] = calls(r.argv);
-  for (const flag of ["--scanner", "--rules", "--tiers", "--known", "--only-new", "--context", "--scope", "--policy", "--skill", "--allow-partial", "--fail-on", "--diff", "--model"]) assert.ok(!argv.includes(flag), flag);
+  for (const flag of ["--scanner", "--rules", "--tiers", "--known", "--only-new", "--context", "--scope", "--suppressions", "--policy", "--skill", "--allow-partial", "--fail-on", "--diff", "--model"]) assert.ok(!argv.includes(flag), flag);
 });
 
 const BAD = [
@@ -161,6 +163,9 @@ const BAD = [
   ["scope", { SCOPE: "/etc/passwd" }],
   ["scope", { SCOPE: "$(touch pwned)" }],
   ["scope", { SCOPE: "-x" }],
+  ["suppressions", { SUPPRESSIONS: "cfg/missing.yaml" }],
+  ["suppressions", { SUPPRESSIONS: "../outside.yaml" }],
+  ["suppressions", { SUPPRESSIONS: "-x" }],
   ["policy", { POLICY: "cfg/*" }],
   ["allow-partial", { ALLOW_PARTIAL: "yes" }],
   ["allow-partial", { ALLOW_PARTIAL: "true --force" }],
@@ -257,6 +262,21 @@ test("a scope file from the pull request's own code is refused for forks and pul
   writeFileSync(join(sep, "SECURITY.md"), "## Scope\n");
   git(sep, "init", "-q", "-b", "main");
   r = f.run("scan", { ...base, SCOPE: "base/SECURITY.md", GITHUB_EVENT_NAME: "pull_request_target", HEAD_REPO: "fork/r" });
+  assert.equal(r.status, 0, r.stdout);
+});
+
+test("a suppressions file from the pull request's own code is refused even for a same-repository pull request", () => {
+  const f = fixture();
+  writeFileSync(join(f.ws, "s.yaml"), "version: 1\n");
+  git(f.ws, "init", "-q", "-b", "main");
+  git(f.ws, "add", "-A");
+  git(f.ws, "commit", "-qm", "init");
+  const head = git(f.ws, "rev-parse", "HEAD");
+  const base = { SUPPRESSIONS: "s.yaml", HEAD_SHA: head, GITHUB_REPOSITORY: "o/r" };
+  let r = f.run("scan", { ...base, GITHUB_EVENT_NAME: "pull_request", HEAD_REPO: "o/r" });
+  assert.equal(r.status, 2, r.stdout);
+  assert.equal(r.argv, "", "0 must not run");
+  r = f.run("scan", { ...base, GITHUB_EVENT_NAME: "push" });
   assert.equal(r.status, 0, r.stdout);
 });
 

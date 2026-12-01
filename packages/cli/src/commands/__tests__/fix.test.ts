@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finishWithError } from "../output.js";
+import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 import {
   BRANCH_PREFIX,
   failedCheckReports,
@@ -538,7 +539,10 @@ describe("failed check report", () => {
 describe("0 findings fix on Bitbucket: access problems", () => {
   const TOKEN = "tok-very-secret";
   const saved = process.env.BITBUCKET_TOKEN;
-  afterEach(() => { vi.unstubAllGlobals(); if (saved === undefined) delete process.env.BITBUCKET_TOKEN; else process.env.BITBUCKET_TOKEN = saved; process.exitCode = undefined; });
+  // Bitbucket fix pull requests are the paid native integration (bitbucket-native); this group runs licensed.
+  let restoreLicense: () => void = () => undefined;
+  beforeEach(() => { restoreLicense = applyTestLicense(["bitbucket-native"]); });
+  afterEach(() => { restoreLicense(); vi.unstubAllGlobals(); if (saved === undefined) delete process.env.BITBUCKET_TOKEN; else process.env.BITBUCKET_TOKEN = saved; process.exitCode = undefined; });
   function bitbucket(fetcher: (url: string) => Response | Promise<Response>, token: string | null = TOKEN) {
     if (token === null) delete process.env.BITBUCKET_TOKEN; else process.env.BITBUCKET_TOKEN = token;
     const urls: string[] = [];

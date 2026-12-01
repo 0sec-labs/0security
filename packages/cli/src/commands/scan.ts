@@ -38,6 +38,7 @@ import { resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; 
 import { businessContextSteering } from "../business-context.js";
 import { loadContextFor } from "../business-context-load.js";
 import { applyBusinessContext } from "../scan-report.js";
+import { loadSuppressions } from "../committed-suppressions-load.js";
 import { loadScope, loadSteering, type Steering } from "../scan-steering.js";
 import { applyTierSettings, loadTierMap, repoIdentifier, resolveTier, settingsSentence, tierSentence, type ResolvedTier } from "../scan-tiers.js";
 import { knownIn, leadsToFindings, loadKnown, type KnownSet } from "../scan-known.js";
@@ -253,7 +254,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   codeowners?: string;
   businessContext?: string; repository?: string;
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; repoIgnores?: boolean;
-  scope?: string; repoScope?: boolean; scopeSarif?: string; matchers?: string; repoMatchers?: boolean;
+  scope?: string; repoScope?: boolean; scopeSarif?: string; suppressions?: string; suppressionsRef?: string; matchers?: string; repoMatchers?: boolean;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
   batches?: string; batchSize?: string; concurrency?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
   fallbackModel?: string; rerunRefused?: boolean;
@@ -968,7 +969,10 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const loadedContext = await loadContextFor({ ...(options.businessContext !== undefined ? { context: options.businessContext } : {}), ...(options.repository ? { repository: options.repository } : {}) }, { folder: resolved.folder, detect: async folder => repoIdentifier(await (deps.gitRemote ?? defaultScanDeps.gitRemote!)(folder)) });
     const businessContext = loadedContext?.context;
     const declaredScope = loadScope(resolved.folder, options, deps.err);
+    const declaredSuppressions = loadSuppressions(resolved.folder, options, deps.err);
+    if (declaredSuppressions) deps.err(`suppressions: ${declaredSuppressions.entries.length} entr${declaredSuppressions.entries.length === 1 ? "y" : "ies"} from ${declaredSuppressions.source}; findings an active entry covers stay in the report with the reason and are left out of the counts and --fail-on`);
     const extras: Partial<ScanOutcome> = {
+      ...(declaredSuppressions ? { suppressions: declaredSuppressions } : {}),
       ...(businessContext ? { businessContext, ...(loadedContext?.repository ? { businessRepository: loadedContext.repository } : {}) } : {}),
       ...(declaredScope ? { scope: declaredScope, ...(options.scopeSarif === "suppress" ? { scopeSarifSuppress: true } : {}) } : {}),
       ...(tier ? { tier: tierInfo(tier), ...(options.failOnSkip ? { failOnSkip: true } : {}) } : {}),
@@ -1136,6 +1140,8 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--scope <file>", "Read the declared scope from the '## Scope' section of this Markdown file (usually SECURITY.md). Findings that match a vector it lists as out of scope are labelled, listed apart and left out of the counts, --fail-on and the exit code; none are removed. In CI pass the base branch's copy")
     .option("--matchers <file>", "Add entry-point matchers from this YAML or JSON file to the built-in ones (see Entry-point matchers under Large repositories). The file's patterns are checked for unsafe constructs, every matcher needs examples that must hold, and a file's matchers are capped in total units, line length and time. A webhook name pattern adds to the built-in one")
     .option("--repo-matchers", "Also read .0/matchers.yaml (or .yml, .json) from the scanned folder as extra entry-point matchers. Off by default: a change under review can edit that file and decide which code the scan looks at; in CI keep the file outside the checkout and pass it with --matchers")
+    .option("--suppressions <file>", "Read committed suppressions (accepted risks with a reason, approver and expiry of at most 90 days) from this YAML file. Covered findings stay in the report with their reason and are left out of the counts, --fail-on and the exit code. In CI pass the base branch's copy")
+    .option("--suppressions-ref <ref>", "Read .0security/suppressions.yaml at this git ref of the scanned folder instead, for example origin/main. Never read from the working tree: a change under review could edit it")
     .option("--repo-scope", "Read SECURITY.md from the scanned folder as the declared scope. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --scope instead")
     .option("--scope-sarif <mode>", "With --scope: label (default) writes the scope as result properties; suppress also marks out-of-scope results suppressed, which GitHub code scanning then dismisses", "label")
     .option("--repo-context", "Also read .0/threat-model.md from the scanned folder as context. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --context instead")

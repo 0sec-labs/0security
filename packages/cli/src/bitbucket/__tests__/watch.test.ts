@@ -6,7 +6,7 @@ import { BitbucketClient, type PullRequest } from "../client.js";
 import { parseDiff } from "../diff.js";
 import { reviewPullRequest, type ReviewRunner } from "../review.js";
 import { fileState } from "../runner.js";
-import { MAX_WEBHOOK_BODY, MAX_WEBHOOK_CONNECTIONS, createWebhookServer, pollOnce, ReviewQueue } from "../watch.js";
+import { MAX_WEBHOOK_BODY, MAX_WEBHOOK_CONNECTIONS, createWebhookServer, pollOnce, ReviewPausedError, ReviewQueue } from "../watch.js";
 import { cloudPr, startFakeBitbucket, type FakeBitbucket } from "./fake-bitbucket.js";
 
 const pr = (id: number, over: Partial<PullRequest> = {}): PullRequest => ({ platform: "bitbucket-cloud", owner: "workspace", repo: "repo", id, title: "t", draft: false, fork: false, open: true, headSha: "a".repeat(40), headBranch: "b", baseBranch: "main", ...over });
@@ -302,5 +302,79 @@ describe("webhook server", () => {
     const limited = await post(body, { "X-Event-Key": "pullrequest:created", "X-Hub-Signature": sign(body) });
     expect(limited.status).toBe(429);
     expect(limited.headers.get("retry-after")).toBe("60");
+  });
+});
+
+describe("a review queue that can be paused while it runs", () => {
+  const skipped = { status: "skipped", reason: "unchanged" } as const;
+
+  it("stops reviewing when the pause starts, logs one line, drops what waits, and goes on after it ends", async () => {
+    let reason: string | null = null;
+    const reviewed: number[] = [];
+    const lines: string[] = [];
+    const queue = new ReviewQueue({ review: async item => { reviewed.push(item.id); if (item.id === 1) reason = "license expired on 2027-12-01"; return skipped; }, state: memory(), log: line => lines.push(line), pausedReason: () => reason });
+    queue.add(pr(1)); queue.add(pr(2)); queue.add(pr(3));
+    await queue.idle();
+    expect(reviewed).toEqual([1]);
+    expect(queue.add(pr(4))).toBe(false);
+    expect(queue.add(pr(5))).toBe(false);
+    await queue.idle();
+    expect(reviewed).toEqual([1]);
+    expect(lines.filter(line => line.startsWith("reviews paused"))).toEqual(["reviews paused: license expired on 2027-12-01"]);
+    reason = null;
+    expect(queue.add(pr(4))).toBe(true);
+    await queue.idle();
+    expect(reviewed).toEqual([1, 4]);
+    expect(lines).toContain("reviews resumed");
+  });
+
+  it("a poll while paused reads nothing and queues nothing, and the same pull request is picked up after the pause", async () => {
+    const fake = await startFakeBitbucket("bitbucket-cloud");
+    try {
+      fake.pullRequests.push(cloudPr(1));
+      const client = new BitbucketClient({ platform: "bitbucket-cloud", token: fake.token, cloudApiUrl: `${fake.url}/2.0` });
+      let reason: string | null = "license expired on 2027-12-01";
+      const state = memory();
+      const reviewed: number[] = [];
+      const queue = new ReviewQueue({ review: async item => { reviewed.push(item.id); return skipped; }, state, log: () => undefined, pausedReason: () => reason });
+      const before = fake.requests.length;
+      expect(await pollOnce(client, { owner: "ws", repo: "app" }, queue, state)).toBe(0);
+      expect(fake.requests.length).toBe(before);
+      reason = null;
+      expect(await pollOnce(client, { owner: "ws", repo: "app" }, queue, state)).toBe(1);
+      await queue.idle();
+      expect(reviewed).toEqual([1]);
+    } finally { await fake.close(); }
+  });
+
+  it("a review stopped by the pause is not marked failed, so it runs again after the pause", async () => {
+    let reason: string | null = null;
+    let runs = 0;
+    const state = memory();
+    const lines: string[] = [];
+    const queue = new ReviewQueue({ review: async (_item, scanStarted) => { scanStarted(); runs++; if (runs === 1) { reason = "license expired on 2027-12-01"; throw new ReviewPausedError(reason); } return skipped; }, state, log: line => lines.push(line), pausedReason: () => reason });
+    queue.add(pr(1));
+    await queue.idle();
+    expect(state.get("failed:bitbucket-cloud:workspace/repo#1")).toBeUndefined();
+    expect(lines.some(line => line.includes("stopped before anything was posted"))).toBe(true);
+    reason = null;
+    queue.add(pr(1));
+    await queue.idle();
+    expect(runs).toBe(2);
+  });
+
+  it("a webhook delivery while paused answers 202 Paused and queues nothing", async () => {
+    const reviewed: number[] = [];
+    const queue = new ReviewQueue({ review: async item => { reviewed.push(item.id); return skipped; }, state: memory(), log: () => undefined, pausedReason: () => "license expired on 2027-12-01" });
+    const secret = "s".repeat(20);
+    const server = createWebhookServer({ platform: "bitbucket-cloud", secret, repo: { owner: "workspace", repo: "repo" }, queue, log: () => undefined });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    try {
+      const body = sample("cloud-pullrequest-created.json");
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { method: "POST", body, headers: { "X-Event-Key": "pullrequest:created", "X-Hub-Signature": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } });
+      expect(response.status).toBe(202);
+      expect(await response.text()).toBe("Paused.");
+      expect(reviewed).toEqual([]);
+    } finally { await new Promise<void>(done => server.close(() => done())); }
   });
 });
