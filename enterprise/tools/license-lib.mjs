@@ -3,7 +3,7 @@
 // that the caller passes in. Nothing here reads the environment.
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import { closeSync, constants as fsConstants, existsSync, lstatSync, openSync, readFileSync, readlinkSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, parse, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FEATURE_REGISTRY } from "./feature-registry.mjs";
@@ -31,9 +31,16 @@ export const NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
  * do not exist yet are appended as they are.
  */
 export function resolveThroughLinks(path) {
-  // Not path.resolve(): it folds `..` away lexically, which is wrong after a symlink.
-  let pending = (isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`).split(sep).filter(Boolean);
-  let cur = sep;
+  // Not path.resolve(): it folds `..` away lexically, which is wrong after a symlink. The root (a drive
+  // such as C:\ on Windows) is kept apart from the components so it is never dropped.
+  const split = (p, base) => {
+    const abs = isAbsolute(p) ? p : `${base}${sep}${p}`;
+    const root = parse(abs).root;
+    return { root, parts: abs.slice(root.length).split(sep).filter(Boolean) };
+  };
+  const first = split(path, process.cwd());
+  let pending = first.parts;
+  let cur = first.root;
   let hops = 0;
   while (pending.length > 0) {
     const part = pending.shift();
@@ -52,9 +59,9 @@ export function resolveThroughLinks(path) {
     }
     if (st.isSymbolicLink()) {
       if (++hops > 40) throw new ToolError("too many levels of symbolic links in a path");
-      const target = resolve(cur, readlinkSync(next));
-      pending = [...target.split(sep).filter(Boolean), ...pending];
-      cur = sep;
+      const target = split(readlinkSync(next), cur);
+      pending = [...target.parts, ...pending];
+      cur = target.root;
     } else {
       cur = next;
     }
