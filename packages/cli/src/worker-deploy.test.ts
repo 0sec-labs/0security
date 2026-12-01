@@ -51,9 +51,9 @@ describe("worker deployment assets", () => {
   });
   it("archives the source worker fixture without a research checkout and prefers bundled assets", () => {
     const root = mkdtempSync(join(tmpdir(), "worker-demo-"));
-    const sourceRoot = fileURLToPath(new URL("../../../assets/worker-demo", import.meta.url));
+    const sourceRoot = fileURLToPath(new URL("../../../docs/assets/worker-demo", import.meta.url));
     try {
-      expect(resolveWorkerDemoRoot(root, root)).toBe(join(root, "assets/worker-demo"));
+      expect(resolveWorkerDemoRoot(root, root)).toBe(join(root, "docs/assets/worker-demo"));
       const archive = join(root, "demo-target.tar.gz");
       execFileSync("tar", ["-czf", archive, "-C", sourceRoot, "demo-target"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
       const entries = execFileSync("tar", ["-tzf", archive], { encoding: "utf8" });

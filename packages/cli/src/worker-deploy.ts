@@ -109,7 +109,7 @@ function findSourceCheckout(start: string): string | undefined {
 export function resolveWorkerDemoRoot(repoRoot: string, bundleRoot: string): string {
   return existsSync(join(bundleRoot, "dist/worker-assets/demo-target"))
     ? join(bundleRoot, "dist/worker-assets")
-    : join(repoRoot, "assets/worker-demo");
+    : join(repoRoot, "docs/assets/worker-demo");
 }
 
 export function validateWorkerOptions(options: WorkerDeployOptions): void {

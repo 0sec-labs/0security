@@ -1,5 +1,5 @@
-import wordmarkInkUrl from "../../../../assets/0-aperture-ink.svg";
-import wordmarkWhiteUrl from "../../../../assets/0-aperture-white.svg";
+import wordmarkInkUrl from "../../../../docs/assets/0-aperture-ink.svg";
+import wordmarkWhiteUrl from "../../../../docs/assets/0-aperture-white.svg";
 import { BrandGlyph } from "./brand-glyph";
 import { cn } from "@/lib/utils";
 
