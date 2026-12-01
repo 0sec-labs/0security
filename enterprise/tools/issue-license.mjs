@@ -10,6 +10,12 @@
 //                "entitlements": { "saml": {}, "bb-managed": { "repos": 200 } }, "term": "annual" }
 //   term is monthly (35 days) or annual (400 days); or give "expires". Optional: id, rid, kid, nbf, issuedAt.
 //
+// Trial (30 days, every feature in the registry, plan "trial", marked trial: true):
+//   node enterprise/tools/issue-license.mjs --key <private-key-file> --trial [--org <name>] [--seats <n>] [--ledger <file>]
+//   node enterprise/tools/issue-license.mjs --key <private-key-file> --trial --extend --org <name> --reason "<text>"
+//   --force --reason "<text>" overrides the one-trial-per-org and one-extension rules; the reason goes to the ledger.
+// The ledger (default trial-ledger.jsonl next to the key, else --ledger or ZERO_TRIAL_LEDGER) must be outside the repository.
+//
 // Entitlement names and limit keys are checked against enterprise/tools/feature-registry.mjs. A name or
 // key outside it is refused unless --allow-unknown is given; older verifiers ignore such names.
 //
@@ -20,6 +26,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
+import { TRIAL_SEATS, appendLedger, planTrial, readLedger, resolveLedgerPath } from "./trial-lib.mjs";
 import { FEATURE_NAMES, ISO, ToolError, buildV2Payload, isoNow, readPrivateKey, signToken } from "./license-lib.mjs";
 
 const FEATURES = FEATURE_NAMES;
@@ -57,12 +64,35 @@ try {
       id: { type: "string" },
       kid: { type: "string" },
       "allow-unknown": { type: "boolean" },
+      trial: { type: "boolean" },
+      extend: { type: "boolean" },
+      force: { type: "boolean" },
+      org: { type: "string" },
+      reason: { type: "string" },
+      ledger: { type: "string" },
+      operator: { type: "string" },
     },
     strict: true,
   });
   const allowUnknown = values["allow-unknown"] === true;
   let payload;
-  if (values["customer-file"]) {
+  let ledgerPath;
+  let ledgerEntry;
+  const trialOnly = ["extend", "force", "org", "reason", "ledger", "operator"].filter((f) => values[f] !== undefined);
+  if (values.trial) {
+    for (const flag of ["customer-file", "features", "expires"]) if (values[flag] !== undefined) throw new ToolError(`--${flag} cannot be combined with --trial`);
+    let seats = TRIAL_SEATS;
+    if (values.seats !== undefined) {
+      seats = Number(values.seats);
+      if (!Number.isInteger(seats) || seats < 1) throw new ToolError("--seats must be a whole number of 1 or more");
+    }
+    ledgerPath = resolveLedgerPath({ flag: values.ledger, keyFile: values.key });
+    const planned = planTrial(readLedger(ledgerPath), { org: values.org, customer: values.customer, seats, extend: values.extend === true, force: values.force === true, reason: values.reason, issuedAt: values.issued ?? isoNow(), id: values.id ?? `lic_${randomBytes(8).toString("hex")}`, kid: values.kid ?? "k2", operator: values.operator });
+    payload = planned.payload;
+    ledgerEntry = planned.entry;
+  } else if (trialOnly.length > 0) {
+    throw new ToolError(`--${trialOnly[0]} only goes with --trial`);
+  } else if (values["customer-file"]) {
     for (const flag of ["customer", "seats", "features", "expires"]) if (values[flag] !== undefined) throw new ToolError(`--${flag} belongs to v1; put it in the customer file`);
     let file;
     try {
@@ -75,7 +105,29 @@ try {
     payload = buildV1(values, allowUnknown);
   }
   const token = signToken(payload, readPrivateKey(values.key));
+  if (ledgerEntry) {
+    // Record before handing the token over: a token that is not in the ledger must not exist.
+    try {
+      appendLedger(ledgerPath, ledgerEntry);
+    } catch {
+      throw new ToolError(`could not write the trial ledger at ${ledgerPath}; no token was printed`);
+    }
+  }
   process.stdout.write(`${token}\n`);
+  if (ledgerEntry) {
+    const names = Object.keys(payload.entitlements);
+    console.error([
+      `trial ${ledgerEntry.kind === "extension" ? "extension" : "key"} ${payload.id}`,
+      `  org:      ${payload.org ?? "(none)"}`,
+      `  issued:   ${payload.issuedAt}`,
+      `  expires:  ${payload.expires}`,
+      `  seats:    ${payload.seats}`,
+      `  features: ${names.length} (${names.join(", ")})`,
+      ...(ledgerEntry.forced ? [`  forced:   ${ledgerEntry.forceReason}`] : []),
+      `  ledger:   ${ledgerPath}`,
+    ].join("\n"));
+    process.exit(0);
+  }
   const what = payload.v === 2 ? `${payload.plan}, ${payload.seats} seats, ${Object.keys(payload.entitlements).join(",")}, aud ${payload.aud.join(",")}, rid ${payload.rid}` : `${payload.seats} seats, ${payload.features.join(",")}`;
   console.error(`issued v${payload.v} ${payload.id} for ${payload.customer}: ${what}, expires ${payload.expires}`);
 } catch (e) {
