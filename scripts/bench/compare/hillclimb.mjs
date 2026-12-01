@@ -24,8 +24,16 @@ export function readRuns(dir) {
 const stat = (xs) => ({ mean: mean(xs), sd: stdev(xs), n: xs.length, values: xs });
 
 /** Summary of one configuration. `fixtures` limits the hard fixtures that count (default: all present). */
-export function summarise(runs, { fixtures } = {}) {
-  const hard = runs.filter((r) => r.dataset === "hard" && (!fixtures || fixtures.includes(r.fixture)));
+/** The tuning fixtures: the held-out one (variants-tenant) never enters the primary metric. */
+export const TUNING_FIXTURES = ["java-ledger", "ts-workspace"];
+
+export function summarise(runs, { fixtures = TUNING_FIXTURES, completeOnly = false } = {}) {
+  // A run that produced no report ("failed ...") is scored as it is (zero findings) unless completeOnly drops every run that
+  // did not finish. The share of runs that did not finish is reported either way: it is a property of the arm and the machine.
+  const hardAll = runs.filter((r) => r.dataset === "hard" && fixtures.includes(r.fixture));
+  const notComplete = hardAll.filter((r) => r.status !== "complete").length;
+  const failedNoReport = hardAll.filter((r) => String(r.status).startsWith("failed")).length;
+  const hard = completeOnly ? hardAll.filter((r) => r.status === "complete") : hardAll;
   const byFixture = {};
   for (const name of [...new Set(hard.map((r) => r.fixture))]) {
     const mine = hard.filter((r) => r.fixture === name);
@@ -49,6 +57,7 @@ export function summarise(runs, { fixtures } = {}) {
     apps[name] = { recall: stat(mine.map((r) => r.score.recall)), findings: stat(mine.map((r) => r.score.findings)), unmatched: stat(mine.map((r) => r.score.unmatched ?? 0)), tokens: stat(mine.map((r) => r.tokens ?? 0)), seconds: stat(mine.map((r) => r.seconds ?? 0)) };
   }
   const owasp = runs.filter((r) => r.dataset === "owasp");
+  primary.runs = { hard: hardAll.length, scored: hard.length, notComplete, failedNoReport };
   return { primary, byFixture, apps, owasp: owasp.map((r) => ({ unit: `${r.fixture}-r${r.repeat}`, tpr: r.score.total.tpr, fpr: r.score.total.fpr, tokens: r.tokens, seconds: r.seconds })) };
 }
 
@@ -57,6 +66,7 @@ const pm = (s, scale = 1, digits = 2) => (s.n === 0 ? "-" : `${((s.mean ?? 0) * 
 export function render(summary) {
   const lines = ["| set | recall | strict precision | F1 | findings | decoy+clean hits | tokens (M) | seconds |", "|---|---|---|---|---|---|---|---|"];
   const p = summary.primary;
+  if (p.runs) lines.push(`| hard runs: ${p.runs.hard} total, ${p.runs.scored} scored, ${p.runs.notComplete} not complete, ${p.runs.failedNoReport} failed with no report | | | | | | | |`);
   lines.push(`| **hard, mean over fixtures** | ${pm(p.recall)} | ${pm(p.precision)} | **${pm(p.f1)}** | ${pm(p.findings, 1, 1)} | | ${pm(p.tokens, 1e-6, 2)} | ${pm(p.seconds, 1, 0)} |`);
   for (const [name, f] of Object.entries(summary.byFixture)) lines.push(`| ${name} | ${pm(f.recall)} | ${pm(f.precision)} | ${pm(f.f1)} | ${pm(f.findings, 1, 1)} | ${pm(f.decoy, 1, 1)} | ${pm(f.tokens, 1e-6, 2)} | ${pm(f.seconds, 1, 0)} |${f.partial ? ` (${f.partial} partial)` : ""}`);
   for (const [name, a] of Object.entries(summary.apps)) lines.push(`| app ${name} | ${pm(a.recall)} | unmatched ${pm(a.unmatched, 1, 1)} | | ${pm(a.findings, 1, 1)} | | ${pm(a.tokens, 1e-6, 2)} | ${pm(a.seconds, 1, 0)} |`);
@@ -77,8 +87,9 @@ export function decide(before, after) {
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
   if (!args.length || !existsSync(args[0])) { console.error("usage: hillclimb.mjs <results-folder> [<after-folder>] [--json]"); process.exit(2); }
-  const a = summarise(readRuns(resolve(args[0])));
-  if (process.argv.includes("--json")) console.log(JSON.stringify(args[1] ? { before: a, after: summarise(readRuns(resolve(args[1]))) } : a, null, 1));
-  else if (args[1]) { const b = summarise(readRuns(resolve(args[1]))); console.log(render(a), "\n\n", render(b), "\n\n", JSON.stringify(decide(a, b))); }
+  const co = process.argv.includes("--complete-only");
+  const a = summarise(readRuns(resolve(args[0])), { completeOnly: co });
+  if (process.argv.includes("--json")) console.log(JSON.stringify(args[1] ? { before: a, after: summarise(readRuns(resolve(args[1])), { completeOnly: co }) } : a, null, 1));
+  else if (args[1]) { const b = summarise(readRuns(resolve(args[1])), { completeOnly: co }); console.log(render(a), "\n\n", render(b), "\n\n", JSON.stringify(decide(a, b))); }
   else console.log(render(a));
 }
