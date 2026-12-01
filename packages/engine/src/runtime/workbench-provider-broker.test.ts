@@ -298,6 +298,15 @@ describe("brokered credentials stay outside the sandboxed process", () => {
     expect(seen[0]).toContain("0:[redacted]");
   });
 
+  it("redacts encoded spellings of a short credential", async () => {
+    const short = "k3y/+9";
+    const echo = [short, encodeURIComponent(short), encodeURIComponent(short).toLowerCase(), Buffer.from(short).toString("base64")].join(" ");
+    const { broker } = fixture({ resolveCredentials: async () => ({ accessToken: short }), fetchImpl: async () => new Response(`data: ${echo}\n\n`) });
+    const text = await (await broker.request(request())).text();
+    for (const spelling of echo.split(" ")) expect(text).not.toContain(spelling);
+    await broker.close();
+  });
+
   it("does not mangle ordinary text that merely resembles a secret", async () => {
     const { broker } = fixture({ resolveCredentials: async () => ({ accessToken: token }), fetchImpl: async () => new Response("data: host-only fixture access token\n\n") });
     expect(await (await broker.request(request())).text()).toBe("data: host-only fixture access token\n\n");

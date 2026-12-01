@@ -394,7 +394,7 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
 /** Spellings of a secret an upstream might echo inside JSON, a URL or base64 text. */
 export function secretVariants(secret: string): string[] {
   const out = new Set<string>([secret]);
-  if (secret.length < 8) return [...out];
+  if (secret.length < 4) return [...out];
   out.add(JSON.stringify(secret).slice(1, -1));
   for (const encoded of [encodeURIComponent(secret), encodeURI(secret)]) {
     out.add(encoded);
