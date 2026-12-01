@@ -88,6 +88,15 @@ export type FindingRecord = {
   reproduction?: FindingReproduction | null;
   /** Executed-PoC record for a high or critical finding; a derived static-only record when none was attempted. Absent for lower severities. */
   executedPoc?: import("@0/engine/shared/executed-poc").ExecutedPoc | null;
+  /** Live check against a running preview (`findings verify --live`): verdict, origin and time only. Apart from the code-based verdict. */
+  live?: FindingLiveView | null;
+};
+
+export type FindingLiveView = {
+  verdict: "confirmed" | "not-reproduced" | "blocked";
+  target: string;
+  checkedAt: string;
+  evidence?: { baselineStatus?: number; attackStatus?: number; controlStatus?: number; matched?: string };
 };
 
 export type FindingWorkflowSummary = {

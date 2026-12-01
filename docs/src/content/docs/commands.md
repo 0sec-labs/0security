@@ -2982,6 +2982,7 @@ Exit codes:
 | `--targets <file>` | — | With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production |
 | `--allow-production <host>` | — | With --live: name a production target for this run by typing its exact host; production is refused otherwise |
 | `--acknowledge-host <host>` | — | With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag |
+| `--skip-ownership-proof` | — | With --live: run against a public preview or staging host that has no proof entry in the targets file (weaker: nothing shows you control the host). Never waives the proof for production; local needs none |
 | `--recipe <file>` | — | With --live and one finding: attach this JSON replay recipe to the finding first |
 | `--dry-run` | — | List what would be checked and skipped; change nothing |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
