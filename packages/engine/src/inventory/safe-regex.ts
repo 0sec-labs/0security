@@ -277,7 +277,7 @@ const universal = (node: Node): boolean => {
 };
 
 export const MAX_QUANTIFIERS = 8;
-export const MAX_UNBOUNDED_QUANTIFIERS = 4;
+export const MAX_UNBOUNDED_QUANTIFIERS = 2;
 
 /**
  * The one rule that rules out catastrophic backtracking by construction: a repeated group holds only plain literals, classes,

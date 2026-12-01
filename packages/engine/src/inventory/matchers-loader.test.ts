@@ -152,7 +152,7 @@ describe("executable examples", () => {
 
 describe("regular expression analysis", () => {
   const accepted = [
-    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:ab)?c", "(?:ab){3}c", "(ab)+c", "(?:get|post)\\(", "@app\\.route\\(", "foo\\(", "route\\(\\s*['\"]([^'\"]+)", "(?:\\.\\w+)?x", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
+    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:ab)?c", "(?:ab){3}c", "\\w*x\\w*y", "a+b{1,5}c*", "(ab)+c", "(?:get|post)\\(", "@app\\.route\\(", "foo\\(", "route\\(\\s*['\"]([^'\"]+)", "(?:\\.\\w+)?x", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
   ];
   const rejected: Array<[string, string, RegExp]> = [
     ["backreference", "(a)\\1", /backreference/],
@@ -178,7 +178,9 @@ describe("regular expression analysis", () => {
     ["inline flags", "(?i)ab", /group syntax/],
     ["lazy quantifier", "a+?b", /lazy/],
     ["too many quantifiers", "a?b?c?d?e?f?g?h?i?x", /more than 8 quantifiers/],
-    ["too many unbounded quantifiers", "a+b+c+d+e+x", /unbounded/],
+    ["too many unbounded quantifiers", "a+b+c+x", /unbounded/],
+    ["separated unbounded quantifiers", "\\w*x\\w*x\\w*x", /unbounded/],
+    ["separated unbounded quantifiers, four", "\\w*x\\w*x\\w*x\\w*x", /unbounded/],
     ["adjacent quantifiers", "\\w+\\w+x", /adjacent/],
     ["adjacent quantifiers across an optional", "a*b?a*c", /adjacent/],
     ["big repeat", "a{1,1000}b", /repeat count/],
@@ -363,6 +365,17 @@ describe("bounds on operator matchers", () => {
     const inventory = buildInventory(root, { matchersFile: join(file, "m.json") });
     expect(inventory.units.filter(unit => unit.kind === "cron").map(unit => unit.startLine)).toEqual([2]);
     expect(inventory.units.some(unit => unit.kind === "http-route")).toBe(true);
+    expect(inventory.summary.skipped.extraMatcherLimits).toEqual(["2 lines over 500 characters skipped by added matchers"]);
+  });
+
+  it("finishes quickly on an adversarial line at the length bound, with the strictest accepted patterns", () => {
+    const pattern = "\\w*x\\w*y";
+    const config = asJson({ lineMatchers: [line(pattern, ex(["xy"], ["zzz"]), { kind: "cron" })] });
+    const file = tree({ "m.json": config });
+    const root = tree({ "a.ts": `${"w".repeat(500)}\n${"w".repeat(500)}x${"w".repeat(499)}\n${"w".repeat(501)}\n` });
+    const started = performance.now();
+    buildInventory(root, { matchersFile: join(file, "m.json") });
+    expect(performance.now() - started).toBeLessThan(2000);
   });
 
   it("stops operator matchers when their time budget is spent, and says so, while built-ins keep running", () => {

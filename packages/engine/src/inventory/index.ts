@@ -76,7 +76,7 @@ export const SKIP_DIRS: ReadonlySet<string> = new Set([
 export const SKIP_FILE = /\.(?:min|bundle|generated)\.[a-z]+$|\.d\.ts$|\.pb\.go$|_pb2(?:_grpc)?\.py$|\.map$/i;
 const MAX_LINE = 2000;
 /** Operator matchers skip lines longer than this, so a hostile pattern runs on short input only. */
-const EXTRA_MAX_LINE = 1000;
+const EXTRA_MAX_LINE = 500;
 const EXTRA_BUDGET_MS = 3000;
 
 export const unitId = (kind: UnitKind, path: string, startLine: number | undefined, name: string | undefined): string =>
@@ -167,6 +167,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
     return true;
   };
 
+  let longLines = 0;
   const entries: InventoryUnit[] = [];
   const unmatched: string[] = [];
   const dirStats = new Map<string, { files: number; entryPoints: number }>();
@@ -203,12 +204,14 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
     const counts = new Map<(typeof applicable)[number], number>();
     const stopped = new Set<(typeof applicable)[number]>();
     const seen = new Set<string>();
+    const longSeen = new Set<number>();
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index]!;
       if (line.length > MAX_LINE) continue;
       for (const matcher of applicable) {
         if (stopped.has(matcher)) continue;
-        if (matcher.extra && (line.length > EXTRA_MAX_LINE || !extraAllowed(matcher))) continue;
+        if (matcher.extra && line.length > EXTRA_MAX_LINE) { if (!longSeen.has(index)) { longSeen.add(index); longLines++; } continue; }
+        if (matcher.extra && !extraAllowed(matcher)) continue;
         const began = matcher.extra ? performance.now() : 0;
         const stops = matcher.stopRe?.test(line);
         if (stops) { stopped.add(matcher); if (matcher.extra) extraMs += performance.now() - began; continue; }
@@ -256,6 +259,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   if (others.length) summary.byKind.other = others.length;
   summary.directories = [...dirStats.entries()].map(([path, stat]) => ({ path, files: stat.files, entryPoints: stat.entryPoints })).sort((a, b) => b.files - a.files || (a.path < b.path ? -1 : 1)).slice(0, 20);
   summary.skipped.tooLarge = summary.skipped.tooLarge.slice(0, 50);
+  if (longLines) limits.add(`${longLines} line${longLines === 1 ? "" : "s"} over ${EXTRA_MAX_LINE} characters skipped by added matchers`);
   if (limits.size) summary.skipped.extraMatcherLimits = [...limits].sort();
   return { units: [...entries, ...others], summary };
 }
