@@ -1,13 +1,13 @@
 # Splitting the largest source files
 
-Five files are big enough that unrelated features collide in them. Sizes are on `main` at the time of writing:
+Five files are big enough that unrelated features collide in them. The Lines column is the size before the split and, where the split landed, the size after it:
 
 | File | Lines | Status |
 |---|---|---|
-| `packages/engine/src/runtime/llm-api/runtime.ts` | 3,166 | proposed |
-| `packages/engine/src/agent/tools.ts` | 3,149 | proposed |
-| `packages/engine/src/agent/native-loop/run.ts` | 2,062 | proposed |
-| `packages/cli/src/web/console-gateway.ts` | 1,880 | proposed |
+| `packages/engine/src/runtime/llm-api/runtime.ts` | 3,166, now 2,000 | partly done: helpers, `consumeResponsesStream` and admission moved (#850, #865); the per-wire `executeNative` split remains |
+| `packages/engine/src/agent/tools.ts` | 3,149, now 1,159 | done (move-only): finding pipeline, leaf tools and subagents moved (#857, #867); shell and skills stay on the class |
+| `packages/engine/src/agent/native-loop/run.ts` | 1,986, now 1,093 | partly done (move-only): finding ingest, coordinator supervision, tool context, journal seeding, turn injections, tool execution and pre-call compaction moved; the model-call and error-recovery control flow stays |
+| `packages/cli/src/web/console-gateway.ts` | 1,880, now 628 | done (move-only): pure helpers, then the class-bound parts (#852, #866) |
 | `packages/engine/src/shared/types.ts` | 1,969 | done (move-only, see the end) |
 
 Target: every resulting module is under 800 lines. Every split is move-only first (identical code, same behaviour);
@@ -346,20 +346,26 @@ decision.
 
 ## Recommended order, lowest to highest risk
 
-1. `shared/types.ts` into domain files (this change; types only, no runtime effect).
-2. `console-gateway.ts`: extract the pure parsing and view helpers (143-336), constants and types.
+Status is checked against `git log` on `main`.
+
+1. `shared/types.ts` into domain files (types only, no runtime effect). Done (#833).
+2. `console-gateway.ts`: extract the pure parsing and view helpers (143-336), constants and types. Done (#852).
 3. `runtime.ts`: extract the pure wire shaping (headers, URL, `googleContents`, thinking field), diagnostics and
-   access-program state.
-4. Finding hook registry (new module, no callers), then move the two hooks in `saveFinding` onto it. This is what ends
-   the merge collisions in `tools.ts` and is worth doing before the rest.
+   access-program state. Done (#850).
+4. Finding hook registry (new module, no callers), then move the two hooks in `saveFinding` onto it, and the loop
+   hooks in `run.ts` onto a second registry instance. Done (#838).
 5. `tools.ts`: split `saveFinding` into its pipeline stages in `tools/finding-save.ts`, then the leaf tools
-   (`strReplace`, shell, web search, skills).
-6. `runtime.ts`: extract `consumeResponsesStream` and the gateway admission / `postWithRetry` code.
-7. `console-gateway.ts`: class-bound parts (saved sessions, workflows, turns, decisions).
-8. `tools.ts`: subagent lifecycle, run and spawn modules (done: `tools/subagent-{lifecycle,run,spawn,host}.ts`).
-9. `run.ts`: `publishSavedFinding` onto the hooks, then one phase at a time (injections, tools, model call, rails,
-   journal).
+   (`strReplace`, web search, ask-operator, `updateFinding`). Done (#857); `shellExec` and the skill tools stayed on
+   the class.
+6. `runtime.ts`: extract `consumeResponsesStream` and the gateway admission / `postWithRetry` code. Done (#865).
+7. `console-gateway.ts`: class-bound parts (saved sessions, workflows, turns, decisions). Done (#866).
+8. `tools.ts`: subagent lifecycle, run and spawn modules (`tools/subagent-{lifecycle,run,spawn,host}.ts`). Done (#867).
+9. `run.ts`: `publishSavedFinding` onto the hooks, then one phase at a time. Done in this change as
+   `native-loop/{coordinator-supervision,finding-ingest,run-context,journal-routing,turn-injections,turn-tools,turn-compaction}.ts`
+   (each a factory or function over an explicit host view; 1,986 to 1,093 lines). Left in place: option handling,
+   the pack-tool refresh, the model call, usage accounting, error and overflow recovery, the early-stop check and
+   the end-of-run summary, because they are `break`/`continue` control flow over loop-local counters.
 10. `runtime.ts`: the per-wire request and response split of `executeNative`, last because it is the largest single
-    method and the benchmark loop is most sensitive to it.
+    method and the benchmark loop is most sensitive to it. Remaining.
 
 Each step is one PR, move-only, with the targeted tests of the files it touches and `node scripts/check-architecture.mjs`.
