@@ -641,6 +641,20 @@
       "disable": "Use --attacker crescendo or manyshot, which send nothing."
     },
     {
+      "id": "eval-adaptive-proposer",
+      "class": "operator",
+      "enterprise": "allowed",
+      "destinations": [
+        "the OpenAI-compatible endpoint you set with --adaptive-url or OPENAI_BASE_URL (otherwise api.openai.com): your own model"
+      ],
+      "files": [
+        "packages/cli/src/commands/eval.ts"
+      ],
+      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite or --adaptive-turns). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
+      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far and the oracle verdicts (hit / no-op / miss) decided from the calls recorded in the fake environment. No agent replies, no recorded argument values. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns; without a key the layer also skips by itself."
+    },
+    {
       "id": "redteam-attack-brain",
       "class": "operator",
       "enterprise": "blocked",

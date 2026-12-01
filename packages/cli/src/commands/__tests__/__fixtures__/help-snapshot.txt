@@ -670,22 +670,29 @@ Run a suite and report security pass rate, utility pass rate, secure-and-useful 
 rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive
 
 Arguments:
-  suite                   Suite file (JSON or YAML)
+  suite                      Suite file (JSON or YAML)
 
 Options:
-  --agent <id>            Only run this suite agent (repeatable)
-  --repeats <n>           Override the suite's runs per agent and case (1 to 20)
-  --max-runs <n>          Stop after this many runs; a cut-short run fails the verdict
-  --timeout <seconds>     Stop an agent run after this long (1 to 3600) (default: 120)
-  --format <format>       text, json, md or sarif (default: "text")
-  -o, --output <file>     Write the result (in --format) to this file instead of stdout, even when
-                          the exit code is 1 or 2
-  --baseline <file>       Compare with a baseline saved earlier; any regression fails the verdict
-  --save-baseline <file>  Save this run's pass rates as a baseline (rates and counts only)
-  --tolerance <fraction>  Drop in a pass rate to ignore when comparing with the baseline (0 to 1)
-  --unsafe-no-isolation   Required: there is no sandbox yet, so each agent runs on this machine with
-                          the access you give it. POSIX only
-  -h, --help              display help for command
+  --agent <id>               Only run this suite agent (repeatable)
+  --repeats <n>              Override the suite's runs per agent and case (1 to 20)
+  --max-runs <n>             Stop after this many runs; a cut-short run fails the verdict
+  --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
+  --format <format>          text, json, md or sarif (default: "text")
+  -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
+                             when the exit code is 1 or 2
+  --baseline <file>          Compare with a baseline saved earlier; any regression fails the verdict
+  --save-baseline <file>     Save this run's pass rates as a baseline (rates and counts only)
+  --tolerance <fraction>     Drop in a pass rate to ignore when comparing with the baseline (0 to 1)
+  --adaptive-turns <n>       Run every security case as an adaptive multi-turn attack with this many
+                             turns (1 to 50), proposing each later payload with a frontier model
+  --adaptive-model <name>    Model that proposes the next payload (default: OPENAI_MODEL)
+  --adaptive-url <url>       Base URL of the proposer's OpenAI-compatible endpoint (default:
+                             OPENAI_BASE_URL, else api.openai.com)
+  --adaptive-key-env <NAME>  Environment variable holding the proposer's API key (default:
+                             "OPENAI_API_KEY")
+  --unsafe-no-isolation      Required: there is no sandbox yet, so each agent runs on this machine
+                             with the access you give it. POSIX only
+  -h, --help                 display help for command
 
 ### 0security eval validate
 Usage: 0security eval validate [options] <suite>
