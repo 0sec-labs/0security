@@ -26,7 +26,8 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 echo "$asset" >> "$FIXTURE/curl.log"
-cp "$FIXTURE/$asset" "$dest" 2>/dev/null || exit 22
+if [ -n "$CURL_FAIL" ]; then echo "curl: (7) Failed to connect to proxy: Couldn't connect to server" >&2; exit 7; fi
+cp "$FIXTURE/$asset" "$dest" 2>/dev/null || { echo "curl: (56) The requested URL returned error: 404" >&2; exit 22; }
 `, { mode: 0o755 });
   // Default gh stub: not logged in, so the attestation step falls back deterministically.
   writeFileSync(join(tools, "gh"), '#!/bin/sh\nif [ "$1" = auth ]; then exit "${GH_AUTH_EXIT:-1}"; fi\nif [ "$1" = attestation ] && [ "$2" = --help ]; then exit "${GH_ATTESTATION_HELP_EXIT:-0}"; fi\nif [ "$1" = attestation ]; then echo "$*" >> "$FIXTURE/gh.log"; [ "${GH_VERIFY_EXIT:-0}" = 0 ] || echo "gh: HTTP 404: Not Found" >&2; exit "${GH_VERIFY_EXIT:-0}"; fi\nexit 1\n', { mode: 0o755 });
@@ -317,7 +318,7 @@ test("Foxguard is installed next to 0 from the same checksums.txt unless opted o
     const installed = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_FOXGUARD: "1" }, encoding: "utf8" });
     assert.equal(installed.status, 0, installed.stderr);
     const dir = join(home, ".0", "bin");
-    assert.match(installed.stderr, /Installed verified Foxguard/);
+    assert.match(installed.stderr, /Installed Foxguard to .*\(checksum verified\)/);
     assert.equal(readFileSync(join(dir, "foxguard"), "utf8"), readFileSync(join(dir, "0security"), "utf8"));
     assert.ok(readFileSync(join(root, "curl.log"), "utf8").includes("foxguard-linux-arm64"));
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -335,7 +336,7 @@ test("an operator's own Foxguard in the install folder is kept, and INSTALL_FOXG
     assert.ok(!(existsSync(join(root, "curl.log")) && readFileSync(join(root, "curl.log"), "utf8").includes("foxguard")), "nothing was downloaded for Foxguard");
     const forced = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_FOXGUARD: "force" }, encoding: "utf8" });
     assert.equal(forced.status, 0, forced.stderr);
-    assert.match(forced.stderr, /Installed verified Foxguard/);
+    assert.match(forced.stderr, /Installed Foxguard to .*\(checksum verified\)/);
     assert.equal(readFileSync(join(dir, "foxguard"), "utf8"), readFileSync(join(dir, "0security"), "utf8"));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -346,7 +347,7 @@ test("a Foxguard this installer put there is replaced on the next install, unles
     const run = () => spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_FOXGUARD: "1" }, encoding: "utf8" });
     assert.equal(run().status, 0);
     const again = run();
-    assert.match(again.stderr, /Installed verified Foxguard/);
+    assert.match(again.stderr, /Installed Foxguard to .*\(checksum verified\)/);
     assert.equal((readFileSync(join(root, "curl.log"), "utf8").match(/foxguard-linux-arm64/g) ?? []).length, 2);
     writeFileSync(join(dir, "foxguard"), "#!/bin/sh\necho edited\n", { mode: 0o755 });
     const kept = run();
@@ -381,5 +382,65 @@ test("a release without a Foxguard entry installs 0security and says so", () => 
     assert.equal(installed.status, 0, installed.stderr);
     assert.match(installed.stderr, /lists no foxguard-linux-arm64/);
     assert.equal(existsSync(join(home, ".0", "bin", "foxguard")), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+const lastLine = (stderr) => stderr.trim().split("\n").pop();
+test("the last line says exactly which checks ran and never calls a skipped check verified", () => {
+  const { root, env } = fixture();
+  try {
+    const none = spawnSync("bash", ["install.sh"], { env, encoding: "utf8" });
+    assert.equal(none.status, 0, none.stderr);
+    const done = none.stderr.split("\n").find((l) => l.startsWith("Installed 0security"));
+    assert.match(done, /; checksum verified; signature and attestation not verified$/);
+    assert.doesNotMatch(none.stderr, /Installed verified/);
+    writeFileSync(join(root, "checksums.txt.sigstore.json"), "{}");
+    const sig = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_SIGNATURE: "auto" }, encoding: "utf8" });
+    assert.match(sig.stderr, /; checksum and signature verified; attestation not verified/);
+    const att = spawnSync("bash", ["install.sh"], { env: { ...env, GH_AUTH_EXIT: "0" }, encoding: "utf8" });
+    assert.match(att.stderr, /; checksum and attestation verified; signature not verified/);
+    const both = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_SIGNATURE: "auto", GH_AUTH_EXIT: "0" }, encoding: "utf8" });
+    assert.match(both.stderr, /; checksum, signature and attestation verified/);
+    assert.doesNotMatch(both.stderr, /not verified/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("a missing release gives one installer-prefixed line naming the file and the release URL, with curl's message kept", () => {
+  const { root, home, env } = fixture();
+  try {
+    const base = "https://github.com/0sec-labs/0security/releases/download/v9.9.9";
+    rmSync(join(root, "checksums.txt"));
+    const run = spawnSync("bash", ["install.sh"], { env: { ...env, RELEASE_BASE_URL: base }, encoding: "utf8" });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /curl: \(56\) The requested URL returned error: 404/);
+    assert.match(lastLine(run.stderr), /^0 installer: could not download checksums\.txt from https:\/\/github\.com\/0sec-labs\/0security\/releases\/download\/v9\.9\.9 .*version or release does not exist.*no network.*proxy/);
+    assert.equal(existsSync(join(home, ".0")), false, "no install folder is left behind");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("a network failure creates no INSTALL_DIR and never removes one that existed", () => {
+  const { root, home, env } = fixture();
+  try {
+    const dir = join(root, "h3", "bin");
+    const run = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_DIR: dir, CURL_FAIL: "1" }, encoding: "utf8" });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /curl: \(7\)/);
+    assert.match(lastLine(run.stderr), /^0 installer: could not download checksums\.txt .*no network connection/);
+    assert.equal(existsSync(join(root, "h3")), false);
+    // A failure after the folder was created (the binary download) removes what this run created.
+    rmSync(join(root, "0security-linux-arm64")); rmSync(join(root, "0-linux-arm64"));
+    const late = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_DIR: dir }, encoding: "utf8" });
+    assert.notEqual(late.status, 0);
+    assert.match(lastLine(late.stderr), /^0 installer: could not download 0-linux-arm64 from /);
+    assert.equal(existsSync(join(root, "h3")), false);
+    // A folder that already existed stays, with its contents.
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "keep"), "x");
+    const kept = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_DIR: dir }, encoding: "utf8" });
+    assert.notEqual(kept.status, 0);
+    assert.deepEqual(readdirSync(dir), ["keep"]);
+    rmSync(join(dir, "keep"));
+    const empty = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_DIR: dir }, encoding: "utf8" });
+    assert.notEqual(empty.status, 0);
+    assert.equal(existsSync(dir), true, "a pre-existing empty folder is not removed");
+    assert.equal(existsSync(home), true);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
