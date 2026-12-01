@@ -39,6 +39,13 @@ test("maps rule, severity, location, fingerprint and properties", () => {
   assert.equal(first.message.text, "Change this code to not construct SQL queries directly from user-controlled data.");
   assert.equal(results[2].properties.sonarStatus, "ACCEPTED", "accepted issues are kept, never suppressed");
   assert.equal(results[3].locations, undefined, "a project-level issue has no location");
+
+  const rules = sarif.runs[0].tool.driver.rules;
+  const sqlRule = rules.find((r) => r.id === "javasecurity:S3649");
+  assert.ok(sqlRule, "driver.rules includes rule descriptor");
+  assert.equal(sqlRule.name, "javasecurity:S3649");
+  assert.equal(sqlRule.shortDescription?.text, "Change this code to not construct SQL queries directly from user-controlled data.");
+  assert.deepEqual(sqlRule.properties?.tags, ["cwe", "owasp-a1", "sql"]);
 });
 
 test("drops resolved and closed issues unless asked to keep them", () => {
@@ -54,6 +61,11 @@ test("converts hotspots and drops reviewed ones", () => {
   assert.equal(sarif.runs[0].results.length, 1);
   assert.equal(sarif.runs[0].results[0].ruleId, "java:S2245");
   assert.equal(sarif.runs[0].results[0].level, "warning");
+
+  const rules = sarif.runs[0].tool.driver.rules;
+  const hotspotRule = rules.find((r) => r.id === "java:S2245");
+  assert.ok(hotspotRule, "driver.rules includes hotspot rule descriptor");
+  assert.equal(hotspotRule.shortDescription?.text, "Make sure that using this pseudorandom number generator is safe here.");
 });
 
 test("strips the project key prefix when components are missing", () => {

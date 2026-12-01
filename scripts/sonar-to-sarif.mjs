@@ -69,7 +69,27 @@ export function convert(responses, { keepResolved = false } = {}) {
       }
     }
   }
-  const rules = [...new Set(results.map((r) => r.ruleId))].sort().map((id) => ({ id }));
+  const rulesMap = new Map();
+  for (const result of results) {
+    const id = result.ruleId;
+    let entry = rulesMap.get(id);
+    if (!entry) {
+      const text = typeof result.message?.text === "string" && result.message.text ? result.message.text.split("\n")[0].slice(0, 300) : undefined;
+      entry = { id, name: id, shortDescription: text ? { text } : undefined, tags: new Set() };
+      rulesMap.set(id, entry);
+    }
+    if (Array.isArray(result.properties?.tags)) {
+      for (const tag of result.properties.tags) {
+        if (typeof tag === "string" && tag) entry.tags.add(tag);
+      }
+    }
+  }
+  const rules = [...rulesMap.values()].sort((a, b) => a.id.localeCompare(b.id)).map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    ...(entry.shortDescription ? { shortDescription: entry.shortDescription } : {}),
+    ...(entry.tags.size ? { properties: { tags: [...entry.tags].sort() } } : {}),
+  }));
   return {
     dropped,
     sarif: { version: "2.1.0", $schema: "https://json.schemastore.org/sarif-2.1.0.json", runs: [{ tool: { driver: { name: "SonarQube", rules } }, results }] },
