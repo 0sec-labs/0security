@@ -37,8 +37,8 @@ export type CapRunner = <T>(cap: number, fn: () => Promise<T>) => Promise<T>;
 /** The provider connection the scan's console would use, built here with no session, tools or workspace. Loaded only when triage runs. */
 const defaultRuntime: TriageRuntimeFactory = async selection => (await (await import("./web/operator-services.js")).createWebConsoleRuntime(selection)).runtime as unknown as TriageRuntime;
 
-/** Characters per token assumed when bounding the input of a call. Real text is 3 to 4; 2 is a deliberate overestimate so the worst case holds. */
-const WORST_CASE_CHARS_PER_TOKEN = 2;
+/** Bytes per token assumed when bounding the input of a call: 1, the most a byte-level tokenizer can give, so no Unicode text can cost more than priced. Real text is 3 to 4 bytes a token, so this is a deliberate overestimate. */
+const WORST_CASE_BYTES_PER_TOKEN = 1;
 
 /**
  * One triage call as a direct, tool-less model call: no console session, so no tool, no file access, no workspace and no
@@ -70,7 +70,7 @@ export function directTriageModel(selection: { model?: string; providerId?: stri
     if (!hasKnownPricing(name)) throw new Error(`no known price for the triage model "${name}", so triage cannot bound its cost`);
     const rates = getRates(name);
     const inputRate = Math.max(rates.input, rates.cacheWrite ?? 0);
-    const inputTokens = Math.ceil((TRIAGE_SYSTEM.length + prompt.length) / WORST_CASE_CHARS_PER_TOKEN);
+    const inputTokens = Math.ceil((Buffer.byteLength(TRIAGE_SYSTEM) + Buffer.byteLength(prompt)) / WORST_CASE_BYTES_PER_TOKEN);
     return (inputTokens * inputRate + Math.min(maxOutputTokens, active.outputTokenLimit) * rates.output) / 1e6;
   };
   return model;

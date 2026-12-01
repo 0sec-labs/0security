@@ -264,7 +264,10 @@ describe("the triage budget is enforced, not estimated", () => {
     const model = directTriageModel({}, "m", async () => runtime());
     const rates = getRates("gpt-6-luna");
     const usd = await model.worstCaseUsd!("x".repeat(1000), 100);
-    expect(usd).toBeGreaterThanOrEqual((500 * rates.input + 100 * rates.output) / 1e6);
+    expect(usd).toBeGreaterThanOrEqual((1000 * rates.input + 100 * rates.output) / 1e6);
+    // Multi-byte text is priced by its bytes, so it cannot cost more than the preflight said.
+    const wide = await model.worstCaseUsd!("\u{1F600}".repeat(1000), 100);
+    expect(wide).toBeGreaterThanOrEqual((4000 * rates.input + 100 * rates.output) / 1e6);
     expect(usd).toBeLessThan(1);
   });
   it("refuses to run triage for a model with no known price, and for a route with no output limit", async () => {
