@@ -62,6 +62,7 @@ To check a real install, run `node scripts/airgap/verify-no-egress.mjs`. See [Ai
 | `github-repository-list` | `api.github.com` | The console repository picker and GitHub account status. | Read-only API calls through your `gh` login. | Use local paths. |
 | `github-gh-commands` | GitHub, through `gh` | `0security findings upload` and host integrations. | The request you asked for. | Do not run them. |
 | `remote-worker-provisioning` | `nodejs.org`, apt and npm registries, from the remote computer | `0security computers add`. | Package downloads. | Prepare the remote computer yourself. |
+| `hosted-sandbox` | `api.e2b.app`, `sandbox.e2b.app`, or Vercel Sandbox through the SDK you install | `0security computers sandbox run --allow-hosted-sandbox <provider>`, only after an operator set a provider up with `computers sandbox setup`. A repository cannot enable it. | The workspace files in the manifest printed before upload, the command, and the vendor API key to the vendor's control plane. Output comes back. No model credential and no environment variables. | Do not run `computers sandbox setup`, or omit the flag. |
 
 ## Dependency audit
 

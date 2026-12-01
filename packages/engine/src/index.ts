@@ -55,6 +55,7 @@ export { defaultContainerRunner } from "./runtime/default-runner.js";
 export { SMOLVM_LINUX_VERSION, preflightSmolvmLinux, assertSmolvmLinuxReady, smolvmLinuxConfigFromEnv, smolvmLinuxRefusal, SmolvmLinuxUnavailableError } from "./runtime/smolvm-linux-profile.js";
 export type { SmolvmLinuxConfig, SmolvmLinuxPreflight, SmolvmLinuxProbes } from "./runtime/smolvm-linux-profile.js";
 export { snapshotSmolvmWorkspace } from "./runtime/smolvm-workspace.js";
+export * from "./hosted-sandbox/index.js";
 export { runSmolvmWorkbench } from "./runtime/smolvm-workbench.js";
 export type { SmolvmWorkbenchOptions, SmolvmWorkbenchResult, SmolvmWorkbenchApprovedImage } from "./runtime/smolvm-workbench.js";
 export { resolveSmolvmRuntime, approveSmolvmWorkbenchImage, getSmolvmWorkbenchStatus } from "./runtime/smolvm-provision.js";

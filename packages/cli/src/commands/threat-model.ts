@@ -27,6 +27,7 @@ import { findingsFromReport, latestScanFindings, loadReportFile, MAX_SCAN_AGE_DA
 import { finishWithError, UsageError } from "./output.js";
 import { defaultBase, defaultGitGh } from "./pull-request-file.js";
 import { checkThreatMap } from "./threat-map.js";
+import { checkOverview, headCommit, manifestHash, OVERVIEW_PATH, overviewPathProblem, overviewPrompt, stampOverview } from "../repo-overview.js";
 import { asJson, finishedThread, usageLine } from "./thread-output.js";
 import { ensureScopeLink, runInterview, scopeLinkFor, upsertScopeDecisions, type InterviewIO, type InterviewModel, type InterviewResult } from "../threat-interview.js";
 
@@ -137,6 +138,8 @@ export interface ThreatModelOutcome {
   file: string; written: boolean; changed: boolean; problems: string[]; humanSectionsKept?: boolean;
   interview?: { mode: string; fallbackReason?: string; asked: number; answered: number; entries: number; wroteSecurity: boolean; securityFile?: string; scan?: { source: string; findings: number; questions: number } };
   notices?: string[];
+  /** The short overview written in the same thread (`.0/overview.md`). */
+  overview?: { file: string; written: boolean; changed: boolean; problems: string[] };
   branch?: string; pullRequest?: { url: string; created: boolean }; threadId?: string; costUsd?: number; budgetExhausted?: boolean; timedOut?: boolean; summary?: string;
 }
 
@@ -291,6 +294,10 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     const securityPath = join(workFolder, SECURITY_FILE);
     const before = deps.readFile(target);
     const securityBefore = deps.readFile(securityPath);
+    const overviewTarget = join(workFolder, OVERVIEW_PATH);
+    // A link at .0 or .0/overview.md could make this run read or overwrite a file outside the folder: then the overview is skipped.
+    const overviewBlocked = overviewPathProblem(workFolder);
+    const overviewBefore = overviewBlocked === undefined ? deps.readFile(overviewTarget) : undefined;
     // The scope section is read as data only: its presence adds a link to the threat model, nothing else.
     const scopeFound = securityBefore !== undefined && parseScope(securityBefore).found;
     // Without --pr the thread edits the folder itself, so remember what was already changed there.
@@ -339,7 +346,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
         stopConsole = connected.stop;
         client = connected.client;
       }
-      thread = await runThread(client, deps, workFolder, threatModelPrompt(folder, { exists: before !== undefined, ...(options.output ? { path: rel } : {}), ...(scopeFound ? { scopeLink: scopeLinkFor(rel) } : {}) }), options, budget, `Threat model ${folder}`, "drafting the threat model");
+      thread = await runThread(client, deps, workFolder, `${threatModelPrompt(folder, { exists: before !== undefined, ...(options.output ? { path: rel } : {}), ...(scopeFound ? { scopeLink: scopeLinkFor(rel) } : {}) })}${overviewBlocked === undefined ? `\n${overviewPrompt({ exists: overviewBefore !== undefined })}` : ""}`, options, budget, `Threat model ${folder}`, "drafting the threat model");
     } catch (error) {
       // The interview still works without a model: it falls back to the fixed questionnaire.
       if (!options.interview) throw error;
@@ -390,12 +397,29 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     const text = deps.readFile(target);
     const problems = checkThreatModel(text);
     for (const warning of checkThreatMap(text)) notices.push(`diagram: ${warning}`);
+    // The overview comes from the same thread; 0 stamps its front matter (commit and manifest hash) so the freshness check can trust it.
+    let overview: ThreatModelOutcome["overview"];
+    // Checked again after the thread: the thread works in the folder and could have replaced the path.
+    const blockedNow = overviewBlocked ?? overviewPathProblem(workFolder);
+    if (blockedNow !== undefined) notices.push(`the overview was skipped: ${blockedNow}`);
+    const overviewText = blockedNow === undefined ? deps.readFile(overviewTarget) : undefined;
+    if (text !== undefined && blockedNow === undefined) {
+      if (overviewText === undefined) notices.push(`the overview was not written to ${OVERVIEW_PATH}; run 0security threat-model again to get it`);
+      else {
+        const overviewProblems = checkOverview(overviewText);
+        const stamped = stampOverview(overviewText, { date: (deps.now ?? (() => new Date()))().toISOString().slice(0, 10), commit: headCommit(workFolder), manifests: manifestHash(workFolder) });
+        if (stamped !== overviewText) deps.writeFile(overviewTarget, stamped);
+        for (const problem of overviewProblems) notices.push(problem);
+        overview = { file: options.pr ? join(relative(repo, folder), OVERVIEW_PATH) : overviewTarget, written: true, changed: stamped !== overviewBefore, problems: overviewProblems };
+      }
+    }
     const humanKept = before !== undefined ? humanBlocks(before).every(block => text !== undefined && text.includes(block)) : undefined;
     const costUsd = (thread?.costUsd ?? 0) + interviewCost + scanCost;
     const common = {
       file: options.pr ? fileRel : target, written: text !== undefined || wroteSecurity, problems, ...(humanKept === undefined ? {} : { humanSectionsKept: humanKept }),
       ...(thread ? { threadId: thread.id } : {}), ...(thread?.costUsd !== undefined || interviewCost || scanCost ? { costUsd } : {}), ...(thread?.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread?.timedOut ? { timedOut: true } : {}), ...(thread?.reply ? { summary: thread.reply } : {}),
       ...(interview ? { interview: { mode: interview.mode, ...(interview.fallbackReason ? { fallbackReason: interview.fallbackReason } : {}), asked: interview.asked, answered: interview.answered, entries: interview.entries.length, wroteSecurity, ...(wroteSecurity ? { securityFile: options.pr ? securityRel : securityPath } : {}), ...(interview.scan ? { scan: interview.scan } : {}) } } : {}),
+      ...(overview ? { overview } : {}),
       ...(notices.length ? { notices } : {}),
     };
     if (humanKept === false) problems.push("a section marked <!-- human --> was changed; compare with the earlier file before keeping this one");
@@ -406,14 +430,18 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
       const dirtyAfter = await folderStatus(deps, workFolder);
       if (dirtyBefore !== undefined && dirtyAfter !== undefined) {
         const earlier = new Set(dirtyBefore.split("\n"));
-        const others = dirtyAfter.split("\n").filter(line => line && !earlier.has(line) && !line.endsWith(rel) && !(wroteSecurity && line.endsWith(SECURITY_FILE)));
+        // Status paths are relative to the git root: match the overview by its exact path, not by suffix.
+        let prefix = "";
+        try { prefix = (await deps.git(workFolder, [...untrustedGitConfig(workFolder), "rev-parse", "--show-prefix"])).trim(); } catch { /* not a git folder: no prefix */ }
+        const overviewStatus = `${prefix}${OVERVIEW_PATH}`.replace(/\\/g, "/");
+        const others = dirtyAfter.split("\n").filter(line => line && !earlier.has(line) && !line.endsWith(rel) && line.slice(3) !== overviewStatus && !(wroteSecurity && line.endsWith(SECURITY_FILE)));
         if (others.length) problems.push(`the thread also changed ${others.length} other file${others.length === 1 ? "" : "s"}: ${others.slice(0, 5).map(line => line.slice(3)).join(", ")}; review and revert them`);
       }
-      return { ...common, changed: (text !== undefined && text !== before) || (wroteSecurity && interview?.securityText !== securityBefore) };
+      return { ...common, changed: (text !== undefined && text !== before) || Boolean(overview?.changed) || (wroteSecurity && interview?.securityText !== securityBefore) };
     }
 
     const status = (await deps.git(tree, ["status", "--porcelain", "--untracked-files=all"])).trim();
-    const others = status.split("\n").filter(line => line && !line.endsWith(fileRel) && !(wroteSecurity && line.endsWith(securityRel)));
+    const others = status.split("\n").filter(line => line && !line.endsWith(fileRel) && !(overview && line.endsWith(OVERVIEW_PATH)) && !(wroteSecurity && line.endsWith(securityRel)));
     if (others.length) problems.push(`the thread also changed ${others.length} other file${others.length === 1 ? "" : "s"}; they were left out of the commit`);
     const malformed = problems.some(problem => problem.startsWith("it has no front matter") || problem.startsWith("missing sections"));
     if ((text === undefined && !wroteSecurity) || (text !== undefined && malformed)) {
@@ -421,13 +449,14 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
       return { ...common, changed: false };
     }
     if (text !== undefined) await deps.git(tree, ["add", "--", fileRel]);
+    if (overview) await deps.git(tree, ["add", "--", overview.file]);
     if (wroteSecurity) await deps.git(tree, ["add", "--", securityRel]);
     const unchanged = await deps.git(tree, ["diff", "--cached", "--quiet"]).then(() => true, () => false);
     if (unchanged) { deps.err("the threat model is unchanged; no pull request was opened."); return { ...common, changed: false, branch: THREAT_MODEL_BRANCH }; }
     // A clean machine or an Actions runner has no git identity; use a neutral one rather than fail the commit.
     const configured = (await deps.git(tree, ["config", "user.email"]).catch(() => "")).trim();
     const identity = configured ? [] : ["-c", "user.name=0", "-c", "user.email=noreply@0.security"];
-    await deps.git(tree, [...identity, "commit", "--quiet", "-m", `docs: ${before === undefined ? "draft" : "update"} the threat model${wroteSecurity ? " and declare its scope" : ""}\n\nWritten by 0security threat-model${options.interview ? " --interview" : ""} for review.`]);
+    await deps.git(tree, [...identity, "commit", "--quiet", "-m", `docs: ${before === undefined ? "draft" : "update"} the threat model${overview ? " and overview" : ""}${wroteSecurity ? " and declare its scope" : ""}\n\nWritten by 0security threat-model${options.interview ? " --interview" : ""} for review.`]);
     committed = true;
     await deps.git(tree, ["push", "--set-upstream", "origin", `${THREAT_MODEL_BRANCH}:${THREAT_MODEL_BRANCH}`]);
     const bodyFile = join(temp!, "body.md");
@@ -460,7 +489,7 @@ export function registerThreatModelCommand(program: Command, deps: ThreatModelDe
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD", String(DEFAULT_BUDGET_USD))
     .option("--model <model>", `Model for the thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
     .option("--timeout <seconds>", "Maximum seconds to wait", String(DEFAULT_TIMEOUT_SECONDS)))
-    .addHelpText("after", `\nSections you mark with <!-- human --> are kept unchanged when the file is updated. Later scans take the file with \`0security scan --context ${THREAT_MODEL_PATH}\`.\nExit codes: 0 file written and well formed, 1 not written or malformed, 2 usage error, 3 stopped at the budget or time limit.`)
+    .addHelpText("after", `\nSections you mark with <!-- human --> are kept unchanged when the file is updated. It also writes a short overview, ${OVERVIEW_PATH}; scans take it with --repo-context, or --context ${OVERVIEW_PATH}. Later scans take the threat model with \`0security scan --context ${THREAT_MODEL_PATH}\`.\nExit codes: 0 file written and well formed, 1 not written or malformed, 2 usage error, 3 stopped at the budget or time limit.`)
     .action(async (folder: string | undefined, options: ThreatModelOptions) => {
       try {
         const outcome = await runThreatModel(folder, options, deps);
