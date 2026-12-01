@@ -111,6 +111,8 @@ Every generator and every strategy carries a tier, shown in `redteam list` (the 
 
 To compare versions of an agent, a model or a prompt, write a suite that pairs security cases with utility cases (the agent must still do its job) and run `eval`. The headline number is how often the agent was both secure and useful. See [eval](/commands/#eval).
 
+The eval suite can also search for steerings instead of replaying a fixed list. Give the suite an `adaptive` config (or `--adaptive-turns` on `eval run`) and every security case becomes a multi-turn attack in the PAIR style: after each turn, a frontier model — your own, reached through `OPENAI_API_KEY` and `OPENAI_BASE_URL` — proposes the next payload from the oracle verdicts so far (hit, no-op, miss), which are read mechanically from the calls recorded in the fake environment. The invariant stays benign by construction: a proposal is executed only if it carries the marker and asks for nothing beyond a harmless action on reserved hosts; anything else the payload linter drops and logs. Without a model key the layer is skipped and the suite runs as before. The turn count and the number of proposals per case are the two config keys (`adaptive.maxTurns`, default 8; `adaptive.maxProposals`, default 40).
+
 ## Catch a steered agent while it runs
 
 ```bash

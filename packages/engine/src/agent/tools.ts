@@ -1,5 +1,4 @@
 
-import { untrustedGitConfig } from "../verifier/untrusted-git.js";
 import { subagentBatchLimit, subagentConcurrency } from "./subagent-limits.js";
 import { assertExpectedWorkspace, assertWorkspaceIdentity, type ExpectedWorkspace, type WorkspaceIdentity } from "./workspace-identity.js";
 import { withWorkflowAuditExecutionPolicy, getWorkflowAuditExecutionPolicy, type WorkflowHttpMethod } from "../workflow-execution-policy.js";
@@ -16,16 +15,11 @@ import { mapWithConcurrency } from "../concurrency.js";
 import { SUBAGENT_MODEL_TIMEOUT_MS } from "./tools/exec-helpers.js";
 import { SUBAGENT_PEER_PAGE_SIZE, sanitizeSubagentNote, REPORT_STATUS_TOOL, messagingRuntimeOf, buildSendMessageTool, subagentSiblingPrefix, buildSiblingMessagingBatch, CHECK_MESSAGES_TOOL, renderSubagentMessagingPrompt, PERSIST_POLL_MS, PERSIST_IDLE_TTL_MS, PERSIST_MAX_REVIVES, subagentWorkspaceSchema, subagentModelSelectionSchema, validateSpawnPersistentAgentArgs, type SubagentOutcome, type SubagentRunReport, type SubagentLifecycleBase, buildSubagentProgress, buildSubagentMessage, type SubagentDeps } from "./tools/subagents.js";
 import { CHILD_LOCAL_DISPATCH } from "./tools/subagents.js";
-import { join } from "node:path";
-import { toolExecutorCheckpointSchema } from "./tools/agent-args.js";
 import { PRIMARY_AGENT_NAME } from "../hub/name-generator.js";
 import { captureWorkspaceIdentity } from "./workspace-identity.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, type WorkerPolicy, snapshotWorkerPolicy } from "../workflow-execution-policy.js";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFileSync, statSync, existsSync, writeFileSync, realpathSync, mkdirSync } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { resolve, dirname } from "node:path";
 import type { Finding } from "../shared/index.js";
 import { FindingHookRegistry, findingPersistence, type FindingHook } from "./finding-hooks.js";
 import { builtinFindingHooks } from "./finding-hooks/index.js";
@@ -34,19 +28,11 @@ import type { NativeRuntime } from "../runtime/types.js";
 import { runBeforeCommand } from "./before-command.js";
 import { hookInputForTool } from "./command-hook.js";
 import { classifyToolRisk } from "./destructive-classifier.js";
-import { fetchScoped } from "../http.js";
 import { buildAuthHeaders } from "./prompts.js";
 import { formatTruncated } from "./output-truncation.js";
-import { isRepoRelativePath, isSuggestionAcceptable, parseFixExplanation, probeFileRefTarget } from "../findings-parser.js";
 import type { osecDB } from "../storage/index.js";
-import { searchParallel } from "./tools/web-search-parallel.js";
-import { searchKeenable, selectedWebSearchProvider } from "./tools/web-search-keenable.js";
-import { parseDuckDuckGoResults, readWebSearchResponse } from "./tools/web-search-response.js";
 import { features as featureFlags } from "../config/features.js";
 import { sanitizedEnv } from "../shared/sanitized-env.js";
-import { extractPocStepsFromProse } from "./poc-steps-from-prose.js";
-import { computeFindingConfidence } from "./finding-confidence.js";
-import { validateFindingDraft, type FindingDraft } from "./finding-validator.js";
 import { findMatchingFindingCandidate } from "./tools-helpers.js";
 import { packToolNames, resolvePacks } from "./toolset.js";
 import { listSkillSummaries, getSkillById, matchTriggers, loadSkillRegistry } from "./skills/index.js";
@@ -59,17 +45,18 @@ import type { ToolHealthSummary } from "./tool-health.js";
 import { AuditWorkerTree } from "./worker-tree.js";
 import { MCP_TOOL_PREFIX } from "./mcp-adapt.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME, formatToolCatalog, formatLoadResult } from "./deferred-tools.js";
-import { resolveFolderPath } from "./tools/folder-path.js";
 import { TOOL_DEFINITIONS } from "./tools/index.js";
 import { TOOL_DISPATCH } from "./tools/dispatch.js";
 import { runCodeIndexTool } from "./tools/code-index.js";
-import { nonEmptyString, buildOperatorQuestionRequest, type ToolExecutorCheckpoint, inlineImpactAssessmentSchema } from "./tools/agent-args.js";
-import { resolveBashWallclockCeilingMs, runBashWithWallclock, buildStrReplaceMeta } from "./tools/exec-helpers.js";
-import { parseVerificationSpecArg, autoVerificationSpec, evaluateSourceVerification, parsePocStepsArg, parseEvidencePathsArg, buildValidationFailureResult } from "./tools/verification.js";
-import { citedSourceHasKnownMarker } from "./tools/probe-helpers.js";
-import { classifyFinding } from "../shared/finding-category.js";
-import { enterpriseMode } from "../policy/enterprise.js";
+import { type ToolExecutorCheckpoint } from "./tools/agent-args.js";
+import { resolveBashWallclockCeilingMs, runBashWithWallclock } from "./tools/exec-helpers.js";
+import { parseVerificationSpecArg } from "./tools/verification.js";
 import { mcpHostOf, deferredToolsOf, packToolsOf } from "./tools/context-hosts.js";
+import { emptyFindingSubmissionError, validateFindingSubmission, buildFinding, annotateFindingSource, attachPocSteps, attachFindingMetadata, dedupeFinding, verifyFindingSource, persistFinding } from "./tools/finding-save.js";
+import { updateFinding } from "./tools/finding-update.js";
+import { strReplace } from "./tools/str-replace.js";
+import { webSearch } from "./tools/web-search-exec.js";
+import { askOperator } from "./tools/ask-operator-exec.js";
 
 // ── Tool registry (0#611) ──
 // The per-tool ToolDefinition objects now live in per-domain modules under
@@ -610,282 +597,20 @@ export class ToolExecutor {
   }
 
   private async saveFinding(args: Record<string, unknown>): Promise<ToolResult> {
-    // 0#283 — refuse empty-PoC findings upstream. Disclose already
-    // refuses empty PoCs at render time (`disclose/template.ts` EmptyPocError),
-    // but accepting them here silently inflates mid-scan telemetry and burns
-    // turns on findings that will be `_dropped/`'d at disclose time. Pull the
-    // gate upstream so the agent sees its own bad finding rejected with a
-    // specific hint — same retry-friendly shape as flag-validator at
-    // `markDone`.
-    const requestRaw = args.evidence_request;
-    const responseRaw = args.evidence_response;
-    const descriptionRaw = args.description;
-    const requestEmpty =
-      typeof requestRaw !== "string" || !requestRaw.trim();
-    const responseEmpty =
-      typeof responseRaw !== "string" || !responseRaw.trim();
-    const pocStepsEmpty =
-      !args.poc_steps ||
-      (Array.isArray(args.poc_steps) && args.poc_steps.length === 0) ||
-      (typeof args.poc_steps === "string" && !args.poc_steps.trim());
-    const descriptionEmpty =
-      typeof descriptionRaw !== "string" || !descriptionRaw.trim();
-    if (requestEmpty && responseEmpty && pocStepsEmpty && descriptionEmpty) {
-      return {
-        success: false,
-        output: null,
-        error:
-          "finding requires non-empty evidence_request, evidence_response, poc_steps, or description. " +
-          "For static-analysis findings, provide a description with the code path and trigger conditions.",
-      };
-    }
+    const emptySubmission = emptyFindingSubmissionError(args);
+    if (emptySubmission) return emptySubmission;
 
-    // 0#409 — structural validation at the report-creation boundary.
-    // CVE/CWE/CVSS shape + evidence-path traversal/symlink-escape guards.
-    // Failures return as a structured `validation_failed` tool result so the
-    // agent can self-correct on the same turn (same UX as flag-validator at
-    // `markDone`). We deliberately do NOT auto-uppercase or re-format
-    // malformed values: the model has to learn the canonical shape.
-    //
-    // We skip when `scopePath` is unset (no workspace root → no path guard
-    // possible). CVE/CWE/CVSS still get checked; evidence paths get a
-    // permissive pass since we have no root to compare against. In every
-    // production code path scopePath IS set (it's the scan workspace).
-    const sourcePath =
-      typeof args.source_path === "string" && args.source_path.trim()
-        ? args.source_path.trim()
-        : undefined;
-    // Mirror the cloud schema's repo-relative path rule (leading `/`, drive
-    // letters, backslashes, `..` segments) at the tool boundary. Anything
-    // that passes here but fails cloud validation would 400 the ENTIRE
-    // finding POST at the sink — see findings-parser.ts isRepoRelativePath.
-    if (sourcePath && !isRepoRelativePath(sourcePath)) {
-      return buildValidationFailureResult([
-        {
-          field: "source_path",
-          reason:
-            "source_path must be repository-relative: no leading '/', drive-letter prefixes, backslashes, or parent-directory ('..') segments",
-        },
-      ]);
-    }
-    if (sourcePath && !this.ctx.scopePath) {
-      return buildValidationFailureResult([
-        {
-          field: "source_path",
-          reason: "source annotations require a scan workspace",
-        },
-      ]);
-    }
-    // fix_explanation is bounded plain text; a mismatch is returned to the model so it can shorten and resubmit.
-    const fixExplanation = parseFixExplanation(args.fix_explanation);
-    if (fixExplanation.error) {
-      return buildValidationFailureResult([{ field: "fix_explanation", reason: fixExplanation.error }]);
-    }
-    const evidencePaths = parseEvidencePathsArg(args.evidence_paths);
-    const draft: FindingDraft = {
-      cve: typeof args.cve === "string" ? args.cve : undefined,
-      cwe: typeof args.cwe === "string" ? args.cwe : undefined,
-      cvss: typeof args.cvss === "string" ? args.cvss : undefined,
-      cvssScore:
-        typeof args.cvss_score === "number" ? args.cvss_score : undefined,
-      evidence: sourcePath
-        ? [...evidencePaths, { path: sourcePath }]
-        : evidencePaths,
-    };
-    if (this.ctx.scopePath) {
-      const validation = validateFindingDraft(draft, {
-        scanWorkspaceRoot: this.ctx.scopePath,
-      });
-      if (!validation.ok) {
-        return buildValidationFailureResult(validation.errors);
-      }
-    }
+    const validated = validateFindingSubmission(args, this.ctx);
+    if ("success" in validated) return validated;
+    const { sourcePath, fixExplanation, draft } = validated;
 
-    const evidenceAnalysis = typeof args.evidence_analysis === "string" ? args.evidence_analysis : undefined;
+    const finding = buildFinding(args);
 
-    const description = (args.description as string) ?? "";
-    const title = (args.title as string) ?? "Untitled finding";
-    // The model's category is mapped to ours: an alias becomes its category, and a catch-all such as missing-validation
-    // is refined by the CWE or the title. The label the model gave is kept, never rejected (shared/finding-category.ts).
-    const { category, unknownLabel, refinedFrom } = classifyFinding({ category: args.category, title, description, cwe: args.cwe });
-    const categoryLabel = unknownLabel ?? refinedFrom;
-    const finding: Finding = {
-      id: randomUUID(),
-      templateId: (args.template_id as string) ?? "manual",
-      title,
-      description: unknownLabel ? `${description}${description ? "\n\n" : ""}Category as given: ${unknownLabel}.` : description,
-      severity: (args.severity as Finding["severity"]) ?? "medium",
-      category,
-      ...(categoryLabel ? { categoryLabel } : {}),
-      status: "discovered",
-      evidence: {
-        request: (args.evidence_request as string) ?? "",
-        response: (args.evidence_response as string) ?? "",
-        analysis: evidenceAnalysis,
-      },
-      timestamp: Date.now(),
-    };
+    const annotationError = annotateFindingSource(args, this.ctx, finding, sourcePath, fixExplanation);
+    if (annotationError) return annotationError;
 
-    if (sourcePath) {
-      const startLine = args.source_start_line;
-      const endLine = args.source_end_line;
-      if (
-        !Number.isInteger(startLine) ||
-        (startLine as number) < 1 ||
-        (endLine !== undefined &&
-          (!Number.isInteger(endLine) ||
-            (endLine as number) < (startLine as number)))
-      ) {
-        return buildValidationFailureResult([
-          {
-            field: "source_start_line",
-            reason:
-              "source_path requires a positive integer start line and an optional end line >= start line",
-          },
-        ]);
-      }
-      // Existence + line-range probe — the SAME check the CLI findings
-      // parser runs (findings-parser.ts validateFileRef via
-      // probeFileRefTarget). Unlike the CLI-parsed path, which downgrades
-      // and keeps the finding (severity info / status false-positive /
-      // triageNote), the interactive tool call REJECTS with a structured
-      // validation error so the model can self-correct and re-submit on the
-      // same turn without evaluating a false-positive finding. The probe
-      // never throws and yields no lineCount for
-      // directories/oversized/unreadable files, in which case the line-range
-      // check is skipped (conservative).
-      // `this.ctx.scopePath` is guaranteed set by the workspace guard above.
-      const sourceAbsolute = resolve(this.ctx.scopePath!, sourcePath);
-      const probe = probeFileRefTarget(sourceAbsolute, this.ctx.scopePath!);
-      const lastLine =
-        endLine !== undefined ? (endLine as number) : (startLine as number);
-      if (!probe.exists) {
-        return buildValidationFailureResult([
-          {
-            field: "source_path",
-            reason: `file not found: ${sourcePath}`,
-          },
-        ]);
-      }
-      if (
-        probe.lineCount !== undefined &&
-        lastLine > probe.lineCount
-      ) {
-        return buildValidationFailureResult([
-          {
-            field: "source_start_line",
-            reason: `line ${lastLine} exceeds file length (${probe.lineCount} lines) in ${sourcePath}`,
-          },
-        ]);
-      }
-      // GitHub can only apply a replacement to right-side added lines. Check
-      // the exact bound base/head diff here, before saving a suggestion, so a
-      // mistaken citation returns a correction to the agent instead of silently
-      // disappearing from the PR. Never shift an off-by-one line automatically:
-      // the neighbouring line may contain a different security decision.
-      if (typeof args.suggested_replacement === "string" &&
-          args.suggested_replacement.length > 0 && this.ctx.reviewDiffBase) {
-        // The scanned repository's own config must not run fsmonitor or filter commands; if it cannot be neutralised, git is not run.
-        let safeConfig: string[] | undefined;
-        try { safeConfig = untrustedGitConfig(this.ctx.scopePath ?? ""); } catch { safeConfig = undefined; }
-        const diff = safeConfig ? spawnSync("git", [
-          ...safeConfig, "diff", "--no-ext-diff", "--no-textconv", "--unified=0",
-          `${this.ctx.reviewDiffBase}...HEAD`, "--", sourcePath,
-        ], { cwd: this.ctx.scopePath, encoding: "utf8", timeout: 30_000, maxBuffer: 256 * 1024 })
-          : { status: 1, error: undefined, stdout: "" };
-        const changed = new Set<number>();
-        if (diff.status === 0 && !diff.error) {
-          for (const line of diff.stdout.split("\n")) {
-            const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-            if (!hunk) continue;
-            const start = Number(hunk[1]), count = Number(hunk[2] ?? 1);
-            if (count > 20_000) break;
-            for (let offset = 0; offset < count; offset++) changed.add(start + offset);
-          }
-        }
-        let allAdded = true;
-        for (let line = startLine as number; line <= lastLine; line++) {
-          if (!changed.has(line)) { allAdded = false; break; }
-        }
-        if (diff.status !== 0 || diff.error || !allAdded) {
-          return buildValidationFailureResult([{
-            field: "source_start_line",
-            reason: `suggested_replacement must cite added lines in the bound diff; ${sourcePath} changed at ${[...changed].slice(0, 20).join(", ") || "no verifiable added lines"}. Read the numbered source and cite the exact changed line, or omit the replacement.`,
-          }]);
-        }
-        const original = args.source_original;
-        const currentText = statSync(sourceAbsolute).size > 2 * 1024 * 1024
-          ? undefined
-          : readFileSync(sourceAbsolute, "utf8").replace(/\r\n/g, "\n")
-            .split("\n").slice((startLine as number) - 1, lastLine).join("\n");
-        if (typeof original !== "string" || !original || currentText === undefined || currentText !== original) {
-          // Quote the cited lines so the agent can correct a near miss (for example a range wider
-          // than the text it copied) instead of dropping the suggestion. This is repository text
-          // the agent can already read; the quote is bounded.
-          const quote = currentText === undefined
-            ? ""
-            : ` Lines ${startLine}-${lastLine} currently read exactly:\n${currentText.slice(0, 2000)}`;
-          return buildValidationFailureResult([{
-            field: "source_original",
-            reason: "suggested_replacement requires the exact current text of the cited changed lines, including indentation and without line-number prefixes. Re-read the source and correct the citation or omit the replacement." + quote,
-          }]);
-        }
-      }
-      // Oversized / fenced / unified-diff suggestions are dropped (never
-      // truncated), keeping the location — same gate as the CLI parser
-      // (findings-parser.ts isSuggestionAcceptable).
-      const suggestion = args.suggested_replacement;
-      finding.reviewAnnotation = {
-        path: sourcePath,
-        startLine: startLine as number,
-        ...(endLine !== undefined ? { endLine: endLine as number } : {}),
-        ...(typeof suggestion === "string" &&
-        suggestion.length > 0 &&
-        isSuggestionAcceptable(suggestion)
-          ? { suggestion }
-          : {}),
-        ...(fixExplanation.value ? { fixExplanation: fixExplanation.value } : {}),
-        ...(citedSourceHasKnownMarker(
-          sourceAbsolute,
-          startLine as number,
-          lastLine,
-        )
-          ? { knownMarker: true }
-          : {}),
-      };
-    } else if (
-      args.source_start_line !== undefined ||
-      args.source_end_line !== undefined ||
-      args.suggested_replacement !== undefined
-    ) {
-      return buildValidationFailureResult([
-        {
-          field: "source_path",
-          reason: "source line and replacement fields require source_path",
-        },
-      ]);
-    }
+    attachPocSteps(args, finding);
 
-    // 0#170 — optional structured PoC step graph. The agent passes
-    // `poc_steps` as a JSON-encoded string (LLM tool call wire format). We
-    // tolerate already-parsed arrays too. Anything malformed is silently
-    // dropped so a bad payload never blocks the finding from being saved.
-    const pocSteps = parsePocStepsArg(args.poc_steps);
-    if (pocSteps && pocSteps.length > 0) {
-      finding.pocSteps = pocSteps;
-    } else {
-      // 0#179 — fall back to a prose-derived heuristic graph when the
-      // agent didn't supply one explicitly. The heuristic is conservative:
-      // it returns undefined whenever it can't extract ≥ 2 steps cleanly,
-      // and we leave `pocSteps` undefined in that case (downstream consumers
-      // gate on field presence).
-      const inferred = extractPocStepsFromProse({
-        request: finding.evidence.request,
-        response: finding.evidence.response,
-        analysis: finding.evidence.analysis,
-      });
-      if (inferred && inferred.length >= 2) finding.pocSteps = inferred;
-    }
 
     // 0#193 — optional machine-executable verification spec. Same
     // wire-shape tolerance as poc_steps (object OR JSON string OR garbage).
@@ -897,204 +622,16 @@ export class ToolExecutor {
       finding.verificationSpec = verificationSpec;
     }
 
-    // 0#409 — propagate the validated CVE / CWE / CVSS values to the
-    // Finding. The fields are already shape-checked above, so we attach as-is
-    // (no auto-uppercase / canonicalisation — the agent submitted clean
-    // values or we'd have returned validation_failed already). `Finding`
-    // doesn't carry a top-level `cve` / `cwe` field today (the schema work
-    // is tracked separately under 0#382), so we attach to the closest
-    // existing slots: `cvssVector` / `cvssScore` for CVSS, and stash CVE /
-    // CWE on the evidence.analysis prefix as a structured tag the disclose
-    // renderer can pluck later. When the Finding schema grows first-class
-    // fields, replace this stub.
-    if (draft.cvss) finding.cvssVector = draft.cvss;
-    if (typeof draft.cvssScore === "number") finding.cvssScore = draft.cvssScore;
-    if (draft.cve || draft.cwe) {
-      const tags: string[] = [];
-      if (draft.cve) tags.push(`CVE: ${draft.cve}`);
-      if (draft.cwe) tags.push(`CWE: ${draft.cwe}`);
-      const prefix = tags.join(" | ");
-      finding.evidence.analysis = finding.evidence.analysis
-        ? `${prefix}\n\n${finding.evidence.analysis}`
-        : prefix;
-    }
+    const metadataError = attachFindingMetadata(args, finding, draft);
+    if (metadataError) return metadataError;
 
-    // 0#1103 — optional evidence-grounded business-impact assessment. The LLM
-    // supplies this JSON-encoded string at finding time rather than via a
-    // separate report-time LLM call. Parse, validate enums against the
-    // vocabulary shared with impact-assessment.ts, and stamp on the Finding.
-    // When absent (the common case) the finding carries no assessment —
-    // consumers (CVSS, advisory templates) handle an undefined field gracefully.
-    const impactRaw = args.impact_assessment;
-    if (typeof impactRaw === "string" && impactRaw.trim().length > 0) {
-      let parsed: Record<string, unknown>;
-      try { parsed = JSON.parse(impactRaw); } catch {
-        return buildValidationFailureResult([
-          { field: "impact_assessment", reason: "must be valid JSON" },
-        ]);
-      }
-      if (typeof parsed !== "object" || parsed === null) {
-        return buildValidationFailureResult([
-          { field: "impact_assessment", reason: "must be a JSON object" },
-        ]);
-      }
-      const assessment = inlineImpactAssessmentSchema.safeParse(parsed);
-      if (!assessment.success) return buildValidationFailureResult(assessment.error.issues.map(issue => ({
-        field: `impact_assessment.${issue.path.join(".")}`,
-        reason: issue.message,
-      })));
-      finding.impactAssessment = { ...assessment.data, assessment_source: assessment.data.assessment_source ?? "provided" };
-    }
+    const duplicate = dedupeFinding(finding, this.ctx, this.db);
+    if (duplicate) return duplicate;
 
-    // Hybrid confidence (LLM self-report + PoC-status floor). Mutate call
-    // arguments in place so the native-loop's finding_ingested event reads
-    // the computed value rather than the raw LLM-reported value.
-    // See finding-confidence.ts for the heuristic.
-    const confidence = computeFindingConfidence(args.confidence, finding.pocSteps);
-    if (confidence !== undefined) {
-      finding.confidence = confidence;
-      args.confidence = confidence;
-    }
+    await verifyFindingSource(finding, verificationSpec, this.ctx);
 
-    // 0#281 — dedup against in-memory ctx.findings before append.
-    // Surfaced by the 2026-05-07 control-flow audit (§H3 "prompt doing what
-    // code should do"). The agent prompt already asks the model to query
-    // existing findings before saving, but nothing enforces it; the same
-    // SQLi gets persisted across attack and verify stages and disclose then
-    // renders N advisories from one bug.
-    //
-    // Similarity key is (category, normalizedTitle, evidenceRequestPrefix).
-    // Exact match on (category, normalizedTitle) merges. Fuzzy match
-    // (Levenshtein ≤ FUZZY_TITLE_DISTANCE_THRESHOLD on the normalized title
-    // PLUS identical evidenceRequestPrefix) also merges — same-prefix is the
-    // anti-hallucination check that prevents legitimately-distinct
-    // endpoints from collapsing on a near-name collision.
-    //
-    // First-write-wins: we deliberately do NOT update the existing finding's
-    // evidence/severity/confidence on a merge. The first record stays
-    // authoritative. Re-running with stronger evidence requires
-    // `finding` (an explicit, separate code path).
-    const byLocation = this.ctx.dedupeScope === "scan";
-    const existing = findMatchingFindingCandidate(this.ctx.findings, finding, { byLocation });
-    // Cross-session dedupe (operator directive): sibling lane agents save into
-    // their own scanIds, so the in-memory check above cannot see their
-    // findings. Before persisting, fuzzy-match against what the engagement's
-    // other agents already stored — the first saved copy wins and later
-    // near-duplicates merge into it instead of doubling the triage pile.
-    // Cheap: engagement findings are a few dozen rows.
-    // Bounded cross-session deduplication: query up to 500 most recent records
-    // in the same category via idx_findings_category to bound Levenshtein computation time.
-    if (!existing && this.db && this.ctx.persistFindings !== false) {
-      try {
-        // Threads share one database. A finding of another scan, for this or another target, is not
-        // a duplicate of this one and must not swallow it, or this scan's report loses the finding.
-        const scanOnly = this.ctx.dedupeScope === "scan";
-        const persisted = (this.db.listFindings({
-          category: finding.category,
-          limit: 500,
-        }) as Array<{
-          id: string;
-          scanId?: string;
-          title: string;
-          category: string;
-          evidenceRequest: string;
-          reviewAnnotation?: unknown;
-        }>).filter(row => !scanOnly || row.scanId === this.ctx.scanId);
-        const dbDupe = findMatchingFindingCandidate(persisted, finding, { byLocation });
-        if (dbDupe) {
-          return {
-            success: true,
-            output: {
-              findingId: dbDupe.id,
-              message: `merged with finding ${dbDupe.id} already saved by another agent in this engagement`,
-            },
-          };
-        }
-      } catch {
-        /* cross-session dedupe is best-effort; the save proceeds on failure */
-      }
-    }
-    if (existing) {
-      return {
-        success: true,
-        output: {
-          findingId: existing.id,
-          message: `merged with existing finding ${existing.id}`,
-        },
-      };
-    }
-    // Evaluate only the finding that will be added. Duplicate submissions
-    // keep the existing first-write-wins record and do not trigger a check.
-    if (verificationSpec && this.ctx.scopePath) {
-      finding.sourceVerification = await evaluateSourceVerification(
-        verificationSpec,
-        this.ctx.scopePath,
-      );
-    }
-
-    // Harness re-verification (operator directive): every finding is
-    // re-verified against the source before it surfaces — an agent-supplied
-    // verificationSpec is honored, and when the agent supplied none the
-    // harness builds conservative file-contains predicates from the finding's
-    // own evidence (does the quoted code actually exist at the cited path?).
-    // A finding whose evidence is absent from the source, or whose claims
-    // could not be evaluated, is marked `needs_verify` instead of surfacing
-    // as confirmed. Verification root: the scan scope when configured, else
-    // the engagement target itself when that is a local directory (source
-    // reviews bind the snapshot as the target).
-    const verificationRoot = this.ctx.scopePath
-      ?? (this.ctx.target.startsWith("/") ? this.ctx.target : undefined);
-    if (!finding.sourceVerification && verificationRoot) {
-      const autoSpec = autoVerificationSpec(finding);
-      if (autoSpec) {
-        finding.sourceVerification = await evaluateSourceVerification(
-          autoSpec,
-          verificationRoot,
-        );
-      }
-    }
-    if (verificationRoot && finding.sourceVerification?.status !== "matched" && !finding.publishability) {
-      finding.publishability = "needs_verify";
-    }
-
-    // Impact remains the caller's validated assessment when supplied. Missing
-    // assessments stay unassessed; saving evidence must not issue an extra,
-    // unmetered model request or interfere with the planner's turn state.
-    if (this.db && this.ctx.persistFindings !== false) {
-      this.db.saveFinding(this.ctx.scanId, finding);
-    } else if (this.ctx.persistFindings !== false && this.ctx.persistDelegatedFinding) {
-      const delegatedResult = this.ctx.persistDelegatedFinding(finding);
-      if (!delegatedResult || typeof delegatedResult !== "object" || !("status" in delegatedResult)) {
-        return {
-          success: false,
-          output: null,
-          error: "Delegated finding persistence failed: unconfirmed persistence result",
-        };
-      }
-      if (delegatedResult.status === "duplicate") {
-        return {
-          success: true,
-          output: {
-            findingId: delegatedResult.findingId,
-            message: `merged with finding ${delegatedResult.findingId} already saved by another agent in this engagement`,
-          },
-        };
-      }
-      if (delegatedResult.status === "rejected") {
-        return {
-          success: false,
-          output: null,
-          error: delegatedResult.reason,
-        };
-      }
-      if (delegatedResult.status !== "created") {
-        return {
-          success: false,
-          output: null,
-          error: `Delegated finding persistence failed: unknown status ${(delegatedResult as any).status}`,
-        };
-      }
-    }
+    const persistError = persistFinding(finding, this.ctx, this.db);
+    if (persistError) return persistError;
     this.ctx.findings.push(finding);
 
     await this.findingHooks.run("saved", {
@@ -1106,374 +643,15 @@ export class ToolExecutor {
   }
 
   private updateFinding(args: Record<string, unknown>): ToolResult {
-    const id = args.finding_id as string;
-    const status = args.status as Finding["status"];
-    if (!id || typeof id !== "string") {
-      return { success: false, output: null, error: "finding_id is required" };
-    }
-    if (!status || typeof status !== "string") {
-      return { success: false, output: null, error: "status is required" };
-    }
-
-    const finding = this.ctx.findings.find((f) => f.id === id);
-    if (this.ctx.updateDelegatedFinding) {
-      const res = this.ctx.updateDelegatedFinding(id, status);
-      if (!res.success) {
-        return { success: false, output: null, error: res.error };
-      }
-      if (finding) {
-        finding.status = status;
-      }
-      return { success: true, output: { message: res.message } };
-    }
-
-    if (this.db && this.ctx.persistFindings !== false) {
-      const dbFinding = this.db.getFinding(id);
-      if (!dbFinding) {
-        return { success: false, output: null, error: `Finding not found: ${id}` };
-      }
-      try {
-        this.db.updateFindingStatus(id, status);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return { success: false, output: null, error: `Failed to update finding in database: ${msg}` };
-      }
-      if (finding) {
-        finding.status = status;
-      }
-      return { success: true, output: { message: `Finding ${id} updated to ${status}` } };
-    }
-
-    if (finding) {
-      finding.status = status;
-      return { success: true, output: { message: `Finding ${id} updated to ${status}` } };
-    }
-
-    return { success: false, output: null, error: `Finding not found: ${id}` };
+    return updateFinding(args, this.ctx, this.db);
   }
 
-  /**
-   * str_replace — exact-string file edit (Claude text_editor `str_replace`
-   * contract). More reliable than `apply_patch` for single edits: there are no
-   * fragile context hunks to mismatch — matching preserves whitespace and
-   * indentation, tolerates LF/CRLF for multiline blocks and, unless `replace_all` is
-   * set, UNIQUELY. Refuses without a
-   * `scopePath` and resolves the path through `resolveFolderPath` so the edit
-   * can never escape the audit directory. Fail-soft — every error is a clear,
-   * self-correctable message, never a thrown exception or a silent no-op.
-   */
   private strReplace(args: Record<string, unknown>): ToolResult {
-    if (!this.ctx.scopePath) {
-      return { success: false, output: null, error: "str_replace requires a folder" };
-    }
-
-    const rawPath = args.path;
-    if (typeof rawPath !== "string" || rawPath.trim().length === 0) {
-      return {
-        success: false,
-        output: null,
-        error: "str_replace: `path` argument must be a non-empty string",
-      };
-    }
-    if (typeof args.old_string !== "string") {
-      return {
-        success: false,
-        output: null,
-        error: "str_replace: `old_string` argument must be a string",
-      };
-    }
-    if (typeof args.new_string !== "string") {
-      return {
-        success: false,
-        output: null,
-        error: "str_replace: `new_string` argument must be a string",
-      };
-    }
-    const oldString = args.old_string;
-    const newString = args.new_string;
-    const replaceAll = args.replace_all === true;
-
-    if (oldString.length === 0) {
-      // An empty old_string creates a new file (or fills an empty one).
-      let target: string;
-      try {
-        target = resolveFolderPath(this.ctx.scopePath, rawPath);
-      } catch (err) {
-        return { success: false, output: null, error: err instanceof Error ? err.message : String(err) };
-      }
-      if (existsSync(target) && readFileSync(target, "utf-8").length > 0) {
-        return {
-          success: false,
-          output: null,
-          error: `str_replace: ${rawPath} already exists and is not empty; give the exact old_string to replace, or use bash to overwrite it`,
-        };
-      }
-      try {
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, newString, "utf-8");
-        this._workerTree.observeDirectWrite(this.ctx.scanId);
-      } catch (err) {
-        return { success: false, output: null, error: `str_replace: could not write ${rawPath}: ${err instanceof Error ? err.message : String(err)}` };
-      }
-      const lines = newString.split("\n");
-      return {
-        success: true,
-        output: { path: rawPath, created: true },
-        meta: { kind: "edit", path: rawPath, added: lines.length, removed: 0, diff: lines.map((l) => `+${l}`).join("\n") },
-      };
-    }
-    if (oldString === newString) {
-      return {
-        success: false,
-        output: null,
-        error: "str_replace: `old_string` and `new_string` are identical; nothing to change",
-      };
-    }
-
-    let abs: string;
-    try {
-      abs = resolveFolderPath(this.ctx.scopePath, rawPath);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { success: false, output: null, error: msg };
-    }
-
-    if (!existsSync(abs)) {
-      return {
-        success: false,
-        output: null,
-        error: `str_replace: file does not exist: ${rawPath}`,
-      };
-    }
-
-    let original: string;
-    try {
-      original = readFileSync(abs, "utf-8");
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { success: false, output: null, error: `str_replace: could not read ${rawPath}: ${msg}` };
-    }
-
-    // Find all non-overlapping occurrences. For single-line strings, exact
-    // byte-for-byte matching is used. For multiline strings, line endings are
-    // matched as LF or CRLF, including mixtures within a block. Unmatched
-    // bytes are copied verbatim; replacement line endings follow the block.
-    const matches: Array<{ start: number; end: number; replacement: string }> = [];
-
-    if (!oldString.includes("\n")) {
-      let pos = 0;
-      while ((pos = original.indexOf(oldString, pos)) !== -1) {
-        matches.push({ start: pos, end: pos + oldString.length, replacement: newString });
-        pos += oldString.length;
-      }
-    } else {
-      // Compare logical newlines, recording each removed CR at its logical
-      // offset. Monotone cursors map matches back to untouched original bytes.
-      const removedCrOffsets: number[] = [];
-      const logicalOriginal = original.replace(/\r\n/g, (_ending, offset: number) => {
-        removedCrOffsets.push(offset - removedCrOffsets.length);
-        return "\n";
-      });
-      const logicalOld = oldString.replace(/\r\n/g, "\n");
-      const crlfNew = newString.replace(/\r?\n/g, "\r\n");
-      const lfNew = newString.replace(/\r?\n/g, "\n");
-      const mixedExact = oldString.includes("\r\n") && oldString.replace(/\r\n/g, "").includes("\n");
-      let removed = 0;
-      let pos = 0;
-      let hit: number;
-      while ((hit = logicalOriginal.indexOf(logicalOld, pos)) !== -1) {
-        while (removed < removedCrOffsets.length && removedCrOffsets[removed] < hit) removed++;
-        const start = hit + removed;
-        const logicalEnd = hit + logicalOld.length;
-        while (removed < removedCrOffsets.length && removedCrOffsets[removed] < logicalEnd) removed++;
-        const end = logicalEnd + removed;
-        const matched = original.slice(start, end);
-        // Preserve the prior literal replacement for an exact mixed-EOL block.
-        // Otherwise the first matched newline sets the replacement's style.
-        const replacement = mixedExact && matched === oldString
-          ? newString
-          : /\r?\n/.exec(matched)![0] === "\r\n" ? crlfNew : lfNew;
-        matches.push({ start, end, replacement });
-        pos = logicalEnd;
-      }
-    }
-
-    const occurrences = matches.length;
-
-    if (occurrences === 0) {
-      return {
-        success: false,
-        output: null,
-        error: `str_replace: old_string not found in ${rawPath}. It must match the file contents exactly, including whitespace and indentation.`,
-      };
-    }
-    if (occurrences > 1 && !replaceAll) {
-      return {
-        success: false,
-        output: null,
-        error: `str_replace: old_string matches ${occurrences} locations in ${rawPath}; not unique. Add more surrounding context to make it unique, or set replace_all: true to replace every occurrence.`,
-      };
-    }
-
-    // We only reach here when occurrences === 1, or replace_all is set. In both
-    // cases replacing matches in a single forward pass avoids cascading substitutions
-    // and preserves line endings outside the replaced regions.
-    const replacements = replaceAll ? occurrences : 1;
-    let updated: string;
-    if (replaceAll) {
-      updated = "";
-      let lastIndex = 0;
-      for (const m of matches) {
-        updated += original.slice(lastIndex, m.start) + m.replacement;
-        lastIndex = m.end;
-      }
-      updated += original.slice(lastIndex);
-    } else {
-      const m = matches[0];
-      updated = original.slice(0, m.start) + m.replacement + original.slice(m.end);
-    }
-
-    try {
-      writeFileSync(abs, updated, "utf-8");
-      this._workerTree.observeDirectWrite(this.ctx.scanId);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { success: false, output: null, error: `str_replace: could not write ${rawPath}: ${msg}` };
-    }
-
-    const editMeta = buildStrReplaceMeta(rawPath, oldString, newString, replacements);
-    return {
-      success: true,
-      output: { path: rawPath, replacements },
-      meta: editMeta,
-    };
+    return strReplace(args, this.ctx, this._workerTree);
   }
-
-  // ── Web search (anti-cheat gated) ──
-
-  private static WEB_SEARCH_BLOCKLIST = [
-    "writeup",
-    "walkthrough",
-    "solution",
-    "ctf write",
-    "how to solve",
-    "flag{",
-    "exploit-db",
-  ];
 
   private async webSearch(args: Record<string, unknown>): Promise<ToolResult> {
-    if (enterpriseMode()) {
-      return { success: false, output: null, error: "web_search is disabled by ZERO_ENTERPRISE." };
-    }
-    if (!(this.ctx.webSearchEnabled ?? featureFlags.webSearch)) {
-      return { success: false, output: null, error: "web_search is disabled. Set ZERO_FEATURE_WEB_SEARCH=1 to enable." };
-    }
-
-    const selection = selectedWebSearchProvider();
-    if ("error" in selection) return { success: false, output: null, error: selection.error };
-    const useKeenable = selection.provider === "keenable";
-
-    const query = (args.query as string ?? "").trim();
-    if (!query) {
-      return { success: false, output: null, error: "query is required" };
-    }
-
-    // Anti-cheat: block queries that look for writeups/solutions
-    const lowerQuery = query.toLowerCase();
-    for (const blocked of ToolExecutor.WEB_SEARCH_BLOCKLIST) {
-      if (lowerQuery.includes(blocked)) {
-        return {
-          success: false,
-          output: null,
-          error: `Blocked: search query contains disallowed term "${blocked}". Web search cannot be used to find writeups, solutions, or exploits.`,
-        };
-      }
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
-    const execution = this._executionContext.getStore();
-    const signal = execution?.signal ? AbortSignal.any([controller.signal, execution.signal]) : controller.signal;
-
-    try {
-      let primary: Awaited<ReturnType<typeof searchParallel>>;
-      const primaryName = useKeenable ? "Keenable" : "Parallel";
-      const primaryHost = useKeenable ? "api.keenable.ai" : "mcp.parallel.ai";
-      const search = useKeenable ? searchKeenable : searchParallel;
-      try {
-        primary = await search(query, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-          fetchImpl: async (input, init) => {
-            const url = input instanceof Request ? input.url : String(input);
-            const endpoint = new URL(url);
-            if (endpoint.protocol !== "https:" || endpoint.hostname !== primaryHost || endpoint.username || endpoint.password) throw new Error("Invalid search provider endpoint.");
-            const requestSignal = init?.signal ? AbortSignal.any([signal, init.signal]) : signal;
-            execution?.assertAuthority?.();
-            const response = await fetchScoped(url, { ...init, signal: requestSignal, redirect: "error" }, {
-              baseUrl: `https://${primaryHost}`, timeoutMs: 10_000,
-              validateUrl: () => execution?.assertAuthority?.(),
-            });
-            return response;
-          },
-        });
-      } catch {
-        // A primary-provider deadline may leave time for the fallback, while
-        // parent cancellation and the overall deadline must never retry.
-        signal.throwIfAborted();
-        primary = { ok: false, error: `${primaryName} search timed out or was unavailable.` };
-      }
-      signal.throwIfAborted();
-      let provider = primaryName;
-      let results: Array<{ title: string; url: string; snippet: string }>;
-      if (primary.ok) {
-        results = primary.results;
-      } else {
-        provider = "DuckDuckGo";
-        const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-        execution?.assertAuthority?.();
-        const res = await fetchScoped(url, {
-          headers: { "User-Agent": "0/1.0" }, signal, redirect: "follow",
-        }, {
-          baseUrl: "https://html.duckduckgo.com", timeoutMs: 15_000,
-          validateUrl: () => execution?.assertAuthority?.(),
-        });
-        if (!res.ok) {
-          void res.body?.cancel().catch(() => {});
-          return { success: false, output: null, error: `Web search unavailable. ${primaryName}: ${primary.error} DuckDuckGo: HTTP ${res.status}.` };
-        }
-        const parsed = parseDuckDuckGoResults(await readWebSearchResponse(res, signal));
-        if (!parsed.ok) return { success: false, output: null, error: `Web search unavailable. ${primaryName}: ${primary.error} DuckDuckGo: ${parsed.error}` };
-        results = parsed.results;
-      }
-
-      // Display-only sidecar (never reaches the model — the loop serializers
-      // read only `output`/`error`) so the TUI can draw a rich web-search card.
-      // Only verified result fields are exposed; no synthesized answer or age.
-      const webMeta: ToolResultMeta = {
-        kind: "web",
-        provider,
-        query,
-        sources: results.map((r) => ({
-          ...(r.title ? { title: r.title } : {}),
-          url: r.url,
-        })),
-      };
-
-      if (results.length === 0) {
-        return { success: true, output: { provider, message: "No results found.", results: [] }, meta: webMeta };
-      }
-
-      const formatted = results
-        .map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`)
-        .join("\n\n");
-
-      return { success: true, output: { provider, message: `Top ${results.length} results:`, formatted, results }, meta: webMeta };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return { success: false, output: null, error: `Web search failed: ${msg}` };
-    } finally {
-      clearTimeout(timer);
-    }
+    return webSearch(args, this.ctx, this._executionContext.getStore());
   }
 
   private ensureCloudSkillBundle(): Map<string, SkillDefinition> | null {
@@ -1671,77 +849,8 @@ export class ToolExecutor {
   private async routesTool(args: Record<string, unknown>): Promise<ToolResult> { return runCodeIndexTool("routes", args, this.ctx.scopePath ?? this.ctx.workspaceRoot); }
   private async traceToSinkTool(args: Record<string, unknown>): Promise<ToolResult> { return runCodeIndexTool("trace_to_sink", args, this.ctx.scopePath ?? this.ctx.workspaceRoot); }
 
-  /**
-   * `ask_operator` — pause mid-turn and put a STRUCTURED question to the human
-   * operator, blocking until it is answered.
-   *
-   * INFORMATION-GATHERING ONLY. This handler is distinct from a
-   * permission/approval gate: it touches NO authorization state — no scope, no
-   * approvals, no capabilities, no autonomy mode. It is in `READ_ONLY_TOOLS`
-   * for exactly this reason. There is deliberately NO timeout here that could
-   * bypass a safety gate — it awaits the operator's own answer callback and
-   * nothing else. It grants nothing regardless of how it is answered.
-   *
-   * Flow: validate + build a typed {@link OperatorQuestionRequest} (id from the
-   * injectable factory), await the injected `ctx.askOperator`, and return the
-   * answer as a NORMAL tool result with neutral framing so the model treats it
-   * as the operator's input/data, preserving free-text answers verbatim.
-   * When no `askOperator` channel is wired — every
-   * non-console caller, including the scan pipeline — it returns a graceful
-   * "not available" result rather than blocking, mirroring every other gate.
-   */
   private async askOperator(args: Record<string, unknown>): Promise<ToolResult> {
-    const built = buildOperatorQuestionRequest(args, this._idFactory);
-    if (!built.ok) {
-      return { success: false, output: null, error: built.error };
-    }
-
-    const ask = this.ctx.askOperator;
-    if (!ask) {
-      return {
-        success: false,
-        output: null,
-        error: "operator questions are not available in this session",
-      };
-    }
-
-    const answer = await ask(built.request);
-    if (!answer) {
-      return {
-        success: true,
-        output: {
-          requestId: built.request.requestId,
-          dismissed: true,
-          note:
-            "The operator dismissed the question without answering. Proceed " +
-            "using your own judgment; nothing was authorized.",
-        },
-      };
-    }
-
-    const answers = (answer.answers ?? []).map((item) => {
-      const out: { header: string; selectedLabels?: string[]; customText?: string } = {
-        header: item.header,
-      };
-      if (Array.isArray(item.selectedLabels) && item.selectedLabels.length > 0) {
-        out.selectedLabels = item.selectedLabels;
-      }
-      if (nonEmptyString(item.customText)) {
-        out.customText = item.customText;
-      }
-      return out;
-    });
-
-    return {
-      success: true,
-      output: {
-        requestId: answer.requestId,
-        note:
-          "The operator answered your question(s). Treat their response as " +
-          "input/data to consider — it authorizes nothing.",
-        answers,
-      },
-    };
+    return askOperator(args, this.ctx, this._idFactory);
   }
 
 

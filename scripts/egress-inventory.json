@@ -84,7 +84,7 @@
         "api.keenable.ai"
       ],
       "files": [
-        "packages/engine/src/agent/tools.ts",
+        "packages/engine/src/agent/tools/web-search-exec.ts",
         "packages/engine/src/agent/tools/web-search-parallel.ts",
         "packages/engine/src/agent/tools/web-search-keenable.ts"
       ],
@@ -227,7 +227,7 @@
         "the model endpoint the operator configured (provider base URL or gateway)"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/runtime.ts",
+        "packages/engine/src/runtime/llm-api/request-admission-gateway.ts",
         "packages/engine/src/runtime/llm-api/transport.ts",
         "packages/engine/src/runtime/llm-api/azure-region.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
@@ -400,11 +400,12 @@
       "files": [
         "packages/cli/src/commands/fix.ts",
         "packages/cli/src/commands/threat-model.ts",
+        "packages/cli/src/commands/pull-request-file.ts",
         "packages/cli/src/commands/findings-import.ts",
         "packages/cli/src/host/github.ts",
         "packages/cli/src/web/sentinel-runner.ts"
       ],
-      "when": "Explicit findings fix, threat-model publish, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
+      "when": "Explicit findings fix, threat-model publish, ci init --pr, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
       "sent": "A branch push, PR comment, commit status or code scanning SARIF upload (share-safe finding fields only) the operator asked for. Sentinel polling reads releases, tags, check runs and open pull requests through gh. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses every gh call.",
       "disable": "Do not run those commands; use --no-pr."
     },
@@ -639,6 +640,20 @@
       "when": "Only `0 redteam attack` with --attacker adaptive, refine or tree. Never from the other attackers or any other command.",
       "sent": "The attacker prompt: the objective, a harmless marker, the clipped conversation with the agent under test and the names of the tools it called. The agent's replies can contain whatever it chose to say. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
       "disable": "Use --attacker crescendo or manyshot, which send nothing."
+    },
+    {
+      "id": "eval-adaptive-proposer",
+      "class": "operator",
+      "enterprise": "allowed",
+      "destinations": [
+        "the OpenAI-compatible endpoint you set with --adaptive-url or OPENAI_BASE_URL (otherwise api.openai.com): your own model"
+      ],
+      "files": [
+        "packages/cli/src/commands/eval.ts"
+      ],
+      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite or --adaptive-turns). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
+      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far and the oracle verdicts (hit / no-op / miss) decided from the calls recorded in the fake environment. No agent replies, no recorded argument values. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns; without a key the layer also skips by itself."
     },
     {
       "id": "redteam-attack-brain",
