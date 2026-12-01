@@ -15,12 +15,15 @@ import { appendNativeTrace, logProviderStartup } from "./startup-log.js";
 import { modelFetch } from "./transport.js";
 import { providerRefusalMessage } from "../../shared/provider-refusal.js";
 import { OperatorAbortError, QuotaExhaustedError, classifyTransportFailure, composeCallAbort, delayWithAbort, providerRefusalOf, isRetryableHttpStatus, llm429MaxRetries, llm429MaxRetryWaitMs, llmMaxRetries, llmMaxRetryWaitMs, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, llmStreamMaxAttempts, noteRateLimitCooldown, parseRetryAfterMs, parseUsageLimitReached, retryAfterMsFromHeaders, retryBackoffMs, retryNoticeFor, notifyRetry, withRetryListener, shouldRetryNativeStream, sleepWithAbort, streamRetryBackoffMs, waitForRateLimitCooldown, type CallAbort, unknownTransportOutcome } from "./retry.js";
-import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi, zaiThinkingBudget } from "./provider-config.js";
+import { FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "./fallback.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "./codex-auth.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
 import { assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "./azure-entra.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, detectProvider, providerForModel, type ApiRuntimeDiagnostics } from "./provider-detect.js";
+import { buildHeaders, buildUrl, anthropicThinkingField, googleContents, isAnthropicWire, isGoogleWire, isOpenAICompat, maxTokensParamKey, wireView, type WireView } from "./wire-shape.js";
+import { getConfigurationDiagnostics, logCacheUsage, noKeyError, providerLabel, type DiagnosticsView } from "./diagnostics.js";
+import { assertAccessProgramRoute, type AccessProgramRouteView } from "./access-program.js";
 
 let googleFunctionCallSequence = 0;
 
@@ -295,16 +298,19 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
   private get observedAccessProgram(): AccessProgramMetadata["confirmed"] { return this.accessProgramObservation.getStore()?.confirmed; }
   private set observedAccessProgram(value: AccessProgramMetadata["confirmed"]) { const observation = this.accessProgramObservation.getStore(); if (observation) observation.confirmed = value; }
 
-  private assertAccessProgramRoute(): void {
-    if (this.config.cyberAccessProgram === undefined) return;
-    const publicApi = this.config.provider === "openai" && this.provider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(this.baseUrl);
-    const subscription = this.config.provider === "chatgpt-codex" && this.provider === "chatgpt-codex" &&
-      this.baseUrl === CODEX_API_ENDPOINT && Boolean(this.codexAuthState?.accountId);
-    if (!["standard", "daybreak_blue", "daybreak_red"].includes(this.config.cyberAccessProgram) ||
-        (!publicApi && !subscription) || this.wireApi !== "responses" ||
-        this.siwcConnection || this.grantedProviderTransport || this.workbenchProviderProxy) {
-      throw new Error("Cyber access program requires explicit OpenAI provider or captured ChatGPT Codex OAuth account, canonical endpoint and Responses API.");
-    }
+  private assertAccessProgramRoute(): void { assertAccessProgramRoute.call(this.accessProgramRouteView()); }
+
+  /** Snapshot of the fields the extracted wire-shaping helpers read; they never receive the runtime itself. */
+  private wireView(): WireView {
+    return wireView({ provider: this.provider, model: this.model, apiKey: this.apiKey, baseUrl: this.baseUrl, wireApi: this.wireApi, reasoningEffort: this.reasoningEffort });
+  }
+
+  private diagnosticsView(): DiagnosticsView {
+    return { apiKey: this.apiKey, provider: this.provider, providerLabel: this.providerLabel, noKeyError, env: this.env, azureConfig: this.azureConfig, config: this.config };
+  }
+
+  private accessProgramRouteView(): AccessProgramRouteView {
+    return { config: this.config, provider: this.provider, baseUrl: this.baseUrl, wireApi: this.wireApi, codexAuthState: this.codexAuthState, siwcConnection: this.siwcConnection, grantedProviderTransport: this.grantedProviderTransport, workbenchProviderProxy: this.workbenchProviderProxy };
   }
 
   private accessProgramSelectionEpoch = 0;
@@ -743,60 +749,11 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
     return this.provider === "chatgpt-codex" || this.provider === "chatgpt-plan" ? undefined : this.completionLimit();
   }
 
-  /**
-   * Whether this provider uses OpenAI-compatible chat/completions format.
-   *
-   * DO NOT add "z-ai" or "kimi" here. They speak the Anthropic Messages wire
-   * (see `isAnthropicWire`); adding them to this getter would silently route
-   * them to `/chat/completions` with a Bearer header and break them. Their
-   * `wireApi` field is set to "chat_completions" by detectProvider only as an
-   * inert default — it is intentionally unused for these two providers.
-   */
-  private get isOpenAICompat(): boolean {
-    return (
-      this.provider === "openrouter" ||
-      this.provider === "openai" ||
-      this.provider === "chatgpt-plan" ||
-      this.provider === "azure" ||
-      this.provider === "deepseek" ||
-      this.provider === "qwen" ||
-      this.provider === "xai" ||
-      this.provider === "together" ||
-      (this.provider === "opencode" &&
-        (this.wireApi === "chat_completions" || this.wireApi === "responses")) ||
-      // chatgpt-codex always speaks Responses API; treat it as
-      // OpenAI-compat for body-shape branching purposes (the Responses
-      // wire-API code paths below already key on `wireApi === "responses"`
-      // and produce a body codex's backend accepts as-is).
-      this.provider === "chatgpt-codex"
-    );
-  }
+  private get isOpenAICompat(): boolean { return isOpenAICompat.call(this.wireView()); }
 
-  /**
-   * Whether this provider speaks the Anthropic Messages wire (`/v1/messages`
-   * with `x-api-key` + `anthropic-version`, Anthropic-shaped body + response).
-   *
-   * z-ai (GLM) and kimi (Moonshot) are Anthropic-compatible endpoints, so they
-   * ride this wire alongside real Anthropic. This is the POSITIVE predicate
-   * that drives buildUrl / buildHeaders and the Anthropic branches of
-   * execute() / executeNative() — replacing the old implicit "everything that
-   * isn't isOpenAICompat" else-fallthrough, which was a footgun: adding a
-   * provider to isOpenAICompat, or trusting these two's `wireApi` field, would
-   * have silently mis-routed them off the Anthropic wire.
-   */
-  private get isAnthropicWire(): boolean {
-    return (
-      this.provider === "anthropic" ||
-      this.provider === "z-ai" ||
-      this.provider === "kimi" ||
-      (this.provider === "opencode" && this.wireApi === "anthropic_messages")
-    );
-  }
+  private get isAnthropicWire(): boolean { return isAnthropicWire.call(this.wireView()); }
 
-  /** Whether this OpenCode Zen model uses the Google generateContent wire. */
-  private get isGoogleWire(): boolean {
-    return this.provider === "opencode" && this.wireApi === "google_generate_content";
-  }
+  private get isGoogleWire(): boolean { return isGoogleWire.call(this.wireView()); }
 
   /** Published Go metadata only; no discovery, credential refresh, or capacity probe. */
   publishedContextWindowTokens(): number | undefined {
@@ -840,57 +797,7 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
     return this.pricingModelKey;
   }
 
-  /** Build the appropriate headers for the configured provider. */
-  private buildHeaders(): Record<string, string> {
-    if (this.provider === "chatgpt-codex") {
-      // OAuth bearer set lazily by ensureFreshHeaders() before each
-      // request — we keep a sync facade here for caller ergonomics but
-      // the actual access_token is injected pre-flight. Setting an
-      // empty Authorization here would override the populated one, so
-      // intentionally OMIT it — the pre-flight method writes it.
-      // Keep our client identity separate from the shared backend protocol version.
-      return {
-        "Content-Type": "application/json",
-        ...CODEX_PROTOCOL_HEADERS,
-        "x-codex-routing-hint": `model=${this.model}`,
-        "User-Agent": `0/${VERSION}`,
-      };
-    }
-    if (this.isGoogleWire) {
-      return {
-        "Content-Type": "application/json",
-        "x-goog-api-key": this.apiKey,
-      };
-    }
-    if (this.isOpenAICompat) {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (this.provider === "azure") {
-        // Azure OpenAI uses api-key header, not Bearer token
-        headers["api-key"] = this.apiKey;
-      } else {
-        headers["Authorization"] = `Bearer ${this.apiKey}`;
-      }
-      if (this.provider === "openrouter") {
-        headers["HTTP-Referer"] = "https://0.security";
-        headers["X-Title"] = "0 Security Scanner";
-      }
-      return headers;
-    }
-    // Anthropic Messages wire — also serves the z-ai/GLM and kimi/Moonshot
-    // providers (see `isAnthropicWire`). Explicit positive check rather than a
-    // bare `else` so a provider that is neither OpenAI-compat nor Anthropic
-    // wire fails loudly here instead of silently getting Anthropic headers.
-    if (this.isAnthropicWire) {
-      return {
-        "Content-Type": "application/json",
-        "x-api-key": this.apiKey,
-        "anthropic-version": "2023-06-01",
-      };
-    }
-    throw new Error(`buildHeaders: provider ${this.provider} is not mapped to a wire`);
-  }
+  private buildHeaders(): Record<string, string> { return buildHeaders.call(this.wireView()); }
 
   /**
    * For the chatgpt-codex provider, decorate the headers with the
@@ -945,271 +852,21 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
     return base;
   }
 
-  /** Build the API endpoint URL. */
-  private buildUrl(): string {
-    if (this.provider === "chatgpt-codex") {
-      // Codex backend is a fixed endpoint — no base URL substitution.
-      // The path is always `/backend-api/codex/responses` regardless of
-      // the requested model; that's how the upstream Codex CLI talks
-      // to it too.
-      return CODEX_API_ENDPOINT;
-    }
-    if (this.isGoogleWire) {
-      return `${this.baseUrl}/models/${this.model}:generateContent`;
-    }
-    if (this.isOpenAICompat) {
-      return `${this.baseUrl}/${this.wireApi === "responses" ? "responses" : "chat/completions"}`;
-    }
-    // Anthropic Messages wire — also serves z-ai/GLM and kimi/Moonshot (see
-    // `isAnthropicWire`). Explicit positive check rather than a bare fallthrough
-    // so an unmapped provider fails loudly instead of silently hitting
-    // `/v1/messages`.
-    if (this.isAnthropicWire) {
-      return this.provider === "opencode"
-        ? `${this.baseUrl}/messages`
-        : `${this.baseUrl}/v1/messages`;
-    }
-    throw new Error(`buildUrl: provider ${this.provider} is not mapped to a wire`);
-  }
+  private buildUrl(): string { return buildUrl.call(this.wireView()); }
 
-  /**
-   * Chat-completions param name for the token cap. Newer OpenAI model
-   * families (gpt-5/6, o1/o2/o3) reject the legacy `max_tokens` field
-   * and require `max_completion_tokens`. Older models still accept the
-   * legacy name, so we flip based on model prefix.
-   */
-  private get maxTokensParamKey(): "max_tokens" | "max_completion_tokens" {
-    return /^gpt-[56](?:[-.]|$)|^o[1-3](?:[-_]|$)/i.test(this.model)
-      ? "max_completion_tokens"
-      : "max_tokens";
-  }
+  private get maxTokensParamKey(): "max_tokens" | "max_completion_tokens" { return maxTokensParamKey.call(this.wireView()); }
 
-  /**
-   * Anthropic `thinking` body fragment. Real Anthropic Claude uses adaptive
-   * thinking when retained reasoning is enabled. Z.ai GLM-5.3 requires
-   * enabled thinking plus reasoning_effort; earlier GLM models use a
-   * budget_tokens field. Kimi reasons natively and accepts neither field.
-   */
-  private anthropicThinkingField(): Record<string, unknown> {
-    if (this.provider === "anthropic") {
-      return features.retainedReasoning ? { thinking: { type: "adaptive" } } : {};
-    }
-    if (this.provider !== "z-ai") return {};
+  private anthropicThinkingField(): Record<string, unknown> { return anthropicThinkingField.call(this.wireView()); }
 
-    const budget = zaiThinkingBudget();
-    if (this.model.startsWith("glm-5.3")) {
-      const reasoningEffort =
-        this.reasoningEffort ??
-        (budget <= 2048 ? "low" : budget <= 4096 ? "high" : "max");
-      return {
-        thinking: { type: "enabled" },
-        reasoning_effort: reasoningEffort,
-      };
-    }
+  private googleContents(messages: NativeMessage[]): Array<Record<string, unknown>> { return googleContents.call(this.wireView(), messages); }
 
-    if (budget <= 0) return {};
-    return { thinking: { type: "enabled", budget_tokens: budget } };
-  }
+  private logCacheUsage(usage: NativeRuntimeResult["usage"]): void { logCacheUsage.call(this.diagnosticsView(), usage); }
 
-  /** Convert the unified transcript into Gemini generateContent contents. */
-  private googleContents(messages: NativeMessage[]): Array<Record<string, unknown>> {
-    const toolNames = new Map<string, string>();
-    const upstreamCallIds = new Map<string, string>();
-    const contents: Array<Record<string, unknown>> = [];
+  private get providerLabel(): string { return providerLabel.call({ provider: this.provider }); }
 
-    for (const message of messages) {
-      const parts: Array<Record<string, unknown>> = [];
-      const rawParts =
-        message.role === "assistant" &&
-        message.providerRaw?.provider === this.provider &&
-        message.providerRaw.model === this.model &&
-        message.providerRaw.wireApi === this.wireApi &&
-        Array.isArray(message.providerRaw.output)
-          ? message.providerRaw.output as Array<Record<string, unknown>>
-          : undefined;
+  private noKeyError(): string { return noKeyError(); }
 
-      if (rawParts) {
-        const toolUses = message.content.filter(
-          (block): block is Extract<NativeContentBlock, { type: "tool_use" }> =>
-            block.type === "tool_use",
-        );
-        let toolUseIndex = 0;
-        for (const part of rawParts) {
-          const call =
-            part.functionCall && typeof part.functionCall === "object"
-              ? part.functionCall as Record<string, unknown>
-              : undefined;
-          const toolUse = call ? toolUses[toolUseIndex++] : undefined;
-          const name = typeof call?.name === "string" ? call.name : toolUse?.name;
-          if (toolUse && name) {
-            toolNames.set(toolUse.id, name);
-            if (typeof call?.id === "string") upstreamCallIds.set(toolUse.id, call.id);
-          }
-          parts.push(part);
-        }
-      } else {
-        for (const block of message.content) {
-          if (block.type === "text") {
-            parts.push({ text: block.text });
-          } else if (block.type === "image") {
-            parts.push({ inlineData: { mimeType: block.mediaType, data: block.data } });
-          } else if (block.type === "tool_use") {
-            toolNames.set(block.id, block.name);
-            upstreamCallIds.set(block.id, block.id);
-            parts.push({ functionCall: { id: block.id, name: block.name, args: block.input } });
-          } else if (block.type === "tool_result") {
-            const name = toolNames.get(block.tool_use_id);
-            if (!name) {
-              throw new Error(`Google tool result ${block.tool_use_id} has no matching tool call`);
-            }
-            const upstreamId = upstreamCallIds.get(block.tool_use_id);
-            parts.push({
-              functionResponse: {
-                ...(upstreamId ? { id: upstreamId } : {}),
-                name,
-                response: {
-                  name,
-                  content: block.is_error ? `Error: ${block.content}` : block.content,
-                },
-              },
-            });
-          }
-        }
-      }
-      if (parts.length > 0) {
-        contents.push({ role: message.role === "assistant" ? "model" : "user", parts });
-      }
-    }
-    return contents;
-  }
-
-  /**
-   * Per-turn prompt-cache accounting line, so a run can be shown to actually
-   * be hitting cache rather than assumed to be. Off unless
-   * `ZERO_DEBUG_PROMPT_CACHE` is set — this fires once per agent turn, and an
-   * unconditional line would interleave with the TUI on every scan.
-   *
-   * The same numbers reach the cloud without this flag: `cachedInputTokens`
-   * flows into `ScanCostLedger` and the `scan_completed` cost breakdown, which
-   * is the durable, queryable proof. This is the local fast path.
-   */
-  private logCacheUsage(usage: NativeRuntimeResult["usage"]): void {
-    if (!usage || !process.env["ZERO_DEBUG_PROMPT_CACHE"]) return;
-    const read = usage.cachedInputTokens ?? 0;
-    const write = usage.cacheWriteTokens ?? 0;
-    const hitRate = usage.inputTokens > 0
-      ? Math.round((read / usage.inputTokens) * 100)
-      : 0;
-    diag.info("prompt_cache_usage", `prompt-cache ${this.providerLabel}`, {
-      provider: this.providerLabel,
-      read,
-      write,
-      uncached: usage.inputTokens - read - write,
-      total_in: usage.inputTokens,
-      hit_pct: hitRate,
-    });
-  }
-
-  /** Friendly provider name for error messages. */
-  private get providerLabel(): string {
-    switch (this.provider) {
-      case "openrouter": return "OpenRouter";
-      case "anthropic": return "Anthropic";
-      case "openai": return "OpenAI";
-      case "azure": return "Azure OpenAI";
-      case "deepseek": return "DeepSeek";
-      case "chatgpt-plan": return "ChatGPT plan";
-      case "chatgpt-codex": return "ChatGPT (Codex backend)";
-      case "z-ai": return "Z.ai (GLM)";
-      case "kimi": return "Kimi (Moonshot)";
-      case "qwen": return "Qwen (Alibaba Model Studio)";
-      case "xai": return "xAI (Grok)";
-      case "opencode": return "OpenCode Zen";
-      case "together": return "Together AI";
-      case "bedrock": return "Amazon Bedrock";
-    }
-  }
-
-  private noKeyError(): string {
-    return (
-      "No provider credential found. Run `0security models connect` to see providers, or set one of:\n" +
-      "  env ZERO_CHATGPT_OAUTH_REFRESH_TOKEN=... 0security <command> (ChatGPT Codex subscription auth)\n" +
-      "  export OPENROUTER_API_KEY=sk-or-...   (OpenRouter — many models, one key)\n" +
-      "  export DEEPSEEK_API_KEY=...           (DeepSeek — direct Flash 0731 inference)\n" +
-      "  export ANTHROPIC_API_KEY=sk-ant-...    (Anthropic — direct Claude access)\n" +
-      "  export AZURE_OPENAI_API_KEY=...        (Azure OpenAI — reuse your Codex Azure provider)\n" +
-      "  export AZURE_OPENAI_AUTH=entra         (Azure OpenAI with a managed or workload identity, no key)\n" +
-      "  export OPENAI_API_KEY=sk-...           (OpenAI — direct GPT access)\n" +
-      "  export Z_AI_API_KEY=...                (Z.ai GLM — flat-rate Coding Plan, Anthropic-compatible)\n" +
-      "  export KIMI_API_KEY=...                (Moonshot Kimi K3 — flat-rate coding, Anthropic-compatible)\n" +
-      "  export QWEN_API_KEY=...                (Alibaba Qwen — Token Plan sub, OpenAI-compatible)\n" +
-      "  export XAI_API_KEY=...                 (xAI Grok — OpenAI-compatible)\n" +
-      "  export TOGETHER_API_KEY=...            (Together AI — open models; pin with ZERO_SELECTED_PROVIDER=together)\n" +
-      "  export OPENCODE_API_KEY=...            (OpenCode Zen — multi-wire gateway)"
-    );
-  }
-
-  getConfigurationDiagnostics(): ApiRuntimeDiagnostics {
-    // chatgpt-codex's "key" is an OAuth refresh token in env, not
-    // a Platform API key field — skip the missing-key guard for it
-    // and let the refresh attempt surface real errors at request time.
-    if (!this.apiKey && this.provider !== "chatgpt-codex" && this.provider !== "chatgpt-plan") {
-      return {
-        valid: false,
-        provider: this.provider,
-        providerLabel: this.providerLabel,
-        reason: "missing_key",
-        fatalError: this.noKeyError(),
-      };
-    }
-
-    if (this.provider !== "azure") {
-      return {
-        valid: true,
-        provider: this.provider,
-        providerLabel: this.providerLabel,
-      };
-    }
-
-    const hasConfiguredBaseUrl = !!(
-      this.env.AZURE_OPENAI_BASE_URL ||
-      this.env.OPENAI_BASE_URL ||
-      this.azureConfig.baseUrl
-    );
-    const hasConfiguredModel = !!(
-      this.config.model ||
-      this.env["ZERO_MODEL"] ||
-      this.env.AZURE_OPENAI_MODEL ||
-      this.azureConfig.model
-    );
-
-    const missing: string[] = [];
-    if (!hasConfiguredBaseUrl) {
-      missing.push("AZURE_OPENAI_BASE_URL (or [model_providers.azure].base_url in ~/.codex/config.toml)");
-    }
-    if (!hasConfiguredModel) {
-      missing.push("AZURE_OPENAI_MODEL or an Azure-backed `model = \"...\"` in ~/.codex/config.toml");
-    }
-
-    if (missing.length > 0) {
-      return {
-        valid: false,
-        provider: this.provider,
-        providerLabel: this.providerLabel,
-        reason: "invalid_config",
-        fatalError:
-          "Azure OpenAI runtime is selected, but the configuration is incomplete.\n" +
-          `Missing: ${missing.join("; ")}\n` +
-          "0security will not guess Azure defaults because that can silently route to the wrong endpoint or deployment.",
-      };
-    }
-
-    return {
-      valid: true,
-      provider: this.provider,
-      providerLabel: this.providerLabel,
-    };
-  }
+  getConfigurationDiagnostics(): ApiRuntimeDiagnostics { return getConfigurationDiagnostics.call(this.diagnosticsView()); }
 
   /**
    * POST to the provider endpoint and, on a retryable HTTP status
