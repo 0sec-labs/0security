@@ -24,6 +24,7 @@ import type { Command } from "commander";
 import { UsageError, exitWhenDone, expectOk, printJson, runConsoleCommand, type ConsoleCommandDeps as ConsoleDeps } from "./console-support.js";
 
 import { licenseStatusLines, readLicenseStatus } from "../enterprise-bridge.js";
+import { readTeamSeats, seatLine } from "./license-status.js";
 import {
   DEFAULT_SETTINGS,
   SETTING_DEFS,
@@ -282,7 +283,8 @@ function parseValue(key: keyof TuiSettings, raw: string): unknown {
 export function runConfigGet(key: string, deps: ConfigCommandDeps & { json?: boolean } = {}): void {
   if (key === "license") {
     const status = readLicenseStatus();
-    outOf(deps)(deps.json ? JSON.stringify(status) : licenseStatusLines(status).join("\n"));
+    const team = readTeamSeats();
+    outOf(deps)(deps.json ? JSON.stringify({ ...status, team }) : [...licenseStatusLines(status), seatLine(team)].join("\n"));
     process.exitCode = EXIT_OK;
     return;
   }

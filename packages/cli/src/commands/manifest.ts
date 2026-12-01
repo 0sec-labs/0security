@@ -52,7 +52,7 @@ export const VISIBLE_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = 
   policy: ["status", "refresh"],
   computers: ["list", "add", "stop"],
   config: ["get", "set", "doctor"],
-  license: ["usage"],
+  license: ["usage", "status"],
 };
 
 /** Visible subcommands that are groups of their own: their subcommands stay visible too. Every other subcommand's children are hidden. */

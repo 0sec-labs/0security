@@ -34,11 +34,17 @@ describe("team account provisioning", () => {
     await cli.run("init", "--config", config, "--name", "Changed", "--owner", "other", "--display-name", "Other");
     expect(process.exitCode).toBe(1); expect(readFileSync(config, "utf8")).toBe(original); expect(cli.readPassword).not.toHaveBeenCalled();
   });
-  it("refuses a second account without a license and leaves the file untouched", async () => {
-    await initialize(); const original = readFileSync(config, "utf8"); const add = command("viewer test secret");
-    await add.run("add-user", "--config", config, "--user", "morgan", "--display-name", "Morgan", "--role", "viewer");
-    expect(process.exitCode).toBe(1); expect(add.readPassword).not.toHaveBeenCalled();
-    expect(add.error.mock.calls[0]![0]).toContain("`rbac`"); expect(add.error.mock.calls[0]![0]).toContain("https://docs.0.security/server-mode/#free-and-paid");
+  it("allows up to five accounts without a license, refuses the sixth and leaves the file untouched", async () => {
+    await initialize();
+    for (const user of ["u2", "u3", "u4", "u5"]) {
+      const add = command("viewer test secret");
+      await add.run("add-user", "--config", config, "--user", user, "--display-name", user, "--role", "viewer");
+      expect(add.error).not.toHaveBeenCalled();
+    }
+    const original = readFileSync(config, "utf8"); const sixth = command("viewer test secret");
+    await sixth.run("add-user", "--config", config, "--user", "u6", "--display-name", "u6", "--role", "viewer");
+    expect(process.exitCode).toBe(1); expect(sixth.readPassword).not.toHaveBeenCalled();
+    expect(sixth.error.mock.calls[0]![0]).toContain("5 users"); expect(sixth.error.mock.calls[0]![0]).toContain("https://0.security/enterprise/");
     expect(readFileSync(config, "utf8")).toBe(original);
   });
   it("adds a role explicitly, lists without hashes, and rejects duplicate accounts", async () => {

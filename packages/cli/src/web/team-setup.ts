@@ -6,7 +6,7 @@ import { homeStateDir } from "@0/engine/shared";
 import { TeamUserTable } from "@0/engine/storage";
 import { z } from "zod";
 import { audit, auditActor } from "./audit.js";
-import { ACCOUNT_LIMIT_MESSAGE, TeamAuth, TeamAuthError, hashTeamPassword, parseTeamConfig, type TeamConfig } from "./team-auth.js";
+import { TeamAuth, TeamAuthError, hashTeamPassword, parseTeamConfig, type TeamConfig } from "./team-auth.js";
 
 const HAS_POSIX_PERMISSIONS = process.platform !== "win32";
 
@@ -15,7 +15,7 @@ const setupSchema = z.object({
   userId: z.string().trim().min(1).max(160), password: z.string().min(1).max(1024),
 }).strict();
 const memberSchema = z.object({ userId: z.string().trim().min(1).max(160), displayName: z.string().trim().min(1).max(160), password: z.string().min(1).max(1024), role: z.string().min(1).max(64) }).strict();
-function readPrivateConfig(path: string): TeamConfig {
+export function readPrivateConfig(path: string): TeamConfig {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const info = fstatSync(fd);
@@ -61,7 +61,7 @@ export class TeamSetupService {
   members(req: Pick<IncomingMessage, "headers">) {
     const auth = this.options.currentAuth();
     if (!auth.resolveSession(req)) throw new TeamAuthError("Sign in to this workspace");
-    return { users: auth.members() };
+    return { users: auth.members(), seats: auth.seatUsage() };
   }
   async addMember(req: Pick<IncomingMessage, "headers">, input: unknown) {
     const auth = this.options.currentAuth(); const actor = auth.resolveSession(req);
@@ -73,7 +73,7 @@ export class TeamSetupService {
     const data = parsed.data;
     if (auth.members().some(user => user.userId === data.userId)) throw new TeamAuthError("That account ID already exists", 409);
     auth.assertAssignableRole(data.role);
-    if (auth.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
+    const denial = auth.seatDenial(); if (denial) throw new TeamAuthError(denial, 403, "seat_limit");
     this.busy = true;
     const lockPath = `${this.configPath}.lock`; const tempPath = `${this.configPath}.${randomUUID()}.tmp`;
     let lockFD: number | undefined; let temporaryFD: number | undefined;

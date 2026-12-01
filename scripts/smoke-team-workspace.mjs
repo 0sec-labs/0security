@@ -13,7 +13,7 @@ const { defaultTeamConfigPath, isolatedTeamPaths } = await import(pathToFileURL(
 const directory = await mkdtemp(join(tmpdir(), "zero-team-workspace-smoke-"));
 const workspace = join(directory, "workspace"); await mkdir(workspace);
 
-// The free team server holds one account, and this run adds teammates, so it needs the rbac feature. The license is signed
+// The free team server holds five accounts; this run uses a license with seats so it does not depend on that number. The license is signed
 // with a key that exists only for this run. The server trusts it through a loader hook written into this run's folder;
 // the product has no setting that adds a trusted license key.
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -30,6 +30,7 @@ export const featureMode = (n, e, t, k) => real.featureMode(n, e, t, k ?? merged
 export const requireFeature = (n, e, t, k) => real.requireFeature(n, e, t, k ?? merged());
 export const licenseStatus = (e, t, k) => real.licenseStatus(e, t, k ?? merged());
 export const loadLicense = (e, t, k) => real.loadLicense(e, t, k ?? merged());
+export const teamSeats = (e, t, k) => real.teamSeats(e, t, k ?? merged());
 `);
 await writeFile(join(directory, "shim/hooks.mjs"), `export async function resolve(s, c, next) { if (s === "@0/enterprise") return { url: ${JSON.stringify(pathToFileURL(join(directory, "shim/shim.mjs")).href)}, shortCircuit: true }; return next(s, c); }\n`);
 await writeFile(join(directory, "shim/register.mjs"), `import { register } from "node:module"; register(${JSON.stringify(pathToFileURL(join(directory, "shim/hooks.mjs")).href)});\n`);

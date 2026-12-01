@@ -3,6 +3,7 @@ export {
   CLOCK_SKEW_MS,
   ENTERPRISE_FEATURES,
   FEATURE_REGISTRY,
+  FREE_TEAM_SEATS,
   ENTERPRISE_URL,
   EnterpriseLicenseError,
   GRACE_DAYS,
@@ -16,6 +17,8 @@ export {
   licenseStatus,
   loadLicense,
   requireFeature,
+  seatDenial,
+  teamSeats,
   verifyLicense,
 } from "./license.js";
 export {
@@ -53,6 +56,7 @@ export type {
   LoadedLicense,
   VerifyOptions,
   PublicKeys,
+  TeamSeats,
 } from "./license.js";
 export { DSSE_PAYLOAD_TYPE, EvidenceKeyError, dssePae, evidenceKeyId, signEvidenceStatement } from "./evidence-signing.js";
 export { EDITION_FEATURES, EDITION_INCLUDED, EDITION_REQUIRED_MESSAGE, EditionRequiredError } from "./edition.js";

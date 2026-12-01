@@ -57,6 +57,7 @@ export const featureMode = (name, env, now, keys) => real.featureMode(name, env,
 export const requireFeature = (name, env, now, keys) => real.requireFeature(name, env, now, keys ?? merged());
 export const licenseStatus = (env, now, keys) => real.licenseStatus(env, now, keys ?? merged());
 export const loadLicense = (env, now, keys) => real.loadLicense(env, now, keys ?? merged());
+export const teamSeats = (env, now, keys) => real.teamSeats(env, now, keys ?? merged());
 `);
   writeFileSync(hooks, `export async function resolve(specifier, context, next) {
   if (specifier === "@0/enterprise") return { url: ${JSON.stringify(pathToFileURL(shim).href)}, shortCircuit: true };

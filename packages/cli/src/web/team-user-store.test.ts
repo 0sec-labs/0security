@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { TeamUserTable } from "@0/engine/storage";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
-import { FREE_MEMBER_LIMIT, TeamAuth, hashTeamPassword, type TeamConfig } from "./team-auth.js";
+import { TeamAuth, hashTeamPassword, type TeamConfig } from "./team-auth.js";
 import { applyTestLicense } from "./__fixtures__/test-license.js";
 
 const origin = "http://127.0.0.1:48123";
@@ -60,16 +60,19 @@ describe("team user store", () => {
     expect(() => again.addMember({ id: "cy", name: "Other", role: "viewer", passwordHash: hash })).toThrow("already exists");
   });
 
-  it("holds one account on the free tier and refuses a second with a message that names the feature and the docs page", () => {
-    const { auth } = start(config([{ id: "ada", name: "Ada", role: "owner", passwordHash: hash }]));
-    expect(FREE_MEMBER_LIMIT).toBe(1);
-    expect(auth.memberCount()).toBe(1); expect(auth.atMemberLimit()).toBe(true);
-    expect(() => auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).toThrow(/`rbac`.*docs\.0\.security\/server-mode/);
-    expect(auth.members().map(user => user.userId)).toEqual(["ada"]);
-    const restore = applyTestLicense(["rbac"]);
+  it("stops at the free limit of five and lifts it with the seats of a license", () => {
+    const table = new TeamUserTable(dbPath);
+    table.importMissing(Array.from({ length: 3 }, (_, i) => ({ id: `bulk-${i}`, name: `Bulk ${i}`, role: "viewer", passwordHash: null, oidcSub: null, source: "local" as const })));
+    table.close();
+    const { auth } = start();
+    expect(auth.memberCount()).toBe(5);
+    expect(auth.atMemberLimit()).toBe(true);
+    expect(() => auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).toThrow("5 users");
+    const restore = applyTestLicense(["rbac"], { seats: 6 });
     try {
       expect(auth.atMemberLimit()).toBe(false);
       expect(auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash }).userId).toBe("late");
+      expect(auth.atMemberLimit()).toBe(true);
     } finally { restore(); }
     expect(auth.atMemberLimit()).toBe(true);
   });
@@ -80,7 +83,7 @@ describe("team user store", () => {
     const table = new TeamUserTable(dbPath);
     table.importMissing(rows);
     table.close();
-    // Start with no license at all, as an install upgraded to the one-account free tier would.
+    // Start with no license at all, as an install upgraded to the five-user free tier would.
     const { auth } = start(config([{ id: "old-0", name: "Old 0", role: "owner", passwordHash: hash }]));
     expect(auth.memberCount()).toBe(5);
     for (const [i, role] of roles.entries()) {
@@ -88,7 +91,7 @@ describe("team user store", () => {
       expect(user.role).toBe(role); expect(user.roleName).toBe(role);
     }
     expect(auth.members().map(user => [user.userId, user.role])).toEqual(roles.map((role, i) => [`old-${i}`, role]));
-    expect(() => auth.addMember({ id: "sixth", name: "Sixth", role: "viewer", passwordHash: hash })).toThrow("rbac");
+    expect(() => auth.addMember({ id: "sixth", name: "Sixth", role: "viewer", passwordHash: hash })).toThrow("5 users");
     expect(auth.memberCount()).toBe(5);
     // Refusing the sixth changed nothing for the others: no account was disabled, removed or re-roled, also after a restart.
     auth.closeStore();
@@ -98,7 +101,7 @@ describe("team user store", () => {
   });
 
   it("holds 3,000 users: loads fast, signs in, and looks users up in constant time", async () => {
-    const restore = applyTestLicense(["rbac"]);
+    const restore = applyTestLicense(["rbac"], { seats: 5000 });
     try {
       const table = new TeamUserTable(dbPath);
       const rows = Array.from({ length: 3000 }, (_, i) => ({ id: `user-${i}`, name: `User ${i}`, role: i % 10 === 0 ? "editor" : "viewer", passwordHash: i === 2999 ? hash : null, oidcSub: `sub-${i}`, source: "oidc" as const }));
