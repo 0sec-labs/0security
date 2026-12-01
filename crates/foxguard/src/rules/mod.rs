@@ -14,9 +14,13 @@ pub mod go;
 pub mod go_taint;
 pub mod groovy;
 pub mod java;
+pub mod java_deser;
 pub mod java_flow;
+pub mod java_hardening;
 pub mod java_index;
+pub mod java_pathguard;
 pub mod java_primitives;
+pub mod java_sink_args;
 pub mod java_taint;
 #[cfg(test)]
 mod java_xxe_tests;
@@ -611,6 +615,8 @@ impl RuleRegistry {
                 java::PqVulnerableCrypto,
                 java::NoHardcodedSecret,
                 java::NoXxe,
+                java_hardening::JaxbUnmarshalXxe,
+                java_deser::InsecureDeserializerConfig,
                 java::SpringCsrfDisabled,
                 java::SpringCorsPermissive,
                 java::NoXss,

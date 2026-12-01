@@ -7,7 +7,10 @@ use crate::rules::common::{
     confidence_for_hops, get_source_line, hardcoded_secret_re, is_secret_value_long_enough,
     looks_like_secret_value, make_finding, make_finding_from_offsets, walk_tree,
 };
+use crate::rules::java_deser;
 use crate::rules::java_flow;
+use crate::rules::java_pathguard;
+use crate::rules::java_sink_args::{file_path_arg, url_target_arg, writer_reaches_response};
 use crate::rules::java_taint;
 use crate::{Finding, Language, Severity};
 
@@ -86,7 +89,7 @@ fn has_string_concat(node: tree_sitter::Node, src: &str) -> bool {
 /// Collect a map of local-variable / parameter / field names to their declared
 /// type text (e.g. `ois` -> `ObjectInputStream`). Used to apply type-aware
 /// checks to bare identifier receivers (e.g. `ois.readObject()`).
-fn collect_declared_types(
+pub(crate) fn collect_declared_types(
     node: tree_sitter::Node,
     src: &str,
 ) -> std::collections::HashMap<String, String> {
@@ -296,7 +299,7 @@ fn contains_kind(node: tree_sitter::Node, kind: &str) -> bool {
 }
 
 /// Check if a node is a literal (string_literal, number, null, boolean, etc.).
-fn is_literal(node: tree_sitter::Node) -> bool {
+pub(crate) fn is_literal(node: tree_sitter::Node) -> bool {
     matches!(
         node.kind(),
         "string_literal"
@@ -467,9 +470,31 @@ impl_rule! {
                                 || obj_text.contains("XMLDecoder")
                                 || declared_types
                                     .get(obj_text)
-                                    .map(|ty| ty == "ObjectInputStream" || ty == "XMLDecoder")
-                                    .unwrap_or(false);
-                            if receiver_is_unsafe {
+                                    .map(|ty| {
+                                        ty == "ObjectInputStream"
+                                            || ty == "XMLDecoder"
+                                            || java_deser::is_same_file_ois_subclass(
+                                                tree.root_node(),
+                                                src,
+                                                ty,
+                                            )
+                                    })
+                                    .unwrap_or(false)
+                                || (obj.kind() == "object_creation_expression"
+                                    && obj.child_by_field_name("type").is_some_and(|t| {
+                                        java_deser::is_same_file_ois_subclass(
+                                            tree.root_node(),
+                                            src,
+                                            &src[t.byte_range()],
+                                        )
+                                    }));
+                            if receiver_is_unsafe
+                                && !java_deser::ois_receiver_is_filtered(
+                                    node,
+                                    src,
+                                    tree.root_node(),
+                                )
+                            {
                                 findings.push(make_finding(
                                     _self.id(),
                                     _self.severity(),
@@ -482,11 +507,15 @@ impl_rule! {
                         }
                     }
 
-                    // Yaml.load() (not safeLoad)
-                    if name_text == "load" {
+                    // Yaml.load() (not safeLoad); a Yaml built with a SafeConstructor
+                    // only instantiates plain types.
+                    if matches!(name_text, "load" | "loadAll" | "loadAs") {
                         if let Some(obj) = node.child_by_field_name("object") {
                             let obj_text = &src[obj.byte_range()];
-                            if obj_text.contains("Yaml") || obj_text.contains("yaml") {
+                            let yaml_receiver = obj_text.contains("Yaml")
+                                || obj_text.contains("yaml")
+                                || declared_types.get(obj_text).is_some_and(|t| t == "Yaml");
+                            if yaml_receiver && !java_deser::yaml_receiver_is_safe(node, src) {
                                 findings.push(make_finding(
                                     _self.id(),
                                     _self.severity(),
@@ -529,17 +558,15 @@ impl_rule! {
                     let type_text = &src[type_node.byte_range()];
                     if type_text == "URL" {
                         if let Some(args) = node.child_by_field_name("arguments") {
-                            if let Some(first_arg) = args.named_child(0) {
-                                if !is_literal(first_arg) {
-                                    findings.push(make_finding(
-                                        _self.id(),
-                                        _self.severity(),
-                                        _self.cwe(),
-                                        "new URL() with dynamic argument — validate and allowlist target hosts to prevent SSRF",
-                                        node,
-                                        src,
-                                    ));
-                                }
+                            if url_target_arg(args, src, &declared_types).is_some() {
+                                findings.push(make_finding(
+                                    _self.id(),
+                                    _self.severity(),
+                                    _self.cwe(),
+                                    "new URL() with dynamic argument — validate and allowlist target hosts to prevent SSRF",
+                                    node,
+                                    src,
+                                ));
                             }
                         }
                     }
@@ -618,20 +645,20 @@ impl_rule! {
                     let type_text = &src[type_node.byte_range()];
                     if type_text == "File" || type_text == "FileInputStream" {
                         if let Some(args) = node.child_by_field_name("arguments") {
-                            if let Some(first_arg) = args.named_child(0) {
-                                if !is_literal(first_arg) {
-                                    findings.push(make_finding(
-                                        _self.id(),
-                                        _self.severity(),
-                                        _self.cwe(),
-                                        &format!(
-                                            "new {}() with dynamic path — sanitize input to prevent path traversal",
-                                            type_text
-                                        ),
-                                        node,
-                                        src,
-                                    ));
-                                }
+                            if file_path_arg(args, src).is_some()
+                                && !java_pathguard::sink_is_guarded(node, src)
+                            {
+                                findings.push(make_finding(
+                                    _self.id(),
+                                    _self.severity(),
+                                    _self.cwe(),
+                                    &format!(
+                                        "new {}() with dynamic path — sanitize input to prevent path traversal",
+                                        type_text
+                                    ),
+                                    node,
+                                    src,
+                                ));
                             }
                         }
                     }
@@ -648,7 +675,7 @@ impl_rule! {
                             if obj_text == "Paths" || obj_text == "Path" {
                                 if let Some(args) = node.child_by_field_name("arguments") {
                                     if let Some(first_arg) = args.named_child(0) {
-                                        if !is_literal(first_arg) {
+                                        if !is_literal(first_arg) && !java_pathguard::sink_is_guarded(node, src) {
                                             findings.push(make_finding(
                                                 _self.id(),
                                                 _self.severity(),
@@ -1069,6 +1096,7 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
+        let declared_types = collect_declared_types(tree.root_node(), source);
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
             if node.kind() == "method_invocation" {
@@ -1082,11 +1110,18 @@ impl_rule! {
                             let obj_text = &src[obj.byte_range()];
                             // Match response.getWriter().write/println, out.write/println,
                             // or PrintWriter.write/println
-                            if obj_text.contains("getWriter()")
-                                || obj_text == "out"
-                                || obj_text.contains("PrintWriter")
+                            let named_writer = obj_text == "out"
                                 || obj_text == "writer"
                                 || obj_text == "pw"
+                                || obj_text.contains("PrintWriter");
+                            if obj_text.contains("getWriter()")
+                                || (named_writer
+                                    && writer_reaches_response(
+                                        obj,
+                                        src,
+                                        tree.root_node(),
+                                        &declared_types,
+                                    ))
                             {
                                 if let Some(args) = node.child_by_field_name("arguments") {
                                     // `format`/`printf` interpolate every argument, so any
@@ -1174,9 +1209,14 @@ fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
                     .child_by_field_name("right")
                     .is_some_and(|n| is_encoded_or_constant_output(n, src))
         }
-        "method_invocation" => node
-            .child_by_field_name("name")
-            .is_some_and(|name| HTML_ENCODER_METHODS.contains(&&src[name.byte_range()])),
+        "method_invocation" => {
+            let name = node
+                .child_by_field_name("name")
+                .map(|n| &src[n.byte_range()])
+                .unwrap_or("");
+            HTML_ENCODER_METHODS.contains(&name)
+                || crate::rules::java_sink_args::is_digits_only_call(node, src)
+        }
         _ => is_literal(node),
     }
 }
