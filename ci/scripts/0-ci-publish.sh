@@ -37,7 +37,13 @@ if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ] && [ -n "${ZERO_FINDINGS_URL:-}"
   set -- findings push "$dir/scan.json" --commit "$commit" --scan-scope "${ZEROCI_SCAN_SCOPE:-diff}"
   [ -z "${ZEROCI_REPO:-}" ] || set -- "$@" --repo "$ZEROCI_REPO"
   [ "${ZEROCI_FINDINGS_STRICT:-}" != "1" ] || set -- "$@" --strict
-  0security "$@" || push_code=$?
+  # An older pinned release has no `findings push`: say so, and fail only when the pipeline asked for strict.
+  if 0security findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then
+    0security "$@" || push_code=$?
+  else
+    printf '%s\n' "0-ci-publish: findings push needs a release that includes it; skipping the push." >&2
+    push_code=1
+  fi
 fi
 
 if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ]; then

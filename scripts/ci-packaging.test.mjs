@@ -51,7 +51,7 @@ test('Pipe keeps the findings-server key out of the scan step and hands it to th
   assert.equal(c.run({ ZERO_FINDINGS_API_KEY: 'must-not-scan' }).status, 2);
   assert.equal(existsSync(c.log), false);
   assert.equal(c.run({}).status, 0);
-  writeFileSync(join(c.dir, 'bin', '0security'), `#!/bin/sh\nprintf 'args=%s url=%s key=%s source=%s\\n' "$*" "$ZERO_FINDINGS_URL" "$(if [ -n \"\${ZERO_FINDINGS_API_KEY:-}\" ]; then printf present; else printf none; fi)" "$ZERO_FINDINGS_SOURCE" >> '${c.log}'\n`);
+  writeFileSync(join(c.dir, 'bin', '0security'), `#!/bin/sh\nif [ "$1" = findings ] && [ "$2" = push ] && [ "$3" = --help ]; then echo 'Usage: 0security findings push [options] <file>'; exit 0; fi\nprintf 'args=%s url=%s key=%s source=%s\\n' "$*" "$ZERO_FINDINGS_URL" "$(if [ -n \"\${ZERO_FINDINGS_API_KEY:-}\" ]; then printf present; else printf none; fi)" "$ZERO_FINDINGS_SOURCE" >> '${c.log}'\n`);
   chmodSync(join(c.dir, 'bin', '0security'), 0o755);
   const publish = c.run({ MODE: 'publish', ZERO_FINDINGS_URL: 'https://findings.example.com', ZERO_FINDINGS_API_KEY: 'publisher-only', ZERO_FINDINGS_SOURCE: 'pipe', ZEROCI_REPO: 'team/repo' });
   assert.equal(publish.status, 0, publish.stderr);

@@ -27,6 +27,8 @@ function fakeBin(dir) {
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "0security"), [
     "#!/bin/sh",
+    // An older CLI answers `findings push --help` with the help of `findings`; FAKE_NO_PUSH stands for a release that predates `findings push`.
+    'if [ "$1" = findings ] && [ "$2" = push ] && [ "$3" = --help ]; then if [ -n "${FAKE_NO_PUSH:-}" ]; then echo "Usage: 0 findings [options] [command]"; else echo "Usage: 0security findings push [options] <file>"; fi; exit 0; fi',
     'printf "%s\\n" "$*" >> "$FAKE_LOG"',
     'printf "token=%s\\n" "${BITBUCKET_TOKEN:-none}" >> "$FAKE_LOG"',
     'if [ "$1" = scan ]; then while [ $# -gt 0 ]; do [ "$1" = "-o" ] && echo \'{"findings":[]}\' > "$2"; shift; done; exit "${FAKE_SCAN_EXIT:-0}"; fi',
@@ -185,6 +187,28 @@ test("publish pushes to the findings server only when its URL and key are set, a
   const both = published({ ...good, "scan.exit": "1\n" }, { ...env, BITBUCKET_TOKEN: "t".repeat(20) });
   assert.equal(both.result.status, 1, "the scan's own result is kept");
   assert.match(both.log, /findings push[\s\S]*findings upload/);
+});
+
+test("publish on a release without `findings push` says so, skips the push and fails only with strict", () => {
+  const env = { ZERO_FINDINGS_URL: "https://findings.example.com", ZERO_FINDINGS_API_KEY: "0_find_" + "k".repeat(43), ZEROCI_REPO: "ws/repo", FAKE_NO_PUSH: "1" };
+  const old = published(good, env);
+  assert.equal(old.result.status, 0, old.result.stderr);
+  assert.match(old.result.stderr, /findings push needs a release that includes it; skipping the push/);
+  assert.equal(old.log, "", "the unknown command is never called");
+  const strict = published(good, { ...env, ZEROCI_FINDINGS_STRICT: "1" });
+  assert.equal(strict.result.status, 1);
+  assert.match(strict.result.stderr, /needs a release that includes it/);
+  const withBitbucket = published(good, { ...env, BITBUCKET_TOKEN: "t".repeat(20) });
+  assert.equal(withBitbucket.result.status, 0);
+  assert.match(withBitbucket.log, /findings upload/, "Code Insights still publishes");
+});
+
+test("the GitLab template and the Action check for `findings push` before calling it", () => {
+  const gitlab = read("ci/" + "git" + "lab-ci.yml");
+  assert.match(gitlab, /findings push --help[^\n]*grep -q[^\n]*skipping the push[^\n]*exit 1[^\n]*findings push scan\.json/);
+  const action = read("action.yml");
+  assert.ok(action.indexOf("findings push --help") > 0 && action.indexOf("findings push --help") < action.indexOf('0 "$@"'));
+  assert.match(action, /skipping the push/);
 });
 
 test("both scripts are valid POSIX shell", () => {

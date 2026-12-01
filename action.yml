@@ -212,6 +212,11 @@ runs:
         case "$MODE" in sbom|agent-config|redteam) scope="$MODE" ;; esac
         set -- findings push "$SARIF" --scan-scope "$scope"
         [ "$STRICT" != "true" ] || set -- "$@" --strict
+        if ! 0 findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then
+          echo "::warning::findings push needs a release that includes it; skipping the push."
+          [ "$STRICT" != "true" ] || exit 1
+          exit 0
+        fi
         0 "$@"
 
     - name: Upload the SBOM
