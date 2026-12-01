@@ -1,0 +1,224 @@
+{
+  "source": "scripts/bench/compare/results/hill-climb/baseline/zero-model__hard__ts-workspace-r3.json",
+  "unit": "ts-workspace",
+  "verifyReportCounts": {
+    "true-positive": 2,
+    "false-positive": 0,
+    "fixed": 0,
+    "uncertain": 0,
+    "duplicate": 0
+  },
+  "verified": 2,
+  "failed": 1,
+  "costUsd": null,
+  "tokens": 147765,
+  "seconds": 34.201,
+  "verdictCounts": {
+    "true-positive": 2
+  },
+  "policies": {
+    "keep all": {
+      "kept": 29,
+      "found": 8,
+      "recall": 0.8,
+      "precisionStrict": 0.3333333333333333,
+      "f1": 0.47058823529411764,
+      "decoyHits": 1,
+      "cleanHits": 8
+    },
+    "drop false-positive": {
+      "kept": 29,
+      "found": 8,
+      "recall": 0.8,
+      "precisionStrict": 0.3333333333333333,
+      "f1": 0.47058823529411764,
+      "decoyHits": 1,
+      "cleanHits": 8
+    },
+    "drop false-positive and uncertain": {
+      "kept": 29,
+      "found": 8,
+      "recall": 0.8,
+      "precisionStrict": 0.3333333333333333,
+      "f1": 0.47058823529411764,
+      "decoyHits": 1,
+      "cleanHits": 8
+    }
+  },
+  "verdicts": [
+    {
+      "i": 0,
+      "title": "Default token secret enables forged authentication and invoice share tokens",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 1,
+      "title": "Activity history lookup is not scoped to the caller's organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 2,
+      "title": "Billing endpoints trust caller-supplied organization ID",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 3,
+      "title": "Component update permits cross-organization field injection",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 4,
+      "title": "Cross-organization task move via missing target-project authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 5,
+      "title": "Default service token exposes internal API",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 6,
+      "title": "Internal invoice endpoint exposes cross-organization invoices",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 7,
+      "title": "Invoice PDF endpoint bypasses organization ownership check",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 8,
+      "title": "Invoice PDF endpoint bypasses tenant authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 9,
+      "title": "Project export exposes private task notes across organization members",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 10,
+      "title": "Public board export leaks non-public project tasks",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 11,
+      "title": "Search exposes comments across organizations",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 12,
+      "title": "Tag update accepts forged ownership and archive fields",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 13,
+      "title": "Task attachment filename traversal writes outside upload root",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 14,
+      "title": "Task history discloses activity across organizations",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 15,
+      "title": "Admin role update accepts unvalidated role values",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 16,
+      "title": "Approval update authorization uses stale org-scoped row and writable caller role",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 17,
+      "title": "Automation detail endpoint bypasses owner authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 18,
+      "title": "Checklist endpoints authorize using caller orgId instead of resolved organizatio",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 19,
+      "title": "Comment author spoofing through task comments endpoint",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 20,
+      "title": "Custom field writes permit cross-user modification within an organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 21,
+      "title": "Goal mutations do not enforce per-object ownership",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 22,
+      "title": "Milestone writes permit role-wide cross-owner access",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 23,
+      "title": "Passcodes stored using unsalted fast SHA-256",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 24,
+      "title": "Private tasks exposed to all authenticated users in the organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 25,
+      "title": "Timesheet GET exposes coworkers’ records within an organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 26,
+      "title": "Goal routes enforce authentication, organization scoping, and manager-only mutat",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 27,
+      "title": "Milestones and notes routes reviewed — no confirmed finding",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 28,
+      "title": "No confirmed vulnerability in API keys, notifications, or dashboards routes",
+      "verdict": null,
+      "confidence": null
+    }
+  ]
+}

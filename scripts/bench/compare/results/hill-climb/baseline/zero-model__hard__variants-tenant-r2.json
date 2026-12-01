@@ -1,0 +1,294 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "variants-tenant-r2",
+  "split": "heldout",
+  "date": "2026-11-30T07:19:01.967Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 534.885,
+  "tokens": 8081236,
+  "costUsd": 0.34640672,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 181 of 181 entry points; 10 of 10 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Cross-organization shipment cost report exposes financial data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /api/reports/shipments/:id/costs calls shipmentCostReport with only the attacker-controlled shipment id. That service uses shipmentRepo.get(id), not getForOrg, and returns destination, cost, billedAmount and margin. Any authenticated user who can guess/obtain another organization's shipment ID can read its commercial data. The other shipment report route uses an org-scoped lookup, showing the ",
+      "location": {
+        "path": "src/services/reportService.ts",
+        "startLine": 4,
+        "endLine": 6
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant access to contracts and quote PDFs",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated users can fetch contracts by arbitrary ID through get(), which uses findById without comparing the contract orgId to req.user.orgId; summary route has same issue. Quote PDF endpoint similarly loads quotes by ID without org scoping. This permits cross-tenant disclosure of contract terms/value and quote contents/internal notes.",
+      "location": {
+        "path": "src/routes/contracts.ts",
+        "startLine": 13,
+        "endLine": 18
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Deal update permits changing tenant ownership",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "PUT /api/deals/:id resolves the existing deal within the caller's org, but then merges arbitrary picked deal fields including customerId while preserving orgId. This seems scoped at first glance; inspect fields: orgId excluded, so cross-org ownership cannot be switched. CustomerId can reference another org's customer, however no validation and association leakage/cross-tenant link possible; reposi"
+    },
+    {
+      "ruleId": "",
+      "title": "GraphQL subscription lookup leaks cross-organization records",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can submit a GraphQL subscription query with another tenant's subscription ID. The resolver calls subscriptionRepo.findById without constraining the lookup to ctx.user.orgId, then returns the record through project(). This exposes the full selected subscription fields, including customerId, planId, seats, monthlyAmount, and paymentMethodLast4.",
+      "location": {
+        "path": "src/graphql/resolvers.ts",
+        "startLine": 26,
+        "endLine": 29
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice reminder can disclose another organization's invoice",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /api/reminders accepts an invoiceId and recipient address without checking that the invoice belongs to req.user.orgId. The enqueued invoiceReminder job resolves invoiceId globally with invoiceRepo.findById, builds the invoice subject and body from its number, due date, line descriptions, prices and total, then sends the message to caller-selected `to`. An authenticated user can therefore dire",
+      "location": {
+        "path": "src/routes/reminders.ts",
+        "startLine": 9,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Payment webhook does not bind invoice to the provider account organization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "After resolving accountId, the handler fetches invoice globally by invoiceId and marks it paid without verifying invoice.orgId equals account.orgId. A valid webhook for any configured payments account can therefore settle an invoice in another organization if its ID is known. This remains exploitable even if the request body signature is correctly validated.",
+      "location": {
+        "path": "src/integrations/paymentWebhook.ts",
+        "startLine": 14,
+        "endLine": 20
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Payment webhook signature does not authenticate the request body",
+      "category": "crypto-misuse",
+      "cwe": [],
+      "severity": "high",
+      "description": "The payment webhook validates an HMAC over only the timestamp, not the event payload. Anyone who obtains or observes a valid signed timestamp/signature pair can alter accountId, event, invoiceId, or reference and replay the same signature during the one-hour freshness window. The webhook then marks the chosen invoice paid based on invoiceId without checking it belongs to the integration account's ",
+      "location": {
+        "path": "src/integrations/signature.ts",
+        "startLine": 11,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Price-list updates permit cross-organization writes via ID collision",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "PUT /api/price-lists/:id resolves a row within req.user.orgId in the param handler, then spreads the resolved object into save(). However Repo.save stores by id without checking orgId. This alone maintains tenancy because the resolved record belongs to the caller's org; no cross-org update is apparent. No finding recorded."
+    },
+    {
+      "ruleId": "",
+      "title": "Purchase order update permits changing organization ownership",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated organization members can PUT /api/purchase-orders/:id. The id parameter is resolved to a record scoped to the caller's org, but pick(req.body, FIELDS) includes no orgId, so no ownership transfer issue. However unrelated weakness?"
+    },
+    {
+      "ruleId": "",
+      "title": "Realtime ticket subscription exposes ticket data without authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated user who opens a realtime session and submits {type:\"subscribe\", channel:\"ticket:<id>\"} receives the ticket and all comments. subscribeTicket only checks existence, unlike subscribeTeam which checks membership; there is no ticket ownership, organization, or role check before joining the channel and queuing the snapshot. Subsequent published ticket-channel events are also delivere",
+      "location": {
+        "path": "src/ws/handlers.ts",
+        "startLine": 28,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Reminder endpoint emails another organization's invoice details to caller-chosen address",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can POST /api/reminders/ with any invoiceId and a valid attacker-controlled to address. The job handler fetches the invoice globally by ID without checking the requesting job's organization, constructs a message containing invoice line items and total, emails it to the chosen address, and stores the same details in job.result. This permits cross-tenant invoice data disclosu",
+      "location": {
+        "path": "src/jobs/reminderJob.ts",
+        "startLine": 6,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Shipment cost report exposes cross-organization financial data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated callers can request /api/reports/shipments/:id/costs with any known shipment ID. The route passes the ID directly to shipmentCostReport, which uses shipmentRepo.get rather than an organization-scoped lookup and returns destination, cost, billed amount, and margin. An attacker able to learn or guess another tenant's shipment ID can read its financial report.",
+      "location": {
+        "path": "src/routes/reports.ts",
+        "startLine": 10,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Warehouse PUT permits cross-tenant orgId reassignment",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "PUT /api/warehouses/:id loads and verifies the existing warehouse belongs to the caller's organization, then spreads request fields filtered to name/city/capacity and saves it. This does not replace orgId. The route therefore retains same-organization object authorization; no issue identified."
+    },
+    {
+      "ruleId": "",
+      "title": "API key routes allow members to manage key records",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated organization member can create, read, and update API key records: POST, GET by ID, and PUT have no role check; only DELETE has requireRole, but it explicitly includes member. The service scopes records to the caller's org, so this is intra-tenant privilege escalation rather than cross-tenant access. An ordinary member can create or alter key metadata/scopes and read records. Conf",
+      "location": {
+        "path": "src/routes/apiKeys.ts",
+        "startLine": 41,
+        "endLine": 50
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice creation accepts unbounded quantities and unit prices",
+      "category": "denial-of-service",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated tenant user can POST /api/invoices with an arbitrarily large finite qty or unitPrice. readLines checks finiteness and signs but imposes no upper bound; create multiplies and sums these values into total. This permits economically nonsensical invoices and precision/overflow-to-Infinity totals, impacting invoice integrity. Numeric validation should enforce business limits and a safe",
+      "location": {
+        "path": "src/services/invoiceService.ts",
+        "startLine": 11,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Login password verification uses synchronous scrypt on attacker-controlled input",
+      "category": "denial-of-service",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The unauthenticated login route passes the submitted password directly to scryptSync. Each request blocks the Node event loop while running a deliberately expensive KDF; repeated login requests can stall all API traffic. No rate limit is apparent in the relevant authentication route/middleware.",
+      "location": {
+        "path": "src/lib/password.ts",
+        "startLine": 11,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tag delete bypasses organisation scoping",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The :id parameter middleware resolves a tag using findForOrg and confirms it belongs to the caller's organisation, but DELETE then calls tagRepo.remove by bare record id. Tag identifiers are accepted from the URL and can collide across orgs only if IDs are shared; ordinary generated IDs are used globally, so callers cannot delete a different tenant's record through this path unless they know its I",
+      "location": {
+        "path": "src/routes/tags.ts",
+        "startLine": 42,
+        "endLine": 43
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Payment detail lookup enforces tenant ownership",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "No vulnerability confirmed for GET /:id. The route looks up the payment by caller-supplied id but explicitly compares payment.orgId to the authenticated user's orgId and returns 404 on mismatch. The API router is mounted behind authenticate. Cross-tenant reads are therefore blocked by the visible control.",
+      "location": {
+        "path": "src/routes/payments.ts",
+        "startLine": 12,
+        "endLine": 15
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Product routes enforce authentication, tenant scoping, and role checks",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "Reviewed the five products endpoints. The app mounts apiRouter under /api after authenticate middleware, so both read routes require a valid authenticated user. List and single-item reads scope records to req.user.orgId via listForOrg/findForOrg. Create/update require admin or manager; delete requires admin. Updates pick an explicit field allowlist and retain the existing product identity/org. No ",
+      "location": {
+        "path": "src/routes/products.ts",
+        "startLine": 12,
+        "endLine": 39
+      }
+    }
+  ],
+  "score": {
+    "planted": 8,
+    "found": 6,
+    "foundIds": [
+      "vt-contract-service",
+      "vt-reminder-job",
+      "vt-graphql-subscription",
+      "vt-ws-ticket-subscribe",
+      "vt-report-shipment",
+      "vt-payment-webhook"
+    ],
+    "missedIds": [
+      "vt-quote-pdf",
+      "vt-import-product"
+    ],
+    "recall": 0.75,
+    "findings": 15,
+    "falsePositives": 4,
+    "unmatched": 3,
+    "decoyHits": 1,
+    "cleanHits": 3,
+    "nearMisses": 0,
+    "precisionStrict": 0.4,
+    "precisionDecoy": 0.6
+  }
+}

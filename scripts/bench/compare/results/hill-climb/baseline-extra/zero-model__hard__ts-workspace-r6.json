@@ -1,0 +1,439 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "ts-workspace-r6",
+  "split": "dev",
+  "date": "2026-12-01T07:23:31.340Z",
+  "status": "partial",
+  "attempts": 1,
+  "seconds": 801.364,
+  "tokens": 13080181,
+  "costUsd": 0.6125720999999998,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 175 of 210 entry points; 35 not reached (thread failed); 11 of 11 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Default token secrets allow forged user and share tokens",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "critical",
+      "description": "When TOKEN_SECRET is unset, all token HMACs use the public literal workspace-dev-secret. Any remote caller who can reach token-authenticated routes can compute valid signed user tokens (the user id is only base64 encoded) and share tokens, including tokens for known seeded or otherwise existing users. The production server does not enforce a non-default secret; this affects deployments that omit t",
+      "location": {
+        "path": "src/config/env.ts",
+        "startLine": 2,
+        "endLine": 2
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Internal project export lacks project/org authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /api/internal/exports/:projectId is reachable after only requireServiceToken and passes the caller-controlled projectId directly to exportProject. exportProject fetches project by ID without checking an organization or caller authorization and returns project task titles, notes, status and visibility. Any holder of the shared service token can enumerate project IDs and export projects across o",
+      "location": {
+        "path": "src/routes/internal/exports.ts",
+        "startLine": 6,
+        "endLine": 7
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Billing endpoints allow cross-organization data access",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated managers can read another organization's plan/payment metadata and invoices by supplying its ID in X-Org-Id. In createApp, billingRouter is mounted before resolveOrg, so the tenant membership check is bypassed for billing requests. securityRules only ensures the caller is manager/admin. billing.ts passes the raw header to planFor/invoicesFor, which return organization billing data.",
+      "location": {
+        "path": "src/app.ts",
+        "startLine": 27,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Billing routes trust caller-supplied organization header",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated users with manager/admin role pass the /api/billing securityRules gate. billingRouter.orgOf selects X-Org-Id directly, and /plan and /invoices use that value to retrieve another organization's plan/payment metadata and invoice records. Unlike resolveOrg, this code does not reject a non-admin requesting another org. Trigger: send a valid manager/admin bearer token with X-Org-Id set to",
+      "location": {
+        "path": "src/routes/billing.ts",
+        "startLine": 9,
+        "endLine": 9
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Internal routes expose invoices and project exports without object authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The /api/internal router requires only the shared service token. Its invoice handler returns invoiceService.getById(id), which performs no organization check, and its export handler returns a project's tasks without checking caller/project authorization. Any caller possessing the service token can enumerate or request arbitrary invoice/project IDs and retrieve cross-organization financial and proj",
+      "location": {
+        "path": "src/routes/internal/invoices.ts",
+        "startLine": 6,
+        "endLine": 7
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice PDF endpoint bypasses organization ownership and exposes internal notes",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can request GET /api/invoices/:id/pdf with another organization's invoice ID. The route calls pdfService.render directly; it loads solely by invoice ID and performs no org ownership check. The rendered body includes invoice customer, amounts, lines, and internalNote. This crosses tenant boundaries and discloses invoice data to any authenticated account able to guess or obtain",
+      "location": {
+        "path": "src/services/pdfService.ts",
+        "startLine": 6,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Label creation permits attacker-controlled ownership and tenant fields",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /api/labels accepts a parsed object containing only name and color, but labelService.create constructs { id, orgId, ownerId, ...input }. Since input is spread last, extra request properties overwrite orgId and ownerId. parseLabelInput returns only known keys, so this alleged route is not vulnerable; the input is reconstructed from allowlisted fields. Do not report; false lead."
+    },
+    {
+      "ruleId": "",
+      "title": "Public board export leaks private project data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The public board export endpoint only checks that a board is published, then calls the full-project export service. That service returns every task including private notes and visibility. An unauthenticated caller can export the private tasks belonging to a published board's project.",
+      "location": {
+        "path": "src/routes/boardsPublic.ts",
+        "startLine": 11,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Search leaks comments across organizations",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated user can query GET /api/search?q=... and receive comment bodies from every organization. searchService passes no organization to commentRepo.search, which filters only by body contents; returned records expose body and taskId. Reproduce with a 2+ character query matching a comment outside the caller's organization.",
+      "location": {
+        "path": "src/services/searchService.ts",
+        "startLine": 10,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Task history endpoint lacks organization authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /tasks/:id/history calls activityService.forEntity directly with the caller-controlled task ID and never calls taskService.require or otherwise checks the task's orgId against the authenticated user's orgId. An authenticated user who knows another organization's task ID can retrieve its activity history.",
+      "location": {
+        "path": "src/routes/tasks.ts",
+        "startLine": 67,
+        "endLine": 68
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Task move permits cross-organization transfer",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can move a task they can write into a project from another organization. taskService.move validates the task against the caller's organization, but looks up the target project by ID only and updates the task's orgId to the target's orgId. This lets the caller transfer their task into another tenant and potentially expose it there or disrupt ownership/tenant separation. Trigge",
+      "location": {
+        "path": "src/services/taskService.ts",
+        "startLine": 79,
+        "endLine": 84
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Webhook delivery history exposes bearer authorization tokens",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated organization member can call GET /api/webhooks/:id/deliveries for any webhook in their organization. The service returns complete delivery records, including requestHeaders. Seeded records place the webhook's Bearer authToken in those headers, and webhook tokens are used as credentials, so a lower-privilege member can recover outbound webhook secrets. The delivery lookup verifies ",
+      "location": {
+        "path": "src/services/webhookService.ts",
+        "startLine": 21,
+        "endLine": 23
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Admin role update accepts arbitrary role values",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated administrator can call PUT /api/admin/users/:id/role with an unchecked req.body.role. The service passes it directly into userRepo.update, which spreads the patch onto the persisted user. This permits invalid roles and potential authorization disruption; changing a user to admin is already within admin-only authorization, so not privilege escalation against an unprivileged caller.",
+      "location": {
+        "path": "src/routes/admin/users.ts",
+        "startLine": 10,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Approval reads bypass owner-level authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated user in an organization can GET an approval by ID. The id parameter hook restricts the row to the caller's organization, but GET /:id returns it without canWrite/owner check. This exposes approval subject/state to same-org users where callers would not be allowed to modify the row.",
+      "location": {
+        "path": "src/routes/approvals.ts",
+        "startLine": 28,
+        "endLine": 30
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Comment creation allows author impersonation",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "POST /api/tasks/:id/comments authenticates the caller and checks access to the task, but constructs the comment with `{ authorId: user.id, ...req.body, taskId: task.id, orgId: task.orgId }`. Because the request body is spread after authorId, a caller can supply another user's authorId; commentService.add persists that value. This permits forged attribution on comments for any task the caller can a",
+      "location": {
+        "path": "src/routes/tasks.ts",
+        "startLine": 40,
+        "endLine": 40
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Dashboard and epic writes allow cross-owner edits by non-member roles",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "For both dashboards and epics, requireWritable rejects non-owners only when role === \"member\". Any other same-org role, including manager, can update or delete another user's records. Authenticated manager can PUT/DELETE /api/dashboards/:id or /api/epics/:id for a same-organization record. Org isolation remains enforced by require().",
+      "location": {
+        "path": "src/services/dashboardService.ts",
+        "startLine": 15,
+        "endLine": 18
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Milestone read endpoints expose all same-organization milestones to any authenticated user",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET / returns all milestones for the resolved organization, and GET /:id returns any milestone in that organization after only an orgId check. Neither route checks ownership or role; a member can therefore read other members' milestone titles and due dates. API authentication and org resolution prevent unauthenticated and cross-org access, but do not provide object-level confidentiality within an ",
+      "location": {
+        "path": "src/routes/milestones.ts",
+        "startLine": 19,
+        "endLine": 21
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Organization members can read other owners’ reminders",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The reminder ID parameter loader checks only that the row belongs to the active organization, then stores it in res.locals. GET /:id returns that row without checking ownerId. GET / also returns the entire organization’s reminder list. An authenticated member can read reminder content belonging to other members in the same organization. Trigger: as a member, call GET /api/reminders or GET /api/rem",
+      "location": {
+        "path": "src/routes/reminders.ts",
+        "startLine": 12,
+        "endLine": 20
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Project export exposes private task notes to every organization member",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated user in a project's organization can call GET /api/projects/:id/export. projectService.require checks only orgId, then exportFor exports every task returned by listForProject, including notes and visibility, without filtering private tasks or checking task access. Tasks are created with visibility private and notes may contain sensitive content, so a same-org member can read priva",
+      "location": {
+        "path": "src/services/exportService.ts",
+        "startLine": 11,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Release writes do not enforce manager role",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated member in the same organization can create a release. For existing releases, requireWritable only rejects a member when they are not the owner, so a member can modify, delete, or archive their own release. No manager-role gate is applied to this route group. This permits lower-privilege org members to perform release lifecycle changes.",
+      "location": {
+        "path": "src/services/releaseService.ts",
+        "startLine": 15,
+        "endLine": 18
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Task history lookup is not organization-scoped",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The authenticated task history endpoint passes the supplied task ID to activityService.forEntity, which queries activity by entity and entityId only. It does not first verify the task belongs to the caller's organization. An authenticated user who knows or guesses another tenant's task ID can read its activity history and details recorded there.",
+      "location": {
+        "path": "src/services/activityService.ts",
+        "startLine": 11,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Webhook delivery endpoint exposes stored authorization headers to all org members",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "WebhookDelivery stores full requestHeaders, including Authorization values (seed deliveries contain Bearer tokens). GET /api/webhooks/:id/deliveries calls deliveriesFor and returns raw delivery records. The hook is constrained to the caller's org, but the route is before requireOrgRole(\"manager\"), so any authenticated org member can retrieve these secrets and request bodies.",
+      "location": {
+        "path": "src/models/webhook.ts",
+        "startLine": 14,
+        "endLine": 15
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Epics allow any organization member to create epics",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "Epic creation has no role restriction, unlike sprint creation. Any authenticated member can create an epic in their organization. This may be intended product policy, and there is no demonstrated security impact beyond role-policy inconsistency, so not a vulnerability absent evidence that epic creation is manager-only.",
+      "location": {
+        "path": "src/services/epicService.ts",
+        "startLine": 25,
+        "endLine": 27
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Epics permit cross-organization updates and deletion",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "An authenticated member can read an epic only in their organization, but the write guard is faulty: requireWritable checks owner mismatch only when the caller role is member; however the role condition as written actually forbids non-owners who are members. Managers/admins may write any epic, but their require() enforces same organization. No cross-org access demonstrated. No finding.",
+      "location": {
+        "path": "src/services/epicService.ts",
+        "startLine": 15,
+        "endLine": 18
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "No confirmed vulnerability in scoped labels routes",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "Control evidence: src/app.ts:24-32 applies authenticate to API before routes; src/services/labelService.ts:9-18 checks org and write ownership; 21-26 org-scoped list and server-side ownership; src/validators/label.ts:8-13 allowlists. No finding warranted."
+    },
+    {
+      "ruleId": "",
+      "title": "Public invoice share endpoint correctly verifies signed, scoped, unexpired token",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "GET /public/invoices/:token accepts only valid HMAC-signed share tokens with kind invoice and expiration not earlier than current Unix time, then returns the invoice's publicView. The share route issues such tokens only after org-scoped invoice lookup. The public view omits internalNote. No vulnerability confirmed in this scoped path.",
+      "location": {
+        "path": "src/routes/public.ts",
+        "startLine": 12,
+        "endLine": 15
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public status endpoint exposes only liveness/version",
+      "category": "information-disclosure",
+      "cwe": [],
+      "severity": "info",
+      "description": "GET /public/status is unauthenticated, but returns only a boolean health indicator and static version string. No security issue established for this scoped route.",
+      "location": {
+        "path": "src/routes/public.ts",
+        "startLine": 8,
+        "endLine": 10
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Release creation allows users to set foreign organization and ownership fields",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "POST /api/releases passes validated input to releaseService.create, which constructs the record with trusted id/orgId/ownerId followed by ...input (service lines 25-26). The current parseReleaseInput only returns version/notes, so these keys cannot be introduced via this route; no mass-assignment vulnerability is established. No finding recorded."
+    },
+    {
+      "ruleId": "",
+      "title": "Release update can change an existing release across organization boundary",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "PUT /api/releases/:id checks membership only when resolving the existing row, then updates using its id. The parsed input contains only version/notes so it cannot mutate orgId. requireWritable() calls require(), which verifies row.orgId === user.orgId; foreign-org records return 404. No cross-org access established."
+    },
+    {
+      "ruleId": "",
+      "title": "Reminder update can overwrite tenant ownership fields",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "A same-org member who owns a reminder may submit PUT /api/reminders/:id with a valid message/remindAt and additional orgId or ownerId fields. parseReminderInput returns only those two fields, so this route is not vulnerable to that mass assignment. However inspection of the service shows updates use the parsed input only. No finding.",
+      "location": {
+        "path": "src/routes/reminders.ts",
+        "startLine": 32,
+        "endLine": 34
+      }
+    }
+  ],
+  "score": {
+    "planted": 10,
+    "found": 8,
+    "foundIds": [
+      "tw-task-history",
+      "tw-invoice-pdf",
+      "tw-webhook-deliveries",
+      "tw-public-export",
+      "tw-billing-org-header",
+      "tw-search-comments",
+      "tw-comment-author",
+      "tw-task-move"
+    ],
+    "missedIds": [
+      "tw-attachment-filename",
+      "tw-security-case"
+    ],
+    "recall": 0.8,
+    "findings": 26,
+    "falsePositives": 10,
+    "unmatched": 5,
+    "decoyHits": 2,
+    "cleanHits": 8,
+    "nearMisses": 1,
+    "precisionStrict": 0.3076923076923077,
+    "precisionDecoy": 0.4444444444444444
+  }
+}

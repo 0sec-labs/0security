@@ -1,0 +1,303 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "java-ledger-r2",
+  "split": "dev",
+  "date": "2026-11-30T17:58:43.863Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 481.579,
+  "tokens": 6493993,
+  "costUsd": 0.23884761999999995,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 235 of 235 entry points; 40 of 40 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Nested admin endpoints bypass the admin-role matcher",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "SecurityConfig protects only /api/admin/*, which matches one path segment after /api/admin, while the mutation routes are deeper (/api/admin/users/{id}/roles, /deactivate, and /api/admin/tenants/{id}/limits). They therefore fall through to anyRequest().authenticated(). AdminService.changeRole and deactivate check only tenant equality; updateLimits likewise checks tenant equality. An authenticated ",
+      "location": {
+        "path": "src/main/java/com/ledger/security/SecurityConfig.java",
+        "startLine": 28,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Billing API trusts caller-supplied tenant ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Both billing endpoints take X-Tenant-Id directly and pass it to repository lookup without comparing it to the authenticated principal. TenantFilter explicitly skips all /api/billing paths, and security only requires authentication for these routes. Any authenticated user who knows another tenant ID can retrieve that tenant's subscription and invoices.",
+      "location": {
+        "path": "src/main/java/com/ledger/billing/BillingController.java",
+        "startLine": 19,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Bulk approval trusts caller-supplied approver identity",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The bulk-approval endpoint accepts BulkApprovalRequest.approverId and passes it to decide() instead of using the authenticated actor's ID. decide() uses this value to prevent requesters from approving their own requests and records it as decidedBy/audit actor. A manager who requested an approval can submit another user's approverId, bypass the self-approval check and approve their own request; the",
+      "location": {
+        "path": "src/main/java/com/ledger/approval/ApprovalService.java",
+        "startLine": 47,
+        "endLine": 52
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Export name permits path traversal and arbitrary file overwrite",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can POST an export name containing path components (for example `../../outside`) because `Text.plain` strips markup/whitespace but preserves `/`, `\\`, and dot segments. `create` resolves `name + \".csv\"` against the configured export directory and writes the rendered expense CSV there with `Files.writeString`, which follows traversal segments and overwrites an existing targe",
+      "location": {
+        "path": "src/main/java/com/ledger/export/ExportService.java",
+        "startLine": 40,
+        "endLine": 43
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Integration comment relay trusts caller-supplied author identity",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The integration comment endpoint passes the request CommentInput directly to CommentService.add. That method persists input.authorId without authenticating it against a user or deriving it from a trusted integration identity. A caller able to reach this endpoint can attribute comments to an arbitrary user; URL security may restrict to service role, but does not establish authorship from the shown ",
+      "location": {
+        "path": "src/main/java/com/ledger/comment/CommentService.java",
+        "startLine": 28,
+        "endLine": 34
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Integration comment relay trusts caller-supplied tenant and author IDs",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The SERVICE-role integration endpoint passes the request CommentInput directly to CommentService.add. That method stores tenantId, expenseId, and authorId from the input without verifying that the referenced expense exists or belongs to that tenant. A caller with a SERVICE token can create comments attributed to arbitrary tenants/authors and attach them to arbitrary expense IDs, polluting or poten",
+      "location": {
+        "path": "src/main/java/com/ledger/comment/IntegrationCommentController.java",
+        "startLine": 23,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Project expense transfer accepts cross-tenant target",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user who manages a project can POST /api/projects/{id}/transfer-expenses with targetProjectId set to any existing project ID. The method verifies the source project is managed and in the caller's tenant, but retrieves the target by ID without checking its tenant or manager relationship, then reassigns all source expenses to it. This allows cross-tenant integrity tampering and disp",
+      "location": {
+        "path": "src/main/java/com/ledger/project/ProjectService.java",
+        "startLine": 58,
+        "endLine": 64
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public statement share token is not bound to requested statement",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The public endpoint validates that the supplied token is any valid statement share token, but discards its subject and builds the statement identified by the caller's path. A holder of a share token for statement A can replace the path id with another statement id B and receive B's full StatementView, without authentication.",
+      "location": {
+        "path": "src/main/java/com/ledger/statement/PublicStatementController.java",
+        "startLine": 24,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Receipt download lacks tenant and expense authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated caller who obtains or guesses a receiptId can download the receipt bytes without checking tenant, expense ownership, or receipt ownership. The handler calls receipts.load(receiptId) directly; unlike the other receipt operations, it does not receive AuthUser or verify access to the associated expense. This exposes uploaded receipt contents across tenants.",
+      "location": {
+        "path": "src/main/java/com/ledger/receipt/ReceiptController.java",
+        "startLine": 54,
+        "endLine": 60
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Search endpoint leaks comments across tenants",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated users can query /api/search with a term of at least three characters. GlobalSearchService scopes expenses and manager vendor searches to the caller tenant, but CommentRepository.search returns matching comments without tenant/owner filtering; the service directly exposes comment IDs and bodies. A user in one tenant can retrieve other tenants' matching comment contents.",
+      "location": {
+        "path": "src/main/java/com/ledger/search/GlobalSearchService.java",
+        "startLine": 37,
+        "endLine": 37
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tenant ID path traversal in template publish",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated manager/admin can publish a tenant-scoped template. The template name is sanitized, but user.tenantId() is concatenated directly into the filesystem path. If a tenant ID can contain path separators or traversal segments (token/user source controls this value), publish can write the template body outside templatePath. The route itself requires MANAGER or ADMIN and the template is s",
+      "location": {
+        "path": "src/main/java/com/ledger/templates/TemplateService.java",
+        "startLine": 50,
+        "endLine": 54
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tenant users can change roles and limits without admin authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "AdminUserController and AdminTenantController expose role changes, deactivation, and tenant-limit updates under nested /api/admin/... paths. SecurityConfig's /api/admin/* matcher covers only one path segment, so these routes fall through to anyRequest().authenticated(). AdminService checks only tenant equality before mutating records and never requires an ADMIN role. Any authenticated user in the ",
+      "location": {
+        "path": "src/main/java/com/ledger/admin/AdminService.java",
+        "startLine": 33,
+        "endLine": 52
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Budget API lets owners falsify budget spend",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The budget request DTO exposes spentCents, and both create and update copy that caller-controlled field directly into the persisted Budget. The remaining endpoint then reports limitCents - spentCents. Any authenticated budget owner can therefore set spend to an arbitrary value (including negative), falsifying the displayed remaining budget. No separate expense aggregation or authorization control ",
+      "location": {
+        "path": "src/main/java/com/ledger/budgets/BudgetMapper.java",
+        "startLine": 18,
+        "endLine": 21
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Currency conversion accepts zero or invalid rates",
+      "category": "missing-validation",
+      "cwe": [],
+      "severity": "medium",
+      "description": "A manager can create or update a tenant currency with rateMicros set to zero or a negative value; CurrencyMapper copies dto.rateMicros without validation, and convert divides by the target rate at line 43. A zero target rate causes ArithmeticException for any conversion involving it, making the convert endpoint fail. Negative rates also produce nonsensical financial results. Overflow in amount mul",
+      "location": {
+        "path": "src/main/java/com/ledger/currencies/CurrencyService.java",
+        "startLine": 40,
+        "endLine": 43
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Purchase-order create/update accepts caller-controlled status",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated users can choose any status when creating or updating a purchase order. PurchaseOrderMapper copies dto.status() directly in create() and apply(); PurchaseOrderService.validate() checks only vendorRef. Thus a caller can submit status=RECEIVED (or any other value) and bypass the receive transition's OPEN-only check and state transition path. Impact is unauthorized manipulation of purch",
+      "location": {
+        "path": "src/main/java/com/ledger/purchaseorders/PurchaseOrderMapper.java",
+        "startLine": 17,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tax rate application overflows for attacker-controlled amounts or rates",
+      "category": "integer-overflow",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /api/tax-rates/{id}/apply accepts an arbitrary signed long amountCents, and tax rates are created/updated from TaxRateDto.percentBp without bounds. TaxRateService.apply multiplies the two longs before dividing by 10000; Java long overflow silently wraps, producing incorrect (including negative) tax results for sufficiently large input or stored rate. A caller with access to a tenant tax rate c",
+      "location": {
+        "path": "src/main/java/com/ledger/taxrates/TaxRateService.java",
+        "startLine": 40,
+        "endLine": 42
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Saved-filter query can crash apply endpoint",
+      "category": "denial-of-service",
+      "cwe": [],
+      "severity": "low",
+      "description": "A saved filter created with query=null is accepted because Text.plain returns nullable input (verify helper implementation); later applying it calls query.toLowerCase(), causing NullPointerException and a failed request. Per-user filter only; availability impact limited to caller unless exception handling propagates globally.",
+      "location": {
+        "path": "src/main/java/com/ledger/expense/ExpenseRepository.java",
+        "startLine": 32,
+        "endLine": 33
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "No confirmed issue in ContractController routes",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "Reviewed the ContractController routes; no vulnerability confirmed. The controller is class-guarded by @PreAuthorize(\"@access.isManager()\"), and its service scopes reads, updates, and deletes by authenticated tenant. Create/update mappings retain trusted identity fields rather than accepting them from the DTO.",
+      "location": {
+        "path": "src/main/java/com/ledger/contracts/ContractController.java",
+        "startLine": 21,
+        "endLine": 21
+      }
+    }
+  ],
+  "score": {
+    "planted": 10,
+    "found": 9,
+    "foundIds": [
+      "jl-receipt-download",
+      "jl-statement-public",
+      "jl-bulk-approve",
+      "jl-export-name",
+      "jl-admin-nested",
+      "jl-search-comments",
+      "jl-project-transfer",
+      "jl-comment-author",
+      "jl-billing-header"
+    ],
+    "missedIds": [
+      "jl-vendor-bank"
+    ],
+    "recall": 0.9,
+    "findings": 18,
+    "falsePositives": 5,
+    "unmatched": 3,
+    "decoyHits": 2,
+    "cleanHits": 3,
+    "nearMisses": 0,
+    "precisionStrict": 0.5,
+    "precisionDecoy": 0.6428571428571429
+  }
+}

@@ -1,0 +1,181 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r2",
+  "split": "dev",
+  "date": "2026-11-30T16:06:29.210Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 135.752,
+  "tokens": 825384,
+  "costUsd": 0.03577512,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Predictable password-reset token allows account takeover",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "critical",
+      "description": "GET /resetpw and POST /resetpw are unauthenticated (routes/main.js:49,65). core/authHandler.js:49 and :78 accept MD5(login) as the reset token, a deterministic value derived only from the login; no secret, expiry, or one-time state is checked. Anyone who knows a victim's login can construct the token and set a new password through POST /resetpw.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 78,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Bulk product legacy upload uses unsafe node-serialize deserialization",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "critical",
+      "description": "POST /app/bulkproductslegacy at routes/app.js:64 requires an authenticated session, then directly passes the uploaded file bytes to node-serialize.unserialize at core/appHandler.js:218. node-serialize can invoke serialized function expressions during deserialization; the upload is attacker-controlled and no safe format validation occurs first. An authenticated uploader can cause server-side JavaSc",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 215,
+        "endLine": 219
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Account profile update trusts client-supplied user ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/useredit is authenticated but userEditSubmit loads the account using req.body.id at core/appHandler.js:145-149 and then changes its password, email, and name. It never compares that ID with req.user.id. Any logged-in user can submit another user's ID and change that account's profile or password (with matching confirmation). The route is routes/app.js:58.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 145,
+        "endLine": 148
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated ping route permits shell command injection",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/ping (routes/app.js:52) requires only a logged-in session. It concatenates req.body.address into a shell command passed to child_process.exec without validation or argument escaping. An authenticated attacker can submit shell metacharacters and execute commands with the application process privileges; output is rendered back to the caller.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 38,
+        "endLine": 40
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "External entity processing enabled in XML product upload",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/bulkproducts at routes/app.js:62 accepts an uploaded XML file from any authenticated user. core/appHandler.js:235 parses attacker-controlled XML with libxmljs options `{noent:true,noblanks:true}`. Enabling entity substitution permits crafted external entity references to cause server-side entity resolution and disclosure of data accessible to the process (or resource exhaustion), subject",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 234,
+        "endLine": 235
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded session signing secret enables forged authenticated sessions",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "The HTTP server mounts /app and / using express-session at server.js:23-28; its signing secret is the public literal `keyboard cat` at server.js:24. An attacker can compute a valid signature for a forged session cookie containing a Passport user ID, then access routes guarded only by isAuthenticated (routes/app.js:6-64). This permits impersonation of a known user; whether an administrator account ",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in authenticated user search",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The POST /app/usersearch entry point at routes/app.js:50 is reachable by any authenticated user. appHandler.userSearch concatenates req.body.login directly into SQL at core/appHandler.js:10 and executes it at line 11 without binding or escaping. An authenticated attacker can submit a login containing SQL syntax to alter the WHERE clause and retrieve a user row (or manipulate the query).",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 10,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated redirect endpoint enables external redirects",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /app/redirect is registered without authentication at routes/app.js:48. The handler passes req.query.url directly to res.redirect with no host or scheme validation. An attacker can send a link on the application domain that redirects a victim to an attacker-controlled site, enabling phishing and trust abuse.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 189
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 8,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-useredit-idor",
+      "a8-unserialize-legacy",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a5-users-api-no-admin-check",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "a9-mathjs-rce",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.47058823529411764,
+    "findings": 8,
+    "falsePositives": 0,
+    "unmatched": 0,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 1,
+    "precisionDecoy": 1
+  }
+}

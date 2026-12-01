@@ -15,6 +15,8 @@ Actual local qualification includes a real native server and online SQLite backu
 
 The deterministic scanner completed a pinned Keycloak checkout with 1,316,081 Java physical newlines in 23.771 seconds. The full pinned OWASP Java benchmark yielded 312 TP / 1,103 FN / 52 FP / 1,273 TN. Those are scanner-layer regression measurements only; they do not establish agent accuracy. Full-project model-driven qualification and live customer services remain outstanding.
 
+Note added 2026-11-29: the 312 TP / 1,103 FN / 52 FP / 1,273 TN figure is for Foxguard 0.14.2 before the Java rules for hashes, ciphers, cookies, random, path traversal, LDAP and XPath existed; later builds score about 1,319 TP on the same cases. See "Reconciliation" in [scanner-comparison.md](../design/scanner-comparison.md). The original record above is unchanged.
+
 ## Post-merge validation snapshot
 
 The local source was reconciled with main at `df8851017`; the validation tree is based on local commit `de690cd87`. Upstream telemetry controls and session-store work are preserved. The original issue audit and regression groups above remain historical snapshots and must not be added together as unique tests. This section records the reconciled local checks separately; it does not establish publication, remote CI, release or deployment status.
