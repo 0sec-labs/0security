@@ -296,6 +296,8 @@ On a large repository, `--triage [model]` adds a scoring pass before the full sc
 - If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.
 - Skipped units are written to the coverage ledger as `skipped` with their score and the model (`scan <folder> --coverage` lists them), and the scan prints every decision. `--triage-min 0` undoes the skipping.
 
+**Prompt injection.** Triage reads text from the scanned repository, so an adversarial repository can try to lower a unit's score to get it skipped. Units with a pre-pass lead and entry points of the high-risk kinds are never skipped unless you pass `--triage-skip-high-risk`, but other units can be. For code you do not trust, use `--triage-min 0` (which skips nothing) or do not pass `--triage`. Each scoring call goes from the machine running the CLI to the model, with your local provider credentials, and if the call fails or is refused, the scan falls back to every unit.
+
 **Not benchmarked.** How much triage saves, and how many real findings it costs, has not been measured. Issue #822 will measure it; until then treat skipped units as unreviewed. The `--plan` figure uses assumed small-model prices, not a measurement.
 
 To review a change instead of the whole folder, pass `--diff <ref>`, for example in a pull request job:
