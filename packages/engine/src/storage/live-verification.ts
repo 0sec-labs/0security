@@ -35,11 +35,34 @@ const pathSchema = z.string().min(1).max(MAX_RECIPE_PATH)
 // A credential header carries `$NAME` (read from the environment at run time), never the secret itself: the recipe is
 // stored in the findings database and printed, so a literal token would be saved and leaked with it.
 const CREDENTIAL_HEADERS = /^(?:authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token|x-csrf-token|x-amz-security-token)$/i;
-const ENV_REFERENCE = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/;
+const ENV_REFERENCE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g;
+
+/** The variable names a header value reads: `$NAME` or `${NAME}`, alone or inside a larger value like `Bearer $NAME`. */
+export function headerEnvNames(value: string): string[] {
+  return [...value.matchAll(ENV_REFERENCE)].map(match => (match[1] ?? match[2])!);
+}
+
+/**
+ * Expand every reference in a header value through `lookup`. A `$` not followed by a name stays literal. Returns the
+ * expanded value and the names it read, so the caller can check each one before it reads the environment.
+ */
+export function expandHeaderValue(value: string, lookup: (name: string) => string): string {
+  return value.replace(ENV_REFERENCE, (_all, braced?: string, bare?: string) => lookup((braced ?? bare)!));
+}
+
+// What may surround a reference in a credential header: separators and one label per reference (`Bearer `, `session=`,
+// `; sid=`). Anything longer could be a piece of the secret itself, so `Bearer abc` and `abc$TOKEN` are refused.
+const LABEL_AROUND_REFERENCE = /^[ ;,:]*(?:[A-Za-z][A-Za-z0-9_.-]*[ =:])?$/;
+
+/** A credential value is acceptable when it reads the environment and carries no literal secret text around the references. */
+function isCredentialReference(value: string): boolean {
+  if (headerEnvNames(value).length === 0) return false;
+  return value.split(ENV_REFERENCE).filter((_part, index) => index % 3 === 0).every(literal => LABEL_AROUND_REFERENCE.test(literal));
+}
 
 const headersSchema = z.record(headerName, headerValue)
   .refine(headers => Object.keys(headers).length <= MAX_RECIPE_HEADERS, `has more than ${MAX_RECIPE_HEADERS} headers`)
-  .refine(headers => Object.entries(headers).every(([name, value]) => !CREDENTIAL_HEADERS.test(name) || ENV_REFERENCE.test(value)), "a credential header (Authorization, Cookie, API key and token headers) must be an environment reference such as $ZERO_LIVE_TOKEN, not the secret itself");
+  .refine(headers => Object.entries(headers).every(([name, value]) => !CREDENTIAL_HEADERS.test(name) || isCredentialReference(value)), "a credential header (Authorization, Cookie, API key and token headers) must be an environment reference such as $ZERO_LIVE_TOKEN or Bearer $ZERO_LIVE_TOKEN, not the secret itself");
 
 const requestShape = {
   method: z.enum(REPLAY_METHODS).default("GET"),

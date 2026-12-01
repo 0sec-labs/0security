@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import type { Finding } from "../shared/index.js";
 import { osecDB } from "./database.js";
 import { createShimmedDatabase } from "./wasm-shim.js";
-import { parseFindingLiveVerification, validateReplayRecipe } from "./live-verification.js";
+import { expandHeaderValue, headerEnvNames, parseFindingLiveVerification, validateReplayRecipe } from "./live-verification.js";
 
 const recipe = validateReplayRecipe({ path: "/a?x=1", expect: { type: "status", equals: 200 } });
 const live = { verdict: "confirmed" as const, reason: "held", target: "http://127.0.0.1:1", checkedAt: "2026-11-30T00:00:00.000Z", requests: 2 };
@@ -62,5 +62,21 @@ describe("finding live verification", () => {
         } finally { db.close(); }
       }
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("header environment references", () => {
+  const withHeader = (name: string, value: string) => () => validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 }, headers: { [name]: value } });
+  it("finds and expands references, whole or embedded", () => {
+    expect(headerEnvNames("Bearer $ZERO_LIVE_TOKEN")).toEqual(["ZERO_LIVE_TOKEN"]);
+    expect(headerEnvNames("a=${X_1}; b=$Y")).toEqual(["X_1", "Y"]);
+    expect(headerEnvNames("cost $5 and $")).toEqual([]);
+    expect(expandHeaderValue("Bearer ${T}-$U", name => ({ T: "t", U: "u" })[name]!)).toBe("Bearer t-u");
+  });
+  it("accepts a credential header only as a reference with a short label around it", () => {
+    for (const ok of ["$T", "${T}", "Bearer $T", "Bearer ${T}", "sid=$A; csrf=$B", "$A:$B"]) expect(withHeader("Authorization", ok), ok).not.toThrow();
+    for (const bad of ["Bearer abc", "abc", "abc$T", "Bearer abc $T", "$T abc", "Bearer $", ""]) expect(withHeader("Authorization", bad), bad).toThrow(/environment reference/);
+    // Other headers may carry any printable literal.
+    expect(withHeader("X-Trace", "Bearer abc")).not.toThrow();
   });
 });

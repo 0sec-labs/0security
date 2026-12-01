@@ -9,6 +9,7 @@
 import { parse as parseYaml } from "yaml";
 import { assertScopedTarget, createScopedFetch, EnterpriseEgressError, ProbeScopeError, ScopedTargetError, type ResolveHost } from "@0/engine";
 import { redactEvidence } from "@0/engine/shared/sarif-import";
+import { expandHeaderValue, headerEnvNames } from "@0/engine/storage";
 import type { FindingLiveVerification, LiveVerdict, LiveVerification, ReplayMatcher, ReplayRecipe, ReplayRequest } from "@0/engine/storage";
 
 export const TARGET_KINDS = ["preview", "staging", "local", "production"] as const;
@@ -136,8 +137,6 @@ export interface LiveRunOptions {
 
 interface Seen { status: number; headers: Headers; body: string }
 
-const headerReference = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
-
 /** Does the matcher hold on this response, and what short excerpt shows it? Pure and deterministic. */
 export function evaluateMatcher(matcher: ReplayMatcher, seen: Seen, secrets: readonly string[] = []): { held: boolean; excerpt?: string } {
   switch (matcher.type) {
@@ -228,12 +227,19 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
       for (const step of steps) {
         const headers: Record<string, string> = {};
         for (const [name, value] of Object.entries(step.request.headers ?? {})) {
-          const ref = headerReference.exec(value);
-          if (ref && !envAllowed(ref[1]!, options.allowEnv ?? [])) throw new Blocked(`header ${name} reads ${ref[1]}, which is not allowed: name it in allowEnv in the targets file or use a ${SAFE_ENV_PREFIX}* variable`);
-          const resolved = ref ? (options.env ?? process.env)[ref[1]!] : value;
-          if (resolved === undefined || resolved === "") throw new Blocked(`the environment variable ${ref?.[1]} for header ${name} is not set`);
-          if (!/^[\t\x20-\x7e]*$/.test(resolved)) throw new Blocked(`the value of ${ref?.[1]} for header ${name} is not printable ASCII on one line`);
+          // `$NAME` or `${NAME}`, alone or inside a larger value (`Bearer $ZERO_LIVE_TOKEN`). Every name must pass the same allowlist.
+          const env = options.env ?? process.env;
+          for (const ref of headerEnvNames(value)) if (!envAllowed(ref, options.allowEnv ?? [])) throw new Blocked(`header ${name} reads ${ref}, which is not allowed: name it in allowEnv in the targets file or use a ${SAFE_ENV_PREFIX}* variable`);
+          const resolved = expandHeaderValue(value, ref => {
+            const found = env[ref];
+            if (found === undefined || found === "") throw new Blocked(`the environment variable ${ref} for header ${name} is not set`);
+            if (!/^[\t\x20-\x7e]*$/.test(found)) throw new Blocked(`the value of ${ref} for header ${name} is not printable ASCII on one line`);
+            secrets.add(found);
+            return found;
+          });
           headers[name] = resolved;
+          if (resolved === "") throw new Blocked(`header ${name} has an empty value`);
+          // The whole expanded value too, so a response echoing `Bearer <token>` is stripped as one piece.
           secrets.add(resolved);
         }
         const dest = new URL(step.request.path, url);

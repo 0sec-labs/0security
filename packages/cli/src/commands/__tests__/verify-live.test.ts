@@ -182,6 +182,40 @@ describe("live verification safety", () => {
     expect(JSON.stringify(out)).not.toContain("abcdef123456789");
   });
 
+  it("expands $NAME and ${NAME} inside a larger header value under the same allowlist", async () => {
+    const env = { ZERO_LIVE_TOKEN: "live-secret-token", OPENAI_API_KEY: "sk-do-not-leak-1234567890", ALLOWED_ONE: "fine-value" };
+    const r = (value: string) => cand("a", { recipe: recipe({ path: "/echo", expect: { type: "body-contains", text: "marker" }, control: undefined, headers: { Authorization: value } }) });
+    for (const value of ["Bearer $ZERO_LIVE_TOKEN", "Bearer ${ZERO_LIVE_TOKEN}"]) {
+      const out = await runVerifyLive([], options(), harness([r(value)], { env }).deps);
+      expect(out.items[0]!.verdict).toBe("confirmed");
+      expect(hits).toEqual(["GET /echo"]);
+      hits = [];
+      // The server echoed `Bearer live-secret-token`: neither the variable's value nor the expanded header survives.
+      expect(out.items[0]!.evidence!.matched).toContain("[removed]");
+      expect(JSON.stringify(out)).not.toContain("live-secret-token");
+    }
+    for (const value of ["Bearer $OPENAI_API_KEY", "Bearer $ZERO_LIVE_TOKEN:$OPENAI_API_KEY", "Bearer ${OPENAI_API_KEY}"]) {
+      const out = await runVerifyLive([], options(), harness([r(value)], { env }).deps);
+      expect(out.items[0]).toMatchObject({ verdict: "blocked", requests: 0 });
+      expect(out.items[0]!.reason).toContain("OPENAI_API_KEY");
+      expect(JSON.stringify(out)).not.toContain("sk-do-not-leak");
+    }
+    expect(hits).toEqual([]);
+    const allowed = await runVerifyLive([], options(), harness([r("Bearer $ALLOWED_ONE")], { env, targets: `allowEnv: [ALLOWED_ONE]\n${targetsFile()}` }).deps);
+    expect(allowed.items[0]!.verdict).toBe("confirmed");
+    const unset = await runVerifyLive([], options(), harness([r("Bearer $ZERO_LIVE_MISSING")], { env }).deps);
+    expect(unset.items[0]).toMatchObject({ verdict: "blocked", requests: 0 });
+    expect(unset.items[0]!.reason).toContain("not set");
+  });
+
+  it("keeps the credential-header rule for the embedded form", () => {
+    const check = (value: string) => () => validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 }, headers: { Authorization: value } });
+    expect(check("Bearer $ZERO_LIVE_TOKEN")).not.toThrow();
+    expect(check("Bearer ${ZERO_LIVE_TOKEN}")).not.toThrow();
+    expect(() => validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 }, headers: { Cookie: "sid=$ZERO_LIVE_SID; csrf=$ZERO_LIVE_CSRF" } })).not.toThrow();
+    for (const bad of ["Bearer abc", "abc$ZERO_LIVE_TOKEN", "Bearer abc $ZERO_LIVE_TOKEN", "$ZERO_LIVE_TOKEN abc", "Bearer $", "Bearer"]) expect(check(bad), bad).toThrow(/environment reference/);
+  });
+
   it("refuses a literal credential in a recipe header", () => {
     expect(() => validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 }, headers: { Authorization: "Bearer abc" } })).toThrow(/environment reference/);
     expect(() => validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 }, headers: { Authorization: "$ZERO_LIVE_TOKEN", "X-Trace": "1" } })).not.toThrow();
@@ -212,8 +246,44 @@ describe("live verdict display", () => {
     const { livePhrase, rowLive } = await import("../../finding-verification.js");
     const stored = JSON.stringify({ live: { verdict: "not-reproduced", reason: "r", target: "https://pr-1.example.dev", checkedAt: "2026-11-30T10:00:00.000Z", requests: 1 } });
     expect(livePhrase({ liveVerification: stored })).toBe("live: not-reproduced on https://pr-1.example.dev, 2026-11-30 (not a false positive)");
-    expect(rowLive({ liveVerification: stored })?.live?.verdict).toBe("not-reproduced");
+    expect(rowLive({ liveVerification: stored })?.verdict).toBe("not-reproduced");
     expect(livePhrase({ liveVerification: null })).toBeUndefined();
     expect(livePhrase({ liveVerification: JSON.stringify({ recipe: { path: "/a", expect: { type: "status", equals: 200 } } }) })).toBeUndefined();
+  });
+});
+
+describe("live verification never leaves a finding row except as the redacted view", () => {
+  const recipeText = { path: "/internal/admin?token=zzz", headers: { "X-Internal-Key": "$ZERO_LIVE_TOKEN" }, expect: { type: "body-contains", text: "matcher-text-do-not-leak" } };
+  const stored = JSON.stringify({
+    recipe: recipeText,
+    live: { verdict: "confirmed", reason: "header X-Internal-Key reads ZERO_LIVE_TOKEN", target: "https://pr-1.example.dev", checkedAt: "2026-11-30T10:00:00.000Z", requests: 2, evidence: { attackStatus: 200, matched: `${"x".repeat(300)} Authorization: Bearer abcdefghijklmnop` } },
+  });
+  const leaks = (text: string) => ["/internal/admin", "X-Internal-Key", "matcher-text-do-not-leak", "ZERO_LIVE_TOKEN", "abcdefghijklmnop"].filter(needle => text.includes(needle));
+
+  it("projects verdict, origin, time and trimmed redacted evidence only", async () => {
+    const { rowLive } = await import("../../finding-verification.js");
+    const view = rowLive({ liveVerification: stored })!;
+    expect(view).toMatchObject({ verdict: "confirmed", target: "https://pr-1.example.dev", checkedAt: "2026-11-30T10:00:00.000Z", evidence: { attackStatus: 200 } });
+    expect(Object.keys(view).sort()).toEqual(["checkedAt", "evidence", "target", "verdict"]);
+    expect(view.evidence!.matched!.length).toBeLessThanOrEqual(200);
+    expect(leaks(JSON.stringify(view))).toEqual([]);
+    // A recipe with no verdict shows nothing at all.
+    expect(rowLive({ liveVerification: JSON.stringify({ recipe: recipeText }) })).toBeUndefined();
+  });
+
+  it("is dropped from the web console row and replaced by the view", async () => {
+    const { normalizeFinding } = await import("../../web/dashboard-summaries.js");
+    const out = normalizeFinding({ id: "f1", scanId: "s1", title: "t", evidenceResponse: "", liveVerification: stored } as never) as unknown as Record<string, unknown>;
+    expect(out).not.toHaveProperty("liveVerification");
+    expect(out.live).toMatchObject({ verdict: "confirmed", target: "https://pr-1.example.dev" });
+    expect(leaks(JSON.stringify(out))).toEqual([]);
+    expect((normalizeFinding({ id: "f2", scanId: "s1", title: "t", evidenceResponse: "" } as never) as unknown as Record<string, unknown>).live).toBeNull();
+  });
+
+  it("is not carried into the Finding that exports and reports are built from", async () => {
+    const { findingFromRow } = await import("../../state/findings-data.js");
+    const finding = findingFromRow({ id: "f1", templateId: "t", title: "t", description: "d", severity: "high", category: "c", status: "open", timestamp: 1, evidenceRequest: "", evidenceResponse: "", liveVerification: stored } as never);
+    expect(leaks(JSON.stringify(finding))).toEqual([]);
+    expect(JSON.stringify(finding)).not.toContain("liveVerification");
   });
 });
