@@ -51,7 +51,9 @@ export interface InventorySummary {
   /** The largest top-level directories: path, source files, entry points. */
   directories: Array<{ path: string; files: number; entryPoints: number }>;
   /** What was left out of the inventory, and why. */
-  skipped: { tooLarge: string[]; unreadable: number; walkLimit: boolean; unitLimit: boolean };
+  skipped: { tooLarge: string[]; unreadable: number; walkLimit: boolean; unitLimit: boolean;
+    /** Counts the lists above cannot give: all too-large files (the list keeps 50), files past the entry-point limit, files past the read-bytes limit. */
+    tooLargeCount?: number; unitLimitFiles?: number; byteLimitFiles?: number };
 }
 
 export interface Inventory { units: InventoryUnit[]; summary: InventorySummary }
@@ -120,7 +122,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   const maxEntryUnits = options.maxEntryUnits ?? 3000;
   const otherChunk = Math.max(1, options.otherChunk ?? 25);
   let bytesLeft = options.maxTotalBytes ?? 96 * 1024 * 1024;
-  const summary: InventorySummary = { sourceFiles: 0, entryPoints: 0, otherUnits: 0, byKind: {}, directories: [], skipped: { tooLarge: [], unreadable: 0, walkLimit: false, unitLimit: false } };
+  const summary: InventorySummary = { sourceFiles: 0, entryPoints: 0, otherUnits: 0, byKind: {}, directories: [], skipped: { tooLarge: [], unreadable: 0, walkLimit: false, unitLimit: false, tooLargeCount: 0, unitLimitFiles: 0, byteLimitFiles: 0 } };
   const files = walk(root, { maxFiles, maxFileBytes, ...(options.only ? { only: options.only } : {}) }, summary);
   summary.sourceFiles = files.length;
 
@@ -138,9 +140,10 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
     bump(file.path, false);
     const ext = extname(file.path).slice(1).toLowerCase();
     const found: InventoryUnit[] = [];
-    if (file.size > maxFileBytes) { summary.skipped.tooLarge.push(file.path); unmatched.push(file.path); continue; }
+    if (file.size > maxFileBytes) { summary.skipped.tooLarge.push(file.path); summary.skipped.tooLargeCount = (summary.skipped.tooLargeCount ?? 0) + 1; unmatched.push(file.path); continue; }
     if (file.size > bytesLeft || entries.length >= maxEntryUnits) {
-      if (entries.length >= maxEntryUnits) summary.skipped.unitLimit = true;
+      if (entries.length >= maxEntryUnits) { summary.skipped.unitLimit = true; summary.skipped.unitLimitFiles = (summary.skipped.unitLimitFiles ?? 0) + 1; }
+      else summary.skipped.byteLimitFiles = (summary.skipped.byteLimitFiles ?? 0) + 1;
       unmatched.push(file.path);
       continue;
     }

@@ -15,6 +15,7 @@ export function toNativeToolDef(tool: ToolDefinition): NativeToolDef {
   for (const [key, param] of Object.entries(tool.parameters)) {
     const prop: Record<string, unknown> = { type: param.type, description: param.description };
     if (param.enum) prop.enum = param.enum;
+    if (param.pattern) prop.pattern = param.pattern;
     if (param.items) prop.items = param.items;
     if (param.properties) prop.properties = param.properties;
     if (param.required) prop.required = param.required;

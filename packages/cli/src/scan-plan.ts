@@ -5,6 +5,7 @@
 import { isEntryPointKind, planBatches, UNIT_KINDS, type Inventory, type InventoryUnit } from "@0/engine";
 import type { ScanTierInfo } from "@0/engine/shared";
 import { shouldBatch } from "./scan-batched.js";
+import { coverageFacts, coverageLines, coverageVerdict, type CoverageFacts } from "./scan-coverage-gate.js";
 
 /** About $0.28 for 8 batches of one fixture (docs/design/benchmark.md, batched scans on medium-app): $0.035 a batch. */
 export const MEASURED_USD_PER_BATCH = 0.035;
@@ -59,6 +60,8 @@ export interface ScanPlan {
   budgetUsd: number;
   estimate: { lowUsd: number; highUsd: number; threads: number; verdict: BudgetVerdict; basis: string };
   notes: string[];
+  /** What the inventory left out, and whether `--min-coverage` would refuse the scan. */
+  coverage: CoverageFacts & { minCoverage?: number; gate?: "pass" | "refuse" };
   /** The module map: one row per build module (Maven or Gradle) when the folder has more than one, in the order its batches run. */
   modules?: ModuleRow[];
   ownership?: Array<{ owners: string[]; batches: number }>;
@@ -66,7 +69,7 @@ export interface ScanPlan {
   tier?: ScanTierInfo;
 }
 
-export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo }
+export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo; minCoverage?: number }
 
 /** The module map of a plan: files, entry points and batches per module. Empty when the plan was not split by module. */
 export function moduleRows(batches: ReadonlyArray<{ module?: string; units: readonly InventoryUnit[] }>): ModuleRow[] {
@@ -104,6 +107,7 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
   const estimate = estimateCost(threads, wouldBatch, options.budgetUsd);
   const byKind: Record<string, number> = {};
   for (const kind of UNIT_KINDS) if (kind !== "other" && summary.byKind[kind]) byKind[kind] = summary.byKind[kind]!;
+  const facts = coverageFacts(inventory);
   const notes: string[] = [];
   if (summary.skipped.walkLimit) notes.push("The folder has more files than the inventory walks; later files are not counted.");
   if (summary.skipped.unitLimit) notes.push("The entry-point limit was reached; the files after it fall into groups of other files.");
@@ -114,6 +118,7 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
     batchSize: options.batchSize, batchCount, batchesMode: options.batchesMode, wouldBatch, autoWouldBatch, budgetUsd: options.budgetUsd,
     estimate: { lowUsd: Number(estimate.lowUsd.toFixed(4)), highUsd: Number(estimate.highUsd.toFixed(4)), threads, verdict: estimate.verdict, basis: estimate.basis },
     notes,
+    coverage: { ...facts, ...(options.minCoverage !== undefined ? { minCoverage: options.minCoverage, gate: facts.coveragePercent >= options.minCoverage ? "pass" as const : "refuse" as const } : {}) },
     ...(modules.length > 1 ? { modules } : {}),
     ...(options.ownersOf ? { ownership: [...ownership.values()] } : {}),
     ...(options.tier ? { tier: options.tier } : {}),
@@ -133,6 +138,8 @@ export function planText(plan: ScanPlan): string {
     `Source files: ${plan.sourceFiles}`,
     `Entry points: ${plan.entryPoints}${kinds ? ` (${kinds})` : ""}`,
     `Other units: ${plan.otherUnits} group${plan.otherUnits === 1 ? "" : "s"} of files no entry-point pattern matched`,
+    ...coverageLines(plan.coverage),
+    ...(plan.coverage.minCoverage !== undefined ? [coverageVerdict(plan.coverage, plan.coverage.minCoverage)!] : []),
     `Batches: ${plan.batchCount} at --batch-size ${plan.batchSize}`,
     `--batches auto ${plan.autoWouldBatch ? "would batch this folder" : "would run this folder as one thread"}${plan.batchesMode !== "auto" ? `; --batches ${plan.batchesMode} ${plan.wouldBatch ? "batches it" : "keeps one thread"}` : ""}`,
   ];

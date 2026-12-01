@@ -337,4 +337,6 @@ export * from "./redteam/index.js";
 export { MODEL_FILE_EXTENSIONS, modelScanToSarif, scanModelFile, scanModelPath } from "./modelscan/index.js";
 export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOptions, ModelScanReport, ModelVerdict } from "./modelscan/index.js";
 
+export { detectFrameworks } from "./agent/skills/framework-detection.js";
+export type { DetectedFramework } from "./shared/scan-prompt.js";
 export { buildInventory, planBatches, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";

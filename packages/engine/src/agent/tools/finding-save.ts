@@ -14,7 +14,7 @@ import { classifyFinding } from "../../shared/finding-category.js";
 import { isRepoRelativePath, isSuggestionAcceptable, parseFixExplanation, probeFileRefTarget } from "../../findings-parser.js";
 import { extractPocStepsFromProse } from "../poc-steps-from-prose.js";
 import { computeFindingConfidence } from "../finding-confidence.js";
-import { validateFindingDraft, type FindingDraft } from "../finding-validator.js";
+import { validateFindingCategory, validateFindingDraft, type FindingDraft } from "../finding-validator.js";
 import { findMatchingFindingCandidate } from "../tools-helpers.js";
 import type { ToolContext, ToolResult } from "../types.js";
 import { inlineImpactAssessmentSchema } from "./agent-args.js";
@@ -111,6 +111,8 @@ export function validateFindingSubmission(args: Record<string, unknown>, ctx: To
     cvss: typeof args.cvss === "string" ? args.cvss : undefined,
     cvssScore:
       typeof args.cvss_score === "number" ? args.cvss_score : undefined,
+    // A non-string category is passed through so the validator reports it instead of classifyFinding hiding it.
+    category: args.category as string | undefined,
     evidence: sourcePath
       ? [...evidencePaths, { path: sourcePath }]
       : evidencePaths,
@@ -122,6 +124,10 @@ export function validateFindingSubmission(args: Record<string, unknown>, ctx: To
     if (!validation.ok) {
       return buildValidationFailureResult(validation.errors);
     }
+  } else {
+    // No workspace means no evidence-path guard, but the category rule still applies.
+    const categoryErrors = validateFindingCategory(draft.category);
+    if (categoryErrors.length > 0) return buildValidationFailureResult(categoryErrors);
   }
   return { sourcePath, fixExplanation, draft };
 }
@@ -132,7 +138,7 @@ export function buildFinding(args: Record<string, unknown>): Finding {
   const description = (args.description as string) ?? "";
   const title = (args.title as string) ?? "Untitled finding";
   // The model's category is mapped to ours: an alias becomes its category, and a catch-all such as missing-validation
-  // is refined by the CWE or the title. The label the model gave is kept, never rejected (shared/finding-category.ts).
+  // is refined by the CWE or the title. The label the model gave is kept (shared/finding-category.ts). New labels are validated above, so only the canonical ids and other-<slug> reach here.
   const { category, unknownLabel, refinedFrom } = classifyFinding({ category: args.category, title, description, cwe: args.cwe });
   const categoryLabel = unknownLabel ?? refinedFrom;
   const finding: Finding = {

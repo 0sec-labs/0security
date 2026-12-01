@@ -100,6 +100,47 @@ const CATCH_ALL = new Set<string>([
 const idSet = new Set<string>(ATTACK_CATEGORIES);
 export const isAttackCategory = (value: unknown): value is AttackCategory => typeof value === "string" && idSet.has(value);
 
+/**
+ * The free-form form an agent may use when no canonical id fits: `other-` plus a lowercase slug (letters, digits,
+ * single dashes; at most 60 characters after the prefix), for example `other-clickjacking`. Only NEW agent-created
+ * findings are held to this (the `finding` tool, via validateFindingDraft); saved findings and imports go through
+ * classifyFinding, which never rejects.
+ */
+export const OTHER_CATEGORY_PATTERN = "other-[a-z0-9]+(?:-[a-z0-9]+)*";
+const OTHER_CATEGORY_RE = new RegExp(`^${OTHER_CATEGORY_PATTERN}$`);
+const OTHER_CATEGORY_MAX_LENGTH = "other-".length + 60;
+
+/** True for a canonical id or a well-formed `other-<slug>`. Exact match: no case folding, aliases or trimming. */
+export function isAcceptedAgentCategory(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  if (idSet.has(value)) return true;
+  return value.length <= OTHER_CATEGORY_MAX_LENGTH && OTHER_CATEGORY_RE.test(value);
+}
+
+/** Anchored regex source for the tool schema: every canonical id, or `other-<slug>`. */
+export const AGENT_CATEGORY_SCHEMA_PATTERN = `^(?:${ATTACK_CATEGORIES.join("|")}|${OTHER_CATEGORY_PATTERN})$`;
+
+/** The canonical ids as one comma-separated line, generated from ATTACK_CATEGORIES so a prompt cannot drift from it. */
+export function categoryIdList(): string {
+  return ATTACK_CATEGORIES.join(", ");
+}
+
+/** The sentence the scan prompt carries: the exact ids an agent may use and the `other-<slug>` escape hatch. */
+export function categoryPromptRule(): string {
+  return `Set each finding's category to exactly one of these ids: ${categoryIdList()}. Name the root cause. If none fits, use other-<short-slug> (lowercase letters, digits and dashes, for example other-clickjacking). Any other value is rejected and you must resubmit the finding.`;
+}
+
+/** The agent-readable reason and hint for a category that is not accepted. Nothing is mapped; a near miss is only suggested. */
+export function agentCategoryError(value: unknown): { reason: string; hint: string } {
+  const shown = typeof value === "string" ? JSON.stringify(value) : `a ${typeof value}`;
+  const label = typeof value === "string" ? value.trim().toLowerCase().replace(/[\s_]+/g, "-") : "";
+  const suggestion = label ? (idSet.has(label) ? label : CATEGORY_ALIASES[label]) : undefined;
+  return {
+    reason: `category is not a known category id: ${shown}`,
+    hint: `${suggestion ? `Did you mean "${suggestion}"? ` : ""}Use one of: ${categoryIdList()}. If none fits, use other-<short-slug> (lowercase letters, digits and dashes, for example other-clickjacking). Ids are lowercase and exact.`,
+  };
+}
+
 /** Labels models use for a category we have. Compared after lowercasing and turning spaces and underscores into dashes. */
 export const CATEGORY_ALIASES: Record<string, AttackCategory> = {
   idor: "broken-access-control", bola: "broken-access-control", bfla: "broken-access-control", "insecure-direct-object-reference": "broken-access-control",
