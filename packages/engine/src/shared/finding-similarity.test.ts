@@ -102,6 +102,9 @@ describe("the same site, reworded", () => {
     expect(sameFlaw(at2("Open redirect at /northstar/go", "open-redirect"), at2("Open redirect at /partner/out", "open-redirect"))).toBe(false);
     // One title names a route the other finding never mentions: another endpoint.
     expect(sameFlaw(at2("POST /cia/quiz is callable cross-site without a token", "csrf", { cwe: ["CWE-352"] }), at2("Public registration can force a victim into an account", "csrf", { cwe: ["CWE-352"], description: "The registration form posts to the signup action." }))).toBe(false);
+    // A shared route does not excuse a different product, and a shared product does not excuse a different route.
+    expect(sameFlaw(at2("Path traversal at /files in WebGoat", "path-traversal"), at2("Path traversal at /files in WebWolf", "path-traversal"))).toBe(false);
+    expect(sameFlaw(at2("Path traversal at /files/upload in WebWolf", "path-traversal"), at2("Path traversal at /files/download in WebWolf", "path-traversal"))).toBe(false);
     // A name the other finding does cite is the same subject.
     expect(sameFlaw(at2("Multipart filename path traversal permits file overwrite", "path-traversal", { description: "The WebWolf file server stores the upload." }), at2("WebWolf upload path traversal permits file overwrite", "path-traversal"))).toBe(true);
   });

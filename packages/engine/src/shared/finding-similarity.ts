@@ -122,28 +122,39 @@ const PRODUCT_NAME = /\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b/g;
  * Two findings whose titles name different subjects are about different endpoints or products, whatever else they share.
  */
 export function namedSubjects(title: string): Set<string> {
-  const out = new Set<string>();
-  for (const match of title.matchAll(ROUTE)) out.add(match[1]!.toLowerCase().replace(/\/+$/, ""));
-  for (const match of title.matchAll(PRODUCT_NAME)) out.add(match[0].toLowerCase());
-  return out;
+  const { routes, names } = subjectClasses(title);
+  return new Set([...routes, ...names]);
+}
+function subjectClasses(title: string): { routes: Set<string>; names: Set<string> } {
+  const routes = new Set<string>(), names = new Set<string>();
+  for (const match of title.matchAll(ROUTE)) routes.add(match[1]!.toLowerCase().replace(/\/+$/, ""));
+  for (const match of title.matchAll(PRODUCT_NAME)) names.add(match[0].toLowerCase());
+  return { routes, names };
 }
 
 /** What is compared about one finding, worked out once. */
-export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string>; code: Set<string>; subjects: Set<string>; text: string }
+export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string>; code: Set<string>; subjects: Set<string>; classes: { routes: Set<string>; names: Set<string> }; text: string }
 export function prepareFlaw(input: SimilarityInput): PreparedFlaw {
   const text = [input.location?.path, input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n").toLowerCase();
-  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title), code: codeTokens([input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n")), subjects: namedSubjects(input.title), text };
+  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title), code: codeTokens([input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n")), subjects: namedSubjects(input.title), classes: subjectClasses(input.title), text };
 }
 /**
  * Titles that name different endpoints or products are different findings. A subject only one title names must at least
  * appear in the other finding's file path, description or evidence, or the two are about different things.
  */
 function subjectsConflict(a: PreparedFlaw, b: PreparedFlaw): boolean {
-  if (!a.subjects.size && !b.subjects.size) return false;
-  for (const subject of a.subjects) if (b.subjects.has(subject)) return false;
-  if (a.subjects.size && b.subjects.size) return true;
-  const [named, other] = a.subjects.size ? [a, b] : [b, a];
-  return ![...named.subjects].some(subject => other.text.includes(subject));
+  // Routes and product names are separate classes: a shared route does not excuse a different product, nor the reverse.
+  for (const kind of ["routes", "names"] as const) {
+    const left = a.classes[kind], right = b.classes[kind];
+    if (left.size && right.size) {
+      const onlyLeft = [...left].some(subject => !right.has(subject)), onlyRight = [...right].some(subject => !left.has(subject));
+      if (onlyLeft && onlyRight) return true;
+    } else if (left.size || right.size) {
+      const [named, other] = left.size ? [left, b] : [right, a];
+      if (![...named].some(subject => other.text.includes(subject))) return true;
+    }
+  }
+  return false;
 }
 const jaccard = <T,>(x: ReadonlySet<T>, y: ReadonlySet<T>): number => {
   if (!x.size || !y.size) return 0;
