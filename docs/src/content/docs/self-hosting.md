@@ -386,7 +386,7 @@ sha256sum --check --ignore-missing checksums.txt
 
 On macOS use `shasum -a 256 --check --ignore-missing checksums.txt` instead.
 
-The install script does the same for you. When `gh` is installed and logged in it verifies the `checksums.txt` attestation before it trusts any hash, and it prints a clear note and falls back to the plain `checksums.txt` check when `gh` is missing. Set `INSTALL_ATTESTATION=require` to fail instead of falling back, or `INSTALL_ATTESTATION=0` to skip the attestation on an air-gapped host or an internal mirror. Neither setting disables the checksum comparison. The FoxGuard companion is always checked against a SHA-256 pinned in the install script.
+The install script does the same for you. When `gh` is installed and logged in it verifies the `checksums.txt` attestation before it trusts any hash, and it prints a clear note and falls back to the plain `checksums.txt` check when `gh` is missing. Set `INSTALL_ATTESTATION=require` to fail instead of falling back, or `INSTALL_ATTESTATION=0` to skip the attestation on an air-gapped host or an internal mirror. Neither setting disables the checksum comparison. The FoxGuard companion is checked against its entry in the same `checksums.txt`. To pin a version, see [Install a specific version](/#install-a-specific-version).
 
 ### Verify the signature
 

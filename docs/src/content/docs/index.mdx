@@ -45,6 +45,46 @@ import { Tabs, TabItem, Steps, CardGrid, LinkCard } from "@astrojs/starlight/com
   </TabItem>
 </Tabs>
 
+### Install a specific version
+
+The command above installs the latest release. To pin a version, point the installer at that release's download folder:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
+  | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/vX.Y.Z bash
+```
+
+Replace `vX.Y.Z` with a tag from the [releases page](https://github.com/0sec-labs/0security/releases). A mistyped version stops with one installer line that names the file and the release URL it could not download, and curl's own message stays above that line. These settings change the install:
+
+| Setting | Effect |
+| --- | --- |
+| `RELEASE_BASE_URL` | Where the installer downloads `checksums.txt` and the binaries. Use a release folder as above, or an internal mirror. |
+| `INSTALL_DIR` | Where the binaries go. Default `~/.0/bin`. It is created only after the checksums and signature checks pass. |
+| `INSTALL_ATTESTATION=require` | Fail unless an authenticated `gh` (2.49 or newer) verifies the GitHub build-provenance attestation of `checksums.txt`. By default the check runs when `gh` is available and is skipped with a note when it is not. `0` skips it. |
+| `INSTALL_SIGNATURE=require` | Fail unless `cosign` verifies the Sigstore signature of `checksums.txt` against this repository's release workflow. By default the check runs when `cosign` is installed and the release has a bundle, and is skipped with a note otherwise. `0` skips it. |
+
+The checksum of every binary is always compared with `checksums.txt`. That file comes from the same server as the binary, so only the attestation and the signature show that it came from this repository's release workflow. The last line of the installer says exactly which checks ran, for example `checksum verified; signature and attestation not verified`. See [Verify a release](/self-hosting/#verify-a-release) for the manual commands. The pinned CI examples in [CI](/ci/) use the same `RELEASE_BASE_URL`.
+
+### What the installer changes
+
+- It writes `0security`, the alias `0` and, unless `INSTALL_FOXGUARD=0`, `foxguard` (with a `.foxguard.sha256` record) into the install folder.
+- It appends a block to `~/.profile` and, depending on your shell, to `~/.zshrc` (zsh) or `~/.bashrc` plus `~/.bash_profile` or `~/.bash_login` if one exists (bash). Running it again does not add the block twice.
+- With `cosign`, the signature check makes cosign write `~/.sigstore`. With `gh`, the attestation check may make `gh` create its own cache and configuration folders. The installer does not manage either.
+
+### Uninstall
+
+There is no uninstall command. Remove these by hand:
+
+1. The install folder, `~/.0/bin` or your `INSTALL_DIR`: `rm -rf ~/.0/bin`. Only remove a custom `INSTALL_DIR` if it holds nothing else.
+2. The block the installer appended to `~/.profile`, to `~/.zshrc` or `~/.bashrc`, and to `~/.bash_profile` or `~/.bash_login` if they have it. It is these two lines, with the folder you installed to:
+
+   ```bash
+   # 0.security CLI
+   export PATH='/home/you/.0/bin':"$PATH"
+   ```
+
+3. `~/.sigstore`, if cosign created it. Other tools may use it too, so check first.
+
 ## Update
 
 0 checks GitHub for a new release when it starts in a terminal, at most once a day, and installs it. A console that stays open checks every six hours and shows an update card with **Update and restart**. To change this, open **Settings → Updates** and choose `off`, `notify` or `automatic`. See [Update checks](/configuration/#update-checks).

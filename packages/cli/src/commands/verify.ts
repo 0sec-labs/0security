@@ -7,11 +7,11 @@
  * false-positive verdict that cites a concrete control, that the thread is highly confident in, and whose claim matched
  * the code.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
-import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
+import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
@@ -19,6 +19,8 @@ import { resolveFindingId, shortFindingId } from "../finding-id.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
 import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
+import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport } from "../live-verify.js";
+import type { ResolveHost } from "@0/engine";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { asJson, finishedThread } from "./thread-output.js";
@@ -37,6 +39,8 @@ export interface VerifyCandidate {
   scanId: string; status: string; triage: string; timestamp: number;
   path?: string; startLine?: number; endLine?: number; impact?: string;
   verification?: FindingModelVerification;
+  /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
+  live?: FindingLiveVerification;
   /** The stored root cause, when the finding has one. */
   rootCause?: RootCause;
   /** Set when this finding is itself a variant of another: it is never the start of a hunt. */
@@ -47,6 +51,13 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
   out(text: string): void;
   loadCandidates(dbPath: string | undefined): VerifyCandidate[];
   save(candidate: VerifyCandidate, record: FindingModelVerification): void;
+  /** Store a replay recipe and/or live verdict next to the finding (`--live`). Never touches the static verdict. */
+  saveLive?(candidate: VerifyCandidate, patch: FindingLiveVerification): void;
+  /** Read a small text file (the targets file, a recipe). */
+  readText?(path: string): string;
+  /** Replaces DNS for the live target, for tests. */
+  liveResolve?: ResolveHost;
+  env?: NodeJS.ProcessEnv;
   /** Suppress the finding's family with a note, the way `0 findings suppress` does. */
   suppress(candidate: VerifyCandidate, note: string): void;
   /** Is there a file or folder at this path inside the folder? Never follows the path out of it. */
@@ -60,6 +71,8 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
 
 export interface VerifyOptions extends ConsoleTransportOptions {
   folder?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
+  /** `--live`: replay recipes against this running preview instead of the code-only check. */
+  live?: string; targets?: string; allowProduction?: string; acknowledgeHost?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; format?: string;
 }
 
@@ -111,6 +124,7 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
         try { impact = row.impactAssessment ? attackerImpactSentence({ impactAssessment: JSON.parse(String(row.impactAssessment)), category: String(row.category) }) : undefined; } catch { /* unreadable assessment: no impact text */ }
         const verification = db.getFindingModelVerification(id);
         const rootCause = db.getFindingRootCause(id);
+        const live = db.getFindingLiveVerification(id);
         out.push({
           id, dbPath: path, fingerprint: String(row.fingerprint ?? id), title: String(row.title), severity: String(row.severity), category: String(row.category),
           tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""), scanId: String(row.scanId), status: String(row.status),
@@ -119,6 +133,7 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
           ...(impact ? { impact } : {}),
           ...(verification ? { verification } : {}),
           ...(rootCause ? { rootCause } : {}),
+          ...(live ? { live } : {}),
           ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         });
       }
@@ -135,6 +150,11 @@ export const defaultVerifyDeps: VerifyDeps = {
     const db = new osecDB(candidate.dbPath);
     try { db.setFindingModelVerification(candidate.id, record); } finally { db.close(); }
   },
+  saveLive(candidate, patch) {
+    const db = new osecDB(candidate.dbPath);
+    try { db.setFindingLiveVerification(candidate.id, patch); } finally { db.close(); }
+  },
+  readText: path => readFileSync(path, "utf8"),
   suppress(candidate, note) {
     const db = new osecDB(candidate.dbPath);
     try { db.updateFindingTriage(candidate.id, "suppressed", note); } finally { db.close(); }
@@ -251,6 +271,51 @@ async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
   return { id, ...(done.reply ? { reply: done.reply } : {}), ...(done.error ? { error: done.error } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}), budgetExhausted: asJson(done.session).costCeilingExceeded === true, timedOut };
+}
+
+const MAX_LIVE_FILE_BYTES = 256 * 1024;
+
+/**
+ * `--live`: no thread, no model. Replays the recipes of the selected findings against one listed target and stores a
+ * live verdict apart from the static one.
+ */
+export async function runVerifyLive(ids: string[], options: VerifyOptions, deps: VerifyDeps): Promise<LiveReport> {
+  const conflicting = (["apply", "force", "dryRun"] as const).filter(name => options[name]);
+  if (conflicting.length) throw new UsageError(`--live does not take ${conflicting.map(name => `--${name === "dryRun" ? "dry-run" : name}`).join(", ")}.`);
+  if (!options.targets) throw new UsageError("--live needs --targets <file>: the file that lists the origins you may test.");
+  if (options.computer || options.engineUrl) throw new UsageError("0security findings verify --live reads findings on this machine; run it against the local console.");
+  const read = deps.readText ?? ((path: string) => readFileSync(path, "utf8"));
+  const readLimited = (what: string, path: string): string => {
+    let text: string;
+    try { text = read(path); } catch (error) { throw new UsageError(`Could not read ${what} ${path}: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`); }
+    if (Buffer.byteLength(text) > MAX_LIVE_FILE_BYTES) throw new UsageError(`${what} ${path} is larger than ${MAX_LIVE_FILE_BYTES / 1024} KiB.`);
+    return text;
+  };
+  let target: ReturnType<typeof selectTarget>;
+  let allowEnv: string[] = [];
+  try { const file = parseTargetsFile(readLimited("the targets file", options.targets)); allowEnv = file.allowEnv; target = selectTarget(file.targets, options.live!, options.allowProduction); }
+  catch (error) { throw error instanceof LiveUsageError ? new UsageError(error.message) : error; }
+
+  let recipe: ReturnType<typeof validateReplayRecipe> | undefined;
+  if (options.recipe) {
+    if (ids.length !== 1) throw new UsageError("--recipe attaches a recipe to one finding: name exactly one finding.");
+    let raw: unknown;
+    try { raw = JSON.parse(readLimited("the recipe", options.recipe)); } catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`The recipe ${options.recipe} is not valid JSON.`); }
+    try { recipe = validateReplayRecipe(raw); } catch (error) { throw error instanceof RecipeError ? new UsageError(error.message) : error; }
+  }
+
+  const { run } = select(deps.loadCandidates(options.dbPath), ids, { ...options, force: true });
+  if (recipe) { run[0]!.live = { ...run[0]!.live, recipe }; deps.saveLive?.(run[0]!, { recipe }); }
+  const withRecipe = run.filter(c => c.live?.recipe);
+  if (ids.length && withRecipe.length < run.length) throw new UsageError(`Finding ${shortFindingId(run.find(c => !c.live?.recipe)!.id)} has no replay recipe. Attach one with --recipe <file>.`);
+  const limit = options.limit === undefined ? Infinity : parseNumber("--limit", options.limit, n => Number.isInteger(n) && n >= 1, "a whole number of at least 1");
+  const chosen: LiveCandidate[] = withRecipe.slice(0, limit).map(c => ({ id: c.id, title: c.title, severity: c.severity, recipe: c.live!.recipe! }));
+  const byId = new Map(withRecipe.map(c => [c.id, c]));
+  return runLiveVerification(chosen, {
+    target, allowEnv, ...(options.allowProduction !== undefined ? { allowProduction: options.allowProduction } : {}), ...(options.acknowledgeHost !== undefined ? { acknowledgeHost: options.acknowledgeHost } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.liveResolve ? { resolve: deps.liveResolve } : {}),
+    sleep: deps.sleep, now: deps.now,
+    save: (candidate, record) => deps.saveLive?.(byId.get(candidate.id)!, { live: record }),
+  });
 }
 
 export async function runVerify(ids: string[], options: VerifyOptions, deps: VerifyDeps, preset?: { client: ConsoleClient }): Promise<VerifyReport> {
@@ -450,13 +515,24 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--timeout <seconds>", "Maximum seconds to wait for one thread", "600")
     .option("--no-variants", "Do not hunt for the same bug at other sites after a true-positive verdict")
     .option("--variant-budget <usd>", "Spend cap for each variant hunt, in USD", String(DEFAULT_VARIANT_BUDGET_USD))
+    .option("--live <url>", "Instead of the code check, replay each finding's recipe against this running preview (GET, HEAD, OPTIONS only; no model) and record a live verdict; needs --targets")
+    .option("--targets <file>", "With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production")
+    .option("--allow-production <host>", "With --live: name a production target for this run by typing its exact host; production is refused otherwise")
+    .option("--acknowledge-host <host>", "With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag")
+    .option("--recipe <file>", "With --live and one finding: attach this JSON replay recipe to the finding first")
     .option("--dry-run", "List what would be checked and skipped; change nothing")
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"])))
-    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
+    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
     .action(async (findings: string[], options: VerifyOptions, command: Command) => {
       const json = options.format === "json";
       const err = (text: string) => process.stderr.write(`${text}\n`);
       try {
+        if (options.live !== undefined) {
+          const live = await runVerifyLive(findings ?? [], applyWorkflowDefaults("verify", options, command), deps);
+          deps.out(json ? JSON.stringify(live, null, 2) : renderLiveReport(live));
+          process.exitCode = live.counts.blocked > 0 ? 1 : 0;
+          return;
+        }
         const report = await runVerify(findings ?? [], applyWorkflowDefaults("verify", options, command), { ...deps, err: json ? err : deps.err });
         deps.out(json ? JSON.stringify(report, null, 2) : renderVerifyReport(report));
         process.exitCode = report.stoppedReason === BUDGET_SPENT ? 3 : report.failed > 0 || report.stoppedReason || report.items.some(i => i.result === "verified" && i.reasoning?.startsWith("no verdict returned")) ? 1 : 0;

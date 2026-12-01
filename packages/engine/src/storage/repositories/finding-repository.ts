@@ -8,6 +8,7 @@ import { findingStatuses, type FindingStatusDB } from "../schema.js";
 import { iterateLatestFindingMetadata, getFindingFamilyMetadata, selectFindingFamiliesBySeverity, selectFindingsBySeverity, type RankedFindingOptions } from "../finding-priority.js";
 import { parseExecutedPoc, type ExecutedPoc } from "../../shared/executed-poc.js";
 import { parseFindingReproduction, parseReproductionResult, type FindingReproduction } from "../../shared/reproduction.js";
+import { parseFindingLiveVerification, serializeFindingLiveVerification, type FindingLiveVerification } from "../live-verification.js";
 import { buildFindingFingerprint, type PersistedFindingReviewFields, type FindingModelVerification, parseFindingModelVerification, serializeFindingModelVerification, serializeFindingReproduction, serializeExecutedPoc, serializeFindingSourceVerification, serializeFindingVerificationResult, serializeFindingReviewAnnotation, restoreFindingReviewFields, deriveEvidenceFromPocSteps, normalizeWorkflowStatus, type WorkflowStatus } from "../finding-helpers.js";
 import { parseStoredRootCause } from "../../shared/root-cause.js";
 import type { RootCause } from "../../shared/index.js";
@@ -219,6 +220,22 @@ export class FindingRepository extends Repository {
   setFindingModelVerification(findingId: string, verification: FindingModelVerification): void {
     const result = this.db.update(schema.findings)
       .set({ modelVerification: serializeFindingModelVerification(verification) })
+      .where(eq(schema.findings.id, findingId)).run();
+    if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
+  }
+
+
+  /** The replay recipe and live verdict of a finding (`findings verify --live`). Either part may be absent. */
+  getFindingLiveVerification(findingId: string): FindingLiveVerification | undefined {
+    return parseFindingLiveVerification(this.owner.getFinding(findingId)?.liveVerification);
+  }
+
+
+  /** Merge a recipe and/or a live verdict into the finding's live record. Touches no other column, and never the static verdict. */
+  setFindingLiveVerification(findingId: string, patch: FindingLiveVerification): void {
+    const next = { ...this.getFindingLiveVerification(findingId), ...patch };
+    const result = this.db.update(schema.findings)
+      .set({ liveVerification: serializeFindingLiveVerification(next) })
       .where(eq(schema.findings.id, findingId)).run();
     if (result.changes === 0) throw new Error(`Finding ${findingId} not found`);
   }

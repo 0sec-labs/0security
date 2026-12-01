@@ -3,6 +3,7 @@ import { ciReportProvenance } from '../ci-report-provenance.js';
 import { parseFindingBusinessContext } from "@0/engine/shared";
 import { ImpactAssessmentSchema } from "@0/engine/shared";
 import { rowExecutedPoc, rowReproduction } from "../finding-reproduction.js";
+import { rowLive } from "../finding-verification.js";
 import { createPresentationEvent, type FindingTriageStatus, type PresentationEvent, type PresentationSource } from "@0/engine/shared";
 import { readToolCallNames } from "@0/engine";
 
@@ -36,6 +37,8 @@ export type DBFindingRow = {
   reproduction?: unknown;
   /** Stored text on the way in; the parsed record (or a derived static-only one) after normalizeFinding. */
   executedPoc?: unknown;
+  /** The stored replay recipe and live verdict. Never sent on: normalizeFinding replaces it with the redacted `live` view. */
+  liveVerification?: unknown;
 };
 
 export type DBScanRow = {
@@ -351,11 +354,14 @@ export function summarizeQueue(workItems: DBWorkItemRow[], workers: DBWorkerRow[
 }
 
 export function normalizeFinding(row: DBFindingRow) {
+  // The recipe (request path, header names, matcher text) stays in the database: only the redacted verdict leaves.
+  const { liveVerification: _recipe, ...visible } = row;
   let impact: unknown = row.impactAssessment;
   if (typeof impact === "string") { try { impact = JSON.parse(impact); } catch { impact = undefined; } }
   const parsedImpact = ImpactAssessmentSchema.safeParse(impact);
   return {
-    ...row,
+    ...visible,
+    live: rowLive(row) ?? null,
     impactAssessment: parsedImpact.success ? parsedImpact.data : null,
     businessContext: parseFindingBusinessContext(row.businessContext) ?? null,
     reproduction: rowReproduction(row) ?? null,

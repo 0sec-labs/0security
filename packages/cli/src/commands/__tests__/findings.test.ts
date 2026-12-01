@@ -818,3 +818,28 @@ describe("findings list and show — executed PoC label", () => {
     expect(out()).not.toMatch(/script-matched/);
   });
 });
+
+describe("findings list and show: live verification", () => {
+  const stored = JSON.stringify({
+    recipe: { path: "/internal/admin?token=zzz", headers: { "X-Internal-Key": "$ZERO_LIVE_TOKEN" }, expect: { type: "body-contains", text: "matcher-text-do-not-leak" } },
+    live: { verdict: "confirmed", reason: "header X-Internal-Key reads ZERO_LIVE_TOKEN", target: "https://pr-1.example.dev", checkedAt: "2026-11-30T10:00:00.000Z", requests: 2, evidence: { attackStatus: 200, matched: "saw it" } },
+  });
+  const out = () => logSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("\n");
+
+  it("show --json carries only the redacted live view, never the recipe or the raw column", async () => {
+    dbState.rows.push({ ...makeRow({ id: "cccc0000cccc0001" }), liveVerification: stored } as FakeFindingRow);
+    expect(await runCli(["findings", "show", "cccc0000cccc0001", "--json"])).toBeUndefined();
+    const text = out();
+    const parsed = JSON.parse(text) as { live?: Record<string, unknown>; liveVerification?: unknown };
+    expect(parsed.liveVerification).toBeUndefined();
+    expect(parsed.live).toEqual({ verdict: "confirmed", target: "https://pr-1.example.dev", checkedAt: "2026-11-30T10:00:00.000Z", evidence: { attackStatus: 200, matched: "saw it" } });
+    for (const needle of ["/internal/admin", "X-Internal-Key", "matcher-text-do-not-leak", "ZERO_LIVE_TOKEN"]) expect(text).not.toContain(needle);
+  });
+
+  it("list and show print the verdict line without the recipe", async () => {
+    dbState.rows.push({ ...makeRow({ id: "cccc0000cccc0002" }), liveVerification: stored } as FakeFindingRow);
+    expect(await runCli(["findings", "list"])).toBeUndefined();
+    expect(out()).toContain("live: confirmed on https://pr-1.example.dev, 2026-11-30");
+    expect(out()).not.toContain("/internal/admin");
+  });
+});

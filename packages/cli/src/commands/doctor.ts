@@ -27,13 +27,15 @@ export function registerDoctorCommand(program: Command): void {
       const { detectSandbox, sandboxMode } = await import("@0/engine");
       const sandbox = detectSandbox();
       const sandboxSetting = sandboxMode();
+      const { foxguardStatus } = await import("../prepass.js");
+      const foxguard = await foxguardStatus();
       if (options.json) {
         const problem = !hasSupportedNode ? "Upgrade to Node 24+." : apiRuntime.configured && !apiRuntime.valid ? (apiRuntime.error ?? "The configured provider is unusable.") : !hasApiKey ? "No model is connected. Run `0security models connect`." : undefined;
         console.log(JSON.stringify({
           version: runtime.cliVersion, channel: runtime.releaseChannel, runtime: `${runtime.engine} ${runtime.engineVersion}`, platform: runtime.platform, arch: runtime.arch,
           node: { ok: hasSupportedNode, version: process.version },
           model: { connected: hasApiKey, provider: hasApiKey ? apiRuntime.providerLabel : null },
-          cliProviders: availableRuntimes, crashReportsWaiting: waiting,
+          cliProviders: availableRuntimes, crashReportsWaiting: waiting, foxguard,
           sandbox: { mode: sandboxSetting.ok ? sandboxSetting.mode : null, ...(sandboxSetting.ok ? {} : { error: sandboxSetting.error }), backend: sandbox.backend, macosSandboxExec: sandbox.seatbelt, bwrap: sandbox.bwrap, docker: sandbox.docker, ...(sandbox.backend ? {} : { reason: sandbox.reason }) }, ok: problem === undefined, ...(problem ? { next: problem } : {}),
         }, null, 2));
         return;
@@ -58,6 +60,8 @@ export function registerDoctorCommand(program: Command): void {
       console.log(sandboxLine("sandbox-exec", sandbox.seatbelt));
       console.log(sandboxLine("bwrap", sandbox.bwrap));
       console.log(sandboxLine("docker", sandbox.docker));
+      const foxguardChecksum = foxguard.checksum === "matches" ? "checksum matches the installer's record" : foxguard.checksum === "differs" ? "checksum differs from the installer's record" : "no installer record to compare";
+      console.log(`  Foxguard      ${foxguard.installed ? chalk.green("found") : chalk.gray("missing")}  ${foxguard.installed ? `${foxguard.version ?? "version unknown"}, ${foxguardChecksum} (${foxguard.path})` : "not installed (optional pattern scanner)"}`);
       console.log("");
       if (isNpmStyleInstall()) {
         console.log(chalk.yellow(`  ${NPM_UPDATE_HINT}`));

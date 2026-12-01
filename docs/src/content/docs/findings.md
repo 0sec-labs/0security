@@ -539,7 +539,7 @@ Plan for these:
 - A scan stops at `--budget` (default 5). Small projects cost cents and take about a minute. A large one takes minutes and uses the budget. Run it on pushes to the main branch or nightly, not on every pull request.
 - Two runs on the same commit do not find exactly the same set. Serious issues come up reliably, the rest less so. A green scan is not proof.
 - `--passes 3` runs the scan three times at once, each with a third of the budget, and merges the findings. Each finding says how many passes found it. One that all passes found is the most certain.
-- To pin the version, download a release binary and its `checksums.txt` from the [releases page](https://github.com/0sec-labs/0security/releases). `install.sh` installs the latest.
+- `install.sh` installs the latest release. To pin a version, set `RELEASE_BASE_URL` as described in [Install a specific version](/#install-a-specific-version).
 
 ## Import findings from another scanner
 
@@ -665,6 +665,33 @@ With `--apply`, critical and high findings are never suppressed: a person decide
 The verifier judges the code at the cited place, not the source, algorithm or variable the finding names: a finding that names the wrong source can still be real, and the reasoning then says what the right one is. The verdict also records a confidence (high, medium or low) and whether the finding's claim matches the code, and `findings show` prints both. Verdicts stored earlier have neither. Use them to keep low-confidence false-positive verdicts for a human instead of trusting them. This change has not been measured yet: the benchmark re-run that would show whether it keeps more real findings has not been done, so do not read it as an accuracy gain.
 
 A re-run skips findings that already have a verdict. Add `--force` to check them again. The model can be wrong in both directions, so read the reasoning in `0security findings show` before you rely on a verdict. See [findings verify](/commands/#findings-verify) for budgets and stop rules.
+
+### Replay a finding against a running preview
+
+`findings verify --live` is experimental and sends no model traffic. It replays a finding's replay recipe against a preview, staging or local app and records a live verdict: `confirmed`, `not-reproduced` or `blocked`. The live verdict is stored apart from the code-based one and changes no severity or status. `not-reproduced` means the request ran and the match did not hold; the preview may lack the data, auth or config, so it does not mean false positive. `blocked` means nothing was concluded: the scope guard refused, the request budget ran out, the target answered 429, a redirect left the origin or the target was unreachable.
+
+A recipe is never read from the scanned repository or a SARIF file: only you attach one, with `--recipe`. A recipe is data, not a script: a `GET`, `HEAD` or `OPTIONS` request with a relative path and optional headers, an `expect` matcher (`status`, `body-contains` or `header-equals`), and optional `baseline` and `control` requests. The match must hold on the attack and not on the baseline or control. Other methods, absolute URLs, header injection and oversized values are rejected. A header value may contain `$NAME` or `${NAME}`, alone or inside a larger value, and each is read from your environment at replay time (for example `Authorization: Bearer $ZERO_LIVE_TOKEN` with `ZERO_LIVE_TOKEN=<token>`, or the whole value `$ZERO_LIVE_TOKEN`). Only `ZERO_LIVE_*` variables and the names you list under `allowEnv` in the targets file can be read, in either form; any other name blocks the check, so a recipe cannot send your other secrets to the target. Credential headers (Authorization, Cookie, API key and token headers) must contain a reference and only a short label around it such as `Bearer ` or `session=`, never a literal secret: `Bearer abc` is rejected. `findings show --json` and the web console show only the live verdict, origin, time and the trimmed evidence; the recipe (path, header names, matcher text) stays in the database and is not printed, exported or served. The stored evidence excerpt has every value the run sent (each expanded variable and the whole expanded header), and Authorization, Cookie and Set-Cookie values, removed.
+
+```json
+{ "path": "/api/debug?user=1", "expect": { "type": "body-contains", "text": "session_secret" }, "control": { "path": "/api/debug" } }
+```
+
+List the origins you may test in a targets file, one exact origin each, tagged `preview`, `staging`, `local` or `production`, with an optional `rateLimit` (requests per second, at most 5) and `requestBudget`:
+
+```yaml
+allowEnv: [PREVIEW_BYPASS_TOKEN]   # optional: variables beyond ZERO_LIVE_* that a $NAME header may read
+targets:
+  - origin: https://pr-42-acme.vercel.app
+    kind: preview
+    requestBudget: 20
+```
+
+```bash
+0security findings verify <finding> --live https://pr-42-acme.vercel.app --targets targets.yaml --recipe recipe.json
+0security findings verify --live https://pr-42-acme.vercel.app --targets targets.yaml --acknowledge-host pr-42-acme.vercel.app
+```
+
+`--recipe` attaches the recipe to one finding first; the second form replays every finding that has one. The URL's origin must equal a listed origin. A public host also needs `--acknowledge-host <host>`, typed for this run, even though the file lists it; local and private hosts do not. A `production` target is refused unless you type its host for this run with `--allow-production <host>`. Link-local and metadata addresses are always refused, a redirect to another origin is refused (the check is blocked), the connection goes to the address that was vetted so a DNS change cannot redirect it. A preview can share a database or third-party API with production, so even a `GET` can have side effects: use previews with disposable data.
 
 ## Scan, then verify
 
