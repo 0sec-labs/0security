@@ -91,7 +91,7 @@ class Parser {
       if (max < min) reject("repeat range is out of order");
     } else return atom;
     this.at += length;
-    if (this.src[this.at] === "?") this.at++; // lazy
+    if (this.src[this.at] === "?") { if (!this.options.trusted) reject("lazy quantifier"); this.at++; }
     return { t: "rep", child: atom, min, max };
   }
 
@@ -123,11 +123,15 @@ class Parser {
     if (this.src[this.at] === "?") {
       const two = this.src.slice(this.at, this.at + 3);
       if (two.startsWith("?:")) this.at += 2;
-      else if (two.startsWith("?=") || two.startsWith("?!")) { this.at += 2; look = true; }
+      else if (two.startsWith("?=") || two.startsWith("?!")) {
+        if (!this.options.trusted) reject("lookahead assertion");
+        this.at += 2; look = true;
+      }
       else if (two === "?<=" || two === "?<!") {
         if (!this.options.trusted) reject("lookbehind assertion");
         this.at += 3; look = true;
       } else if (two.startsWith("?<")) {
+        if (!this.options.trusted) reject("named group");
         const named = /^\?<([A-Za-z_$][\w$]*)>/.exec(this.src.slice(this.at));
         if (!named) return reject("invalid group name");
         this.at += named[0].length;
@@ -260,9 +264,6 @@ const first = (node: Node): First => {
 };
 
 const children = (node: Node): Node[] => node.t === "group" || node.t === "rep" ? [node.child] : node.t === "alt" ? node.branches : node.t === "seq" ? node.items : [];
-function* descendants(node: Node): Generator<Node> { for (const child of children(node)) { yield child; yield* descendants(child); } }
-const repeats = (node: Node): boolean => node.t === "rep" && node.max > 1;
-
 /** True when the node, wherever it sits in the pattern, matches whatever text surrounds it. */
 const universal = (node: Node): boolean => {
   switch (node.t) {
@@ -275,34 +276,27 @@ const universal = (node: Node): boolean => {
   }
 };
 
-/** The most repetitions a match can stack along one path: the product of the repeat maxima (Infinity when one is unbounded). */
-const weight = (node: Node): number => {
-  switch (node.t) {
-    case "char": case "assert": return 1;
-    case "group": return weight(node.child);
-    case "alt": return Math.max(...node.branches.map(weight));
-    case "seq": return Math.max(1, ...node.items.map(weight));
-    case "rep": return Math.max(1, node.max) * weight(node.child);
-  }
-};
+export const MAX_QUANTIFIERS = 8;
+export const MAX_UNBOUNDED_QUANTIFIERS = 4;
 
+/**
+ * The one rule that rules out catastrophic backtracking by construction: a repeated group holds only plain literals, classes,
+ * `.` and escapes, so no quantifier ever sits inside another. Alternation and plain groups stay allowed where nothing repeats
+ * them (`(?:get|post)\\(`). The number of quantifiers is capped, and two unbounded ones next to each other may not overlap.
+ */
 function check(root: Node): void {
   if (nullable(root)) reject("matches the empty string");
   if (universal(root)) reject("catch-all pattern");
+  let quantifiers = 0, unbounded = 0;
   const visit = (node: Node): void => {
-    if (node.t === "rep" && node.max > 1) {
-      const inner = [...descendants(node.child)];
-      if (node.max === Infinity ? inner.some(repeats) : inner.some(item => item.t === "rep" && item.max === Infinity)) reject("nested quantifiers");
-      // Finite repeats inside finite repeats still multiply: `(?:a{1,100}){1,100}b` backtracks 10000 ways per start.
-      if (inner.some(repeats) && weight(node) > MAX_REPEAT) reject("nested quantifiers");
-      // An optional or ranged part inside a repeat is still a choice per iteration: `(?:a?){100}a{100}b`.
-      if (inner.some(item => item.t === "rep" && item.max > item.min)) reject("nested quantifiers");
-      for (const item of [node.child, ...inner]) {
-        if (item.t !== "alt") continue;
-        const firsts = item.branches.map(first);
-        for (let i = 0; i < firsts.length; i++) for (let j = i + 1; j < firsts.length; j++) {
-          if (firsts[i]!.nullable || firsts[j]!.nullable || overlaps(firsts[i]!.set, firsts[j]!.set)) reject("overlapping alternatives inside a repeated group");
-        }
+    if (node.t === "rep") {
+      quantifiers++;
+      if (node.max === Infinity) unbounded++;
+      if (node.max > 1) {
+        const body = node.child;
+        const plain = body.t === "char"
+          || (body.t === "group" && !body.look && body.child.t === "seq" && body.child.items.every(item => item.t === "char" || item.t === "assert"));
+        if (!plain) reject("a repeated group may hold only literals, classes, '.' and escapes: no quantifier, alternation or group inside it");
       }
     }
     if (node.t === "seq") {
@@ -319,6 +313,8 @@ function check(root: Node): void {
     for (const child of children(node)) visit(child);
   };
   visit(root);
+  if (quantifiers > MAX_QUANTIFIERS) reject(`more than ${MAX_QUANTIFIERS} quantifiers`);
+  if (unbounded > MAX_UNBOUNDED_QUANTIFIERS) reject(`more than ${MAX_UNBOUNDED_QUANTIFIERS} unbounded quantifiers (*, + or {n,})`);
 }
 
 /** Why the pattern must not be used as an operator matcher, or undefined when it passes every check. Invalid syntax is reported too. */
