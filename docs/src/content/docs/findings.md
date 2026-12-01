@@ -351,6 +351,19 @@ The console a scan starts for itself, and the workers it runs, belong to the sca
 
 One scan runs in one process. To split an audit across machines today, scan one folder per machine and read the reports together. Two processes must not `--resume` the same scan: both would run the same batches, and they write one database file. The [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md) describes a shared mode.
 
+### Audit a very large codebase across machines
+
+One scan is one process, so a 60-million-line audit does not fit in one: the measured 693 s per 35,000 lines at concurrency 8 is about 14 days (arithmetic, not a measurement of a large codebase). There is no multi-worker mode yet. Until there is, split the work yourself:
+
+1. Pin one commit. Check it out on every worker, and note the `git rev-parse HEAD`.
+2. Cover the cheap part first. Review pull requests with `0security scan . --diff origin/main`, and run the pattern scanner over everything with `--prepass auto --scanner foxguard`. Neither needs a long model run.
+3. Choose the riskiest folders: internet-facing services, authentication, parsing, deserialization, code that handles money or secrets. Run `0security scan <folder> --plan` on each (no model call) to see its batches and a rough cost.
+4. Give every worker its own `HOME` (for example `HOME=/work/w1`) and its own folders, so no two processes share a findings database. Pass the model credentials to each worker. Run `0security scan <folder> --batches on --concurrency 4 --budget <usd> --format sarif -o w1.sarif`. Start with 4 and raise it only while no batch fails on a rate limit; workers on one provider account share one quota.
+5. Finish a stopped worker with `--resume latest` from the same `HOME`. Never run two processes against one `HOME` or one scan.
+6. Collect the SARIF files and read them as separate reports. [`findings import`](#import-findings-from-another-scanner) takes SARIF into one database; this was not tested with SARIF written by 0 itself. Each report states its own coverage; no report covers the whole codebase, and one flaw can be reported by two folders.
+
+Not built: one ledger shared by several workers, one coverage statement for the whole repository, and a ranking of folders by risk (the `--tiers` file lets you set a budget per folder by hand). See the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
+
 ### Large Java projects
 
 In a Maven or Gradle project, each batch stays inside one build module. A module is a directory with a `pom.xml`, `build.gradle`, `build.gradle.kts` or `settings.gradle` file. A file belongs to its nearest such directory. 0 checks only that these files exist. It does not read them.
