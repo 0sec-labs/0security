@@ -168,6 +168,37 @@ describe("batched scan", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it("resumes from the id of a batch thread as well as from the scan id, and an unknown id lists the valid ones", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const first = harness(db, n => (n === 2 ? "ceiling" : "ok"));
+    await runScan(dir, opts(db), first.deps);
+    const json = report(first);
+    process.exitCode = undefined;
+    const second = harness(db, () => "ok", () => "abc1234567", 10);
+    await runScan(dir, opts(db, { resume: "t1" }), second.deps);
+    expect(report(second).coverage).toMatchObject({ scanId: json.coverage.scanId, complete: true });
+    process.exitCode = undefined;
+    const bad = harness(db);
+    await runScan(dir, opts(db, { resume: "scan-nope" }), bad.deps);
+    expect(bad.err.join("\n")).toContain(`known: ${json.coverage.scanId}`);
+    process.exitCode = undefined;
+  });
+
+  it("carries the same cost members as a single-thread scan: cost, tokens, model, batches reviewed of total, partial, budget and spend", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db, n => (n === 2 ? "ceiling" : "ok"));
+    await runScan(dir, opts(db), h.deps);
+    const json = report(h);
+    expect(json).toMatchObject({ partial: true, budgetUsd: expect.any(Number), spentUsd: expect.any(Number), model: expect.any(String), batches: { reviewed: expect.any(Number), total: expect.any(Number) } });
+    expect(json.batches.reviewed).toBeLessThan(json.batches.total);
+    expect("costUsd" in json).toBe(true);
+    expect(json.usage.costUsd).toEqual(expect.any(Number));
+    expect(Object.keys(json.usage).sort()).toEqual(["costComplete", "costUsd", "inputTokens", "outputTokens", "threads", "tokensComplete", "totalTokens"]);
+    process.exitCode = undefined;
+  });
+
   it("refuses to resume when the git HEAD changed, and continues with --force", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
@@ -605,7 +636,8 @@ it("does not report a known cost when a started batch loses its report", async (
   const rows: unknown[] = [];
   h.deps.metrics = row => rows.push(row);
   await runScan(dir, opts(db, { batches: "on", retries: "0" }), h.deps);
-  expect(report(h).costUsd).toBeUndefined();
+  expect(report(h).costUsd).toBeNull();
+  expect(report(h).usage).toMatchObject({ costComplete: false });
   expect(report(h).coverage.batchRuns[0].costUsd).toBeNull();
   expect(rows).toEqual([expect.objectContaining({ costUsd: null, tokens: null })]);
 });

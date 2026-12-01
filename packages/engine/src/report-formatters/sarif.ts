@@ -8,20 +8,18 @@ interface SarifResult {
   ruleId: string;
   level: "error" | "warning" | "note";
   message: { text: string };
-  locations: Array<{
+  locations?: Array<{
     physicalLocation: {
       artifactLocation: { uri: string };
       region?: { startLine: number; endLine?: number };
     };
   }>;
+  fingerprints: Record<string, string>;
   partialFingerprints?: Record<string, string>;
   codeFlows?: Array<{
     threadFlows: Array<{
       locations: Array<{
         location: {
-          physicalLocation: {
-            artifactLocation: { uri: string };
-          };
           message: { text: string };
           properties?: Record<string, unknown>;
         };
@@ -56,6 +54,9 @@ function severityToLevel(severity: Severity): "error" | "warning" | "note" {
   }
 }
 
+/** The rule a result is filed under: the template, else the category, never empty (every result needs a rule id). */
+function ruleIdOf(finding: Finding): string { return finding.templateId || finding.category || "finding"; }
+
 function stableFingerprint(finding: Finding, target: string): string {
   // A location key ("loc:...") already says where the flaw is and is the same on every machine and every run; the title,
   // which a model words differently each time, and the target would only make the alert look new.
@@ -65,7 +66,8 @@ function stableFingerprint(finding: Finding, target: string): string {
     finding.templateId,
     finding.category,
     finding.title,
-    target,
+    // An absolute target is the scan's own folder: it would make the key differ per machine.
+    /^(?:[A-Za-z]:)?[\\/]/.test(target) ? undefined : target,
   ].filter(Boolean).join("|");
 }
 
@@ -89,7 +91,6 @@ function actionSummary(step: PocStep): Record<string, unknown> {
 
 function pocStepsToCodeFlows(
   pocSteps: PocStep[] | undefined,
-  target: string,
 ): SarifResult["codeFlows"] {
   if (!pocSteps || pocSteps.length === 0) return undefined;
   return [
@@ -98,9 +99,6 @@ function pocStepsToCodeFlows(
         {
           locations: pocSteps.map((step) => ({
             location: {
-              physicalLocation: {
-                artifactLocation: { uri: target },
-              },
               message: { text: `${step.kind}: ${step.summary}` },
               properties: {
                 stepId: step.id,
@@ -116,38 +114,33 @@ function pocStepsToCodeFlows(
   ];
 }
 
-/** Review annotations are relative to the reviewed source root, not the repository root. */
+/**
+ * The URI of a reviewed file: a path relative to the repository, with forward slashes. Never an absolute path, a
+ * `file:` URL or the scan's working folder, so the same finding has the same location on every machine and a consumer
+ * can match it to the checkout. Only a `repo:<folder>` target (the reviewed folder inside the repository) adds a prefix.
+ */
 function annotationUri(annotationPath: string, target: string): string | undefined {
-  // Persisted reports may bypass annotation validation. Never reinterpret an
-  // absolute path, URL, or traversal as a location below the reviewed root.
-  if (!annotationPath || annotationPath.startsWith("/") || annotationPath.includes("\\") || annotationPath.split("/").includes("..") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(annotationPath)) return undefined;
   const encoded = (value: string) => value.split("/").map(part => encodeURIComponent(part)).join("/");
-  const root = target.startsWith("repo:") ? target.slice(5) : target;
-  if (/^file:\/\//i.test(root)) {
-    try { return new URL(encoded(annotationPath), root.endsWith("/") ? root : root + "/").href; } catch { return undefined; }
-  }
-  if (/^[A-Za-z]:[\\/]/.test(root)) {
-    const path = win32.join(root, annotationPath).replace(/\\/g, "/");
-    return "file:///" + path.slice(0, 2) + encoded(path.slice(2));
-  }
-  if (root.startsWith("\\\\")) {
-    const [host, ...parts] = win32.join(root, annotationPath).replace(/\\/g, "/").slice(2).split("/");
-    return "file://" + host + "/" + encoded(parts.join("/"));
-  }
-  if (root.startsWith("/")) return "file://" + encoded(posix.join(root, annotationPath));
-  // A remote clone/package label does not identify its checkout location.
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(root) || /^git@/.test(root)) return encoded(annotationPath);
-  // Retain the original invocation-relative root without inventing an absolute
-  // checkout based on whichever directory later renders a saved report.
-  return encoded(posix.join(root || ".", annotationPath));
+  let path = annotationPath;
+  // A path under the folder that was scanned is made relative to it; any other absolute path or URL is dropped.
+  const root = (target.startsWith("repo:") ? target.slice(5) : target).replace(/\\/g, "/").replace(/^file:\/\//i, "").replace(/\/+$/, "");
+  const normalized = path.replace(/\\/g, "/");
+  if (/^(?:[A-Za-z]:)?\//.test(normalized) && root && (normalized === root || normalized.startsWith(`${root}/`))) path = normalized.slice(root.length).replace(/^\/+/, "");
+  path = path.replace(/^(\.\/)+/, "");
+  if (!path || path.startsWith("/") || path.includes("\\") || path.split("/").includes("..") || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(path)) return undefined;
+  // Only an explicit repository sub-folder is a prefix; a folder label or an absolute checkout is not part of the repository path.
+  const prefix = target.startsWith("repo:") ? target.slice(5).replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "") : "";
+  const relativeRoot = prefix && prefix !== "." && !prefix.startsWith("/") && !/^[A-Za-z]:/.test(prefix) && !prefix.startsWith("//") && !prefix.split("/").includes("..") && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(prefix) ? prefix : "";
+  return encoded(relativeRoot ? posix.join(relativeRoot, path) : path);
 }
 
-function findingLocation(finding: Finding, target: string): SarifResult["locations"][number]["physicalLocation"] {
+/** Where a finding is, or nothing when it cites no usable file: SARIF allows a result without a location, and a made-up one misleads. */
+function findingLocation(finding: Finding, target: string): NonNullable<SarifResult["locations"]>[number]["physicalLocation"] | undefined {
   const annotation = finding.reviewAnnotation;
-  if (typeof annotation?.path !== "string" || !annotation.path) return { artifactLocation: { uri: target } };
+  if (typeof annotation?.path !== "string" || !annotation.path) return undefined;
   const { path, startLine, endLine } = annotation;
   const uri = annotationUri(path, target);
-  if (!uri) return { artifactLocation: { uri: target } };
+  if (!uri) return undefined;
   // A persisted annotation can carry a bad line. SARIF lines start at 1, so keep only the file then.
   if (!Number.isInteger(startLine) || startLine < 1) return { artifactLocation: { uri } };
   const end = endLine !== undefined && Number.isInteger(endLine) && endLine >= startLine ? { endLine } : {};
@@ -155,17 +148,21 @@ function findingLocation(finding: Finding, target: string): SarifResult["locatio
 }
 
 function findingToResult(finding: Finding, target: string, suppressOutOfScope = false): SarifResult {
+  const place = findingLocation(finding, target);
+  const fingerprint = stableFingerprint(finding, target);
   const result: SarifResult = {
-    ruleId: finding.templateId,
+    ruleId: ruleIdOf(finding),
     level: severityToLevel(finding.severity),
     message: { text: [finding.description, businessContextLabel(finding.businessContext), attackerImpactSentence(finding) ? `${describeAttackerImpact(finding)?.label ?? "What an attacker can do"}: ${attackerImpactSentence(finding)}` : ""].filter(Boolean).join("\n\n") },
-    locations: [{ physicalLocation: findingLocation(finding, target) }],
+    ...(place ? { locations: [{ physicalLocation: place }] } : {}),
+    // The same key twice: `fingerprints` for a consumer that reads it, `partialFingerprints` for code scanning.
+    fingerprints: { "0/finding/v1": fingerprint },
     partialFingerprints: {
-      primary: stableFingerprint(finding, target),
+      primary: fingerprint,
     },
   };
 
-  const codeFlows = pocStepsToCodeFlows(finding.pocSteps, target);
+  const codeFlows = pocStepsToCodeFlows(finding.pocSteps);
   if (codeFlows) result.codeFlows = codeFlows;
 
   if (finding.triageStatus === "accepted" || finding.triageStatus === "suppressed") {
@@ -187,8 +184,7 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   const replacement = finding.reviewAnnotation?.suggestion;
   if (fixExplanation && replacement) {
     // A SARIF fix needs a concrete change; the explanation alone goes in the result properties below.
-    const place = findingLocation(finding, target);
-    if (place.region) {
+    if (place?.region) {
       result.fixes = [{ description: { text: fixExplanation }, artifactChanges: [{ artifactLocation: { uri: place.artifactLocation.uri }, replacements: [{ deletedRegion: place.region, insertedContent: { text: replacement.endsWith("\n") ? replacement : `${replacement}\n` } }] }] }];
     }
   }
@@ -245,7 +241,7 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
 
 function findingToRule(finding: Finding): SarifRule {
   return {
-    id: finding.templateId,
+    id: ruleIdOf(finding),
     name: finding.title,
     shortDescription: { text: finding.title },
     defaultConfiguration: { level: severityToLevel(finding.severity) },
@@ -260,8 +256,8 @@ export function formatSarif(report: ScanReport): string {
   // Deduplicate rules by templateId
   const rulesMap = new Map<string, SarifRule>();
   for (const finding of report.findings) {
-    if (!rulesMap.has(finding.templateId)) {
-      rulesMap.set(finding.templateId, findingToRule(finding));
+    if (!rulesMap.has(ruleIdOf(finding))) {
+      rulesMap.set(ruleIdOf(finding), findingToRule(finding));
     }
   }
 

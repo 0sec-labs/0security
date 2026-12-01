@@ -418,7 +418,8 @@ The JSON report has `schemaVersion: 1` and these fields:
 - `status`: `complete`, `partial`, `budget_exhausted`, `timed_out` or `failed`. `partial` means entry points were not reached for a reason other than the budget or time limit. With `--allow-partial`, every early stop is `partial`; `coverage.stoppedBy` says why.
 - With batches: `coverage` (`complete`, `statement`, `entryPoints` and `otherGroups` with `total`, `reviewed`, `pending` and `skipped`, `byKind`, `notReached`, `pendingUnits`) and every batch's `threadIds`.
 - When the scan failed or stopped early: `failure` with a `cause` and a plain `message`, and `error` with the thread's own text. With batches, `coverage.retries` (retries allowed and used, and the cause of each) and `coverage.failures` (the batches that stayed pending, with the cause).
-- `counts` by severity, and the model's closing `summary`.
+- `counts` by severity, and the model's closing `summary`. A record that only says nothing was found (a `false-positive` record, or a title such as "No confirmed security issue") is not a finding: it is never counted, listed, exported to SARIF or turned into a Code Insights annotation.
+- Cost, the same for a scan in batches and a scan in one thread: `costUsd` (the total when every thread reported its cost, `null` when one did not), `model`, `partial` (the scan stopped before it reviewed everything), `batches` (`reviewed` of `total`; a scan in one thread is one batch), `budgetUsd` (what the scan could spend) and `spentUsd` (what it has spent in all its runs; a resumed scan adds to its earlier spend). `usage` has `costUsd` (the sum of what the threads reported, a lower bound when `costComplete` is `false`), `inputTokens`, `outputTokens`, `totalTokens` (`tokensComplete` is `false` when a thread reported none) and `threads` (`total`, and how many reported nothing). A missing number is never read as zero.
 - `warnings`: present when a scan found nothing and its tool calls never named some source files. It lists the files that were not opened. The status stays `complete`: the check reads the commands the model ran, so it can miss a file read by a method it does not recognise. Run the scan again, or use `--passes 2`.
 - `target`: the folder's name, or the git URL without credentials. It is the same on every machine.
 - With `--passes`: `passes` (asked for, finished, failed) and every pass's `threadIds`.
@@ -429,8 +430,12 @@ A finding's `fingerprint` is a hash of its file and first line, so the same plac
 Get the same report later, in any format:
 
 ```bash
-0security findings export --scan <thread id>
+0security findings export --scan <scan id or thread id>
 ```
+
+A scan in batches prints a scan id such as `scan-1a2b3c4d`; `findings export --scan`, `scan --resume` and `scan --coverage` take it, or the id of one of its batch threads. Exporting the scan id merges the findings of every batch, and the same flaw found by two batches is one finding. An id that matches nothing is refused with the scan and thread ids that exist.
+
+SARIF locations are paths relative to the repository, with forward slashes and never an absolute path or the scan's working folder. A finding that cites no file has a result without a location. Every result has a rule id, a level, a message and fingerprints.
 
 ### Label findings by declared scope
 

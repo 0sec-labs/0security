@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ScanReport } from "./shared/index.js";
+import { withoutNonFindings, type ScanReport } from "./shared/index.js";
 import { formatMarkdown } from "./report-formatters/markdown.js";
 import { formatHtml } from "./report-formatters/html.js";
 import { formatSarif } from "./report-formatters/sarif.js";
@@ -20,8 +20,10 @@ export function isReportExportFormat(value: unknown): value is ReportExportForma
   return typeof value === "string" && REPORT_EXPORT_FORMATS.includes(value as ReportExportFormat);
 }
 /** Transport-independent bytes using the same serializers as CLI report output. */
-export async function exportReport(report: ScanReport, format: ReportExportFormat, name = "0-report"): Promise<ReportExport> {
+export async function exportReport(input: ScanReport, format: ReportExportFormat, name = "0-report"): Promise<ReportExport> {
   if (!isReportExportFormat(format)) throw new Error("Unsupported report export format.");
+  // A record that says nothing was found is not a finding; no format lists or counts it.
+  const report = withoutNonFindings(input);
   const [contentType, extension] = metadata[format];
   const filename = `${name.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^\.+/, "").slice(0, 120) || "0-report"}.${extension}`;
   if (format === "pdf") {

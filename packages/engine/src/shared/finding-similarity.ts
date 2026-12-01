@@ -31,7 +31,7 @@ export const NEAR_TITLE_SIMILARITY = 0.4;
 
 const STOP = new Set(["a", "an", "the", "in", "on", "of", "to", "via", "by", "for", "and", "or", "is", "are", "can", "may", "that", "with", "from", "into", "at", "as", "be", "any", "all", "allows", "allow", "permits", "permit", "enables", "enable", "leads", "lead", "lets", "let", "unauthenticated", "authenticated", "public", "user", "users"]);
 
-const stem = (word: string): string => word.replace(/(ing|ed|es|s)$/, "");
+const stem = (word: string): string => word.replace(/ies$/, "y").replace(/(ing|ed|es|s)$/, "");
 
 /** The words of a title that carry meaning, lowercased and lightly stemmed. */
 export function titleTokens(title: string): Set<string> {
@@ -70,13 +70,27 @@ export function linesWithin(a: NonNullable<SimilarityInput["location"]>, b: NonN
   return a.startLine <= bEnd + gap && b.startLine <= aEnd + gap;
 }
 
+/** The same cited lines, start and end. */
+const sameRange = (a: NonNullable<SimilarityInput["location"]>, b: NonNullable<SimilarityInput["location"]>): boolean => a.startLine === b.startLine && (a.endLine ?? a.startLine) === (b.endLine ?? b.startLine);
+/** Meaningful title words two titles share. */
+const sharedTitleWords = (a: string, b: string): number => { const y = titleTokens(b); let n = 0; for (const word of titleTokens(a)) if (y.has(word)) n++; return n; };
+/** Two reports of one sink under different labels need this many title words in common on the very same lines. */
+export const SAME_SINK_SHARED_WORDS = 3;
+export const SAME_SINK_TITLE_SIMILARITY = 0.2;
+
 /** Same flaw: same file, same category (or a shared CWE), overlapping lines, or near lines with alike titles. */
 export function sameFlaw(a: SimilarityInput, b: SimilarityInput, options: { minOverlapTitle?: number; nearWithoutTitle?: boolean } = {}): boolean {
   if (!a.location || !b.location || a.location.path !== b.location.path) return false;
   const sameCategory = comparableCategory(a) === comparableCategory(b);
   if (!sameCategory) {
     const cb = cwesOf(b);
-    if (![...cwesOf(a)].some(n => cb.has(n))) return false;
+    if (![...cwesOf(a)].some(n => cb.has(n))) {
+      // One sink filed under two categories and two different CWEs ("hard-coded token" and "predictable token" on the same
+      // line). Only the very same lines, narrow enough to be one statement or handler, and titles that name the same
+      // things: anything less stays two findings.
+      return sameRange(a.location, b.location) && span(a.location) <= WIDE_RANGE
+        && sharedTitleWords(a.title, b.title) >= SAME_SINK_SHARED_WORDS && titleSimilarity(a.title, b.title) >= SAME_SINK_TITLE_SIMILARITY;
+    }
   }
   const similarity = titleSimilarity(a.title, b.title);
   if (linesWithin(a.location, b.location, 0)) {

@@ -8,6 +8,36 @@ const SHA = "a".repeat(40);
 const target = { owner: "acme", repo: "app", commit: SHA, baseUrl: "https://bitbucket.example.com/" };
 const finding = (over: Partial<InsightFinding> = {}): InsightFinding => ({ ruleId: "r", severity: "low", title: "t", path: "f.py", line: 1, cwe: "CWE-1", description: "d", ...over });
 
+describe("Code Insights for records that are not findings and findings without a place", () => {
+  const document = JSON.stringify({ findings: [
+    { category: "injection", severity: "high", title: "SQL injection", description: "d", status: "discovered", location: { path: "a.py", startLine: 3 } },
+    { category: "broken-access-control", severity: "medium", title: "No confirmed security issue in scoped chatbot UI units", description: "Review found nothing.", status: "false-positive" },
+    { category: "misconfiguration", severity: "low", title: "Debug mode is on in the deployment", description: "d", status: "discovered" },
+  ] });
+  it("never counts or annotates a record that says nothing was found", () => {
+    const items = readInsightFindings(document);
+    expect(items.map(item => item.title)).toEqual(["SQL injection", "Debug mode is on in the deployment"]);
+    expect(buildCodeInsights(items, "bitbucket-dc").total).toBe(2);
+    // Also when the record reaches the builder directly.
+    const direct = buildCodeInsights([finding({ title: "Nothing here", path: undefined as never, verdict: "false-positive, confidence 90%" }), finding({ title: "Real", path: "b.py" })], "bitbucket-cloud");
+    expect(direct.total).toBe(1);
+  });
+  it("keeps a finding without a file and line in the summary but out of the annotations, on both platforms", () => {
+    const items = readInsightFindings(document);
+    for (const platform of ["bitbucket-cloud", "bitbucket-dc"] as const) {
+      const payload = buildCodeInsights(items, platform);
+      expect(payload).toMatchObject({ total: 2, emitted: 1, dropped: 0 });
+      const annotations = payload.batches.flatMap(batch => (Array.isArray(batch) ? batch : (batch as { annotations: unknown[] }).annotations)) as Array<Record<string, unknown>>;
+      expect(annotations).toHaveLength(1);
+      expect(annotations.every(annotation => typeof annotation["path"] === "string" && Number(annotation["line"]) >= 1)).toBe(true);
+      const data = (payload.report["data"] as Array<{ title: string; value: number }>);
+      expect(data.find(item => item.title === "Findings")!.value).toBe(2);
+      expect(data.find(item => item.title === "Without a location")!.value).toBe(1);
+      expect(String(payload.report["details"])).toContain("no file and line");
+    }
+  });
+});
+
 describe("Code Insights payloads", () => {
   const findings = readInsightFindings(fixture("scan.json"));
 
@@ -24,7 +54,7 @@ describe("Code Insights payloads", () => {
   it("carries rule id, CWE, verdict, rationale and fix guidance, and dedupes by path, line and CWE keeping the highest severity", () => {
     expect(findings).toHaveLength(5);
     const annotations = (buildCodeInsights(findings, "bitbucket-cloud").batches[0] as Array<Record<string, string>>);
-    expect(annotations).toHaveLength(4);
+    expect(annotations).toHaveLength(3);
     const sql = annotations[0]!;
     expect(sql).toMatchObject({ severity: "CRITICAL", path: "app/db.py", line: 12, annotation_type: "VULNERABILITY" });
     for (const text of ["Rule: injection", "CWE: CWE-89", "Verdict: verified, confidence 92%", "Rationale: Any unauthenticated", "Fix: Suggested replacement"]) expect(sql.details).toContain(text);
@@ -114,7 +144,7 @@ describe("0 findings upload --to bitbucket-*", () => {
     const { value, out } = deps({});
     const result = await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value);
     expect(result.published).toBe(false);
-    expect(JSON.parse(out.mock.calls[0]![0])).toMatchObject({ platform: "bitbucket-cloud", annotationsEmitted: 4 });
+    expect(JSON.parse(out.mock.calls[0]![0])).toMatchObject({ platform: "bitbucket-cloud", annotationsEmitted: 3 });
   });
 
   it("posts with a token and the Pipelines environment", async () => {

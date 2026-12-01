@@ -3020,7 +3020,7 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--scan <id>` | — | Export every finding of this scan instead of selected IDs |
+| `--scan <id>` | — | Export every finding of this scan (a scan id such as scan-1a2b3c4d, or a thread id) instead of selected IDs; a batched scan merges all its batches |
 | `--format <format>` | `json` | json, md, sarif, html, pdf, defectdojo or sheet (a folder with review.csv, findings, run facts and a README; needs -o &lt;folder&gt;) |
 | `-o, --output <file>` | — | Write to a file instead of stdout; for --format sheet, the folder |
 | `--source <folder>` | — | With --format sheet: the repository folder, for its commit and relative paths |

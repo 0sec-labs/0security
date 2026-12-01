@@ -6,7 +6,7 @@
  * (the thread itself or a helper agent), so the report reads the store and never the transcript.
  */
 import { createHash } from "node:crypto";
-import { classifyFinding, classifyKnown, labelWithScope, linesWithin, orderByScope, sameFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
+import { classifyFinding, classifyKnown, reportableFindings, labelWithScope, linesWithin, orderByScope, sameFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
 import { labelBusinessContext, type BusinessContext } from "./business-context.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
 import { failureJson } from "./scan-failure.js";
@@ -18,6 +18,25 @@ export const SCAN_REPORT_SCHEMA_VERSION = 1;
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export type ScanSeverity = typeof SEVERITIES[number];
 const rank = (severity: string): number => { const index = (SEVERITIES as readonly string[]).indexOf(severity); return index < 0 ? SEVERITIES.length : index; };
+
+/**
+ * What a scan used, in the report's `usage` member. Costs and tokens add up what the threads reported; a thread that
+ * reported none is counted in `threads.unmeasured` and `costComplete` / `tokensComplete` turn false, so a missing
+ * number is never read as zero and a total is never withheld because one thread was silent.
+ */
+export interface ScanUsage {
+  costUsd: number;
+  costComplete: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  tokensComplete: boolean;
+  model: string;
+  /** What the scan could spend (`budgetUsd`) and what it has spent in all its runs (a resumed scan adds to its earlier spend). */
+  spentUsd: number;
+  threads: { total: number; unmeasured: number };
+  /** Batches whose units were all reviewed, of all the batches of the scan; an unbatched scan is one batch. */
+  batches: { reviewed: number; total: number };
+}
 
 export interface ScanOutcome {
   /** A label that is the same on every machine: a git URL without credentials, or the folder's name. Never an absolute path. */
@@ -35,6 +54,8 @@ export interface ScanOutcome {
   costUsd?: number;
   /** Sum of actual reported input/output usage for this invocation, absent if any thread lacks usage. */
   tokens?: number;
+  /** What the scan used, measured the same way for one thread and for batches (see `ScanUsage`). */
+  usage?: ScanUsage;
   /** The thread stopped at its cost ceiling; the findings are partial. */
   budgetExhausted: boolean;
   /** The scan hit --timeout and was cancelled; the findings are partial. */
@@ -146,7 +167,7 @@ const asInput = (finding: Finding) => ({ title: finding.title, category: finding
 export function mergePasses(passes: readonly (readonly Finding[])[], roots: readonly string[] = []): MergedFinding[] {
   const clusters: Cluster[] = [];
   passes.forEach((findings, pass) => {
-    for (const raw of findings) {
+    for (const raw of reportableFindings(findings)) {
       const finding = reportFinding(raw, roots);
       const location = finding.reviewAnnotation;
       const start = location?.startLine ?? 0;
@@ -209,7 +230,7 @@ export function applyBusinessContext<T extends Finding>(outcome: ScanOutcome, fi
 /** The shared report type the exporter understands (md, sarif, html, pdf), with this scan's facts on top of the stored rows. */
 export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanReport {
   const total = outcome.passes?.requested ?? 1;
-  const tagged = tagCustomFindings(stored.findings.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads);
+  const tagged = tagCustomFindings(reportableFindings(stored.findings).map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads);
   const known = markKnown(outcome, applyScope(outcome, tagged));
   const findings = byRank(applyBusinessContext(outcome, known.findings).map(shaped => {
     const found = (shaped as MergedFinding).foundInPasses;
@@ -257,9 +278,23 @@ export function scanStatus(outcome: ScanOutcome): string {
   return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage && !outcome.coverage.complete ? "partial" : "complete";
 }
 
+/** The cost members of the scan JSON, the same for batched and unbatched scans: documented in docs/src/content/docs/data-flow.md. */
+function usageJson(outcome: ScanOutcome, usage: ScanUsage): Record<string, unknown> {
+  return {
+    // The total only when every thread reported its cost; otherwise null (never a partial sum presented as the cost).
+    // `usage.costUsd` is then what the threads that did report add up to, a lower bound.
+    costUsd: usage.costComplete ? usage.costUsd : null,
+    model: usage.model,
+    partial: isPartial(outcome),
+    batches: usage.batches,
+    spentUsd: usage.spentUsd,
+    usage: { costUsd: usage.costUsd, costComplete: usage.costComplete, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, totalTokens: usage.inputTokens + usage.outputTokens, tokensComplete: usage.tokensComplete, threads: usage.threads },
+  };
+}
+
 /** The documented JSON contract of `0 scan --format json`. Field names are stable within a schemaVersion. */
 export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Record<string, unknown> {
-  const known = markKnown(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads)));
+  const known = markKnown(outcome, applyScope(outcome, tagCustomFindings(reportableFindings(stored).map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads)));
   const findings = byRank(applyBusinessContext(outcome, known.findings));
   const inScope = inScopeOf(findings);
   const outside = outOfScopeOf(findings);
@@ -270,7 +305,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     startedAt: outcome.startedAt,
     completedAt: outcome.completedAt,
     budgetUsd: outcome.budgetUsd,
-    ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
+    ...(outcome.usage ? usageJson(outcome, outcome.usage) : outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
     // Input plus output tokens of every thread of the scan, helper threads included (the session charges their calls to it).
     ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
     ...(outcome.threadIds && outcome.threadIds.length > 1 ? { threadIds: outcome.threadIds } : {}),
@@ -333,7 +368,7 @@ export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[],
   if ((outcome.coverage?.refusedBatches ?? 0) > 0) return 1;
   if (outcome.tier?.skipped) return outcome.failOnSkip ? 1 : 0;
   // With --only-new, a finding that was already known does not fail the run.
-  findings = markKnown(outcome, findings.map(finding => reportFinding(finding, outcome.roots ?? []))).findings;
+  findings = markKnown(outcome, reportableFindings(findings).map(finding => reportFinding(finding, outcome.roots ?? []))).findings;
   // A finding the declared scope names out of scope is listed in the report but does not fail the run.
   findings = inScopeOf(applyScope(outcome, findings));
   if (failOn && findings.some(finding => rank(finding.severity) <= rank(failOn))) return 1;

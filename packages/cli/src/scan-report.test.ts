@@ -48,6 +48,38 @@ describe("scanJson", () => {
   });
 });
 
+describe("records that are not findings", () => {
+  const nothing = stored({ id: "none", title: "No confirmed security issue in scoped chatbot UI units", severity: "medium", status: "false-positive", category: "broken-access-control", reviewAnnotation: undefined });
+  it("are not counted, listed or exported in the JSON, the report, the exit code or the merge", async () => {
+    const json = scanJson(outcome, [stored(), nothing]) as Record<string, any>;
+    expect(json.counts).toEqual({ total: 1, critical: 0, high: 1, medium: 0, low: 0, info: 0 });
+    expect(json.findings.map((finding: { id: string }) => finding.id)).toEqual(["f1"]);
+    const report = toScanReport(outcome, base([stored(), nothing]));
+    expect(report.findings.map(finding => finding.id)).toEqual(["f1"]);
+    expect(report.summary).toMatchObject({ totalFindings: 1, medium: 0 });
+    expect(scanExitCode(outcome, [nothing], "medium")).toBe(0);
+    expect(mergePasses([[stored(), nothing]]).map(finding => finding.id)).toEqual(["f1"]);
+    const sarif = JSON.parse(new TextDecoder().decode((await exportReport(report, "sarif")).body));
+    expect(sarif.runs[0].results).toHaveLength(1);
+  });
+  it("is also true of a record with no place whose title only says nothing was found", () => {
+    const json = scanJson(outcome, [stored({ id: "n2", title: "No issues found", status: "discovered", reviewAnnotation: undefined })]) as Record<string, any>;
+    expect(json.counts.total).toBe(0);
+  });
+});
+
+describe("the cost members of the JSON", () => {
+  const usage = { costUsd: 1.25, costComplete: false, inputTokens: 1000, outputTokens: 200, tokensComplete: false, model: "m-1", spentUsd: 2.5, threads: { total: 3, unmeasured: 1 }, batches: { reviewed: 2, total: 4 } };
+  it("is the same shape for a batched scan, an unbatched scan and a scan with unknown costs (golden)", () => {
+    const pick = (json: Record<string, any>) => ({ costUsd: json.costUsd, model: json.model, partial: json.partial, batches: json.batches, budgetUsd: json.budgetUsd, spentUsd: json.spentUsd, usage: json.usage });
+    const batched = pick(scanJson({ ...outcome, costUsd: undefined as never, usage, coverage: { complete: false } as never }, []) as Record<string, any>);
+    expect(batched).toEqual({ costUsd: null, model: "m-1", partial: true, batches: { reviewed: 2, total: 4 }, budgetUsd: 5, spentUsd: 2.5, usage: { costUsd: 1.25, costComplete: false, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, tokensComplete: false, threads: { total: 3, unmeasured: 1 } } });
+    const single = pick(scanJson({ ...outcome, usage: { ...usage, costUsd: 0.4, costComplete: true, tokensComplete: true, spentUsd: 0.4, threads: { total: 1, unmeasured: 0 }, batches: { reviewed: 1, total: 1 } } }, []) as Record<string, any>);
+    expect(single).toEqual({ costUsd: 0.4, model: "m-1", partial: false, batches: { reviewed: 1, total: 1 }, budgetUsd: 5, spentUsd: 0.4, usage: { costUsd: 0.4, costComplete: true, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, tokensComplete: true, threads: { total: 1, unmeasured: 0 } } });
+    expect(Object.keys(single)).toEqual(Object.keys(batched));
+  });
+});
+
 describe("toScanReport", () => {
   it("puts this scan's target, times and counts over the stored rows and drops the legacy note", () => {
     const report = toScanReport(outcome, base([stored(), stored({ id: "f2", severity: "critical" })]));

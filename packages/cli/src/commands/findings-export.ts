@@ -4,10 +4,12 @@ import { resolve } from "node:path";
 import type { Command } from "commander";
 import { UNTRUSTED_GIT_BASE_CONFIG, exportReport, isReportExportFormat } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
-import { osecDB, resolveOsecRunStorage } from "@0/engine/storage";
+import { osecDB } from "@0/engine/storage";
 import { findingDatabasePaths } from "../finding-focus.js";
-import { emptyFindingSnapshot, mergeFindingSnapshots, retainedFindingSnapshot, retainedScanSnapshot } from "../web/report-artifacts.js";
+import { batchedScanSnapshot, emptyFindingSnapshot, mergeFindingSnapshots, retainedFindingSnapshot, retainedScanSnapshot } from "../web/report-artifacts.js";
 import { finishWithError, UsageError } from "./output.js";
+import { mergePasses } from "../scan-report.js";
+import { resolveScan, UnknownScanError } from "../scan-ref.js";
 import { buildSheet, checkSheetFolder, commandLineOf, writeSheet } from "../evaluation-sheet.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
 import { CONTEXT_FLAG_HELP, contextOptionsOf, loadContextFor, REPOSITORY_FLAG_HELP, withBusinessContext, type LoadDeps } from "../business-context-load.js";
@@ -48,10 +50,23 @@ export async function runFindingsExport(ids: string[], options: ExportOptions, d
     if (format === "pdf" && !options.output) throw new UsageError("PDF is binary; supply -o <file>.");
     // Read the context before any database is opened: a bad file changes nothing.
     const loaded = await loadContextFor(options, deps.contextLoad);
-    const dbPath = options.dbPath ?? (options.scan ? resolveOsecRunStorage({ runId: options.scan, resume: true }).dbPath : undefined);
     let report;
-    if (options.scan) report = retainedScanSnapshot(options.scan, dbPath);
-    else {
+    if (options.scan) {
+      // A scan id (scan-1a2b3c4d, printed by a batched scan) or a thread id; a batched scan merges all its batches.
+      let resolved;
+      try { resolved = resolveScan(options.scan, options.dbPath); } catch (error) { if (error instanceof UnknownScanError) throw new UsageError(error.message); throw error; }
+      const snapshots = resolved.threads.map(thread => retainedScanSnapshot(thread.id, thread.dbPath));
+      if (!resolved.ledger) report = snapshots[0] ?? emptyFindingSnapshot();
+      else {
+        // The same flaw found from two batches is one finding, as in the scan's own report.
+        const roots = [resolved.ledger.folder];
+        const merged = mergePasses(snapshots.map(snapshot => snapshot.findings), roots).map(({ foundInPasses: _ignored, ...finding }) => finding);
+        report = batchedScanSnapshot(snapshots, merged, resolved.ledger.label);
+        if (resolved.ledger.threadIds.length > snapshots.length) report = { ...report, warnings: [...report.warnings, { stage: "report" as const, message: `${resolved.ledger.threadIds.length - snapshots.length} of the scan's ${resolved.ledger.threadIds.length} batch threads are not in the databases searched; their findings are not in this export.` }] };
+      }
+      options = { ...options, scan: resolved.scanId ?? options.scan };
+    } else {
+      const dbPath = options.dbPath;
       // Accept full IDs or unambiguous prefixes, like the other findings commands. Scans keep one
       // database per run, so look through all of them unless one was named.
       const paths = dbPath ? [dbPath] : findingDatabasePaths();
@@ -107,7 +122,7 @@ export async function runFindingsExport(ids: string[], options: ExportOptions, d
 export function registerFindingsExportCommand(parent: Command, deps: FindingsExportDeps = defaults): void {
   parent.command("export [ids...]")
     .description("Export findings, a whole scan or, with no IDs, every finding as json, md, sarif, html, pdf or defectdojo, or as a sheet (a folder) to judge them by hand")
-    .option("--scan <id>", "Export every finding of this scan instead of selected IDs")
+    .option("--scan <id>", "Export every finding of this scan (a scan id such as scan-1a2b3c4d, or a thread id) instead of selected IDs; a batched scan merges all its batches")
     .option("--format <format>", "json, md, sarif, html, pdf, defectdojo or sheet (a folder with review.csv, findings, run facts and a README; needs -o <folder>)", "json")
     .option("-o, --output <file>", "Write to a file instead of stdout; for --format sheet, the folder")
     .option("--source <folder>", "With --format sheet: the repository folder, for its commit and relative paths")

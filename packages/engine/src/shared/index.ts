@@ -7,6 +7,7 @@ export * from "./finding-schemas.js";
 export * from "./finding-category.js";
 export * from "./scope.js";
 export * from "./finding-similarity.js";
+export * from "./reportable-finding.js";
 export * from "./sarif-import.js";
 export * from "./known-findings.js";
 export * from "./attacker-impact.js";

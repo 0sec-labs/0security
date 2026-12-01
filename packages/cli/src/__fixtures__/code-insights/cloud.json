@@ -4,7 +4,7 @@
     "reportId": "0-security",
     "report": {
       "title": "0 security scan",
-      "details": "4 triaged findings after deduplicating by file, line and CWE.",
+      "details": "4 triaged findings after deduplicating by file, line and CWE. 1 finding has no file and line, so it is counted here but not annotated.",
       "reporter": "0",
       "data": [
         {
@@ -31,6 +31,11 @@
           "title": "Low",
           "type": "NUMBER",
           "value": 2
+        },
+        {
+          "title": "Without a location",
+          "type": "NUMBER",
+          "value": 1
         }
       ],
       "result": "FAILED",
@@ -67,19 +72,11 @@
           "title": "Weak hash for session ids",
           "summary": "[crypto] Weak hash for session ids",
           "details": "Rule: crypto\nVerdict: new\n\nMD5 is used for a session id."
-        },
-        {
-          "external_id": "0-b2e10a5c8357a4e8bc0f4292",
-          "annotation_type": "VULNERABILITY",
-          "severity": "LOW",
-          "title": "Secrets in repository history",
-          "summary": "[secrets] Secrets in repository history",
-          "details": "Rule: secrets\nVerdict: new\n\nA token-like string appears in a past commit."
         }
       ]
     ],
     "total": 4,
-    "emitted": 4,
+    "emitted": 3,
     "dropped": 0
   },
   "requests": [
@@ -88,7 +85,7 @@
       "url": "https://api.bitbucket.org/2.0/repositories/acme/app/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security",
       "body": {
         "title": "0 security scan",
-        "details": "4 triaged findings after deduplicating by file, line and CWE.",
+        "details": "4 triaged findings after deduplicating by file, line and CWE. 1 finding has no file and line, so it is counted here but not annotated.",
         "reporter": "0",
         "data": [
           {
@@ -115,6 +112,11 @@
             "title": "Low",
             "type": "NUMBER",
             "value": 2
+          },
+          {
+            "title": "Without a location",
+            "type": "NUMBER",
+            "value": 1
           }
         ],
         "result": "FAILED",
@@ -154,14 +156,6 @@
           "title": "Weak hash for session ids",
           "summary": "[crypto] Weak hash for session ids",
           "details": "Rule: crypto\nVerdict: new\n\nMD5 is used for a session id."
-        },
-        {
-          "external_id": "0-b2e10a5c8357a4e8bc0f4292",
-          "annotation_type": "VULNERABILITY",
-          "severity": "LOW",
-          "title": "Secrets in repository history",
-          "summary": "[secrets] Secrets in repository history",
-          "details": "Rule: secrets\nVerdict: new\n\nA token-like string appears in a past commit."
         }
       ]
     }
