@@ -22,6 +22,11 @@ export interface ScanResult {
   /** Exit code of the scan: 0 done, 1 finding at the fail level or failure, 3 stopped early. */
   exitCode: number;
 }
+/** Thrown when a review must stop because it is paused (for example the license lapsed). Not a failed review: nothing is remembered, so it is retried when the pause ends. */
+export class ReviewPausedError extends Error {
+  constructor(readonly reason: string) { super(reason); this.name = "ReviewPausedError"; }
+}
+
 export interface ReviewRunner { scan(pr: PullRequest): Promise<ScanResult> }
 
 /** Remembers which head commit of each pull request was reviewed. */
@@ -105,7 +110,7 @@ function summaryBody(reportId: string, pr: PullRequest, sha: string, findings: I
 }
 
 /** Review one pull request and report the result. Throws when the scan or a required Bitbucket call fails. */
-export async function reviewPullRequest(pr: PullRequest, deps: { client: BitbucketClient; runner: ReviewRunner; state: ReviewState }, options: ReviewOptions = {}): Promise<ReviewOutcome> {
+export async function reviewPullRequest(pr: PullRequest, deps: { client: BitbucketClient; runner: ReviewRunner; state: ReviewState; /** Checked before every write to Bitbucket (comment, report). A string stops the review with a ReviewPausedError. License-agnostic. */ pausedReason?: () => string | null }, options: ReviewOptions = {}): Promise<ReviewOutcome> {
   const reportId = options.reportId ?? DEFAULT_REPORT_ID;
   const { client } = deps;
   if (!pr.open) return { status: "skipped", reason: "closed" };
@@ -114,10 +119,12 @@ export async function reviewPullRequest(pr: PullRequest, deps: { client: Bitbuck
   const seen = deps.state.get(prKey(pr));
   if (seen && sameCommit(seen, pr.headSha)) return { status: "skipped", reason: "unchanged" };
 
+  const guard = (): void => { const reason = deps.pausedReason?.(); if (reason) throw new ReviewPausedError(reason); };
   const comments = options.comments !== false;
   const summaryMarker = marker(reportId, "summary");
   const upsertSummary = async (body: string) => {
     if (!comments) return;
+    guard();
     const existing = (await client.findComments(pr, summaryMarker))[0];
     if (existing) await client.updateComment(pr, existing, body); else await client.addComment(pr, body);
   };
@@ -140,6 +147,7 @@ export async function reviewPullRequest(pr: PullRequest, deps: { client: Bitbuck
   const partial = result.exitCode === 3;
 
   if (options.insights !== false) {
+    guard();
     try { await client.publishInsights(buildCodeInsights(findings, client.platform, { reportId }), { owner: pr.owner, repo: pr.repo, commit: result.sha }); }
     catch (error) { warnings.push(`Code Insights: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400)); }
   }
@@ -162,11 +170,13 @@ export async function reviewPullRequest(pr: PullRequest, deps: { client: Bitbuck
     }
     for (const [key, { finding, kind }] of wanted) {
       if (existing.has(key)) continue;
+      guard();
       try { await client.addComment(pr, inlineBody(reportId, finding), { path: finding.path!, line: finding.line, kind }); inlinePosted++; }
       catch (error) { warnings.push(`Inline comment: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400)); }
     }
     for (const [key, comment] of existing) {
       if (wanted.has(key)) continue;
+      guard();
       try { await client.deleteComment(pr, comment); inlineRemoved++; } catch { /* Not ours to remove, or already gone. */ }
     }
     await upsertSummary(summaryBody(reportId, pr, result.sha, findings, { partial, filesScanned: files.length, outside: all.length - inScope.length, inline: wanted.size }));

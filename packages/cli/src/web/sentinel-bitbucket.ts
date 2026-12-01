@@ -11,9 +11,9 @@ import type { SentinelStore } from "@0/engine/storage";
 import type { Sentinel, SentinelActivation, SentinelBitbucketPrConfig, SentinelTrigger } from "@0/engine/shared";
 import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import type { PullRequest } from "../bitbucket/client.js";
-import { reviewPullRequest, type ReviewOutcome } from "../bitbucket/review.js";
+import { ReviewPausedError, reviewPullRequest, type ReviewOutcome } from "../bitbucket/review.js";
 import { createReviewer, type Reviewer, type ReviewerSettings } from "../bitbucket/service.js";
-import { ReviewPausedError, describeOutcome } from "../bitbucket/watch.js";
+import { describeOutcome } from "../bitbucket/watch.js";
 import { oneLine } from "./pr-review.js";
 
 /** Reviews one poll starts. The rest wait for the next poll. */
@@ -151,7 +151,7 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
     const runReviewer = { ...built, runner: { scan: async (item: PullRequest) => { const result = await built.runner.scan(item); const reason = pausedReason(); if (reason) throw new ReviewPausedError(reason); return result; } } };
     let outcome: ReviewOutcome;
     try {
-      outcome = await reviewPullRequest(pr, { client: reviewer.client, runner: runReviewer.runner, state }, reviewer.review);
+      outcome = await reviewPullRequest(pr, { client: reviewer.client, runner: runReviewer.runner, state, pausedReason }, reviewer.review);
     } catch (error) {
       if (error instanceof ReviewPausedError) {
         // The license lapsed during the scan. Nothing was posted. The pull request is not remembered, so it is reviewed once a key is installed.

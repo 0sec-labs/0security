@@ -6,7 +6,9 @@ import { createServer, type Server } from "node:http";
 import { BodyError, WindowCounter, readBodyCapped } from "../web/github-webhook.js";
 import { MAX_PULL_REQUESTS, type BitbucketClient, type Platform, type PullRequest } from "./client.js";
 import { parseDelivery, verifySignature } from "./events.js";
-import { prKey, type ReviewOutcome, type ReviewState } from "./review.js";
+import { prKey, ReviewPausedError, type ReviewOutcome, type ReviewState } from "./review.js";
+
+export { ReviewPausedError };
 
 export const MAX_WEBHOOK_BODY = 1024 * 1024;
 /**
@@ -29,11 +31,6 @@ const sameCommit = (a: string | undefined, b: string): boolean => a !== undefine
 
 /** The review state, plus removal, so failure records do not pile up. */
 export interface WatchState extends ReviewState { delete(key: string): void; keys(): Iterable<string> }
-
-/** Thrown by a runner when the review must stop because it is paused (for example the license lapsed). Not a failed review: nothing is remembered, so it is retried when the pause ends. */
-export class ReviewPausedError extends Error {
-  constructor(readonly reason: string) { super(reason); this.name = "ReviewPausedError"; }
-}
 
 export interface QueueDeps {
   /** Runs one review. It calls `scanStarted` when the paid scan begins, so a failure can say whether money was spent. */
