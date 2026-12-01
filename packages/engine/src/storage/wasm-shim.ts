@@ -51,7 +51,7 @@ import {
   type TablesRelationalConfig,
 } from "drizzle-orm/relations";
 import { createRequire } from "node:module";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, realpathSync } from "node:fs";
 import { registerDatabaseOwnerBestEffort } from "./database-ownership.js";
 
 /**
@@ -285,7 +285,13 @@ function createWasmEngine(path: string, readOnly = false): RawDatabase {
   const { Database: WasmDatabaseCtor } = sqliteWasm;
   type WasmDatabase = InstanceType<typeof sqliteWasm.Database>;
   type WasmStatement = InstanceType<typeof sqliteWasm.Statement>;
-  const wasm: WasmDatabase = new WasmDatabaseCtor(path, readOnly ? { readOnly: true } : {});
+  // The VFS serializes processes with a `<file>.lock` directory next to the database file it was
+  // given. A symlinked database file would put that lock beside the link, and a second process
+  // that reaches the same file by its real name would lock somewhere else and write alongside.
+  // Opening the resolved file makes every route to one file share one lock.
+  let canonical = path;
+  if (path !== ":memory:" && path !== "") { try { canonical = realpathSync(path); } catch { /* missing file: nothing to resolve */ } }
+  const wasm: WasmDatabase = new WasmDatabaseCtor(canonical, readOnly ? { readOnly: true } : {});
   // node-sqlite3-wasm's get() stops at SQLITE_ROW without resetting the
   // cursor. Its close_v2() also defers closing while statements survive.
   // Finish every execution, then reprepare transparently on reuse so read

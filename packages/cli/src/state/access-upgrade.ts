@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { writeFileAtomic } from "@0/engine/shared";
 import { dirname, join } from "node:path";
 import { homeStateDir } from "@0/engine/shared";
 
@@ -20,7 +21,7 @@ export function readAccessUpgrade(home?: string): AccessUpgradeState | undefined
   } catch { return undefined; }
 }
 function write(state: AccessUpgradeState, home?: string): void {
-  try { mkdirSync(dirname(file(home)), { recursive: true }); writeFileSync(file(home), JSON.stringify(state), { mode: 0o600 }); } catch { /* The note is advisory; never block startup. */ }
+  try { mkdirSync(dirname(file(home)), { recursive: true }); writeFileAtomic(file(home), JSON.stringify(state)); } catch { /* The note is advisory; never block startup. */ }
 }
 
 /** First start only: record the counts. Returns true when this call recorded them (and the caller should audit). */

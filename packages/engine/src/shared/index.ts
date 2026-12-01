@@ -20,6 +20,7 @@ export * from "./scanners.js";
 export * from "./workflow.js";
 export * from "./research-evidence.js";
 export * from "./paths.js";
+export * from "./atomic-file.js";
 export * from "./operator-instructions.js";
 export * from "./agent-assurance.js";
 export * from "./presentation.js";
