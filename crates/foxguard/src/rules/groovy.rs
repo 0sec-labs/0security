@@ -426,7 +426,7 @@ impl_rule! {
         let mut findings: Vec<Finding> = Vec::new();
         walk_tree(tree.root_node(), source, &mut |node, src| {
             let script: Option<Node> = match node.kind() {
-                // sh "echo ${params.X}"
+                // sh "echo ${params.X}" / sh script: "echo ${params.X}"
                 "command_chain" => {
                     let step = node.child_by_field_name("receiver");
                     let arg = node.child_by_field_name("argument");
@@ -434,7 +434,7 @@ impl_rule! {
                         (Some(s), Some(a))
                             if s.kind() == "identifier" && SHELL_STEPS.contains(&text(s, src)) =>
                         {
-                            Some(a)
+                            script_arg(&[a], src)
                         }
                         _ => None,
                     }
@@ -449,23 +449,6 @@ impl_rule! {
                             script_arg(&invocation_args(node), src)
                         }
                         _ => None,
-                    }
-                }
-                // sh script: "..." (the grammar splits this into `sh` + label)
-                "labeled_statement" => {
-                    let is_script_label = node
-                        .child_by_field_name("label")
-                        .is_some_and(|l| text(l, src) == "script");
-                    let prev = node.prev_named_sibling();
-                    let is_step = prev.is_some_and(|p| {
-                        p.kind() == "expression_statement"
-                            && SHELL_STEPS.contains(&text(p, src).trim())
-                    });
-                    if is_script_label && is_step {
-                        node.child_by_field_name("statement")
-                            .and_then(|s| if s.kind() == "expression_statement" { s.named_child(0) } else { Some(s) })
-                    } else {
-                        None
                     }
                 }
                 _ => None,

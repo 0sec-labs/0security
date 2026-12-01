@@ -443,7 +443,9 @@ Team accounts live in the server database, next to the audit log. A teammate you
 
 When 0 starts, it adds the accounts from the team file that the database does not have yet. It never changes an account that is already in the database. To change the role of an existing account, change it in the database through the app, not in the file. Removing a user from the file does not remove the account.
 
-The free tier holds up to 1,000 accounts. With an enterprise license that includes `rbac`, there is no limit. A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
+The free tier holds one account: the owner. Creating a second one is refused until the server has an enterprise license that includes `rbac`. That covers adding a teammate in the browser, adding an account from the command line, an OIDC sign-in that would create an account, and SCIM provisioning. The refusal names the `rbac` feature and points to [Free and paid](#free-and-paid).
+
+The limit only stops new accounts. An install that already has several accounts keeps all of them. Every account still signs in with the role it has, none is removed, disabled, downgraded or promoted, and only the next new account is refused. With an enterprise license that includes `rbac` there is no limit. A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
 
 ### Create accounts at first sign-in
 
@@ -574,15 +576,17 @@ The core is open source under MIT OR Apache-2.0: the CLI, engine, browser app, G
 
 ### Free and paid
 
-Everything you use today is free: scans, fixes, findings, SBOMs, the web console, the team workspace and audit log export. Verifying a compliance bundle or an audit log is always free.
+Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and audit log export. Self-hosting is free. The free team server holds a single account, the owner. Verifying a compliance bundle or an audit log is always free.
 
 The enterprise edition holds the paid features:
 
 - A shared findings server for many repositories and teams.
-- Finer roles, SCIM provisioning and SAML sign-in.
+- More than one account, finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
 
 The enterprise edition is a separate build with closed-source code and a commercial license; it is not in this repository. The open build verifies your key but cannot run these features, and says so when you try. Features already in the open core will not move into the enterprise edition. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See [LICENSING.md](https://github.com/0sec-labs/0security/blob/main/LICENSING.md).
+
+To evaluate the paid features with a team, ask for a trial key through the enterprise page: [0.security/enterprise](https://0.security/enterprise/). No self-serve trial or signing service is documented or built into 0, so a key comes from us by hand. Nothing in this repository requests one, and the open build never contacts a server about a key.
 
 A key is a signed string. 0 checks it on your machine and never contacts a server. Set it in the environment of the process that runs 0:
 
@@ -603,6 +607,28 @@ See what your key unlocks:
 ```
 
 When a key expires, paid features keep working for 30 days with a warning. After that, paid writes stop. You can still read, export and verify your data, and the server still starts.
+
+### Count active developers
+
+The yearly true-up counts active developers: people who committed to a connected repository in the last 90 days. `0security license usage` computes that number from git history on your machine. It makes no network call and needs no key.
+
+```bash
+0security license usage ~/code/api ~/code/web          # a table and a de-duplicated total
+0security license usage --repos-file repos.txt --json -o usage.json
+```
+
+Name the repositories as paths, or list them in a file with `--repos-file` (one path per line, `#` starts a comment, relative paths are relative to the file). 0 does not keep a list of local checkouts, so you name the repositories that are connected to your findings server, Sentinels or integration. The rules:
+
+- **Who counts.** A distinct commit author in the window, by normalized author email: lower-cased, and GitHub's `12345+name@users.noreply.github.com` is the same person as `name@users.noreply.github.com`. `.mailmap` is applied, so map a person's several addresses to one. Merge commits are not counted. Every branch the clone has is read (`git log --all`), and the window is on commit date.
+- **Bots.** Authors whose name or email user part is `dependabot`, `dependabot-preview`, `renovate`, `renovate-bot`, `github-actions`, `github-action`, `greenkeeper`, `snyk-bot`, `pre-commit-ci`, `mergify`, `imgbot`, `allcontributors`, `semantic-release-bot`, `release-please`, `web-flow`, `copilot`, `copilot-swe-agent`, `azure-pipelines` or `gitlab-ci`, and anything ending in `[bot]`, are left out and shown per repository as "bots left out". Add your own with `--exclude <glob>` (repeatable, `*` wildcard, matched against the email and the name).
+- **Totals.** Each repository gets its own count. The total is de-duplicated across repositories, so someone who commits to three repositories counts once.
+- **Window.** `--days <n>` changes the 90 days (1 to 3650).
+- **Large repositories.** It runs one `git log` limited by date and streams the result, so it never checks files out and memory grows with the number of authors, not commits.
+- **Shallow clones** work but can undercount, because history before the shallow boundary is missing. The report says so; deepen the clone (`git fetch --shallow-since=<date>`, which needs the network) or use a full clone. An empty repository counts as zero.
+
+Privacy: the JSON export lists each developer as `sha256("0security-license-usage-v1:" + normalized email)`, never the address. The salt is public, so the hashes are not secret: anyone who already knows an address can compute its hash and check it. They give a stable per-person id for the count, not protection against someone who holds the list of addresses. `--show-emails` adds the addresses (and the same ids) for your own review; do not send that output outside your company.
+
+Exit codes: 0 done, 1 failed (for example a path that is not a git repository), 2 usage error.
 
 ### Collect findings from many repositories
 

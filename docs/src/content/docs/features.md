@@ -3,7 +3,7 @@ title: What 0 can do
 description: Every command family in 0security with one line each and a link to where you use it.
 ---
 
-0 is one program with fifteen commands and a web console. This page lists what each one does and where to read more. The [CLI reference](/commands/) has every flag.
+0 is one program with sixteen commands and a web console. This page lists what each one does and where to read more. The [CLI reference](/commands/) has every flag.
 
 ## Find problems
 
@@ -54,7 +54,7 @@ description: Every command family in 0security with one line each and a link to 
 
 ## Enterprise features
 
-A license key unlocks a shared findings server, SAML sign-in, SCIM provisioning, custom roles, signed evidence and an audit log with a hash chain and retention. Verifying evidence and the audit log is free. See [Teams and enterprise](/server-mode/#teams-and-enterprise).
+The free team server holds one account. A license key unlocks more accounts, a shared findings server, SAML sign-in, SCIM provisioning, custom roles, signed evidence and an audit log with a hash chain and retention. Verifying evidence and the audit log is free. See [Teams and enterprise](/server-mode/#teams-and-enterprise).
 
 ## Not tested live
 

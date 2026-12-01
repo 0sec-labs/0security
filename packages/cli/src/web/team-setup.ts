@@ -6,7 +6,7 @@ import { homeStateDir } from "@0/engine/shared";
 import { TeamUserTable } from "@0/engine/storage";
 import { z } from "zod";
 import { audit, auditActor } from "./audit.js";
-import { TeamAuth, TeamAuthError, hashTeamPassword, parseTeamConfig, type TeamConfig } from "./team-auth.js";
+import { ACCOUNT_LIMIT_MESSAGE, TeamAuth, TeamAuthError, hashTeamPassword, parseTeamConfig, type TeamConfig } from "./team-auth.js";
 
 const HAS_POSIX_PERMISSIONS = process.platform !== "win32";
 
@@ -73,7 +73,7 @@ export class TeamSetupService {
     const data = parsed.data;
     if (auth.members().some(user => user.userId === data.userId)) throw new TeamAuthError("That account ID already exists", 409);
     auth.assertAssignableRole(data.role);
-    if (auth.atMemberLimit()) throw new TeamAuthError("Workspace member limit reached", 409);
+    if (auth.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
     this.busy = true;
     const lockPath = `${this.configPath}.lock`; const tempPath = `${this.configPath}.${randomUUID()}.tmp`;
     let lockFD: number | undefined; let temporaryFD: number | undefined;
