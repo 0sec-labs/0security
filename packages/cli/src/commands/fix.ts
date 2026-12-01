@@ -240,7 +240,7 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 
 export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string;
-  repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
+  repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
 
 export interface FixOutcome {
@@ -363,7 +363,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     madeBranch = { repo, branch, existed: branchExisted };
     deps.err(`fixing ${finding.title} on branch ${branch} (isolated work tree, base ${base.name})`);
 
-    const policy = loaded?.policy;
+    const policy = options.centralFixPolicy ? options.centralFixPolicy(loaded?.policy) : loaded?.policy;
     if (loaded) {
       const libs = loaded.policy.approvedLibraries?.length ?? 0;
       const rules = loaded.policy.rules?.length ?? 0;
@@ -660,7 +660,8 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nWithout --sandbox, --test commands run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
     .action(async (finding: string, options: FixOptions, command: Command) => {
       try {
-        const outcome = await runFix(finding, applyWorkflowDefaults("fix", options, command), deps);
+        const typed = (name: string): boolean => ["cli", "env"].includes(String(command.getOptionValueSource(name)));
+        const outcome = await runFix(finding, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(applyWorkflowDefaults("fix", options, command), { typedBudget: typed("budget"), typedTimeout: typed("timeout"), git: deps.git, err: deps.err }), deps);
         if (!outcome) return;
         if (options.format !== "json") for (const text of failedCheckReports(outcome.checks)) deps.err(text);
         if (options.format === "json") deps.out(JSON.stringify(outcome, null, 2));

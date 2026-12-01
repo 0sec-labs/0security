@@ -517,6 +517,19 @@
       "disable": "Pass a file path instead of a URL."
     },
     {
+      "id": "central-policy-fetch",
+      "class": "operator",
+      "destinations": [
+        "the https URL you set in ZERO_POLICY_URL"
+      ],
+      "files": [
+        "packages/cli/src/central-policy/resolve.ts"
+      ],
+      "when": "A scan, a fix or `0security policy refresh`, only when ZERO_POLICY_URL is set and the policy-distribution license is present. Off by default; ZERO_POLICY_FILE reads a file and sends nothing.",
+      "sent": "One GET request for the signed policy bundle, with ZERO_POLICY_TOKEN as a bearer credential and the cached ETag. No repository name, finding or code is sent. https only (http for localhost), no redirects, 512 KiB ceiling.",
+      "disable": "Unset ZERO_POLICY_URL, or use ZERO_POLICY_FILE; ZERO_POLICY_OFFLINE decides whether a run stops or uses the last known good policy when the endpoint does not answer."
+    },
+    {
       "id": "jira-issues",
       "class": "operator",
       "destinations": [

@@ -155,10 +155,15 @@ export function globToRegExp(pattern: string, caseInsensitive = false): RegExp {
   return new RegExp(`^${source}$`, caseInsensitive ? "i" : "");
 }
 
-/** `owner/name` from a git remote or URL (`git@host:owner/name.git`, `https://host/owner/name`), lower case, or undefined. */
+/** `owner/name` from a git remote or URL (`git@host:owner/name.git`, `https://host/owner/name`), lower case, or undefined. On GitLab hosts, which have subgroups, the whole path (`group/sub/name`). */
 export function repoIdentifier(remote: string | undefined): string | undefined {
   if (!remote) return undefined;
   const cleaned = remote.trim().replace(/[?#].*$/, "").replace(/\/+$/, "").replace(/\.git$/i, "");
+  const host = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]*@)?([^/:]+)(?::\d*)?[/:]/i.exec(cleaned);
+  if (host && /gitlab/i.test(host[1]!)) {
+    const path = cleaned.slice(host[0].length).split("/").filter(Boolean);
+    return path.length >= 2 && path.every(part => /^[A-Za-z0-9._-]+$/.test(part)) ? path.join("/").toLowerCase() : undefined;
+  }
   const parts = cleaned.split(/[/:]/).filter(Boolean);
   if (parts.length < 2) return undefined;
   const [owner, name] = parts.slice(-2) as [string, string];

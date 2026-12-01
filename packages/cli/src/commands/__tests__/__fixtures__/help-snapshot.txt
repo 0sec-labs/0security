@@ -33,6 +33,8 @@ Work:
 Setup:
   skills                           Skills and extensions: list, add
   models                           Models and provider connections
+  policy                           Central policy for runners: status of the signed policy a CI
+                                   runner or managed machine applies
   computers                        Remote computers that run 0
   config                           Settings, API keys, team and setup checks (config doctor)
   license                          License meter: count the active developers for the yearly true-up
@@ -1690,6 +1692,43 @@ Options:
   --by <model|thread>  Group by model (default) or list each thread
   --format <format>    Output: text or json (choices: "text", "json")
   -h, --help           display help for command
+
+### 0security policy
+Usage: 0security policy [options] [command]
+
+Central policy for runners: status of the signed policy a CI runner or managed machine applies
+
+Options:
+  -h, --help         display help for command
+
+Commands:
+  status [options]   Show where the policy comes from, its version, signature state, and what the
+                     last run applied or refused
+  refresh [options]  Fetch the policy now, verify it against the pinned key, and refresh the cache
+  help [command]     display help for command
+
+### 0security policy refresh
+Usage: 0security policy refresh [options]
+
+Fetch the policy now, verify it against the pinned key, and refresh the cache
+
+Options:
+  --min-version <n>  Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor
+                     that does not depend on local state
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
+
+### 0security policy status
+Usage: 0security policy status [options]
+
+Show where the policy comes from, its version, signature state, and what the last run applied or
+refused
+
+Options:
+  --min-version <n>  Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor
+                     that does not depend on local state
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
 
 ### 0security probe
 Usage: 0security probe [options] <url>

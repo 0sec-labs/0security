@@ -239,7 +239,7 @@ export const defaultScanDeps: ScanDeps = {
   },
 };
 
-interface ScanOptions extends ConsoleTransportOptions {
+export interface ScanOptions extends ConsoleTransportOptions {
   budget: string; diff?: string; prepass?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout: string; failOn?: string; model?: string; skill: string; passes: string;
   provider?: string; reasoning?: string;
   codeowners?: string;
@@ -252,7 +252,7 @@ interface ScanOptions extends ConsoleTransportOptions {
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
   tiers?: string; failOnSkip?: boolean; known?: string[]; onlyNew?: boolean;
-  retries?: string; batchTimeout?: string; coverageRounds?: string;
+  retries?: string; batchTimeout?: string; coverageRounds?: string; centralGuard?: (options: ScanOptions) => ScanOptions;
   /** The option names the person typed (budget, batches, skill). Tier settings never override these. When unset, an option that differs from its default counts as typed. */
   explicit?: string[];
 }
@@ -984,7 +984,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       tier = await pickTier(resolved, target?.trim() ? target : ".", options, deps);
       if (tier) {
         const applied = applyTierSettings(options, tier, explicitFlags(options));
-        options = applied.options;
+        options = options.centralGuard ? options.centralGuard(applied.options) : applied.options;
         deps.err(`${tierSentence(tier)}: ${settingsSentence(tier)}`);
         for (const note of applied.notes) deps.err(note);
         if (tier.prepassOnly && options.prepass === "off") throw new UsageError(`tier ${tier.name} runs the pattern scanners only; drop --prepass off.`);
@@ -1195,6 +1195,6 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
       // Precedence: a flag you typed (or set in the environment) > the tier map > the operator's workflow defaults > the built-in default.
       // Workflow defaults fill budget and model here; runScan lets a tier replace them unless the flag was typed.
       const typed = ["budget", "batches", "skill", "concurrency"].filter(name => ["cli", "env"].includes(String(command.getOptionValueSource(name))));
-      await runScan(target, { ...applyWorkflowDefaults("scan", options, command), explicit: typed }, deps);
+      await runScan(target, await (await import("../central-policy/apply.js")).applyCentralPolicyToScan(target, { ...applyWorkflowDefaults("scan", options, command), explicit: typed }, deps), deps);
     });
 }

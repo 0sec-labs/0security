@@ -58,6 +58,7 @@ import { registerEvidenceCommand } from "./evidence.js";
 import { registerProbeCommand } from "./probe.js";
 import { registerRedteamCommand } from "./redteam.js";
 import { registerEvalCommand } from "./eval.js";
+import { registerPolicyCommand } from "./policy.js";
 
 export function registerCommandTree(program: Command): void {
   registerScanCommand(program);
@@ -88,6 +89,7 @@ export function registerCommandTree(program: Command): void {
   registerConfigCommand(program);
   registerConnectionsCommand(program);
   registerModelsCommand(program);
+  registerPolicyCommand(program);
   registerGithubCommand(program);
   registerUsageCommand(program);
   registerAuditLogCommand(program);
