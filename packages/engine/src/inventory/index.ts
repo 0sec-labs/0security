@@ -11,12 +11,13 @@ import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readSync } f
 import { extname, join } from "node:path";
 import { isIgnored, parseGitignore, type IgnoreRule } from "./gitignore.js";
 import { isEntryPointKind, LINE_MATCHERS, PATH_MATCHERS, SOURCE_EXTENSIONS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
-import { loadMatcherFile, loadRepoMatchers } from "./schema.js";
+import { loadMatcherFile, loadRepoMatchers } from "./matcher-files.js";
 
 export { isEntryPointKind, UNIT_KINDS, type UnitKind } from "./matchers.js";
 export { parseGitignore, isIgnored } from "./gitignore.js";
 export { javaModuleResolver, javaPackageOf, type BuildModule, type ModuleKind } from "./modules.js";
-export { compileSafeRegex, formatProposedMatchersYaml, loadMatcherFile, loadRepoMatchers, parseMatcherConfig, type CompiledMatchers, type MatcherConfigSpec } from "./schema.js";
+export { compileSafeRegex, formatProposedMatchersYaml, parseMatcherConfig, type CompiledMatchers, type MatcherConfigSpec, type MatcherProposal } from "./schema.js";
+export { loadMatcherFile, loadRepoMatchers } from "./matcher-files.js";
 
 export interface InventoryUnit {
   /** A hash of the kind, path, line and name: the same code gives the same id. */
@@ -43,10 +44,12 @@ export interface InventoryOptions {
   only?: ReadonlySet<string>;
   /** Total bytes read for matching; the rest of the files are not read (default 96 MiB). */
   maxTotalBytes?: number;
-  /** Explicit operator-owned matcher file (YAML or JSON) merged after built-in matchers. */
+  /** An operator's matcher file (YAML or JSON), added to the built-in matchers. Only an explicit command-line flag may set this. */
   matchersFile?: string;
-  /** Opt in to loading `.0/matchers.{yaml,yml,json}` from the scanned repository. Off by default for untrusted checkouts. */
+  /** Also load `.0/matchers.{yaml,yml,json}` of the scanned folder. Off by default: the folder is what is under review. Only an explicit flag may set this. */
   includeRepoMatchers?: boolean;
+  /** Milliseconds all operator matchers together may spend matching lines in one scan (default 3000). */
+  extraMatcherBudgetMs?: number;
 }
 
 export interface InventorySummary {
@@ -59,7 +62,9 @@ export interface InventorySummary {
   /** What was left out of the inventory, and why. */
   skipped: { tooLarge: string[]; unreadable: number; walkLimit: boolean; unitLimit: boolean;
     /** Counts the lists above cannot give: all too-large files (the list keeps 50), files past the entry-point limit, files past the read-bytes limit. */
-    tooLargeCount?: number; unitLimitFiles?: number; byteLimitFiles?: number };
+    tooLargeCount?: number; unitLimitFiles?: number; byteLimitFiles?: number;
+    /** Operator matchers that stopped early: one that reached its total cap, or all of them when their time budget ran out. */
+    extraMatcherLimits?: string[] };
 }
 
 export interface Inventory { units: InventoryUnit[]; summary: InventorySummary }
@@ -70,6 +75,9 @@ export const SKIP_DIRS: ReadonlySet<string> = new Set([
 ]);
 export const SKIP_FILE = /\.(?:min|bundle|generated)\.[a-z]+$|\.d\.ts$|\.pb\.go$|_pb2(?:_grpc)?\.py$|\.map$/i;
 const MAX_LINE = 2000;
+/** Operator matchers skip lines longer than this, so a hostile pattern runs on short input only. */
+const EXTRA_MAX_LINE = 1000;
+const EXTRA_BUDGET_MS = 3000;
 
 export const unitId = (kind: UnitKind, path: string, startLine: number | undefined, name: string | undefined): string =>
   createHash("sha256").update(`${kind}\u0000${path}\u0000${startLine ?? ""}\u0000${name ?? ""}`).digest("hex").slice(0, 16);
@@ -132,14 +140,26 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   const files = walk(root, { maxFiles, maxFileBytes, ...(options.only ? { only: options.only } : {}) }, summary);
   summary.sourceFiles = files.length;
 
-  const extra = options.matchersFile
-    ? loadMatcherFile(options.matchersFile)
-    : options.includeRepoMatchers
-      ? loadRepoMatchers(root)
-      : undefined;
-  const lineMatchers = extra ? [...LINE_MATCHERS, ...extra.lineMatchers] : LINE_MATCHERS;
-  const pathMatchers = extra ? [...PATH_MATCHERS, ...extra.pathMatchers] : PATH_MATCHERS;
-  const webhookNameRe = extra?.webhookNameRe ?? WEBHOOK_NAME;
+  const extras = [
+    ...(options.matchersFile ? [loadMatcherFile(options.matchersFile)] : []),
+    ...(options.includeRepoMatchers ? [loadRepoMatchers(root)] : []),
+  ].filter((loaded): loaded is NonNullable<typeof loaded> => loaded !== undefined);
+  const lineMatchers = extras.length ? [...LINE_MATCHERS, ...extras.flatMap(loaded => loaded.lineMatchers)] : LINE_MATCHERS;
+  const pathMatchers = extras.length ? [...PATH_MATCHERS, ...extras.flatMap(loaded => loaded.pathMatchers)] : PATH_MATCHERS;
+  // An operator's webhook name pattern adds to the built-in one; it never replaces it.
+  const extraWebhookRes = extras.flatMap(loaded => (loaded.webhookNameRe ? [loaded.webhookNameRe] : []));
+  const isWebhookName = (name: string): boolean => WEBHOOK_NAME.test(name) || extraWebhookRes.some(re => re.test(name));
+  // Operator matchers are bounded: units in total per matcher, line length, and time.
+  const totals = new Map<object, number>();
+  const limits = new Set<string>();
+  let extraMs = 0;
+  const extraBudgetMs = options.extraMatcherBudgetMs ?? EXTRA_BUDGET_MS;
+  const extraAllowed = (matcher: { extra?: { label: string; maxTotal: number } }): boolean => {
+    if (!matcher.extra) return true;
+    if (extraMs >= extraBudgetMs) { limits.add("time budget"); return false; }
+    if ((totals.get(matcher) ?? 0) >= matcher.extra.maxTotal) { limits.add(matcher.extra.label); return false; }
+    return true;
+  };
 
   const entries: InventoryUnit[] = [];
   const unmatched: string[] = [];
@@ -163,7 +183,11 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
       continue;
     }
     for (const matcher of pathMatchers) {
-      if (matcher.pathRe.test(file.path)) found.push({ id: unitId(matcher.kind, file.path, undefined, matcher.name), kind: matcher.kind, path: file.path, name: matcher.name });
+      if (!extraAllowed(matcher)) continue;
+      if (matcher.pathRe.test(file.path)) {
+        if (matcher.extra) totals.set(matcher, (totals.get(matcher) ?? 0) + 1);
+        found.push({ id: unitId(matcher.kind, file.path, undefined, matcher.name), kind: matcher.kind, path: file.path, name: matcher.name });
+      }
     }
     const text = readText(join(root, file.path), maxFileBytes);
     bytesLeft -= file.size;
@@ -178,17 +202,22 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
       if (line.length > MAX_LINE) continue;
       for (const matcher of applicable) {
         if (stopped.has(matcher)) continue;
-        if (matcher.stopRe?.test(line)) { stopped.add(matcher); continue; }
-        if ((counts.get(matcher) ?? 0) >= (matcher.perFile ?? 25)) continue;
+        if (matcher.extra && (line.length > EXTRA_MAX_LINE || !extraAllowed(matcher))) continue;
+        const began = matcher.extra ? performance.now() : 0;
+        const stops = matcher.stopRe?.test(line);
+        if (stops) { stopped.add(matcher); if (matcher.extra) extraMs += performance.now() - began; continue; }
+        if ((counts.get(matcher) ?? 0) >= (matcher.perFile ?? 25)) { if (matcher.extra) extraMs += performance.now() - began; continue; }
         const match = matcher.lineRe.exec(line);
+        if (matcher.extra) extraMs += performance.now() - began;
         if (!match) continue;
         let kind = matcher.kind;
         const name = matcher.name ? matcher.name(match) : match.slice(1).filter(Boolean).join(" ") || undefined;
-        if (kind === "http-route" && name && webhookNameRe.test(name)) kind = "webhook";
+        if (kind === "http-route" && name && isWebhookName(name)) kind = "webhook";
         const key = `${kind}:${index + 1}`;
         if (seen.has(key)) continue;
         seen.add(key);
         counts.set(matcher, (counts.get(matcher) ?? 0) + 1);
+        if (matcher.extra) totals.set(matcher, (totals.get(matcher) ?? 0) + 1);
         found.push({ id: unitId(kind, file.path, index + 1, name), kind, path: file.path, startLine: index + 1, ...(name ? { name: name.slice(0, 120) } : {}) });
       }
     }
@@ -221,6 +250,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   if (others.length) summary.byKind.other = others.length;
   summary.directories = [...dirStats.entries()].map(([path, stat]) => ({ path, files: stat.files, entryPoints: stat.entryPoints })).sort((a, b) => b.files - a.files || (a.path < b.path ? -1 : 1)).slice(0, 20);
   summary.skipped.tooLarge = summary.skipped.tooLarge.slice(0, 50);
+  if (limits.size) summary.skipped.extraMatcherLimits = [...limits].sort();
   return { units: [...entries, ...others], summary };
 }
 

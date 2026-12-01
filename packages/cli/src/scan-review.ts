@@ -8,6 +8,7 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { buildInventory } from "@0/engine";
+import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
 
 export interface ReviewDepth {
   /** Source files the inventory found in the folder (or in the changed files). */
@@ -286,8 +287,8 @@ const isText = (path: string): boolean => {
  * The files a thread is expected to open: the inventory's source files (it already leaves out vendored, generated and ignored
  * files) minus files over 200 KB and binary files, which a model cannot be expected to read whole.
  */
-export function reviewScopeFiles(folder: string, scope?: readonly string[]): string[] {
-  const inventory = buildInventory(folder, scope ? { only: new Set(scope) } : {});
+export function reviewScopeFiles(folder: string, scope?: readonly string[], matchers?: MatcherFlags): string[] {
+  const inventory = buildInventory(folder, inventoryOptions(scope, matchers));
   const files = new Set<string>();
   for (const unit of inventory.units) { if (unit.files) for (const file of unit.files) files.add(file); else files.add(unit.path); }
   return [...files].sort().filter(file => {

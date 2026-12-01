@@ -14,7 +14,7 @@ export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
 let cachedBuiltin: CompiledMatchers | undefined;
 export function loadBuiltinMatchers(): CompiledMatchers {
   if (!cachedBuiltin) {
-    cachedBuiltin = parseMatcherConfig(BUILTIN_MATCHERS_YAML, "yaml");
+    cachedBuiltin = parseMatcherConfig(BUILTIN_MATCHERS_YAML, "yaml", { trusted: true });
   }
   return cachedBuiltin;
 }

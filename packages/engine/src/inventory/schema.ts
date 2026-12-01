@@ -2,10 +2,9 @@
  * Declarative schema, safe-regex validation, and YAML/JSON loader for entry-point matchers.
  * Matchers stay pure data — never executable code.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
+import { unsafeRegexReason } from "./safe-regex.js";
 
 export const UNIT_KINDS = ["http-route", "webhook", "queue-consumer", "cron", "cli-main", "deserialization", "file-upload", "exec", "other"] as const;
 export type UnitKind = typeof UNIT_KINDS[number];
@@ -13,82 +12,111 @@ export const isEntryPointKind = (kind: UnitKind): boolean => kind !== "other";
 
 export interface LineMatcher {
   kind: UnitKind;
+  /** File extensions (no dot) this applies to; every source file when absent. */
   exts?: readonly string[];
+  /** Only files whose relative path matches. */
   pathRe?: RegExp;
+  /** Lines to match. The first capture group, then the second, name the unit. */
   lineRe: RegExp;
+  /** Most units this matcher gives one file (default 25). */
   perFile?: number;
+  /** Format the name from the match; default is the captures joined by a space. */
   name?: (match: RegExpExecArray) => string | undefined;
+  /** Stop at the first line matching this (Rails `private`). */
   stopRe?: RegExp;
+  /** Set on matchers from an operator file: the scan caps their total units, their line length and their time. */
+  extra?: { label: string; maxTotal: number };
 }
 
 export interface PathMatcher {
   kind: UnitKind;
   pathRe: RegExp;
   name: string;
+  extra?: { label: string; maxTotal: number };
 }
 
 export const MAX_MATCHERS_PER_FILE = 200;
 export const MAX_PER_FILE_MATCHES = 50;
 export const MAX_PATTERN_LENGTH = 512;
 export const MAX_MATCHER_FILE_BYTES = 256 * 1024;
+/** Most units one operator matcher may give a whole scan. */
+export const MAX_TOTAL_MATCHES_PER_MATCHER = 500;
+export const MAX_EXAMPLES = 10;
+const MAX_EXAMPLE_LENGTH = 300;
 
-const UnitKindSchema = z.enum(UNIT_KINDS);
+/** The entry-point kinds a matcher may produce; `other` is the inventory's own group for files nothing matched. */
+const MATCHER_KINDS = UNIT_KINDS.filter(kind => kind !== "other") as unknown as readonly [UnitKind, ...UnitKind[]];
+const UnitKindSchema = z.enum(MATCHER_KINDS as unknown as [string, ...string[]]);
+const FlagsSchema = z.string().regex(/^[imu]*$/);
+const ExampleList = z.array(z.string().min(1).max(MAX_EXAMPLE_LENGTH)).min(1).max(MAX_EXAMPLES);
 
-const LineMatcherSpecSchema = z.object({
+/** Executable examples: text that must match and text that must not. They are checked when the file loads. */
+const ExamplesSchema = z.strictObject({ match: ExampleList, noMatch: ExampleList });
+
+const LineMatcherSpecSchema = z.strictObject({
   kind: UnitKindSchema,
   exts: z.array(z.string().min(1).max(16)).max(40).optional(),
   pathPattern: z.string().min(1).max(MAX_PATTERN_LENGTH).optional(),
-  pathFlags: z.string().regex(/^[imu]*$/).optional(),
+  pathFlags: FlagsSchema.optional(),
   linePattern: z.string().min(1).max(MAX_PATTERN_LENGTH),
-  lineFlags: z.string().regex(/^[imu]*$/).optional(),
+  lineFlags: FlagsSchema.optional(),
   stopPattern: z.string().min(1).max(MAX_PATTERN_LENGTH).optional(),
-  stopFlags: z.string().regex(/^[imu]*$/).optional(),
+  stopFlags: FlagsSchema.optional(),
   perFile: z.number().int().min(1).max(MAX_PER_FILE_MATCHES).optional(),
   nameTemplate: z.string().max(120).optional(),
+  /** `match` lines must match `linePattern`; `noMatch` lines must not. */
+  examples: ExamplesSchema,
 });
 
-const PathMatcherSpecSchema = z.object({
+const PathMatcherSpecSchema = z.strictObject({
   kind: UnitKindSchema,
   pathPattern: z.string().min(1).max(MAX_PATTERN_LENGTH),
-  pathFlags: z.string().regex(/^[imu]*$/).optional(),
+  pathFlags: FlagsSchema.optional(),
   name: z.string().min(1).max(120),
+  /** Relative paths: `match` ones must match `pathPattern`; `noMatch` ones must not. */
+  examples: ExamplesSchema,
 });
 
-export const MatcherConfigSchema = z.object({
+export const MatcherConfigSchema = z.strictObject({
   version: z.literal(1).default(1),
+  /** In an operator file this adds to the built-in webhook name pattern; it never replaces it. */
   webhookNamePattern: z.string().min(1).max(MAX_PATTERN_LENGTH).optional(),
-  webhookNameFlags: z.string().regex(/^[imu]*$/).optional(),
+  webhookNameFlags: FlagsSchema.optional(),
+  webhookNameExamples: ExamplesSchema.optional(),
   lineMatchers: z.array(LineMatcherSpecSchema).max(MAX_MATCHERS_PER_FILE).default([]),
   pathMatchers: z.array(PathMatcherSpecSchema).max(MAX_MATCHERS_PER_FILE).default([]),
 });
 
 export type MatcherConfigSpec = z.infer<typeof MatcherConfigSchema>;
+/** What a proposal supplies: everything but the version. */
+export type MatcherProposal = Omit<z.input<typeof MatcherConfigSchema>, "version">;
 
-const UNSAFE_REGEX_CHECKS: ReadonlyArray<{ re: RegExp; why: string }> = [
-  { re: /\([^)]*(?:[+*]|\{\d+,\s*\d*\})[^)]*\)\s*(?:[+*]|\{\d+,)/, why: "nested quantifier" },
-  { re: /(?:[+*]|\{\d+,\s*\d*\})\s*(?:[+*]|\{\d+,)/, why: "adjacent quantifiers" },
-  { re: /\\[1-9]/, why: "backreference" },
-  { re: /\(\?<[=!]/, why: "lookbehind assertion" },
-];
+export interface CompileOptions {
+  /** Bundled data that ships with 0: may use lookbehind. Only the bundled file's loader sets this; no operator or repository path does. */
+  trusted?: boolean;
+}
 
-/** Compile a regex pattern after rejecting ReDoS-prone constructs and invalid flags. */
-export function compileSafeRegex(pattern: string, flags = ""): RegExp {
+/** Compile a regex pattern after rejecting unsafe constructs (see safe-regex.ts) and invalid flags. */
+export function compileSafeRegex(pattern: string, flags = "", options: CompileOptions = {}): RegExp {
   if (!pattern || pattern.length > MAX_PATTERN_LENGTH) {
     throw new Error(`Matcher pattern must be 1..${MAX_PATTERN_LENGTH} characters`);
   }
-  if (!/^[imu]*$/.test(flags)) {
-    throw new Error(`Unsupported regex flags "${flags}" (allowed: i, m, u)`);
+  if (!/^[imu]*$/.test(flags) || new Set(flags).size !== flags.length) {
+    throw new Error(`Unsupported regex flags "${flags}" (allowed: i, m, u, each once)`);
   }
-  for (const check of UNSAFE_REGEX_CHECKS) {
-    if (check.re.test(pattern)) {
-      throw new Error(`Unsafe regular expression (${check.why}): ${pattern}`);
-    }
-  }
+  const reason = unsafeRegexReason(pattern, flags, { trusted: options.trusted === true });
+  if (reason) throw new Error(`Unsafe regular expression (${reason}): ${pattern}`);
   try {
     return new RegExp(pattern, flags);
   } catch (error) {
     throw new Error(`Invalid regular expression "${pattern}": ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/** Throws when an example disagrees with the pattern it documents. */
+function checkExamples(label: string, re: RegExp, examples: { match: string[]; noMatch: string[] }): void {
+  for (const text of examples.match) if (!re.test(text)) throw new Error(`${label}: example "${text}" is listed under examples.match but the pattern does not match it`);
+  for (const text of examples.noMatch) if (re.test(text)) throw new Error(`${label}: example "${text}" is listed under examples.noMatch but the pattern matches it`);
 }
 
 /**
@@ -109,60 +137,64 @@ export interface CompiledMatchers {
   webhookNameRe?: RegExp;
 }
 
-export function parseMatcherConfig(text: string, format: "yaml" | "json"): CompiledMatchers {
-  const raw = format === "json" ? JSON.parse(text) : parseYaml(text);
-  const parsed = MatcherConfigSchema.parse(raw);
+/** Compile every pattern of a validated config, run its examples, and return the matchers. Throws on the first problem. */
+function compileConfig(parsed: MatcherConfigSpec, options: CompileOptions): CompiledMatchers {
   if (parsed.lineMatchers.length + parsed.pathMatchers.length > MAX_MATCHERS_PER_FILE) {
     throw new Error(`Matcher file exceeds ${MAX_MATCHERS_PER_FILE} total matchers`);
   }
-  const lineMatchers: LineMatcher[] = parsed.lineMatchers.map(spec => {
-    const lineRe = compileSafeRegex(spec.linePattern, spec.lineFlags ?? "");
-    const pathRe = spec.pathPattern ? compileSafeRegex(spec.pathPattern, spec.pathFlags ?? "") : undefined;
-    const stopRe = spec.stopPattern ? compileSafeRegex(spec.stopPattern, spec.stopFlags ?? "") : undefined;
-    const template = spec.nameTemplate;
-    return {
-      kind: spec.kind as UnitKind,
-      ...(spec.exts ? { exts: spec.exts } : {}),
-      ...(pathRe ? { pathRe } : {}),
-      lineRe,
-      ...(stopRe ? { stopRe } : {}),
-      ...(spec.perFile !== undefined ? { perFile: spec.perFile } : {}),
-      ...(template !== undefined ? { name: (m: RegExpExecArray) => renderNameTemplate(template, m) } : {}),
-    };
+  const extraOf = (label: string) => (options.trusted ? {} : { extra: { label, maxTotal: MAX_TOTAL_MATCHES_PER_MATCHER } });
+  const lineMatchers: LineMatcher[] = parsed.lineMatchers.map((spec, index) => {
+    const label = `lineMatchers[${index}] (${spec.kind})`;
+    try {
+      const lineRe = compileSafeRegex(spec.linePattern, spec.lineFlags ?? "", options);
+      const pathRe = spec.pathPattern ? compileSafeRegex(spec.pathPattern, spec.pathFlags ?? "", options) : undefined;
+      const stopRe = spec.stopPattern ? compileSafeRegex(spec.stopPattern, spec.stopFlags ?? "", options) : undefined;
+      checkExamples(label, lineRe, spec.examples);
+      const template = spec.nameTemplate;
+      return {
+        kind: spec.kind as UnitKind,
+        ...(spec.exts ? { exts: spec.exts } : {}),
+        ...(pathRe ? { pathRe } : {}),
+        lineRe,
+        ...(stopRe ? { stopRe } : {}),
+        ...(spec.perFile !== undefined ? { perFile: spec.perFile } : {}),
+        ...(template !== undefined ? { name: (m: RegExpExecArray) => renderNameTemplate(template, m) } : {}),
+        ...extraOf(label),
+      };
+    } catch (error) { throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
   });
-  const pathMatchers: PathMatcher[] = parsed.pathMatchers.map(spec => ({
-    kind: spec.kind as UnitKind,
-    pathRe: compileSafeRegex(spec.pathPattern, spec.pathFlags ?? ""),
-    name: spec.name,
-  }));
-  const webhookNameRe = parsed.webhookNamePattern
-    ? compileSafeRegex(parsed.webhookNamePattern, parsed.webhookNameFlags ?? "")
-    : undefined;
+  const pathMatchers: PathMatcher[] = parsed.pathMatchers.map((spec, index) => {
+    const label = `pathMatchers[${index}] (${spec.kind})`;
+    try {
+      const pathRe = compileSafeRegex(spec.pathPattern, spec.pathFlags ?? "", options);
+      checkExamples(label, pathRe, spec.examples);
+      return { kind: spec.kind as UnitKind, pathRe, name: spec.name, ...extraOf(label) };
+    } catch (error) { throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
+  });
+  let webhookNameRe: RegExp | undefined;
+  if (parsed.webhookNamePattern) {
+    if (!parsed.webhookNameExamples) throw new Error("webhookNamePattern needs webhookNameExamples (match and noMatch)");
+    webhookNameRe = compileSafeRegex(parsed.webhookNamePattern, parsed.webhookNameFlags ?? "", options);
+    checkExamples("webhookNamePattern", webhookNameRe, parsed.webhookNameExamples);
+  } else if (parsed.webhookNameExamples) throw new Error("webhookNameExamples without webhookNamePattern");
   return { lineMatchers, pathMatchers, ...(webhookNameRe ? { webhookNameRe } : {}) };
 }
 
-export function loadMatcherFile(filePath: string): CompiledMatchers {
-  const stat = statSync(filePath);
-  if (!stat.isFile() || stat.size > MAX_MATCHER_FILE_BYTES) {
-    throw new Error(`Matcher file must be a regular file <= ${MAX_MATCHER_FILE_BYTES} bytes: ${filePath}`);
-  }
-  const format = filePath.endsWith(".json") ? "json" : "yaml";
-  return parseMatcherConfig(readFileSync(filePath, "utf8"), format);
+/**
+ * Parse and validate matcher data. Every matcher must carry examples, and they are run here. Without `trusted` (every operator
+ * and repository file) the patterns may not use lookbehind and the matchers are marked as extras, which the scan caps.
+ */
+export function parseMatcherConfig(text: string, format: "yaml" | "json", options: CompileOptions = {}): CompiledMatchers {
+  const raw = format === "json" ? JSON.parse(text) : parseYaml(text, { maxAliasCount: 0 });
+  return compileConfig(MatcherConfigSchema.parse(raw), options);
 }
 
-const REPO_MATCHER_CANDIDATES = [".0/matchers.yaml", ".0/matchers.yml", ".0/matchers.json"] as const;
-
-/** Load operator-owned per-repository matchers under `.0/matchers.{yaml,yml,json}` if present. */
-export function loadRepoMatchers(root: string): CompiledMatchers | undefined {
-  for (const rel of REPO_MATCHER_CANDIDATES) {
-    const abs = join(root, rel);
-    if (existsSync(abs)) return loadMatcherFile(abs);
-  }
-  return undefined;
-}
-
-/** Format model-proposed matcher candidates as a reviewable YAML file (never auto-loaded). */
-export function formatProposedMatchersYaml(spec: Omit<MatcherConfigSpec, "version">): string {
+/**
+ * Format model-proposed matcher candidates as a reviewable YAML file. The proposal passes the same checks an operator file does
+ * (safe patterns, examples that agree with them), so what is written is always loadable; it is never loaded on its own.
+ */
+export function formatProposedMatchersYaml(spec: MatcherProposal): string {
   const validated = MatcherConfigSchema.parse({ version: 1, ...spec });
-  return `# Proposed entry-point matchers (review before moving to .0/matchers.yaml)\n${stringifyYaml(validated)}`;
+  compileConfig(validated, {});
+  return `# Proposed entry-point matchers. Review them, then move the file to .0/matchers.yaml or pass it with --matchers.\n${stringifyYaml(validated)}`;
 }

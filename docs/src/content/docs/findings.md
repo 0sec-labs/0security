@@ -339,6 +339,50 @@ One thread cannot review every entry point of a big repository, and it cannot te
 5. A batch that fails because the connection dropped, the console could not start its session or thread, the provider timed out, was rate limited or returned a server error runs again, up to 2 times (`--retries`), after a wait that doubles each time with some jitter. Retries are counted apart from the budget: the number of attempts is limited by `--retries`, and the report lists the attempts of every batch. A refused or invalid API key (401, 403), a missing model and other permanent errors are not retried: the report names the provider as an authentication error and says how to fix it. The failed attempt's findings are kept and its cost counts against the budget. A batch that runs past 900 seconds (`--batch-timeout`) is cancelled and stays pending with the reason `timeout`. The next batch still runs.
 6. A batch counts as reviewed for the units whose files its thread opened. If the thread skipped files, 0 asks it in the same thread to open them once (`--coverage-rounds`). A unit whose files stay unopened stays pending with the reason `not opened`, and `--resume` runs it again.
 
+### Entry-point matchers
+
+The built-in patterns that find entry points are data: `packages/engine/src/inventory/matchers.yaml`. You can add patterns for a framework 0 does not know, in a YAML or JSON file of your own. An added matcher only adds units; it cannot remove or change a built-in one.
+
+Added matchers are off unless you type a flag:
+
+| Flag | Reads |
+|---|---|
+| `--matchers <file>` | A file you name, usually outside the checkout. |
+| `--repo-matchers` | `.0/matchers.yaml`, `.0/matchers.yml` or `.0/matchers.json` in the scanned folder. Prints a warning: whoever can change the folder (a pull request under review) can change which code the scan looks at. In CI, keep the file outside the checkout and use `--matchers`. |
+
+Nothing else turns them on: not a file in the scanned folder, not a project or user configuration file, not an environment variable. A link is never followed: no part of the `.0/matchers.*` path below the folder may be a symbolic link, and the file named with `--matchers` must not be one. A file larger than 256 KB is refused. A file that is invalid is a usage error before anything starts. The flags apply to `scan`, `scan --plan` and `--min-coverage`; `threat-model` uses the built-in matchers only.
+
+```yaml
+version: 1
+# Adds to the built-in webhook name pattern; it never replaces it.
+webhookNamePattern: "payhook"
+webhookNameExamples: { match: ["POST /payhook/x"], noMatch: ["GET /users"] }
+lineMatchers:
+  - kind: http-route               # http-route, webhook, queue-consumer, cron, cli-main, deserialization, file-upload, exec
+    exts: [ts, js]                 # optional: file extensions
+    pathPattern: "^src/api/"       # optional: only files whose path matches
+    linePattern: "defineEndpoint\\(\"([^\"]+)\""
+    stopPattern: "^// end"         # optional: stop reading the file at the first match
+    perFile: 25                    # optional: most units per file, up to 50
+    nameTemplate: "ENDPOINT ${1}"  # ${n}, ${n:upper}, ${n|fallback}
+    examples:
+      match: ["defineEndpoint(\"/orders\")"]
+      noMatch: ["defineEndpoint(name)"]
+pathMatchers:
+  - kind: webhook
+    pathPattern: "^hooks/"
+    name: hook
+    examples: { match: ["hooks/a.ts"], noMatch: ["src/a.ts"] }
+```
+
+Rules, checked when the file loads:
+
+- Every matcher needs `examples.match` and `examples.noMatch`, at least one each (at most 10, 300 characters each). `match` lines must match the pattern and `noMatch` lines must not, or the file is refused. Line matchers are tested on a line, path matchers on a relative path. The built-in file follows the same rule.
+- Patterns are regular expressions with the flags `i`, `m`, `u` only. They are parsed and refused when they contain a backreference (`\1`, `\k<name>`), lookbehind, a repeat count above 100, nested quantifiers such as `(a+)+`, overlapping alternatives inside a repeat such as `(a|a)*`, adjacent overlapping quantifiers such as `\w+\w+`, a pattern that can match the empty string, or a catch-all such as `.*`. The check is conservative: rewrite a refused pattern without the construct. Pattern length is at most 512 characters, a file holds at most 200 matchers, and `kind: other` is not allowed.
+- Added matchers are bounded during the scan: one matcher gives at most 500 units in total, lines longer than 1000 characters are not matched by them, and all added matchers together get 3 seconds of matching time. When a bound is hit the matcher stops and the scan summary lists which. The time bound depends on the machine, so a scan that reaches it can give different units on another run.
+
+The bundled file may use constructs an added file may not (it has its own tests). The `exec` matchers avoid lookbehind: `(?:^|[^.\w])exec\(` matches exactly the lines the lookbehind version `(?<![.\w])exec\(` matched, so `re.exec(` and `child.exec(` are not reported.
+
 ### Running batches in parallel
 
 `--concurrency <n>` runs several batches at once. The default is 1. It accepts up to 8, and `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16. `--passes` keeps its own limit of 3.

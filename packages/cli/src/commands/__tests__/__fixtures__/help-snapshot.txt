@@ -2319,6 +2319,16 @@ Options:
                                out of scope are labelled, listed apart and left out of the counts,
                                --fail-on and the exit code; none are removed. In CI pass the base
                                branch's copy
+  --matchers <file>            Add entry-point matchers from this YAML or JSON file to the built-in
+                               ones (see Entry-point matchers under Large repositories). The file's
+                               patterns are checked for unsafe constructs, every matcher needs
+                               examples that must hold, and a file's matchers are capped in total
+                               units, line length and time. A webhook name pattern adds to the
+                               built-in one
+  --repo-matchers              Also read .0/matchers.yaml (or .yml, .json) from the scanned folder
+                               as extra entry-point matchers. Off by default: a change under review
+                               can edit that file and decide which code the scan looks at; in CI
+                               keep the file outside the checkout and pass it with --matchers
   --repo-scope                 Read SECURITY.md from the scanned folder as the declared scope. Off
                                by default: a change under review can edit that file; in CI pass the
                                base branch's copy with --scope instead
