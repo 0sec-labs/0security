@@ -478,7 +478,14 @@ fn filter_arg_restricts(arg: Node, src: &str) -> bool {
         && args_of(arg)
             .first()
             .filter(|a| a.kind() == "string_literal")
-            .is_some_and(|lit| pattern_is_allowlist(text(*lit, src).trim_matches('"')))
+            .is_some_and(|lit| {
+                let raw = text(*lit, src);
+                // An escape (`\u002a`, `\052`, `\*`) can spell a different
+                // pattern than the one that reads; a text block is not plain.
+                !raw.contains('\\')
+                    && !raw.starts_with("\"\"\"")
+                    && pattern_is_allowlist(raw.trim_matches('"'))
+            })
 }
 
 /// Filter patterns are matched first-match-wins. The pattern is an allowlist
@@ -552,7 +559,20 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
         });
     // The filter must be on the stream that is read: the variable is never
     // reassigned (a replaced stream has no filter).
-    variable_writes(scope, src, name) <= 1 && filter_call_before(scope, src, name, call, validating)
+    // A parameter already holds the caller's stream, so any assignment to it
+    // replaces that stream; a local may be assigned once (its creation).
+    let mut is_parameter = false;
+    walk(scope, &mut |n| {
+        if matches!(n.kind(), "formal_parameter" | "spread_parameter")
+            && n.child_by_field_name("name")
+                .is_some_and(|id| text(id, src) == name)
+        {
+            is_parameter = true;
+        }
+    });
+    let allowed_writes = if is_parameter { 0 } else { 1 };
+    variable_writes(scope, src, name) <= allowed_writes
+        && filter_call_before(scope, src, name, call, validating)
 }
 
 /// Declarations with an initialiser plus assignments to `name` under `scope`.

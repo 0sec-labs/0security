@@ -145,6 +145,25 @@ class Streams {
         return ois.readObject(); // FLAG
     }
 
+    // Java processes \u escapes before lexing: this pattern is "*;!*".
+    Object unicodeEscapedCatchAll(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("\u002a;!*"));
+        return ois.readObject(); // FLAG
+    }
+
+    Object octalEscapedCatchAll(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("\052;!*"));
+        return ois.readObject(); // FLAG
+    }
+
+    Object filterOnReassignedParameter(ObjectInputStream ois, InputStream in) throws Exception {
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
+        ois = new ObjectInputStream(in);
+        return ois.readObject(); // FLAG
+    }
+
     Object opaqueFilter(InputStream in, ObjectInputFilter custom) throws Exception {
         ObjectInputStream ois = new ObjectInputStream(in);
         ois.setObjectInputFilter(custom);

@@ -3,6 +3,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.URL;
+import java.util.List;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.jsp.JspWriter;
 
@@ -64,6 +65,14 @@ class PatternSinks {
     void customZeroArgMethods(HttpServletResponse response, Note note) throws IOException {
         response.getWriter().println(note.size()); // FLAG
         response.getWriter().println("<p>" + note.length()); // FLAG
+    }
+
+    void noteItems(HttpServletResponse response, Note items) throws IOException {
+        response.getWriter().println(items.size()); // FLAG
+    }
+
+    void listItems(HttpServletResponse response, List<String> items) throws IOException {
+        response.getWriter().println(items.size()); // FLAG
     }
 
     void jsp(JspWriter out, String x) throws IOException {
