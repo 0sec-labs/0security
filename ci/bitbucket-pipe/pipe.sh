@@ -22,6 +22,7 @@ set +f; IFS="$saved_ifs"
 case "$mode" in
   scan)
     [ -z "${BITBUCKET_TOKEN:-}" ] || fail "Do not pass BITBUCKET_TOKEN to the scan step; keep it in a separate publish deployment"
+    [ -z "${ZERO_FINDINGS_API_KEY:-}" ] || fail "Do not pass ZERO_FINDINGS_API_KEY to the scan step; keep it in a separate publish deployment"
     cd "$clone"
     # The model sees only the scan's credentials and settings, never publisher credentials.
     # Model provider settings are passed when set: API keys, the provider pin and model, and the AWS settings Amazon Bedrock reads.
@@ -56,6 +57,9 @@ case "$mode" in
       BITBUCKET_TOKEN="${BITBUCKET_TOKEN:-}" BITBUCKET_URL="${BITBUCKET_URL:-}" \
       BITBUCKET_WORKSPACE="${BITBUCKET_WORKSPACE:-}" BITBUCKET_REPO_SLUG="${BITBUCKET_REPO_SLUG:-}" \
       ZEROCI_OUT_DIR="$isolated" ZEROCI_UPLOAD_TO="${ZEROCI_UPLOAD_TO:-bitbucket-cloud}" ZEROCI_REPO="${ZEROCI_REPO:-}" \
+      ZERO_FINDINGS_URL="${ZERO_FINDINGS_URL:-}" ZERO_FINDINGS_API_KEY="${ZERO_FINDINGS_API_KEY:-}" ZERO_FINDINGS_SOURCE="${ZERO_FINDINGS_SOURCE:-}" \
+      ZERO_FINDINGS_SPOOL_DIR="${ZERO_FINDINGS_SPOOL_DIR:-}" ZEROCI_SCAN_SCOPE="${ZEROCI_SCAN_SCOPE:-}" ZEROCI_FINDINGS_STRICT="${ZEROCI_FINDINGS_STRICT:-}" \
+      BITBUCKET_BUILD_NUMBER="${BITBUCKET_BUILD_NUMBER:-}" BITBUCKET_BRANCH="${BITBUCKET_BRANCH:-}" \
       sh "$trusted/0-ci-publish.sh" || code=$?
     exit "$code"
     ;;

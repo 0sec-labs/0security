@@ -10,6 +10,14 @@
 #                     BITBUCKET_REPO_SLUG in Pipelines when this is empty.
 #   BITBUCKET_URL     Data Center server, for example https://bitbucket.example.com
 #   BITBUCKET_TOKEN   token that can write Code Insights reports. Without it nothing is sent and the scan's result is kept.
+#
+# It also pushes the report to your shared findings server (`0security findings push`) when both of these are set:
+#   ZERO_FINDINGS_URL      the server, for example https://findings.example.com
+#   ZERO_FINDINGS_API_KEY  a write:findings key (0security findings keys create <name> --scope write). Hold it in this step only.
+#   ZERO_FINDINGS_SOURCE   name of this job or system (default: detected from the CI environment)
+#   ZERO_FINDINGS_SPOOL_DIR  an absolute folder that survives between runs; batches the server did not take wait there
+#   ZEROCI_SCAN_SCOPE      how much the scan covered, for the coverage record (default: diff)
+#   ZEROCI_FINDINGS_STRICT=1  fail this step when the push did not deliver everything. By default a failed push never fails it.
 set -eu
 
 fail() { printf '%s\n' "0-ci-publish: $*" >&2; exit 2; }
@@ -24,6 +32,14 @@ case "$commit" in *[!0-9a-f]*|'') fail "scan.commit is missing or is not a 40-ch
 target="${ZEROCI_UPLOAD_TO:-bitbucket-cloud}"
 case "$target" in bitbucket-cloud|bitbucket-dc) ;; *) fail "ZEROCI_UPLOAD_TO must be bitbucket-cloud or bitbucket-dc" ;; esac
 
+push_code=0
+if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ] && [ -n "${ZERO_FINDINGS_URL:-}" ] && [ -n "${ZERO_FINDINGS_API_KEY:-}" ]; then
+  set -- findings push "$dir/scan.json" --commit "$commit" --scan-scope "${ZEROCI_SCAN_SCOPE:-diff}"
+  [ -z "${ZEROCI_REPO:-}" ] || set -- "$@" --repo "$ZEROCI_REPO"
+  [ "${ZEROCI_FINDINGS_STRICT:-}" != "1" ] || set -- "$@" --strict
+  0security "$@" || push_code=$?
+fi
+
 if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ]; then
   if [ -n "${BITBUCKET_TOKEN:-}" ]; then
     set -- findings upload "$dir/scan.json" --to "$target" --commit "$commit"
@@ -36,4 +52,6 @@ if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ]; then
 fi
 
 if [ "$code" -eq 3 ]; then printf '%s\n' "The scan stopped at its budget; the findings are partial." >&2; code=0; fi
+# A push that did not deliver counts only when the pipeline asked for strict; the CLI itself exits 0 otherwise.
+if [ "${ZEROCI_FINDINGS_STRICT:-}" = "1" ] && [ "$push_code" -ne 0 ]; then exit "$push_code"; fi
 exit "$code"

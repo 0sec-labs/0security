@@ -9,10 +9,10 @@ import { promisify } from "node:util";
 import { UsageError } from "./output.js";
 
 const exec = promisify(execFile);
-type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: "manual"; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: "manual"; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 export const FINDINGS_API_KEY_ENV = "ZERO_FINDINGS_API_KEY";
-const KEY = /^0_find_[A-Za-z0-9_-]{43}$/;
-const REPO = /^[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){1,2}$/;
+export const FINDINGS_KEY_PATTERN = /^0_find_[A-Za-z0-9_-]{43}$/;
+export const FINDINGS_REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}(?:\/[A-Za-z0-9._-]{1,100}){1,2}$/;
 
 export interface ServerUploadOptions { to: string; repo?: string; source?: string; commit?: string; ref?: string; allowInsecureHttp?: boolean; includeOutOfScope?: boolean }
 export interface ServerUploadDeps {
@@ -51,11 +51,11 @@ export async function runServerUpload(text: string, options: ServerUploadOptions
   const env = deps.env ?? process.env;
   const key = (env[FINDINGS_API_KEY_ENV] ?? "").trim();
   if (!key) throw new UsageError(`Set ${FINDINGS_API_KEY_ENV} to a write key (0security findings keys create <name> --scope write on the server).`);
-  if (!KEY.test(key)) throw new UsageError(`${FINDINGS_API_KEY_ENV} is not a findings API key.`);
+  if (!FINDINGS_KEY_PATTERN.test(key)) throw new UsageError(`${FINDINGS_API_KEY_ENV} is not a findings API key.`);
   const endpoint = ingestEndpoint(options.to, options.allowInsecureHttp);
 
   const remote = options.repo ?? env.GITHUB_REPOSITORY ?? repoFromRemote(await deps.git(["remote", "get-url", "origin"]).catch(() => ""));
-  if (!remote || !REPO.test(remote)) throw new UsageError("Name the repository with --repo owner/name (or run this inside its clone).");
+  if (!remote || !FINDINGS_REPO_PATTERN.test(remote)) throw new UsageError("Name the repository with --repo owner/name (or run this inside its clone).");
   const commit = (options.commit || env.GITHUB_SHA || (await deps.git(["rev-parse", "HEAD"]).catch(() => ""))).trim();
   let ref = options.ref || env.GITHUB_REF || "";
   if (!ref) { const branch = (await deps.git(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim(); ref = branch && branch !== "HEAD" ? branch : ""; }

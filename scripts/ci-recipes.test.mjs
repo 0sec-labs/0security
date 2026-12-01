@@ -167,6 +167,26 @@ test("publish refuses files it did not expect, and fails when the upload fails",
   assert.notEqual(published(good, { BITBUCKET_TOKEN: "t".repeat(20), FAKE_UPLOAD_EXIT: "1" }).result.status, 0);
 });
 
+test("publish pushes to the findings server only when its URL and key are set, and a failed push fails the step only with strict", () => {
+  const key = "0_find_" + "k".repeat(43);
+  const env = { ZERO_FINDINGS_URL: "https://findings.example.com", ZERO_FINDINGS_API_KEY: key, ZEROCI_REPO: "ws/repo" };
+  const pushed = published(good, env);
+  assert.equal(pushed.result.status, 0, pushed.result.stderr);
+  assert.match(pushed.log, new RegExp(`findings push ${pushed.out}/scan.json --commit ${COMMIT} --scan-scope diff --repo ws/repo`));
+  assert.ok(!pushed.log.includes("findings upload"), "no Bitbucket token, so no Code Insights upload");
+  assert.ok(!pushed.log.includes(key) && !pushed.result.stdout.includes(key) && !pushed.result.stderr.includes(key), "the key is never an argument or output");
+  assert.match(published(good, { ...env, ZEROCI_SCAN_SCOPE: "full" }).log, /--scan-scope full/);
+  for (const partial of [{ ZERO_FINDINGS_URL: "https://findings.example.com" }, { ZERO_FINDINGS_API_KEY: key }, {}]) assert.equal(published(good, partial).log, "");
+  assert.equal(published({ ...good, "scan.exit": "2\n" }, env).log, "", "no push after a usage error");
+  assert.equal(published(good, { ...env, FAKE_UPLOAD_EXIT: "1" }).result.status, 0, "a failed push does not fail the step");
+  const strict = published(good, { ...env, FAKE_UPLOAD_EXIT: "1", ZEROCI_FINDINGS_STRICT: "1" });
+  assert.equal(strict.result.status, 1);
+  assert.match(strict.log, /findings push .* --strict/);
+  const both = published({ ...good, "scan.exit": "1\n" }, { ...env, BITBUCKET_TOKEN: "t".repeat(20) });
+  assert.equal(both.result.status, 1, "the scan's own result is kept");
+  assert.match(both.log, /findings push[\s\S]*findings upload/);
+});
+
 test("both scripts are valid POSIX shell", () => {
   for (const script of [scan, publish]) assert.equal(spawnSync("sh", ["-n", script]).status, 0, script);
 });
