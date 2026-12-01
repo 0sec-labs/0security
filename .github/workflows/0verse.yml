@@ -60,8 +60,8 @@ jobs:
         with:
           tool: cargo-deny@0.20.2
       # Scanner test fixtures hold deliberately vulnerable lockfiles and are not audited.
-      # deny.toml ignores exactly one documented advisory, RUSTSEC-2026-0620 (see there). Lockfiles retain disabled optional backends. Check every resolved
-      # workspace feature and platform, with no other advisory exceptions.
+      # deny.toml ignores one unmaintained-crate notice (see there). Lockfiles retain disabled optional backends. Check every resolved
+      # workspace feature and platform, without advisory exceptions.
       - name: Audit resolved Rust dependencies
         if: ${{ hashFiles('**/Cargo.lock') != '' }}
         run: |

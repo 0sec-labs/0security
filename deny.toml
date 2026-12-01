@@ -1,15 +1,3 @@
 # cargo-deny policy for the advisory audit in .github/workflows/0verse.yml.
-# One advisory is ignored, with its id and reason below. Every other advisory
-# fails the audit.
+# No advisory is ignored.
 [advisories]
-ignore = [
-    { id = "RUSTSEC-2026-0620", reason = """\
-Not exposed here. The bug is only in curve25519-dalek's AVX-512 backend, which \
-needs a nightly toolchain plus `--cfg curve25519_dalek_backend="unstable_avx512"` \
-(or nightly with the avx512ifma and avx512vl target features). This repository \
-builds on stable and sets no rustflags or target features. The fix exists only \
-in curve25519-dalek >=5.1.0, but the sole user is ssh-key =0.6.7 \
-(windows-token-capture) -> ed25519-dalek 2.x, which requires curve25519-dalek ^4; \
-ssh-key 0.7 (ed25519-dalek 3) is release-candidate only. Remove this entry once \
-a stable ssh-key release supports curve25519-dalek 5.x, then bump the lockfile.""" },
-]
