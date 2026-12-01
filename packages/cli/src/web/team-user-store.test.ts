@@ -60,17 +60,19 @@ describe("team user store", () => {
     expect(() => again.addMember({ id: "cy", name: "Other", role: "viewer", passwordHash: hash })).toThrow("already exists");
   });
 
-  it("holds one account on the free tier and refuses a second with a message that names the feature and the docs page", () => {
-    const { auth } = start(config([{ id: "ada", name: "Ada", role: "owner", passwordHash: hash }]));
-    expect(auth.memberCount()).toBe(1); expect(auth.atMemberLimit()).toBe(true);
-    expect(() => auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).toThrow(/`rbac`.*docs\.0\.security\/server-mode/);
-    expect(auth.members().map(user => user.userId)).toEqual(["ada"]);
-    const restore = applyTestLicense(["rbac"], { seats: 2 });
+  it("holds up to five accounts on the free tier and refuses a sixth with a message that names the number, the feature and the docs page", () => {
+    const table = new TeamUserTable(dbPath);
+    table.importMissing(Array.from({ length: 3 }, (_, i) => ({ id: `bulk-${i}`, name: `Bulk ${i}`, role: "viewer", passwordHash: null, oidcSub: null, source: "local" as const })));
+    table.close();
+    const { auth } = start();
+    expect(auth.memberCount()).toBe(5); expect(auth.atMemberLimit()).toBe(true);
+    expect(() => auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash })).toThrow(/up to 5 accounts.*`rbac`.*docs\.0\.security\/server-mode/);
+    const restore = applyTestLicense(["rbac"], { seats: 6 });
     try {
       expect(auth.atMemberLimit()).toBe(false);
       expect(auth.addMember({ id: "late", name: "Late", role: "viewer", passwordHash: hash }).userId).toBe("late");
       expect(auth.atMemberLimit()).toBe(true);
-      expect(() => auth.addMember({ id: "later", name: "Later", role: "viewer", passwordHash: hash })).toThrow("all 2 seats");
+      expect(() => auth.addMember({ id: "later", name: "Later", role: "viewer", passwordHash: hash })).toThrow("all 6 seats");
     } finally { restore(); }
     expect(auth.atMemberLimit()).toBe(true);
   });
@@ -81,7 +83,7 @@ describe("team user store", () => {
     const table = new TeamUserTable(dbPath);
     table.importMissing(rows);
     table.close();
-    // Start with no license at all, as an install upgraded to the one-account free tier would.
+    // Start with no license at all, as an install upgraded to the five-account free tier would.
     const { auth } = start(config([{ id: "old-0", name: "Old 0", role: "owner", passwordHash: hash }]));
     expect(auth.memberCount()).toBe(5);
     for (const [i, role] of roles.entries()) {

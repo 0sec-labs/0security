@@ -14,7 +14,7 @@ Features that are already in the open core will not move into this folder. The f
 - The license gates for audit export with chain proof (`audit-chain`) and audit retention (`retention`), in `src/audit/`. The hash chain, the proof file format and the offline `audit-verify` stay free in the open engine and never need a key. Export with proof is a read and keeps working after a license expires; pruning stops.
 - SAML 2.0 sign-in for the team workspace (`saml`), in `src/saml/`. It uses the node-saml library for XML signatures and adds the SAML profile checks. See [SAML sign-in](../docs/src/content/docs/server-mode.md).
 - Tools to create a signing keypair and to issue a key.
-- **The free roles** (`src/rbac/`): the built-in roles, permissions and route rules the open team console uses. Whether finer roles are allowed, and whether the team server may hold more than one account, is decided by the `rbac` license gate in open code. With an `rbac` key, how many accounts it may hold is the key's `seats` (`teamSeats` in `src/license.ts`, also open code); the free number is the constant `FREE_TEAM_SEATS`. The free tier is one account (the owner); the gate only refuses new accounts and never touches existing ones.
+- **The free roles** (`src/rbac/`): the built-in roles, permissions and route rules the open team console uses. Whether finer roles are allowed, and whether the team server may hold more than the free 5 accounts, is decided by the `rbac` license gate in open code. With an `rbac` key, how many accounts it may hold is the key's `seats` (`teamSeats` in `src/license.ts`, also open code); the free number is the constant `FREE_TEAM_SEATS`. The free tier is up to 5 accounts; the gate only refuses new accounts and never touches existing ones.
 
 ## Use it
 
