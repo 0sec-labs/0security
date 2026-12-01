@@ -24,6 +24,17 @@ describe("provider precedence", () => {
   });
 });
 
+describe("no usable credential", () => {
+  it("prints no selection when nothing resolves, instead of a fallback provider called configured", () => {
+    expect(describeProviderSelection({}, { ...base, SOME_FOREIGN_API_KEY: "x" } as NodeJS.ProcessEnv)).toBeUndefined();
+    expect(describeProviderSelection({}, base)).toBeUndefined();
+  });
+
+  it("still names the only provider when its key is set", () => {
+    expect(describeProviderSelection({}, { ...base, ANTHROPIC_API_KEY: "a" } as NodeJS.ProcessEnv)!.why).toBe("no explicit selection; the only provider configured");
+  });
+});
+
 describe("explicit provider selection", () => {
   const both = { ...base, DEEPSEEK_API_KEY: "d", OPENAI_API_KEY: "o" };
 

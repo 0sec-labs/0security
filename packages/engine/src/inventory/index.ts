@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { extname, join } from "node:path";
 import { isIgnored, parseGitignore, type IgnoreRule } from "./gitignore.js";
-import { isEntryPointKind, LINE_MATCHERS, PATH_MATCHERS, SOURCE_EXTENSIONS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
+import { isEntryPointKind, isSourceFileName, LINE_MATCHERS, PATH_MATCHERS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
 import { loadMatcherFile, loadRepoMatchers } from "./matcher-files.js";
 
 export { isEntryPointKind, UNIT_KINDS, type UnitKind } from "./matchers.js";
@@ -117,7 +117,7 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!SOURCE_EXTENSIONS.has(extname(entry.name).slice(1).toLowerCase()) || SKIP_FILE.test(entry.name) || isIgnored(rules, path, false)) continue;
+      if (!isSourceFileName(entry.name) || SKIP_FILE.test(entry.name) || isIgnored(rules, path, false)) continue;
       if (options.only && !options.only.has(path)) continue;
       if (found.length >= options.maxFiles) { summary.skipped.walkLimit = true; return; }
       let size = 0;

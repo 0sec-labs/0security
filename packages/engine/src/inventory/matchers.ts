@@ -2,6 +2,7 @@
  * Broad matchers for the places untrusted input enters or dangerous work happens. They are patterns on lines and paths, chosen
  * to over-match: a unit that turns out harmless costs a model a short look, a missed one is code nobody reviewed.
  */
+import { extname } from "node:path";
 import { BUILTIN_MATCHERS_YAML } from "./matchers.generated.js";
 import { parseMatcherConfig, type CompiledMatchers, type LineMatcher, type PathMatcher } from "./schema.js";
 
@@ -9,7 +10,14 @@ export { isEntryPointKind, UNIT_KINDS, type LineMatcher, type PathMatcher, type 
 
 export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
   "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "py", "go", "java", "kt", "kts", "scala", "rb", "php", "rs", "cs", "swift", "ex", "exs", "erb", "c", "cc", "cpp", "h", "hpp", "sh",
+  // The Groovy spellings Foxguard scans (crates/foxguard/src/engine/scanner.rs), so a Gradle or Jenkins repository is not counted as empty.
+  "groovy", "gradle", "gvy", "gy", "gsh",
 ]);
+
+/** Jenkins pipelines are conventionally extensionless (`Jenkinsfile`, `Jenkinsfile.release`) but are Groovy. */
+export function isSourceFileName(name: string): boolean {
+  return SOURCE_EXTENSIONS.has(extname(name).slice(1).toLowerCase()) || name === "Jenkinsfile" || name.startsWith("Jenkinsfile.");
+}
 
 let cachedBuiltin: CompiledMatchers | undefined;
 export function loadBuiltinMatchers(): CompiledMatchers {

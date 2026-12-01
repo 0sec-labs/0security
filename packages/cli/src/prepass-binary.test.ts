@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { scannerById } from "@0/engine/shared";
@@ -64,6 +64,18 @@ describe("foxguardStatus", () => {
   it("reports a changed binary and a missing record", async () => {
     expect((await foxguardStatus(install("0".repeat(64)).env)).checksum).toBe("differs");
     expect((await foxguardStatus(install().env)).checksum).toBe("no record");
+  });
+  it("finds a copy that is only on PATH, as the pre-pass does, and the copy under the 0 state directory", async () => {
+    const home = mkdtempSync(join(tmpdir(), "prepass-fg-home-"));
+    scratches.push(home);
+    vi.stubEnv("HOME", home);
+    try {
+      const { dir } = install();
+      expect(await foxguardStatus({ PATH: dir })).toMatchObject({ installed: true, path: join(dir, "foxguard"), version: "foxguard 9.9.9" });
+      mkdirSync(join(home, ".0", "bin"), { recursive: true });
+      writeFileSync(join(home, ".0", "bin", "foxguard"), script, { mode: 0o755 });
+      expect(await foxguardStatus({ PATH: "" })).toMatchObject({ installed: true, path: join(home, ".0", "bin", "foxguard") });
+    } finally { vi.unstubAllEnvs(); }
   });
   it("reports not installed without touching anything", async () => {
     const dir = mkdtempSync(join(tmpdir(), "prepass-fg-test-"));

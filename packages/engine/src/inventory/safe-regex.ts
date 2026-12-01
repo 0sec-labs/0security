@@ -278,6 +278,10 @@ const universal = (node: Node): boolean => {
 
 export const MAX_QUANTIFIERS = 8;
 export const MAX_UNBOUNDED_QUANTIFIERS = 2;
+/** The longest line an added matcher sees (index.ts), so an unbounded quantifier can take at most this many different lengths. */
+const LINE_BOUND = 500;
+/** Most ways the quantifiers of one pattern can split a line between them: the product of their ranges. Two unbounded ones fit. */
+export const MAX_SPLIT_WORK = (LINE_BOUND + 1) ** 2;
 
 /**
  * The one rule that rules out catastrophic backtracking by construction: a repeated group holds only plain literals, classes,
@@ -287,11 +291,12 @@ export const MAX_UNBOUNDED_QUANTIFIERS = 2;
 function check(root: Node): void {
   if (nullable(root)) reject("matches the empty string");
   if (universal(root)) reject("catch-all pattern");
-  let quantifiers = 0, unbounded = 0;
+  let quantifiers = 0, unbounded = 0, work = 1;
   const visit = (node: Node): void => {
     if (node.t === "rep") {
       quantifiers++;
       if (node.max === Infinity) unbounded++;
+      work *= (node.max === Infinity ? LINE_BOUND : node.max) - node.min + 1;
       if (node.max > 1) {
         const body = node.child;
         const plain = body.t === "char"
@@ -315,6 +320,7 @@ function check(root: Node): void {
   visit(root);
   if (quantifiers > MAX_QUANTIFIERS) reject(`more than ${MAX_QUANTIFIERS} quantifiers`);
   if (unbounded > MAX_UNBOUNDED_QUANTIFIERS) reject(`more than ${MAX_UNBOUNDED_QUANTIFIERS} unbounded quantifiers (*, + or {n,})`);
+  if (work > MAX_SPLIT_WORK) reject("the quantifier ranges multiply to too many ways to split a line (for example several {0,100} in a row)");
 }
 
 /** Why the pattern must not be used as an operator matcher, or undefined when it passes every check. Invalid syntax is reported too. */

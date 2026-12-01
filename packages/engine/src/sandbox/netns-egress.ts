@@ -4,12 +4,15 @@
  * entering the netns first, then sharing that already-restricted network (`--share-net`). Not available on macOS;
  * Seatbelt cannot enforce a host list.
  *
- * Requires `ip` (iproute2), iptables, sysctl, and permission to create network namespaces (root, or passwordless `sudo -n`).
+ * Requires `ip` (iproute2), iptables, sysctl, and permission to create network namespaces (root, or passwordless `sudo -n`)
+ * and `setpriv`, so the program runs as the invoking user with no inheritable or ambient capabilities. It refuses to run the program as uid 0.
+ * Every entry names a TCP port; the rules allow TCP to that port at that address and nothing else (no UDP, no ICMP).
  * Hostnames in the allowlist are resolved once at setup to every IPv4 address they have then; enforcement is by
- * destination IP (and optional port). There is no DNS inside the namespace, so a process cannot resolve names, and a
- * name whose addresses rotate (a CDN) can stop working in a long run. IPv6 is turned off inside the namespace.
+ * destination IP and port. Loopback, private, CGNAT and link-local/metadata addresses are refused unless the operator
+ * opts in by environment variable; multicast and reserved addresses never. There is no DNS inside the namespace, so a
+ * process cannot resolve names, and a name whose addresses rotate (a CDN) can stop working in a long run. IPv6 is off.
  * Host side effects are tagged with the namespace name and undone on teardown; `ip_forward` is restored to its prior
- * value; `sweepStaleEgressNetns` removes what a killed process left behind.
+ * value (the namespace name records it, so `sweepStaleEgressNetns` can restore it after a killed process too).
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -17,8 +20,8 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-/** One allowlisted destination: host (name or IPv4) and optional TCP port. */
-export interface EgressEndpoint { host: string; port?: number }
+/** One allowlisted destination: host (name or IPv4) and a TCP port. A port is required: the rule allows TCP to that port only. */
+export interface EgressEndpoint { host: string; port: number }
 
 export interface EgressNetns {
   name: string;
@@ -27,7 +30,7 @@ export interface EgressNetns {
   /** Peer address assigned inside the netns. */
   peer: string;
   /** Resolved destinations that iptables allows. */
-  allowed: ReadonlyArray<{ ip: string; port?: number }>;
+  allowed: ReadonlyArray<{ ip: string; port: number }>;
   /** Wrap a program so it starts inside this netns. */
   wrap(file: string, args: readonly string[]): { file: string; args: string[] };
   /** Tear down the netns, veth and NAT rule. Best-effort. */
@@ -44,38 +47,64 @@ export interface NetnsProbe {
 const HOST_RE = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*\.?$/;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 
-/** Parse `host` or `host:port` (IPv4 or DNS name). Refuses URLs, wildcards and IPv6. */
+/** Parse `host:port` (IPv4 or DNS name). The port is required. Refuses URLs, wildcards and IPv6. */
 export function parseEgressEndpoint(raw: string): { ok: true; value: EgressEndpoint } | { ok: false; error: string } {
   const s = raw.trim().toLowerCase();
   if (!s || s.length > 253) return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} is empty or too long` };
   if (/[\s/?#@[\]]/.test(s) || s.includes("*") || s.includes("://")) return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} must be host or host:port (no URL, no wildcard)` };
-  let host = s; let port: number | undefined;
   const colon = s.lastIndexOf(":");
-  if (colon > 0 && /^\d+$/.test(s.slice(colon + 1))) {
-    port = Number(s.slice(colon + 1));
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} has an invalid port` };
-    host = s.slice(0, colon);
-  }
+  if (colon <= 0 || !/^\d+$/.test(s.slice(colon + 1))) return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} needs a TCP port (host:port); an entry without a port is refused` };
+  const port = Number(s.slice(colon + 1));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} has an invalid port` };
+  const host = s.slice(0, colon);
   if (IPV4_RE.test(host)) {
     if (!net.isIPv4(host) || host.split(".").some(p => Number(p) > 255)) return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} is not a valid IPv4 address` };
   } else if (!HOST_RE.test(host) || host.length > 253) {
     return { ok: false, error: `egress endpoint ${JSON.stringify(raw)} is not a valid hostname` };
   }
-  return { ok: true, value: port === undefined ? { host } : { host, port } };
+  return { ok: true, value: { host, port } };
 }
 
-/** `ZERO_EGRESS_ALLOW=host[:port],...` — empty or unset means no operator allowlist from the env. */
+export type Ipv4Class = "public" | "private" | "link-local" | "never";
+
+const ipv4Int = (ip: string): number => ip.split(".").reduce((n, p) => n * 256 + Number(p), 0);
+const inCidr = (ip: number, base: string, bits: number): boolean => Math.floor(ip / 2 ** (32 - bits)) === Math.floor(ipv4Int(base) / 2 ** (32 - bits));
+
+/**
+ * Where an IPv4 destination sits. `private`: loopback, RFC1918, CGNAT (the host and its LAN, needs ZERO_EGRESS_ALLOW_PRIVATE=1).
+ * `link-local`: 169.254.0.0/16, which holds the cloud metadata service (needs ZERO_EGRESS_ALLOW_LINK_LOCAL=1).
+ * `never`: unspecified, multicast, reserved, broadcast and benchmarking/protocol-assignment ranges; no opt-in.
+ * Documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24) are not routable and count as public here.
+ */
+export function classifyIpv4(ip: string): Ipv4Class {
+  const n = ipv4Int(ip);
+  if (inCidr(n, "0.0.0.0", 8) || inCidr(n, "192.0.0.0", 24) || inCidr(n, "192.88.99.0", 24) || inCidr(n, "198.18.0.0", 15) || inCidr(n, "224.0.0.0", 4) || inCidr(n, "240.0.0.0", 4)) return "never";
+  if (inCidr(n, "169.254.0.0", 16)) return "link-local";
+  if (inCidr(n, "127.0.0.0", 8) || inCidr(n, "10.0.0.0", 8) || inCidr(n, "172.16.0.0", 12) || inCidr(n, "192.168.0.0", 16) || inCidr(n, "100.64.0.0", 10)) return "private";
+  return "public";
+}
+
+/** Why `ip` may not be allowlisted under this operator environment, or null when it may. */
+export function egressDestinationRefusal(ip: string, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  const c = classifyIpv4(ip);
+  if (c === "public") return null;
+  if (c === "never") return `${ip} is a multicast, reserved or unspecified address and can never be allowlisted`;
+  if (c === "link-local") return env.ZERO_EGRESS_ALLOW_LINK_LOCAL === "1" ? null : `${ip} is link-local (169.254.0.0/16 holds the cloud metadata service); the operator must set ZERO_EGRESS_ALLOW_LINK_LOCAL=1 to allow it`;
+  return env.ZERO_EGRESS_ALLOW_PRIVATE === "1" ? null : `${ip} is a loopback, private or shared-address destination (the host or its LAN); the operator must set ZERO_EGRESS_ALLOW_PRIVATE=1 to allow it`;
+}
+
+/** `ZERO_EGRESS_ALLOW=host:port,...` — empty or unset means no operator allowlist from the env. */
 export function parseEgressAllowEnv(env: Readonly<Record<string, string | undefined>> = process.env): { ok: true; value: EgressEndpoint[] | null } | { ok: false; error: string } {
   const raw = env.ZERO_EGRESS_ALLOW?.trim();
   if (!raw) return { ok: true, value: null };
   const parts = raw.split(",").map(p => p.trim()).filter(Boolean);
-  if (!parts.length) return { ok: false, error: "ZERO_EGRESS_ALLOW is set but empty; list host or host:port entries, or unset it" };
+  if (!parts.length) return { ok: false, error: "ZERO_EGRESS_ALLOW is set but empty; list host:port entries, or unset it" };
   const out: EgressEndpoint[] = [];
   const seen = new Set<string>();
   for (const p of parts) {
     const r = parseEgressEndpoint(p);
     if (!r.ok) return r;
-    const key = r.value.port === undefined ? r.value.host : `${r.value.host}:${r.value.port}`;
+    const key = `${r.value.host}:${r.value.port}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(r.value);
@@ -171,7 +200,8 @@ const resolveIps = (host: string): string[] => {
 
 /** Everything this feature creates carries this prefix, so a startup sweep can find leftovers. */
 export const NETNS_PREFIX = "0sec-egr-";
-const NAME_RE = /^0sec-egr-(\d+)-[0-9a-f]+$/;
+/** The `-f0`/`-f1` suffix records ip_forward as the run found it, so a sweep after a crash can restore it. */
+const NAME_RE = /^0sec-egr-(\d+)-[0-9a-f]+(?:-f([01]))?$/;
 
 const vethNames = (name: string): { host: string; peer: string } => {
   const h = createHash("sha1").update(name).digest("hex").slice(0, 8);
@@ -214,6 +244,8 @@ type BinName = "ip" | "iptables" | "ip6tables" | "sysctl" | "sudo" | "setpriv";
 
 export interface CreateEgressNetnsOptions {
   endpoints: readonly EgressEndpoint[];
+  /** Injected for tests: the uid/gid the run starts as (default: this process). */
+  ids?: { uid?: number; gid?: number };
   /** Injected for tests. */
   probe?: NetnsProbe;
   env?: Readonly<Record<string, string | undefined>>;
@@ -266,7 +298,12 @@ export function sweepStaleEgressNetns(options: Pick<CreateEgressNetnsOptions, "p
   const stale = (name: string): boolean => { const m = NAME_RE.exec(name); return Boolean(m) && Number(m![1]) !== process.pid && !isAlive(Number(m![1])); };
 
   const names = new Set<string>();
-  for (const line of exec(ipBin, ["netns", "list"]).stdout.split("\n")) { const n = line.trim().split(/\s+/)[0]; if (n && stale(n)) names.add(n); }
+  const live = new Set<string>();
+  for (const line of exec(ipBin, ["netns", "list"]).stdout.split("\n")) {
+    const n = line.trim().split(/\s+/)[0];
+    if (!n || !NAME_RE.test(n)) continue;
+    if (stale(n)) names.add(n); else live.add(n);
+  }
   const ruleSets: Array<{ table: string[]; chain: string }> = [{ table: [], chain: "FORWARD" }, { table: ["-t", "nat"], chain: "POSTROUTING" }];
   const rules: Array<{ table: string[]; spec: string[]; name: string }> = [];
   if (iptables) {
@@ -280,11 +317,20 @@ export function sweepStaleEgressNetns(options: Pick<CreateEgressNetnsOptions, "p
     }
   }
   for (const r of rules) priv(iptables!, [...r.table, "-D", ...r.spec.slice(1)]);
+  // A killed run never restored ip_forward. Put it back to what the run recorded once no other run holds it. While one
+  // does, the dead run's (now empty) namespace stays as the record of the original value, and the last run to finish
+  // sweeps again (see teardown), so the value is not lost.
+  const hold = live.size > 0 || forward.holders > 0;
+  const kept = new Set<string>();
   for (const name of names) {
     priv(ipBin, ["link", "delete", vethNames(name).host]);
+    if (hold && NAME_RE.exec(name)?.[2] === "0") { kept.add(name); continue; }
     priv(ipBin, ["netns", "delete", name]);
   }
-  return [...names].sort();
+  const sysctl = bin("sysctl");
+  const foundOff = [...names].some(n => NAME_RE.exec(n)?.[2] === "0");
+  if (sysctl && foundOff && !hold) priv(sysctl, ["-w", "net.ipv4.ip_forward=0"]);
+  return [...names].filter(n => !kept.has(n)).sort();
 }
 
 /** Build a netns whose OUTPUT chain allows only the given endpoints (plus loopback and established replies). */
@@ -303,27 +349,46 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
   const ip6tablesBin = bin("ip6tables");
   const exec: NetnsExec = options.exec ?? run;
 
+  // Fail closed before touching the host: the program must not run as root inside the namespace, because root there
+  // could rewrite the namespace's own firewall rules.
+  const uid = options.ids ? options.ids.uid : typeof process.getuid === "function" ? process.getuid() : undefined;
+  const gid = options.ids ? options.ids.gid : typeof process.getgid === "function" ? process.getgid() : undefined;
+  const setpriv = bin("setpriv");
+  if (uid === 0) return { ok: false, error: "egress netns unavailable: 0 is running as root (uid 0), so the sandboxed program would too and could change the namespace's firewall; run 0 as an unprivileged user" };
+  if (uid === undefined || gid === undefined) return { ok: false, error: "egress netns unavailable: cannot determine the user id to run the program as" };
+  if (!setpriv) return { ok: false, error: "egress netns unavailable: setpriv (util-linux) not found in PATH; without it the program would keep root (under sudo) or the ambient network-admin capabilities of the process that entered the namespace" };
+
   if (options.sweep !== false && !swept) {
     swept = true;
     try { sweepStaleEgressNetns({ probe, env: options.env, exec: options.exec, bins: options.bins }); } catch { /* best effort */ }
   }
 
   const resolve = options.resolve ?? resolveIps;
-  const allowed: { ip: string; port?: number }[] = [];
+  const env = options.env ?? process.env;
+  const allowed: { ip: string; port: number }[] = [];
   const seen = new Set<string>();
   for (const ep of options.endpoints) {
     let found: readonly string[];
     try { const r = resolve(ep.host); found = typeof r === "string" ? [r] : r; } catch (e) { return { ok: false, error: `cannot resolve egress host ${JSON.stringify(ep.host)}: ${e instanceof Error ? e.message : String(e)}` }; }
     if (!found.length || found.some(ip => !net.isIPv4(ip))) return { ok: false, error: `egress host ${JSON.stringify(ep.host)} did not resolve to IPv4` };
     for (const ip of found) {
-      const key = ep.port === undefined ? ip : `${ip}:${ep.port}`;
+      const why = egressDestinationRefusal(ip, env);
+      if (why) return { ok: false, error: `egress host ${JSON.stringify(ep.host)}: ${why}` };
+      const key = `${ip}:${ep.port}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      allowed.push(ep.port === undefined ? { ip } : { ip, port: ep.port });
+      allowed.push({ ip, port: ep.port });
     }
   }
 
-  const name = `${NETNS_PREFIX}${process.pid}-${Math.floor((options.random ?? Math.random)() * 0xffffff).toString(16).padStart(6, "0")}${Date.now().toString(16).slice(-4)}`;
+  // ip_forward as this run finds it (or as the first run in this process found it), written into the name for the sweep.
+  let foundForward = forward.holders > 0 ? forward.prev : null;
+  if (foundForward === null) {
+    const cur = (() => { const c = sudoWrap(probe, sudo, sysctlBin, ["-n", "net.ipv4.ip_forward"]); return exec(c.file, c.args); })();
+    if (!cur.ok) return { ok: false, error: `egress netns ip_forward: ${(cur.stderr || cur.stdout).split("\n")[0]?.slice(0, 160) || `exit ${cur.status}`}` };
+    foundForward = cur.stdout.trim();
+  }
+  const name = `${NETNS_PREFIX}${process.pid}-${Math.floor((options.random ?? Math.random)() * 0xffffff).toString(16).padStart(6, "0")}${Date.now().toString(16).slice(-4)}-f${foundForward === "0" ? 0 : 1}`;
   const { host: vethHost, peer: vethPeer } = vethNames(name);
   const comment = ["-m", "comment", "--comment", name];
 
@@ -355,6 +420,11 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
     if (--forward.holders === 0 && forward.prev === "0") priv(sysctlBin, ["-w", "net.ipv4.ip_forward=0"]);
     if (forward.holders === 0) forward.prev = null;
   };
+  // Last run out of this process: pick up a record a sweep had to keep because this run was still alive.
+  const sweepAfterLast = (): void => {
+    if (forward.holders !== 0) return;
+    try { sweepStaleEgressNetns({ probe, env: options.env, exec: options.exec, bins: options.bins }); } catch { /* best effort */ }
+  };
 
   const blocks: number[] = [];
   let gateway = ""; let peer = "";
@@ -369,12 +439,14 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
   const teardown = (): void => {
     if (torn) return;
     torn = true;
+    const forwardWasHeld = forwardHeld;
     liveNetns.delete(teardown);
     deleteHostRules();
     releaseForward();
     priv(ipBin, ["link", "delete", vethHost]);
     priv(ipBin, ["netns", "delete", name]);
     for (const b of blocks) reservedBlocks.delete(b);
+    if (forwardWasHeld) sweepAfterLast();
   };
   const fail = (e: { ok: false; error: string }): { ok: false; error: string } => { teardown(); return e; };
 
@@ -446,10 +518,7 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
       if (!r.ok) return fail(r);
     }
     for (const a of allowed) {
-      const args = a.port === undefined
-        ? ["-A", "OUTPUT", "-d", a.ip, "-j", "ACCEPT"]
-        : ["-A", "OUTPUT", "-d", a.ip, "-p", "tcp", "--dport", String(a.port), "-j", "ACCEPT"];
-      r = inNs(iptablesBin, args, `allow-${a.ip}${a.port !== undefined ? `:${a.port}` : ""}`);
+      r = inNs(iptablesBin, ["-A", "OUTPUT", "-d", a.ip, "-p", "tcp", "--dport", String(a.port), "-j", "ACCEPT"], `allow-${a.ip}:${a.port}`);
       if (!r.ok) return fail(r);
     }
     // Belt and braces for IPv6: a DROP policy where ip6tables exists. The sysctl above is what must succeed.
@@ -460,17 +529,12 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
 
   // When we entered the netns as root via sudo, drop back to the invoking user before starting the program so
   // bubblewrap's user-namespace binds still see the caller's files.
-  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
-  const gid = typeof process.getgid === "function" ? process.getgid() : undefined;
-  const setpriv = bin("setpriv");
   const wrap = (file: string, args: readonly string[]): { file: string; args: string[] } => {
-    if (probe.runner === "sudo" && sudo) {
-      if (setpriv && uid !== undefined && gid !== undefined && uid !== 0) {
-        return { file: sudo, args: ["-n", ipBin, "netns", "exec", name, setpriv, `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--", file, ...args] };
-      }
-      return { file: sudo, args: ["-n", ipBin, "netns", "exec", name, file, ...args] };
-    }
-    return { file: ipBin, args: ["netns", "exec", name, file, ...args] };
+    // Always through setpriv: set the invoking user and group, and clear inheritable, ambient and bounding capabilities and set no-new-privs so the program
+    // cannot keep CAP_NET_ADMIN (and could not rewrite the namespace's firewall) whichever runner entered the namespace.
+    const drop = [setpriv, `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all", "--no-new-privs", "--", file, ...args];
+    if (probe.runner === "sudo" && sudo) return { file: sudo, args: ["-n", ipBin, "netns", "exec", name, ...drop] };
+    return { file: ipBin, args: ["netns", "exec", name, ...drop] };
   };
 
   return { ok: true, value: { name, gateway, peer, allowed, wrap, destroy: teardown } };
@@ -478,7 +542,11 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
 
 /** Stable string for status lines and approval keys. */
 export const formatEgressAllow = (endpoints: readonly EgressEndpoint[]): string =>
-  endpoints.map(e => e.port === undefined ? e.host : `${e.host}:${e.port}`).join(",") || "-";
+  endpoints.map(e => `${e.host}:${e.port}`).join(",") || "-";
+
+/** Resolved destinations for the run status line, e.g. `203.0.113.5:443,203.0.113.6:443`. */
+export const formatResolvedEgress = (allowed: ReadonlyArray<{ ip: string; port: number }>): string =>
+  allowed.map(a => `${a.ip}:${a.port}`).join(",") || "(none)";
 
 /** Hostname form used when an allowlist is written into a sandbox declaration. */
 export function endpointsFromHosts(hosts: readonly string[]): { ok: true; value: EgressEndpoint[] } | { ok: false; error: string } {
@@ -487,7 +555,7 @@ export function endpointsFromHosts(hosts: readonly string[]): { ok: true; value:
   for (const h of hosts) {
     const r = parseEgressEndpoint(h);
     if (!r.ok) return r;
-    const key = r.value.port === undefined ? r.value.host : `${r.value.host}:${r.value.port}`;
+    const key = `${r.value.host}:${r.value.port}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(r.value);
