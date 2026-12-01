@@ -266,6 +266,7 @@ CREATE TABLE IF NOT EXISTS coverage_scans (
   budgetUsd REAL NOT NULL,
   spentUsd REAL NOT NULL DEFAULT 0,
   threadIds TEXT,
+  status TEXT,
   createdAt TEXT NOT NULL,
   updatedAt TEXT NOT NULL
 );

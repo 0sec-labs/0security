@@ -156,7 +156,7 @@ Step 1: check the size of the work. `--plan` lists the entry points, the batches
 Step 2: the first command.
 
 ```bash
-0security scan . --batches on --concurrency 3 --budget 6 --timeout 1800 --format json -o first.json
+0security scan . --batches on --concurrency 3 --budget 6 --format json -o first.json
 ```
 
 Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 and a last line that starts `Spent ... Exit 3 = partial` mean the scan did not fail but covers only the batches it reviewed. Any other exit code is a failure. The line before it says why it stopped (time limit, budget or batch ceiling). See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
@@ -164,7 +164,7 @@ Step 3: find out whether it finished. Read the last line and the exit code. Exit
 Step 4: the resume command. A first run of 35,000 to 40,000 lines often needs one or two:
 
 ```bash
-0security scan . --resume latest --batches on --concurrency 3 --budget 6 --timeout 1800 --format json -o second.json
+0security scan . --resume latest --batches on --concurrency 3 --budget 6 --format json -o second.json
 ```
 
 Batches already reviewed are not run or paid for again. Repeat until the exit code is 0 or you are happy with the coverage. Entry points are reviewed first, so a partial result already covers the most exposed code.

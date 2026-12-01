@@ -173,7 +173,7 @@ export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[], ext
   const order = { pending: 0, skipped: 1, reviewed: 2 } as const;
   const rows = [...units].sort((a, b) => order[a.status] - order[b.status] || a.batch - b.batch || (a.path < b.path ? -1 : a.path > b.path ? 1 : (a.startLine ?? 0) - (b.startLine ?? 0)));
   return [
-    `Scan ${scan.id} of ${scan.folder} (${scan.gitHead ? `git ${short(scan.gitHead)}` : "not a git work tree"}), started ${scan.createdAt}, spent $${scan.spentUsd.toFixed(4)} of $${scan.budgetUsd}`,
+    `Scan ${scan.id} of ${scan.folder} (${scan.gitHead ? `git ${short(scan.gitHead)}` : "not a git work tree"}), started ${scan.createdAt}, spent $${scan.spentUsd.toFixed(4)} of $${scan.budgetUsd}${scan.status ? `, last run ${scan.status}` : ""}`,
     `${coverageSentence(summary)}${summary.complete ? "" : " (resume with `0security scan <folder> --resume " + scan.id + "`)"}`,
     ...(extra.rescan ? [`Rescan of ${extra.rescan.previousScanId} (${extra.rescan.unitIds ? `${extra.rescan.unitIds.length} selected units` : "all units"}), model ${extra.rescan.model}, settings ${extra.rescan.settingsHash}`] : []),
     ...(extra.results?.length ? ["Results:", ...extra.results.map(resultLine)] : []),

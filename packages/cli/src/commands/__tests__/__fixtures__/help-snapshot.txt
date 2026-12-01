@@ -2374,8 +2374,8 @@ Options:
                                as they need it, so this only guards against one runaway batch
                                (default: half of --budget, less with higher --concurrency)
   --batch-timeout <seconds>    Longest one batch may run before it is cancelled and left pending
-                               (the scan goes on with the next batch); --timeout still limits the
-                               whole scan (default: "900")
+                               (the scan goes on with the next batch); --timeout limits the whole
+                               scan (default: "900")
   --concurrency <n>            Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY
                                allows up to 16). With --target-url: Nuclei templates that run at
                                once (1 to 25, default 5) (default: "1")
@@ -2420,8 +2420,11 @@ Options:
                                itself). Repeat for several
   --only-new                   With --known: leave findings that match a known item out of the
                                report
-  --timeout <seconds>          Maximum seconds for the whole scan; what it reviewed so far is
-                               reported as partial (default: "3600")
+  --timeout <seconds>          Maximum seconds for the whole scan, used exactly as given; what it
+                               reviewed so far is reported as partial (timed_out) with the command
+                               that continues it. Default: one hour, or more for a scan of many
+                               batches (about two minutes per batch divided by --concurrency).
+                               --batch-timeout limits each batch
   --triage [model]             Opt in: before the full scan, a cheap model scores every unit 0 to 3
                                for how likely it holds security-relevant code. Units below
                                --triage-min are skipped, the rest are scanned highest score first.

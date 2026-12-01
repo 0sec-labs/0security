@@ -53,7 +53,7 @@ Check the size of the work before you pay for it. `--plan` lists the entry point
 Run the audit. If it stops at the budget or the time limit, it exits with code 3 and keeps its findings. Continue it with `--resume`:
 
 ```bash
-0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml --concurrency 3 --timeout 1800
+0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml --concurrency 3
 0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml --resume latest
 ```
 
@@ -79,7 +79,7 @@ The small full audits cost between $0.006 and $0.051 per 1,000 lines. Cost follo
 Cost per 10,000 lines reviewed was about $1.1 to $1.4 in our two measured runs on 2026-12-01. Treat that as a range for these conditions, not a quote:
 
 - Model `gpt-6-luna` on OpenAI, one run per repository, from a normal office network. Network drops and provider rate limits changed the time: one WebGoat batch failed with a closed connection and was retried.
-- The commands in the [trial guide](/self-hosted-trial/), with `--timeout 1800`.
+- The commands in the [trial guide](/self-hosted-trial/), with `--timeout 1800` (that rehearsal was cut off by this limit; the guide no longer sets it, and the default limit now grows with the number of batches).
 - Two deliberately vulnerable Java and JavaScript web applications (WebGoat, Juice Shop). A project with many entry points costs more per line than one with few.
 
 WebGoat (35,209 Java lines) needed about 60 minutes in two commands, the second with `--resume`, and $4.88 for 49 of 58 batches. All 327 entry points were reviewed. A full run extrapolates to about $5.8, which is arithmetic, not a measurement. Juice Shop (23,278 lines) took 18.4 minutes and $1.80 for 9 of 22 batches at `--budget 1.80`; all 53 entry points were reviewed and the remaining batches were groups of other files.
@@ -113,7 +113,7 @@ A budget below the full cost is useful: entry points are reviewed first, so a sm
 
 Read the line that starts with `N of M batches reviewed. Stopped by`.
 
-- Stopped by the time limit: no money is the problem. Run the resume command again. A first run of 35,000 to 40,000 lines with `--timeout 1800` normally needs one or two resumes.
+- Stopped by the time limit: no money is the problem. Run the resume command again. Without `--timeout`, the limit grows with the number of batches, so a first run of 35,000 to 40,000 lines should not need a resume for time; an explicit `--timeout 1800` can still cut it short.
 - Stopped by the budget (`Add --budget <usd> to allow more spend`): raise `--budget` on the resume if you want the rest, or accept the partial result. Entry points were reviewed first.
 - Stopped by a batch ceiling (`Add --batch-ceiling <usd>`): the pool still has money. Raise `--batch-ceiling` on the resume.
 - Stopped by a provider error such as a dropped connection: resume. Failed batches are retried.

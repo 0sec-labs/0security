@@ -100,6 +100,15 @@ export interface LifecycleDeps {
   log?: (text: string) => void;
 }
 
+/**
+ * A scan that can wind down by itself (cancel its threads, write the partial report, stop its console) takes the first
+ * SIGINT or SIGTERM: the cleanup below then leaves the children alone until the scan stops them. A second signal is not
+ * intercepted and takes the normal path.
+ */
+export type SignalInterceptor = (signal: "SIGINT" | "SIGTERM") => boolean;
+let interceptor: SignalInterceptor | undefined;
+export function setSignalInterceptor(next: SignalInterceptor | undefined): void { interceptor = next; }
+
 const SIGNALS = [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const;
 export const HARD_CAP_MS = 10_000;
 
@@ -115,6 +124,7 @@ export function installChildCleanup(deps: LifecycleDeps): () => void {
   let stopping = false;
   let escalated = false;
   const handlers: Array<[string, () => void]> = SIGNALS.map(([signal, code]) => [signal, () => {
+    if (!stopping && (signal === "SIGINT" || signal === "SIGTERM") && interceptor?.(signal)) return;
     if (stopping) {
       if (!escalated) { escalated = true; registry.killAll("SIGKILL"); }
       return;

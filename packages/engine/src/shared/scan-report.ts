@@ -106,6 +106,8 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   pendingUnits: Array<{ kind: string; path: string; startLine?: number; name?: string; reason?: string }>;
   /** What stopped the scan, when it ended with units pending: the budget, the time limit or failed batches. */
   stoppedBy?: string;
+  /** The one status of the stop: budget_exhausted, ceiling_stop, timed_out, failed, interrupted or partial. The stop line, the status of the JSON report and the summary print the same one. */
+  stopStatus?: string;
   /** Batches that were run again after a transient failure: how many retries were allowed and used, and for which causes. */
   retries?: { allowed: number; total: number; batches: Array<{ batch: number; attempts: number; causes: string[]; recovered: boolean }> };
   /** Batches the model provider refused (a policy or safety block). They were not reviewed; no findings from them does not mean the code is clean. */
