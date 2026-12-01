@@ -311,13 +311,20 @@ pub(crate) fn writer_reaches_response(
 }
 
 /// `Integer.toString(n)`, `Long.toHexString(n)`, `list.size()`, `text.length()`:
-/// a value made of digits only cannot carry markup.
-pub(crate) fn is_digits_only_call(node: tree_sitter::Node, src: &str) -> bool {
+/// a value made of digits only cannot carry markup. The count accessors are
+/// trusted only on a receiver whose declared type is a JDK collection or
+/// string type; a method of any other type with the same name may return text.
+pub(crate) fn is_digits_only_call(
+    node: tree_sitter::Node,
+    src: &str,
+    types: &std::collections::HashMap<String, String>,
+) -> bool {
     let name = node
         .child_by_field_name("name")
         .map(|n| &src[n.byte_range()])
         .unwrap_or("");
-    let on_number_class = node.child_by_field_name("object").is_some_and(|o| {
+    let receiver = node.child_by_field_name("object");
+    let on_number_class = receiver.is_some_and(|o| {
         matches!(
             &src[o.byte_range()],
             "Integer" | "Long" | "Short" | "Byte" | "Double" | "Float" | "Boolean"
@@ -331,7 +338,31 @@ pub(crate) fn is_digits_only_call(node: tree_sitter::Node, src: &str) -> bool {
     {
         return true;
     }
+    const COUNTED: &[&str] = &[
+        "List",
+        "ArrayList",
+        "LinkedList",
+        "Collection",
+        "Set",
+        "HashSet",
+        "TreeSet",
+        "Map",
+        "HashMap",
+        "TreeMap",
+        "Queue",
+        "Deque",
+        "String",
+        "StringBuilder",
+        "StringBuffer",
+        "CharSequence",
+    ];
     node.child_by_field_name("arguments")
         .is_some_and(|a| a.named_child_count() == 0)
-        && matches!(name, "size" | "length" | "ordinal")
+        && matches!(name, "size" | "length")
+        && receiver.is_some_and(|o| {
+            o.kind() == "identifier"
+                && types
+                    .get(&src[o.byte_range()])
+                    .is_some_and(|t| COUNTED.contains(&t.as_str()))
+        })
 }

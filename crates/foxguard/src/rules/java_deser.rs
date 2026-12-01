@@ -478,13 +478,22 @@ fn filter_arg_restricts(arg: Node, src: &str) -> bool {
         && args_of(arg)
             .first()
             .filter(|a| a.kind() == "string_literal")
-            .is_some_and(|lit| {
-                text(*lit, src)
-                    .trim_matches('"')
-                    .split(';')
-                    .next_back()
-                    .is_some_and(|last| last.trim() == "!*")
-            })
+            .is_some_and(|lit| pattern_is_allowlist(text(*lit, src).trim_matches('"')))
+}
+
+/// Filter patterns are matched first-match-wins. The pattern is an allowlist
+/// only if it ends in the reject-all `!*` and every entry before that is a
+/// limit (`maxdepth=5`), a rejection (`!pkg.Type`) or a specific class or
+/// package (`com.example.*`): a bare `*`, `**` or a module wildcard such as
+/// `*/*` before the trailing `!*` allows everything, so `!*` never applies.
+fn pattern_is_allowlist(pattern: &str) -> bool {
+    let mut entries: Vec<&str> = pattern.split(';').map(str::trim).collect();
+    if entries.pop() != Some("!*") {
+        return false;
+    }
+    entries
+        .iter()
+        .all(|e| e.is_empty() || e.starts_with('!') || e.contains('=') || !e.starts_with('*'))
 }
 
 fn filter_call_before(scope: Node, src: &str, name: &str, read: Node, validating: bool) -> bool {
@@ -541,7 +550,31 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
                 && i.child_by_field_name("type")
                     .is_some_and(|t| simple_name(text(t, src)) == "ValidatingObjectInputStream")
         });
-    filter_call_before(scope, src, name, call, validating)
+    // The filter must be on the stream that is read: the variable is never
+    // reassigned (a replaced stream has no filter).
+    variable_writes(scope, src, name) <= 1 && filter_call_before(scope, src, name, call, validating)
+}
+
+/// Declarations with an initialiser plus assignments to `name` under `scope`.
+fn variable_writes(scope: Node, src: &str, name: &str) -> usize {
+    let mut writes = 0;
+    walk(scope, &mut |n| match n.kind() {
+        "variable_declarator"
+            if n.child_by_field_name("name")
+                .is_some_and(|id| text(id, src) == name)
+                && n.child_by_field_name("value").is_some() =>
+        {
+            writes += 1;
+        }
+        "assignment_expression"
+            if n.child_by_field_name("left")
+                .is_some_and(|l| text(l, src) == name) =>
+        {
+            writes += 1;
+        }
+        _ => {}
+    });
+    writes
 }
 
 /// True when a `Yaml` receiver is built with a `SafeConstructor`: either the

@@ -51,6 +51,21 @@ class PatternSinks {
         new URL("http", requestHost, 80, "/").openStream(); // FLAG
     }
 
+    static class Note {
+        String size() {
+            return "<script>";
+        }
+
+        String length() {
+            return "<script>";
+        }
+    }
+
+    void customZeroArgMethods(HttpServletResponse response, Note note) throws IOException {
+        response.getWriter().println(note.size()); // FLAG
+        response.getWriter().println("<p>" + note.length()); // FLAG
+    }
+
     void jsp(JspWriter out, String x) throws IOException {
         out.print(x); // FLAG
     }

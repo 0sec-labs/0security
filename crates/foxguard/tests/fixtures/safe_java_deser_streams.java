@@ -71,6 +71,13 @@ class SafeStreams {
         return ois.readObject();
     }
 
+    Object filterWithLimitsAndRejects(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter(
+                "maxdepth=5;com.example.model.*;!com.example.model.Internal;!*"));
+        return ois.readObject();
+    }
+
     Object filterOnParameter(ObjectInputStream ois) throws Exception {
         ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
         return ois.readObject();
