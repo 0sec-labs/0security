@@ -567,15 +567,15 @@ The Action is GitHub only. Elsewhere, install the same pinned release and run th
 
 `RELEASE_BASE_URL` in each template pins the release the installer downloads from; the settings that go with it (`INSTALL_DIR`, `INSTALL_SIGNATURE=require`, `INSTALL_ATTESTATION=require`) are described in [Install a specific version](/#install-a-specific-version). To also fail the job when `cosign` or `gh` cannot verify `checksums.txt`, set the two `require` switches.
 
-The templates and scripts are tested with stand-in programs. They have not been run on a live Bitbucket, Jenkins, Azure Pipelines or GitLab instance, so try them on a branch first. The scan and publish scripts have also been run in a local Docker container that mimics a Bitbucket Pipelines build (checkout at `/opt/atlassian/pipelines/agent/build`, Bitbucket's variables set) and the publish step has posted a Code Insights report to a real Bitbucket Cloud repository, but that is not a Pipelines run.
+The templates and scripts are tested with stand-in programs. They have not been run on a live Bitbucket, Jenkins, Azure Pipelines or GitLab instance, so try them on a branch first. A live Bitbucket Cloud run needs account [two-step verification](https://support.atlassian.com/bitbucket-cloud/docs/enable-two-step-verification/), a `bitbucket-pipelines.yml` on the default branch before Pipelines can be enabled, a [deployment environment](https://support.atlassian.com/bitbucket-cloud/docs/set-up-and-monitor-deployments/) for the publish step's token, and a [branch pipeline](https://support.atlassian.com/bitbucket-cloud/docs/pipeline-start-conditions/) when there is no pull request. The scan and publish scripts have also been run in a local Docker container that mimics a Bitbucket Pipelines build (checkout at `/opt/atlassian/pipelines/agent/build`, Bitbucket's variables set) and the publish step has posted a Code Insights report to a real Bitbucket Cloud repository, but that is not a Pipelines run.
 
 ### Before you can run it on Bitbucket Cloud
 
-- Pipelines must be enabled for the repository (Repository settings, Pipelines, Settings). Bitbucket Cloud requires two-step verification on your account before it lets you turn Pipelines on, and the toggle stays disabled until it is set up.
-- The toggle also stays disabled when `bitbucket-pipelines.yml` exists only on a branch other than the default branch. Commit the file to the default branch first.
-- Create the deployment environment the publish step names (`security-report` in the templates) under Repository settings, Deployments, and put `BITBUCKET_TOKEN` there as a secured variable. Put the model key in a secured repository variable.
-- Create the token as a repository access token (Repository settings, Access tokens) that may read the repository and write Code Insights reports. Bitbucket shows the scopes its current documentation requires; give it no more. Never put it in a repository variable the scan step can read.
-- The `pull-requests` pipelines in the templates run only when a pull request exists. With no pull request, a branch pipeline has no target branch: set `ZEROCI_BASE_BRANCH` yourself.
+- Bitbucket Cloud keeps Pipelines disabled until your account has [two-step verification](https://support.atlassian.com/bitbucket-cloud/docs/enable-two-step-verification/). Atlassian [requires that for new users who enable Pipelines](https://www.atlassian.com/blog/bitbucket/changes-to-bitbucket-pipelines-due-to-crypto-mining-abuse). Turn it on under Personal Bitbucket settings, Security, Two-step verification.
+- The Enable Pipelines control also stays off when `bitbucket-pipelines.yml` exists only on a non-default branch. Put the file at the repository root on the default branch first. Bitbucket defines pipelines from that file at the repository root; see [Get started with Bitbucket Pipelines](https://support.atlassian.com/bitbucket-cloud/docs/get-started-with-bitbucket-pipelines/).
+- Create a [deployment environment](https://support.atlassian.com/bitbucket-cloud/docs/set-up-and-monitor-deployments/) for the publish step (the templates use `security-report`). Under repository Settings, Pipelines, Deployments, add that environment and set `BITBUCKET_TOKEN` as a secured deployment variable. Put the model key as a secured repository variable under Pipelines, Repository variables. See [Variables and secrets](https://support.atlassian.com/bitbucket-cloud/docs/variables-and-secrets/).
+- Create a [repository access token](https://support.atlassian.com/bitbucket-cloud/docs/create-a-repository-access-token/). Open repository Settings, Security, Access tokens. Give it only the scopes Bitbucket's current documentation requires to read the repository and write Code Insights reports. Store that token as the deployment variable above. Never put it in a repository variable the scan step can read.
+- The templates use a `pull-requests` pipeline, which runs only when a pull request exists. When there is no pull request, use a `branches` (or `default`) pipeline instead; see [Pipeline start conditions](https://support.atlassian.com/bitbucket-cloud/docs/pipeline-start-conditions/). A branch pipeline has no pull-request destination branch, so set `ZEROCI_BASE_BRANCH` yourself.
 - Bitbucket builds a pull request pipeline from the merge of the pull request with its target. The scan then compares that checkout with the target branch's tip, which is exactly the pull request's change. On a plain branch checkout, files the target changed after the branch point are scanned as well, and the scan prints a warning when it sees that. A shallow clone (Bitbucket's default depth is 50) is fine for the comparison, which needs only the target's tip.
 
 ### Secrets and untrusted pull requests
@@ -616,7 +616,7 @@ The exit codes are those of `0security scan`: 1 when a finding is at or above `-
 
 ### Bitbucket Pipelines
 
-Add your model key as a secured repository variable. Store `BITBUCKET_TOKEN` as a deployment variable on an environment that only the publish step uses (here `security-report`).
+Complete [Before you can run it on Bitbucket Cloud](#before-you-can-run-it-on-bitbucket-cloud) first. Add your model key as a secured repository variable. Store `BITBUCKET_TOKEN` as a deployment variable on an environment that only the publish step uses (here `security-report`).
 
 ```yaml
 # Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
@@ -644,6 +644,29 @@ pipelines:
           script:
             - *install
             - ZEROCI_BASE_BRANCH="$BITBUCKET_PR_DESTINATION_BRANCH" ZEROCI_COMMIT="$BITBUCKET_COMMIT" sh "$tools/0-ci-scan.sh"
+          artifacts:
+            - scan.json
+            - scan.exit
+            - scan.commit
+      - step:
+          name: Publish report
+          deployment: security-report
+          script:
+            - *install
+            - ZEROCI_UPLOAD_TO=bitbucket-cloud sh "$tools/0-ci-publish.sh"
+```
+
+When there is no pull request, replace the `pull-requests` block with a `branches` pipeline and set `ZEROCI_BASE_BRANCH` to the branch you compare with (for example `main`):
+
+```yaml
+pipelines:
+  branches:
+    "**":
+      - step:
+          name: 0 security scan
+          script:
+            - *install
+            - ZEROCI_BASE_BRANCH=main ZEROCI_COMMIT="$BITBUCKET_COMMIT" sh "$tools/0-ci-scan.sh"
           artifacts:
             - scan.json
             - scan.exit
