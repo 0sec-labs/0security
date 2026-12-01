@@ -59,6 +59,12 @@ class LogInjectionSafe {
         log.info("login attempt for {}", neutralizeCrlf(request.getParameter("user")));
     }
 
+    // Numeric conversion cannot carry CR or LF.
+    void numericParse(HttpServletRequest request) {
+        int id = Integer.parseInt(request.getParameter("id"));
+        log.info("id={}", id);
+    }
+
     static String neutralizeCrlf(String value) {
         return value == null ? null : value.replaceAll("[\r\n]", "_");
     }

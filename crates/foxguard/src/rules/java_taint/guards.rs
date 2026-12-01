@@ -10,6 +10,8 @@
 //! finding (XXE excepted: an unresolvable factory is not reported at all, as
 //! the file-level `java/no-xxe` rule covers the creation site).
 
+use super::html_values::creation_wraps_response;
+pub(super) use super::html_values::{is_numeric_accessor, NUMERIC_ACCESSOR};
 use super::*;
 
 pub(super) const XXE_RULE: &str = "java/taint-xxe";
@@ -79,6 +81,15 @@ pub(super) fn xxe_spec() -> TaintSpec {
     }
 }
 
+pub(super) fn drops_numeric_taint(spec: &TaintSpec) -> bool {
+    spec.sinks.iter().any(|s| {
+        matches!(
+            s.description(),
+            D_XSS_WRITER | D_SEND_REDIRECT | "log call with tainted message"
+        )
+    })
+}
+
 pub(super) fn xss_spec() -> TaintSpec {
     let html_encoders = [
         "Encode.forHtml",
@@ -99,6 +110,14 @@ pub(super) fn xss_spec() -> TaintSpec {
         "HtmlUtils.htmlEscapeDecimal",
         "HtmlUtils.htmlEscapeHex",
     ];
+    let mut sanitizers: Vec<NodeMatcher> = html_encoders
+        .iter()
+        .map(|c| NodeMatcher::Call {
+            canonical: (*c).into(),
+            description: format!("{c}()"),
+        })
+        .collect();
+    sanitizers.extend(super::numeric_or_boolean_sanitizers());
     TaintSpec {
         sources: java_taint_sources(),
         sinks: vec![NodeMatcher::TypedReceiverCall {
@@ -109,13 +128,7 @@ pub(super) fn xss_spec() -> TaintSpec {
             fixed_program_safe: false,
             description: D_XSS_WRITER.into(),
         }],
-        sanitizers: html_encoders
-            .iter()
-            .map(|c| NodeMatcher::Call {
-                canonical: (*c).into(),
-                description: format!("{c}()"),
-            })
-            .collect(),
+        sanitizers,
     }
 }
 
@@ -173,7 +186,7 @@ pub(super) fn open_redirect_spec() -> TaintSpec {
                 description: D_RETURN_REDIRECT.into(),
             },
         ],
-        sanitizers: vec![],
+        sanitizers: super::numeric_or_boolean_sanitizers(),
     }
 }
 
@@ -300,6 +313,9 @@ fn writer_is_response(node: Node<'_>, source: &str) -> bool {
     let Some(receiver) = node.child_by_field_name("object") else {
         return true;
     };
+    if receiver.kind() == "object_creation_expression" {
+        return creation_wraps_response(receiver, source, 0);
+    }
     if receiver.kind() != "identifier" {
         return true;
     }
@@ -399,7 +415,7 @@ fn dominates(guard: Node<'_>, sink: Node<'_>, scope: Node<'_>, source: &str) -> 
         .all(|c| sink_path.contains(c))
 }
 
-fn walk_all<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
+pub(super) fn walk_all<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
     f(node);
     let mut c = node.walk();
     for child in node.children(&mut c) {
@@ -421,7 +437,11 @@ fn block_exits(block: Node<'_>) -> bool {
 /// The initializer of the local `name` visible at `use_site`: declared with a
 /// value in an enclosing block before the use, and never reassigned in the
 /// enclosing method.
-fn local_initializer<'a>(use_site: Node<'a>, name: &str, source: &str) -> Option<Node<'a>> {
+pub(super) fn local_initializer<'a>(
+    use_site: Node<'a>,
+    name: &str,
+    source: &str,
+) -> Option<Node<'a>> {
     let scope = enclosing_scope(use_site)?;
     let mut found = None;
     let mut up = use_site.parent();
