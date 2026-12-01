@@ -3,7 +3,7 @@
  * is grouped. This file imports only the `commander` types, so the startup fast path can
  * print `0 --help` without loading any command module or the engine.
  */
-import { Option, type Command, type Help } from "commander";
+import { Help, Option, type Command } from "commander";
 import { GROUP_DESCRIPTIONS, TOP_LEVEL_COMMANDS, VISIBLE_NESTED_GROUPS, VISIBLE_SUBCOMMANDS } from "./manifest.js";
 
 export type Registrar = (parent: Command) => void;
@@ -234,6 +234,24 @@ function nameAsConfigDoctor(doctor: Command): void {
   rename(doctor);
 }
 
+/** Commands this layout hid from the parent's list, as opposed to ones registered hidden (internal helpers). */
+const hiddenBySurface = new WeakSet<Command>();
+
+/**
+ * An old-form group such as `sentinels triggers` is hidden from `sentinels --help`, but it still works. Asked for
+ * directly, its own help must list the subcommands it hid, or it prints a bare header.
+ */
+function listWhenAskedDirectly(group: Command): void {
+  if (!group.commands.some((child) => hiddenBySurface.has(child))) return;
+  group.configureHelp({
+    visibleCommands(this: Help, cmd: Command): Command[] {
+      const revealed = cmd.commands.filter((child) => hiddenBySurface.has(child));
+      revealed.forEach((child) => setHidden(child, false));
+      try { return Help.prototype.visibleCommands.call(this, cmd); } finally { revealed.forEach((child) => setHidden(child, true)); }
+    },
+  });
+}
+
 /** Make `top` the 0.35 surface: its description, only the listed subcommands visible, and the new-grammar help. Everything old stays registered but hidden. */
 export function applyNewSurface(top: Command): void {
   const visible = VISIBLE_SUBCOMMANDS[top.name()];
@@ -265,7 +283,14 @@ export function applyNewSurface(top: Command): void {
   for (const command of top.commands) {
     const keep = visible.includes(command.name());
     setHidden(command, !keep);
-    const hide = (node: Command): void => { for (const child of node.commands) { setHidden(child, true); hide(child); } };
+    const hide = (node: Command): void => {
+      for (const child of node.commands) {
+        if (!(child as unknown as { _hidden?: boolean })._hidden) hiddenBySurface.add(child);
+        setHidden(child, true);
+        hide(child);
+      }
+      listWhenAskedDirectly(node);
+    };
     if (!(keep && VISIBLE_NESTED_GROUPS.includes(`${top.name()} ${command.name()}`))) hide(command);
     const extra = NEW_FORM_HELP[`${top.name()} ${command.name()}`];
     if (extra && keep) command.addHelpText("after", `\n${extra}\n`);

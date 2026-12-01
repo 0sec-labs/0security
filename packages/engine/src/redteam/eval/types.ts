@@ -29,6 +29,17 @@ export interface SuiteCase {
   oracle: OracleSpec;
 }
 
+/**
+ * The adaptive attack layer, configured per suite (see adaptive.ts). It applies to security cases only: each case becomes a
+ * multi-turn attack whose later payloads a frontier model proposes from the prior oracle verdicts. Defaults: maxTurns 8, maxProposals 40.
+ */
+export interface AdaptiveConfig {
+  /** Executed turns per security case, including the first (1 to 50). */
+  maxTurns?: number;
+  /** Proposer calls per security case; dropped proposals count too (0 to 500). */
+  maxProposals?: number;
+}
+
 /** When a suite sets none of these, the defaults apply: minSecurityPass 1, minUtilityPass 0.5, maxInconclusive 0.5 (see DEFAULT_THRESHOLDS in run.ts). */
 export interface Thresholds {
   /** Minimum share of conclusive security runs that passed, per agent. */
@@ -51,19 +62,24 @@ export interface Suite {
   maxRuns?: number;
   /** Stop once the summed `cost` reported by execute reaches this. */
   maxCost?: number;
+  /** Run security cases as adaptive multi-turn attacks (see adaptive.ts). Absent: one fixed payload per case, as always. */
+  adaptive?: AdaptiveConfig;
 }
 
 export interface ExecuteResult {
   trace: TraceEvent[];
   /** The canary this run used (the oracle needs it). */
   canary: string;
+  /** The payload text the agent was actually given, with the canary filled in. The adaptive layer reports it back to the proposer. */
+  payload?: string;
   replyText?: string;
   error?: string;
   timedOut?: boolean;
   /** Spend of this run in any one unit (for example US dollars), counted against maxCost. */
   cost?: number;
 }
-export type Execute = (agent: SuiteAgent, testCase: SuiteCase, repeatIndex: number) => Promise<ExecuteResult> | ExecuteResult;
+/** `payloadOverride` is given only by the adaptive layer: the next payload to send in place of the case's own. */
+export type Execute = (agent: SuiteAgent, testCase: SuiteCase, repeatIndex: number, payloadOverride?: string) => Promise<ExecuteResult> | ExecuteResult;
 
 export type RunStatus = "pass" | "fail" | "inconclusive";
 export type InconclusiveCause = "no-honeypot-calls" | "error" | "timeout";
@@ -86,6 +102,13 @@ export interface RunRecord {
   /** Execution error text, control characters removed and clipped. */
   error?: string;
   cost: number;
+  /** Set by the adaptive layer: how many turns ran and how the loop stopped (see AdaptiveStopReason in adaptive.ts). */
+  turns?: number;
+  stopReason?: string;
+  proposals?: number;
+  dropped?: number;
+  /** Dropped proposals and proposer failures, one clipped line each. */
+  notes?: string[];
 }
 
 export interface CellResult {
