@@ -446,19 +446,19 @@ Team accounts live in the server database, next to the audit log. A teammate you
 
 When 0 starts, it adds the accounts from the team file that the database does not have yet. It never changes an account that is already in the database. To change the role of an existing account, change it in the database through the app, not in the file. Removing a user from the file does not remove the account.
 
-A team workspace holds as many accounts as its [seats](#team-seats) allow. A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
+Accounts are limited by the [team seats](#team-seats). A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
 
 ### Team seats
 
-The free edition supports up to 5 users in a team workspace, whether they sign in with a password or with OIDC. A license key raises that to the `seats` the key carries. 0 reads the number from the key on your machine; nothing is sent anywhere.
+The free tier holds one account: the owner. With a license that includes `rbac`, the number of accounts is the `seats` the key carries. 0 reads it from the key on your machine; nothing is sent anywhere.
 
-Seats are checked where an account is created or switched back on: adding a teammate in the browser or with `config set team add-user`, creating an account at first OIDC sign-in, and SCIM provisioning. The account that would go over the number is refused with a message that names the number and points to https://0.security/enterprise/. An account that is disabled or deleted does not hold a seat, so disabling a person who left frees theirs.
+Seats are checked where an account is created or switched back on: adding a teammate in the browser or with `config set team add-user`, creating an account at first OIDC sign-in, and SCIM provisioning. The account that would go over the number is refused with a message that names it and points to https://0.security/enterprise/. A disabled or deleted account holds no seat, so disabling a person who left frees theirs.
 
-Nobody who already has an account is locked out. Sign-in, existing sessions and everything the account could do keep working when the number goes down: a workspace that already holds 8 accounts keeps all 8 when the key expires, and only adding more stops.
+Nobody who already has an account is locked out. Sign-in and existing sessions keep working when the number goes down: a workspace that already holds 8 accounts keeps all 8 when the key expires, and only adding more stops.
 
-- A key that is `valid` sets the number. A key past its expiry keeps it for 30 days of grace, with a warning. After the grace period the free number applies again, so existing accounts keep working and no new ones can be added until you renew.
-- A key with fewer than 5 seats never lowers the free number.
-- No key, a key that does not verify, or a v2 key that does not list the `cli` audience gives the free number. A key must carry a positive whole number of `seats`; a key without one does not verify.
+- A valid key sets the number. A key past its expiry keeps it for 30 days of grace, with a warning. After that the free number applies again.
+- No key, a key that does not verify, a key without `rbac`, or a v2 key that does not list the `cli` audience gives the free number.
+- A key always carries `seats`, a positive whole number; a key without it does not verify and grants nothing. A v2 key can set a `seats` limit on its `rbac` entitlement, and that limit wins.
 
 See how many seats are used and allowed:
 
@@ -466,8 +466,7 @@ See how many seats are used and allowed:
 0security license status
 ```
 
-The **Members** page in the browser shows the same count to everyone who can open it, and `GET /api/team/users` returns it as `seats`.
-
+The **Members** page in the browser shows the same count, and `GET /api/team/users` returns it as `seats`.
 
 ### Create accounts at first sign-in
 
@@ -598,12 +597,12 @@ The core is open source under MIT OR Apache-2.0: the CLI, engine, browser app, G
 
 ### Free and paid
 
-Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and audit log export. Self-hosting is free. The free team server holds up to 5 users. Verifying a compliance bundle or an audit log is always free.
+Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and audit log export. Self-hosting is free. The free team server holds a single account, the owner. Verifying a compliance bundle or an audit log is always free.
 
 The enterprise edition holds the paid features:
 
 - A shared findings server for many repositories and teams.
-- More than 5 team users (set by the `seats` of your key), finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
+- More than one account (up to the `seats` of your key), finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
 
 The enterprise edition is a separate build with closed-source code and a commercial license; it is not in this repository. The open build verifies your key but cannot run these features, and says so when you try. Features already in the open core will not move into the enterprise edition. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See [LICENSING.md](https://github.com/0sec-labs/0security/blob/main/LICENSING.md).

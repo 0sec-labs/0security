@@ -20,19 +20,20 @@ const seats = (token: string | undefined, now = NOW) => teamSeats(token === unde
 describe("teamSeats", () => {
   it("allows the free number with no key", () => {
     expect(seats(undefined)).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "none" });
-    expect(FREE_TEAM_SEATS).toBe(5);
+    expect(FREE_TEAM_SEATS).toBe(1);
   });
-  it("takes the seats of a valid v1 token", () => {
+  it("takes the seats of a valid v1 token that grants rbac", () => {
     expect(seats(mint(v1()))).toMatchObject({ allowed: 25, source: "license", state: "valid", graceEndsAt: null });
   });
-  it("takes the seats of a valid v2 token for the cli, and ignores one for other components", () => {
+  it("keeps the free number for a genuine key without rbac", () => {
+    expect(seats(mint(v1({ features: ["findings-server"] })))).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "valid" });
+  });
+  it("takes the seats of a valid v2 token for the cli, a seats limit on rbac first, and ignores one for other components", () => {
     expect(seats(mint(v2()))).toMatchObject({ allowed: 25, source: "license" });
+    expect(seats(mint(v2({ entitlements: { rbac: { seats: 7 } } })))).toMatchObject({ allowed: 7, source: "license" });
     expect(seats(mint(v2({ aud: ["hub"] })))).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "invalid" });
   });
-  it("never goes below the free number", () => {
-    expect(seats(mint(v1({ seats: 2 })))).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "license" });
-  });
-  it("falls back to the free number for a key without seats", () => {
+  it("grants nothing to a key without seats, because it does not verify", () => {
     const { seats: _drop, ...noSeats } = v1();
     expect(seats(mint(noSeats))).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "invalid" });
     expect(seats(mint(v1({ seats: 0 })))).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "invalid" });
@@ -52,10 +53,12 @@ describe("teamSeats", () => {
 
 describe("seatDenial", () => {
   const free = seats(undefined);
-  it("allows up to the cap and refuses the next account", () => {
-    expect(seatDenial(4, free)).toBeNull();
-    const refusal = seatDenial(5, free)!;
-    expect(refusal).toContain("5 users");
+  it("allows up to the cap and refuses the next account, naming the feature and both pages", () => {
+    expect(seatDenial(0, free)).toBeNull();
+    const refusal = seatDenial(1, free)!;
+    expect(refusal).toContain("one account");
+    expect(refusal).toContain("`rbac`");
+    expect(refusal).toContain("https://docs.0.security/server-mode/#free-and-paid");
     expect(refusal).toContain(ENTERPRISE_URL);
     expect(seatDenial(9, free)).not.toBeNull();
   });
@@ -70,9 +73,9 @@ describe("seatDenial", () => {
     const token = mint(v1({ seats: 8 }));
     expect(seatDenial(8, seats(token, new Date(expires + DAY)))).toContain("grace period");
     expect(seatDenial(8, seats(token, new Date(expires + 40 * DAY)))).toContain("has expired");
-    expect(seatDenial(5, seats("junk"))).toContain("not valid");
+    expect(seatDenial(1, seats("junk"))).toContain("not valid");
   });
   it("mentions no price", () => {
-    expect(seatDenial(5, free)).not.toMatch(/[$€£]|\bCHF\b|\bper (user|seat)\b/i);
+    expect(seatDenial(1, free)).not.toMatch(/[$€£]|\bCHF\b|\bper (user|seat)\b/i);
   });
 });

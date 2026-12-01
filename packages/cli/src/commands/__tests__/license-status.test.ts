@@ -42,7 +42,7 @@ describe("license status", () => {
     teamWorkspace(3, true);
     const text = run();
     expect(text).toContain("License: none (free features only)");
-    expect(text).toContain("Team seats: 3 of 5 used (free edition)");
+    expect(text).toContain("Team seats: 3 of 1 used (free edition)");
   });
 
   it("shows the licensed seats from the key", () => {
@@ -57,17 +57,17 @@ describe("license status", () => {
   it("counts a workspace that has no database yet from its team file, and prints JSON", () => {
     teamWorkspace(2, false);
     const json = JSON.parse(run(true));
-    expect(json.team).toEqual({ used: 2, allowed: 5, source: "free", counted: "team-file" });
+    expect(json.team).toEqual({ used: 2, allowed: 1, source: "free", counted: "team-file" });
     expect(json.state).toBe("none");
   });
 
   it("says so when there is no team workspace", () => {
-    expect(run()).toContain("Team seats: 5 allowed (free edition); no team workspace found for this folder");
+    expect(run()).toContain("Team seats: 1 allowed (free edition); no team workspace found for this folder");
     expect(JSON.parse(run(true)).team).toMatchObject({ used: null, counted: "none" });
   });
 
   it("names no price", () => {
-    teamWorkspace(5, true);
+    teamWorkspace(1, true);
     expect(run()).not.toMatch(/[$€£]|\bCHF\b/);
   });
 });
