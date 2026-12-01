@@ -24,6 +24,7 @@ pub use crate::rules::taint_engine::{
     LabelPolicy, NodeMatcher, Propagator, TaintFinding, TaintSpec,
 };
 mod guards;
+mod html_values;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -749,6 +750,60 @@ fn jndi_injection_spec() -> TaintSpec {
     }
 }
 
+fn numeric_or_boolean_sanitizers() -> Vec<NodeMatcher> {
+    const CALLS: &[&str] = &[
+        "Integer.parseInt",
+        "Integer.valueOf",
+        "Integer.decode",
+        "Long.parseLong",
+        "Long.valueOf",
+        "Long.decode",
+        "Double.parseDouble",
+        "Double.valueOf",
+        "Float.parseFloat",
+        "Float.valueOf",
+        "Short.parseShort",
+        "Short.valueOf",
+        "Byte.parseByte",
+        "Byte.valueOf",
+        "Boolean.parseBoolean",
+        "Boolean.valueOf",
+    ];
+    CALLS
+        .iter()
+        .map(|c| NodeMatcher::Call {
+            canonical: (*c).into(),
+            description: format!("{c}()"),
+        })
+        .chain(std::iter::once(NodeMatcher::MethodName {
+            method: "<numeric-accessor>".into(),
+            description: guards::NUMERIC_ACCESSOR.into(),
+        }))
+        .collect()
+}
+
+fn is_numeric_or_boolean_type(ty: &str) -> bool {
+    matches!(
+        type_final_segment(ty.trim()),
+        "int"
+            | "long"
+            | "double"
+            | "float"
+            | "short"
+            | "byte"
+            | "boolean"
+            | "Integer"
+            | "Long"
+            | "Double"
+            | "Float"
+            | "Short"
+            | "Byte"
+            | "Boolean"
+            | "BigInteger"
+            | "BigDecimal"
+    )
+}
+
 /// Request data written into a log record without neutralising CR and LF, so an
 /// attacker can forge log lines. Parameterised logging (`log.info("x {}", v)`)
 /// does not neutralise line breaks, so every argument is checked.
@@ -776,15 +831,17 @@ fn log_injection_spec() -> TaintSpec {
             fixed_program_safe: false,
             description: "log call with tainted message".into(),
         }],
-        sanitizers: vec![
+        sanitizers: {
             // Routed to `guards::is_crlf_neutraliser`: replace / replaceAll that
             // removes both CR and LF, the escapers in `ESCAPE_CALLS`, and the
             // log-sanitising helpers in `LOG_HELPER_NAMES`.
-            NodeMatcher::MethodName {
+            let mut s = vec![NodeMatcher::MethodName {
                 method: "<crlf-neutraliser>".into(),
                 description: guards::CRLF_NEUTRALISER.into(),
-            },
-        ],
+            }];
+            s.extend(numeric_or_boolean_sanitizers());
+            s
+        },
     }
 }
 
@@ -1434,6 +1491,12 @@ fn propagate_assignments(
             let Some(value) = node.child_by_field_name("value") else {
                 return;
             };
+            let decl_ty = local_declarator_type(node, src);
+            if guards::drops_numeric_taint(spec) && decl_ty.is_some_and(is_numeric_or_boolean_type)
+            {
+                state.clear(&name);
+                return;
+            }
             match expression_taint(value, src, spec, policy, state) {
                 Some(info) => state.taint(name, bump_hops(info)),
                 None => {
@@ -1443,9 +1506,7 @@ fn propagate_assignments(
                     // initializer is not itself tainted. Re-applied every
                     // propagation pass, so it survives the clean-reassignment
                     // clear above.
-                    match local_declarator_type(node, src)
-                        .and_then(|ty| typed_source_description(spec, ty))
-                    {
+                    match decl_ty.and_then(|ty| typed_source_description(spec, ty)) {
                         Some(description) => state.taint(
                             name,
                             TaintInfo {
@@ -2540,10 +2601,16 @@ fn is_sanitizer_call(node: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
     spec.sanitizers.iter().any(|matcher| {
         if matcher.description() == guards::CRLF_NEUTRALISER {
             guards::is_crlf_neutraliser(node, source)
+        } else if matcher.description() == guards::NUMERIC_ACCESSOR {
+            guards::is_numeric_accessor(node, source)
         } else {
             matcher_matches_call(matcher, node, source)
         }
     })
+}
+
+pub(crate) fn xxe_creation_unhardened(creation: Node<'_>, source: &str) -> bool {
+    guards::xxe_creation_unhardened(creation, source)
 }
 
 /// True when an `execute(...)` call can plausibly be `Statement.execute`.

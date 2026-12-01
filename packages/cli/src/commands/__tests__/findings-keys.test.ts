@@ -44,7 +44,7 @@ describe("findings keys --scope", () => {
 
   it("asks for an enterprise license before it makes a write key", async () => {
     await run("create", "ci", "--scope", "write");
-    expect(err.join("\n")).toMatch(/enterprise (license|edition)/);
+    expect(err.join("\n")).toMatch(/needs an enterprise license/);
     expect(process.exitCode).not.toBe(0);
     expect(out).toEqual([]);
   });

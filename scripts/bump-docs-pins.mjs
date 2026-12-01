@@ -2,10 +2,10 @@
 // Release pins in the docs (image tags, the GitHub Action `version:`, the compose example) must equal the CLI
 // version in packages/cli/package.json, or use `latest`. The release commit runs `node scripts/bump-docs-pins.mjs <version>`
 // to rewrite them; `--check` (wired into `pnpm docs:check`) fails when one lags behind.
-import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 const SKIP_FILES = new Set(["changelog.md"]);
 // Each rule captures a prefix, then a version of `parts` numeric components (3 = X.Y.Z, 2 = the X.Y image tag).
@@ -16,6 +16,10 @@ const RULES = [
   { re: /(version:\s*v?)(\d+\.\d+\.\d+)(?=\s*#\s*Pin the CLI)/g, parts: 3 },
   { re: /(\bVERSION\s*[=:]\s*['"]?)(\d+\.\d+\.\d+)(?=['"]?\s*(?:#|\/\/)\s*Pin the CLI)/g, parts: 3 },
   { re: /(0sec-labs\/0security@v)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+  // The packaged Bitbucket Pipe: image tag, Dockerfile default build argument, and the packaging guide's CLI version.
+  { re: /(0security-pipe:)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+  { re: /(^ARG VERSION=)(\d+\.\d+\.\d+)(?![\d.])/gm, parts: 3 },
+  { re: /(installs CLI )(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
 ];
 
 export function cliVersion(root) {
@@ -35,7 +39,8 @@ export function pinFiles(root) {
   for (const name of ["bitbucket-pipelines.yml", "azure-pipelines.yml", "gitlab-ci.yml", "Jenkinsfile"]) {
     if (existsSync(join(root, "ci", name))) out.push(join(root, "ci", name));
   }
-  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md"]) {
+  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md",
+    "ci/bitbucket-pipe/Dockerfile", "ci/bitbucket-pipe/pipe.yml", "ci/bitbucket-pipe/bitbucket-pipelines.yml", "ci/packaging/README.md"]) {
     if (existsSync(join(root, extra))) out.push(join(root, extra));
   }
   return out;
@@ -161,7 +166,13 @@ export function pinAction(root, version) {
 
 export function bump(root, version) {
   const changed = [];
-  const digest = (path) => digestOf(readFileSync(join(root, path)));
+  const digest = (path) => {
+    // A pin line in a doc is untrusted input: hash only files inside the repository.
+    if (path.startsWith("/") || path.split("/").includes("..")) throw new Error(`refusing to hash a path outside the repository: ${path}`);
+    const real = realpathSync(join(root, path));
+    if (!real.startsWith(realpathSync(root) + sep)) throw new Error(`refusing to hash a path outside the repository: ${path}`);
+    return digestOf(readFileSync(real));
+  };
   for (const file of pinFiles(root)) {
     const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version), digest);
     if (next !== text) { writeFileSync(file, next); changed.push(relative(root, file)); }

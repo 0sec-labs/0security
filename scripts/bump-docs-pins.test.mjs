@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -59,4 +59,31 @@ test("the ci init Action pin must be the commit of its release tag, and pinActio
   writeFileSync(pin, readFileSync(pin, "utf8").replace("0.36.0", "0.99.0"));
   assert.match(findStaleActionPin(root)[0], /tag v0\.99\.0 not available/);
   assert.throws(() => pinAction(root, "0.99.0"), /not found/);
+});
+
+test("the packaged Bitbucket Pipe files are pinned too: image tag, Dockerfile ARG and the guide's CLI version", () => {
+  const text = "image: ghcr.io/0sec-labs/0security-pipe:0.45.0\n# docker build -t 0security-pipe:0.45.0 .\nFROM debian\nARG VERSION=0.45.0\nThe image installs CLI 0.45.0 from its release.\n";
+  assert.equal(rewrite(text, "0.47.0"), text.replaceAll("0.45.0", "0.47.0"));
+  const root = fixture("0.47.0", "nothing\n");
+  mkdirSync(join(root, "ci/bitbucket-pipe"), { recursive: true });
+  writeFileSync(join(root, "ci/bitbucket-pipe/Dockerfile"), "ARG VERSION=0.45.0\n");
+  writeFileSync(join(root, "ci/bitbucket-pipe/pipe.yml"), "image: ghcr.io/0sec-labs/0security-pipe:0.45.0\n");
+  assert.equal(findStale(root).length, 2);
+  bump(root, "0.47.0");
+  assert.deepEqual(findStale(root), []);
+  assert.equal(readFileSync(join(root, "ci/bitbucket-pipe/Dockerfile"), "utf8"), "ARG VERSION=0.47.0\n");
+});
+
+test("bump refuses to hash a pinned path that leaves the repository", () => {
+  const root = fixture("0.37.0", "VERSION=0.37.0 # Pin the CLI\n  fetch ../outside.sh " + "a".repeat(64) + "\n");
+  assert.throws(() => bump(root, "0.37.0"), /outside the repository/);
+});
+
+test("bump refuses a pinned path that is a symlink out of the repository", () => {
+  const root = fixture("0.37.0", "VERSION=0.37.0 # Pin the CLI\n  fetch ci/escape.sh " + "a".repeat(64) + "\n");
+  const outside = join(mkdtempSync(join(tmpdir(), "pins-out-")), "secret");
+  writeFileSync(outside, "x");
+  mkdirSync(join(root, "ci"), { recursive: true });
+  symlinkSync(outside, join(root, "ci/escape.sh"));
+  assert.throws(() => bump(root, "0.37.0"), /outside the repository/);
 });

@@ -10,8 +10,8 @@ const origin = "http://127.0.0.1:48123";
 const input = { workspaceName: "Security", displayName: "Alex", userId: "alex", password: "disposable setup password" };
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "zero-team-setup-")); workspace = join(directory, "source"); stateRoot = join(directory, "state"); mkdirSync(workspace); mkdirSync(stateRoot); });
 let restoreLicense: (() => void) | undefined;
-/** A second account is a paid feature. Tests that add teammates run with a throwaway rbac license. */
-const licensed = () => { restoreLicense = applyTestLicense(["rbac"]); };
+/** Tests that use finer roles run with a throwaway rbac license. */
+const licensed = (seats = 10) => { restoreLicense = applyTestLicense(["rbac"], { seats }); };
 afterEach(() => { restoreLicense?.(); restoreLicense = undefined; rmSync(directory, { recursive: true, force: true }); });
 function fixture(activateOverride?: () => Promise<void>) {
   let auth = new TeamAuth({ origin });
@@ -96,6 +96,22 @@ describe("owner-managed teammate accounts", () => {
     const req = { headers: { cookie: signedIn.setCookie.split(";")[0]! } };
     return { ...result, signedIn, req };
   }
+  it("refuses the account over the licensed seats with a message that names the number and the enterprise page", async () => {
+    licensed(3);
+    const { service, req } = await ownerFixture();
+    const add = (userId: string) => handleTeamSetupRequest({ method: "POST", ...req }, new URL("/api/team/users", origin), service, async () => ({ userId, displayName: userId, password: "disposable teammate secret", role: "viewer" }));
+    for (const id of ["t1", "t2"]) expect((await add(id))!.status).toBe(201);
+    await expect(add("t3")).rejects.toMatchObject({ statusCode: 403, message: expect.stringMatching(/all 3 seats.*https:\/\/0\.security\/enterprise\//) });
+    const list = await handleTeamSetupRequest({ method: "GET", ...req }, new URL("/api/team/users", origin), service, async () => null);
+    expect(list!.data).toMatchObject({ seats: { used: 3, allowed: 3, atLimit: true } });
+  });
+  it("refuses a second account without a license, naming the feature and the docs page, and keeps the owner", async () => {
+    const { service, req, auth } = await ownerFixture();
+    const refusal = service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" });
+    await expect(refusal).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("`rbac`") });
+    await expect(service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" })).rejects.toThrow("https://docs.0.security/server-mode/#free-and-paid");
+    expect(auth().members().map(user => user.userId)).toEqual(["alex"]);
+  });
   it("persists private accounts and permits immediate login while retaining the owner's session", async () => {
     licensed();
     const { service, auth, req, signedIn } = await ownerFixture();
@@ -106,16 +122,9 @@ describe("owner-managed teammate accounts", () => {
     const path = defaultTeamConfigPath(workspace, stateRoot);
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600); expect(readFileSync(path, "utf8")).not.toContain("disposable teammate secret");
     const list = await handleTeamSetupRequest({ method: "GET", ...req }, new URL("/api/team/users", origin), service, async () => null);
-    expect(list!.data).toEqual({ users: [{ userId: "alex", displayName: "Alex", role: "owner" }, { userId: "morgan", displayName: "Morgan", role: "editor" }] });
+    expect(list!.data).toEqual({ users: [{ userId: "alex", displayName: "Alex", role: "owner" }, { userId: "morgan", displayName: "Morgan", role: "editor" }], seats: { used: 2, allowed: 10, source: "license", state: "valid", atLimit: false } });
     expect(JSON.stringify(list!.data)).not.toContain("Hash");
     const reloaded = new TeamAuth({ configPath: path, origin }); expect((await reloaded.login({ userId: "morgan", password: "disposable teammate secret" })).user.role).toBe("editor");
-  });
-  it("refuses a second account without a license, naming the feature and the docs page, and keeps the owner", async () => {
-    const { service, req, auth } = await ownerFixture();
-    const refusal = service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" });
-    await expect(refusal).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("`rbac`") });
-    await expect(service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" })).rejects.toThrow("https://docs.0.security/server-mode/#free-and-paid");
-    expect(auth().members().map(user => user.userId)).toEqual(["alex"]);
   });
   it("allows member listing but refuses non-owner creation and forged owner role", async () => {
     licensed();

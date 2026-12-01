@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { bedrockRegion, hasBedrockCredentialSignals, createNativeApiRuntime, isApiRuntime, runtimeFromPrivateWorkerBinding, type ConsoleRuntime,
-  createConsoleRuntime, CodexCatalogRefreshError,
+  CodexCatalogRefreshError,
   TOOL_DEFINITIONS, getToolsForRole,
   listProjectReviewChecks, updateProjectReviewChecks,
   recommendModels, untrustedGitConfig, type NativeRuntime, type RuntimeConfig, type ReviewCheckMutation } from "@0/engine";
@@ -44,7 +44,6 @@ import { appendFeedback, buildSubmitPreview, submitFeedback, type DiagnosticFram
 import { deletePendingReport, handleDiagnosticReport, isPendingReportId, listPendingReports, readPendingReport } from "../state/pending-diagnostics.js";
 import { z } from "zod";
 
-import { consoleExecutionProfile } from "../console-execution.js";
 import { readUpdateStatus } from "./update-status.js";
 import { UpdateError, type UpdateManager } from "./update-manager.js";
 import { listWorkspaceDirectories } from "./workspace-directories.js";

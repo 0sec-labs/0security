@@ -9,7 +9,6 @@ import {
   runConfigExport,
   runConfigGet,
   runConfigImport,
-  runConfigSet,
   runConfigShow,
   type ConfigCommandDeps,
 } from "../config.js";

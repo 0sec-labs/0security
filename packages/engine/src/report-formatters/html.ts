@@ -1,5 +1,5 @@
 import { businessContextLabel } from "../shared/business-context.js";
-import type { ScanReport, Finding, Severity } from "../shared/index.js";
+import type { Finding, Severity } from "../shared/index.js";
 import { executedPocFor, executedPocLine, describeAttackerImpact, compareFindingsByBusinessContext, orderByScope, isOutOfScope, reproductionFor } from "../shared/index.js";
 import { findingPresentation, targetLabel, reportDate, safeHttpUrl } from "./presentation.js";
 import { renderOverview, type ReportWithOverview } from "./overview.js";

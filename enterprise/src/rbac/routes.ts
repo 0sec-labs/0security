@@ -1,4 +1,4 @@
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 //
 // The permission every API route needs. First matching rule wins. A route with no rule is refused for
 // every role, so a new route has to be added here before anyone can call it on a licensed server.

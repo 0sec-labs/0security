@@ -1,6 +1,6 @@
 /** Cross-process lock for read-modify-write of state.json: an exclusive lock file, stale after 30 s or when its owner is gone. */
 import { closeSync, openSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
-import { err, ok, type Result } from "../core/result.js";
+import { err, type Result } from "../core/result.js";
 
 const STALE_MS = 30_000; const WAIT_MS = 10_000;
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);

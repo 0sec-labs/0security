@@ -1,8 +1,8 @@
 import { createReadStream, createWriteStream, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { eventBus, TOOL_DEFINITIONS, observeExecutionResources,
+import { eventBus, observeExecutionResources,
   type ConsoleSession, type ConsoleSessionConfig, type McpToolHost } from "@0/engine";
-import { VERSION, parseApprovals } from "@0/engine/shared";
+import { parseApprovals } from "@0/engine/shared";
 import { createHostLocalConsoleSession } from "./console-session.js";
 import { connectConsoleMcp } from "./console-mcp.js";
 import { connectExtensionMcp, connectExtensionRuns } from "./console-extension-mcp.js";

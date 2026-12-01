@@ -1,5 +1,4 @@
 // CaseGraphRepository: persistence for caseGraph.
-import { and, or } from "drizzle-orm";
 import type { PipelineEvent, WorkItemRecord } from "../../shared/index.js";
 import { normalizeWorkflowStatus } from "../finding-helpers.js";
 import { Repository } from "./base.js";

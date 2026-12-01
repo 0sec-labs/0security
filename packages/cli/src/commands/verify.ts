@@ -8,10 +8,10 @@
  * the code.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
-import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
+import { CoverageLedger, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
@@ -36,7 +36,7 @@ const APPLY_BLOCKED_SEVERITIES: ReadonlySet<string> = new Set<string>(["critical
 
 export interface VerifyCandidate {
   id: string; dbPath: string; fingerprint: string; title: string; severity: string; category: string; tool: string | null; description: string;
-  scanId: string; status: string; triage: string; timestamp: number;
+  scanId: string; /** The batched scan (`scan-1a2b3c4d`, the id the report prints) whose threads stored this finding; `scanId` is the thread's. */ ledgerScan?: string; status: string; triage: string; timestamp: number;
   path?: string; startLine?: number; endLine?: number; impact?: string;
   verification?: FindingModelVerification;
   /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
@@ -86,7 +86,7 @@ export interface VerifyItem {
 
 export interface VerifyReport {
   folder: string; dryRun: boolean; selected: number; verified: number; failed: number; skipped: number;
-  counts: Record<ModelVerdict, number>; applied: number; costUsd: number | null; tokens?: number; stoppedReason?: string; items: VerifyItem[]; variantsCreated?: number;
+  counts: Record<ModelVerdict, number>; applied: number; costUsd: number | null; /** Threads with no cost receipt, counted in costUsd at their spend ceiling. */ unpricedThreads?: number; tokens?: number; stoppedReason?: string; items: VerifyItem[]; variantsCreated?: number;
 }
 
 /** The metrics record of one verify run, or undefined when no thread ran (a dry run, or nothing selected). */
@@ -113,10 +113,21 @@ function databasePaths(dbPath: string | undefined): string[] {
   return [...new Set([...listOsecRunDatabasePaths(), resolveOsecDbPath()])];
 }
 
+/** Thread id to the id of the batched scan that ran it, from the coverage ledger of one database. */
+function ledgerScanOfThreads(path: string): Map<string, string> {
+  const owner = new Map<string, string>();
+  let ledger: CoverageLedger | undefined;
+  try { ledger = new CoverageLedger(path); for (const scan of ledger.recentScans(500)) for (const thread of scan.threadIds) owner.set(thread, scan.id); }
+  catch { /* no readable ledger: findings are still selectable by thread id */ }
+  finally { ledger?.close(); }
+  return owner;
+}
+
 function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
   const out: VerifyCandidate[] = [];
   for (const path of databasePaths(dbPath)) {
     if (!existsSync(path)) continue;
+    const ledgerOf = ledgerScanOfThreads(path);
     const db = new osecDB(path);
     try {
       for (const row of db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>) {
@@ -129,7 +140,7 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
         const live = db.getFindingLiveVerification(id);
         out.push({
           id, dbPath: path, fingerprint: String(row.fingerprint ?? id), title: String(row.title), severity: String(row.severity), category: String(row.category),
-          tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""), scanId: String(row.scanId), status: String(row.status),
+          tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""), scanId: String(row.scanId), ...(ledgerOf.has(String(row.scanId)) ? { ledgerScan: ledgerOf.get(String(row.scanId))! } : {}), status: String(row.status),
           triage: String(row.triageStatus ?? "new"), timestamp: Number(row.timestamp ?? 0),
           ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...(typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
           ...(impact ? { impact } : {}),
@@ -232,7 +243,7 @@ function select(all: VerifyCandidate[], ids: string[], options: VerifyOptions): 
     const latest = new Map<string, VerifyCandidate>();
     for (const c of all) { const seen = latest.get(c.fingerprint); if (!seen || seen.timestamp < c.timestamp) latest.set(c.fingerprint, c); }
     pool = [...latest.values()].filter(c => (!severities || severities.includes(c.severity.toLowerCase())) && (!category || c.category.toLowerCase() === category)
-      && (!tool || (c.tool ?? "").toLowerCase() === tool) && (!options.scan || c.scanId.startsWith(options.scan)));
+      && (!tool || (c.tool ?? "").toLowerCase() === tool) && (!options.scan || c.scanId.startsWith(options.scan) || (c.ledgerScan ?? "").startsWith(options.scan)));
   }
   const run: VerifyCandidate[] = [];
   for (const c of pool.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) || (a.path ?? "").localeCompare(b.path ?? "") || a.id.localeCompare(b.id))) {
@@ -416,7 +427,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       let failure: string | undefined;
       try { thread = await runThread(client, deps, folder, group, options, allowance); }
       catch (error) { failure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
-      reserved -= allowance; gate.record(thread.costUsd); spent = gate.spent; tokens += thread.tokens ?? 0;
+      reserved -= allowance; gate.record(thread.costUsd, thread.tokens === 0 ? 0 : allowance); spent = gate.spent; tokens += thread.tokens ?? 0;
       if (thread.tokens === undefined) tokensKnown = false;
       if (!gate.known) stoppedReason = gate.stoppedReason;
       let failed = false;
@@ -454,7 +465,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         }
         const hunt = await huntVariants(client, { store: deps.variants, err: deps.err, sleep: deps.sleep }, folder, toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
         item.variants = hunt;
-        gate.record(hunt.costUsd); spent = gate.spent;
+        gate.record(hunt.costUsd, hunt.tokens === 0 ? 0 : allowance); spent = gate.spent;
         if (hunt.tokens === undefined) tokensKnown = false;
         else tokens += hunt.tokens;
         if (!gate.known) stoppedReason = gate.stoppedReason;
@@ -474,7 +485,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     folder, dryRun: Boolean(options.dryRun), selected: selectedAll.length,
     verified: ordered.filter(i => i.result === "verified").length, failed: ordered.filter(i => i.result === "failed").length,
     skipped: ordered.filter(i => i.result === "skipped").length, counts, applied: ordered.filter(i => i.applied).length,
-    costUsd: gate.known ? Number(spent.toFixed(6)) : null, ...(tokensKnown && tokens ? { tokens } : {}), ...(stoppedReason ? { stoppedReason } : {}), items: ordered,
+    costUsd: gate.known ? Number(spent.toFixed(6)) : null, ...(gate.unpriced ? { unpricedThreads: gate.unpriced } : {}), ...(tokensKnown && tokens ? { tokens } : {}), ...(stoppedReason ? { stoppedReason } : {}), items: ordered,
     ...(ordered.some(i => i.variants) ? { variantsCreated: ordered.reduce((n, i) => n + (i.variants?.created.length ?? 0), 0) } : {}),
   };
 }
@@ -486,7 +497,7 @@ export function renderVerifyReport(report: VerifyReport): string {
     `Selected ${report.selected}, verified ${report.verified}, failed ${report.failed}, skipped ${report.skipped}`,
     `true-positive ${c["true-positive"]}, false-positive ${c["false-positive"]}, fixed ${c.fixed}, uncertain ${c.uncertain}, duplicate ${c.duplicate}${report.applied ? `, suppressed by --apply ${report.applied}` : ""}`,
     ...(report.variantsCreated !== undefined ? [`Variants recorded: ${report.variantsCreated} (see \`0security findings show\`)`] : []),
-    `Cost ${report.costUsd === null ? "unavailable" : `$${report.costUsd.toFixed(4)}`}${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
+    `Cost ${report.costUsd === null ? "unavailable" : `$${report.costUsd.toFixed(4)}`}${report.unpricedThreads ? ` (upper bound: ${report.unpricedThreads} thread${report.unpricedThreads === 1 ? "" : "s"} returned no cost receipt and count at their spend ceiling)` : ""}${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
   ];
   if (report.items.length) lines.push("");
   for (const i of report.items) {
