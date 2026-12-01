@@ -107,3 +107,16 @@ describe("batchBlock", () => {
     expect(scanPrompt("/work/app")).not.toContain("batch-units");
   });
 });
+
+describe("scanPrompt detected frameworks", () => {
+  const frameworks = [{ skillId: "express", name: "Express", highlights: ["Check the order of auth middleware."] }];
+  it("lists the detected frameworks for a code-reading skill", () => {
+    const text = scanPrompt("/work/app", "scan", undefined, undefined, undefined, undefined, undefined, frameworks);
+    expect(text).toContain("<detected-frameworks>");
+    expect(text).toContain("Express (skill express)");
+  });
+  it("leaves the block out for policy-check and when nothing was detected", () => {
+    expect(scanPrompt("/work/app", "policy-check", undefined, undefined, undefined, undefined, undefined, frameworks)).not.toContain("detected-frameworks>");
+    expect(scanPrompt("/work/app", "scan")).not.toContain("<detected-frameworks>");
+  });
+});
