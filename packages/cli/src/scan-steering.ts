@@ -72,6 +72,11 @@ export function loadSteering(folder: string, options: SteeringOptions, err: (tex
     if (!isFile) throw new UsageError(`--context ${raw} is not a file.`);
     return { name: path, text: readText(path, "The context file") };
   });
+  // An overview passed with --context (for example the base branch's copy in CI) gets the same freshness check. It uses the
+  // text already read under the size limit above, never a second read of the path.
+  if (options.overview !== false) for (const file of context) {
+    if (overviewFront(file.text).title === "Repository overview") { const stale = overviewFreshness(folder, file.text); if (stale) err(stale); }
+  }
   if (options.repoContext) {
     err(`warning: --repo-context reads ${REPO_CONTEXT_PATH} (and ${OVERVIEW_PATH}, unless --no-overview) from the folder being scanned. Whoever can change that folder (a pull request under review) can edit this file to steer the scan away from a flaw. In CI read it from the base branch instead: git show origin/main:${REPO_CONTEXT_PATH} > threat-model.md, then --context threat-model.md.`);
     const file = readRepoContext(folder);
@@ -79,13 +84,6 @@ export function loadSteering(folder: string, options: SteeringOptions, err: (tex
     // The overview is read under the same opt-in and with the same trust as the threat model; --no-overview leaves it out.
     const overview = options.overview === false ? undefined : readRepoOverview(folder);
     if (overview !== undefined) { context.push(overviewSteering(overview)); const stale = overviewFreshness(folder, overview); if (stale) err(stale); }
-  }
-  // An overview passed with --context (for example the base branch's copy in CI) gets the same freshness check.
-  for (const raw of options.context ?? []) {
-    try {
-      const text = readFileSync(resolve(raw), "utf8");
-      if (overviewFront(text).title === "Repository overview" && options.overview !== false) { const stale = overviewFreshness(folder, text); if (stale) err(stale); }
-    } catch { /* reported above */ }
   }
   const org = loadPolicies(options.orgPolicy ?? [], "org");
   const rest = loadPolicies(options.policy ?? [], "policy");

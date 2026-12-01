@@ -27,7 +27,7 @@ import { findingsFromReport, latestScanFindings, loadReportFile, MAX_SCAN_AGE_DA
 import { finishWithError, UsageError } from "./output.js";
 import { defaultBase, defaultGitGh } from "./pull-request-file.js";
 import { checkThreatMap } from "./threat-map.js";
-import { checkOverview, headCommit, manifestHash, OVERVIEW_PATH, overviewPrompt, stampOverview } from "../repo-overview.js";
+import { checkOverview, headCommit, manifestHash, OVERVIEW_PATH, overviewPathProblem, overviewPrompt, stampOverview } from "../repo-overview.js";
 import { asJson, finishedThread, usageLine } from "./thread-output.js";
 import { ensureScopeLink, runInterview, scopeLinkFor, upsertScopeDecisions, type InterviewIO, type InterviewModel, type InterviewResult } from "../threat-interview.js";
 
@@ -295,7 +295,9 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     const before = deps.readFile(target);
     const securityBefore = deps.readFile(securityPath);
     const overviewTarget = join(workFolder, OVERVIEW_PATH);
-    const overviewBefore = deps.readFile(overviewTarget);
+    // A link at .0 or .0/overview.md could make this run read or overwrite a file outside the folder: then the overview is skipped.
+    const overviewBlocked = overviewPathProblem(workFolder);
+    const overviewBefore = overviewBlocked === undefined ? deps.readFile(overviewTarget) : undefined;
     // The scope section is read as data only: its presence adds a link to the threat model, nothing else.
     const scopeFound = securityBefore !== undefined && parseScope(securityBefore).found;
     // Without --pr the thread edits the folder itself, so remember what was already changed there.
@@ -344,7 +346,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
         stopConsole = connected.stop;
         client = connected.client;
       }
-      thread = await runThread(client, deps, workFolder, `${threatModelPrompt(folder, { exists: before !== undefined, ...(options.output ? { path: rel } : {}), ...(scopeFound ? { scopeLink: scopeLinkFor(rel) } : {}) })}\n${overviewPrompt({ exists: overviewBefore !== undefined })}`, options, budget, `Threat model ${folder}`, "drafting the threat model");
+      thread = await runThread(client, deps, workFolder, `${threatModelPrompt(folder, { exists: before !== undefined, ...(options.output ? { path: rel } : {}), ...(scopeFound ? { scopeLink: scopeLinkFor(rel) } : {}) })}${overviewBlocked === undefined ? `\n${overviewPrompt({ exists: overviewBefore !== undefined })}` : ""}`, options, budget, `Threat model ${folder}`, "drafting the threat model");
     } catch (error) {
       // The interview still works without a model: it falls back to the fixed questionnaire.
       if (!options.interview) throw error;
@@ -397,8 +399,11 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     for (const warning of checkThreatMap(text)) notices.push(`diagram: ${warning}`);
     // The overview comes from the same thread; 0 stamps its front matter (commit and manifest hash) so the freshness check can trust it.
     let overview: ThreatModelOutcome["overview"];
-    const overviewText = deps.readFile(overviewTarget);
-    if (text !== undefined) {
+    // Checked again after the thread: the thread works in the folder and could have replaced the path.
+    const blockedNow = overviewBlocked ?? overviewPathProblem(workFolder);
+    if (blockedNow !== undefined) notices.push(`the overview was skipped: ${blockedNow}`);
+    const overviewText = blockedNow === undefined ? deps.readFile(overviewTarget) : undefined;
+    if (text !== undefined && blockedNow === undefined) {
       if (overviewText === undefined) notices.push(`the overview was not written to ${OVERVIEW_PATH}; run 0security threat-model again to get it`);
       else {
         const overviewProblems = checkOverview(overviewText);

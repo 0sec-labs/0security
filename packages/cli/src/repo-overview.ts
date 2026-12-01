@@ -23,6 +23,8 @@ export const OVERVIEW_MAX_COMMITS = 50;
 const MAX_OVERVIEW_BYTES = 256 * 1024;
 const MANIFEST_NAMES = new Set(["package.json", "pnpm-workspace.yaml", "Cargo.toml", "go.mod", "pyproject.toml", "requirements.txt", "Pipfile", "Gemfile", "pom.xml", "build.gradle", "build.gradle.kts", "composer.json", "mix.exs", "Package.swift", "Dockerfile", "docker-compose.yml", "docker-compose.yaml"]);
 const MAX_MANIFESTS = 200;
+const MAX_MANIFEST_BYTES = 512 * 1024;
+const MAX_MANIFEST_TOTAL = 8 * 1024 * 1024;
 
 /** The part of the threat-model message that asks for the overview in the same thread. */
 export function overviewPrompt(options: { exists: boolean; path?: string }): string {
@@ -79,10 +81,12 @@ function manifestPaths(folder: string): string[] {
 /** A hash of the key manifests (dependency and build files) of the folder: path and content, sorted by path. */
 export function manifestHash(folder: string): string {
   const hash = createHash("sha256");
+  let total = 0;
   for (const path of manifestPaths(folder).sort()) {
     try {
       const full = join(folder, path);
-      if (!lstatSync(full).isFile() || statSync(full).size > 2 * 1024 * 1024) continue;
+      const lstat = lstatSync(full);
+      if (!lstat.isFile() || lstat.size > MAX_MANIFEST_BYTES || (total += lstat.size) > MAX_MANIFEST_TOTAL) continue;
       hash.update(`${path}\0`).update(readFileSync(full)).update("\0");
     } catch { /* a file that cannot be read is left out of the hash */ }
   }
@@ -123,13 +127,34 @@ export function overviewSteering(text: string): SteeringFile {
   return { name: "overview.md", text: `${LABEL}${text.replace(FRONT, "")}` };
 }
 
+/**
+ * Why the overview path of a folder must not be read or written, or undefined when it is safe: `.0` or `.0/overview.md`
+ * is a link, is not what it should be, or resolves outside the folder. A repository can contain such a link, and the
+ * operator's run would otherwise read or overwrite a file elsewhere on this machine.
+ */
+export function overviewPathProblem(folder: string): string | undefined {
+  const dir = join(folder, ".0");
+  const file = join(folder, OVERVIEW_PATH);
+  try {
+    const root = realpathSync(folder);
+    for (const [path, kind] of [[dir, "folder"], [file, "file"]] as const) {
+      let info;
+      try { info = lstatSync(path); } catch (error) { if ((error as { code?: string }).code === "ENOENT") return undefined; throw error; }
+      if (info.isSymbolicLink()) return `${path === dir ? ".0" : OVERVIEW_PATH} is a symbolic link`;
+      if (kind === "folder" ? !info.isDirectory() : !info.isFile()) return `${path === dir ? ".0" : OVERVIEW_PATH} is not a regular ${kind}`;
+      const real = realpathSync(path);
+      if (real !== root && !real.startsWith(root + sep)) return `${path === dir ? ".0" : OVERVIEW_PATH} resolves outside the folder`;
+    }
+    return undefined;
+  } catch { return `${OVERVIEW_PATH} could not be checked`; }
+}
+
 /** `.0/overview.md` of the scanned folder, only when it is a regular file that really lives inside the folder. */
 export function readRepoOverview(folder: string): string | undefined {
   const path = join(folder, OVERVIEW_PATH);
   try {
-    if (!lstatSync(path).isFile()) return undefined; // a symbolic link could point anywhere on this machine
-    const root = realpathSync(folder);
-    if (!realpathSync(path).startsWith(root + sep)) return undefined;
+    if (overviewPathProblem(folder) !== undefined) return undefined; // a symbolic link could point anywhere on this machine
+    if (!lstatSync(path).isFile()) return undefined;
     if (statSync(path).size > MAX_OVERVIEW_BYTES) return undefined;
     return readFileSync(path, "utf8");
   } catch { return undefined; }

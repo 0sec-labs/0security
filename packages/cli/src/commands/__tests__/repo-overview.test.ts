@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_CONTEXT_FILE_CHARS } from "@0/engine/shared";
 import { runScan, type ScanDeps } from "../scan.js";
 import { runThreatModel, type ThreatModelDeps } from "../threat-model.js";
-import { checkOverview, manifestHash, OVERVIEW_HEADINGS, overviewFreshness, overviewFront, readRepoOverview, stampOverview } from "../../repo-overview.js";
+import { loadSteering } from "../../scan-steering.js";
+import { checkOverview, overviewPathProblem, manifestHash, OVERVIEW_HEADINGS, overviewFreshness, overviewFront, readRepoOverview, stampOverview } from "../../repo-overview.js";
 
 const dirs: string[] = [];
 const folder = () => { const dir = mkdtempSync(join(tmpdir(), "overview-test-")); dirs.push(dir); return dir; };
@@ -169,5 +170,82 @@ describe("0 threat-model writes the overview in the same thread", () => {
     expect(outcome).toMatchObject({ written: true, problems: [] });
     expect(outcome.overview).toBeUndefined();
     expect(outcome.notices?.join(" ")).toMatch(/overview was not written/);
+  });
+});
+
+describe("overview and links", () => {
+  const tmDeps = (onThread: (workspace: string) => void) => {
+    const requests: Array<[string, string, unknown]> = [];
+    const client = { request: vi.fn(async (method: string, path: string, bodyArg?: unknown) => { requests.push([method, path, bodyArg]); if (method === "PATCH") onThread((bodyArg as { workspacePath: string }).workspacePath); return method === "GET" ? { snapshot: finished } : { session: { id: "t1" } }; }), dispose: vi.fn() };
+    const deps: ThreatModelDeps = {
+      open: async () => client as never, err: () => {}, sleep: async () => {}, startConsole: vi.fn(async () => () => {}), out: () => {},
+      async git() { return ""; }, async gh() { return ""; }, makeTemp: () => folder(), removeTemp: () => {},
+      writeFile: (path, text) => writeFileSync(path, text), readFile: path => { try { return readFileSync(path, "utf8"); } catch { return undefined; } },
+      now: () => new Date("2026-02-03T00:00:00Z"),
+    };
+    return { deps, requests };
+  };
+  const model = `---\ntitle: Threat model\ngenerated: 2026-01-01\ncommit: abc1234\n---\n# Threat model: app\n${["Summary", "What matters most", "Assets", "Actors", "Trust boundaries", "Entry points", "Authorization and business rules", "Data flows", "Open questions"].map(heading => `## ${heading}\ntext`).join("\n")}\n`;
+
+  it("reports a link at .0/overview.md or at .0, and accepts a normal file", () => {
+    const a = folder(); const outside = folder();
+    put(join(outside, "secret.md"), "SECRET");
+    mkdirSync(join(a, ".0"));
+    symlinkSync(join(outside, "secret.md"), join(a, ".0", "overview.md"));
+    expect(overviewPathProblem(a)).toMatch(/overview\.md is a symbolic link/);
+    const b = folder();
+    symlinkSync(outside, join(b, ".0"));
+    expect(overviewPathProblem(b)).toMatch(/\.0 is a symbolic link/);
+    const c = folder();
+    put(join(c, ".0", "overview.md"), body);
+    expect(overviewPathProblem(c)).toBeUndefined();
+    expect(overviewPathProblem(folder())).toBeUndefined();
+  });
+
+  it("scan --repo-context does not read an overview that is a link out of the folder or under a linked .0", async () => {
+    const outside = folder();
+    put(join(outside, "overview.md"), `${body}OUTSIDE-SECRET`);
+    const a = folder(); mkdirSync(join(a, ".0"));
+    symlinkSync(join(outside, "overview.md"), join(a, ".0", "overview.md"));
+    const b = folder(); symlinkSync(outside, join(b, ".0"));
+    for (const dir of [a, b]) {
+      const { deps, prompt } = scanFakes();
+      await runScan(dir, scanOptions({ repoContext: true }), deps);
+      expect(prompt()).not.toContain("OUTSIDE-SECRET");
+    }
+  });
+
+  it("threat-model neither reads nor stamps an overview that is a link, and writes nothing outside the folder", async () => {
+    const outside = folder();
+    const target = join(outside, "target.md");
+    put(target, "OUTSIDE-ORIGINAL");
+    const a = folder(); mkdirSync(join(a, ".0"));
+    symlinkSync(target, join(a, ".0", "overview.md"));
+    const first = tmDeps(workspace => put(join(workspace, ".0", "threat-model.md"), model));
+    const outcome = await runThreatModel(a, { budget: "3", timeout: "60" } as never, first.deps);
+    expect(readFileSync(target, "utf8")).toBe("OUTSIDE-ORIGINAL");
+    expect(outcome.overview).toBeUndefined();
+    expect(outcome.notices?.join(" ")).toMatch(/overview was skipped: .*symbolic link/);
+    expect((first.requests.find(([, path]) => path.endsWith("/messages"))![2] as { text: string }).text).not.toContain("overview.md");
+
+    const outsideDir = folder();
+    put(join(outsideDir, "overview.md"), "OUTSIDE-DIR-ORIGINAL");
+    const b = folder(); symlinkSync(outsideDir, join(b, ".0"));
+    const second = tmDeps(() => {});
+    const outcomeB = await runThreatModel(b, { budget: "3", timeout: "60" } as never, second.deps);
+    expect(readFileSync(join(outsideDir, "overview.md"), "utf8")).toBe("OUTSIDE-DIR-ORIGINAL");
+    expect(outcomeB.overview).toBeUndefined();
+  });
+
+  it("does not read a --context file over the size limit, and still checks a normal overview's freshness", () => {
+    const big = join(folder(), "overview.md");
+    writeFileSync(big, Buffer.alloc(1024 * 1024 + 1, 65));
+    expect(() => loadSteering(folder(), { context: [big] }, () => {})).toThrow(/limit/);
+    const dir = folder(); const err: string[] = [];
+    git(dir, "init", "-q"); put(join(dir, "package.json"), "{}"); git(dir, "add", "."); git(dir, "commit", "-q", "-m", "one");
+    const ok = join(folder(), "overview.md");
+    writeFileSync(ok, stampOverview(body, { date: "2026-01-01", commit: git(dir, "rev-parse", "HEAD"), manifests: "sha256:stale" }));
+    expect(loadSteering(dir, { context: [ok] }, text => err.push(text)).context).toHaveLength(1);
+    expect(err.join("\n")).toMatch(/key manifests changed/);
   });
 });
