@@ -2424,8 +2424,10 @@ Options:
                                nothing and only reorders. Skipped units are listed in the coverage
                                ledger with their score and model (default: "1")
   --triage-budget <usd>        With --triage: its own spend cap in USD, apart from --budget
-                               (default: 5% of --budget). A call is only started when its estimate
-                               fits what is left; units not yet scored are kept
+                               (default: 5% of --budget). Every call has a hard output-token limit,
+                               and is started only if its worst-case cost (input plus that limit, at
+                               the model's known prices) fits what is left; a model with no known
+                               price or output limit is refused. Units not yet scored are kept
   --triage-skip-high-risk      With --triage: also allow skipping units that have a pre-pass lead or
                                are of a high-risk kind (http-route, webhook, deserialization,
                                file-upload, exec). Off by default: those are never skipped
