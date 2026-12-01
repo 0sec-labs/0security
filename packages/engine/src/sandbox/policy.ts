@@ -59,16 +59,14 @@ const egressHost = z.string().min(1).max(253).superRefine((value, ctx) => {
   // Keep validation local so policy does not import the netns module at parse time for every extension.
   const s = value.trim().toLowerCase();
   if (!s || /[\s/?#@[\]]/.test(s) || s.includes("*") || s.includes("://")) {
-    ctx.addIssue({ code: "custom", message: "must be host or host:port (no URL, no wildcard)" });
+    ctx.addIssue({ code: "custom", message: "must be host:port (no URL, no wildcard)" });
     return;
   }
-  let host = s;
   const colon = s.lastIndexOf(":");
-  if (colon > 0 && /^\d+$/.test(s.slice(colon + 1))) {
-    const port = Number(s.slice(colon + 1));
-    if (!Number.isInteger(port) || port < 1 || port > 65535) { ctx.addIssue({ code: "custom", message: "port must be 1-65535" }); return; }
-    host = s.slice(0, colon);
-  }
+  if (colon <= 0 || !/^\d+$/.test(s.slice(colon + 1))) { ctx.addIssue({ code: "custom", message: "needs a TCP port (host:port); an entry without a port is refused" }); return; }
+  const port = Number(s.slice(colon + 1));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { ctx.addIssue({ code: "custom", message: "port must be 1-65535" }); return; }
+  const host = s.slice(0, colon);
   const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/;
   const name = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*\.?$/;
   if (ipv4.test(host)) {

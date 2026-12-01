@@ -20,9 +20,11 @@ import {
 import type { SandboxDecl } from "../../../sandbox/policy.js";
 
 describe("egress allowlist parsing", () => {
-  it("parses host and host:port, refuses URLs and wildcards", () => {
+  it("parses host:port, refuses a missing port, URLs and URLs and wildcards", () => {
     expect(parseEgressEndpoint("Model.Example:443")).toEqual({ ok: true, value: { host: "model.example", port: 443 } });
-    expect(parseEgressEndpoint("10.0.0.5")).toEqual({ ok: true, value: { host: "10.0.0.5" } });
+    expect(parseEgressEndpoint("10.0.0.5:8080")).toEqual({ ok: true, value: { host: "10.0.0.5", port: 8080 } });
+    expect(parseEgressEndpoint("10.0.0.5").ok).toBe(false); // a port is required
+    expect(parseEgressEndpoint("model.example").ok).toBe(false);
     expect(parseEgressEndpoint("https://x").ok).toBe(false);
     expect(parseEgressEndpoint("*.example.com").ok).toBe(false);
     expect(parseEgressEndpoint("host:99999").ok).toBe(false);
@@ -34,7 +36,8 @@ describe("egress allowlist parsing", () => {
       value: [{ host: "gw.example", port: 443 }, { host: "10.1.2.3", port: 80 }],
     });
     expect(parseEgressAllowEnv({ ZERO_EGRESS_ALLOW: "  ," }).ok).toBe(false);
-    expect(formatEgressAllow([{ host: "a", port: 1 }, { host: "b" }])).toBe("a:1,b");
+    expect(parseEgressAllowEnv({ ZERO_EGRESS_ALLOW: "gw.example:443,other.example" }).ok).toBe(false);
+    expect(formatEgressAllow([{ host: "a", port: 1 }, { host: "b", port: 2 }])).toBe("a:1,b:2");
   });
 });
 
@@ -47,15 +50,20 @@ const hostIp = (() => {
   }
   return null;
 })();
-const live = linux && probe.ok && Boolean(hostIp);
+const root = typeof process.getuid === "function" && process.getuid() === 0;
+const live = linux && probe.ok && Boolean(hostIp) && !root;
 const skipReason = !linux
   ? "not Linux"
   : !probe.ok
     ? `egress netns unavailable: ${probe.detail}`
-    : "no non-loopback IPv4 on this host to stand in as the gateway";
+    : root
+      ? "running as root (uid 0): the egress netns refuses to run the program as root"
+      : "no non-loopback IPv4 on this host to stand in as the gateway";
 
 describe.skipIf(live)("real Linux egress netns (skipped)", () => {
   it(`skips live netns checks: ${skipReason}`, () => {
+    // With ZERO_REQUIRE_NETNS_LIVE=1 a skip is a failure, so a CI lane that is meant to exercise the namespace cannot pass without it.
+    if (process.env.ZERO_REQUIRE_NETNS_LIVE === "1") throw new Error(`ZERO_REQUIRE_NETNS_LIVE=1 but the live netns checks cannot run: ${skipReason}`);
     expect(live).toBe(false);
     console.log(`[netns-egress] skipped live checks: ${skipReason}`);
   });
@@ -117,6 +125,7 @@ describe.skipIf(!live)("real Linux egress netns", () => {
       endpoints: [{ host: hostIp!, port: allowPort }],
       resolve: h => h,
       probe,
+      env: { ...process.env, ZERO_EGRESS_ALLOW_PRIVATE: "1" }, // the test host's own address is usually private
     });
     expect(netns.ok, netns.ok ? "" : netns.error).toBe(true);
     if (!netns.ok) return;
@@ -163,7 +172,7 @@ describe.skipIf(!live)("real Linux egress netns", () => {
       const plan = planSandbox({
         decl, extensionDir: ext, workspace: null, argv: [nodeBin, "-e", body], interpreters: ["node"],
         env: { PATH: pathEnv }, cwd: tmp, label: "egress node",
-      }, { env: {}, status });
+      }, { env: { ZERO_EGRESS_ALLOW_PRIVATE: "1" }, status });
       expect(plan.kind).toBe("sandboxed");
       if (plan.kind !== "sandboxed") return { status: 1, stdout: "", stderr: "not sandboxed" };
       try {
