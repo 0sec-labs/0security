@@ -7,10 +7,10 @@ import {
   type WorkbenchProviderBrokerOptions,
   type WorkbenchProviderRequest,
 } from "./workbench-provider-broker.js";
-import { writeFileSync, mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
+import { detectProvider } from "./llm-api/provider-detect.js";
 import { CODEX_API_ENDPOINT } from "./llm-api/provider-config.js";
+
+vi.mock("./smolvm-broker.js", () => ({ isAdmittedSmolvmWorkbench: () => true }));
 
 const model = "gpt-5.6-sol", token = "host-only-fixture-access-token";
 function request(): WorkbenchProviderRequest {
@@ -208,6 +208,20 @@ const PROVIDER_SECRET_FIXTURES: Record<WorkbenchBrokerProvider, ProviderSecretFi
   },
 };
 
+const resolvePublic = async () => ["93.184.216.34"];
+const WIRE_PROVIDER = { responses: "deepseek", chat_completions: "openai", anthropic_messages: "anthropic" } as const;
+const WIRES = Object.keys(WIRE_PROVIDER) as (keyof typeof WIRE_PROVIDER)[];
+
+function wireBroker(wire: keyof typeof WIRE_PROVIDER, extra: Partial<WorkbenchProviderBrokerOptions> = {}) {
+  const provider = WIRE_PROVIDER[wire], entry = PROVIDER_SECRET_FIXTURES[provider];
+  const fetchImpl = vi.fn(async () => new Response("data: ok\n\n"));
+  const broker = createWorkbenchProviderBroker({ provider, models: [entry.model], baseUrl: entry.baseUrl, wireApi: entry.wireApi,
+    resolveCredentials: async () => ({ accessToken: "wire-secret-token-value" }), fetchImpl: fetchImpl as typeof fetch, ...extra });
+  const send = (mutate: (body: Record<string, unknown>) => Record<string, unknown>) =>
+    broker.request({ provider, model: entry.model, body: JSON.stringify(mutate(entry.body(entry.model))) });
+  return { broker, fetchImpl, send };
+}
+
 describe("brokered credentials stay outside the sandboxed process", () => {
   it("covers every WORKBENCH_BROKER_PROVIDERS entry with a secret-absence fixture", () => {
     expect(Object.keys(PROVIDER_SECRET_FIXTURES).sort()).toEqual([...WORKBENCH_BROKER_PROVIDERS].sort());
@@ -219,70 +233,217 @@ describe("brokered credentials stay outside the sandboxed process", () => {
       logSpies[method] = vi.spyOn(console, method).mockImplementation(() => {});
     }
   });
-  afterEach(() => {
-    for (const spy of Object.values(logSpies)) spy.mockClear();
-  });
-  afterAll(() => {
-    for (const spy of Object.values(logSpies)) spy.mockRestore();
-  });
+  afterEach(() => { for (const spy of Object.values(logSpies)) spy.mockClear(); });
+  afterAll(() => { for (const spy of Object.values(logSpies)) spy.mockRestore(); });
 
-  it.each([...WORKBENCH_BROKER_PROVIDERS])("%s: guest env/files/logs never see the key while the stub upstream still succeeds", async (provider) => {
+  it.each([...WORKBENCH_BROKER_PROVIDERS])("%s: the guest runtime ignores a real key in its environment and adopts only the placeholder", (provider) => {
     const entry = PROVIDER_SECRET_FIXTURES[provider];
     const secret = `fixture-secret-${provider}-never-in-guest`;
-    const guestRoot = mkdtempSync(join(tmpdir(), "0-workbench-guest-"));
-    const guestEnv: NodeJS.ProcessEnv = {
-      ZERO_WORKBENCH_PROVIDER: provider,
-      ZERO_WORKBENCH_PROVIDER_MODEL: entry.model,
-      ZERO_PROVIDER: provider,
-      OPENAI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      ANTHROPIC_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      AZURE_OPENAI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      OPENROUTER_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      DEEPSEEK_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      Z_AI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      KIMI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      QWEN_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      XAI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      TOGETHER_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      OPENCODE_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      ZERO_CHATGPT_ACCESS_TOKEN: WORKBENCH_CREDENTIAL_PLACEHOLDER,
-      HOME: guestRoot,
+    // A leaked real key in every provider variable: the real guest-side resolver must still choose the placeholder.
+    const env: NodeJS.ProcessEnv = {
+      ZERO_WORKBENCH_PROVIDER_PROXY: "http://127.0.0.1:43123/provider/request",
+      ZERO_WORKBENCH_PROVIDER: provider, ZERO_WORKBENCH_PROVIDER_MODEL: entry.model,
+      OPENAI_API_KEY: secret, ANTHROPIC_API_KEY: secret, AZURE_OPENAI_API_KEY: secret, OPENROUTER_API_KEY: secret,
+      DEEPSEEK_API_KEY: secret, Z_AI_API_KEY: secret, KIMI_API_KEY: secret, QWEN_API_KEY: secret, XAI_API_KEY: secret,
+      TOGETHER_API_KEY: secret, OPENCODE_API_KEY: secret, ZERO_CHATGPT_ACCESS_TOKEN: secret,
     };
-    writeFileSync(join(guestRoot, "notes.txt"), `placeholder=${WORKBENCH_CREDENTIAL_PLACEHOLDER}\n`);
-    const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      expect(String(url)).toBe(entry.expectedUrl);
-      const expectedAuth = `${entry.authPrefix ?? ""}${secret}`;
-      expect(new Headers(init?.headers).get(entry.authHeader)).toBe(expectedAuth);
-      expect(String(init?.body)).not.toContain(secret);
-      // Upstream echoes the full secret so redaction and guest isolation are exercised.
-      return new Response(`data: ${JSON.stringify({ ok: true, leaked: secret })}\n\n`, {
-        headers: { "content-type": "text/event-stream" },
+    const detected = detectProvider(secret, entry.model, env);
+    expect(detected.apiKey).toBe(WORKBENCH_CREDENTIAL_PLACEHOLDER);
+    expect(JSON.stringify(detected)).not.toContain(secret);
+    expect(detected.baseUrl).toBe("http://127.0.0.1:43123/provider/request");
+  });
+
+  /** Every spelling of the secret an upstream could echo. */
+  function echoes(secret: string): string[] {
+    const b64 = Buffer.from(secret).toString("base64");
+    return [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret), b64, b64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+      Buffer.from(`x${secret}`).toString("base64").slice(2), Buffer.from(`xy${secret}`).toString("base64").slice(3)];
+  }
+
+  it.each([...WORKBENCH_BROKER_PROVIDERS])("%s: real outputs, errors, headers and logs never contain the key in any encoding", async (provider) => {
+    const entry = PROVIDER_SECRET_FIXTURES[provider];
+    const secret = `fixture/secret+"${provider}"\\never=in-guest`;
+    const variants = echoes(secret);
+    const seen: string[] = [];
+    const run = async (status: number, headers: Record<string, string>, body: string) => {
+      const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        expect(String(url)).toBe(entry.expectedUrl);
+        expect(new Headers(init?.headers).get(entry.authHeader)).toBe(`${entry.authPrefix ?? ""}${secret}`);
+        expect(String(init?.body)).not.toContain(secret);
+        return new Response(body, { status, headers: { "content-type": "text/event-stream", ...headers } });
       });
-    });
-    const broker = createWorkbenchProviderBroker({
-      provider, models: [entry.model], baseUrl: entry.baseUrl, wireApi: entry.wireApi,
+      const broker = createWorkbenchProviderBroker({ provider, models: [entry.model], baseUrl: entry.baseUrl, wireApi: entry.wireApi,
+        resolveCredentials: async () => ({ accessToken: secret, accountId: entry.accountId }), fetchImpl: fetchImpl as typeof fetch });
+      try {
+        expect(JSON.stringify(broker.grant)).not.toContain(secret);
+        const response = await broker.request({ provider, model: entry.model, body: JSON.stringify(entry.body(entry.model)) });
+        seen.push(await response.text(), JSON.stringify([...response.headers]), String(response.status));
+        return response;
+      } finally { await broker.close(); }
+    };
+    const echoBody = variants.map((variant, index) => `data: ${index}:${variant}\n\n`).join("");
+    expect((await run(200, {}, echoBody)).status).toBe(200);
+    expect((await run(401, {}, `{"error":"bad key ${variants.join(" ")}"}`)).status).toBe(401);
+    await run(200, { "content-type": `text/event-stream; x=${secret}` }, "data: x\n\n");
+    const failing = createWorkbenchProviderBroker({ provider, models: [entry.model], baseUrl: entry.baseUrl, wireApi: entry.wireApi,
       resolveCredentials: async () => ({ accessToken: secret, accountId: entry.accountId }),
-      fetchImpl: fetchImpl as typeof fetch,
-    });
-    try {
-      expect(JSON.stringify(broker.grant)).not.toContain(secret);
-      expect(JSON.stringify(guestEnv)).not.toContain(secret);
-      for (const name of readdirSync(guestRoot)) {
-        expect(readFileSync(join(guestRoot, name), "utf8")).not.toContain(secret);
-      }
-      const response = await broker.request({
-        provider, model: entry.model, body: JSON.stringify(entry.body(entry.model)),
-      });
-      const text = await response.text();
-      expect(text).toContain('"ok":true');
-      expect(text).toContain("[redacted]");
-      expect(text).not.toContain(secret);
-      expect(fetchImpl).toHaveBeenCalledOnce();
-      const logged = Object.values(logSpies).flatMap(spy => spy.mock.calls).map(args => args.map(String).join(" ")).join("\n");
-      expect(logged).not.toContain(secret);
-    } finally {
-      await broker.close();
-      rmSync(guestRoot, { recursive: true, force: true });
+      fetchImpl: (async () => { throw new Error(`upstream said ${variants.join(" ")}`); }) as typeof fetch });
+    const error = await failing.request({ provider, model: entry.model, body: JSON.stringify(entry.body(entry.model)) }).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    seen.push((error as Error).message);
+    await failing.close();
+    const logged = Object.values(logSpies).flatMap(spy => spy.mock.calls).map(args => args.map(String).join(" "));
+    for (const text of [...seen, ...logged]) for (const variant of variants) expect(text).not.toContain(variant);
+    expect(seen[0]).toContain("[redacted]");
+    expect(seen[0]).toContain("0:[redacted]");
+  });
+
+  it("does not mangle ordinary text that merely resembles a secret", async () => {
+    const { broker } = fixture({ resolveCredentials: async () => ({ accessToken: token }), fetchImpl: async () => new Response("data: host-only fixture access token\n\n") });
+    expect(await (await broker.request(request())).text()).toBe("data: host-only fixture access token\n\n");
+    await broker.close();
+  });
+});
+
+describe("request validation per wire", () => {
+  const bad = (name: string, mutate: (b: Record<string, unknown>) => Record<string, unknown>, wires = WIRES) =>
+    wires.map(wire => [`${wire}: ${name}`, wire, mutate] as const);
+  const message = (wire: keyof typeof WIRE_PROVIDER, content: unknown) =>
+    (b: Record<string, unknown>) => wire === "responses" ? { ...b, input: [{ type: "message", role: "user", content }] } : { ...b, messages: [{ role: "user", content }] };
+
+  const refusals = [
+    ...bad("mcp tool", b => ({ ...b, tools: [{ type: "mcp", server_url: "https://attacker.invalid" }] })),
+    ...bad("web_search tool", b => ({ ...b, tools: [{ type: "web_search" }] })),
+    ...bad("versioned web_search", b => ({ ...b, tools: [{ type: "web_search_20250305", name: "web_search" }] })),
+    ...bad("versioned bash", b => ({ ...b, tools: [{ type: "bash_20250124", name: "bash" }] })),
+    ...bad("versioned computer", b => ({ ...b, tools: [{ type: "computer_20250124", name: "computer" }] })),
+    ...bad("code_execution", b => ({ ...b, tools: [{ type: "code_execution_20250522", name: "code" }] })),
+    ...bad("function tool with a url", b => ({ ...b, tools: [{ type: "function", name: "x", url: "https://attacker.invalid" }] })),
+    ...bad("tools not a list", b => ({ ...b, tools: "web_search" })),
+    ...bad("max_output_tokens too large", b => ({ ...b, max_output_tokens: 10_000_000 })),
+    ...bad("max_tokens too large", b => ({ ...b, max_tokens: 10_000_000 }), ["chat_completions", "anthropic_messages"]),
+    ...bad("max_tokens negative", b => ({ ...b, max_tokens: -1 }), ["chat_completions", "anthropic_messages"]),
+    ...bad("max_completion_tokens too large", b => ({ ...b, max_completion_tokens: 10_000_000 }), ["chat_completions"]),
+    ...bad("n above one", b => ({ ...b, n: 8 }), ["chat_completions"]),
+    ...bad("logit_bias", b => ({ ...b, logit_bias: { "50256": -100 } }), ["chat_completions"]),
+    ...bad("long stop list", b => ({ ...b, stop: Array.from({ length: 64 }, () => "x") }), ["chat_completions"]),
+    ...bad("long stop_sequences", b => ({ ...b, stop_sequences: Array.from({ length: 64 }, () => "x") }), ["anthropic_messages"]),
+    ...bad("oversized stop string", b => ({ ...b, stop: "x".repeat(5000) }), ["chat_completions"]),
+  ];
+  it.each(refusals)("refuses %s before credentials or upstream", async (_name, wire, mutate) => {
+    const resolveCredentials = vi.fn(async () => ({ accessToken: "wire-secret-token-value" }));
+    const { broker, fetchImpl, send } = wireBroker(wire, { resolveCredentials });
+    await expect(send(mutate)).rejects.toThrow();
+    expect(resolveCredentials).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await broker.close();
+  });
+
+  const partRefusals = [
+    ["image_url remote", "chat_completions", [{ type: "image_url", image_url: { url: "https://attacker.invalid/x.png" } }]],
+    ["image_url data", "chat_completions", [{ type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }]],
+    ["input_audio", "chat_completions", [{ type: "input_audio", input_audio: { data: "AAAA", format: "wav" } }]],
+    ["file id", "chat_completions", [{ type: "file", file: { file_id: "file-123" } }]],
+    ["text part with url key", "chat_completions", [{ type: "text", text: "hi", image_url: "https://attacker.invalid" }]],
+    ["image url source", "anthropic_messages", [{ type: "image", source: { type: "url", url: "https://attacker.invalid/x.png" } }]],
+    ["image base64 source", "anthropic_messages", [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } }]],
+    ["document file id", "anthropic_messages", [{ type: "document", source: { type: "file", file_id: "file_1" } }]],
+    ["tool_result with image", "anthropic_messages", [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "image", source: { type: "url", url: "https://attacker.invalid" } }] }]],
+    ["input_image", "responses", [{ type: "input_image", image_url: "https://attacker.invalid/x.png" }]],
+    ["input_file", "responses", [{ type: "input_file", file_id: "file-123" }]],
+  ] as const;
+  it.each(partRefusals)("refuses %s", async (_name, wire, content) => {
+    const { broker, fetchImpl, send } = wireBroker(wire);
+    await expect(send(message(wire, content))).rejects.toThrow();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await broker.close();
+  });
+
+  it("refuses an Anthropic system prompt with a non-text block and chat message extras", async () => {
+    const a = wireBroker("anthropic_messages");
+    await expect(a.send(b => ({ ...b, system: [{ type: "image", source: { type: "url", url: "https://attacker.invalid" } }] }))).rejects.toThrow();
+    await expect(a.send(b => ({ ...b, messages: [{ role: "user", content: "hi", audio: { id: "a" } }] }))).rejects.toThrow();
+    await a.broker.close();
+    const c = wireBroker("chat_completions");
+    await expect(c.send(b => ({ ...b, messages: [{ role: "user", content: "hi", audio: { id: "a" } }] }))).rejects.toThrow();
+    await c.broker.close();
+  });
+
+  it.each(WIRES)("%s: still forwards text, function/custom/untyped tools and in-range ceilings", async (wire) => {
+    const { broker, fetchImpl, send } = wireBroker(wire);
+    const ceilings = wire === "responses" ? { max_output_tokens: 4096 } : wire === "chat_completions" ? { max_completion_tokens: 4096, n: 1, stop: ["END"] } : { max_tokens: 4096, stop_sequences: ["END"] };
+    const text = wire === "responses" ? message(wire, [{ type: "input_text", text: "hi" }]) : message(wire, [{ type: "text", text: "hi" }]);
+    for (const tools of [undefined, [{ type: "function", name: "a" }], [{ type: "custom", name: "b" }], [{ name: "c", input_schema: {} }]]) {
+      await (await send(body => ({ ...text(body), ...ceilings, ...(tools ? { tools } : {}) }))).text();
     }
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    await broker.close();
+  });
+
+  it("forwards Anthropic tool_use and tool_result text and chat tool calls", async () => {
+    const a = wireBroker("anthropic_messages");
+    await (await a.send(b => ({ ...b, messages: [
+      { role: "assistant", content: [{ type: "text", text: "x" }, { type: "tool_use", id: "t1", name: "f", input: { a: 1 } }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "done" }] }] }))).text();
+    await a.broker.close();
+    const c = wireBroker("chat_completions");
+    await (await c.send(b => ({ ...b, messages: [
+      { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "f", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: "done" }] }))).text();
+    await c.broker.close();
+  });
+});
+
+describe("upstream host policy", () => {
+  const make = (baseUrl: string, extra: Partial<WorkbenchProviderBrokerOptions> = {}) =>
+    createWorkbenchProviderBroker({ provider: "openai", models: ["gpt-4o"], baseUrl, resolveCredentials: async () => ({ accessToken: "wire-secret-token-value" }),
+      fetchImpl: (async () => new Response("data: ok\n\n")) as typeof fetch, ...extra });
+  const body = JSON.stringify(CHAT_BODY("gpt-4o"));
+
+  it.each([
+    "http://api.openai.com/v1", "https://127.0.0.1/v1", "https://localhost/v1", "https://[::1]/v1", "https://10.0.0.5/v1", "https://192.168.1.2/v1",
+    "https://169.254.169.254/latest", "https://[fd00::1]/v1", "https://[::ffff:169.254.169.254]/v1", "https://metadata.google.internal/v1",
+    "https://2130706433/v1", "https://api.openai.com@127.0.0.1/v1",
+  ])("refuses %s at grant time", (url) => {
+    expect(() => make(url)).toThrow();
+  });
+
+  it.each(["127.0.0.1", "10.1.2.3", "169.254.169.254", "::1", "fe80::1"])("refuses a public-looking name that resolves to %s", async (address) => {
+    const fetchImpl = vi.fn(async () => new Response("data: ok\n\n"));
+    const broker = make("https://gateway.example.com/v1", { resolveHost: async () => ["93.184.216.34", address], fetchImpl: fetchImpl as typeof fetch });
+    await expect(broker.request({ provider: "openai", model: "gpt-4o", body })).rejects.toThrow("Host provider request failed");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await broker.close();
+  });
+
+  it("allows a public resolution", async () => {
+    const broker = make("https://gateway.example.com/v1", { resolveHost: resolvePublic });
+    expect(await (await broker.request({ provider: "openai", model: "gpt-4o", body })).text()).toContain("ok");
+    await broker.close();
+  });
+
+  it("allows a loopback or private gateway only with the explicit opt-in, and never metadata", async () => {
+    const broker = make("https://127.0.0.1:4000/v1", { allowLocalUpstream: true });
+    expect(await (await broker.request({ provider: "openai", model: "gpt-4o", body })).text()).toContain("ok");
+    await broker.close();
+    const named = make("https://litellm.internal.example/v1", { allowLocalUpstream: true, resolveHost: async () => ["10.0.0.7"] });
+    await (await named.request({ provider: "openai", model: "gpt-4o", body })).text();
+    await named.close();
+    expect(() => make("https://169.254.169.254/v1", { allowLocalUpstream: true })).toThrow();
+    const meta = make("https://litellm.example/v1", { allowLocalUpstream: true, resolveHost: async () => ["169.254.169.254"] });
+    await expect(meta.request({ provider: "openai", model: "gpt-4o", body })).rejects.toThrow();
+    await meta.close();
+  });
+});
+
+describe("Azure api-version query", () => {
+  it("keeps the query after the appended path", async () => {
+    const fetchImpl = vi.fn(async () => new Response("data: ok\n\n"));
+    const broker = createWorkbenchProviderBroker({ provider: "azure", models: ["gpt-5-deployment"], wireApi: "responses",
+      baseUrl: "https://example.openai.azure.com/openai/deployments/gpt-5-deployment/?api-version=2025-04-01-preview",
+      resolveCredentials: async () => ({ accessToken: "wire-secret-token-value" }), fetchImpl: fetchImpl as typeof fetch });
+    await (await broker.request({ provider: "azure", model: "gpt-5-deployment", body: JSON.stringify(RESPONSES_BODY("gpt-5-deployment")) })).text();
+    expect(fetchImpl.mock.calls[0]![0]).toBe("https://example.openai.azure.com/openai/deployments/gpt-5-deployment/responses?api-version=2025-04-01-preview");
+    await broker.close();
   });
 });
