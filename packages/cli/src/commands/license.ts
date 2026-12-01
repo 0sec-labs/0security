@@ -1,8 +1,9 @@
 // `0security license usage`: the active-developer count for the yearly true-up, from local git history.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { Command } from "commander";
 import { collectUsage, DEFAULT_WINDOW_DAYS, exportReport, MAX_WINDOW_DAYS, type GitRunner, type UsageReport } from "./license-usage.js";
+import { writeOutputFile } from "../folder-files.js";
 import { finishWithError, UsageError } from "./output.js";
 import { renderTable } from "./console-support.js";
 import { registerLicenseStatusCommand } from "./license-status.js";
@@ -46,7 +47,7 @@ export async function runLicenseUsage(paths: string[], options: LicenseUsageOpti
     const report = await collectUsage(all, { days, ...(options.exclude?.length ? { exclude: options.exclude } : {}), ...(deps.now ? { now: deps.now() } : {}), ...(deps.runGit ? { runGit: deps.runGit } : {}) });
     const showEmails = options.showEmails === true;
     const text = json ? JSON.stringify(exportReport(report, showEmails), null, 2) : formatUsage(report, showEmails);
-    if (options.output) writeFileSync(options.output, `${text}\n`, { mode: 0o600 });
+    if (options.output) writeOutputFile(options.output, `${text}\n`);
     else out(text);
     // The JSON already carries the warnings; stderr keeps them visible when stdout is piped.
     if (json || options.output) for (const warning of report.warnings) err(`warning: ${warning}`);
