@@ -768,31 +768,15 @@ fn numeric_or_boolean_sanitizers() -> Vec<NodeMatcher> {
         "Boolean.parseBoolean",
         "Boolean.valueOf",
     ];
-    const METHODS: &[&str] = &[
-        "length",
-        "hashCode",
-        "indexOf",
-        "lastIndexOf",
-        "equals",
-        "equalsIgnoreCase",
-        "startsWith",
-        "endsWith",
-        "contains",
-        "isEmpty",
-        "isBlank",
-        "matches",
-        "compareTo",
-        "compareToIgnoreCase",
-    ];
     CALLS
         .iter()
         .map(|c| NodeMatcher::Call {
             canonical: (*c).into(),
             description: format!("{c}()"),
         })
-        .chain(METHODS.iter().map(|m| NodeMatcher::MethodName {
-            method: (*m).into(),
-            description: format!("{m}()"),
+        .chain(std::iter::once(NodeMatcher::MethodName {
+            method: "<numeric-accessor>".into(),
+            description: guards::NUMERIC_ACCESSOR.into(),
         }))
         .collect()
 }
@@ -1507,8 +1491,7 @@ fn propagate_assignments(
                 return;
             };
             let decl_ty = local_declarator_type(node, src);
-            if guards::drops_numeric_taint(spec)
-                && decl_ty.is_some_and(is_numeric_or_boolean_type)
+            if guards::drops_numeric_taint(spec) && decl_ty.is_some_and(is_numeric_or_boolean_type)
             {
                 state.clear(&name);
                 return;
@@ -2617,6 +2600,8 @@ fn is_sanitizer_call(node: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
     spec.sanitizers.iter().any(|matcher| {
         if matcher.description() == guards::CRLF_NEUTRALISER {
             guards::is_crlf_neutraliser(node, source)
+        } else if matcher.description() == guards::NUMERIC_ACCESSOR {
+            guards::is_numeric_accessor(node, source)
         } else {
             matcher_matches_call(matcher, node, source)
         }

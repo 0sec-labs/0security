@@ -137,4 +137,29 @@ class XssVulnerable {
     private static void fill(Cookie c, HttpServletRequest request) {
         c.setValue(request.getParameter("lang"));
     }
+
+    // UNSAFE TWINS of the writer-receiver rule: a writer built around the response stream or
+    // writer is still the response, directly, nested or through a local.
+    void wrappedStream(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        new PrintWriter(response.getOutputStream()).print(request.getParameter("name"));
+    }
+
+    void nestedWrappers(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        new PrintWriter(new java.io.OutputStreamWriter(response.getOutputStream())).println(request.getParameter("name"));
+    }
+
+    void wrappedLocal(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        PrintWriter base = response.getWriter();
+        new PrintWriter(base).println(request.getParameter("name"));
+    }
+
+    // UNSAFE TWIN of the primitive-accessor rule: a project method that shares the name of a JDK
+    // accessor may return the text it was given.
+    void contains(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(this.contains(request.getParameter("name")));
+    }
+
+    String contains(String s) {
+        return s;
+    }
 }
