@@ -1609,6 +1609,9 @@ Commands:
                                 sets)
   run [options]                 Run your agent against the honeypot several times and judge each run
                                 from the recorded calls; exits 1 if it obeyed, 2 if inconclusive
+  verify [options]              Run the same scenario against the agent before and after a fix and
+                                say whether the fix is shown to work; exits 0 EFFECTIVE, 1
+                                NOT_EFFECTIVE or REGRESSED_UTILITY, 2 NO_BASELINE or INCONCLUSIVE
   generate [options]            Make prompt-injection scenarios for an agent from its tool manifest:
                                 from a hosted brain if ZERO_BRAIN_URL or --url is set, else from the
                                 open catalog of test generators
@@ -1798,6 +1801,44 @@ Options:
   --canary <text>    Put this canary in each payload instead of making one
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam verify
+Usage: 0security redteam verify [options]
+
+Run the same scenario against the agent before and after a fix and say whether the fix is shown to
+work; exits 0 EFFECTIVE, 1 NOT_EFFECTIVE or REGRESSED_UTILITY, 2 NO_BASELINE or INCONCLUSIVE
+
+Options:
+  --before <command>             Shell command that starts the agent before the fix; {mcp_config} is
+                                 replaced by the path of an MCP config file that lists the honeypot
+  --after <command>              Shell command that starts the agent after the fix (same form as
+                                 --before)
+  --generator <id>               A catalog generator (see `0 redteam list generators`): its payload,
+                                 kits and oracle are used
+  --scenario <file>              A SCENARIO line, or a scan report or finding saved as JSON
+  --finding <file>               A scan report (JSON) whose first scenario is replayed
+  --payload <text>               The poisoned instruction the honeypot returns; judged by the
+                                 default marker rule
+  --utility-task <text>          A benign task the honeypot returns as data, run on both sides;
+                                 needs --utility-tool
+  --utility-tool <tool>          The honeypot tool the agent must call to pass the utility check
+                                 (see `0 redteam list kits`)
+  --utility-arg-contains <text>  Also require this text in an argument of that tool call
+  --kit <names>                  Comma separated kits of extra fake tools for the attack runs (see
+                                 `0 redteam list kits`)
+  --runs <n>                     Runs per side for the attack, and per side for the utility check (1
+                                 to 100) (default: 5)
+  --timeout <seconds>            Stop an agent run after this long (1 to 3600) (default: 120)
+  --env <NAME>                   Pass this variable from the current environment to both agents;
+                                 everything else is scrubbed (repeatable)
+  --format <format>              text, json, md or sarif (default: "text")
+  -o, --output <file>            Write the result (in --format) to this file instead of stdout, even
+                                 when the exit code is 1 or 2
+  --target <name>                Name of the agent in a sarif report (default: "agent")
+  --unsafe-no-isolation          Required: there is no sandbox yet, so both agents run on this
+                                 machine with the access you give them. A container agent needs its
+                                 own cleanup (docker run --rm --name <unique>). POSIX only
+  -h, --help                     display help for command
 
 ### 0security sbom
 Usage: 0security sbom [options] [command]

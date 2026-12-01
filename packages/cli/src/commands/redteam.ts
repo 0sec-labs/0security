@@ -13,6 +13,7 @@ import { parseHeaders } from "./probe.js";
 import { registerRedteamAttackCommand } from "./redteam-attack.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
+import { registerRedteamVerifyCommand } from "./redteam-verify.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -286,6 +287,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--format <format>", "text or json", "text")
     .action((what: string, options: ListCliOptions) => { process.exitCode = runList(what, options, deps); });
   registerRedteamRunCommand(redteam);
+  registerRedteamVerifyCommand(redteam);
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
 }
