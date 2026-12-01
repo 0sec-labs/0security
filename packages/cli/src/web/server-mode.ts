@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import { URL } from "node:url";
 import { z } from "zod";
 import { audit } from "./audit.js";
+import { throttleKey } from "./client-key.js";
 import { htmlSecurityHeaders } from "./dashboard-csp.js";
 import { WebRequestError, json } from "./dashboard-http.js";
 import { TeamAuth, TeamAuthError, parseCookies } from "./team-auth.js";
@@ -281,7 +282,9 @@ export class ServerModeGuard {
       audit({ actor: "browser", action: "access.logout", subject: "console", outcome: "ok", detail: { client: ctx.clientIp } });
       res.setHeader("Set-Cookie", headers); json(res, 200, { ok: true }); return true;
     }
-    const wait = this.throttle.retryAfter(ctx.clientIp);
+    // Limits count per client network (an IPv6 /64), not per address: one host can send from any address in its /64.
+    const rateKey = throttleKey(ctx.clientIp);
+    const wait = this.throttle.retryAfter(rateKey);
     if (wait > 0) {
       this.fail(req, ctx, "access.throttled", "backoff", 429);
       res.setHeader("Retry-After", String(wait)); json(res, 429, { error: `Too many attempts. Try again in ${wait} seconds.` }); return true;
@@ -289,24 +292,24 @@ export class ServerModeGuard {
     const body = await readBody();
     if (team.enabled) {
       try {
-        const login = await team.login(body, ctx.clientIp);
-        this.throttle.success(ctx.clientIp);
+        const login = await team.login(body, rateKey);
+        this.throttle.success(rateKey);
         audit({ actor: login.user.displayName, action: "access.login", subject: "console", outcome: "ok", detail: { kind: "team", role: login.user.role, client: ctx.clientIp } });
         res.setHeader("Set-Cookie", login.setCookie); json(res, 200, { ok: true }); return true;
       } catch (error) {
         if (!(error instanceof TeamAuthError)) throw error;
-        if (error.statusCode === 401) this.throttle.fail(ctx.clientIp);
+        if (error.statusCode === 401) this.throttle.fail(rateKey);
         this.fail(req, ctx, "access.login_failed", error.statusCode === 429 ? "rate_limited" : "bad_credentials", error.statusCode);
         json(res, error.statusCode, { error: error.statusCode === 401 ? "Invalid user ID or password." : error.message }); return true;
       }
     }
     const parsed = z.object({ token: z.string().min(1).max(4096) }).strict().safeParse(body);
     if (!parsed.success || !this.accessToken || !same(parsed.data.token, this.accessToken)) {
-      this.throttle.fail(ctx.clientIp);
+      this.throttle.fail(rateKey);
       this.fail(req, ctx, "access.login_failed", "bad_token", 401);
       json(res, 401, { error: "That access token is not valid." }); return true;
     }
-    this.throttle.success(ctx.clientIp);
+    this.throttle.success(rateKey);
     const t = this.now();
     for (const [id, expires] of this.sessions) if (expires <= t) this.sessions.delete(id);
     if (this.sessions.size >= MAX_SESSIONS) { json(res, 503, { error: "Too many active sessions." }); return true; }

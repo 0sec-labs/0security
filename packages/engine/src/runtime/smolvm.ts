@@ -155,6 +155,27 @@ async function cleanup(root: string): Promise<void> {
   throw new Error(`smolvm cleanup did not confirm VM termination; retained recovery state at ${root}`);
 }
 
+/** The exact `setpriv` argv of the Linux launcher. Pure so tests can pin it without a VM. There is deliberately no
+ * network flag: the guest is offline. Every mount is read-only and `mounts[].source` must already be a real path. */
+export function smolvmLaunchArgs(input: {
+  binary: string; archive: string; cpus: number; memoryMb: number; storageGb?: number | undefined;
+  mounts: ReadonlyArray<{ source: string; target: string }>; command: readonly string[];
+}): string[] {
+  const args = ["--pdeathsig", "KILL", "--", input.binary, "machine", "run", "--image", input.archive,
+    "--unprivileged", "--user", "1000:1000", "--cpus", String(input.cpus),
+    "--mem", String(input.memoryMb), "--storage", String(input.storageGb ?? 4), "--overlay", "1", "--interactive"];
+  const targets = new Set<string>();
+  for (const mount of input.mounts) {
+    if (mount.source.includes(":") || mount.source.includes("\0") || !isAbsolute(mount.target)
+      || posix.normalize(mount.target) !== mount.target || mount.target === "/" || /[:\0]/.test(mount.target)
+      || targets.has(mount.target)) throw new Error("invalid or duplicate smolvm read-only mount");
+    targets.add(mount.target);
+    args.push("--volume", `${mount.source}:${mount.target}:ro`);
+  }
+  args.push("--", ...input.command);
+  return args;
+}
+
 /** One offline, non-root guest. No Docker, image pull, shared writable host
  * filesystem, or host-execution fallback. Linux setpriv ties the CLI to its
  * controller; smolvm's foreground watchdog in turn ties the VM to the CLI. */
@@ -180,19 +201,9 @@ export async function runSmolvm(options: SmolvmExecutionOptions): Promise<Smolvm
     const archive = join(root, "image.tar");
     const digest = await hashArchive(options.imageArchive, archive, controller.signal);
     if (options.imageDigest && digest !== options.imageDigest) throw new Error("smolvm archive identity mismatch");
-    const args = ["--pdeathsig", "KILL", "--", binary, "machine", "run", "--image", archive,
-      "--unprivileged", "--user", "1000:1000", "--cpus", String(options.cpus),
-      "--mem", String(options.memoryMb), "--storage", String(options.storageGb ?? 4), "--overlay", "1", "--interactive"];
-    const targets = new Set<string>();
-    for (const mount of options.mounts ?? []) {
-      const source = await realpath(mount.source);
-      if (source.includes(":") || source.includes("\0") || !isAbsolute(mount.target)
-        || posix.normalize(mount.target) !== mount.target || mount.target === "/" || /[:\0]/.test(mount.target)
-        || targets.has(mount.target)) throw new Error("invalid or duplicate smolvm read-only mount");
-      targets.add(mount.target);
-      args.push("--volume", `${source}:${mount.target}:ro`);
-    }
-    args.push("--", ...options.command);
+    const mounts: Array<{ source: string; target: string }> = [];
+    for (const mount of options.mounts ?? []) mounts.push({ source: await realpath(mount.source), target: mount.target });
+    const args = smolvmLaunchArgs({ binary, archive, cpus: options.cpus, memoryMb: options.memoryMb, storageGb: options.storageGb, mounts, command: options.command });
     controller.signal.throwIfAborted();
     await new Promise<void>((resolve) => {
       const child = spawn("setpriv", args, { cwd: root, env, stdio: ["pipe", "pipe", "pipe"], detached: true });

@@ -17,6 +17,8 @@ export type FailureCause =
   | "provider_refusal"
   | "no_model"
   | "budget"
+  | "batch_ceiling"
+  | "host_session"
   | "timeout"
   | "batch_timeout"
   | "cancelled"
@@ -82,6 +84,8 @@ const LABEL: Record<FailureCause, string> = {
   provider_refusal: "The model provider refused the request (a policy or safety block, not an outage)",
   no_model: "No model is configured",
   budget: "The scan reached its budget",
+  batch_ceiling: "A batch reached its per-batch spending ceiling",
+  host_session: "The console could not start or keep a scan thread",
   timeout: "The scan reached its time limit",
   batch_timeout: "A batch reached its time limit",
   cancelled: "The thread was cancelled",
@@ -91,7 +95,14 @@ const LABEL: Record<FailureCause, string> = {
   unknown: "The scan thread failed",
 };
 
-const TRANSIENT: ReadonlySet<FailureCause> = new Set(["provider_connection", "provider_timeout", "provider_rate_limit", "provider_server"]);
+const TRANSIENT: ReadonlySet<FailureCause> = new Set(["provider_connection", "provider_timeout", "provider_rate_limit", "provider_server", "host_session"]);
+
+const PROVIDER_NAMES = ["OpenAI", "Anthropic", "OpenRouter", "Google", "Gemini", "Azure", "Mistral", "Groq", "xAI", "DeepSeek", "Together", "Fireworks", "Bedrock", "Vertex", "Cohere", "Perplexity"];
+/** The provider an error text names, spelled as in PROVIDER_NAMES; undefined when it names none. */
+function providerNameOf(text: string): string | undefined {
+  return PROVIDER_NAMES.find(name => new RegExp(`\\b${name}\\b`, "i").test(text));
+}
+const AUTH_HINT = (provider: string | undefined): string => `Fix: check that the ${provider ?? "provider"} API key is set in the environment where the scan runs${provider === "OpenAI" ? " (OPENAI_API_KEY)" : ""}, is not expired or revoked, and has access to the model. Then run the scan again with --resume.`;
 
 /** Which cause an error string stands for. Order matters: the specific causes come before the general ones. */
 export function causeOf(raw: string | undefined): FailureCause {
@@ -105,6 +116,7 @@ export function causeOf(raw: string | undefined): FailureCause {
   if (classifyProviderRefusal(text)) return "provider_refusal";
   if (/quota|insufficient_quota|billing|usage_limit|credit balance|out of credits/i.test(text)) return "provider_quota";
   if (/(?:error|http|status)\s*(?:code\s*)?(?:401|403)\b|\b(?:401|403)\b.*(?:unauthori[sz]ed|forbidden)|unauthori[sz]ed|invalid[_ ]api[_ ]key|incorrect api key|authentication|invalid[_ ]credentials|forbidden|\blog ?in\b|reconnect the local model source|credentials/i.test(text)) return "provider_auth";
+  if (/host session initiali[sz]ation failed|pending change could not be applied|scan thread failed/i.test(text)) return "host_session";
   if (/no model|model[^.]*(?:not configured|is not set)|no provider|choose a model|pick a model|no api key|no credentials? (?:found|configured)/i.test(text)) return "no_model";
   if (/(?:error|http|status)\s*(?:code\s*)?429\b|rate[ _-]?limit|too many requests/i.test(text)) return "provider_rate_limit";
   if (/(?:error|http|status)\s*(?:code\s*)?(?:400|404|405|409|413|415|422)\b|invalid[_ ]request|context[_ ]length|maximum context|unsupported (?:parameter|model)|model[^.]*not found|does not exist/i.test(text)) return "provider_invalid_request";
@@ -120,6 +132,11 @@ export function classifyFailure(raw: string | undefined, override?: FailureCause
   const detail = shorten(scrubFailureText(plain(raw ?? "")));
   // A refusal reviewed nothing: the advice is part of the message so no report, stderr line or JSON field can lose it.
   if (cause === "provider_refusal") return { cause, transient: false, message: `${LABEL[cause]}: ${shorten(detail.replace(/^Provider refusal:\s*/i, ""), 200)}. ${PROVIDER_REFUSAL_ADVICE}` };
+  if (cause === "provider_auth") {
+    const provider = providerNameOf(raw ?? "");
+    const status = /\b(401|403)\b/.exec(raw ?? "")?.[1];
+    return { cause, transient: false, message: shorten(`${provider ? `${provider} refused the API key or credentials` : LABEL[cause]}${status ? ` (HTTP ${status})` : ""}: this is an authentication error, not a network problem, so the scan does not retry it. ${AUTH_HINT(provider)}`, MAX_MESSAGE + 120) };
+  }
   const message = detail && cause !== "budget" && cause !== "cancelled" ? `${LABEL[cause]}: ${detail}` : LABEL[cause];
   return { cause, transient: TRANSIENT.has(cause), message: shorten(message, MAX_MESSAGE + 60) };
 }
@@ -139,4 +156,18 @@ export function failureJson(failure: { cause: string; message: string }): { caus
 /** The `refusal` record of a thread error text, or undefined when that error is not a provider refusal. */
 export function threadRefusal(error: string | undefined): ProviderRefusalRecord | undefined {
   return error && classifyFailure(error).cause === "provider_refusal" ? parseProviderRefusal(error) : undefined;
+}
+
+/** The failure a report carries: the cause of a failed scan, of a batch that failed or timed out, of the budget or the time limit. */
+export function scanFailure(input: { failed: boolean; changedError?: string | undefined; budgetExhausted: boolean; timedOut: boolean; batchFailures: ReadonlyArray<{ batch?: number; cause: FailureCause; message: string }>; hardError?: string | undefined; ceilingHits?: readonly number[] }): ScanFailure | undefined {
+  if (input.changedError) return classifyFailure(input.changedError, "target_changed");
+  const first = input.batchFailures[0];
+  // A batch failure already has its plain message; it is carried over as it is.
+  const carried = first ? { cause: first.cause, transient: false, message: first.message } : undefined;
+  if (input.failed) return carried ?? classifyFailure(input.hardError);
+  if (carried) return carried;
+  if (input.budgetExhausted) return classifyFailure(undefined, "budget");
+  if (input.timedOut) return classifyFailure(undefined, "timeout");
+  if (input.ceilingHits?.length) return classifyFailure(undefined, "batch_ceiling");
+  return undefined;
 }

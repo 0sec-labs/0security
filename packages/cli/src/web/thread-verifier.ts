@@ -7,7 +7,7 @@ import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
-  OciRunner, gateDone, isGitRepo, loadSkillRegistry, runVerifier, snapshotHead, snapshotWorktree,
+  defaultContainerRunner, gateDone, isGitRepo, loadSkillRegistry, runVerifier, snapshotHead, snapshotWorktree,
   type ContainerRunner, type VerifierResult, type VerifySpec,
 } from "@0/engine";
 
@@ -53,7 +53,7 @@ export async function verifyThreadTurn(input: { verifier: ThreadVerifier; repo: 
       const after = await snapshotWorktree(repo); cleanups.push(after.cleanup);
       let beforeDir: string | undefined;
       if (verifier.spec.success.baseline && verifier.baseRev) { const before = await snapshotHead(repo, verifier.baseRev); cleanups.push(before.cleanup); beforeDir = before.dir; }
-      result = await runVerifier({ spec: verifier.spec, afterDir: after.dir, ...(beforeDir ? { beforeDir } : {}), runner: input.runner ?? new OciRunner(), skillId: verifier.skillId, ...(input.signal ? { signal: input.signal } : {}) });
+      result = await runVerifier({ spec: verifier.spec, afterDir: after.dir, ...(beforeDir ? { beforeDir } : {}), runner: input.runner ?? defaultContainerRunner(), skillId: verifier.skillId, ...(input.signal ? { signal: input.signal } : {}) });
     }
   } catch (error) {
     result = { ...notRun(verifier, "infra-error", error instanceof Error ? error.message.slice(0, 200) : "unknown error"), status: "error" };

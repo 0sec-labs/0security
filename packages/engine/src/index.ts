@@ -50,6 +50,10 @@ export type { ProviderSelectionNote } from "./runtime/llm-api/provider-selection
 export { DEFAULT_OPENAI_MODEL } from "./runtime/llm-api/provider-config.js";
 export { modelTransportStats } from "./runtime/llm-api/transport.js";
 export type { ModelTransportStats } from "./runtime/llm-api/transport.js";
+export { SmolvmRunner } from "./runtime/smolvm-runner.js";
+export { defaultContainerRunner } from "./runtime/default-runner.js";
+export { SMOLVM_LINUX_VERSION, preflightSmolvmLinux, assertSmolvmLinuxReady, smolvmLinuxConfigFromEnv, smolvmLinuxRefusal, SmolvmLinuxUnavailableError } from "./runtime/smolvm-linux-profile.js";
+export type { SmolvmLinuxConfig, SmolvmLinuxPreflight, SmolvmLinuxProbes } from "./runtime/smolvm-linux-profile.js";
 export { snapshotSmolvmWorkspace } from "./runtime/smolvm-workspace.js";
 export { runSmolvmWorkbench } from "./runtime/smolvm-workbench.js";
 export type { SmolvmWorkbenchOptions, SmolvmWorkbenchResult, SmolvmWorkbenchApprovedImage } from "./runtime/smolvm-workbench.js";
@@ -339,4 +343,4 @@ export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOpt
 
 export { detectFrameworks } from "./agent/skills/framework-detection.js";
 export type { DetectedFramework } from "./shared/scan-prompt.js";
-export { buildInventory, planBatches, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
+export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";

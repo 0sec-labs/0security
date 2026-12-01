@@ -1039,8 +1039,9 @@ Options:
                                     check makes the pull request a draft
   --ready                           Open the pull request ready for review even when no --test ran.
                                     Without it, a pull request with no checks is a draft
-  --sandbox <mode>                  Run the --test commands in a container instead of on this
-                                    machine (docker) (choices: "docker")
+  --sandbox <mode>                  Run the --test commands in a container (docker) or an offline
+                                    microVM on a Linux KVM host (smolvm) instead of on this machine
+                                    (choices: "docker", "smolvm")
   --sandbox-profile <profile>       Use the pinned Maven/JDK 21 verifier: online dependency setup
                                     then offline verify (java)
   --sandbox-maven-settings <file>   Owner-only short-lived Maven credentials outside the repository;
@@ -1549,6 +1550,10 @@ Options:
   --acknowledge-host <host>       With --live: type the exact host being tested. A public host is
                                   refused without it, even when the targets file lists it; local and
                                   private hosts need no flag
+  --skip-ownership-proof          With --live: run against a public preview or staging host that has
+                                  no proof entry in the targets file (weaker: nothing shows you
+                                  control the host). Never waives the proof for production; local
+                                  needs none
   --recipe <file>                 With --live and one finding: attach this JSON replay recipe to the
                                   finding first
   --dry-run                       List what would be checked and skipped; change nothing
@@ -2313,6 +2318,9 @@ Options:
   --coverage-rounds <n>        After a thread ends, send it a follow-up that names the source files
                                it never opened, up to this many times (0 to 5; 0 turns it off). Each
                                round counts against --budget (default: "1")
+  --batch-ceiling <usd>        The most one batch may spend. Batches draw from the shared --budget
+                               as they need it, so this only guards against one runaway batch
+                               (default: half of --budget, less with higher --concurrency)
   --batch-timeout <seconds>    Longest one batch may run before it is cancelled and left pending
                                (the scan goes on with the next batch); --timeout still limits the
                                whole scan (default: "900")

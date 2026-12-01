@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 
 export const DEFAULT_WINDOW_DAYS = 90;
 export const MAX_WINDOW_DAYS = 3650;
@@ -85,8 +86,15 @@ export function isBot(name: string, email: string, extra: readonly RegExp[] = []
   return extra.some(pattern => pattern.test(normalizeEmail(email)) || pattern.test(lowerName));
 }
 
+/**
+ * The repositories counted are folders the command is pointed at, whose own .git/config is not trusted: with
+ * `log.showSignature` on, `git log` runs the repository's `gpg.program` for every signed commit, so it is switched off
+ * on the command line (which outranks the repository), along with the base overrides every untrusted checkout gets.
+ */
+const UNTRUSTED_LOG_CONFIG: readonly string[] = [...UNTRUSTED_GIT_BASE_CONFIG, "-c", "log.showSignature=false"];
+
 export const spawnGit: GitRunner = (cwd, args, onLine) => new Promise((resolveRun, reject) => {
-  const child = spawn("git", [...args], { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("git", [...UNTRUSTED_LOG_CONFIG, ...args], { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", LC_ALL: "C" }, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = ""; let stderr = ""; let pending = "";
   const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error(`git did not finish within ${GIT_TIMEOUT_MS / 1000}s in ${cwd}`)); }, GIT_TIMEOUT_MS);
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
