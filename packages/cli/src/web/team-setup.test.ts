@@ -97,20 +97,21 @@ describe("owner-managed teammate accounts", () => {
     return { ...result, signedIn, req };
   }
   it("refuses the account over the licensed seats with a message that names the number and the enterprise page", async () => {
-    licensed(3);
+    licensed(7);
     const { service, req } = await ownerFixture();
     const add = (userId: string) => handleTeamSetupRequest({ method: "POST", ...req }, new URL("/api/team/users", origin), service, async () => ({ userId, displayName: userId, password: "disposable teammate secret", role: "viewer" }));
-    for (const id of ["t1", "t2"]) expect((await add(id))!.status).toBe(201);
-    await expect(add("t3")).rejects.toMatchObject({ statusCode: 403, message: expect.stringMatching(/all 3 seats.*https:\/\/0\.security\/enterprise\//) });
+    for (const id of ["t1", "t2", "t3", "t4", "t5", "t6"]) expect((await add(id))!.status).toBe(201);
+    await expect(add("t7")).rejects.toMatchObject({ statusCode: 403, message: expect.stringMatching(/all 7 seats.*https:\/\/0\.security\/enterprise\//) });
     const list = await handleTeamSetupRequest({ method: "GET", ...req }, new URL("/api/team/users", origin), service, async () => null);
-    expect(list!.data).toMatchObject({ seats: { used: 3, allowed: 3, atLimit: true } });
+    expect(list!.data).toMatchObject({ seats: { used: 7, allowed: 7, atLimit: true } });
   });
-  it("refuses a second account without a license, naming the feature and the docs page, and keeps the owner", async () => {
+  it("refuses the sixth account without a license, naming the number, the feature and the docs page, and keeps the first five", async () => {
     const { service, req, auth } = await ownerFixture();
-    const refusal = service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" });
-    await expect(refusal).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("`rbac`") });
-    await expect(service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" })).rejects.toThrow("https://docs.0.security/server-mode/#free-and-paid");
-    expect(auth().members().map(user => user.userId)).toEqual(["alex"]);
+    const add = (userId: string) => service.addMember(req, { userId, displayName: userId, password: "disposable teammate secret", role: "editor" });
+    for (const id of ["m2", "m3", "m4", "m5"]) await add(id);
+    await expect(add("m6")).rejects.toMatchObject({ statusCode: 403, message: expect.stringMatching(/up to 5 accounts.*`rbac`/) });
+    await expect(add("m6")).rejects.toThrow("https://docs.0.security/server-mode/#free-and-paid");
+    expect(auth().members().map(user => user.userId)).toEqual(["alex", "m2", "m3", "m4", "m5"]);
   });
   it("persists private accounts and permits immediate login while retaining the owner's session", async () => {
     licensed();

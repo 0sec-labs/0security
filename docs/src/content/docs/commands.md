@@ -5408,7 +5408,7 @@ Create the secret, or replace it; the old one keeps working for 5 minutes. Print
 
 ### license status
 
-Prints the license state (none, valid, grace, expired or not valid), the customer, the seats, the features and the expiry, then `Team seats: <used> of <allowed> used`. The free team server holds one account; a key that includes `rbac` allows its `seats`, and the 30 days of grace after expiry keep them. `used` is counted from the team workspace of the current folder (or `ZERO_TEAM_CONFIG`, or the file named by `--config`) and counts accounts that are not disabled or deleted. It never prints the key. See [Team seats](/server-mode/#team-seats).
+Prints the license state (none, valid, grace, expired or not valid), the customer, the seats, the features and the expiry, then `Team seats: <used> of <allowed> used`. The free team server holds up to 5 accounts; a key that includes `rbac` allows its `seats` (never fewer than 5), and the 30 days of grace after expiry keep them. `used` is counted from the team workspace of the current folder (or `ZERO_TEAM_CONFIG`, or the file named by `--config`) and counts accounts that are not disabled or deleted. It never prints the key. See [Team seats](/server-mode/#team-seats).
 
 ```text
 0security license status [options]

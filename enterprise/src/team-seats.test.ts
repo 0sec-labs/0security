@@ -20,10 +20,15 @@ const seats = (token: string | undefined, now = NOW) => teamSeats(token === unde
 describe("teamSeats", () => {
   it("allows the free number with no key", () => {
     expect(seats(undefined)).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "none" });
-    expect(FREE_TEAM_SEATS).toBe(1);
+    expect(FREE_TEAM_SEATS).toBe(5);
   });
   it("takes the seats of a valid v1 token that grants rbac", () => {
     expect(seats(mint(v1()))).toMatchObject({ allowed: 25, source: "license", state: "valid", graceEndsAt: null });
+  });
+  it("never lets a valid key lower the free allowance: seats below 5 give 5, seats above 5 are the cap", () => {
+    expect(seats(mint(v1({ seats: 3 })))).toMatchObject({ allowed: 5, source: "license" });
+    expect(seats(mint(v2({ entitlements: { rbac: { seats: 2 } } })))).toMatchObject({ allowed: 5, source: "license" });
+    expect(seats(mint(v1({ seats: 6 })))).toMatchObject({ allowed: 6, source: "license" });
   });
   it("keeps the free number for a genuine key without rbac", () => {
     expect(seats(mint(v1({ features: ["findings-server"] })))).toMatchObject({ allowed: FREE_TEAM_SEATS, source: "free", state: "valid" });
@@ -55,8 +60,9 @@ describe("seatDenial", () => {
   const free = seats(undefined);
   it("allows up to the cap and refuses the next account, naming the feature and both pages", () => {
     expect(seatDenial(0, free)).toBeNull();
-    const refusal = seatDenial(1, free)!;
-    expect(refusal).toContain("one account");
+    expect(seatDenial(4, free)).toBeNull();
+    const refusal = seatDenial(5, free)!;
+    expect(refusal).toContain("up to 5 accounts");
     expect(refusal).toContain("`rbac`");
     expect(refusal).toContain("https://docs.0.security/server-mode/#free-and-paid");
     expect(refusal).toContain(ENTERPRISE_URL);
@@ -73,9 +79,9 @@ describe("seatDenial", () => {
     const token = mint(v1({ seats: 8 }));
     expect(seatDenial(8, seats(token, new Date(expires + DAY)))).toContain("grace period");
     expect(seatDenial(8, seats(token, new Date(expires + 40 * DAY)))).toContain("has expired");
-    expect(seatDenial(1, seats("junk"))).toContain("not valid");
+    expect(seatDenial(5, seats("junk"))).toContain("not valid");
   });
   it("mentions no price", () => {
-    expect(seatDenial(1, free)).not.toMatch(/[$€£]|\bCHF\b|\bper (user|seat)\b/i);
+    expect(seatDenial(5, free)).not.toMatch(/[$€£]|\bCHF\b|\bper (user|seat)\b/i);
   });
 });
