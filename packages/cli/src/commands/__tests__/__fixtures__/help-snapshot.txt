@@ -291,6 +291,52 @@ Reconnect a managed remote computer's tunnel and start its retained engine when 
 Options:
   -h, --help  display help for command
 
+### 0security computers sandbox (hidden)
+Usage: 0security computers sandbox [options] [command]
+
+Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace files leave this
+machine
+
+Options:
+  -h, --help      display help for command
+
+Commands:
+  help [command]  display help for command
+
+### 0security computers sandbox manifest (hidden)
+Usage: 0security computers sandbox manifest [options]
+
+List the workspace files a hosted sandbox run would upload. Sends nothing
+
+Options:
+  --workspace <path>  Folder to scope (default: the current folder)
+  -h, --help          display help for command
+
+### 0security computers sandbox run (hidden)
+Usage: 0security computers sandbox run [options] <command...>
+
+Upload the scoped workspace to the hosted sandbox, run one command there, then destroy the sandbox
+
+Options:
+  --allow-hosted-sandbox <provider>  Acknowledge that code and workspace files leave this machine
+                                     for this provider, for this run
+  --workspace <path>                 Folder to scope (default: the current folder)
+  --timeout-seconds <n>              Wallclock limit for the command
+  -h, --help                         display help for command
+
+### 0security computers sandbox setup (hidden)
+Usage: 0security computers sandbox setup [options]
+
+Choose the hosted sandbox provider for this machine (operator setting; a repository cannot set it)
+
+Options:
+  --provider <name>       Provider: e2b or vercel
+  --api-key-env <name>    Environment variable that holds the provider API key (default E2B_API_KEY
+                          or VERCEL_TOKEN)
+  --lifetime-minutes <n>  Vendor-side lifetime cap in minutes (default 15, at most 60)
+  --image <name>          Vendor template (E2B) or image (Vercel); default is the vendor's own
+  -h, --help              display help for command
+
 ### 0security computers stop
 Usage: 0security computers stop [options] <id>
 
