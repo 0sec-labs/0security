@@ -308,7 +308,7 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
     notReached: summary.notReached,
     batches: { total: batches.total, reviewed: batches.reviewed, pending: batches.total - batches.reviewed },
     ...(notReviewed.length ? { notReviewed } : {}),
-    ...(run?.budget ? { budget: { totalUsd: run.budget.totalUsd, spentUsd: run.budget.spentUsd, remainingUsd: Math.max(0, run.budget.totalUsd - run.budget.spentUsd), batchCeilingUsd: run.budget.batchCeilingUsd, perBatch: run.budget.perBatch.map(item => ({ batch: item.batch, spentUsd: item.spentUsd, allowedUsd: item.allowedUsd, attempts: item.attempts, ...(item.ceilingHit ? { ceilingHit: true } : {}) })) } } : {}),
+    ...(run?.budget ? { budget: { runSpentUsd: run.budget.spentUsd, remainingUsd: Math.max(0, run.budget.totalUsd - run.budget.spentUsd), batchCeilingUsd: run.budget.batchCeilingUsd, perBatch: run.budget.perBatch.map(item => ({ batch: item.batch, spentUsd: item.spentUsd, allowedUsd: item.allowedUsd, attempts: item.attempts, ...(item.ceilingHit ? { ceilingHit: true } : {}) })) } } : {}),
     ...(run ? { retries: { allowed: run.retriesAllowed, total: run.retried.reduce((sum, item) => sum + item.attempts - 1, 0), batches: run.retried.map(item => ({ batch: item.batch, attempts: item.attempts, causes: [...item.causes], recovered: item.recovered })) } } : {}),
     ...(run?.files ? run.files : {}),
     ...(run?.failures.some(item => item.cause === "provider_refusal") ? { refusedBatches: run.failures.filter(item => item.cause === "provider_refusal").length } : {}),

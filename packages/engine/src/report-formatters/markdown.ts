@@ -46,6 +46,8 @@ export function formatMarkdown(report: ScanReport): string {
   lines.push("");
   if (report.summary.totalAttacks > 0) lines.push(`- **Attacks:** ${report.summary.totalAttacks}`);
   lines.push(`- **Findings:** ${report.summary.totalFindings}`);
+  const unplaced = report.findings.filter(finding => !finding.reviewAnnotation?.path).length;
+  if (unplaced) lines.push(`- **Without a file and line:** ${unplaced} (listed below; left out of SARIF unless \`--sarif-unlocated repo-root\`)`);
   if (outOfScope.length) lines.push(`- **Outside declared scope:** ${outOfScope.length} (listed apart, not counted above)`);
   lines.push("", "### Technical severity", "");
   if (report.summary.critical > 0)
@@ -285,6 +287,8 @@ function formatFinding(finding: Finding): string {
   if (finding.triageStatus === "accepted") {
     lines.push(`- **Accepted risk:** ${finding.triageNote ?? "no reason recorded"}${finding.triageExpiresAt ? `; accepted until ${finding.triageExpiresAt.slice(0, 10)}` : ""}${finding.triageApprover ? `; approver (label): ${finding.triageApprover}` : ""}`);
   }
+  if (finding.status === "false-positive") lines.push("- **Dismissed:** marked false positive; not counted above");
+  if (finding.mergedFrom?.length) lines.push(`- **Also reported as:** ${finding.mergedFrom.map(item => `${inline(item.title)} (${inline(item.id)})`).join("; ")}`);
   const business = businessContextLabel(finding.businessContext);
   if (business) lines.push(`- **Business priority:** ${inline(business)}`);
   lines.push(`- **Description:** ${finding.description}`);

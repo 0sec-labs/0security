@@ -6,7 +6,7 @@
  * (the thread itself or a helper agent), so the report reads the store and never the transcript.
  */
 import { createHash } from "node:crypto";
-import { classifyFinding, classifyKnown, labelWithScope, linesWithin, orderByScope, sameFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
+import { classifyFinding, classifyKnown, isReportableFinding, labelWithScope, orderByScope, prepareFlaw, sameFlawPrepared, type PreparedFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
 import { labelBusinessContext, type BusinessContext } from "./business-context.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
 import { failureJson } from "./scan-failure.js";
@@ -18,6 +18,25 @@ export const SCAN_REPORT_SCHEMA_VERSION = 1;
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export type ScanSeverity = typeof SEVERITIES[number];
 const rank = (severity: string): number => { const index = (SEVERITIES as readonly string[]).indexOf(severity); return index < 0 ? SEVERITIES.length : index; };
+
+/**
+ * What a scan used, in the report's `usage` member. Costs and tokens add up what the threads reported; a thread that
+ * reported none is counted in `threads.unmeasured` and `costComplete` / `tokensComplete` turn false, so a missing
+ * number is never read as zero and a total is never withheld because one thread was silent.
+ */
+export interface ScanUsage {
+  costUsd: number;
+  costComplete: boolean;
+  inputTokens: number;
+  outputTokens: number;
+  tokensComplete: boolean;
+  model: string;
+  /** What the scan could spend (`budgetUsd`) and what it has spent in all its runs (a resumed scan adds to its earlier spend). */
+  spentUsd: number | null;
+  threads: { total: number; unmeasured: number };
+  /** Batches whose units were all reviewed, of all the batches of the scan; an unbatched scan is one batch. */
+  batches: { reviewed: number; total: number };
+}
 
 export interface ScanOutcome {
   /** A label that is the same on every machine: a git URL without credentials, or the folder's name. Never an absolute path. */
@@ -35,6 +54,8 @@ export interface ScanOutcome {
   costUsd?: number;
   /** Sum of actual reported input/output usage for this invocation, absent if any thread lacks usage. */
   tokens?: number;
+  /** What the scan used, measured the same way for one thread and for batches (see `ScanUsage`). */
+  usage?: ScanUsage;
   /** The thread stopped at its cost ceiling; the findings are partial. */
   budgetExhausted: boolean;
   /** The scan hit --timeout and was cancelled; the findings are partial. */
@@ -129,22 +150,29 @@ const namesDifferentAdvisories = (a: string, b: string): boolean => {
   return left.size > 0 && right.size > 0 && ![...left].some(id => right.has(id));
 };
 
-interface Cluster { path: string | undefined; title: string; start: number; end: number; passes: Set<number>; best: Finding; members: { finding: Finding; pass: number }[] }
+interface Cluster { path: string | undefined; title: string; start: number; end: number; passes: Set<number>; best: Finding; members: { finding: Finding; pass: number; prepared?: PreparedFlaw }[] }
 
 const weight = (finding: Finding): number => (SEVERITIES.length - rank(finding.severity)) * 1_000_000 + finding.description.length + finding.evidence.request.length + finding.evidence.response.length + (finding.evidence.analysis?.length ?? 0);
 
 const asInput = (finding: Finding) => ({ title: finding.title, category: finding.category, description: finding.description, evidenceAnalysis: finding.evidence.analysis, ...(finding.reviewAnnotation ? { location: finding.reviewAnnotation } : {}) });
 
 /**
- * The findings of several passes over the same code as one list. Two findings are one flaw when they cite the same file
- * and the same category (or CWE) at overlapping lines, or, across passes, at lines up to a few apart
- * (a finding with no location merges only on the same title). Findings in different files or categories never merge.
- * Inside one pass, findings merge only on overlapping lines, so two different flaws close together in one pass stay two.
- * The merged finding is the most severe, most detailed version; it records how many passes found it and the ids of the
- * findings it absorbed. A flaw only some passes find is a useful signal, and the union is the point.
+ * The findings of several passes (or batches) over the same code as one list. Two findings are one flaw only on the
+ * rules of `sameFlaw` (same file, overlapping lines, same category and CWE, alike titles, no differing parameter or
+ * place named): the place alone never merges two findings, and a different category or CWE never does. A finding with
+ * no location merges only on an identical title from another pass. A dismissed finding (false positive, accepted risk,
+ * suppressed) is never merged with another. The survivor is the most severe, most detailed version; it records how many
+ * passes found it and the id and title of each finding it absorbed, so nothing disappears from a report.
+ * `dedupe: false` (the `--no-dedupe` flag) merges nothing.
+ *
+ * Work is bounded: each finding is classified once and compared only with earlier findings of the same file and category.
  */
-export function mergePasses(passes: readonly (readonly Finding[])[], roots: readonly string[] = []): MergedFinding[] {
+export function mergePasses(passes: readonly (readonly Finding[])[], roots: readonly string[] = [], options: { dedupe?: boolean } = {}): MergedFinding[] {
+  const dedupe = options.dedupe !== false;
   const clusters: Cluster[] = [];
+  // Findings with a location are compared only within one file and category.
+  const buckets = new Map<string, Cluster[]>();
+  const unplaced: Cluster[] = [];
   passes.forEach((findings, pass) => {
     for (const raw of findings) {
       const finding = reportFinding(raw, roots);
@@ -152,24 +180,39 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
       const start = location?.startLine ?? 0;
       const end = location?.endLine ?? start;
       const title = finding.title.trim().toLowerCase();
-      const match = clusters.find(cluster => {
-        if (!location || !cluster.path) return !location && !cluster.path && !cluster.passes.has(pass) && cluster.title === title;
-        return cluster.members.some(member => !namesDifferentAdvisories(member.finding.title, finding.title) && (member.pass === pass
-          ? member.finding.reviewAnnotation !== undefined && linesWithin(member.finding.reviewAnnotation, location, 0) && sameFlaw(asInput(member.finding), asInput(finding))
-          : sameFlaw(asInput(member.finding), asInput(finding), { nearWithoutTitle: true })));
-      });
+      const mergeable = dedupe && isReportableFinding(finding);
+      let prepared: PreparedFlaw | undefined;
+      let key = "";
+      let candidates: Cluster[] = unplaced;
+      if (location) {
+        prepared = prepareFlaw(asInput(finding));
+        key = `${location.path}\0${prepared.category}`;
+        candidates = buckets.get(key) ?? [];
+      }
+      let match: Cluster | undefined;
+      if (mergeable) {
+        for (const cluster of candidates) {
+          if (!location) { if (!cluster.path && !cluster.passes.has(pass) && cluster.title === title && cluster.members.every(member => isReportableFinding(member.finding))) { match = cluster; break; } continue; }
+          if (cluster.start > end || cluster.end < start) continue;
+          if (cluster.members.some(member => isReportableFinding(member.finding) && member.prepared !== undefined && !namesDifferentAdvisories(member.finding.title, finding.title) && sameFlawPrepared(member.prepared, prepared!))) { match = cluster; break; }
+        }
+      }
       if (match) {
         match.passes.add(pass);
-        match.members.push({ finding, pass });
+        match.members.push({ finding, pass, ...(prepared ? { prepared } : {}) });
         match.start = Math.min(match.start, start);
         match.end = Math.max(match.end, end);
         if (weight(finding) > weight(match.best)) match.best = finding;
-      } else clusters.push({ path: location?.path, title, start, end, passes: new Set([pass]), best: finding, members: [{ finding, pass }] });
+      } else {
+        const cluster: Cluster = { path: location?.path, title, start, end, passes: new Set([pass]), best: finding, members: [{ finding, pass, ...(prepared ? { prepared } : {}) }] };
+        clusters.push(cluster);
+        if (location) { const list = buckets.get(key); if (list) list.push(cluster); else buckets.set(key, [cluster]); } else unplaced.push(cluster);
+      }
     }
   });
   return clusters.map(cluster => {
-    const absorbed = cluster.members.map(member => member.finding.id).filter(id => id !== cluster.best.id);
-    return { ...cluster.best, ...(passes.length > 1 ? { foundInPasses: cluster.passes.size } : {}), ...(absorbed.length ? { mergedFindingIds: absorbed } : {}) };
+    const absorbed = cluster.members.map(member => member.finding).filter(member => member.id !== cluster.best.id);
+    return { ...cluster.best, ...(passes.length > 1 ? { foundInPasses: cluster.passes.size } : {}), ...(absorbed.length ? { mergedFindingIds: absorbed.map(item => item.id), mergedFrom: absorbed.map(item => ({ id: item.id, title: item.title })) } : {}) };
   });
 }
 
@@ -194,7 +237,8 @@ export function applyScope<T extends Finding>(outcome: ScanOutcome, findings: re
 }
 
 const outOfScopeOf = (findings: readonly Finding[]): Finding[] => findings.filter(finding => finding.scope === "out-of-scope");
-const inScopeOf = (findings: readonly Finding[]): Finding[] => findings.filter(finding => finding.scope !== "out-of-scope");
+/** The findings the counts and the exit code use: inside the declared scope and not dismissed (false positive, accepted risk, suppressed). */
+const inScopeOf = (findings: readonly Finding[]): Finding[] => findings.filter(finding => finding.scope !== "out-of-scope" && isReportableFinding(finding));
 const scopeSummary = (outcome: ScanOutcome) => outcome.scope ? { source: outcome.scope.source, inScope: outcome.scope.inScopeVectors, outOfScope: outcome.scope.outOfScopeVectors, ...(outcome.scope.unmatched ? { unmatchedEntries: outcome.scope.unmatched } : {}) } : undefined;
 
 const count = (findings: readonly Finding[], severity: ScanSeverity) => findings.filter(finding => finding.severity === severity).length;
@@ -257,6 +301,23 @@ export function scanStatus(outcome: ScanOutcome): string {
   return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage && !outcome.coverage.complete ? "partial" : "complete";
 }
 
+/** The cost members of the scan JSON, the same for batched and unbatched scans: documented in docs/src/content/docs/data-flow.md. */
+function usageJson(outcome: ScanOutcome, usage: ScanUsage): Record<string, unknown> {
+  return {
+    // The total only when every thread reported its cost; otherwise null (never a partial sum presented as the cost).
+    // `usage.costUsd` is then what the threads that did report add up to, a lower bound.
+    // Never read null as zero: `costKnown` says whether it is a total, `costLowerBoundUsd` is what is certain to have been spent.
+    costUsd: usage.costComplete ? usage.costUsd : null,
+    costKnown: usage.costComplete,
+    costLowerBoundUsd: usage.costUsd,
+    model: usage.model,
+    partial: isPartial(outcome),
+    batches: usage.batches,
+    spentUsd: usage.spentUsd,
+    usage: { costUsd: usage.costUsd, costComplete: usage.costComplete, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, totalTokens: usage.inputTokens + usage.outputTokens, tokensComplete: usage.tokensComplete, threads: usage.threads },
+  };
+}
+
 /** The documented JSON contract of `0 scan --format json`. Field names are stable within a schemaVersion. */
 export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Record<string, unknown> {
   const known = markKnown(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads)));
@@ -270,7 +331,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     startedAt: outcome.startedAt,
     completedAt: outcome.completedAt,
     budgetUsd: outcome.budgetUsd,
-    ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
+    ...(outcome.usage ? usageJson(outcome, outcome.usage) : outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
     // Input plus output tokens of every thread of the scan, helper threads included (the session charges their calls to it).
     ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
     ...(outcome.threadIds && outcome.threadIds.length > 1 ? { threadIds: outcome.threadIds } : {}),
@@ -286,6 +347,8 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     ...(outcome.shallowReview || outcome.unbatched ? { warnings: [outcome.shallowReview, outcome.unbatched].filter((text): text is string => text !== undefined) } : {}),
     ...(outcome.summary ? { summary: outcome.summary } : {}),
     // Headline counts are the findings inside the declared scope. Out-of-scope findings are counted apart and still listed.
+    // Counted findings that cite no file and line: SARIF leaves them out by default (`--sarif-unlocated`), Code Insights does not annotate them.
+    unlocatedFindings: inScope.filter(finding => !finding.reviewAnnotation?.path).length,
     counts: { total: inScope.length, critical: count(inScope, "critical"), high: count(inScope, "high"), medium: count(inScope, "medium"), low: count(inScope, "low"), info: count(inScope, "info") },
     ...(outcome.scope ? { scope: scopeSummary(outcome), outOfScopeCounts: { total: outside.length, critical: count(outside, "critical"), high: count(outside, "high"), medium: count(outside, "medium"), low: count(outside, "low"), info: count(outside, "info") } } : {}),
     findings: findings.map(finding => ({
@@ -305,6 +368,8 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       ...(finding.scope ? { scope: finding.scope, ...(finding.scopeReason ? { scopeReason: finding.scopeReason } : {}), ...(finding.scopeSource ? { scopeSource: finding.scopeSource } : {}) } : {}),
       // With several passes: how many of them found this flaw. A flaw only one pass found is real but less certain.
       ...((finding as MergedFinding).foundInPasses !== undefined ? { foundInPasses: (finding as MergedFinding).foundInPasses } : {}),
+      ...(isReportableFinding(finding) ? {} : { dismissed: true }),
+      ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",
       ...(finding.reviewAnnotation ? { location: { path: finding.reviewAnnotation.path, startLine: finding.reviewAnnotation.startLine, ...(finding.reviewAnnotation.endLine !== undefined ? { endLine: finding.reviewAnnotation.endLine } : {}) } } : {}),
       evidence: finding.evidence,

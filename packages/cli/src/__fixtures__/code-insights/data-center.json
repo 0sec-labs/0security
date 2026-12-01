@@ -4,7 +4,7 @@
     "reportId": "0-security",
     "report": {
       "title": "0 security scan",
-      "details": "4 triaged findings after deduplicating by file, line and CWE.",
+      "details": "4 triaged findings after deduplicating by file, line and CWE. 1 finding has no file and line, so it is counted here but not annotated.",
       "reporter": "0",
       "data": [
         {
@@ -26,6 +26,11 @@
           "title": "Low",
           "type": "NUMBER",
           "value": 2
+        },
+        {
+          "title": "Without a location",
+          "type": "NUMBER",
+          "value": 1
         }
       ],
       "result": "FAIL"
@@ -56,18 +61,12 @@
             "path": "app/crypto.py",
             "line": 7,
             "message": "[crypto] Weak hash for session ids\nRule: crypto\nVerdict: new\n\nMD5 is used for a session id."
-          },
-          {
-            "externalId": "0-b2e10a5c8357a4e8bc0f4292",
-            "type": "VULNERABILITY",
-            "severity": "LOW",
-            "message": "[secrets] Secrets in repository history\nRule: secrets\nVerdict: new\n\nA token-like string appears in a past commit."
           }
         ]
       }
     ],
     "total": 4,
-    "emitted": 4,
+    "emitted": 3,
     "dropped": 0
   },
   "requests": [
@@ -76,7 +75,7 @@
       "url": "https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security",
       "body": {
         "title": "0 security scan",
-        "details": "4 triaged findings after deduplicating by file, line and CWE.",
+        "details": "4 triaged findings after deduplicating by file, line and CWE. 1 finding has no file and line, so it is counted here but not annotated.",
         "reporter": "0",
         "data": [
           {
@@ -98,6 +97,11 @@
             "title": "Low",
             "type": "NUMBER",
             "value": 2
+          },
+          {
+            "title": "Without a location",
+            "type": "NUMBER",
+            "value": 1
           }
         ],
         "result": "FAIL"
@@ -131,12 +135,6 @@
             "path": "app/crypto.py",
             "line": 7,
             "message": "[crypto] Weak hash for session ids\nRule: crypto\nVerdict: new\n\nMD5 is used for a session id."
-          },
-          {
-            "externalId": "0-b2e10a5c8357a4e8bc0f4292",
-            "type": "VULNERABILITY",
-            "severity": "LOW",
-            "message": "[secrets] Secrets in repository history\nRule: secrets\nVerdict: new\n\nA token-like string appears in a past commit."
           }
         ]
       }

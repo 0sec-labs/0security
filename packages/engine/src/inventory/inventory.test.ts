@@ -18,6 +18,19 @@ function tree(files: Record<string, string>): string {
 }
 const kinds = (units: Array<{ kind: string; path: string; name?: string }>) => units.map(unit => `${unit.kind} ${unit.path} ${unit.name ?? ""}`.trim());
 
+describe("buildInventory line numbers", () => {
+  // The line a unit names is what a batch's prompt shows and what a reviewer opens: it must be the editor's line number
+  // (1-based, counted from the top of the file), whatever the line endings and however many files share a batch.
+  it("are 1-based editor lines for LF and CRLF files, and do not depend on the other files of the folder", () => {
+    const body = (eol: string) => ["// header", "", "const app = require('express')();", "", "app.get('/a', h);", "app.post('/b', h);"].join(eol) + eol;
+    const root = tree({ "lf.js": body("\n"), "crlf.js": body("\r\n"), "pad/big.js": `${"x();\n".repeat(500)}app.get('/late', h);\n` });
+    const lines = (path: string) => buildInventory(root).units.filter(unit => unit.path === path).map(unit => unit.startLine);
+    expect(lines("lf.js")).toEqual([5, 6]);
+    expect(lines("crlf.js")).toEqual([5, 6]);
+    expect(lines("pad/big.js")).toEqual([501]);
+  });
+});
+
 describe("buildInventory", () => {
   it("finds routes, handlers, webhooks, consumers, mains and dangerous sinks across frameworks", () => {
     const root = tree({

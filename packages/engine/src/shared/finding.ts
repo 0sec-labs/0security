@@ -270,6 +270,8 @@ export interface Finding {
   /** The known item an already-known or independently confirmed finding matches. */
   knownBy?: { tool: string; ruleId: string; path: string; startLine: number };
   triageStatus?: FindingTriageStatus;
+  /** Findings this one absorbed as the same flaw reported twice (by two passes or batches): id and title of each. Reports list them as "also reported as". */
+  mergedFrom?: Array<{ id: string; title: string }>;
   triageNote?: string;
   /** ISO time an accepted risk lapses. See `effectiveTriageStatus`. */
   triageExpiresAt?: string;

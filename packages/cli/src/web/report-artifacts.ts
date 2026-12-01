@@ -51,6 +51,19 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
     });
   } finally { db.close(); }
 }
+/** The report of a batched scan: the reports of its batch threads as one, with the findings the caller has already merged. */
+export function batchedScanSnapshot(snapshots: ScanReport[], findings: Finding[], target: string): ScanReport {
+  const first = snapshots[0] ?? emptyFindingSnapshot();
+  const partial = snapshots.some(snapshot => snapshot.executionSuccessful === false);
+  return {
+    ...first, target,
+    startedAt: snapshots.map(snapshot => snapshot.startedAt).filter(Boolean).sort()[0] ?? "", completedAt: snapshots.map(snapshot => snapshot.completedAt).sort().at(-1) ?? "",
+    durationMs: snapshots.reduce((sum, snapshot) => sum + snapshot.durationMs, 0),
+    findings, summary: summary(findings, snapshots.reduce((sum, snapshot) => sum + snapshot.summary.totalAttacks, 0)),
+    warnings: snapshots.length ? first.warnings : [],
+    ...(partial ? { executionSuccessful: false, exitReason: "partial" as const } : {}),
+  };
+}
 /** One evidence collection from findings that live in different run databases. */
 export function mergeFindingSnapshots(snapshots: ScanReport[]): ScanReport {
   const findings = snapshots.flatMap(snapshot => snapshot.findings);

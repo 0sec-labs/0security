@@ -118,8 +118,9 @@ describe("batched scan", () => {
     expect(json.coverage.statement).toBe("reviewed 12 of 20 entry points; 8 not reached (batch ceiling); 1 of 1 groups of other files reviewed");
     expect(json.coverage.batches).toMatchObject({ total: 4, reviewed: 3, pending: 1 });
     expect(json.coverage.notReviewed).toEqual([{ batch: 2, units: 8, reason: "batch ceiling" }]);
-    expect(json.coverage.budget).toMatchObject({ totalUsd: 5, batchCeilingUsd: 2.5 });
-    expect(json.coverage.budget.spentUsd).toBeCloseTo(0.4, 5);
+    expect(json.coverage.budget).toMatchObject({ batchCeilingUsd: 2.5 });
+    expect(json.budgetUsd).toBe(5);
+    expect(json.coverage.budget.runSpentUsd).toBeCloseTo(0.4, 5);
     expect(json.coverage.budget.perBatch).toHaveLength(4);
     expect(json.coverage.budget.perBatch[1]).toMatchObject({ batch: 2, ceilingHit: true });
     expect(json.coverage.entryPoints).toMatchObject({ reviewed: 12, pending: 8 });
@@ -184,7 +185,7 @@ describe("batched scan", () => {
     const first = harness(db, n => (n === 2 ? "ceiling" : "ok"));
     await runScan(dir, opts(db), first.deps);
     const scanId = report(first).coverage.scanId as string;
-    expect(report(first).coverage.budget.spentUsd).toBeCloseTo(0.4, 5);
+    expect(report(first).coverage.budget.runSpentUsd).toBeCloseTo(0.4, 5);
     process.exitCode = undefined;
     const second = harness(db, () => "ok", () => "abc1234567", 10);
     await runScan(dir, opts(db, { resume: scanId }), second.deps);
@@ -192,7 +193,7 @@ describe("batched scan", () => {
     // One thread for the one pending batch; the three reviewed batches are not run again.
     expect(second.created).toEqual(["t11"]);
     expect(second.messages).toHaveLength(1);
-    expect(json.coverage.budget.spentUsd).toBeCloseTo(0.1, 5);
+    expect(json.coverage.budget.runSpentUsd).toBeCloseTo(0.1, 5);
     expect(json.coverage.batches).toMatchObject({ total: 4, reviewed: 4, pending: 0 });
     expect(json.coverage.notReviewed).toBeUndefined();
     expect(second.err.join("\n")).toMatch(/Spent \$0\.1000 of the \$5 budget; 4 of 4 batches reviewed\.$/m);
@@ -200,6 +201,37 @@ describe("batched scan", () => {
     // The ledger's total over both runs is the sum of what each thread cost, not a second charge for the reviewed ones.
     const ledger = new (await import("@0/engine/storage")).CoverageLedger(db);
     try { expect(ledger.getScan(scanId)!.spentUsd).toBeCloseTo(0.5, 5); } finally { ledger.close(); }
+  });
+
+  it("resumes from the id of a batch thread as well as from the scan id, and an unknown id lists the valid ones", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const first = harness(db, n => (n === 2 ? "ceiling" : "ok"));
+    await runScan(dir, opts(db), first.deps);
+    const json = report(first);
+    process.exitCode = undefined;
+    const second = harness(db, () => "ok", () => "abc1234567", 10);
+    await runScan(dir, opts(db, { resume: "t1" }), second.deps);
+    expect(report(second).coverage).toMatchObject({ scanId: json.coverage.scanId, complete: true });
+    process.exitCode = undefined;
+    const bad = harness(db);
+    await runScan(dir, opts(db, { resume: "scan-nope" }), bad.deps);
+    expect(bad.err.join("\n")).toContain(`known: ${json.coverage.scanId}`);
+    process.exitCode = undefined;
+  });
+
+  it("carries the same cost members as a single-thread scan: cost, tokens, model, batches reviewed of total, partial, budget and spend", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db, n => (n === 2 ? "ceiling" : "ok"));
+    await runScan(dir, opts(db), h.deps);
+    const json = report(h);
+    expect(json).toMatchObject({ partial: true, budgetUsd: expect.any(Number), spentUsd: expect.any(Number), model: expect.any(String), batches: { reviewed: expect.any(Number), total: expect.any(Number) } });
+    expect(json.batches.reviewed).toBeLessThan(json.batches.total);
+    expect("costUsd" in json).toBe(true);
+    expect(json.usage.costUsd).toEqual(expect.any(Number));
+    expect(Object.keys(json.usage).sort()).toEqual(["costComplete", "costUsd", "inputTokens", "outputTokens", "threads", "tokensComplete", "totalTokens"]);
+    process.exitCode = undefined;
   });
 
   it("refuses to resume when the git HEAD changed, and continues with --force", async () => {
@@ -242,7 +274,7 @@ describe("batched scan", () => {
     await runScan(dir, opts(db, { budget: "0.25" }), h.deps);
     const json = report(h);
     expect(json.coverage.stoppedBy).toMatch(/^the \$0\.25 budget \(\$0\.\d+ spent/);
-    expect(json.coverage.budget.spentUsd).toBeGreaterThan(0.1);
+    expect(json.coverage.budget.runSpentUsd).toBeGreaterThan(0.1);
     expect(h.messages[0]).toContain("auth/login.js");
     expect(h.err.join("\n")).toMatch(/batches reviewed\. Stopped by the \$0\.25 budget/);
     expect(process.exitCode).toBe(3);
@@ -681,7 +713,8 @@ it("does not report a known cost when a started batch loses its report", async (
   const rows: unknown[] = [];
   h.deps.metrics = row => rows.push(row);
   await runScan(dir, opts(db, { batches: "on", retries: "0" }), h.deps);
-  expect(report(h).costUsd).toBeUndefined();
+  expect(report(h).costUsd).toBeNull();
+  expect(report(h).usage).toMatchObject({ costComplete: false });
   expect(report(h).coverage.batchRuns[0].costUsd).toBeNull();
   expect(rows).toEqual([expect.objectContaining({ costUsd: null, tokens: null })]);
 });
