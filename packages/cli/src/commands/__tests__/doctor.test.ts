@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Command } from "commander";
 
 const getRuntimeAvailabilityMock = vi.hoisted(() => vi.fn());
@@ -20,6 +20,9 @@ vi.mock("../../state/runtime.js", () => ({
   }),
 }));
 
+const foxguardStatusMock = vi.hoisted(() => vi.fn());
+vi.mock("../../prepass.js", () => ({ foxguardStatus: foxguardStatusMock }));
+
 import { registerDoctorCommand } from "../doctor.js";
 
 async function runDoctor(): Promise<string> {
@@ -37,6 +40,9 @@ async function runDoctor(): Promise<string> {
   }
 }
 
+beforeEach(() => {
+  foxguardStatusMock.mockResolvedValue({ installed: false });
+});
 afterEach(() => {
   vi.clearAllMocks();
 });
@@ -66,5 +72,15 @@ describe("doctor Node prerequisites", () => {
       Object.defineProperty(process.versions, "node", nodeDescriptor);
       Object.defineProperty(process, "version", versionDescriptor);
     }
+  });
+});
+
+describe("doctor Foxguard line", () => {
+  it("reports whether Foxguard is installed, its version and its checksum record", async () => {
+    getRuntimeAvailabilityMock.mockResolvedValue({ hasApiKey: false, availableRuntimes: [], apiRuntime: { configured: false, valid: false, providerLabel: "fixture" } });
+    expect(await runDoctor()).toMatch(/Foxguard\s+missing\s+not installed/);
+    foxguardStatusMock.mockResolvedValue({ installed: true, path: "/x/foxguard", version: "foxguard 1.2.3", checksum: "differs" });
+    const line = (await runDoctor()).split("\n").find((l) => l.trimStart().startsWith("Foxguard"));
+    expect(line).toMatch(/found\s+foxguard 1\.2\.3, checksum differs from the installer's record \(\/x\/foxguard\)/);
   });
 });

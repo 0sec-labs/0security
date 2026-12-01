@@ -3,9 +3,10 @@
  * into leads. A scanner that is missing, fails or times out is skipped with a note, except where `--rules` needs it.
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { homeStateDir, parseSarif, scannerArguments, scannerById, scannerTakesRules, scrubSecretLead, type PrePassLeads } from "@0/engine/shared";
 
@@ -66,6 +67,28 @@ export async function scannerVersion(id: string, env: NodeJS.ProcessEnv = proces
     const { stdout, stderr } = await exec(binary, ["--version"], { env, timeout: 5000, maxBuffer: 64 * 1024, windowsHide: true });
     return (stdout || stderr).split("\n").map(line => line.trim()).find(Boolean)?.slice(0, 200);
   } catch { return undefined; }
+}
+
+export interface FoxguardStatus {
+  installed: boolean;
+  path?: string;
+  version?: string;
+  /** Against the SHA-256 the installer recorded in `.foxguard.sha256` beside the binary: no record means it was not put there by the installer. */
+  checksum?: "matches" | "differs" | "no record";
+}
+
+/** Whether the foxguard scanner is installed, its version and whether it still matches the installer's checksum record. Offline and read-only. */
+export async function foxguardStatus(env: NodeJS.ProcessEnv = process.env): Promise<FoxguardStatus> {
+  const spec = scannerById("foxguard");
+  const binary = spec ? scannerBinary(spec, env) : undefined;
+  if (!binary || !existsSync(binary)) return { installed: false };
+  const version = await scannerVersion("foxguard", env);
+  let checksum: FoxguardStatus["checksum"] = "no record";
+  try {
+    const recorded = readFileSync(join(dirname(binary), ".foxguard.sha256"), "utf8").trim();
+    if (recorded) checksum = recorded === createHash("sha256").update(readFileSync(binary)).digest("hex") ? "matches" : "differs";
+  } catch { /* no readable record */ }
+  return { installed: true, path: binary, ...(version ? { version } : {}), checksum };
 }
 
 export async function runPrePass(folder: string, scanners: string[], rules: string[] = [], io: PrePassIo = {}): Promise<PrePassLeads | undefined> {

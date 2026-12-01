@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Install the latest verified standalone binary for this host as `0security`, with `0` as a symlink alias.
+# Install the latest standalone binary for this host as `0security`, with `0` as a symlink alias.
 set -eu
 
 REPO="0sec-labs/0security"
@@ -62,15 +62,38 @@ else
   fail "sha256sum or shasum is required to verify the download"
 fi
 
-mkdir -p "$INSTALL_DIR"
 manifest="$(mktemp "${TMPDIR:-/tmp}/0-checksums.XXXXXX")"
-binary="$(mktemp "${INSTALL_DIR}/.${ASSET}.XXXXXX")"
+signature_bundle=""
+binary=""
 fg_binary=""
 alias_link=""
+# INSTALL_DIR is created only once the checksums and signature checks have
+# passed. If this run created it (and any missing parents) and then fails before
+# installing anything, remove exactly those empty directories again; a directory
+# that existed before is never touched.
+dir_created=""
+dir_existing_ancestor=""
+installed=""
 cleanup() {
-  rm -f "$manifest" "$binary" "$fg_binary" "$alias_link"
+  rm -f "$manifest" "$signature_bundle" "$binary" "$fg_binary" "$alias_link"
+  if [ -n "$dir_created" ] && [ -z "$installed" ]; then
+    cleanup_dir="$INSTALL_DIR"
+    while [ "$cleanup_dir" != "$dir_existing_ancestor" ]; do
+      rmdir "$cleanup_dir" 2>/dev/null || break
+      cleanup_dir="$(dirname "$cleanup_dir")"
+    done
+  fi
 }
 trap cleanup EXIT HUP INT TERM
+
+# Usage: fetch_or_fail <url> <path> <what>. A download failure gets this
+# installer's prefix, what was being fetched, from where, and the likely causes;
+# curl's own message (shown by --show-error) stays above it.
+fetch_or_fail() {
+  if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 1 "$1" -o "$2"; then
+    fail "could not download $3 from ${RELEASE_BASE_URL} (${1}). Likely causes: that version or release does not exist (check the version in RELEASE_BASE_URL), there is no network connection, or a proxy is blocking github.com"
+  fi
+}
 
 download() {
   task_download_url="$1"
@@ -83,8 +106,7 @@ download() {
   fi
 }
 printf '%s\n' "Fetching release checksums…" >&2
-curl --fail --location --silent --show-error --retry 3 --retry-delay 1 \
-  "${RELEASE_BASE_URL}/checksums.txt" -o "$manifest"
+fetch_or_fail "${RELEASE_BASE_URL}/checksums.txt" "$manifest" "checksums.txt"
 
 # Provenance: checksums.txt is attested at release time (GitHub build-provenance
 # attestation). When an authenticated `gh` is available, verify that attestation
@@ -103,12 +125,14 @@ attestation_usable() {
   command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 \
     && gh attestation --help >/dev/null 2>&1
 }
+attestation_state="not verified"
 if [ "$INSTALL_ATTESTATION" = "0" ]; then
   printf '%s\n' "Skipping attestation check (INSTALL_ATTESTATION=0); relying on checksums.txt only." >&2
 elif attestation_usable; then
   printf '%s\n' "Verifying checksums.txt attestation with gh…" >&2
   if attestation_output="$(gh attestation verify "$manifest" --repo "$REPO" 2>&1)"; then
     printf '%s\n' "checksums.txt attestation verified for ${REPO}." >&2
+    attestation_state="verified"
   else
     printf '%s\n' "$attestation_output" >&2
     fail "could not verify the checksums.txt attestation for ${REPO}; refusing to install (set INSTALL_ATTESTATION=0 to skip when offline or using a mirror)"
@@ -130,7 +154,7 @@ case "$INSTALL_SIGNATURE" in auto|require|0) ;; *) fail "INSTALL_SIGNATURE must 
 SIGNATURE_IDENTITY="^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)\$"
 SIGNATURE_ISSUER="https://token.actions.githubusercontent.com"
 signature_bundle="$(mktemp "${TMPDIR:-/tmp}/0-checksums-sig.XXXXXX")"
-trap 'rm -f "$manifest" "$binary" "$fg_binary" "$alias_link" "$signature_bundle"' EXIT HUP INT TERM
+signature_state="not verified"
 if [ "$INSTALL_SIGNATURE" = "0" ]; then
   printf '%s\n' "Skipping signature check (INSTALL_SIGNATURE=0)." >&2
 elif ! command -v cosign >/dev/null 2>&1; then
@@ -146,18 +170,30 @@ else
       --certificate-identity-regexp "$SIGNATURE_IDENTITY" \
       --certificate-oidc-issuer "$SIGNATURE_ISSUER" "$manifest" 2>&1)"; then
     printf '%s\n' "checksums.txt signature verified for ${REPO}." >&2
+    signature_state="verified"
   else
     printf '%s\n' "$signature_output" >&2
     fail "could not verify the checksums.txt signature for ${REPO}; refusing to install (set INSTALL_SIGNATURE=0 to skip when offline or using a mirror)"
   fi
 fi
 
+# Everything that can reject the checksums has run; now the folder is needed.
+d="$INSTALL_DIR"
+while [ ! -d "$d" ]; do
+  dir_created=1
+  d="$(dirname "$d")"
+done
+dir_existing_ancestor="$d"
+mkdir -p "$INSTALL_DIR"
+binary="$(mktemp "${INSTALL_DIR}/.${ASSET}.XXXXXX")"
+
 printf '%s\n' "Downloading ${NEW_ASSET}…" >&2
 if download "${RELEASE_BASE_URL}/${NEW_ASSET}" "$binary" 2>/dev/null; then
   ASSET="$NEW_ASSET"
 else
   printf '%s\n' "${NEW_ASSET} is not available in this release; downloading ${ASSET}…" >&2
-  download "${RELEASE_BASE_URL}/${ASSET}" "$binary"
+  download "${RELEASE_BASE_URL}/${ASSET}" "$binary" \
+    || fail "could not download ${ASSET} from ${RELEASE_BASE_URL}. Likely causes: that version or release does not exist (check the version in RELEASE_BASE_URL), there is no network connection, or a proxy is blocking github.com"
 fi
 
 printf '%s\n' "Verifying ${ASSET}…" >&2
@@ -166,10 +202,23 @@ expected="$(awk -v asset="$ASSET" '$2 == asset || $2 == ("*" asset) { print $1; 
 actual="$(sha256_file "$binary")"
 [ "$expected" = "$actual" ] || fail "checksum mismatch for ${ASSET}; refusing to install"
 
+# Say exactly which checks ran: the checksum always did, the other two only when
+# they were not skipped. "verified" is never claimed for a skipped check.
+if [ "$signature_state" = verified ] && [ "$attestation_state" = verified ]; then
+  verified_summary="checksum, signature and attestation verified"
+elif [ "$signature_state" = verified ]; then
+  verified_summary="checksum and signature verified; attestation not verified"
+elif [ "$attestation_state" = verified ]; then
+  verified_summary="checksum and attestation verified; signature not verified"
+else
+  verified_summary="checksum verified; signature and attestation not verified"
+fi
+
 printf '%s\n' "Installing 0security…" >&2
 chmod 755 "$binary"
 mv -f "$binary" "${INSTALL_DIR}/0security"
 binary=""
+installed=1
 # `0` is a relative symlink to `0security`. The link is built under a temporary
 # name and renamed over `0`, so an older plain `0` file is replaced in one step
 # and the folder always holds a working `0`.
@@ -177,10 +226,10 @@ alias_link="${INSTALL_DIR}/.0.link.$$"
 rm -f "$alias_link"
 if ln -sf 0security "$alias_link" && mv -f "$alias_link" "${INSTALL_DIR}/0"; then
   alias_link=""
-  printf '%s\n' "Installed verified 0security to ${INSTALL_DIR}/0security (also available as ${INSTALL_DIR}/0)" >&2
+  printf '%s\n' "Installed 0security to ${INSTALL_DIR}/0security (also available as ${INSTALL_DIR}/0); ${verified_summary}" >&2
 else
   printf '%s\n' "0 installer: could not link ${INSTALL_DIR}/0 to 0security; the 0 command was left as it was" >&2
-  printf '%s\n' "Installed verified 0security to ${INSTALL_DIR}/0security" >&2
+  printf '%s\n' "Installed 0security to ${INSTALL_DIR}/0security; ${verified_summary}" >&2
 fi
 
 # Install the default static analyzer (Foxguard) next to `0`, so source reviews
@@ -217,7 +266,7 @@ if [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ -z "$fg_keep" ]; then
         mv -f "$fg_binary" "$fg_target"
         fg_binary=""
         printf '%s\n' "$fg_expected" > "$fg_record"
-        printf '%s\n' "Installed verified Foxguard to ${INSTALL_DIR}/foxguard" >&2
+        printf '%s\n' "Installed Foxguard to ${INSTALL_DIR}/foxguard (checksum verified)" >&2
       else
         printf '%s\n' "0 installer: ${FG_ASSET} checksum mismatch; keeping 0security installed without Foxguard" >&2
       fi

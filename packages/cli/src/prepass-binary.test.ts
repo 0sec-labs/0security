@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { scannerById } from "@0/engine/shared";
-import { scannerBinary } from "./prepass.js";
+import { createHash } from "node:crypto";
+import { foxguardStatus, scannerBinary } from "./prepass.js";
 
 const spec = scannerById("foxguard")!;
 const scratches: string[] = [];
@@ -44,5 +45,30 @@ describe("scannerBinary", () => {
     const dir = makeDir("foxguard");
     expect(scannerBinary(spec, { ZERO_FOXGUARD_PATH: join(dir, "foxguard") }, "linux")).toBe(join(dir, "foxguard"));
     expect(scannerBinary(spec, {}, "linux")).toBeDefined();
+  });
+});
+
+describe("foxguardStatus", () => {
+  const script = "#!/bin/sh\necho foxguard 9.9.9\n";
+  function install(record?: string): { env: NodeJS.ProcessEnv; dir: string } {
+    const dir = mkdtempSync(join(tmpdir(), "prepass-fg-test-"));
+    scratches.push(dir);
+    writeFileSync(join(dir, "foxguard"), script, { mode: 0o755 });
+    if (record !== undefined) writeFileSync(join(dir, ".foxguard.sha256"), `${record}\n`);
+    return { env: { ZERO_FOXGUARD_PATH: join(dir, "foxguard"), PATH: "" }, dir };
+  }
+  it("reports the version and a checksum that matches the installer's record", async () => {
+    const { env, dir } = install(createHash("sha256").update(script).digest("hex"));
+    expect(await foxguardStatus(env)).toEqual({ installed: true, path: join(dir, "foxguard"), version: "foxguard 9.9.9", checksum: "matches" });
+  });
+  it("reports a changed binary and a missing record", async () => {
+    expect((await foxguardStatus(install("0".repeat(64)).env)).checksum).toBe("differs");
+    expect((await foxguardStatus(install().env)).checksum).toBe("no record");
+  });
+  it("reports not installed without touching anything", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prepass-fg-test-"));
+    scratches.push(dir);
+    vi.stubEnv("HOME", dir);
+    try { expect(await foxguardStatus({ ZERO_FOXGUARD_PATH: join(dir, "missing"), PATH: "" })).toEqual({ installed: false }); } finally { vi.unstubAllEnvs(); }
   });
 });

@@ -532,7 +532,7 @@ Plan for these:
 - A scan stops at `--budget` (default 5). Small projects cost cents and take about a minute. A large one takes minutes and uses the budget. Run it on pushes to the main branch or nightly, not on every pull request.
 - Two runs on the same commit do not find exactly the same set. Serious issues come up reliably, the rest less so. A green scan is not proof.
 - `--passes 3` runs the scan three times at once, each with a third of the budget, and merges the findings. Each finding says how many passes found it. One that all passes found is the most certain.
-- To pin the version, download a release binary and its `checksums.txt` from the [releases page](https://github.com/0sec-labs/0security/releases). `install.sh` installs the latest.
+- `install.sh` installs the latest release. To pin a version, set `RELEASE_BASE_URL` as described in [Install a specific version](/#install-a-specific-version).
 
 ## Import findings from another scanner
 

@@ -497,6 +497,8 @@ This pattern is not tested on a real self-hosted runner yet.
 
 The Action is GitHub only. Elsewhere, install the same pinned release and run the same three steps: scan the change, upload, fail on severity. Every example below installs a release you pin, and the installer refuses a download whose checksum does not match that release's `checksums.txt`. Each template also fetches `install.sh` and the helper script by that release tag and checks each against a SHA-256 written in the template before running it, so a changed file at the tag stops the job. `checksums.txt` covers the binaries only, not these scripts, so the digests are pinned in the template; `node scripts/bump-docs-pins.mjs <version>` rewrites them at release and `pnpm docs:check` fails when one no longer matches the file at the pinned tag.
 
+`RELEASE_BASE_URL` in each template pins the release the installer downloads from; the settings that go with it (`INSTALL_DIR`, `INSTALL_SIGNATURE=require`, `INSTALL_ATTESTATION=require`) are described in [Install a specific version](/#install-a-specific-version). To also fail the job when `cosign` or `gh` cannot verify `checksums.txt`, set the two `require` switches.
+
 The templates and scripts are tested with stand-in programs. They have not been run on a live Bitbucket, Jenkins, Azure Pipelines or GitLab instance, so try them on a branch first.
 
 ### Secrets and untrusted pull requests
