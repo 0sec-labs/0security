@@ -219,6 +219,43 @@ SonarQube's quality gate on new code has a counterpart here: keep a SARIF report
 
 A finding matches the baseline when it is in the same file, within 5 lines and of the same kind of flaw. A refactor that moves code further than that makes the finding count as new, so refresh the baseline from time to time. Run the scan that writes the baseline without `only-new`, or the matched findings are missing from it. A model finds a slightly different set on each run, so the baseline does not list every flaw that exists. It lists the ones the earlier scan found.
 
+## Keep accepted risks in the repository (committed suppressions)
+
+A baseline SARIF accepts everything the earlier scan found. To accept one finding on purpose, with a reason and an end date, commit a suppression file. It is what a fresh CI runner can read in place of the local database that `findings accept` writes to.
+
+```yaml
+# .0security/suppressions.yaml
+version: 1
+suppressions:
+  - path: src/users.ts
+    line: 12
+    category: sql-injection
+    reason: The id is an enum validated in the router
+    approver: dana
+    created: "2026-12-01"
+    expires: "2027-02-01"
+```
+
+Every field is required. `expires` must be after `created` and at most 90 days later, so each acceptance is reviewed again. An unknown field, a missing reason or a longer expiry makes the whole file invalid, and nothing is suppressed. Add an entry from a finding in your local database with `0security findings suppress <id> --write --reason "..." --approver dana --expires 90d`.
+
+A finding is covered when it is in the same file, within 5 lines of `line` and of the same kind of flaw as `category` (the matching `known-sarif` uses). A covered finding stays in the JSON and SARIF output with its reason, approver and expiry (a SARIF `suppressions` entry), is counted as dismissed apart from the findings, and does not count toward `fail-on`. An entry past its expiry suppresses nothing and the scan prints a warning naming it.
+
+The scan never reads the file on its own. A pull request could otherwise add a suppression for its own finding. Read the base branch's copy, as with the baseline:
+
+```yaml
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: base
+      - uses: actions/checkout@v4
+      - uses: 0sec-labs/0security@v0.47.0
+        with:
+          suppressions: base/.0security/suppressions.yaml
+          fail-on: high
+```
+
+The action refuses a file that is inside a pull request's own checkout, same-repository pull requests included. With the CLI, either pass a copy with `--suppressions <file>` or read a git ref with `0security scan . --suppressions-ref origin/main`. A new suppression takes effect once it is merged to the base branch, and it is reviewed there like any other change.
+
 ## SBOM mode
 
 `mode: sbom` generates a CycloneDX SBOM from the lockfiles in `target`, checks every component against the public OSV database and uploads the advisories to code scanning as `0 sbom`. It also uploads the SBOM as the `0-sbom` artifact. It needs no model key.

@@ -19,6 +19,7 @@ import { UsageError, errorLine } from "./output.js";
 import { foldSimilarGroups } from "./findings-dedupe.js";
 import { renderScanList } from "./findings-list-scan.js";
 import { parseFindingBusinessContext, compareFindingsByBusinessContext } from "@0/engine/shared";
+import { appendSuppression, buildSuppression, type SuppressWriteFlags } from "./findings-suppress-write.js";
 import { adjustmentFor, contextScore, describeAdjustment, findingPath } from "../business-context.js";
 import { contextOptionsOf, CONTEXT_FLAG_HELP, loadContextFor, REPOSITORY_FLAG_HELP, type LoadedContext } from "../business-context-load.js";
 
@@ -346,6 +347,19 @@ async function mutateTriage(
   }
 }
 
+async function writeCommittedSuppression(id: string, flags: SuppressWriteFlags, dbPath?: string): Promise<void> {
+  const { db } = await openDatabaseHolding(id, dbPath);
+  try {
+    const finding = resolveFindingByPrefix(db.listFindings({ limit: 5000 }) as FindingRow[], id) as (FindingRow & { reviewAnnotation?: unknown }) | undefined;
+    if (!finding) throw new Error(`Finding '${id}' not found.`);
+    const entry = buildSuppression(finding, flags);
+    const file = appendSuppression(flags.write, entry);
+    console.log(`${chalk.green("Added")} ${entry.path}:${entry.line} (${entry.category}) until ${entry.expires} to ${file}. Commit it on the base branch: scans read it with --suppressions or --suppressions-ref.`);
+  } finally {
+    db.close();
+  }
+}
+
 export function registerFindingsCommand(program: Command): void {
   // `--all` only declared on the parent so `0 findings list --all`
   // and `0 findings --all list` both resolve via the parent's parsed
@@ -517,7 +531,13 @@ export function registerFindingsCommand(program: Command): void {
     .option("--db-path <path>", "Path to SQLite database")
     .option("--note <text>", "Suppression reason")
     .option("--approver <name>", "Who approved it: a label you type, not a login")
-    .action(async (id: string, opts: TriageFlags & { dbPath?: string }, command: Command) => {
+    .option("--write [file]", "Instead of the local database, append a committed suppression to this YAML file (default .0security/suppressions.yaml). Needs --reason, --approver and --expires (at most 90 days). Scans read it with --suppressions or --suppressions-ref")
+    .option("--expires <date|days>", "With --write: when the suppression ends, at most 90 days out")
+    .option("--path <file>", "With --write: the repo-relative file, when the finding stores an absolute path")
+    .option("--line <n>", "With --write: the line, when the finding stores none")
+    .action(async (id: string, opts: TriageFlags & SuppressWriteFlags & { dbPath?: string }, command: Command) => {
+      if (opts.write !== undefined) { await writeCommittedSuppression(id, opts, resolveDbPath(opts, command)); return; }
+      if (opts.expires !== undefined || opts.path !== undefined || opts.line !== undefined) throw new Error("--expires, --path and --line apply with --write.");
       await mutateTriage(id, "suppressed", opts, resolveDbPath(opts, command));
     });
 
