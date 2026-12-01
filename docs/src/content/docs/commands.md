@@ -435,44 +435,6 @@ You can pass 0's own earlier SARIF report as the known set. Paths written as the
 
 `--known` makes a report that lists only new findings. In these tests it did not find more of what the other tool missed than a plain second scan did. On 7 small test apps, with one model and 3 repeats, a plain second scan found 60 to 72% of the items foxguard missed, and a scan with `--known` found 56 to 64%. After a previous scan by 0 itself, the two found 0 to 33% and 11 to 17%. These ranges overlap, so the flag shows no recall gain. The share of new findings in the report rose from 28 to 52% to 82 to 92%. Use `--known` to keep a report free of repeats, not to search harder. Read the [benchmark](https://github.com/0sec-labs/0security/blob/main/docs/design/benchmark.md#rerun-against-a-plain-second-scan-2026-11-25).
 
-| Argument | Required | Description |
-| --- | --- | --- |
-| `target` | Yes |  |
-
-| Option | Registered default | Description |
-| --- | --- | --- |
-| `--budget <usd>` | `5` | Stop when the estimated spend reaches this many USD; partial findings are kept |
-| `--format <format>` | `md` | Report format: json, md, sarif, html, pdf |
-| `-o, --output <file>` | — | Write the report to a file instead of stdout |
-| `--fail-on <severity>` | — | Exit 1 when a finding is at or above this severity (critical, high, medium, low, info) |
-| `--passes <n>` | `1` | Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to 5 |
-| `--diff <ref>` | — | Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing |
-| `--prepass <mode>` | `auto` | auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them |
-| `--scanner <id>` | — | Scanner for the pre-pass (foxguard, semgrep, opengrep, gitleaks, trivy, osv-scanner); repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted |
-| `--rules <file-or-folder>` | — | Semgrep or OpenGrep rules for the pre-pass (a file or a folder); repeat for several. Replaces the default rules and needs --scanner semgrep or opengrep. Rules are never read from the scanned folder unless you name them |
-| `--context <file>` | — | Give the scan this file (a threat model, notes on who may do what) as lower-priority background; repeat for several. It can steer what the scan weighs but cannot change how it works |
-| `--policy <file-or-folder>` | — | Check the code against these Markdown policies (a file or a folder of .md files) and report pass or fail for each; repeat for several. Runs the policy-check skill |
-| `--org-policy <folder>` | — | An organisation's policy folder: evaluated first, and wins when a --policy says otherwise or uses the same id; repeat for several |
-| `--repo-context` | — | Also read .0/threat-model.md from the scanned folder as context. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --context instead |
-| `--repo-ignores` | — | Also honor ignore files and scanner configuration from the scanned folder (.gitleaks.toml, .gitleaksignore, .trivyignore). Off by default: a change under review can use them to hide secrets or misconfigurations |
-| `--poc-image <image>` | — | Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman |
-| `--skill <id>` | `scan` | Skill that holds the scan method |
-| `--model <model>` | — | Model for the scan thread (default: gpt-6-luna) |
-| `--batches <mode>` | `auto` | auto reviews a large folder in batches, one thread per group of entry points, and records what each batch covered; on always does; off keeps one thread |
-| `--batch-size <n>` | `8` | Entry points one batch reviews (1 to 50); a folder with more than this many is split under --batches auto |
-| `--concurrency <n>` | `1` | Batches that run at the same time (1 to 3) |
-| `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
-| `--force` | — | With --resume: continue even though the folder's git HEAD changed |
-| `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON |
-| `--timeout <seconds>` | `3600` | Maximum seconds to wait for the scan |
-| `--engine-url <url>` | — | Attach directly to a running trusted engine |
-| `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote computer |
-| `--engine <id>` | — |  |
-| `--computers-config <path>` | — | Operator computer connection registry JSON file |
-| `--engines-config <path>` | — |  |
-| `--db-path <path>` | — | Control database of the local engine to attach to |
-
 ### threat-model
 
 Draft the repository's threat model as a file for people to review.
@@ -2437,30 +2399,6 @@ To ask the code owners for review, set `reviewersFromCodeowners` to `true`. 0 re
 Labels that do not exist are created. If the host refuses, 0 prints a warning and skips that label. A refused reviewer is a warning too, because the pull request is already open. Without a `pullRequest` object nothing changes.
 
 The settings are read only from your own policy file. A policy file inside the repository (`--repo-policy`) cannot set them, because the repository is untrusted. `0security findings evidence` lists fix branches by the default `0/fix-` prefix, so branches with another prefix are not listed there.
-
-| Argument | Required | Description |
-| --- | --- | --- |
-| `finding` | Yes |  |
-
-| Option | Registered default | Description |
-| --- | --- | --- |
-| `--repo <dir>` | — | Git repository the finding is in (default: the current directory) |
-| `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
-| `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
-| `--policy <file>` | — | Policy file (.json or .yaml) of approved libraries and fix rules; any path you name, relative to the current directory. Default: ~/.0/fix-policy.json\|yaml\|yml |
-| `--repo-policy` | — | Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default) |
-| `--no-pr` | — | Commit on the fix branch but do not push or open a pull request |
-| `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
-| `--model <model>` | — | Model for the fix thread (default: gpt-6-luna) |
-| `--timeout <seconds>` | `1800` | Maximum seconds to wait for the fix |
-| `--format <format>` | — | Output: text or json Choices: text, json. |
-| `--engine-url <url>` | — | Attach directly to a running trusted engine |
-| `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote computer |
-| `--engine <id>` | — |  |
-| `--computers-config <path>` | — | Operator computer connection registry JSON file |
-| `--engines-config <path>` | — |  |
-| `--db-path <path>` | — | Control database of the local engine to attach to |
 
 #### findings export-fixes
 
