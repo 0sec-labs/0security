@@ -1,6 +1,7 @@
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.FileWriter;
+import javax.servlet.http.Cookie;
 import java.io.PrintWriter;
 import org.apache.commons.text.StringEscapeUtils;
 import org.owasp.encoder.Encode;
@@ -97,5 +98,40 @@ class XssSafe {
         String encode(String param) {
             return ESAPI.encoder().encodeForHTML(param);
         }
+    }
+
+    // A value that cannot carry markup: a number or boolean, however it was computed, the
+    // length of the input, and arithmetic on it.
+    void numbers(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        int n = Integer.parseInt(request.getParameter("n"));
+        response.getWriter().println("n=" + n);
+        long total = lookup(request.getParameter("id"));
+        response.getWriter().println("total=" + String.valueOf(total));
+        response.getWriter().println("len=" + request.getParameter("name").length());
+        response.getWriter().println(Long.toString(request.getContentLength() * 2L));
+        Boolean ok = request.getParameter("flag").equals("yes");
+        response.getWriter().println(ok);
+        response.getWriter().println(Double.parseDouble(request.getParameter("x")) / 3);
+    }
+
+    void numericParameter(HttpServletRequest request, HttpServletResponse response, int page) throws Exception {
+        response.getWriter().println("page " + page + " of " + request.getParameter("q").length());
+    }
+
+    // A value not derived from the request: a class name, a random number and a cookie the
+    // servlet builds itself from them.
+    void notFromTheRequest(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String who = this.getClass().getName();
+        float rand = new java.util.Random().nextFloat();
+        String key = Float.toString(rand).substring(2);
+        Cookie c = new Cookie("remember" + who, key);
+        c.setSecure(true);
+        c.setPath(request.getRequestURI());
+        response.addCookie(c);
+        response.getWriter().println(who + " remembered " + c.getName() + " as " + c.getValue());
+    }
+
+    private static long lookup(String id) {
+        return 42L;
     }
 }

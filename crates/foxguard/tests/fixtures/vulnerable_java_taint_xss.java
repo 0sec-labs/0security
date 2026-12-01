@@ -1,3 +1,4 @@
+import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.PrintWriter;
@@ -88,5 +89,52 @@ class XssVulnerable {
 
     private static String uriEncoded(String param) {
         return Encode.forUriComponent(param);
+    }
+
+    // UNSAFE TWINS of the numbers-and-constants rules: a cookie built from request data, a
+    // cookie whose value is set (or can be set by a helper) from request data, a buffer filled
+    // from the request, a project method that merely shares a name with a JDK accessor, and an
+    // untyped holder of a request string.
+    void cookieFromRequest(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        Cookie c = new Cookie("lang", request.getParameter("lang"));
+        response.getWriter().println("lang: " + c.getValue());
+    }
+
+    void cookieValueSet(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        Cookie c = new Cookie("lang", "en");
+        c.setValue(request.getParameter("lang"));
+        response.getWriter().println("lang: " + c.getValue());
+    }
+
+    void cookieFilledByHelper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        Cookie c = new Cookie("lang", "en");
+        fill(c, request);
+        response.getWriter().println("lang: " + c.getValue());
+    }
+
+    void bufferFilledFromRequest(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        char[] buf = new char[1024];
+        int n;
+        java.io.Reader in = request.getReader();
+        while ((n = in.read(buf)) != -1) {
+            response.getWriter().write(buf, 0, n);
+        }
+    }
+
+    void sameNameAsJdkAccessor(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(this.length(request.getParameter("name")));
+    }
+
+    void untypedHolder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        Object holder = request.getParameter("name");
+        response.getWriter().println(holder);
+    }
+
+    String length(String s) {
+        return s;
+    }
+
+    private static void fill(Cookie c, HttpServletRequest request) {
+        c.setValue(request.getParameter("lang"));
     }
 }

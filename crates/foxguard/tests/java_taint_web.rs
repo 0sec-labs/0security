@@ -56,7 +56,7 @@ fn xxe_taint_rule_is_stricter_than_the_file_level_rule() {
 #[test]
 fn xss_flags_every_unencoded_write_and_each_unsafe_twin() {
     let l = lines("vulnerable_java_taint_xss.java", "java/taint-xss");
-    assert_eq!(l.len(), 16, "{l:?}");
+    assert_eq!(l.len(), 22, "{l:?}");
 }
 
 #[test]
