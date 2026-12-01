@@ -2,10 +2,10 @@
 // Release pins in the docs (image tags, the GitHub Action `version:`, the compose example) must equal the CLI
 // version in packages/cli/package.json, or use `latest`. The release commit runs `node scripts/bump-docs-pins.mjs <version>`
 // to rewrite them; `--check` (wired into `pnpm docs:check`) fails when one lags behind.
-import { readdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 const SKIP_FILES = new Set(["changelog.md"]);
 // Each rule captures a prefix, then a version of `parts` numeric components (3 = X.Y.Z, 2 = the X.Y image tag).
@@ -169,7 +169,9 @@ export function bump(root, version) {
   const digest = (path) => {
     // A pin line in a doc is untrusted input: hash only files inside the repository.
     if (path.startsWith("/") || path.split("/").includes("..")) throw new Error(`refusing to hash a path outside the repository: ${path}`);
-    return digestOf(readFileSync(join(root, path)));
+    const real = realpathSync(join(root, path));
+    if (!real.startsWith(realpathSync(root) + sep)) throw new Error(`refusing to hash a path outside the repository: ${path}`);
+    return digestOf(readFileSync(real));
   };
   for (const file of pinFiles(root)) {
     const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version), digest);

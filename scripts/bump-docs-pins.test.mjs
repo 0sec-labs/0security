@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -76,5 +76,14 @@ test("the packaged Bitbucket Pipe files are pinned too: image tag, Dockerfile AR
 
 test("bump refuses to hash a pinned path that leaves the repository", () => {
   const root = fixture("0.37.0", "VERSION=0.37.0 # Pin the CLI\n  fetch ../outside.sh " + "a".repeat(64) + "\n");
+  assert.throws(() => bump(root, "0.37.0"), /outside the repository/);
+});
+
+test("bump refuses a pinned path that is a symlink out of the repository", () => {
+  const root = fixture("0.37.0", "VERSION=0.37.0 # Pin the CLI\n  fetch ci/escape.sh " + "a".repeat(64) + "\n");
+  const outside = join(mkdtempSync(join(tmpdir(), "pins-out-")), "secret");
+  writeFileSync(outside, "x");
+  mkdirSync(join(root, "ci"), { recursive: true });
+  symlinkSync(outside, join(root, "ci/escape.sh"));
   assert.throws(() => bump(root, "0.37.0"), /outside the repository/);
 });
