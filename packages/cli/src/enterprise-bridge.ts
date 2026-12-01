@@ -57,6 +57,12 @@ export function signEvidence(statementJson: string, privateKeyPem: string): Dsse
 export { EvidenceKeyError };
 export type { DsseEnvelope };
 
+/** Central policy distribution (policy-distribution entitlement, honoured by the CLI). Null when allowed, else the message to show. */
+export function policyDistributionRefusal(): string | null {
+  if (hasFeature("policy-distribution")) return null;
+  return requireFeature("policy-distribution") ?? "Central policy distribution needs an enterprise license with the policy-distribution entitlement.";
+}
+
 /** True when the license in the process environment unlocks SAML sign-in. */
 export function samlLicensed(): boolean {
   return hasFeature("saml");

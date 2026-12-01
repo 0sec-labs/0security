@@ -19,6 +19,11 @@ function readState(path: string): State {
   throw new PolicyBundleError(`Policy bundle state ${path} is unreadable; fix or remove it to continue.`);
 }
 
+/** The last version accepted for a signing key, or undefined when none was. Read-only; `acceptPolicyBundle` is the only writer. */
+export function acceptedPolicyVersion(keyId: string, home?: string): number | undefined {
+  return readState(policyBundleStatePath(home))[keyId]?.version;
+}
+
 const LOCK_STALE_MS = 30_000;
 const LOCK_WAIT_MS = 10_000;
 

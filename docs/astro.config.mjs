@@ -205,6 +205,7 @@ export default defineConfig({
             { label: "Threads", slug: "threads" },
             { label: "Sentinels", slug: "sentinels" },
             { label: "Policy bundles", slug: "policy-bundles" },
+            { label: "Central policy for runners", slug: "central-policy" },
             { label: "Skills", slug: "skills" },
             { label: "Extensions", slug: "extensions" },
             { label: "Use 0 from Claude Code or Codex", slug: "agents" },

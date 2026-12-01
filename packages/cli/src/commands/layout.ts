@@ -40,7 +40,7 @@ export function adoptCommands(program: Command, only?: string): void {
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "threads", "sentinels"]],
-  ["Setup", ["skills", "models", "computers", "config", "license"]],
+  ["Setup", ["skills", "models", "policy", "computers", "config", "license"]],
 ];
 
 /** Root `--help`: the visible commands grouped by purpose instead of one flat list. */
@@ -139,6 +139,9 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   "models list": ["0security models list", "0security models list --provider anthropic --format json"],
   "models set": ["0security models set", "0security models set claude-sonnet-4-6 --provider anthropic"],
   "models connect": ["0security models connect", "0security models connect anthropic --key-env ANTHROPIC_API_KEY", "0security models connect anthropic --test", "0security models connect anthropic --remove --yes"],
+  policy: ["0security policy status", "0security policy status --json", "0security policy refresh"],
+  "policy status": ["0security policy status", "0security policy status --json"],
+  "policy refresh": ["0security policy refresh"],
   computers: ["0security computers list", "0security computers add --ssh me@build-box", "0security computers stop <id>"],
   "computers add": ["0security computers add --ssh me@build-box"],
   config: ["0security config doctor", "0security config get approvals", "0security config set approvals ask", "0security config get --all"],

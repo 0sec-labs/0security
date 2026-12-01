@@ -20,11 +20,11 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Threads](/threads/) |
 | Automate | [sentinels](#sentinels) · [api](#api) | [Sentinels](/sentinels/) |
 | Count licensed developers | [license usage](#license-usage) | [Count active developers](/server-mode/#count-active-developers) |
-| Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/) |
+| Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [policy status](#policy-status) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/), [Central policy](/central-policy/) |
 
-## The sixteen commands
+## The seventeen commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of sixteen commands.
+`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of seventeen commands.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security sentinels` | Create, run and change Sentinels. | `list`, `run`, `set` |
 | `0security skills` | Skills and extensions: list, add. | `list`, `add` |
 | `0security models` | Models and provider connections. | `list`, `set`, `connect` |
+| `0security policy` | Central policy for runners: status of the signed policy a CI runner or managed machine applies. | `status`, `refresh` |
 | `0security computers` | Remote computers that run 0. | `list`, `add` (alias `deploy`), `stop` |
 | `0security config` | Settings, API keys, team setup and `config doctor`. | `get`, `set`, `doctor` |
 | `0security license` | License meter: count the active developers for the yearly true-up. | `usage` |
@@ -57,7 +58,7 @@ Option tables show the default each flag is registered with. A dash means no def
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
-- `0security --help` lists the sixteen commands.
+- `0security --help` lists the seventeen commands.
 - Use explicit commands in automation. 0 routes a recognizable bare target to a command and refuses ambiguous input.
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
@@ -1257,6 +1258,51 @@ Fetch and install the latest release binary for 0 (re-runs install.sh).
 | --- | --- | --- |
 | `--version <tag>` | — | Pin a specific release tag (e.g. v0.10.0) |
 | `--install-dir <path>` | — | Override the install directory (default: the folder of this binary, else ~/.0/bin) |
+
+### policy
+
+The central policy a CI runner or managed machine applies before a scan or a fix. It needs the `policy-distribution` entitlement. See [Central policy for runners](/central-policy/).
+
+```text
+0security policy
+```
+
+Subcommands: [status](#policy-status) · [refresh](#policy-refresh).
+
+#### policy status
+
+Show where the policy comes from, its version, the signature check, the rollback floor, and what the last run applied, tightened or refused. It works offline and exits 1 when a configured policy cannot be used. A central policy binds only runs that fetch it with credentials; the free CLI without `ZERO_POLICY_URL` is not bound.
+
+```text
+0security policy status [options]
+```
+
+```bash
+0security policy status
+0security policy status --json
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--json` | — | Print the status as JSON |
+| `--format <format>` | — | Output: text or json Choices: text, json. |
+
+#### policy refresh
+
+Fetch the policy now with the checks a run makes (license, signature against the pinned key, rollback, expiry), refresh the cache and show the status.
+
+```text
+0security policy refresh [options]
+```
+
+```bash
+0security policy refresh
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--json` | — | Print the status as JSON |
+| `--format <format>` | — | Output: text or json Choices: text, json. |
 
 ## Findings & evidence
 
