@@ -84,14 +84,29 @@ function rewriteDigests(text, digest) {
   return lines.join("\n");
 }
 
-/** The bytes of `path` at tag v<version>; falls back to the working tree only for the version being released. */
-function fileAtTag(root, path, version, current) {
-  try {
-    return execFileSync("git", ["show", `v${version}:${path}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
-  } catch {
-    if (version === current) return readFileSync(join(root, path));
-    return null;
+const fetched = new Map();
+/** Fetches one release tag from origin, once per version. This creates a local tag in the checkout. Never prompts, gives up after 30 s. */
+function fetchTag(root, version) {
+  const key = `${root}\0${version}`;
+  if (!fetched.has(key)) {
+    try {
+      execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/v${version}:refs/tags/v${version}`], { cwd: root, stdio: "ignore", timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+      fetched.set(key, true);
+    } catch { fetched.set(key, false); }
   }
+  return fetched.get(key);
+}
+
+/** The bytes of `path` at tag v<version> (fetching the tag into a local one if missing); falls back to the working tree only for the version being released. */
+function fileAtTag(root, path, version, current) {
+  const show = () => execFileSync("git", ["show", `v${version}:${path}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
+  try { return show(); } catch { /* a checkout without tags: fetch just this one before trusting the working tree */ }
+  try {
+    if (fetchTag(root, version)) return show();
+  } catch { /* the file is not in that tag */ }
+  // Only a version that is not tagged yet (being released) may fall back to the working tree.
+  if (version === current) return readFileSync(join(root, path));
+  return null;
 }
 
 export function findStaleDigests(root, current = cliVersion(root)) {
@@ -114,7 +129,7 @@ const tagCommit = (root, version) => {
   const lookup = () => execFileSync("git", ["rev-parse", `v${version}^{}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
   try { return lookup(); } catch { /* CI checkouts carry no tags: fetch just this one */ }
   try {
-    execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/v${version}:refs/tags/v${version}`], { cwd: root, stdio: "ignore" });
+    if (!fetchTag(root, version)) return null;
     return lookup();
   } catch { return null; }
 };
