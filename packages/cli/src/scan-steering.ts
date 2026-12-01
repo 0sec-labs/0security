@@ -3,9 +3,10 @@
  * user names are read, plus `.0/threat-model.md` and `.0/overview.md` of the scanned folder when `--repo-context` asks for it. Nothing in
  * the scanned repository is read on its own: a file there is written by whoever can change the code under review.
  */
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { mergePolicies, parsePolicyFile, parseScope, type PolicyEntry, type PolicySource, type ScopeEntry, type SteeringFile } from "@0/engine/shared";
+import { readFolderFile } from "./folder-files.js";
 import { UsageError } from "./commands/output.js";
 import { OVERVIEW_PATH, overviewFreshness, overviewFront, overviewSteering, readRepoOverview } from "./repo-overview.js";
 
@@ -21,6 +22,12 @@ function readText(path: string, what: string): string {
   const size = statSync(path).size;
   if (size > MAX_FILE_BYTES) throw new UsageError(`${what} ${path} is ${size} bytes; the limit is ${MAX_FILE_BYTES}.`);
   return readFileSync(path, "utf8");
+}
+
+function sizeChecked(text: string, path: string, what: string): string {
+  const size = Buffer.byteLength(text);
+  if (size > MAX_FILE_BYTES) throw new UsageError(`${what} ${path} is ${size} bytes; the limit is ${MAX_FILE_BYTES}.`);
+  return text;
 }
 
 function markdownFiles(directory: string, found: string[], depth = 0): void {
@@ -55,13 +62,8 @@ export function loadPolicies(paths: readonly string[], source: PolicySource): { 
 
 /** `.0/threat-model.md` of the scanned folder, only when it is a regular file that really lives inside the folder. */
 export function readRepoContext(folder: string): SteeringFile | undefined {
-  const path = join(folder, REPO_CONTEXT_PATH);
-  try {
-    if (!lstatSync(path).isFile()) return undefined; // a symbolic link could point anywhere on this machine
-    const root = realpathSync(folder);
-    if (!realpathSync(path).startsWith(root + sep)) return undefined;
-    return { name: "threat-model.md", text: readText(path, "The repository context file") };
-  } catch (error) { if (error instanceof UsageError) throw error; return undefined; }
+  const text = readFolderFile(folder, REPO_CONTEXT_PATH); // a link anywhere on the path could lead anywhere on this machine
+  return text === undefined ? undefined : { name: "threat-model.md", text: sizeChecked(text, join(folder, REPO_CONTEXT_PATH), "The repository context file") };
 }
 
 export function loadSteering(folder: string, options: SteeringOptions, err: (text: string) => void): Steering {
@@ -100,13 +102,8 @@ export interface ScopeOptions { scope?: string; repoScope?: boolean; scopeSarif?
 
 /** `SECURITY.md` of the scanned folder, only when it is a regular file that really lives inside the folder. */
 export function readRepoScopeFile(folder: string): string | undefined {
-  const path = join(folder, REPO_SCOPE_PATH);
-  try {
-    if (!lstatSync(path).isFile()) return undefined;
-    const root = realpathSync(folder);
-    if (!realpathSync(path).startsWith(root + sep)) return undefined;
-    return readText(path, "The repository scope file");
-  } catch (error) { if (error instanceof UsageError) throw error; return undefined; }
+  const text = readFolderFile(folder, REPO_SCOPE_PATH);
+  return text === undefined ? undefined : sizeChecked(text, join(folder, REPO_SCOPE_PATH), "The repository scope file");
 }
 
 const safeSource = (name: string): string => basename(name).replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "scope";

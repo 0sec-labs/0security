@@ -1,0 +1,83 @@
+/**
+ * Reading and writing files that live at a fixed place inside a folder the operator points a command at (`.0/threat-model.md`,
+ * `.0/overview.md`, `SECURITY.md`). A repository controls that folder, so any path component can be a link that leads somewhere
+ * else on this machine. The check looks at every component below the folder root with lstat; the read and the write then open the
+ * file without following a link and confirm that the opened file is the one the path names, so a swap after the check cannot
+ * redirect them. A path the operator names with an option (`--output`) has its own checks and does not use this.
+ */
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeSync, ftruncateSync } from "node:fs";
+import { dirname, join, sep } from "node:path";
+
+const code = (error: unknown): string | undefined => (error as { code?: string }).code;
+
+/**
+ * Why `rel` (a relative path, forward or native separators) inside `folder` must not be read or written, or undefined when it
+ * is safe or does not exist yet: a component is a link, is not a regular folder (or, last, a regular file), or the real path
+ * leaves the folder.
+ */
+export function folderPathProblem(folder: string, rel: string, leaf: "file" | "folder" = "file"): string | undefined {
+  const parts = rel.split(/[\\/]/).filter(Boolean);
+  try {
+    let root: string;
+    try { root = realpathSync(folder); } catch (error) { if (code(error) === "ENOENT") return undefined; throw error; } // no folder, nothing to follow
+    let path = folder;
+    for (let i = 0; i < parts.length; i++) {
+      path = join(path, parts[i]!);
+      const label = parts.slice(0, i + 1).join("/");
+      const last = i === parts.length - 1 && leaf === "file";
+      let info;
+      try { info = lstatSync(path); } catch (error) { if (code(error) === "ENOENT" || code(error) === "ENOTDIR") return undefined; throw error; }
+      if (info.isSymbolicLink()) return `${label} is a symbolic link`;
+      if (last ? !info.isFile() : !info.isDirectory()) return `${label} is not a regular ${last ? "file" : "folder"}`;
+      const real = realpathSync(path);
+      if (real !== root && !real.startsWith(root + sep)) return `${label} resolves outside the folder`;
+    }
+    return undefined;
+  } catch { return `${rel.replace(/\\/g, "/")} could not be checked`; }
+}
+
+/** Test seam: runs between the path check and the open. */
+export interface FolderFileHooks { afterCheck?: () => void }
+
+/** True when the descriptor is the file the path names right now (same device and inode, not a link). */
+function sameAsPath(fd: number, path: string): boolean {
+  const opened = fstatSync(fd), named = lstatSync(path);
+  return named.isFile() && opened.isFile() && opened.dev === named.dev && opened.ino === named.ino;
+}
+
+/** The text of a file inside the folder, or undefined when it is missing, unsafe or unreadable. Never follows a link. */
+export function readFolderFile(folder: string, rel: string, hooks: FolderFileHooks = {}): string | undefined {
+  if (folderPathProblem(folder, rel) !== undefined) return undefined;
+  hooks.afterCheck?.();
+  const path = join(folder, rel);
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (!sameAsPath(fd, path) || folderPathProblem(folder, rel) !== undefined) return undefined;
+    return readFileSync(fd, "utf8");
+  } catch { return undefined; } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ } }
+}
+
+/**
+ * Writes a file inside the folder, creating its parent folders. Throws when the path is unsafe. The file is opened without
+ * following a link and without truncating; only after the opened file is confirmed to be the one the path names, inside the
+ * folder, is it emptied and written.
+ */
+export function writeFolderFile(folder: string, rel: string, text: string, mode = 0o600, hooks: FolderFileHooks = {}): void {
+  const problem = folderPathProblem(folder, rel);
+  if (problem !== undefined) throw new Error(`Refusing to write ${rel}: ${problem}.`);
+  const path = join(folder, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  const afterMkdir = dirname(rel) === "." ? undefined : folderPathProblem(folder, dirname(rel), "folder");
+  if (afterMkdir !== undefined) throw new Error(`Refusing to write ${rel}: ${afterMkdir}.`);
+  hooks.afterCheck?.();
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, mode);
+  try {
+    const again = folderPathProblem(folder, rel);
+    if (again !== undefined || !sameAsPath(fd, path)) throw new Error(`Refusing to write ${rel}: ${again ?? "the path changed while it was opened"}.`);
+    ftruncateSync(fd, 0);
+    const buffer = Buffer.from(text, "utf8");
+    let done = 0;
+    while (done < buffer.length) done += writeSync(fd, buffer, done, buffer.length - done, done);
+  } finally { closeSync(fd); }
+}
