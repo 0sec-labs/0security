@@ -2,7 +2,6 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { PUBLIC_MIN_DELAY_MS, assessTarget, classifyAddress, createScopedFetch, probeFindings, runProbes, selectProbes, ProbeScopeError } from "./index.js";
-import { enterpriseMode } from "../policy/enterprise.js";
 
 const dns = (...addresses: string[]) => async () => addresses;
 const never = () => { throw new Error("DNS must not be asked for an IP literal"); };
@@ -53,16 +52,6 @@ describe("assessTarget", () => {
     await expect(assessTarget(new URL("http://user:pw@127.0.0.1/"), { resolve: never })).rejects.toThrow("user name or password");
     await expect(assessTarget(new URL("https://nope.example/"), { resolve: async () => { throw new Error("ENOTFOUND"); } })).rejects.toThrow("Could not resolve");
     await expect(assessTarget(new URL("https://nope.example/"), { resolve: dns() })).rejects.toThrow("no addresses");
-  });
-  it("ZERO_ENTERPRISE does not change the decision: the operator names the target", async () => {
-    const before = process.env["ZERO_ENTERPRISE"];
-    process.env["ZERO_ENTERPRISE"] = "1";
-    try {
-      expect(enterpriseMode()).toBe(true);
-      expect(await assessTarget(new URL("http://127.0.0.1/"), { resolve: never })).toMatchObject({ network: "loopback" });
-      await expect(assessTarget(new URL("https://chat.example.com/"), { resolve: dns("203.0.113.9") })).rejects.toThrow("--i-own-this");
-      expect(await assessTarget(new URL("https://chat.example.com/"), { acknowledge: "chat.example.com", resolve: dns("203.0.113.9") })).toMatchObject({ network: "public" });
-    } finally { if (before === undefined) delete process.env["ZERO_ENTERPRISE"]; else process.env["ZERO_ENTERPRISE"] = before; }
   });
 });
 

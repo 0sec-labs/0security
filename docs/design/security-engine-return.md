@@ -142,7 +142,7 @@ W0, W1, W5 and W6 can start in parallel. Give each one its own worktree and bran
 - public and metadata hosts refused unless confirmed (#615)
 - evidence bundles signed with a customer key (#589), and a hash-chained audit log (#575)
 
-What's missing is **enforcement at the network layer** and the controls around live testing. Today the sandbox network is all or nothing (`runtime/smolvm-workbench.ts`, `ZERO_OFFLINE`; `workbench.ts`).
+What's missing is **enforcement at the network layer** and the controls around live testing. Today the sandbox network is all or nothing (`runtime/smolvm-workbench.ts`, `workbench.ts`).
 
 **Do** (code in `enterprise/`, behind a licence feature such as `pentest`, checked the way `evidence-signing` is):
 1. **Egress allowlist.**

@@ -210,14 +210,6 @@ describe("bitbucket doctor", () => {
     expect(byId(await run({}, "nonsense"), "listen").status).toBe("FAIL");
   });
 
-  it("says ZERO_ENTERPRISE refuses Bitbucket and makes no request", async () => {
-    const { http, calls } = scripted(cloudOk);
-    const report = await runDoctor(base, deps({ http, env: { BITBUCKET_TOKEN: TOKEN, ZERO_ENTERPRISE: "1" } }));
-    expect(byId(report, "enterprise")).toMatchObject({ status: "FAIL" });
-    expect(byId(report, "enterprise").detail).toContain("refused");
-    expect(byId(report, "repo").status).toBe("SKIP");
-    expect(calls).toEqual([]);
-  });
 
   it("needs a Data Center URL and refuses a plain-http URL to another host", async () => {
     const dc = await runDoctor({ platform: "dc", repo: "PRJ/app" }, deps());

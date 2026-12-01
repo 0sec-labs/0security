@@ -32,7 +32,7 @@ const run = (args: string[], timeout = 30_000, extraEnv: Record<string, string |
       HOME: testHome,
       TMPDIR: testHome,
       NO_COLOR: "1",
-      "ZERO_OFFLINE": "1",
+      "DO_NOT_TRACK": "1",
       "ZERO_SUPPRESS_PROVIDER_STARTUP_LOG": "1",
       ...extraEnv,
     },

@@ -199,11 +199,6 @@ esac
   it("refuses a folder with no build file", async () => {
     await expect(resolveJvmDependencies(project({ "readme.md": "x" }), { env: { PATH: "/usr/bin" } })).rejects.toBeInstanceOf(ResolveFailedError);
   });
-  it("is refused under ZERO_ENTERPRISE before anything runs", async () => {
-    const { bin, log } = fakeTools();
-    await expect(resolveJvmDependencies(project({ "pom.xml": "<project/>" }), { env: { PATH: `${bin}:/usr/bin`, ZERO_ENTERPRISE: "1" } })).rejects.toThrow(/ZERO_ENTERPRISE/);
-    expect(() => readFileSync(log)).toThrow();
-  });
 });
 
 describe("buildToolEnv", () => {

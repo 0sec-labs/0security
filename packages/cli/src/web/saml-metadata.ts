@@ -1,13 +1,12 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { assertEgressAllowed } from "@0/engine";
 import { TeamAuthError } from "./team-auth-error.js";
 
 const MAX_METADATA_BYTES = 1_000_000;
 
 /**
  * Read identity provider metadata from the file or https address the operator named in the team config.
- * A file needs no network. An address is a new outbound call: ZERO_ENTERPRISE refuses it (use a file), redirects
+ * A file needs no network. An address is a new outbound call: redirects
  * are refused, and the body is size-capped while it is read. The XML itself is checked by the enterprise metadata parser.
  */
 export async function readIdpMetadataXml(source: { metadataUrl?: string; metadataFile?: string }, options: { timeoutMs?: number; maxBytes?: number } = {}): Promise<string> {
@@ -21,7 +20,6 @@ export async function readIdpMetadataXml(source: { metadataUrl?: string; metadat
   }
   if (!source.metadataUrl) throw new TeamAuthError("SAML metadata is not configured", 500);
   const url = new URL(source.metadataUrl);
-  assertEgressAllowed(`${url.hostname} (SAML identity provider metadata)`);
   // One deadline covers connecting and reading the whole body. The cap is enforced while reading: the request
   // is aborted as soon as more than maxBytes arrive, so an oversized or endless body is never buffered.
   const controller = new AbortController();

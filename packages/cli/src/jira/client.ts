@@ -3,7 +3,6 @@
  * email + API token as basic auth) and Jira Data Center (REST v2, plain text, personal access token as bearer).
  * The token is only ever put in the Authorization header and is scrubbed from every error message.
  */
-import { assertEgressAllowed } from "@0/engine";
 import type { FetchLike } from "../code-insights.js";
 
 export type JiraPlatform = "jira-cloud" | "jira-dc";
@@ -34,13 +33,11 @@ export class JiraClient {
   readonly #auth: string;
   readonly #cloud: boolean;
   readonly #fetch: FetchLike;
-  readonly #env: NodeJS.ProcessEnv;
 
   constructor(options: JiraClientOptions) {
     this.#cloud = options.platform === "jira-cloud";
     this.#token = options.token;
     this.#fetch = options.fetch;
-    this.#env = options.env ?? process.env;
     let parsed: URL;
     try { parsed = new URL(options.baseUrl); } catch { throw new JiraError("The Jira URL is not valid."); }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new JiraError("The Jira URL must start with https://.");
@@ -63,7 +60,6 @@ export class JiraClient {
 
   async #send(path: string, body: unknown): Promise<unknown> {
     const url = `${this.#root}${path}`;
-    assertEgressAllowed("Jira", this.#env);
     let response;
     try {
       response = await this.#fetch(url, { method: "POST", headers: { Authorization: this.#auth, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body), redirect: "manual" });

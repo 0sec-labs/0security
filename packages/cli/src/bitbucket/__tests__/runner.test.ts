@@ -100,41 +100,6 @@ describe("git scan runner", () => {
     expect(readdirSync(markers)).toEqual([]);
   });
 
-  it("fetches real approved HTTP git under restricted egress, rejecting repository mismatches and rewrites", async () => {
-    run(origin, "update-ref", "refs/pull-requests/6/from", featureSha);
-    run(origin, "update-server-info");
-    const requests: string[] = [];
-    const server = createServer((req, res) => {
-      requests.push(req.url!);
-      expect(req.headers.authorization).toBeUndefined();
-      const path = new URL(req.url!, "http://localhost").pathname;
-      const prefix = "/bitbucket/scm/ws/app.git/";
-      if (!path.startsWith(prefix) || path.includes("..")) { res.writeHead(404); res.end(); return; }
-      try { res.end(readFileSync(join(origin, ".git", path.slice(prefix.length)))); }
-      catch { res.writeHead(404); res.end(); }
-    });
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as { port: number };
-    const base = `http://127.0.0.1:${port}/bitbucket`;
-    const httpClone = join(root, "http-clone");
-    run(root, "init", "-q", "-b", "main", httpClone);
-    run(httpClone, "remote", "add", "origin", `${base}/scm/ws/app.git`);
-    vi.stubEnv("ZERO_ENTERPRISE", "1"); vi.stubEnv("ZERO_BITBUCKET_URL", base);
-    try {
-      const runner = gitScanRunner({ checkout: httpClone, scanCommand: [process.execPath, fakeScan] });
-      expect((await runner.scan(pr({ platform: "bitbucket-dc", id: 6, headSha: featureSha }))).sha).toBe(featureSha);
-      expect(requests.some(path => path.includes("info/refs"))).toBe(true);
-      expect(requests.some(path => path.includes("/objects/"))).toBe(true);
-      const before = requests.length;
-      await expect(runner.scan(pr({ platform: "bitbucket-dc", repo: "other", headSha: featureSha }))).rejects.toThrow("does not match");
-      run(httpClone, "config", "url.https://evil.invalid/.insteadOf", base);
-      await expect(runner.scan(pr({ platform: "bitbucket-dc", headSha: featureSha }))).rejects.toThrow("URL rewrites");
-      expect(requests.length).toBe(before);
-    } finally {
-      vi.unstubAllEnvs();
-      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-    }
-  });
 
   it("also hides the variable a trigger names for its token", async () => {
     process.env["BITBUCKET_TEAM_TOKEN"] = "team-token-value-1234";

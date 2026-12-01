@@ -65,7 +65,7 @@ beforeEach(() => {
   posts = [];
   home = mkdtempSync(join(tmpdir(), "0-posthog-"));
   dirs.push(home);
-  for (const name of ["ZERO_ANALYTICS_LEVEL", "ZERO_OFFLINE", "ZERO_NO_TELEMETRY", "DO_NOT_TRACK", "ZERO_ANALYTICS_POSTHOG_HOST"]) {
+  for (const name of ["ZERO_ANALYTICS_LEVEL", "DO_NOT_TRACK", "ZERO_ANALYTICS_POSTHOG_HOST"]) {
     vi.stubEnv(name, undefined);
   }
   vi.stubEnv("ZERO_ANALYTICS_POSTHOG_KEY", FAKE_KEY);
@@ -193,14 +193,6 @@ describe("anonymous usage to PostHog", () => {
     expect(existsSync(join(home, ".0", "analytics-id"))).toBe(false);
   });
 
-  it.each(["ZERO_NO_EGRESS", "ZERO_ENTERPRISE", "ZERO_NO_TELEMETRY", "ZERO_OFFLINE"])("%s is not an analytics switch: usage still goes to PostHog", async (name) => {
-    analyticsPipeline.setLevel("usage");
-    vi.stubEnv(name, "1");
-    emitUsage();
-    await analyticsPipeline.flushNow();
-    expect(posts).toHaveLength(1);
-    expect(posts[0].url).toBe(`${FAKE_HOST}/batch/`);
-  });
 
   it("a late opt-out drops already-queued records before they are sent", async () => {
     analyticsPipeline.setLevel("usage");

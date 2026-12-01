@@ -1,5 +1,3 @@
-import { enterpriseMode } from "@0/engine";
-import { assertBitbucketDestination } from "../bitbucket/client.js";
 import { UsageError } from "../commands/output.js";
 import { GitHubHost } from "./github.js";
 import { BitbucketHost } from "./bitbucket.js";
@@ -29,10 +27,6 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
       const currentOrigin = (await options.git!(["remote", "get-url", "origin"])).trim();
       const currentPush = (await options.git!(["remote", "get-url", "--push", "--all", "origin"])).trim();
       if (currentOrigin !== origin || currentPush !== origin) throw new UsageError("Origin changed during the fix; refusing to push.");
-      if (enterpriseMode(env)) {
-        if (url.protocol !== "https:") throw new UsageError("Restricted fix publishing requires an allowlisted HTTPS git origin; SSH is not permitted.");
-        assertBitbucketDestination(currentPush, env);
-      }
     }
     return options.git!(args);
   };
@@ -65,9 +59,5 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
   }
   const parts = repository.replace(/\.git$/, "").split("/");
   if (parts.length !== 2 || !parts.every(part => /^(?!\.{1,2}$)[A-Za-z0-9._~-]{1,200}$/.test(part))) throw new UsageError("Invalid Bitbucket origin repository.");
-  if (enterpriseMode(env)) {
-    if (url.protocol !== "https:") throw new UsageError("Restricted fix publishing requires an allowlisted HTTPS git origin; SSH is not permitted.");
-    assertBitbucketDestination(origin, env);
-  }
   return new BitbucketHost({ platform: wanted, owner: parts[0]!, repo: parts[1]!, token: env.BITBUCKET_TOKEN ?? "", ...(wanted === "bitbucket-dc" ? { baseUrl: base } : {}), git: safeGit, ...(options.fetch ? { fetch: options.fetch } : {}) });
 }
