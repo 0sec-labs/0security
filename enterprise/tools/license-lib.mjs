@@ -2,7 +2,9 @@
 // Shared by issue-license.mjs and sign-revocations.mjs. The private key is read from a file path
 // that the caller passes in. Nothing here reads the environment.
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, isAbsolute, basename } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { FEATURE_REGISTRY } from "./feature-registry.mjs";
 
@@ -18,9 +20,41 @@ export class ToolError extends Error {}
 export const isoNow = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 export const addDays = (iso, days) => new Date(Date.parse(iso) + days * DAY_MS).toISOString().replace(/\.\d+Z$/, "Z");
 
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+/** Resolve a path through symlinks even when it does not exist yet (the nearest existing ancestor is resolved). */
+function realish(path) {
+  const abs = resolve(path);
+  let head = abs;
+  const rest = [];
+  while (!existsSync(head) && dirname(head) !== head) {
+    rest.unshift(basename(head));
+    head = dirname(head);
+  }
+  return join(realpathSync(head), ...rest);
+}
+
+/**
+ * Refuse a key or ledger path that sits inside this repository, or inside any Git working copy of it
+ * (a task worktree, another clone). Secrets and issuing records must never be one `git add` away from a push.
+ */
+export function assertOutsideRepo(path, what) {
+  const real = realish(path);
+  const rel = relative(realpathSync(REPO_ROOT), real);
+  const refuse = () => new ToolError(`${what} must be outside the repository and any Git working copy of it; choose a path under the vendor key directory`);
+  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) throw refuse();
+  // Any other working copy of this repository (a task worktree, another clone): the nearest ancestor with a
+  // .git entry that also holds enterprise/tools. No git process is spawned.
+  for (let dir = dirname(real); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git")) && existsSync(join(dir, "enterprise", "tools", "issue-license.mjs"))) throw refuse();
+    if (dirname(dir) === dir) break;
+  }
+}
+
 /** Read an Ed25519 private key from a file. Warns on stderr when the file is readable by others. */
 export function readPrivateKey(file, warn = (m) => console.error(m)) {
   if (!file) throw new ToolError("--key <private-key-file> is required");
+  assertOutsideRepo(file, "the --key file");
   let key;
   try {
     if ((statSync(file).mode & 0o077) !== 0) warn(`warning: ${file} is readable by other users; chmod 600 it`);
