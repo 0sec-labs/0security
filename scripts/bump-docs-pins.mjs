@@ -166,7 +166,11 @@ export function pinAction(root, version) {
 
 export function bump(root, version) {
   const changed = [];
-  const digest = (path) => digestOf(readFileSync(join(root, path)));
+  const digest = (path) => {
+    // A pin line in a doc is untrusted input: hash only files inside the repository.
+    if (path.startsWith("/") || path.split("/").includes("..")) throw new Error(`refusing to hash a path outside the repository: ${path}`);
+    return digestOf(readFileSync(join(root, path)));
+  };
   for (const file of pinFiles(root)) {
     const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version), digest);
     if (next !== text) { writeFileSync(file, next); changed.push(relative(root, file)); }

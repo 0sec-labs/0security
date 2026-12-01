@@ -73,3 +73,8 @@ test("the packaged Bitbucket Pipe files are pinned too: image tag, Dockerfile AR
   assert.deepEqual(findStale(root), []);
   assert.equal(readFileSync(join(root, "ci/bitbucket-pipe/Dockerfile"), "utf8"), "ARG VERSION=0.47.0\n");
 });
+
+test("bump refuses to hash a pinned path that leaves the repository", () => {
+  const root = fixture("0.37.0", "VERSION=0.37.0 # Pin the CLI\n  fetch ../outside.sh " + "a".repeat(64) + "\n");
+  assert.throws(() => bump(root, "0.37.0"), /outside the repository/);
+});
