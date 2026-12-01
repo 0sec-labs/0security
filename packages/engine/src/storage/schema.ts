@@ -508,6 +508,8 @@ export const coverageScans = sqliteTable(
     spentUsd: real("spentUsd").notNull().default(0),
     /** JSON array of every thread this scan started, in order, so a resumed scan still reads the findings of earlier ones. */
     threadIds: text("threadIds"),
+    /** How the last run ended: completed, budget_exhausted, ceiling_stop, timed_out, failed or interrupted. */
+    status: text("status"),
     createdAt: text("createdAt").notNull(),
     updatedAt: text("updatedAt").notNull(),
   },

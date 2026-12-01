@@ -16,6 +16,8 @@ export interface LedgerScan {
   spentUsd: number;
   /** Every thread the scan started, in order (partial batches included). */
   threadIds: string[];
+  /** How the last run of the scan ended: completed, budget_exhausted, ceiling_stop, timed_out, failed or interrupted. Absent for a scan recorded before the status existed or still running. */
+  status?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -101,7 +103,7 @@ function parseList(value: unknown): string[] {
 
 function scanFromRow(row: Row): LedgerScan {
   const head = optionalString(row["gitHead"]);
-  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
+  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), ...(optionalString(row["status"]) ? { status: optionalString(row["status"])! } : {}), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
 }
 
 function unitFromRow(row: Row): LedgerUnit {
@@ -125,6 +127,9 @@ export class CoverageLedger {
     this.#db.pragma("busy_timeout = 5000");
     this.#db.exec(SCHEMA_TABLES_SQL);
     this.#db.exec(COVERAGE_INDEXES_SQL);
+    // A ledger written before scans had a status gets the column.
+    const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
+    if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
   }
 
   createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
@@ -190,6 +195,11 @@ export class CoverageLedger {
       if (current.includes(threadId)) return;
       this.#db.prepare("UPDATE coverage_scans SET threadIds = ?, updatedAt = ? WHERE id = ?").run(JSON.stringify([...current, threadId]), now.toISOString(), scanId);
     })();
+  }
+
+  /** How the last run of the scan ended; `0 scan --coverage` lists it. */
+  setStatus(scanId: string, status: string, now = new Date()): void {
+    this.#db.prepare("UPDATE coverage_scans SET status = ?, updatedAt = ? WHERE id = ?").run(status, now.toISOString(), scanId);
   }
 
   addSpend(scanId: string, usd: number, now = new Date()): void {

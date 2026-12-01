@@ -113,7 +113,7 @@ describe("batched scan", () => {
     const h = harness(db, n => (n === 2 ? "ceiling" : "ok"));
     await runScan(dir, opts(db), h.deps);
     const json = report(h);
-    expect(json.status).toBe("partial");
+    expect(json.status).toBe("ceiling_stop");
     expect(json.coverage.complete).toBe(false);
     expect(json.coverage.statement).toBe("reviewed 12 of 20 entry points; 8 not reached (batch ceiling); 1 of 1 groups of other files reviewed");
     expect(json.coverage.batches).toMatchObject({ total: 4, reviewed: 3, pending: 1 });
@@ -128,9 +128,12 @@ describe("batched scan", () => {
     expect(json.summary).toMatch(/^Coverage: reviewed 12 of 20 entry points; 8 not reached/);
     expect(process.exitCode).toBe(3);
     const stderr = h.err.join("\n");
-    expect(stderr).toMatch(/3 of 4 batches reviewed\. Stopped by batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
+    expect(stderr).toMatch(/3 of 4 batches reviewed \(this run: 3 of 4\)\. Stopped \(ceiling_stop\) by batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
     expect(stderr).not.toMatch(/Stopped by the \$5 budget/);
-    expect(stderr.trim().split("\n").at(-1)).toMatch(/^Spent \$0\.4000 of the \$5 budget; 3 of 4 batches reviewed\. Exit 3 = partial: the scan did not fail, but 1 of 4 batches are not reviewed.*Continue with: 0security scan \S+ --resume scan-/);
+    // The last line of a partial scan is the exact next command, alone.
+    expect(stderr.trim().split("\n").at(-1)).toBe(json.coverage.resume);
+    expect(json.coverage.resume).toMatch(/^0security scan \S+ --resume scan-\S+ --batch-ceiling 5$/);
+    expect(json.coverage.stopStatus).toBe("ceiling_stop");
     expect(stderr).toMatch(/Continue with: 0security scan \S+ --resume scan-\S+/);
     expect(stderr).toContain(`Continue with: ${json.coverage.resume}`);
     expect(json.coverage.stoppedBy).toMatch(/^batch 2 reaching the per-batch ceiling/);
@@ -276,7 +279,7 @@ describe("batched scan", () => {
     expect(json.coverage.stoppedBy).toMatch(/^the \$0\.25 budget \(\$0\.\d+ spent/);
     expect(json.coverage.budget.runSpentUsd).toBeGreaterThan(0.1);
     expect(h.messages[0]).toContain("auth/login.js");
-    expect(h.err.join("\n")).toMatch(/batches reviewed\. Stopped by the \$0\.25 budget/);
+    expect(h.err.join("\n")).toMatch(/batches reviewed.*\. Stopped \(budget_exhausted\) by the \$0\.25 budget/);
     expect(process.exitCode).toBe(3);
   });
 
@@ -341,7 +344,7 @@ describe("batched scan", () => {
     const h = harness(db, n => (n === 2 ? "failed" : "ok"));
     h.deps.loadReport = vi.fn(async () => storedReport([]) as never);
     await runScan(dir, opts(db, { format: "md" }), h.deps);
-    expect(h.err.join("\n")).toMatch(/Stopped by a failed batch/);
+    expect(h.err.join("\n")).toMatch(/Stopped \(partial\) by a failed batch/);
     expect(h.out.join("")).toMatch(/Continue with: 0security scan \S+ --resume scan-/);
     expect(process.exitCode).toBe(3);
   });
@@ -718,3 +721,80 @@ it("does not report a known cost when a started batch loses its report", async (
   expect(report(h).coverage.batchRuns[0].costUsd).toBeNull();
   expect(rows).toEqual([expect.objectContaining({ costUsd: null, tokens: null })]);
 });
+
+describe("time limit and interrupt", () => {
+  const slowSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, Math.min(ms, 30)));
+
+  it("says time stopped the scan (timed_out), not the per-batch ceiling that batch 1 also hit, and ends with the exact command", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db, n => (n === 1 ? "ceiling" : "ok"));
+    h.deps.sleep = slowSleep;
+    await runScan(dir, opts(db, { timeout: "0.1" }), h.deps);
+    const json = report(h);
+    expect(json.status).toBe("timed_out");
+    expect(json.coverage.stopStatus).toBe("timed_out");
+    expect(json.coverage.stoppedBy).toBe("the whole-scan time limit of 0.1s (--timeout), not the budget");
+    expect(json.coverage.stoppedBy).not.toMatch(/ceiling/);
+    expect(json.summary).toContain("Stopped (timed_out) by the whole-scan time limit of 0.1s");
+    const lines = h.err.join("\n").trim().split("\n");
+    expect(lines.some(line => line.includes("Stopped (timed_out) by the whole-scan time limit of 0.1s"))).toBe(true);
+    expect(lines.at(-1)).toBe(json.coverage.resume);
+    expect(lines.at(-1)).toMatch(/^0security scan \S+ --resume scan-\S+$/);
+    expect(process.exitCode).toBe(3);
+  });
+
+  it("scales the default time limit with the batches and prints it; an explicit one is printed as typed", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    const { timeout: _ignored, ...withoutTimeout } = opts(db) as unknown as Record<string, unknown>;
+    await runScan(dir, withoutTimeout as never, h.deps);
+    expect(h.err.join("\n")).toMatch(/4 batches to run in this run; whole-scan time limit 3600s \(worked out from the batches; --timeout sets it exactly\)/);
+    const second = harness(db);
+    await runScan(app(20), opts(db), second.deps);
+    expect(second.err.join("\n")).toMatch(/whole-scan time limit 60s \(--timeout\)/);
+  });
+
+  it("on SIGTERM writes the partial report, marks the scan interrupted and ends with one line that has the resume command", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const metrics = vi.fn();
+    const before = process.listenerCount("SIGTERM");
+    const h = harness(db, n => { if (n === 2) process.emit("SIGTERM"); return "ok"; });
+    h.deps.metrics = metrics;
+    await runScan(dir, opts(db), h.deps);
+    const json = report(h);
+    expect(json.status).toBe("interrupted");
+    expect(json.coverage.batches).toMatchObject({ total: 4, reviewed: 2, pending: 2 });
+    const lines = h.err.join("\n").trim().split("\n");
+    expect(lines.at(-1)).toMatch(/^scan interrupted: 2 of 4 batches reviewed, spent \$0\.2 of \$5, resume with: 0security scan \S+ --resume scan-\S+$/);
+    expect(lines.filter(line => line.startsWith("scan interrupted")).length).toBe(1);
+    expect(process.exitCode).toBe(143);
+    expect(metrics).toHaveBeenCalledWith(expect.objectContaining({ command: "scan", status: "interrupted" }));
+    const { CoverageLedger } = await import("@0/engine/storage");
+    const ledger = new CoverageLedger(db);
+    try { expect(ledger.getScan(json.coverage.scanId)?.status).toBe("interrupted"); } finally { ledger.close(); }
+    expect(process.listenerCount("SIGTERM")).toBe(before);
+  });
+
+  it("answers 130 on SIGINT", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db, n => { if (n === 1) process.emit("SIGINT"); return "ok"; });
+    await runScan(dir, opts(db), h.deps);
+    expect(process.exitCode).toBe(130);
+    expect(report(h).status).toBe("interrupted");
+  });
+
+  it("records how a finished scan ended in the ledger, for scan --coverage", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(dir, opts(db), h.deps);
+    const { CoverageLedger } = await import("@0/engine/storage");
+    const ledger = new CoverageLedger(db);
+    try { expect(ledger.getScan(report(h).coverage.scanId)?.status).toBe("completed"); } finally { ledger.close(); }
+  });
+});
+

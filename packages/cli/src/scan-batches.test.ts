@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TOO_SMALL_REASON, batchBudget, BATCH_CONCURRENCY_CEILING, CEILING_REASON, defaultBatchCeiling, DEFAULT_MAX_BATCH_CONCURRENCY, isRetryable, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, retryDelayMs, runBatches, type BatchOutcome, type LedgerPort } from "./scan-batches.js";
+import { TOO_SMALL_REASON, batchBudget, BATCH_CONCURRENCY_CEILING, CEILING_REASON, defaultBatchCeiling, DEFAULT_MAX_BATCH_CONCURRENCY, isRetryable, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, retryAfterMs, retryDelayMs, RESTORE_AFTER_SUCCESSES, runBatches, SLOWDOWN_FAILURES, type BatchOutcome, type LedgerPort } from "./scan-batches.js";
 
 const batches = (count: number) => Array.from({ length: count }, (_, index) => ({ index, units: [{ id: `u${index}`, kind: "http-route" as const, path: `f${index}.js`, startLine: 1 }] }));
 const ok = (cost = 0.1): BatchOutcome => ({ threadId: "t", reviewed: true, costUsd: cost, budgetExhausted: false, timedOut: false, failed: false });
@@ -354,5 +354,118 @@ describe("a rate limit slows every batch, not only the one that hit it", () => {
     await runBatches({ batches: batches(4), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 3, retries: 1, now: () => 0, random: () => 1, sleep: async ms => { sleeps.push(ms); }, run: async batch => { if (batch.index === 0 && first) { first = false; return reset; } return ok(0.01); } });
     // Only the retrying batch sleeps (its own backoff); nobody else is held.
     expect(sleeps).toEqual([2000]);
+  });
+});
+
+const dropped = (message = "The model provider dropped the connection"): BatchOutcome => ({ threadId: "t", reviewed: false, costUsd: 0.01, budgetExhausted: false, timedOut: false, failed: true, error: message, failure: { cause: "provider_connection", transient: true, message } });
+
+describe("retryAfterMs", () => {
+  it("reads a Retry-After header, in seconds", () => expect(retryAfterMs("429 Too Many Requests; Retry-After: 17")).toBe(17_000));
+  it("reads a try again sentence in seconds or milliseconds", () => {
+    expect(retryAfterMs("Rate limit reached. Please try again in 1.5s.")).toBe(1500);
+    expect(retryAfterMs("Please try again in 250ms")).toBe(250);
+  });
+  it("caps the wait and ignores text that asks nothing", () => {
+    expect(retryAfterMs("retry-after: 99999")).toBe(120_000);
+    expect(retryAfterMs("The model provider dropped the connection")).toBeUndefined();
+    expect(retryAfterMs(undefined)).toBeUndefined();
+  });
+});
+
+describe("retry backoff respects Retry-After", () => {
+  it("waits for what the provider asked when that is longer than the backoff", async () => {
+    const { port } = ledger();
+    const sleeps: number[] = [];
+    let first = true;
+    const limited: BatchOutcome = { ...dropped("429 rate limit; Retry-After: 20"), failure: { cause: "provider_rate_limit", transient: true, message: "The model provider rate limit was hit: Retry-After: 20" } };
+    await runBatches({ batches: batches(1), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, retries: 1, now: () => 0, random: () => 1, sleep: async ms => { sleeps.push(ms); }, run: async () => { if (first) { first = false; return limited; } return ok(0.01); } });
+    expect(sleeps).toContain(20_000);
+  });
+  it("keeps the backoff when Retry-After is shorter", async () => {
+    const { port } = ledger();
+    const sleeps: number[] = [];
+    let first = true;
+    await runBatches({ batches: batches(1), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, retries: 1, now: () => 0, random: () => 1, sleep: async ms => { sleeps.push(ms); }, run: async () => { if (first) { first = false; return dropped("connection reset, retry-after: 0.1"); } return ok(0.01); } });
+    expect(sleeps).toEqual([2000]);
+  });
+});
+
+describe("adaptive concurrency", () => {
+  it("runs fewer batches at once after a burst of transient failures, down to one, and says so", async () => {
+    const { port } = ledger();
+    const log: string[] = [];
+    let inflight = 0;
+    const startedWith: number[] = [];
+    const attempts = new Map<number, number>();
+    const result = await runBatches({
+      batches: batches(24), ledger: port, scanId: "s", budgetUsd: 100, deadline: Infinity, concurrency: 4, retries: 1, now: () => 0, random: () => 0, sleep: async () => {}, log: text => log.push(text),
+      run: async batch => {
+        inflight++;
+        startedWith.push(inflight);
+        const n = (attempts.get(batch.index) ?? 0) + 1;
+        attempts.set(batch.index, n);
+        await new Promise(resolve => setTimeout(resolve, 2));
+        inflight--;
+        return n === 1 ? dropped() : ok(0.01);
+      },
+    });
+    expect(result.concurrency).toEqual({ configured: 4, lowest: 1 });
+    expect(log.some(line => new RegExp(`${SLOWDOWN_FAILURES} transient failures in the last .* running 3 batches at a time`).test(line))).toBe(true);
+    // Once it had fallen to one, the last batches ran alone.
+    expect(startedWith.slice(-6).every(count => count === 1)).toBe(true);
+    expect(result.outcomes.every(item => item.outcome.reviewed)).toBe(true);
+  });
+
+  it("restores concurrency after a run of reviewed batches", async () => {
+    const { port } = ledger();
+    const log: string[] = [];
+    let failures = SLOWDOWN_FAILURES;
+    const result = await runBatches({
+      batches: batches(20), ledger: port, scanId: "s", budgetUsd: 100, deadline: Infinity, concurrency: 3, retries: 1, now: () => 0, random: () => 0, sleep: async () => {}, log: text => log.push(text),
+      run: async () => { await new Promise(resolve => setTimeout(resolve, 1)); if (failures > 0) { failures--; return dropped(); } return ok(0.01); },
+    });
+    expect(result.concurrency.lowest).toBe(2);
+    expect(log.some(line => new RegExp(`${RESTORE_AFTER_SUCCESSES} batches in a row reviewed; running 3 batches at a time again`).test(line))).toBe(true);
+  });
+
+  it("does not slow down for failures that are not transient, or when the network is fine", async () => {
+    const { port } = ledger();
+    const result = await runBatches({ batches: batches(8), ledger: port, scanId: "s", budgetUsd: 100, deadline: Infinity, concurrency: 4, sleep: async () => {}, run: async () => ok(0.01) });
+    expect(result.concurrency).toEqual({ configured: 4, lowest: 4 });
+  });
+});
+
+describe("an interrupt", () => {
+  it("starts no further batch, marks the rest interrupted and reports it", async () => {
+    const { port, marks } = ledger();
+    let stop = false;
+    const result = await runBatches({ batches: batches(4), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, shouldStop: () => stop, run: async batch => { if (batch.index === 1) stop = true; return ok(0.1); } });
+    expect(result.interrupted).toBe(true);
+    expect(result.stopped).toBe("interrupted");
+    expect(result.outcomes).toHaveLength(2);
+    expect(marks.at(-1)).toEqual([["*"], "pending", "interrupted"]);
+  });
+
+  it("leaves a batch whose thread was cancelled pending with the reason interrupted, and does not retry it", async () => {
+    const { port, marks } = ledger();
+    let runs = 0;
+    const cancelled: BatchOutcome = { threadId: "t", reviewed: false, costUsd: 0.02, budgetExhausted: false, timedOut: false, failed: false, interrupted: true };
+    const result = await runBatches({ batches: batches(3), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, retries: 2, sleep: async () => {}, run: async () => { runs++; return cancelled; } });
+    expect(runs).toBe(1);
+    expect(result.interrupted).toBe(true);
+    expect(marks[0]).toEqual([["u0"], "pending", "interrupted"]);
+    expect(result.failures).toEqual([]);
+  });
+});
+
+describe("batch labels", () => {
+  it("number the batches of the scan by default and take a label for a resumed run", async () => {
+    const { port } = ledger();
+    const log: string[] = [];
+    await runBatches({ batches: batches(2), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, log: text => log.push(text), run: async () => ok() });
+    expect(log).toEqual(["batch 1 of 2: reviewed", "batch 2 of 2: reviewed"]);
+    const resumed: string[] = [];
+    await runBatches({ batches: batches(1), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, label: (batch, total) => `run batch ${batch.index + 1} of ${total}`, log: text => resumed.push(text), run: async () => ok() });
+    expect(resumed).toEqual(["run batch 1 of 1: reviewed"]);
   });
 });

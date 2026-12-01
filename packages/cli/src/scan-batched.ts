@@ -129,7 +129,7 @@ export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[]): st
   const order = { pending: 0, skipped: 1, reviewed: 2 } as const;
   const rows = [...units].sort((a, b) => order[a.status] - order[b.status] || a.batch - b.batch || (a.path < b.path ? -1 : a.path > b.path ? 1 : (a.startLine ?? 0) - (b.startLine ?? 0)));
   return [
-    `Scan ${scan.id} of ${scan.folder} (${scan.gitHead ? `git ${short(scan.gitHead)}` : "not a git work tree"}), started ${scan.createdAt}, spent $${scan.spentUsd.toFixed(4)} of $${scan.budgetUsd}`,
+    `Scan ${scan.id} of ${scan.folder} (${scan.gitHead ? `git ${short(scan.gitHead)}` : "not a git work tree"}), started ${scan.createdAt}, spent $${scan.spentUsd.toFixed(4)} of $${scan.budgetUsd}${scan.status ? `, last run ${scan.status}` : ""}`,
     `${coverageSentence(summary)}${summary.complete ? "" : " (resume with `0security scan <folder> --resume " + scan.id + "`)"}`,
     "",
     ...rows.map(unit => `${unit.status.padEnd(8)} ${unit.kind.padEnd(15)} ${where(unit)}${unit.name ? ` ${unit.name}` : ""}${unit.files ? ` [${unit.files.length} files]` : ""}${unit.reason ? `  (${unit.reason})` : ""}`),

@@ -216,7 +216,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--retries <n>` | `2` | Run a batch again when it fails for a reason that may pass: a dropped connection, a provider timeout, rate limit or server error (0 to 5; 0 turns it off). A thread that is not a batch is asked once to continue. The cost of every attempt counts against --budget |
 | `--coverage-rounds <n>` | `1` | After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to 5; 0 turns it off). Each round counts against --budget |
 | `--batch-ceiling <usd>` | — | The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency) |
-| `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout still limits the whole scan |
+| `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan |
 | `--concurrency <n>` | `1` | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
 | `--force` | — | With --resume: continue even though the folder's git HEAD changed |
@@ -230,7 +230,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--fail-on-skip` | — | Exit 1 when the tier map skips this scan (default: exit 0, with the skip stated in the report) |
 | `--known <sarif>` | — | SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several |
 | `--only-new` | — | With --known: leave findings that match a known item out of the report |
-| `--timeout <seconds>` | `3600` | Maximum seconds for the whole scan; what it reviewed so far is reported as partial |
+| `--timeout <seconds>` | — | Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (about two minutes per batch divided by --concurrency). --batch-timeout limits each batch |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
 | `--computer <id>` | — | Use a registered remote computer |
@@ -245,7 +245,15 @@ A dropped connection, a provider timeout, a rate limit or a server error stops o
 
 A scan without batches has no batch to run again. When its thread fails for one of these reasons, 0 asks the same thread once to continue. The findings it recorded stay in the report.
 
-`--timeout` limits the whole scan. `--batch-timeout <seconds>` (default 900) limits one batch. A batch that passes it is cancelled and stays pending with the reason `timeout`, and the scan goes on with the next batch. A scan that passes `--timeout` stops and reports what it reviewed as partial.
+`--timeout <seconds>` limits the whole scan, from the first batch to the last, and an explicit value is used exactly. Without it the limit is one hour, or more for a scan of many batches: about two minutes per batch divided by `--concurrency` (58 batches at `--concurrency 1` get 6960 seconds). The scan prints the limit it uses when it starts. `--batch-timeout <seconds>` (default 900) limits one batch. A batch that passes it is cancelled and stays pending with the reason `timeout`, and the scan goes on with the next batch. A scan that passes `--timeout` stops and reports what it reviewed as partial, with the status `timed_out`, how many batches are reviewed and how many remain, and the command that continues it.
+
+The stop line, the `status` and `coverage.stoppedBy` of the JSON report and the summary of every format come from one status: `budget_exhausted`, `ceiling_stop` (a batch reached its own ceiling while budget was left), `timed_out`, `failed`, `interrupted`, or `partial` when batches failed but others were reviewed. A time stop never names the budget or a per-batch ceiling. Batch counts such as `49 of 58 batches reviewed` count the whole scan over every run; the numbers of the run that just ended are labelled `this run`.
+
+When a batched scan ends before it reviewed everything, the last line it prints is the exact command to run next. After a `ceiling_stop` that command also raises `--batch-ceiling`.
+
+With `--concurrency` above 1, a burst of dropped connections or rate limits (3 transient failures among the last 6 attempts) lowers the number of batches that run at once by one, down to 1, and 4 reviewed batches in a row raise it again. A `Retry-After` from the provider is honoured when it is longer than the normal wait, up to 2 minutes.
+
+SIGINT or SIGTERM stops a batched scan cleanly: running threads are cancelled, the partial report is written with the status `interrupted`, the coverage ledger records `interrupted` (`0security scan <folder> --coverage` shows it, and `findings metrics` counts the run with that status), and once the console is gone the scan prints `scan interrupted: N of M batches reviewed, spent X of Y, resume with: <command>`. The exit code is 130 for SIGINT and 143 for SIGTERM. A second signal exits at once.
 
 When a scan fails or stops early, the error says why, in plain words. The JSON report has the same text in `failure`, with a `cause` such as `provider_connection`, `provider_timeout`, `provider_rate_limit`, `provider_server`, `provider_auth`, `provider_invalid_request`, `provider_refusal`, `no_model`, `budget`, `timeout`, `batch_timeout` or `console_lost`. SARIF has it in the run properties. Keys and tokens are removed from the text.
 

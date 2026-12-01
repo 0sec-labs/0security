@@ -147,10 +147,10 @@ Check the size of the work first. `--plan` lists the entry points, the batches a
 0security scan . --plan
 ```
 
-Then run the audit in batches at concurrency 3, with a budget and a time limit:
+Then run the audit in batches at concurrency 3, with a budget (the whole-scan time limit grows with the number of batches; add --timeout only to cap it):
 
 ```bash
-0security scan . --batches on --concurrency 3 --budget 5 --timeout 1800 --format json -o webgoat.json
+0security scan . --batches on --concurrency 3 --budget 5 --format json -o webgoat.json
 ```
 
 If it stops at the budget or the time limit, it exits with code 3 and keeps its findings. Continue it:

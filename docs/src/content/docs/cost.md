@@ -53,7 +53,7 @@ Check the size of the work before you pay for it. `--plan` lists the entry point
 Run the audit. If it stops at the budget or the time limit, it exits with code 3 and keeps its findings. Continue it with `--resume`:
 
 ```bash
-0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml --concurrency 3 --timeout 1800
+0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml --concurrency 3
 0security scan ~/code/payments --tiers ~/security/scan-tiers.yaml --resume latest
 ```
 
