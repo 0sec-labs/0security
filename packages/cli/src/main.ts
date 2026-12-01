@@ -4,7 +4,7 @@ import "./crash-capture-install.js";
 import { Command } from "commander";
 import { pathToFileURL } from "node:url";
 import chalk from "chalk";
-import { exitWhenOrphaned } from "./child-lifecycle.js";
+import { exitWhenOrphaned, installConsoleShutdown } from "./child-lifecycle.js";
 import { VERSION } from "@0/engine/shared";
 import {
   analyticsPipeline,
@@ -161,6 +161,7 @@ async function showWebConsole(): Promise<void> {
 }
 
 // A console a scan started for itself stops when that scan's process is gone, so its workers stop spending.
+installConsoleShutdown();
 exitWhenOrphaned();
 
 // Debounce timers are unreferenced; flush the final batch of a short-lived

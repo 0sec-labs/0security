@@ -5,7 +5,7 @@
  * cleans up when it exits; and a child that finds its parent gone stops by itself (the parent may have been killed with
  * SIGKILL, which no handler can catch).
  */
-import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 
 /** The variable that tells a child which process started it. */
 export const PARENT_PID_ENV = "ZERO_PARENT_PID";
@@ -38,7 +38,8 @@ interface Tracked { child: ChildProcess; exited: boolean; terminating: boolean }
  */
 export class ChildRegistry {
   private readonly tracked = new Map<number, Tracked>();
-  constructor(private readonly graceMs: number = KILL_GRACE_MS) {}
+  private readonly graceMs: number;
+  constructor(graceMs: number = KILL_GRACE_MS) { this.graceMs = graceMs; }
 
   add(child: ChildProcess): void {
     const pid = child.pid;
@@ -134,7 +135,8 @@ export function installChildCleanup(deps: LifecycleDeps): () => void {
     }, 50);
   }]);
   for (const [signal, handler] of handlers) deps.proc.on(signal, handler);
-  const onExit = (): void => { registry.killAll("SIGKILL"); };
+  // Any exit (normal end, error, process.exit anywhere): SIGKILL every group at once and do not return until they are gone.
+  const onExit = (): void => { shutdownSync({ signal: sig => registry.killAll(sig), left: () => registry.pids().map(String), graceMs: 0, hardCapMs: Math.min(cap, 3000), ...(deps.log ? { log: deps.log } : {}) }); };
   deps.proc.once("exit", onExit);
   return () => { for (const [signal, handler] of handlers) deps.proc.off(signal, handler); deps.proc.off("exit", onExit); };
 }
@@ -147,6 +149,90 @@ export function ensureChildCleanup(): void {
 
 export function processAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
+}
+
+export interface ShutdownSync {
+  /** Send a signal to everything this shutdown owns (a group, or the members of one). */
+  signal: (signal: NodeJS.Signals) => void;
+  /** What is still running, as printable ids; empty means everything is gone. */
+  left: () => string[];
+  graceMs: number;
+  hardCapMs: number;
+  /** Replaced in tests. */
+  sleep?: (ms: number) => void;
+  now?: () => number;
+  log?: (text: string) => void;
+}
+
+const sleepSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+/**
+ * The one shutdown every exit path of an owned process goes through, and it blocks: SIGTERM, then SIGKILL once the grace
+ * period has passed, polling until nothing is left. After the hard cap it sends SIGKILL again, logs the ids still
+ * running and returns anyway, so a stuck process cannot hold the exit forever. It runs in an `exit` handler, so it is synchronous.
+ */
+export function shutdownSync(input: ShutdownSync): void {
+  const now = input.now ?? Date.now;
+  const sleep = input.sleep ?? sleepSync;
+  if (input.left().length === 0) return;
+  const started = now();
+  input.signal("SIGTERM");
+  let killed = false;
+  for (;;) {
+    const left = input.left();
+    if (left.length === 0) return;
+    const elapsed = now() - started;
+    if (elapsed >= input.hardCapMs) {
+      input.signal("SIGKILL");
+      input.log?.(`exiting with processes still running: ${left.join(", ")}; they were sent SIGKILL`);
+      return;
+    }
+    if (!killed && elapsed >= input.graceMs) { killed = true; input.signal("SIGKILL"); } else if (killed) input.signal("SIGKILL");
+    sleep(25);
+  }
+}
+
+/** pid and process group of every process, from `ps`; undefined when ps is not available. */
+function processTable(): Array<{ pid: number; pgid: number }> | undefined {
+  try {
+    const out = execFileSync("ps", ["-A", "-o", "pid=,pgid="], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
+    return out.split("\n").map(line => line.trim().split(/\s+/).map(Number)).filter(parts => parts.length === 2 && parts.every(Number.isInteger)).map(([pid, pgid]) => ({ pid: pid!, pgid: pgid! }));
+  } catch { return undefined; }
+}
+
+const numberEnv = (env: Record<string, string | undefined>, name: string, fallback: number): number => {
+  const value = Number(env[name]);
+  return Number.isFinite(value) && value >= 0 ? value : fallback;
+};
+
+/**
+ * For the console a scan started: on EVERY way this process can end (normal end, error, signal handlers that call
+ * process.exit, an uncaught exception, the orphan watch) it stops everything else in its own process group before it
+ * exits, with SIGTERM then SIGKILL, and waits until the group has no other member. Only when this process leads its own
+ * group (the scan started it detached): a console someone started by hand shares a group with a shell and is left alone.
+ */
+export function installConsoleShutdown(env: Record<string, string | undefined> = process.env, proc: Pick<NodeJS.Process, "on" | "pid" | "exit"> = process): (() => void) | undefined {
+  const parent = Number(env[PARENT_PID_ENV]);
+  if (!POSIX || !Number.isInteger(parent) || parent <= 1) return undefined;
+  const graceMs = numberEnv(env, "ZERO_SHUTDOWN_GRACE_MS", KILL_GRACE_MS);
+  const hardCapMs = numberEnv(env, "ZERO_SHUTDOWN_CAP_MS", HARD_CAP_MS);
+  let done = false;
+  const members = (): number[] => (processTable() ?? []).filter(row => row.pgid === proc.pid && row.pid !== proc.pid).map(row => row.pid);
+  const onExit = (): void => {
+    if (done) return;
+    done = true;
+    const own = processTable()?.find(row => row.pid === proc.pid);
+    if (!own || own.pgid !== proc.pid) return;
+    shutdownSync({
+      signal: sig => { for (const pid of members()) { try { process.kill(pid, sig); } catch { /* gone */ } } },
+      left: () => members().map(String),
+      graceMs, hardCapMs, log: text => { try { process.stderr.write(`${text}\n`); } catch { /* nowhere to write */ } },
+    });
+  };
+  proc.on("exit", onExit);
+  // A hangup would end the process without an exit event: turn it into a normal exit.
+  proc.on("SIGHUP", () => proc.exit(129));
+  return () => { done = true; };
 }
 
 export interface ParentWatch {
@@ -182,10 +268,8 @@ export function exitWhenOrphaned(env: Record<string, string | undefined> = proce
   return watchParent({
     parentPid: parent,
     currentParent: () => process.ppid,
-    onOrphan: () => {
-      // The console may have workers of its own: take the group down with it.
-      if (POSIX) { try { process.kill(-process.pid, "SIGTERM"); } catch { /* not a group leader */ } }
-      process.exit(1);
-    },
+    intervalMs: numberEnv(env, "ZERO_ORPHAN_POLL_MS", 2000) || 2000,
+    // Through the one shutdown: the exit handler of installConsoleShutdown stops the workers and waits for them.
+    onOrphan: () => process.exit(1),
   });
 }
