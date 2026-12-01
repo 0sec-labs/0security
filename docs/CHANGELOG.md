@@ -24,7 +24,6 @@ on the GitHub Release tag.
 
 ### Changed
 
-- The paid enterprise features (shared findings server, SAML, SCIM, evidence signing, audit chain export and retention, high availability) are no longer in this repository. They are built into a separate enterprise edition image that customers receive with their license. In this build those features say they are part of the enterprise edition, even with a valid license key. The license check, the free roles and the feature registry stay here under MIT OR Apache-2.0. The Helm chart refuses `highAvailability.enabled` with the public image, and `docker-compose.ha.yml` now takes the enterprise image from `ZERO_ENTERPRISE_IMAGE`. Code published earlier stays in the git history and in older releases.
 
 ### Removed
 

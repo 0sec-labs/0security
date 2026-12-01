@@ -80,7 +80,7 @@ Windows, Docker and source installs are in the [docs](https://docs.0.security/).
 - **Produces evidence.** One folder of findings, SARIF and SBOM, optionally signed with your own key (enterprise license), and CRA report drafts.
 - **Checks AI apps and agent files.** LLM apps, MCP servers, model files, AI coding tool configuration and live model endpoints. See [AI security](https://docs.0.security/ai-security/).
 - **Checks pull requests.** A GitHub Action, plus templates for GitLab, Bitbucket, Jenkins and Azure Pipelines. Sentinels run standing jobs on a schedule or webhook.
-- **Runs for teams.** A server mode with OIDC, and an enterprise edition (a separate build with a license key) for shared findings, SAML, SCIM, audit log retention and high availability. It can run with no outbound network except your model.
+- **Runs for teams.** A server mode with OIDC, and an enterprise license for shared findings, SAML, SCIM and audit logs. It can run with no outbound network except your model.
 
 See [everything 0 can do](https://docs.0.security/features/).
 
