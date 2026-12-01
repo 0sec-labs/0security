@@ -14,7 +14,7 @@ A small benchmark to measure whether scans and skills help: tiny apps with known
 
 Real-model measurement of the code-index tools, variant hunting and executed PoC labels: [code-index-variants-measurement.md](code-index-variants-measurement.md). The result there is mostly "no measurable benefit" for the tools and a clear gain for variant hunting.
 
-AI security (agent configuration files and LLM application code) has its own page: [Benchmark: AI security](benchmark-ai-security.md).
+AI security (agent configuration files and LLM application code) has its own page: [Benchmark: AI security](benchmark-ai-security.md). The redteam module (attack payloads, strategies and oracles against a fake agent environment) has its own page: [Benchmark: redteam](benchmark-redteam.md).
 
 ## Running it
 
