@@ -11,7 +11,6 @@ import type { ToolDefinition, ToolCall, ToolResult, ToolContext } from "../types
 import { toNativeToolDef } from "../native-tooldef.js";
 import { ToolExecutor, getToolsForRole, getPackToolDefinitions } from "../tools.js";
 import { DeferredToolRegistry } from "../deferred-tools.js";
-import { ToolHealthTracker } from "../tool-health.js";
 import { features } from "../../config/features.js";
 import { LootLedger } from "../loot.js";
 import { DriftMonitor } from "../drift.js";
@@ -29,10 +28,10 @@ import { newCorrelationId, buildToolCallLogEntry, buildToolCallsPayload, type To
 import { registerSignalCleanup } from "../signal-cleanup.js";
 import { externalMemoryPath, shouldHarvestLoot, summarizeReasoning, isTransientLlmError, isContextWindowError, NATIVE_REQUEST_PREFLIGHT_BYTES, compactMessagesForRequestPreflight, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap, toolFailureText } from "./helpers.js";
 import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
-import { executedPocForScan } from "../../executed-poc/run.js";
 import { resolveCompactionThresholds, ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
 import { LoopDetector, PLAYBOOK_MARKER, messagesContainText, BUDGET_WARNING_SOFT, BUDGET_WARNING_HARD, computeBudgetWarningTurns } from "./loop-detector.js";
 import { createCoordinatorSupervision } from "./coordinator-supervision.js";
+import { createToolContext } from "./run-context.js";
 import { createFindingIngest } from "./finding-ingest.js";
 import { seedFromJournal, buildInitialPrompt, buildContinuePrompt, type PersistedNativeToolContext, persistSession } from "./run-support.js";
 
@@ -127,55 +126,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // (the default journal sink for credential_shared entries).
   let trustGraph: ReturnType<typeof maybeCreateTrustGraphSession>;
 
-  const toolCtx: ToolContext = {
-    target: config.target,
-    scanId: config.scanId,
-    role: config.role,
-    consoleSession: config.consoleSession,
-    approvals: config.approvals,
-    approveTool: config.approveTool,
-    workerPolicy: config.workerPolicy,
-    diffScopedReview: config.role === "review" && config.singleAgent === true,
-    reviewDiffBase: config.reviewDiffBase,
-    delegationSystemPrompt: config.delegationSystemPrompt ?? config.systemPrompt,
-    findings: [],
-    attackResults: [],
-    targetInfo: {},
-    scopePath: config.scopePath,
-    workspaceIdentity: config.workspaceIdentity,
-    persistFindings: db !== null || !!config.persistDelegatedFinding,
-    executedPoc: executedPocForScan(config.scanId, config.executedPoc),
-    persistDelegatedFinding: config.persistDelegatedFinding,
-    updateDelegatedFinding: config.updateDelegatedFinding,
-    authConfig: config.authConfig,
-    agentMessaging: config.agentMessaging,
-    workerTree: config.workerTree,
-    workerFindings: config.workerTree ? config.workerFindings : undefined,
-    webSearchEnabled: config.webSearchEnabled,
-    loot,
-    // Thread the shared cost ledger + ceiling onto the tool context so the
-    // spawn_agent / spawn_agents handlers can charge spawned subagents against
-    // the SAME scan-wide ledger and ceiling as this session (closing the
-    // off-ledger gap where subagent spend escaped the ceiling entirely).
-    costLedger: config.costLedger,
-    requirePricedUsage: config.requirePricedUsage,
-    costCeilingUsd: config.costCeilingUsd,
-    get costModel() { return runtime.resolvedModel?.() || config.costModel; },
-    // Tool-health aggregator (0#tool-reliability). Shared across the scan so
-    // the end-of-run summary sees every tool skip/failure; each NEW distinct
-    // event also fans out on the bus as `tool_health`.
-    toolHealth: new ToolHealthTracker({
-      emit: (event) => {
-        eventBus.emit("tool_health", {
-          tool: event.tool,
-          category: event.category,
-          message: event.message,
-          ...(event.remedy ? { remedy: event.remedy } : {}),
-          count: event.count,
-        });
-      },
-    }),
-  };
+  const toolCtx: ToolContext = createToolContext({ config, runtime, db, loot });
 
   const workspaceRoot = resolve(config.workspaceRoot ?? process.cwd());
   toolCtx.workspaceRoot = workspaceRoot;
