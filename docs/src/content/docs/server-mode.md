@@ -362,13 +362,14 @@ The published image embeds the project's telemetry keys, like the release binari
 
 ## Teams
 
-Local use needs no account. Use team mode when several people share one computer and its Threads.
+Local use needs no account. Use team mode to sign in with an account and keep one owner's Threads behind a password. Sharing a workspace between several people needs more than one account, which needs a license key with the `rbac` feature (see [Accounts](#accounts)).
 
-In the browser app, choose **Team**, then enter a workspace name, your display name, account ID and password. You are signed in as owner. Owners add editors and viewers from **Team settings** in the account menu.
+In the browser app, choose **Team**, then enter a workspace name, your display name, account ID and password. You are signed in as owner. With a license key that includes `rbac`, owners add editors and viewers from **Team settings** in the account menu. The free server holds only the owner.
 
 From a terminal:
 
 ```bash
+# add-user needs a license key with the rbac feature; the free server holds one account
 0security config set team init --config ./team.json --name "Security" --owner alex --display-name "Alex"
 0security config set team add-user --config ./team.json --user morgan --display-name "Morgan" --role editor
 0security config get team --config ./team.json
@@ -446,9 +447,27 @@ Team accounts live in the server database, next to the audit log. A teammate you
 
 When 0 starts, it adds the accounts from the team file that the database does not have yet. It never changes an account that is already in the database. To change the role of an existing account, change it in the database through the app, not in the file. Removing a user from the file does not remove the account.
 
-The free tier holds one account: the owner. Creating a second one is refused until the server has an enterprise license that includes `rbac`. That covers adding a teammate in the browser, adding an account from the command line, an OIDC sign-in that would create an account, and SCIM provisioning. The refusal names the `rbac` feature and points to [Free and paid](#free-and-paid).
+Accounts are limited by the [team seats](#team-seats). A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
 
-The limit only stops new accounts. An install that already has several accounts keeps all of them. Every account still signs in with the role it has, none is removed, disabled, downgraded or promoted, and only the next new account is refused. With an enterprise license that includes `rbac` there is no limit. A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
+### Team seats
+
+The free tier holds one account: the owner. With a license that includes `rbac`, the number of accounts is the `seats` the key carries. 0 reads it from the key on your machine; nothing is sent anywhere.
+
+Seats are checked where an account is created or switched back on: adding a teammate in the browser or with `config set team add-user`, creating an account at first OIDC sign-in, and SCIM provisioning. The account that would go over the number is refused with a message that names it and points to https://0.security/enterprise/. A disabled or deleted account holds no seat, so disabling a person who left frees theirs.
+
+Nobody who already has an account is locked out. Sign-in and existing sessions keep working when the number goes down: a workspace that already holds 8 accounts keeps all 8 when the key expires, and only adding more stops.
+
+- A valid key sets the number. A key past its expiry keeps it for 30 days of grace, with a warning. After that the free number applies again.
+- No key, a key that does not verify, a key without `rbac`, or a v2 key that does not list the `cli` audience gives the free number.
+- A key always carries `seats`, a positive whole number; a key without it does not verify and grants nothing. A v2 key can set a `seats` limit on its `rbac` entitlement, and that limit wins.
+
+See how many seats are used and allowed:
+
+```bash
+0security license status
+```
+
+The **Members** page in the browser shows the same count, and `GET /api/team/users` returns it as `seats`.
 
 ### Create accounts at first sign-in
 
@@ -460,7 +479,7 @@ With the `rbac` license feature, 0 can create an account the first time someone 
 
 The role is `viewer` or `editor`. Everyone your provider lets sign in to this client gets an account with that role, so restrict who can use the client at the provider. The account has no password and can sign in only through OIDC. 0 records each new account in the audit log.
 
-Without the license, a person who is not in the file is refused as before, and the message says what is needed. OIDC sign-in for people you listed with an `oidcSub` stays free.
+New accounts count against the [team seats](#team-seats): the person who would take the seat after the last one is refused, and the message names the number. Without the license, a person who is not in the file is refused as before, and the message says what is needed. OIDC sign-in for people you listed with an `oidcSub` stays free.
 
 ### Roles
 
@@ -584,7 +603,7 @@ Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, 
 The `enterprise/` folder in the same repository holds the paid features:
 
 - A shared findings server for many repositories and teams.
-- More than one account, finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
+- More than one account (up to the `seats` of your key), finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
 
 That code is source-available under the 0security Enterprise License, not open source. You can read and modify it. Running it in production needs a license key. Development and testing need none. Features already in the open core will not move into `enterprise/`. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See the [enterprise folder](https://github.com/0sec-labs/0security/tree/main/enterprise) and its [license](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE).
@@ -603,13 +622,13 @@ Or point to a file that holds the key:
 export ZERO_LICENSE_FILE=/etc/0security/license.txt
 ```
 
-See what your key unlocks:
+See what your key unlocks, and how many team seats are used:
 
 ```bash
-0security config get license
+0security license status
 ```
 
-When a key expires, paid features keep working for 30 days with a warning. After that, paid writes stop. You can still read, export and verify your data, and the server still starts.
+When a key expires, paid features keep working for 30 days with a warning. After that, paid writes stop. You can still read, export and verify your data, and the server still starts. `0security config get license` prints the same license details, with the seat count.
 
 ### Count active developers
 

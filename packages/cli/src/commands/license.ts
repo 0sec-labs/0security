@@ -5,6 +5,7 @@ import type { Command } from "commander";
 import { collectUsage, DEFAULT_WINDOW_DAYS, exportReport, MAX_WINDOW_DAYS, type GitRunner, type UsageReport } from "./license-usage.js";
 import { finishWithError, UsageError } from "./output.js";
 import { renderTable } from "./console-support.js";
+import { registerLicenseStatusCommand } from "./license-status.js";
 
 export interface LicenseUsageOptions { reposFile?: string; days?: string; exclude?: string[]; showEmails?: boolean; json?: boolean; format?: string; output?: string }
 export interface LicenseUsageDeps { out?: (text: string) => void; err?: (text: string) => void; now?: () => Date; runGit?: GitRunner }
@@ -65,4 +66,5 @@ export function registerLicenseCommand(program: Command, deps: LicenseUsageDeps 
     .option("-o, --output <file>", "Write the report to a file (mode 600) instead of stdout")
     .addHelpText("after", "\nRuns offline on local git history: no network call, no license key needed. Counts commit authors by normalized email (.mailmap honored), without merge commits and without bots (dependabot, renovate, github-actions, anything ending in [bot]).\nExit codes: 0 done, 1 failed, 2 usage error.")
     .action(async (repos: string[], options: LicenseUsageOptions) => { await runLicenseUsage(repos, options, deps); });
+  registerLicenseStatusCommand(license);
 }

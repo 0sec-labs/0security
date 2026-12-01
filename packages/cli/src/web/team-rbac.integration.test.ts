@@ -3,6 +3,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,15 @@ import { osecDB } from "@0/engine/storage";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 60_000 });
+
+/** A port nobody holds right now, so a leftover process or a parallel run on this machine cannot collide with the test. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => { const { port } = probe.address() as { port: number }; probe.close(() => resolve(port)); });
+  });
+}
 import { hashTeamPassword } from "./team-auth.js";
 import { makeTestLicense, writeLicenseShim } from "./__fixtures__/test-license.js";
 
@@ -81,7 +91,7 @@ async function startServer(port: number, license?: ReturnType<typeof makeTestLic
 
 describe("real server, licensed", () => {
   let server: Running;
-  beforeAll(async () => { server = await startServer(48971, makeTestLicense(["rbac"])); }, 120_000);
+  beforeAll(async () => { server = await startServer(await freePort(), makeTestLicense(["rbac"])); }, 120_000);
 
   it("enforces the permission of each role on the real routes", async () => {
     const viewer = await server.as("viewer"); const triager = await server.as("triager"); const auditor = await server.as("auditor"); const owner = await server.as("owner");
@@ -151,7 +161,7 @@ describe("real server, licensed", () => {
 
 describe("real server, no license", () => {
   let server: Running;
-  beforeAll(async () => { server = await startServer(48972); }, 120_000);
+  beforeAll(async () => { server = await startServer(await freePort()); }, 120_000);
 
   it("keeps the three fixed roles and refuses the paid ones", async () => {
     const owner = await server.as("owner"); const triager = await server.as("triager"); const auditor = await server.as("auditor");

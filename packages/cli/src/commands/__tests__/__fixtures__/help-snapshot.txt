@@ -1571,7 +1571,20 @@ Options:
 Commands:
   usage [options] [repos...]  Count distinct commit authors in the last 90 days across repositories,
                               de-duplicated, from local git history
+  status [options]            Show the license state, its expiry and how many team seats are used
+                              and allowed
   help [command]              display help for command
+
+### 0security license status
+Usage: 0security license status [options]
+
+Show the license state, its expiry and how many team seats are used and allowed
+
+Options:
+  --config <path>    Team configuration to count seats from (default: ZERO_TEAM_CONFIG or this
+                     folder's team workspace)
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
 
 ### 0security license usage
 Usage: 0security license usage [options] [repos...]

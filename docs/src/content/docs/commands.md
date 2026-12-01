@@ -44,7 +44,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security policy` | Central policy for runners: status of the signed policy a CI runner or managed machine applies. | `status`, `refresh` |
 | `0security computers` | Remote computers that run 0. | `list`, `add` (alias `deploy`), `stop` |
 | `0security config` | Settings, API keys, team setup and `config doctor`. | `get`, `set`, `doctor` |
-| `0security license` | License meter: count the active developers for the yearly true-up. | `usage` |
+| `0security license` | License meter: count the active developers for the yearly true-up. | `usage`, `status` |
 
 ## Invocation and safety
 
@@ -1082,7 +1082,7 @@ License meter: count the active developers for the yearly true-up.
 0security license
 ```
 
-Subcommands: [usage](#license-usage).
+Subcommands: [usage](#license-usage) · [status](#license-status).
 
 ### license usage
 
@@ -5301,6 +5301,20 @@ Create the secret, or replace it; the old one keeps working for 5 minutes. Print
 | `--yes` | — | Confirm; update the secret on GitHub afterwards |
 | `--json` | — | Print machine-readable JSON |
 | `--db-path <path>` | — | Control database (default: the user database) |
+| `--format <format>` | — | Output: text or json Choices: text, json. |
+
+### license status
+
+Prints the license state (none, valid, grace, expired or not valid), the customer, the seats, the features and the expiry, then `Team seats: <used> of <allowed> used`. The free team server holds one account; a key that includes `rbac` allows its `seats`, and the 30 days of grace after expiry keep them. `used` is counted from the team workspace of the current folder (or `ZERO_TEAM_CONFIG`, or the file named by `--config`) and counts accounts that are not disabled or deleted. It never prints the key. See [Team seats](/server-mode/#team-seats).
+
+```text
+0security license status [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <path>` | — | Team configuration to count seats from (default: ZERO_TEAM_CONFIG or this folder's team workspace) |
+| `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
 ## Team workspace setup
