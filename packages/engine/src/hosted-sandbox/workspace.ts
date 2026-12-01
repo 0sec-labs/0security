@@ -84,29 +84,55 @@ export async function collectHostedWorkspace(workspace: string, caps: Partial<Ho
   let entriesSeen = 0;
   let directories = 0;
   let scanBytes = 0;
-  const refuse = (what: string): never => { throw new Error(`The workspace is too large to scan safely (${what}). Nothing was uploaded; point at a smaller folder.`); };
+  const refuse = (what: string): never => { throw new Error(`The workspace is too large to scan safely (${what}). Nothing was uploaded; point at a smaller folder or fix that file. No rule is ever skipped, so the upload is refused instead.`); };
   const skip = (path: string, reason: string): void => { skippedTotal++; if (skipped.length < limits.maxSkippedListed) skipped.push({ path, reason }); };
 
-  async function readIgnoreFile(path: string): Promise<string | undefined> {
+  /** Every problem with an ignore file refuses the whole run: dropping a rule could upload a file the rule excluded. */
+  async function readIgnoreFile(path: string, label: string): Promise<string | undefined> {
+    let info;
+    try { info = await lstat(path); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      return refuse(`${label} cannot be read`);
+    }
+    if (!info.isFile()) return refuse(`${label} is not a regular file`);
+    if (info.size > MAX_GITIGNORE_BYTES) return refuse(`${label} is over ${MAX_GITIGNORE_BYTES} bytes`);
     let handle;
-    try { handle = await open(path, "r"); } catch { return undefined; }
+    try { handle = await open(path, "r"); } catch { return refuse(`${label} cannot be read`); }
     try {
       const buffer = Buffer.alloc(MAX_GITIGNORE_BYTES + 1);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      if (bytesRead > MAX_GITIGNORE_BYTES) refuse(`a .gitignore is over ${MAX_GITIGNORE_BYTES} bytes`);
-      return buffer.subarray(0, bytesRead).toString("utf8");
-    } finally { await handle.close(); }
+      if (bytesRead > MAX_GITIGNORE_BYTES) return refuse(`${label} is over ${MAX_GITIGNORE_BYTES} bytes`);
+      const bytes = buffer.subarray(0, bytesRead);
+      if (bytes.includes(0)) return refuse(`${label} is not text`);
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return refuse(`${label} is not valid UTF-8`); }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("The workspace is too large")) throw error;
+      return refuse(`${label} cannot be read`);
+    } finally { await handle.close().catch(() => undefined); }
+  }
+
+  /** Parses every line. A line over the limit or one that cannot be compiled refuses; none is skipped. */
+  function parseIgnore(text: string, rel: string, label: string): IgnoreRule[] {
+    const rules: IgnoreRule[] = [];
+    for (const [index, line] of text.split("\n").entries()) {
+      if (line.length > MAX_IGNORE_LINE) return refuse(`${label} line ${index + 1} is over ${MAX_IGNORE_LINE} characters`);
+      let rule: IgnoreRule | undefined;
+      try { rule = toRule(line, rel); } catch { return refuse(`${label} line ${index + 1} cannot be parsed`); }
+      if (rule) rules.push(rule);
+    }
+    return rules;
   }
 
   async function walk(dir: string, inherited: readonly IgnoreRule[], depth: number): Promise<void> {
     if (depth > limits.maxDepth) refuse(`nested deeper than ${limits.maxDepth} folders`);
     if (++directories > limits.maxDirectories) refuse(`more than ${limits.maxDirectories} folders`);
     const rel = relative(root, dir).split(sep).join("/");
+    const label = rel ? `${rel}/.gitignore` : ".gitignore";
     let rules = inherited;
-    const text = await readIgnoreFile(join(dir, ".gitignore"));
+    const text = await readIgnoreFile(join(dir, ".gitignore"), label);
     if (text !== undefined) {
-      const own = text.split("\n").filter(line => line.length <= MAX_IGNORE_LINE).map(line => toRule(line, rel)).filter((r): r is IgnoreRule => r !== undefined);
-      if (inherited.length + own.length > MAX_IGNORE_RULES) refuse(`more than ${MAX_IGNORE_RULES} .gitignore rules`);
+      const own = parseIgnore(text, rel, label);
+      if (inherited.length + own.length > MAX_IGNORE_RULES) refuse(`${label} brings the rules past ${MAX_IGNORE_RULES}`);
       rules = [...inherited, ...own];
     }
     // Stream the directory and count every entry as it arrives, so a folder with millions of names stops at the cap

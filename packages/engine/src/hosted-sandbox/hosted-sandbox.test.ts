@@ -245,13 +245,50 @@ describe("bounded work on an untrusted workspace", () => {
     expect(renderHostedManifest(manifest, "e2b")).toMatch(/490 more skipped entries/);
   });
 
-  it("refuses an oversized or rule-flooded .gitignore instead of compiling it", async () => {
-    const huge = temp();
-    writeFileSync(join(huge, ".gitignore"), "a\n".repeat(40_000));
-    await expect(collectHostedWorkspace(huge)).rejects.toThrow(/\.gitignore is over/);
-    const many = temp();
-    writeFileSync(join(many, ".gitignore"), Array.from({ length: 3000 }, (_, i) => `r${i}`).join("\n"));
-    await expect(collectHostedWorkspace(many)).rejects.toThrow(/\.gitignore rules/);
+  it("fails closed on every .gitignore problem: size, rule count, overlong rule, binary, invalid UTF-8, unreadable, not a file", async () => {
+    const make = (content: Buffer | string): string => { const d = temp(); writeFileSync(join(d, ".env"), "SECRET=1"); writeFileSync(join(d, "a.txt"), "a"); writeFileSync(join(d, ".gitignore"), content); return d; };
+    await expect(collectHostedWorkspace(make("a\n".repeat(40_000)))).rejects.toThrow(/\.gitignore is over 65536 bytes/);
+    await expect(collectHostedWorkspace(make(Array.from({ length: 2500 }, (_, i) => `r${i}`).join("\n")))).rejects.toThrow(/past 2000/);
+    await expect(collectHostedWorkspace(make(`ok\n${"x".repeat(600)}\nlater\n`))).rejects.toThrow(/line 2 is over 500 characters/);
+    await expect(collectHostedWorkspace(make(Buffer.from([0x61, 0x00, 0x62])))).rejects.toThrow(/not text/);
+    await expect(collectHostedWorkspace(make(Buffer.from([0xff, 0xfe, 0x41])))).rejects.toThrow(/not valid UTF-8/);
+    const unreadable = make("a");
+    chmodSync(join(unreadable, ".gitignore"), 0o000);
+    if (process.getuid?.() !== 0) await expect(collectHostedWorkspace(unreadable)).rejects.toThrow(/cannot be read/);
+    const directory = temp();
+    mkdirSync(join(directory, ".gitignore"));
+    await expect(collectHostedWorkspace(directory)).rejects.toThrow(/not a regular file/);
+    const link = temp();
+    symlinkSync("/etc/hosts", join(link, ".gitignore"));
+    await expect(collectHostedWorkspace(link)).rejects.toThrow(/not a regular file/);
+  });
+
+  it("applies the built-in exclusions independently of .gitignore: negations and a huge file never widen the upload", async () => {
+    const dir = workspaceFixture();
+    writeFileSync(join(dir, ".gitignore"), "!.env\n!deploy.pem\n!.git\n!node_modules\n!.0\n*.log\n");
+    mkdirSync(join(dir, ".0"));
+    writeFileSync(join(dir, ".0/hosted-sandbox.json"), "{}");
+    const manifest = await collectHostedWorkspace(dir, { maxFileBytes: 1024 });
+    const paths = manifest.files.map(f => f.path);
+    for (const never of [".env", "deploy.pem", ".git/config", "node_modules/x/index.js", ".0/hosted-sandbox.json"]) expect(paths).not.toContain(never);
+    expect(paths).toContain("src/app.ts");
+    // A .gitignore over its limit refuses outright; the secrets file is never uploaded in either case.
+    writeFileSync(join(dir, ".gitignore"), "a\n".repeat(40_000));
+    await expect(collectHostedWorkspace(dir)).rejects.toThrow(/over 65536/);
+  });
+
+  it("refuses when a cap is hit mid-walk and never returns what was collected so far", async () => {
+    const dir = temp();
+    mkdirSync(join(dir, "a"));
+    mkdirSync(join(dir, "z"));
+    writeFileSync(join(dir, "a/one.txt"), "1");
+    for (let i = 0; i < 30; i++) writeFileSync(join(dir, "z", `f${i}.txt`), "x");
+    writeFileSync(join(dir, "z/.gitignore"), "f1*\n");
+    const s = await server();
+    let shown = false;
+    await expect(runInHostedSandbox({ provider: e2b(s), workspace: dir, command: "true", lifetimeMs: 60_000, caps: { maxEntries: 10 }, onManifest: () => { shown = true; } })).rejects.toThrow(/entries examined/);
+    expect(shown).toBe(false);
+    expect(s.requests).toHaveLength(0);
   });
 
   it("keeps E2B output bounded while a large stream is read, and still returns the exit code", async () => {
