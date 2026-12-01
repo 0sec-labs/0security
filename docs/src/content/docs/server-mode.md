@@ -405,7 +405,7 @@ Register the exact callback URL with your provider. Omit `clientSecretEnv` for a
 
 ### SAML sign-in
 
-SAML sign-in lets members sign in through an identity provider that does not offer OIDC. It is part of the enterprise edition and needs a license with the `saml` feature (see [Free and paid](#free-and-paid)). In the public build the SAML routes answer that the enterprise edition is needed; in the enterprise edition without a license they answer that a license is needed.
+SAML sign-in lets members sign in through an identity provider that does not offer OIDC. It needs an enterprise license with the `saml` feature (see [Free and paid](#free-and-paid)). Without one, the SAML routes answer that a license is needed.
 
 Add a `saml` object and give each member the `samlNameId` the provider sends. The NameID must match exactly. Names, email addresses and groups never create a member.
 
@@ -538,7 +538,7 @@ During the 30 days of grace, nothing changes. After that, a role that is not own
 
 ### Provision accounts with SCIM
 
-With the enterprise edition and a license that includes `scim`, your identity provider can create, update and disable accounts through SCIM 2.0. SCIM needs server mode and a team workspace. The endpoint is `/scim/v2` on your public address.
+With an enterprise license that includes `scim`, your identity provider can create, update and disable accounts through SCIM 2.0. SCIM needs server mode and a team workspace. The endpoint is `/scim/v2` on your public address.
 
 Only an owner can make, list or revoke SCIM tokens. A role with `users.manage` is not enough, because a token provisions accounts and sets their roles. Make one token for each identity provider.
 
@@ -600,13 +600,13 @@ The core is open source under MIT OR Apache-2.0: the CLI, engine, browser app, G
 
 Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and audit log export. Self-hosting is free. The free team server holds a single account, the owner. Verifying a compliance bundle or an audit log is always free.
 
-The enterprise edition holds the paid features:
+The `enterprise/` folder in the same repository holds the paid features:
 
 - A shared findings server for many repositories and teams.
 - More than one account (up to the `seats` of your key), finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
 
-The enterprise edition is a separate build with closed-source code and a commercial license; it is not in this repository. The open build verifies your key but cannot run these features, and says so when you try. Features already in the open core will not move into the enterprise edition. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See [LICENSING.md](https://github.com/0sec-labs/0security/blob/main/LICENSING.md).
+That code is source-available under the 0security Enterprise License, not open source. You can read and modify it. Running it in production needs a license key. Development and testing need none. Features already in the open core will not move into `enterprise/`. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See the [enterprise folder](https://github.com/0sec-labs/0security/tree/main/enterprise) and its [license](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE).
 
 To evaluate the paid features with a team, ask for a trial key through the enterprise page: [0.security/enterprise](https://0.security/enterprise/). No self-serve trial or signing service is documented or built into 0, so a key comes from us by hand. Nothing in this repository requests one, and the open build never contacts a server about a key.
 

@@ -1,5 +1,4 @@
-# The 0 web console as two replicas on one shared PostgreSQL database. PREVIEW. Needs the enterprise license feature ha AND the
-# enterprise edition image: the public image has no code for it. Set ZERO_ENTERPRISE_IMAGE to the enterprise image you were given.
+# The 0 web console as two replicas on one shared PostgreSQL database. PREVIEW. Needs the enterprise license feature ha.
 #
 #   mkdir -p secrets
 #   printf '%s' 'postgres://user:password@db.example.com:5432/zero?sslmode=verify-full' > secrets/database-url
@@ -13,7 +12,7 @@
 name: zero-ha
 
 x-replica: &replica
-  image: ${ZERO_ENTERPRISE_IMAGE:-ghcr.io/0sec-labs/0security-enterprise}:${ZERO_IMAGE_TAG:-latest}
+  image: ghcr.io/0sec-labs/0security:${ZERO_IMAGE_TAG:-latest}
   command: ["--host", "0.0.0.0", "--server-mode"]
   restart: unless-stopped
   # ZERO_ACCESS_TOKEN must be the same on both replicas. Put it in .env.

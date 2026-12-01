@@ -3,11 +3,10 @@ import { type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { brotliCompress, brotliCompressSync, constants as zlibConstants, gzip, gzipSync } from "node:zlib";
 import { readFileSync, statSync } from "node:fs";
-import { extname, resolve } from "node:path";
+import { extname } from "node:path";
 import { URL } from "node:url";
 import { isIP } from "node:net";
 import { z } from "zod";
-import { TeamAuth } from "./team-auth.js";
 import { htmlSecurityHeaders } from "./dashboard-csp.js";
 import { isCrossSiteSignInReturn, isSamlAcsPost } from "./team-sso-routes.js";
 

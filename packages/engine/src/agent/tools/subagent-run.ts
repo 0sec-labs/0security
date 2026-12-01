@@ -15,7 +15,7 @@ import { SUBAGENT_MODEL_TIMEOUT_MS } from "./exec-helpers.js";
 import { messagingRuntimeOf, subagentSiblingPrefix, renderSubagentMessagingPrompt, PERSIST_POLL_MS, PERSIST_IDLE_TTL_MS, PERSIST_MAX_REVIVES, validateSpawnPersistentAgentArgs, type SubagentOutcome, type SubagentRunReport, type SubagentLifecycleBase, buildSubagentProgress, buildSubagentMessage, type SubagentDeps } from "./subagents.js";
 import { captureWorkspaceIdentity } from "../workspace-identity.js";
 import { type WorkerPolicy, snapshotWorkerPolicy } from "../../workflow-execution-policy.js";
-import type { ToolResult, ToolContext } from "../types.js";
+import type { ToolResult } from "../types.js";
 import { eventBus } from "../../events/bus.js";
 import { AuditWorkerTree } from "../worker-tree.js";
 import type { SubagentHost } from "./subagent-host.js";

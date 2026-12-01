@@ -3,7 +3,7 @@ import { v } from "@/lib/vocabulary";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ControlDisclosure } from "./control-disclosure";
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCcw } from "lucide-react";
 import { useBackendApi } from "@/api";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Check, ControlCard, Empty, Facts, Feedback, Field, QueryState, SubmitButton, TextField, jsonBody } from "./control-ui";
-import type { CheckItem, ChecksResponse, ProjectResponse, Provider, SessionSnapshot, SessionSummary } from "./contracts";
+import type { CheckItem, ChecksResponse, ProjectResponse, Provider, SessionSnapshot } from "./contracts";
 import { DiagnosticReportControl } from "./diagnostic-report-control";
 
 import { healthHint, providerUnusable } from "@/console/provider-health";

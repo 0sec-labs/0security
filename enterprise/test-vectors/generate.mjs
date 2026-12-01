@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 // Regenerates license-vectors.json, the contract every license checker must pass (this repo's
 // enterprise/src/license.ts and the closed entitlements package, which copies the file).
 //   node enterprise/test-vectors/generate.mjs           write license-vectors.json

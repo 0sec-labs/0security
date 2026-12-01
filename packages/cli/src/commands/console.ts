@@ -1,4 +1,3 @@
-import { consoleExecutionProfile } from "../console-execution.js";
 import { stdin } from "node:process";
 import { statSync } from "node:fs";
 
@@ -8,8 +7,6 @@ import { chatOption, engineOptions } from "./shared-options.js";
 import chalk from "chalk";
 import {
   createConsoleRuntime,
-  parseMcpConfig,
-  connectMcpServers,
   DEFAULT_MAX_TOOL_ITERATIONS,
   runStartupImport,
 } from "@0/engine";

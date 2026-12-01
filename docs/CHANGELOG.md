@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Changed
 
+- The separate `LICENSING.md` is gone. The license terms are in `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `enterprise/LICENSE`; the promise that features of the open core do not move into `enterprise/` is now stated in `enterprise/README.md`.
 - **BREAKING:** the free team server now holds one account, the owner. It used to hold 1,000. Creating a second account (adding a teammate in the browser, the command-line account add, OIDC account creation, SCIM) is refused without an enterprise license that includes the `rbac` feature, and the message names the feature and the [Free and paid](https://docs.0.security/server-mode/#free-and-paid) page. Installs that already have more than one account are not affected: every existing account keeps working with its current role and none is removed, disabled, downgraded or elevated; only new accounts beyond the first are refused. Scans, fixes, findings, self-hosting and verification stay free. Custom roles and group mapping stay gated on `rbac` as before. With an `rbac` license the number of accounts is now the key's `seats` instead of unlimited: the account over it is refused with a message that names the number and https://0.security/enterprise/. The 30 days of grace after expiry keep the seats; after that the free number applies again and nobody who already has an account is locked out. A disabled or deleted account holds no seat.
 ### Added
 
@@ -26,7 +27,6 @@ on the GitHub Release tag.
 
 ### Changed
 
-- The paid enterprise features (shared findings server, SAML, SCIM, evidence signing, audit chain export and retention, high availability) are no longer in this repository. They are built into a separate enterprise edition image that customers receive with their license. In this build those features say they are part of the enterprise edition, even with a valid license key. The license check, the free roles and the feature registry stay here under MIT OR Apache-2.0. The Helm chart refuses `highAvailability.enabled` with the public image, and `docker-compose.ha.yml` now takes the enterprise image from `ZERO_ENTERPRISE_IMAGE`. Code published earlier stays in the git history and in older releases.
 
 ### Removed
 

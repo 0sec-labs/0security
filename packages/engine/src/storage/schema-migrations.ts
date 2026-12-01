@@ -1,7 +1,5 @@
 // Raw SQL schema creation and legacy-database migrations.
 import { type ShimmedDatabase } from "./wasm-shim.js";
-import { and, or } from "drizzle-orm";
-import * as schema from "./schema.js";
 
 
 // ── Raw SQL for table creation (idempotent, used on init) ──
