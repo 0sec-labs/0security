@@ -24,8 +24,6 @@ import { getSkillById, isAgentSkillAllowed } from "../skills/index.js";
 import { estimateCost } from "../cost.js";
 import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
 import { eventBus } from "../../events/bus.js";
-import { FindingHookRegistry, findingPersistence } from "../finding-hooks.js";
-import { loopFindingHooks } from "../finding-hooks/loop-ingest.js";
 import { toolCallPreview } from "../tool-preview.js";
 import { newCorrelationId, buildToolCallLogEntry, buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
 import { registerSignalCleanup } from "../signal-cleanup.js";
@@ -35,6 +33,7 @@ import { executedPocForScan } from "../../executed-poc/run.js";
 import { resolveCompactionThresholds, ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
 import { LoopDetector, PLAYBOOK_MARKER, messagesContainText, BUDGET_WARNING_SOFT, BUDGET_WARNING_HARD, computeBudgetWarningTurns } from "./loop-detector.js";
 import { createCoordinatorSupervision } from "./coordinator-supervision.js";
+import { createFindingIngest } from "./finding-ingest.js";
 import { seedFromJournal, buildInitialPrompt, buildContinuePrompt, type PersistedNativeToolContext, persistSession } from "./run-support.js";
 
 /**
@@ -530,36 +529,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     return pending.length > 0;
   } : undefined;
 
-  // Loop-level finding hooks (bus event, shadow journal, caller sink, findings tail) run on their own registry
-  // right after the `finding` tool result; the executor owns the in-tool hooks (executed PoC, loot).
-  const loopFindingHookRegistry = new FindingHookRegistry();
-  loopFindingHookRegistry.registerAll(loopFindingHooks({
-    suppressFindingEvents: config.suppressFindingEvents, shadowJournal, onFindingSaved, onEvent,
-    coordinatorRailsEnabled, turn: () => state.turnCount,
-  }));
-
-  async function publishSavedFinding(
-    call: ToolCall, toolResult: ToolResult,
-  ): Promise<void> {
-      if (call.name === "finding" && !call.arguments?.id && toolResult.success) {
-        const f = toolResult.output as Record<string, unknown> | undefined;
-        const input = call.arguments ?? {};
-        // The hooks fire only for a new saved record (a dedup merge is skipped); a merge is still journaled.
-        const findingId = typeof f?.findingId === "string" ? f.findingId : undefined;
-        const saved =
-          f?.message === "Finding saved" && findingId
-            ? toolCtx.findings.find((x) => x.id === findingId)
-            : undefined;
-        if (saved) {
-          await loopFindingHookRegistry.run("saved", {
-            finding: saved, args: input, toolOutput: f ?? {},
-            persisted: findingPersistence(toolCtx, db ?? null), ctx: toolCtx, db: db ?? null,
-          });
-        } else {
-          shadowJournal.append({ kind: "finding", finding: { ...(f ?? {}), ...input } });
-        }
-      }
-  }
+  const { publishSavedFinding } = createFindingIngest({
+    config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent, coordinatorRailsEnabled,
+  });
   // One gate for planner/continuation/maintenance spend and tool-turn exits.
   const enforceCostCeiling = (): boolean => {
     if (config.costCeilingUsd === undefined) return false;
