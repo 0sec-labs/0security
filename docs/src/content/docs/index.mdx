@@ -54,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh
   | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/vX.Y.Z bash
 ```
 
-Replace `vX.Y.Z` with a tag from the [releases page](https://github.com/0sec-labs/0security/releases). A mistyped version stops with `0 installer: could not download checksums.txt from ...`, and curl's own message stays above that line. These settings change the install:
+Replace `vX.Y.Z` with a tag from the [releases page](https://github.com/0sec-labs/0security/releases). A mistyped version stops with one installer line that names the file and the release URL it could not download, and curl's own message stays above that line. These settings change the install:
 
 | Setting | Effect |
 | --- | --- |
