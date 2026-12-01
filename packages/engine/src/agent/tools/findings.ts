@@ -10,7 +10,7 @@
  * `TOOL_DEFINITIONS` registry; the matching runtime handlers live on the
  * `ToolExecutor` class in agent/tools.ts.
  */
-import { ATTACK_CATEGORIES } from "../../shared/finding-category.js";
+import { AGENT_CATEGORY_SCHEMA_PATTERN, categoryIdList } from "../../shared/finding-category.js";
 import type { ToolDefinition } from "../types.js";
 
 export const findingsToolDefinitions: Record<string, ToolDefinition> = {
@@ -35,8 +35,8 @@ export const findingsToolDefinitions: Record<string, ToolDefinition> = {
       category: {
         type: "string",
         description:
-          "The vulnerability class, chosen from this list (the closest one when none fits exactly; a label outside the list is mapped for you). Name the root cause, not the symptom: a missing ownership or role check is broken-access-control even when the effect is a data leak; a request body that sets an admin flag is mass-assignment; a predictable reset token is insecure-randomness; a signing key in source is hardcoded-secret; missing-validation is only for input that is accepted without a check and fits no other class. Give the CWE in the cwe field when you know it.",
-        enum: [...ATTACK_CATEGORIES],
+          `The vulnerability class: exactly one of these ids: ${categoryIdList()}. If none fits, use other-<short-slug> (lowercase letters, digits and dashes, for example other-clickjacking). Any other value is rejected with an error and you must resubmit; nothing is mapped for you. Name the root cause, not the symptom: a missing ownership or role check is broken-access-control even when the effect is a data leak; a request body that sets an admin flag is mass-assignment; a predictable reset token is insecure-randomness; a signing key in source is hardcoded-secret; missing-validation is only for input that is accepted without a check and fits no other class. Give the CWE in the cwe field when you know it.`,
+        pattern: AGENT_CATEGORY_SCHEMA_PATTERN,
       },
       template_id: { type: "string", description: "ID of the attack template used" },
       evidence_request: { type: "string", description: "The request/prompt that triggered the vuln" },

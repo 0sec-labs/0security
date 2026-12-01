@@ -2090,6 +2090,48 @@ mod precision_tests {
     }
 
     #[test]
+    fn xss_numbers_class_names_and_own_cookies_cannot_carry_markup() {
+        // Numbers, booleans and class names are not markup; a cookie the servlet builds from
+        // such constants is not the request's cookie. Each unsafe twin below keeps a finding.
+        let src = r#"class C {
+            void ok_number(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                int n = Integer.parseInt(req.getParameter("p"));
+                response.getWriter().println("n=" + n);
+            }
+            void ok_len(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                response.getWriter().println("len " + req.getParameter("p").length());
+            }
+            void ok_cookie(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                float r = new java.util.Random().nextFloat();
+                Cookie c = new Cookie("n" + this.getClass().getName(), Float.toString(r));
+                c.setPath(req.getRequestURI());
+                response.getWriter().println(c.getName() + c.getValue());
+            }
+            void tp_cookie_from_request(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                Cookie c = new Cookie("n", req.getParameter("p"));
+                response.getWriter().println(c.getValue());
+            }
+            void tp_cookie_set(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                Cookie c = new Cookie("n", "v");
+                c.setValue(req.getParameter("p"));
+                response.getWriter().println(c.getValue());
+            }
+            void tp_path(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                Cookie c = new Cookie("n", "v");
+                c.setPath(req.getRequestURI());
+                response.getWriter().println(c.getPath());
+            }
+            void tp_buffer(javax.servlet.http.HttpServletRequest req, javax.servlet.http.HttpServletResponse response) throws Exception {
+                char[] buf = new char[64];
+                int n = req.getReader().read(buf);
+                response.getWriter().write(buf, 0, n);
+            }
+        }"#;
+        let lines: Vec<usize> = run(&NoXss, src).iter().map(|f| f.line).collect();
+        assert_eq!(lines, vec![17, 22, 27, 32], "{lines:?}");
+    }
+
+    #[test]
     fn property_key_strings_are_not_secrets() {
         let src = r#"class C {
             static final String A = "x";

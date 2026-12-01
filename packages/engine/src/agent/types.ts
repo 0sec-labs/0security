@@ -23,6 +23,8 @@ export interface ToolParam {
   type: "string" | "number" | "boolean" | "object" | "array";
   description: string;
   enum?: string[];
+  /** JSON-schema `pattern` (an anchored regex source) for string params. */
+  pattern?: string;
   /** Nested JSON-schema object contracts, forwarded unchanged to the runtime. */
   properties?: Record<string, ToolParam>;
   required?: string[];

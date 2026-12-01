@@ -39,7 +39,10 @@ concurrency:
   # group GitHub keeps the run in progress and only the newest queued run, so the
   # cost stays bounded. A cancelled Main publishes nothing (docker-publish
   # requires conclusion == success).
-  cancel-in-progress: false
+  # Any other branch is different: only its newest commit matters, and every
+  # session and agent pushing in parallel was filling the runner pool with runs
+  # for commits that were already superseded. Those are cancelled.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   changes:

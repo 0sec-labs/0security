@@ -44,12 +44,14 @@ def runLibrary = { Map config, boolean samePhysicalNode = false ->
       assert environment.NODE_NAME == 'scan' || samePhysicalNode
       assert environment.OPENAI_API_KEY == 'credential:model' || environment.AWS_BEARER_TOKEN_BEDROCK == 'credential:model' || environment.ZERO_SELECTED_PROVIDER == 'bedrock'
       assert !environment.BITBUCKET_TOKEN
+      assert !environment.ZERO_FINDINGS_API_KEY
       events << 'scan'
     } else {
       assert environment.NODE_NAME == 'publish'
       assert !environment.OPENAI_API_KEY
       assert !environment.AWS_BEARER_TOKEN_BEDROCK
       assert environment.BITBUCKET_TOKEN == 'credential:bitbucket'
+      assert !environment.ZERO_FINDINGS_URL || environment.ZERO_FINDINGS_API_KEY == 'credential:findings'
       events << 'publish'
     }
   }
@@ -66,8 +68,9 @@ Map valid = [scanLabel: 'scan', publishLabel: 'publish', modelCredential: 'model
 assert runLibrary(valid).contains('publish')
 Map bedrock = valid - [modelCredential: 'model'] + [modelEnv: [ZERO_SELECTED_PROVIDER: 'bedrock', ZERO_MODEL: 'eu.anthropic.example-v1:0', AWS_REGION: 'eu-central-1']]
 assert runLibrary(bedrock).contains('publish')
+assert runLibrary(valid + [findingsUrl: 'https://findings.example', findingsCredential: 'findings', findingsStrict: true]).contains('publish')
 assert runLibrary(valid + [modelCredentialVariable: 'AWS_BEARER_TOKEN_BEDROCK']).contains('publish')
-for (Map invalid : [valid + [version: 'latest'], valid + [scanLabel: 'publish'], valid + [modelCredential: ''], valid + [modelEnv: [PATH: '/tmp']], valid + [modelCredentialVariable: 'PATH']]) {
+for (Map invalid : [valid + [version: 'latest'], valid + [scanLabel: 'publish'], valid + [modelCredential: ''], valid + [modelEnv: [PATH: '/tmp']], valid + [findingsUrl: 'https://findings.example'], valid + [findingsUrl: 'ftp://x', findingsCredential: 'findings'], valid + [modelCredentialVariable: 'PATH']]) {
   try { runLibrary(invalid); assert false : 'invalid configuration should fail' } catch (IllegalStateException expected) { }
 }
 try { runLibrary(valid, true); assert false : 'same physical node should fail' } catch (IllegalStateException expected) { assert expected.message.contains('different Jenkins node') }

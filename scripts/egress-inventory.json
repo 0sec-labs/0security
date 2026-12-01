@@ -517,6 +517,19 @@
       "disable": "Pass a file path instead of a URL."
     },
     {
+      "id": "central-policy-fetch",
+      "class": "operator",
+      "destinations": [
+        "the https URL you set in ZERO_POLICY_URL"
+      ],
+      "files": [
+        "packages/cli/src/central-policy/resolve.ts"
+      ],
+      "when": "A scan, a fix or `0security policy refresh`, only when ZERO_POLICY_URL is set and the policy-distribution license is present. Off by default; ZERO_POLICY_FILE reads a file and sends nothing.",
+      "sent": "One GET request for the signed policy bundle, with ZERO_POLICY_TOKEN as a bearer credential and the cached ETag. No repository name, finding or code is sent. https only (http for localhost), no redirects, 512 KiB ceiling.",
+      "disable": "Unset ZERO_POLICY_URL, or use ZERO_POLICY_FILE; ZERO_POLICY_OFFLINE decides whether a run stops or uses the last known good policy when the endpoint does not answer."
+    },
+    {
       "id": "jira-issues",
       "class": "operator",
       "destinations": [
@@ -646,10 +659,12 @@
         "the https URL of your own shared findings server, named with --to"
       ],
       "files": [
-        "packages/cli/src/commands/findings-server-upload.ts"
+        "packages/cli/src/commands/findings-server-upload.ts",
+        "packages/cli/src/commands/findings-push.ts",
+        "packages/cli/src/commands/findings-push-client.ts"
       ],
-      "when": "Explicit `0 findings upload <file> --to https://...` with ZERO_FINDINGS_API_KEY set. Nothing is sent without both.",
-      "sent": "The SARIF or findings JSON file you name, with repository, source, commit and ref labels, and the key in the Authorization header. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. Redirects are not followed.",
+      "when": "Explicit `0 findings upload <file> --to https://...` or `0 findings push <file>` (URL from --url or ZERO_FINDINGS_URL) with ZERO_FINDINGS_API_KEY set. Nothing is sent without both. A push also re-sends batches an earlier push could not deliver, from its spool folder.",
+      "sent": "The SARIF or findings JSON file you name (a push splits it into batches and adds a coverage record: repository, when scanned, tool and scanner versions, scan scope), with repository, source, commit and ref labels, and the key in the Authorization header. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. Redirects are not followed.",
       "disable": "Do not run the command, or leave ZERO_FINDINGS_API_KEY unset."
     },
     {

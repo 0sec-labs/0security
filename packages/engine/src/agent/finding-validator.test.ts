@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 
 import {
   pathEscapeReason,
+  validateFindingCategory,
   validateFindingDraft,
   type FindingDraft,
 } from "./finding-validator.js";
@@ -437,7 +438,7 @@ describe("finding validation integration", () => {
       arguments: {
         title: "Generic finding",
         severity: "low",
-        category: "info",
+        category: "information-disclosure",
         evidence_request: "GET /",
         evidence_response: "200 OK",
       },
@@ -445,4 +446,63 @@ describe("finding validation integration", () => {
     expect(result.success).toBe(true);
     expect(ctx.findings).toHaveLength(1);
   });
+});
+
+describe("category rule (new agent findings)", () => {
+  const ws = "/tmp/ws-not-touched";
+  it("accepts every canonical id and well-formed other-<slug>", () => {
+    for (const category of ["xss", "other", "broken-access-control", "other-clickjacking", "other-a1-b2"]) {
+      expect(validateFindingDraft({ category }, { scanWorkspaceRoot: ws })).toEqual({ ok: true });
+    }
+  });
+  it("leaves an unset category alone", () => {
+    expect(validateFindingCategory(undefined)).toEqual([]);
+    expect(validateFindingCategory("")).toEqual([]);
+  });
+  it("rejects aliases, free text, casing and malformed other- forms without mapping them", () => {
+    for (const category of ["idor", "SQL Injection", "XSS", "auth", " xss", "predictable password-reset token", "other-", "other--x", "other-Foo", "other-a_b", "other-" + "a".repeat(61), "others-x"]) {
+      const result = validateFindingDraft({ category }, { scanWorkspaceRoot: ws });
+      expect(result.ok, category).toBe(false);
+      if (!result.ok) expect(result.errors[0]).toMatchObject({ field: "category" });
+    }
+  });
+  it("rejects a non-string category", () => {
+    expect(validateFindingCategory(42 as unknown as string)[0]?.reason).toContain("number");
+  });
+  it("names the canonical ids and suggests the alias target in the hint", () => {
+    const [error] = validateFindingCategory("idor");
+    expect(error?.hint).toContain('Did you mean "broken-access-control"?');
+    expect(error?.hint).toContain("sql-injection");
+    expect(error?.hint).toContain("other-<short-slug>");
+  });
+  it("is reported together with other structural errors", () => {
+    const result = validateFindingDraft({ category: "nope", cve: "CVE-9999-FAKE" }, { scanWorkspaceRoot: ws });
+    expect(!result.ok && result.errors.map(e => e.field)).toEqual(["category", "cve"]);
+  });
+});
+
+describe("finding tool category enforcement", () => {
+  const args = (category: unknown) => ({ title: "T", severity: "high", category, evidence_request: "GET /", evidence_response: "200" });
+  for (const scoped of [true, false]) {
+    it(`${scoped ? "with" : "without"} a scan workspace: rejects an unknown slug, then accepts the resubmission`, async () => {
+      const workspace = mkdtempSync(join(tmpdir(), "0-cat-ws-"));
+      try {
+        const ctx: ToolContext = { target: "t", scanId: "s", findings: [], attackResults: [], targetInfo: {}, ...(scoped ? { scopePath: workspace } : {}) };
+        const executor = new ToolExecutor(ctx, null);
+        const bad = await executor.execute({ name: "finding", arguments: args("idor") });
+        expect(bad.success).toBe(false);
+        expect((bad.output as { kind: string }).kind).toBe("validation_failed");
+        expect(bad.error).toContain("category");
+        expect(ctx.findings).toHaveLength(0);
+        const good = await executor.execute({ name: "finding", arguments: args("broken-access-control") });
+        expect(good.success).toBe(true);
+        const other = await executor.execute({ name: "finding", arguments: args("other-clickjacking") });
+        expect(other.success).toBe(true);
+        expect(ctx.findings.map(f => f.category)).toEqual(["broken-access-control", "other"]);
+        expect(ctx.findings[1]?.categoryLabel ?? ctx.findings[1]?.description).toBeTruthy();
+      } finally {
+        rmSync(workspace, { recursive: true, force: true });
+      }
+    });
+  }
 });

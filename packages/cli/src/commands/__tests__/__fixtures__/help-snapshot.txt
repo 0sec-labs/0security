@@ -33,6 +33,8 @@ Work:
 Setup:
   skills                           Skills and extensions: list, add
   models                           Models and provider connections
+  policy                           Central policy for runners: status of the signed policy a CI
+                                   runner or managed machine applies
   computers                        Remote computers that run 0
   config                           Settings, API keys, team and setup checks (config doctor)
   license                          License meter: count the active developers for the yearly true-up
@@ -1222,6 +1224,39 @@ Options:
   --format <format>      Output: text, json, or csv (with --by) (choices: "text", "json", "csv")
   -h, --help             display help for command
 
+### 0security findings push (hidden)
+Usage: 0security findings push [options] <file>
+
+Push a scan's findings to the shared findings server from a CI job or a laptop: batched under the
+server's limits, retried, spooled when the server is down, with a coverage record. A failed push
+does not fail the build unless --strict is set.
+
+Arguments:
+  file                    SARIF 2.1.0 file or `0security scan --format json` output
+
+Options:
+  --url <url>             Findings server URL (default: ZERO_FINDINGS_URL); the key comes from
+                          ZERO_FINDINGS_API_KEY
+  --repo <owner/name>     Repository label (default: the CI job's, else the clone's origin)
+  --source <label>        Name of this CI system or machine (default: detected from the CI
+                          environment, else local-<host>)
+  --ref <ref>             Branch or ref label (default: the CI job's, else the current branch)
+  --commit <sha>          Commit label (default: the CI job's, else HEAD)
+  --scan-scope <label>    How much was scanned, for the coverage record: for example full, diff or a
+                          folder (default: unspecified)
+  --spool-dir <dir>       Where unsent batches wait for the next push (default:
+                          ZERO_FINDINGS_SPOOL_DIR, else ~/.0/findings-spool)
+  --retries <n>           Retries per request after the first try, with exponential backoff (default
+                          3, at most 10)
+  --strict                Exit 1 when anything was not delivered (and 2 on a configuration problem);
+                          without it a failed push exits 0
+  --include-out-of-scope  Also send findings the declared scope labelled out of scope; they are
+                          skipped by default
+  --allow-insecure-http   Allow sending the key to an http:// URL that is not on this machine
+                          (default: refuse)
+  --format <format>       Output: text or json (default: "text")
+  -h, --help              display help for command
+
 ### 0security findings reopen (hidden)
 Usage: 0security findings reopen [options] <id>
 
@@ -1690,6 +1725,43 @@ Options:
   --by <model|thread>  Group by model (default) or list each thread
   --format <format>    Output: text or json (choices: "text", "json")
   -h, --help           display help for command
+
+### 0security policy
+Usage: 0security policy [options] [command]
+
+Central policy for runners: status of the signed policy a CI runner or managed machine applies
+
+Options:
+  -h, --help         display help for command
+
+Commands:
+  status [options]   Show where the policy comes from, its version, signature state, and what the
+                     last run applied or refused
+  refresh [options]  Fetch the policy now, verify it against the pinned key, and refresh the cache
+  help [command]     display help for command
+
+### 0security policy refresh
+Usage: 0security policy refresh [options]
+
+Fetch the policy now, verify it against the pinned key, and refresh the cache
+
+Options:
+  --min-version <n>  Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor
+                     that does not depend on local state
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
+
+### 0security policy status
+Usage: 0security policy status [options]
+
+Show where the policy comes from, its version, signature state, and what the last run applied or
+refused
+
+Options:
+  --min-version <n>  Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor
+                     that does not depend on local state
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
 
 ### 0security probe
 Usage: 0security probe [options] <url>
@@ -2250,6 +2322,11 @@ Options:
                                synthetic) (default: "skip")
   --plan                       List the entry points, the batches and a rough cost range for the
                                folder, then exit; calls no model and writes nothing
+  --min-coverage <percent>     Refuse to start (exit 1, before any model call or spend) when fewer
+                               than this share (0 to 100) of the source files are covered by units:
+                               files too large, past the unit limit or unreadable do not count.
+                               Default: off. Narrow with --scope or raise the limits. --plan shows
+                               the same facts and the verdict
   --tiers <file>               An operator's tier map (YAML or JSON) that sets the budget, batches
                                and skill for this repository, or skips it. Default:
                                scan-tiers.yaml|yml|json in the 0 state folder. Never read from the

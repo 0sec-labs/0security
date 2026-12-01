@@ -36,3 +36,5 @@ Rules that do not change with the registry:
 Limit keys: `repos` repositories covered; `runsPerMonth` scan runs per calendar month; `brainCallsPerMonth`, `callsPerDay` and `callsPerWindow` calls to the hosted service per month, day and rate window; `maxBodyBytes` and `nextMoveMaxBodyBytes` request size caps; `ticketSyncsPerMonth` ticket syncs per month; `seats` named users; `nodes` server replicas.
 
 Adding a name: edit the three registry copies, this file and the vectors generator together, run `node enterprise/test-vectors/generate.mjs`, and copy the vectors file into the closed package. Issue tokens that use a new name only after the components that honour it ship.
+
+`policy-distribution`: the runner side (fetch, verify, cache, precedence, `0security policy status`) is open code in `packages/cli/src/central-policy/` and is specified in `docs/design/central-policy.md`. It applies only when `ZERO_POLICY_URL` or `ZERO_POLICY_FILE` is set; the policy server is part of the enterprise edition.

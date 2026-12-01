@@ -28,6 +28,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::Node;
 
+mod values;
+use values::*;
+
 thread_local! {
     /// The index of the project being scanned, installed by the scanner around
     /// the analysis of one file (see [`install_project_index`]). Without it
@@ -304,6 +307,16 @@ impl Val {
         )
     }
 
+    /// A value of a number or boolean type: constants stay known, anything else
+    /// is merely safe.
+    fn degrade_to_safe(self) -> Val {
+        if self.is_const() {
+            self
+        } else {
+            Val::Safe
+        }
+    }
+
     fn degrade(&self) -> Val {
         if self.is_safe() {
             Val::Safe
@@ -438,7 +451,16 @@ pub fn sink_args_safe_with(
                 found
             });
             if let Some(n) = name {
-                env.insert(it.text(n).to_string(), Val::Maybe);
+                let non_html = html
+                    && p.child_by_field_name("type")
+                        .is_some_and(|t| is_non_html_type(it.text(t)));
+                let name = it.text(n).to_string();
+                if non_html {
+                    env.insert(non_html_marker(&name), Val::Safe);
+                    env.insert(name, Val::Safe);
+                } else {
+                    env.insert(name, Val::Maybe);
+                }
             }
         }
     }
@@ -516,10 +538,17 @@ impl<'a> Interp<'a> {
                     let Some(name) = d.child_by_field_name("name") else {
                         continue;
                     };
+                    let non_html = self.html
+                        && node
+                            .child_by_field_name("type")
+                            .is_some_and(|t| is_non_html_type(self.text(t)));
                     let v = match d.child_by_field_name("value") {
                         Some(value) => {
                             let v = self.eval(value, env);
-                            if matches!(v, Val::List(_) | Val::Map(_)) {
+                            if non_html {
+                                // Keep a folded constant: branch conditions need it.
+                                v.degrade_to_safe()
+                            } else if matches!(v, Val::List(_) | Val::Map(_)) {
                                 // Aliasing a tracked collection: give up on both.
                                 self.escape(value, env);
                                 if value.kind() == "identifier" {
@@ -533,7 +562,49 @@ impl<'a> Interp<'a> {
                         }
                         None => Val::Safe,
                     };
-                    env.insert(self.text(name).to_string(), v);
+                    let name = self.text(name).to_string();
+                    // The declared type is a compile-time fact about every later
+                    // assignment to the name too; a redeclaration clears it.
+                    if non_html {
+                        env.insert(non_html_marker(&name), Val::Safe);
+                    } else {
+                        env.remove(&non_html_marker(&name));
+                    }
+                    // `Cookie c = new Cookie(a, b)` with constant-safe parts: remember it
+                    // for the `getName`/`getValue` rule (the object itself stays unproven,
+                    // so no other method of it is trusted).
+                    let own_cookie = self.html
+                        && d.child_by_field_name("value").is_some_and(|value| {
+                            value.kind() == "object_creation_expression"
+                                && value.child_by_field_name("body").is_none()
+                                && value.child_by_field_name("type").is_some_and(|t| {
+                                    self.text(t).rsplit('.').next() == Some("Cookie")
+                                })
+                                && value.child_by_field_name("arguments").is_some_and(|args| {
+                                    let mut c = args.walk();
+                                    let nodes: Vec<Node<'a>> =
+                                        args.named_children(&mut c).collect();
+                                    nodes.into_iter().all(|a| self.eval(a, env).is_safe())
+                                })
+                        });
+                    if own_cookie {
+                        env.insert(cookie_marker(&name), Val::Safe);
+                    } else {
+                        env.remove(&cookie_marker(&name));
+                    }
+                    // A fresh array without an initialiser is empty (safe) until a
+                    // call or an element write fills it.
+                    let is_array = self.html
+                        && node
+                            .child_by_field_name("type")
+                            .is_some_and(|t| self.text(t).contains('['))
+                        && !matches!(v, Val::List(_));
+                    if is_array {
+                        env.insert(array_marker(&name), Val::Safe);
+                    } else {
+                        env.remove(&array_marker(&name));
+                    }
+                    env.insert(name, v);
                 }
                 Flow::Next
             }
@@ -1108,7 +1179,12 @@ impl<'a> Interp<'a> {
         } else if matches!(
             op,
             "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" | "instanceof"
-        ) {
+        ) || (self.html
+            && matches!(
+                op,
+                "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | ">>>"
+            ))
+        {
             // A comparison yields a boolean, never the tainted operand.
             Val::Safe
         } else {
@@ -1133,9 +1209,27 @@ impl<'a> Interp<'a> {
             rv = Val::Maybe;
         }
         if left.kind() != "identifier" {
+            // `buf[i] = value` puts the value into the array.
+            if self.html && left.kind() == "array_access" && !rv.is_safe() {
+                if let Some(arr) = left.child_by_field_name("array") {
+                    if arr.kind() == "identifier" {
+                        env.insert(self.text(arr).to_string(), Val::Maybe);
+                    }
+                }
+            }
             return rv;
         }
         let name = self.text(left).to_string();
+        env.remove(&cookie_marker(&name));
+        if env.contains_key(&non_html_marker(&name)) {
+            let nv = if op == "=" {
+                rv.degrade_to_safe()
+            } else {
+                Val::Safe
+            };
+            env.insert(name, nv.clone());
+            return nv;
+        }
         // Only locals are tracked: a field can be changed by any call, so what
         // was assigned to it here proves nothing about what a later read sees.
         if let std::collections::hash_map::Entry::Vacant(slot) = env.entry(name.clone()) {
@@ -1175,8 +1269,13 @@ impl<'a> Interp<'a> {
     fn escape(&mut self, node: Node<'a>, env: &mut Env) {
         if node.kind() == "identifier" {
             let name = self.text(node);
-            if matches!(env.get(name), Some(Val::List(_) | Val::Map(_))) {
-                env.insert(name.to_string(), Val::Maybe);
+            let name = name.to_string();
+            if matches!(env.get(&name), Some(Val::List(_) | Val::Map(_)))
+                // An empty array handed to a call (`reader.read(buffer)`) is
+                // filled there.
+                || (self.html && env.contains_key(&array_marker(&name)))
+            {
+                env.insert(name, Val::Maybe);
             }
         }
     }
@@ -1254,6 +1353,9 @@ impl<'a> Interp<'a> {
         let all_safe = args.iter().all(Val::is_safe);
 
         if self.html && HTML_ENCODERS.contains(&name) {
+            return Val::Safe;
+        }
+        if self.html && self.returns_non_html(node, name, obj_node, &args, env) {
             return Val::Safe;
         }
 
@@ -1888,7 +1990,14 @@ impl<'a> Interp<'a> {
             let mut c = ps.walk();
             for (p, a) in ps.named_children(&mut c).zip(args) {
                 if let Some(n) = p.child_by_field_name("name") {
-                    callee.insert(self.text(n).to_string(), a);
+                    let name = self.text(n).to_string();
+                    let ty = p.child_by_field_name("type").map(|t| self.text(t));
+                    if self.html && ty.is_some_and(is_non_html_type) {
+                        callee.insert(non_html_marker(&name), Val::Safe);
+                        callee.insert(name, Val::Safe);
+                    } else {
+                        callee.insert(name, a);
+                    }
                 }
             }
         }
@@ -1955,6 +2064,11 @@ fn is_static_value_call(receiver: &str, name: &str) -> bool {
         ("String", "valueOf" | "format" | "join")
             | ("Integer", "toString" | "valueOf" | "parseInt")
             | ("Long", "toString" | "valueOf" | "parseLong")
+            | ("Double", "toString" | "valueOf" | "parseDouble")
+            | ("Float", "toString" | "valueOf" | "parseFloat")
+            | ("Short", "toString" | "valueOf" | "parseShort")
+            | ("Byte", "toString" | "valueOf" | "parseByte")
+            | ("Boolean", "toString" | "valueOf" | "parseBoolean")
             | ("Math", _)
     )
 }

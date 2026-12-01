@@ -94,6 +94,9 @@ Set the key of the provider for your model (see [Models](/models/)). The default
 | `redteam-*` | see below | `redteam` mode only. See [Red team an agent](#red-team-an-agent). |
 | `upload` | `true` | Upload to code scanning. Needs `security-events: write`. |
 | `github-token` | the job's token | Token used for the upload. |
+| `findings-url` | none | URL of your shared findings server. With `findings-key`, the findings are also pushed there. See [Push findings to the shared findings server](#push-findings-to-the-shared-findings-server). |
+| `findings-key` | none | A `write:findings` key from a secret. Without it nothing is pushed, for example on pull requests from forks. |
+| `findings-strict` | `false` | Fail the job when the push did not deliver everything. By default a failed push never fails the job. |
 
 List inputs and path inputs use only letters, digits and `. _ / + @ = -`. A path with a space is refused. Rename the file.
 
@@ -722,7 +725,10 @@ zero-security:
     - fetch install.sh de830d7fb45f6ac90a1e0b7bfaa7df8305f3b924f64ecd4f4afbe8ae99baebe4
     - fetch ci/scripts/0-ci-scan.sh e01abf1732d721397fa0dbda6d4d6a8721ba05be243e2568978894d165bab1c9
     - (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
-    - ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh"
+    - code=0; ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh" || code=$?
+    # Optional: push the report to your shared findings server. Set ZERO_FINDINGS_URL and a protected, masked ZERO_FINDINGS_API_KEY (needs a release with `findings push`).
+    - if [ -n "${ZERO_FINDINGS_URL:-}" ] && [ -f scan.json ]; then strict=""; [ "${ZEROCI_FINDINGS_STRICT:-}" != "1" ] || strict="--strict"; if ! 0security findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then echo "findings push needs a release that includes it; skipping the push."; [ -z "$strict" ] || exit 1; else 0security findings push scan.json --commit "$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" --scan-scope diff ${strict:+"$strict"}; fi; fi
+    - exit "$code"
   artifacts:
     when: always
     paths:
@@ -756,6 +762,22 @@ sh ci/rehearsal/bitbucket-cloud.sh
 ```
 
 Run it with `--dry-run` to see the plan without sending anything. The script was run against one Bitbucket Cloud test repository on 2026-11-25 and its five automatic checks passed. That is one workspace; Data Center is not covered. Record the date and the Bitbucket plan in the issue when you run it.
+
+## Push findings to the shared findings server
+
+If you run the shared findings server (see [Collect findings from many repositories](/server-mode/#collect-findings-from-many-repositories)), every CI job and laptop can push its results there with `0security findings push`. Two environment variables switch it on: `ZERO_FINDINGS_URL` and `ZERO_FINDINGS_API_KEY`, a write key from `0security findings keys create <name> --scope write`. Without both, nothing is sent.
+
+```bash
+0security scan . --diff origin/main --format json -o scan.json
+0security findings push scan.json --scan-scope diff
+```
+
+- The repository, source, ref and commit labels come from the CI environment (GitHub, GitLab, Bitbucket, Azure Pipelines, Jenkins) or from git. `--repo`, `--source`, `--ref` and `--commit` override them.
+- Large results are cut into requests under the server's limits. A request that fails is retried with backoff. What the server did not take is kept in a spool folder and sent first on the next push; on runners that start clean each time, point `ZERO_FINDINGS_SPOOL_DIR` at a persistent folder.
+- Each push also records that the repository was scanned: when, with which tool and scanner versions, and how much was scanned (`--scan-scope`). A clean scan counts.
+- A failed push does not fail the build. Add `--strict` to fail it.
+
+In the GitHub Action, set `findings-url` and `findings-key`. In the Bitbucket pipe, the Jenkins library and the other templates that publish through `0-ci-publish.sh`, set `ZERO_FINDINGS_URL` and `ZERO_FINDINGS_API_KEY` on the publish step only, never on the scan step (the pipe refuses a scan step that holds the key). The Jenkins library takes `findingsUrl`, `findingsCredential` and optionally `findingsStrict`. `ZEROCI_FINDINGS_STRICT=1` makes the publish step fail when the push did not deliver. The pinned templates fetch the scripts of the release they pin, so the push is available once the pin is a release that includes `findings push`. In GitLab the job pushes when `ZERO_FINDINGS_URL` is set.
 
 ## Create Jira issues from findings
 

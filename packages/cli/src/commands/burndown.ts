@@ -353,7 +353,7 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
           shared = { ...fixDeps, record: undefined, open: async () => connection.client, startConsole: async () => () => {}, err: json ? err : fixDeps.err };
         }
         try {
-          const report = await runBurndown(options, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: (id, fixOptions) => runFix(id, fixOptions, shared), store, now: Date.now, err });
+          const report = await runBurndown(options, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: async (id, fixOptions) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), shared), store, now: Date.now, err });
           process.stdout.write(`${json ? JSON.stringify(report, null, 2) : renderReport(report)}\n`);
           process.exitCode = report.stoppedReason === BUDGET_SPENT ? 3 : report.totals.failed > 0 || report.stoppedReason || report.items.some(i => i.checksPassing === false) ? 1 : 0;
         } finally { stop?.(); }

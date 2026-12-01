@@ -44,3 +44,5 @@ const signature = sign(null, Buffer.concat([Buffer.from(`0-policy-bundle/1\n${ve
 ```
 
 Keep the private key off the machines that verify.
+
+To push a whole policy (models, budgets, agent limits, fix policy) to CI runners and managed machines, see [Central policy for runners](/central-policy/).
