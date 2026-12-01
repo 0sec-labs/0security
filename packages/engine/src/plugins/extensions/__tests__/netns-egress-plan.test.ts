@@ -5,7 +5,10 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  classifyIpv4,
   createEgressNetns,
+  endpointsFromHosts,
+  parseEgressEndpoint,
   pickFreeBlock,
   resetNetnsEgressState,
   sweepStaleEgressNetns,
@@ -13,7 +16,7 @@ import {
   type NetnsExec,
 } from "../../../sandbox/netns-egress.js";
 
-const BINS = { ip: "/sbin/ip", iptables: "/sbin/iptables", ip6tables: "/sbin/ip6tables", sysctl: "/sbin/sysctl", sudo: "/usr/bin/sudo", setpriv: null };
+const BINS = { ip: "/sbin/ip", iptables: "/sbin/iptables", ip6tables: "/sbin/ip6tables", sysctl: "/sbin/sysctl", sudo: "/usr/bin/sudo", setpriv: "/usr/bin/setpriv" };
 const PROBE = { ok: true, runner: "ip" as const, detail: "works" };
 
 interface Fake { calls: string[]; exec: NetnsExec }
@@ -36,7 +39,7 @@ const fake = (opts: { forward?: string; addrShow?: string; routeShow?: string; n
 };
 
 const create = (f: Fake, extra: Partial<Parameters<typeof createEgressNetns>[0]> = {}) =>
-  createEgressNetns({ endpoints: [{ host: "gw.example", port: 443 }], probe: PROBE, exec: f.exec, bins: BINS, resolve: () => ["203.0.113.5", "203.0.113.6"], random: () => 0.5, sweep: false, ...extra });
+  createEgressNetns({ endpoints: [{ host: "gw.example", port: 443 }], probe: PROBE, exec: f.exec, bins: BINS, ids: { uid: 1000, gid: 1000 }, env: {}, resolve: () => ["203.0.113.5", "203.0.113.6"], random: () => 0.5, sweep: false, ...extra });
 
 const idx = (calls: string[], needle: string | RegExp, from = 0): number =>
   calls.findIndex((c, i) => i >= from && (typeof needle === "string" ? c.includes(needle) : needle.test(c)));
@@ -74,7 +77,7 @@ describe("egress netns command plan", () => {
     const tail = f.calls.slice(idx(f.calls, "disable_ipv6"));
     expect(idx(tail, "iptables -t nat -D POSTROUTING")).toBeLessThan(idx(tail, "link delete"));
     expect(idx(tail, "link delete")).toBeLessThan(idx(tail, "netns delete"));
-    expect(f.calls.some(c => c.includes("ip_forward"))).toBe(false); // never reached the host-wide change
+    expect(f.calls.some(c => c.includes("ip_forward=1"))).toBe(false); // never reached the host-wide change
   });
 
   it("an ip6tables failure is not fatal once the sysctl succeeded", () => {
@@ -90,7 +93,7 @@ describe("egress netns command plan", () => {
     const r = create(f);
     if (!r.ok) throw new Error(r.error);
     const name = r.value.name;
-    expect(name).toMatch(/^0sec-egr-\d+-[0-9a-f]+$/);
+    expect(name).toMatch(/^0sec-egr-\d+-[0-9a-f]+-f0$/); // -f0: ip_forward was off when the run started
     const adds = f.calls.filter(c => /iptables -(I FORWARD|t nat -A POSTROUTING)/.test(c));
     expect(adds).toHaveLength(3);
     for (const a of adds) expect(a).toContain(`--comment ${name}`);
@@ -150,6 +153,122 @@ describe("egress netns command plan", () => {
     expect(r.ok).toBe(true);
     expect(f.calls.some(c => c.startsWith("/usr/bin/sudo -n /sbin/ip netns add"))).toBe(true);
     expect(f.calls.some(c => c.startsWith("/usr/bin/sudo -n /sbin/iptables -I FORWARD"))).toBe(true);
+    if (!r.ok) return;
+    const w = r.value.wrap("/usr/bin/bwrap", ["--x"]);
+    expect(w.file).toBe("/usr/bin/sudo");
+    expect(w.args).toEqual(["-n", "/sbin/ip", "netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--", "/usr/bin/bwrap", "--x"]);
+  });
+
+  it("refuses without setpriv under sudo, before changing anything on the host", () => {
+    const f = fake();
+    const r = create(f, { probe: { ok: true, runner: "sudo", detail: "" }, bins: { ...BINS, setpriv: null } });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/setpriv.*root through sudo/);
+    expect(f.calls).toEqual([]);
+  });
+
+  it("refuses when the program would run as uid 0, with either runner", () => {
+    for (const runner of ["ip", "sudo"] as const) {
+      const f = fake();
+      const r = create(f, { probe: { ok: true, runner, detail: "" }, ids: { uid: 0, gid: 0 } });
+      expect(r.ok, runner).toBe(false);
+      if (!r.ok) expect(r.error).toMatch(/uid 0/);
+      expect(f.calls).toEqual([]);
+    }
+  });
+});
+
+describe("destinations and ports", () => {
+  const refused = (ip: string, env: Record<string, string> = {}) => create(fake(), { resolve: () => [ip], env });
+
+  it("classifies private, link-local and never-allowed ranges", () => {
+    expect(["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "100.64.0.1", "100.127.255.255"].map(classifyIpv4)).toEqual(Array(7).fill("private"));
+    expect(["169.254.169.254", "169.254.0.1"].map(classifyIpv4)).toEqual(["link-local", "link-local"]);
+    expect(["0.0.0.0", "224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255", "198.18.0.1", "192.0.0.8"].map(classifyIpv4)).toEqual(Array(7).fill("never"));
+    expect(["8.8.8.8", "172.32.0.1", "100.128.0.1", "203.0.113.5", "169.255.0.1"].map(classifyIpv4)).toEqual(Array(5).fill("public"));
+  });
+
+  it("refuses loopback, RFC1918, CGNAT, metadata, multicast and reserved addresses, literal or resolved", () => {
+    for (const ip of ["127.0.0.1", "10.0.0.5", "172.20.1.1", "192.168.0.9", "100.64.1.1", "169.254.169.254", "224.0.0.251", "240.0.0.1", "0.0.0.0"]) {
+      const f = fake();
+      const r = create(f, { endpoints: [{ host: ip, port: 443 }], resolve: h => h });
+      expect(r.ok, ip).toBe(false);
+      expect(f.calls.some(c => c.includes("netns add")), ip).toBe(false);
+    }
+    const r = refused("10.0.0.5"); // a name that resolves to a private address
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/ZERO_EGRESS_ALLOW_PRIVATE=1/);
+    const m = refused("169.254.169.254");
+    if (!m.ok) expect(m.error).toMatch(/metadata.*ZERO_EGRESS_ALLOW_LINK_LOCAL=1/);
+  });
+
+  it("refuses a name when any one of its addresses is special", () => {
+    expect(create(fake(), { resolve: () => ["203.0.113.5", "10.0.0.7"] }).ok).toBe(false);
+  });
+
+  it("honours the operator opt-ins, and never for multicast or reserved", () => {
+    expect(refused("10.0.0.5", { ZERO_EGRESS_ALLOW_PRIVATE: "1" }).ok).toBe(true);
+    expect(refused("127.0.0.1", { ZERO_EGRESS_ALLOW_PRIVATE: "1" }).ok).toBe(true);
+    expect(refused("169.254.169.254", { ZERO_EGRESS_ALLOW_PRIVATE: "1" }).ok).toBe(false); // the private opt-in does not cover metadata
+    expect(refused("169.254.169.254", { ZERO_EGRESS_ALLOW_LINK_LOCAL: "1" }).ok).toBe(true);
+    expect(refused("10.0.0.5", { ZERO_EGRESS_ALLOW_LINK_LOCAL: "1" }).ok).toBe(false);
+    for (const ip of ["224.0.0.1", "240.0.0.1"]) expect(refused(ip, { ZERO_EGRESS_ALLOW_PRIVATE: "1", ZERO_EGRESS_ALLOW_LINK_LOCAL: "1" }).ok).toBe(false);
+    expect(refused("10.0.0.5", { ZERO_EGRESS_ALLOW_PRIVATE: "true" }).ok).toBe(false); // exactly "1"
+  });
+
+  it("emits TCP-only rules, one per address and port, and no portless ACCEPT", () => {
+    const f = fake();
+    expect(create(f).ok).toBe(true);
+    const accepts = f.calls.filter(c => c.includes("netns exec") && /iptables -A OUTPUT -d /.test(c));
+    expect(accepts.map(c => c.replace(/^.*iptables /, ""))).toEqual([
+      "-A OUTPUT -d 203.0.113.5 -p tcp --dport 443 -j ACCEPT",
+      "-A OUTPUT -d 203.0.113.6 -p tcp --dport 443 -j ACCEPT",
+    ]);
+  });
+
+  it("refuses an endpoint without a port", () => {
+    const e = parseEgressEndpoint("gw.example");
+    expect(e.ok).toBe(false);
+    if (!e.ok) expect(e.error).toMatch(/needs a TCP port/);
+    expect(endpointsFromHosts(["gw.example:443", "gw2.example"]).ok).toBe(false);
+  });
+});
+
+describe("ip_forward after a crash", () => {
+  const stale = { netnsList: "0sec-egr-4242-aa11bb-f0 (id: 0)\n" };
+  const sweep = (f: Fake, alive: (pid: number) => boolean = () => false) => sweepStaleEgressNetns({ probe: PROBE, exec: f.exec, bins: BINS, isAlive: alive });
+
+  it("a run records the value it found in its name", () => {
+    expect((() => { const r = create(fake({ forward: "1" })); return r.ok ? r.value.name : ""; })()).toMatch(/-f1$/);
+  });
+
+  it("the sweep restores ip_forward=0 after the killed run that turned it on, once nobody holds it", () => {
+    const f = fake(stale);
+    expect(sweep(f)).toEqual(["0sec-egr-4242-aa11bb-f0"]);
+    const del = idx(f.calls, "netns delete 0sec-egr-4242-aa11bb-f0");
+    expect(del).toBeGreaterThanOrEqual(0);
+    expect(idx(f.calls, "/sbin/sysctl -w net.ipv4.ip_forward=0")).toBeGreaterThan(del);
+  });
+
+  it("leaves ip_forward alone when the dead run found it already on", () => {
+    const f = fake({ netnsList: "0sec-egr-4242-aa11bb-f1\n" });
+    sweep(f);
+    expect(f.calls.some(c => c.includes("ip_forward"))).toBe(false);
+  });
+
+  it("leaves ip_forward alone while another run is still alive", () => {
+    const f = fake({ netnsList: "0sec-egr-4242-aa11bb-f0\n0sec-egr-4343-cc22dd-f1\n" });
+    sweep(f, pid => pid === 4343);
+    expect(f.calls.some(c => c.includes("ip_forward"))).toBe(false);
+  });
+
+  it("leaves ip_forward alone while this process holds it", () => {
+    const f = fake(stale);
+    const live = create(f);
+    if (!live.ok) throw new Error(live.error);
+    f.calls.length = 0;
+    sweep(f);
+    expect(f.calls.some(c => c.includes("ip_forward=0"))).toBe(false);
   });
 
   it("does not leave a failed run's subnet reserved", () => {
@@ -197,7 +316,7 @@ describe("startup sweep", () => {
 
   it("removes namespaces, veths and tagged rules of dead processes, and leaves live ones and foreign rules alone", () => {
     const f = fake({ netnsList: "0sec-egr-4242-aa11bb (id: 0)\n0sec-egr-4343-cc22dd (id: 1)\nother-ns\n", rules });
-    const swept = sweepStaleEgressNetns({ probe: PROBE, exec: f.exec, bins: BINS, isAlive: pid => pid === 4343 });
+    const swept = sweepStaleEgressNetns({ probe: PROBE, exec: f.exec, bins: BINS, ids: { uid: 1000, gid: 1000 }, env: {}, isAlive: pid => pid === 4343 });
     expect(swept).toEqual(["0sec-egr-4242-aa11bb"]);
     expect(f.calls.some(c => c.startsWith("/sbin/iptables -D FORWARD -i 0ehdead -m comment --comment 0sec-egr-4242-aa11bb -j ACCEPT"))).toBe(true);
     expect(f.calls.some(c => c.startsWith("/sbin/iptables -t nat -D POSTROUTING -s 10.76.1.0/30"))).toBe(true);
@@ -209,7 +328,7 @@ describe("startup sweep", () => {
 
   it("cleans rules whose namespace is already gone", () => {
     const f = fake({ netnsList: "", rules });
-    expect(sweepStaleEgressNetns({ probe: PROBE, exec: f.exec, bins: BINS, isAlive: () => false })).toEqual(["0sec-egr-4242-aa11bb", "0sec-egr-4343-cc22dd"]);
+    expect(sweepStaleEgressNetns({ probe: PROBE, exec: f.exec, bins: BINS, ids: { uid: 1000, gid: 1000 }, env: {}, isAlive: () => false })).toEqual(["0sec-egr-4242-aa11bb", "0sec-egr-4343-cc22dd"]);
   });
 
   it("runs once per process before the first setup", () => {

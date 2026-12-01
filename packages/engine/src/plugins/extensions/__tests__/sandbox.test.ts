@@ -318,7 +318,7 @@ describe("per-binary program allowlist and host filtering", () => {
     expect(key(["curl"])).not.toBe(key([])); expect(key(["curl"])).not.toBe(key(["curl", "jq"])); expect(key(["jq", "curl"])).toBe(key(["curl", "jq"]));
   });
   it("refuses top-level host-filter keys and network arrays; allowlists belong under network.hosts", () => {
-    for (const bad of [{ network: ["example.com"] }, { hosts: ["example.com"] }, { allowedHosts: ["example.com"] }, { network: true, domains: ["example.com"] }, { network: { hosts: ["*"] } }, { network: { hosts: ["https://x"] } }]) {
+    for (const bad of [{ network: ["example.com"] }, { hosts: ["example.com"] }, { allowedHosts: ["example.com"] }, { network: true, domains: ["example.com"] }, { network: { hosts: ["*"] } }, { network: { hosts: ["https://x"] } }, { network: { hosts: ["model.example"] } }]) {
       const r = parseSandboxDecl(bad); expect(r.ok, JSON.stringify(bad)).toBe(false);
     }
     expect(parseSandboxDecl({ network: true }).ok).toBe(true);
@@ -326,14 +326,51 @@ describe("per-binary program allowlist and host filtering", () => {
   });
   it("puts an allowlist in the approval key so widening hosts asks again", () => {
     const key = (network: unknown) => { const r = parseManifest([{ path: "extension.json", size: 1, executable: false, bytes: Buffer.from(JSON.stringify({ name: "demo", version: "1.0.0", sandbox: { network } })) }]); if (!r.ok) throw new Error(r.error.message); return capabilityKey(capabilitiesOf(r.value)); };
-    expect(key({ hosts: ["a.example"] })).not.toBe(key(true));
-    expect(key({ hosts: ["a.example"] })).not.toBe(key({ hosts: ["a.example", "b.example"] }));
+    expect(key({ hosts: ["a.example:443"] })).not.toBe(key(true));
+    expect(key({ hosts: ["a.example:443"] })).not.toBe(key({ hosts: ["a.example:443", "b.example:443"] }));
   });
   it("refuses a host allowlist when only Seatbelt is available", () => {
     const mac: SandboxStatus = { platform: "darwin", seatbelt: { present: true, path: "/usr/bin/sandbox-exec", usable: true, detail: "works" }, bwrap: { present: false, detail: "Linux only" }, docker: { present: false, detail: "" }, backend: "seatbelt", reason: "" };
     const p = planSandbox(req(decl({ network: { hosts: ["127.0.0.1:9"] } })), { env: {}, status: mac });
     expect(p.kind).toBe("refused");
     if (p.kind === "refused") expect(p.error).toMatch(/Linux network namespace|Seatbelt only supports network on or off/);
+  });
+  describe("an allowlist is never traded for an unrestricted run", () => {
+    const hosts = decl({ network: { hosts: ["gw.example:443"] } });
+    const nodeArgv = [process.execPath, path.join(ext, "scripts", "x.mjs")];
+    const node = { supported: true, flag: "--permission", detail: "" } as const;
+    const expectRefused = (p: ReturnType<typeof planSandbox>, why: RegExp) => { expect(p.kind).toBe("refused"); if (p.kind === "refused") { expect(p.error).toMatch(/network host allowlist/); expect(p.error).toMatch(why); } };
+
+    it("ZERO_SANDBOX=off, for a manifest list and for ZERO_EGRESS_ALLOW", () => {
+      expectRefused(planSandbox(req(hosts), { env: { ZERO_SANDBOX: "off" }, status: ok }), /ZERO_SANDBOX=off/);
+      expectRefused(planSandbox(req(decl()), { env: { ZERO_SANDBOX: "off", ZERO_EGRESS_ALLOW: "gw.example:443" }, status: ok }), /ZERO_EGRESS_ALLOW is set/);
+      expect(planSandbox(req(decl()), { env: { ZERO_SANDBOX: "off" }, status: ok }).kind).toBe("unsandboxed"); // no list asked: unchanged
+    });
+    it("auto with no sandbox block, when ZERO_EGRESS_ALLOW is set", () => {
+      const noDecl = { ...req(decl()), decl: null };
+      expectRefused(planSandbox(noDecl, { env: { ZERO_EGRESS_ALLOW: "gw.example:443" }, status: ok }), /no sandbox block/);
+      expect(planSandbox(noDecl, { env: {}, status: ok }).kind).toBe("unsandboxed");
+    });
+    it("auto with no OS backend, even when node's permission layer exists", () => {
+      for (const mode of ["auto", "require"]) {
+        expectRefused(planSandbox(req(hosts), { env: { ZERO_SANDBOX: mode }, status: noOs }), /no sandbox backend/);
+        expectRefused(planSandbox(req(hosts, nodeArgv), { env: { ZERO_SANDBOX: mode }, status: noOs, nodeSupport: node }), /no sandbox backend/);
+        expectRefused(planSandbox(req(decl({ network: true })), { env: { ZERO_SANDBOX: mode, ZERO_EGRESS_ALLOW: "gw.example:443" }, status: noOs }), /ZERO_EGRESS_ALLOW is set/);
+      }
+      expect(planSandbox(req(decl()), { env: {}, status: noOs }).kind).toBe("unsandboxed");
+    });
+    it("a malformed or portless ZERO_EGRESS_ALLOW, under every mode", () => {
+      for (const mode of ["auto", "require", "off"]) {
+        for (const bad of ["gw.example", "10.0.0.5", "https://gw.example:443", " , "]) {
+          const p = planSandbox(req(decl({ network: true })), { env: { ZERO_SANDBOX: mode, ZERO_EGRESS_ALLOW: bad }, status: ok });
+          expect(p.kind, `${mode} ${bad}`).toBe("refused");
+        }
+      }
+    });
+    it("macOS Seatbelt", () => {
+      const mac: SandboxStatus = { platform: "darwin", seatbelt: { present: true, path: "/usr/bin/sandbox-exec", usable: true, detail: "works" }, bwrap: { present: false, detail: "Linux only" }, docker: { present: false, detail: "" }, backend: "seatbelt", reason: "" };
+      expectRefused(planSandbox(req(decl({ network: true })), { env: { ZERO_EGRESS_ALLOW: "gw.example:443" }, status: mac }), /Seatbelt/);
+    });
   });
   it("mounts only the named program besides interpreters (bubblewrap)", () => {
     const jq = fake("jq"); const p = planSandbox(req(decl({ programs: ["jq"] })), { env: {}, status: ok });

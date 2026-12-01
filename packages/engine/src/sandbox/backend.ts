@@ -14,8 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { bwrapArgs } from "./bwrap.js";
-import { DEFAULT_DECL, describeSandbox, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
-import { createEgressNetns, endpointsFromHosts, parseEgressAllowEnv } from "./netns-egress.js";
+import { DEFAULT_DECL, describeSandbox, networkAllowHosts, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
+import { createEgressNetns, endpointsFromHosts, formatResolvedEgress, parseEgressAllowEnv } from "./netns-egress.js";
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
@@ -153,9 +153,17 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   const env = options.env ?? process.env;
   const m = sandboxMode(env);
   if (!m.ok) return { kind: "refused", error: m.error };
-  if (m.mode === "off") return { kind: "unsandboxed", status: "sandbox: not applied (ZERO_SANDBOX=off)" };
-  if (!req.decl && m.mode === "auto") return { kind: "unsandboxed", status: `sandbox: not applied (${req.label} declares no sandbox block; set ZERO_SANDBOX=require to sandbox it with the strict defaults)` };
+  // An allowlist asked for by the manifest or by ZERO_EGRESS_ALLOW is never traded for an unrestricted run: every path
+  // that would start the process without the Linux netns enforcer refuses instead.
+  const envAllow = parseEgressAllowEnv(env);
+  if (!envAllow.ok) return { kind: "refused", error: envAllow.error };
+  const declHosts = networkAllowHosts((req.decl ?? DEFAULT_DECL).network);
+  const allowlistAsked = declHosts !== null ? "the extension declares network.hosts" : envAllow.value ? "ZERO_EGRESS_ALLOW is set" : "";
+  const noEnforcer = (why: string): SandboxPlan => ({ kind: "refused", error: `cannot start ${req.label}: ${allowlistAsked} (a network host allowlist), but ${why}. Refusing instead of running with the full network` });
+  if (m.mode === "off") return allowlistAsked ? noEnforcer("ZERO_SANDBOX=off applies no sandbox") : { kind: "unsandboxed", status: "sandbox: not applied (ZERO_SANDBOX=off)" };
+  if (!req.decl && m.mode === "auto") return allowlistAsked ? noEnforcer("the extension has no sandbox block, so nothing would enforce it") : { kind: "unsandboxed", status: `sandbox: not applied (${req.label} declares no sandbox block; set ZERO_SANDBOX=require to sandbox it with the strict defaults)` };
   const detected = options.status ?? detectSandbox(undefined, env);
+  if (allowlistAsked && detected.backend !== "bwrap") return noEnforcer(detected.backend === "seatbelt" ? "macOS Seatbelt only supports network on or off; the allowlist needs Linux bubblewrap with a network namespace" : `no sandbox backend is available (${detected.reason}); node's permission layer cannot enforce a host list`);
   const pathEnv = req.env.PATH ?? process.env.PATH ?? "";
   const rawProgram = resolveProgram(req.argv[0] ?? "", pathEnv);
   // Look through `env`, and refuse launchers that could hide node, so the node layer is applied or the run is refused (see launcher.ts).
@@ -216,13 +224,11 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   const limitNote = policy.limits.cpuSeconds || policy.limits.memoryMb ? `, limits ${[policy.limits.cpuSeconds ? `${policy.limits.cpuSeconds}s cpu` : "", policy.limits.memoryMb ? `${policy.limits.memoryMb} MB memory` : ""].filter(Boolean).join(" ")}` : "";
 
   // Operator allowlist (ZERO_EGRESS_ALLOW) narrows a full network declaration; it never widens a tighter host list from the manifest.
-  const envAllow = parseEgressAllowEnv(env);
-  if (!envAllow.ok) { cleanup(); return { kind: "refused", error: envAllow.error }; }
   let allowHosts = policy.allowHosts;
   if (allowHosts === null && policy.network && envAllow.value) {
-    allowHosts = envAllow.value.map(e => e.port === undefined ? e.host : `${e.host}:${e.port}`);
+    allowHosts = envAllow.value.map(e => `${e.host}:${e.port}`);
   } else if (allowHosts && envAllow.value) {
-    const envSet = new Set(envAllow.value.map(e => e.port === undefined ? e.host : `${e.host}:${e.port}`));
+    const envSet = new Set(envAllow.value.map(e => `${e.host}:${e.port}`));
     allowHosts = allowHosts.filter(h => envSet.has(h));
   }
   const policyForRun: ResolvedSandbox = allowHosts === policy.allowHosts ? policy : { ...policy, allowHosts, network: true };
@@ -250,7 +256,7 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
     cmd = wrapped;
     const prevCleanup = cleanup;
     cleanup = (): void => { try { netns.value.destroy(); } catch { /* best effort */ } prevCleanup(); };
-    netNote = `; egress netns ${netns.value.name}`;
+    netNote = `; egress netns ${netns.value.name}, TCP only to ${formatResolvedEgress(netns.value.allowed)}`;
   }
   return { kind: "sandboxed", ...cmd, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1", ...(allowHosts ? { ZERO_SANDBOX_EGRESS: allowHosts.join(",") } : {}) }, status: `sandbox: applied (${describeSandbox(detected.backend, policyForRun)}${nodeNote ? `; ${nodeNote}` : ""}${limitNote}${netNote})`, cleanup };
 }

@@ -189,7 +189,9 @@ Set them inline, for example `env ZERO_LOG_FORMAT=json 0`.
 | `ZERO_SANDBOX_NODE_PERMISSION` | on | Set to `off` to start sandboxed `node` programs without `--permission`. See [Node scripts and servers](/extensions/#node-scripts-and-servers). |
 | `ZERO_SANDBOX_CPU_SECONDS` | unset | CPU time limit for a sandboxed run. |
 | `ZERO_SANDBOX_MEMORY_MB` | unset | Memory limit for a sandboxed run. Linux only. |
-| `ZERO_EGRESS_ALLOW` | unset | Comma-separated `host[:port]` list. Narrows a sandboxed `network: true` extension to those destinations (Linux only; needs root or passwordless sudo). See [Network host allowlist](/extensions/#network-host-allowlist-linux). |
+| `ZERO_EGRESS_ALLOW` | unset | Comma-separated `host:port` list (the port is required; TCP only). Narrows a sandboxed `network: true` extension to those destinations. Linux only; needs root or passwordless sudo with `setpriv`, and 0 must not run as root. A run that cannot enforce it is refused, never run unrestricted. See [Network host allowlist](/extensions/#network-host-allowlist-linux). |
+| `ZERO_EGRESS_ALLOW_PRIVATE` | unset | Set to `1` to let an egress allowlist name loopback, private (RFC1918) and CGNAT addresses. Off by default. |
+| `ZERO_EGRESS_ALLOW_LINK_LOCAL` | unset | Set to `1` to let an egress allowlist name link-local addresses, including the cloud metadata service at `169.254.169.254`. Off by default. Multicast and reserved addresses can never be allowed. |
 
 ### Retries and timeouts
 
