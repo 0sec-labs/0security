@@ -37,7 +37,7 @@ describe("0 findings export", () => {
   });
   it("exports selected findings by prefix as sarif to a file", async () => {
     const h = exportDeps();
-    await runFindingsExport(["abc1"], { format: "sarif", output: "/tmp/f.sarif", dbPath }, h.deps);
+    await runFindingsExport(["abc1"], { format: "sarif", output: "/tmp/f.sarif", dbPath, sarifUnlocated: "repo-root" }, h.deps);
     expect(process.exitCode).toBe(0);
     const sarif = JSON.parse(Buffer.from(h.files.get("/tmp/f.sarif")!).toString("utf8"));
     expect(sarif.runs[0].results).toHaveLength(1);

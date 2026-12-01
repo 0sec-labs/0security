@@ -199,6 +199,11 @@ export const findings = sqliteTable(
      */
     modelVerification: text("modelVerification"),
     /**
+     * JSON `{ recipe?, live? }` from `0 findings verify --live`: the replay recipe and the last live verdict. NULL until
+     * either exists. Separate from `modelVerification`: a live miss never overwrites a code-based verdict.
+     */
+    liveVerification: text("liveVerification"),
+    /**
      * JSON `{ proof?, result? }`: a proposed reproduction recipe (not run) and the harness result from
      * `0 findings reproduce`. NULL until either exists. Additive: old rows are unaffected.
      */

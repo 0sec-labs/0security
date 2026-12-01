@@ -418,7 +418,8 @@ The JSON report has `schemaVersion: 1` and these fields:
 - `status`: `complete`, `partial`, `budget_exhausted`, `timed_out` or `failed`. `partial` means entry points were not reached for a reason other than the budget or time limit. With `--allow-partial`, every early stop is `partial`; `coverage.stoppedBy` says why.
 - With batches: `coverage` (`complete`, `statement`, `entryPoints` and `otherGroups` with `total`, `reviewed`, `pending` and `skipped`, `byKind`, `notReached`, `pendingUnits`) and every batch's `threadIds`.
 - When the scan failed or stopped early: `failure` with a `cause` and a plain `message`, and `error` with the thread's own text. With batches, `coverage.retries` (retries allowed and used, and the cause of each) and `coverage.failures` (the batches that stayed pending, with the cause).
-- `counts` by severity, and the model's closing `summary`.
+- `counts` by severity, and the model's closing `summary`. A finding marked false positive (including the record a scan makes when it looked and found nothing), and a finding accepted or suppressed, stays in `findings` with its `status` and `dismissed: true`, and carries a suppression in SARIF. It is not counted in `counts`, does not fail `--fail-on` and is not annotated by Code Insights. The decision reads the stored status, never the wording of a title: a finding called "No vulnerability disclosure policy" is a finding. `unlocatedFindings` counts findings that cite no file and line.
+- Cost, the same for a scan in batches and a scan in one thread. **`costUsd` is `null` when any thread did not report its cost: `null` is not zero.** Use `costKnown` (a boolean) and `costLowerBoundUsd` (what the threads that did report add up to) instead of treating a missing total as free. The other members: `model`, `partial` (the scan stopped before it reviewed everything), `batches` (`reviewed` of `total`; a scan in one thread is one batch), `budgetUsd` (what the scan could spend) and `spentUsd` (what it has spent in all its runs, `null` when that is not known). `usage` has `costUsd` (the lower bound, exact when `costComplete` is `true`), `inputTokens`, `outputTokens`, `totalTokens` (`tokensComplete` is `false` when a thread reported none) and `threads` (`total`, and how many reported nothing).
 - `warnings`: present when a scan found nothing and its tool calls never named some source files. It lists the files that were not opened. The status stays `complete`: the check reads the commands the model ran, so it can miss a file read by a method it does not recognise. Run the scan again, or use `--passes 2`.
 - `target`: the folder's name, or the git URL without credentials. It is the same on every machine.
 - With `--passes`: `passes` (asked for, finished, failed) and every pass's `threadIds`.
@@ -429,8 +430,16 @@ A finding's `fingerprint` is a hash of its file and first line, so the same plac
 Get the same report later, in any format:
 
 ```bash
-0security findings export --scan <thread id>
+0security findings export --scan <scan id or thread id>
 ```
+
+A scan in batches prints a scan id such as `scan-1a2b3c4d`; `findings export --scan`, `scan --resume` and `scan --coverage` take it, or the id of one of its batch threads, which names the whole scan. Exporting a scan merges the findings of every batch. An id that matches nothing is refused with the scan and thread ids that exist.
+
+SARIF locations are paths relative to the repository, with forward slashes and never an absolute path or the scan's working folder. Every result has a rule id, a level, a message (the description, else the title) and fingerprints. GitHub code scanning needs a location, so a finding that cites no file is left out of the SARIF of `scan` and `findings export` and counted in `runs[0].properties.unlocatedFindings` (and in the JSON and markdown reports). `--sarif-unlocated repo-root` writes it instead at `README.md` line 1, with the result property `syntheticLocation: true`. Line numbers above ten million are dropped.
+
+#### Findings that look like the same flaw
+
+A scan merges two findings only when all of these hold: the same file, overlapping or identical lines, the same category and (when both have one) a shared CWE, alike titles (at least 0.5 similarity with a shared CWE, 0.6 without), and no different parameter or place named after "via", "in" or "through". The place alone never merges two findings, and a different category or CWE never does. The finding that is kept lists the ones it absorbed: `alsoReportedAs` and `mergedFindingIds` in JSON, "Also reported as" in the SARIF message and markdown, and `mergedFindingIds` in the SARIF result properties. `scan --no-dedupe` and `findings export --no-dedupe` keep every finding.
 
 ### Label findings by declared scope
 
@@ -649,6 +658,33 @@ With `--apply`, critical and high findings are never suppressed: a person decide
 The verifier judges the code at the cited place, not the source, algorithm or variable the finding names: a finding that names the wrong source can still be real, and the reasoning then says what the right one is. The verdict also records a confidence (high, medium or low) and whether the finding's claim matches the code, and `findings show` prints both. Verdicts stored earlier have neither. Use them to keep low-confidence false-positive verdicts for a human instead of trusting them. This change has not been measured yet: the benchmark re-run that would show whether it keeps more real findings has not been done, so do not read it as an accuracy gain.
 
 A re-run skips findings that already have a verdict. Add `--force` to check them again. The model can be wrong in both directions, so read the reasoning in `0security findings show` before you rely on a verdict. See [findings verify](/commands/#findings-verify) for budgets and stop rules.
+
+### Replay a finding against a running preview
+
+`findings verify --live` is experimental and sends no model traffic. It replays a finding's replay recipe against a preview, staging or local app and records a live verdict: `confirmed`, `not-reproduced` or `blocked`. The live verdict is stored apart from the code-based one and changes no severity or status. `not-reproduced` means the request ran and the match did not hold; the preview may lack the data, auth or config, so it does not mean false positive. `blocked` means nothing was concluded: the scope guard refused, the request budget ran out, the target answered 429, a redirect left the origin or the target was unreachable.
+
+A recipe is never read from the scanned repository or a SARIF file: only you attach one, with `--recipe`. A recipe is data, not a script: a `GET`, `HEAD` or `OPTIONS` request with a relative path and optional headers, an `expect` matcher (`status`, `body-contains` or `header-equals`), and optional `baseline` and `control` requests. The match must hold on the attack and not on the baseline or control. Other methods, absolute URLs, header injection and oversized values are rejected. A header value may contain `$NAME` or `${NAME}`, alone or inside a larger value, and each is read from your environment at replay time (for example `Authorization: Bearer $ZERO_LIVE_TOKEN` with `ZERO_LIVE_TOKEN=<token>`, or the whole value `$ZERO_LIVE_TOKEN`). Only `ZERO_LIVE_*` variables and the names you list under `allowEnv` in the targets file can be read, in either form; any other name blocks the check, so a recipe cannot send your other secrets to the target. Credential headers (Authorization, Cookie, API key and token headers) must contain a reference and only a short label around it such as `Bearer ` or `session=`, never a literal secret: `Bearer abc` is rejected. `findings show --json` and the web console show only the live verdict, origin, time and the trimmed evidence; the recipe (path, header names, matcher text) stays in the database and is not printed, exported or served. The stored evidence excerpt has every value the run sent (each expanded variable and the whole expanded header), and Authorization, Cookie and Set-Cookie values, removed.
+
+```json
+{ "path": "/api/debug?user=1", "expect": { "type": "body-contains", "text": "session_secret" }, "control": { "path": "/api/debug" } }
+```
+
+List the origins you may test in a targets file, one exact origin each, tagged `preview`, `staging`, `local` or `production`, with an optional `rateLimit` (requests per second, at most 5) and `requestBudget`:
+
+```yaml
+allowEnv: [PREVIEW_BYPASS_TOKEN]   # optional: variables beyond ZERO_LIVE_* that a $NAME header may read
+targets:
+  - origin: https://pr-42-acme.vercel.app
+    kind: preview
+    requestBudget: 20
+```
+
+```bash
+0security findings verify <finding> --live https://pr-42-acme.vercel.app --targets targets.yaml --recipe recipe.json
+0security findings verify --live https://pr-42-acme.vercel.app --targets targets.yaml --acknowledge-host pr-42-acme.vercel.app
+```
+
+`--recipe` attaches the recipe to one finding first; the second form replays every finding that has one. The URL's origin must equal a listed origin. A public host also needs `--acknowledge-host <host>`, typed for this run, even though the file lists it; local and private hosts do not. A `production` target is refused unless you type its host for this run with `--allow-production <host>`. Link-local and metadata addresses are always refused, a redirect to another origin is refused (the check is blocked), the connection goes to the address that was vetted so a DNS change cannot redirect it. A preview can share a database or third-party API with production, so even a `GET` can have side effects: use previews with disposable data.
 
 ## Scan, then verify
 

@@ -28,17 +28,16 @@ describe("checkSarifForConsumers on 0's own output", () => {
     expect(result.rules).toBe(2);
   });
 
-  it("warns that an absolute scan root gives file URIs that code scanning cannot map to the repository", () => {
+  it("writes repo-relative URIs even when the scan root is absolute, so there is nothing to warn about", () => {
     const result = check(report("/home/runner/work/app/app", located));
     expect(result.errors).toEqual([]);
-    expect(result.warnings).toHaveLength(2);
-    expect(result.warnings[0]).toContain("not relative to the repository");
+    expect(result.warnings).toEqual([]);
   });
 
-  it("warns about a finding with no cited file: it has no line for a viewer", () => {
+  it("warns about a finding with no cited file: it has no location for a viewer", () => {
     const result = check(report(".", [finding("c")]));
     expect(result.errors).toEqual([]);
-    expect(result.warnings.join("\n")).toContain("no region");
+    expect(result.warnings.join("\n")).toContain("no location");
   });
 
   it("warns that review-check results carry no location", () => {

@@ -416,8 +416,8 @@ describe("runScan with several passes", () => {
   it("runs the passes, splits the budget between them and merges what they found", async () => {
     const { deps, created, out } = multi({
       t1: [finding("a1", "SQL injection in users", "high", "src/users.ts", 10), finding("b1", "Path traversal", "high", "src/files.ts", 5)],
-      t2: [finding("a2", "User id reaches a query", "critical", "src/users.ts", 11)],
-      t3: [finding("a3", "Query built from the id", "medium", "src/users.ts", 12), finding("c3", "Open redirect", "medium", "src/go.ts", 3)],
+      t2: [finding("a2", "SQL injection in users", "critical", "src/users.ts", 10)],
+      t3: [finding("a3", "SQL injection in users", "medium", "src/users.ts", 10), finding("c3", "Open redirect", "medium", "src/go.ts", 3)],
     });
     await runScan(folder(), options({ passes: "3", budget: "6" }), deps);
     expect(created).toHaveLength(3);

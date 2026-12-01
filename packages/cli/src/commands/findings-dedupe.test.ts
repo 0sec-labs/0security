@@ -7,10 +7,10 @@ const group = (fingerprint: string, row: Partial<GroupRow> & { path?: string; st
 });
 
 describe("foldSimilarGroups", () => {
-  it("folds the same flaw found by two runs, summing the hits, and keeps the first group", () => {
+  it("folds the same flaw found by two runs under a near-identical title, summing the hits, and keeps the first group", () => {
     const folded = foldSimilarGroups([
       group("a", { title: "Unauthenticated debug endpoint exposes plaintext passwords", category: "information-disclosure", path: "api_views/users.py", start: 24, end: 25 }, 2, 2),
-      group("b", { title: "Public debug endpoint discloses every user's plaintext password", category: "information-disclosure", path: "api_views/users.py", start: 24, end: 25 }, 3, 1),
+      group("b", { title: "Public debug endpoint exposes the plaintext passwords", category: "information-disclosure", path: "api_views/users.py", start: 24, end: 25 }, 3, 1),
     ]);
     expect(folded).toHaveLength(1);
     expect(folded[0]).toMatchObject({ fingerprint: "a", count: 5, scans: 3, similar: 1 });

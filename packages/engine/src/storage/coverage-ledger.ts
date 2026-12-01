@@ -151,6 +151,17 @@ export class CoverageLedger {
     return row ? scanFromRow(row) : undefined;
   }
 
+  /** The newest scans first, for a message that lists what can be named. */
+  recentScans(limit = 8): LedgerScan[] {
+    return (this.#db.prepare("SELECT * FROM coverage_scans ORDER BY createdAt DESC, rowid DESC LIMIT ?").all(limit) as Row[]).map(scanFromRow);
+  }
+
+  /** The scan that has this thread among its threads, if any: a thread id names its batched scan. */
+  scanOfThread(threadId: string): LedgerScan | undefined {
+    for (const scan of this.recentScans(500)) if (scan.threadIds.includes(threadId)) return scan;
+    return undefined;
+  }
+
   units(scanId: string, status?: CoverageStatus): LedgerUnit[] {
     const rows = status
       ? this.#db.prepare("SELECT * FROM coverage_units WHERE scanId = ? AND status = ? ORDER BY batch, path, COALESCE(startLine,0), unitId").all(scanId, status)

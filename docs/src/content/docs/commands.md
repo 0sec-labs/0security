@@ -219,6 +219,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--force` | — | With --resume: continue even though the folder's git HEAD changed |
 | `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON |
 | `--allow-partial` | — | Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial |
+| `--no-dedupe` | — | Keep every finding: do not merge findings that look like the same flaw reported twice |
+| `--sarif-unlocated <mode>` | `skip` | SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic) |
 | `--plan` | — | List the entry points, the batches and a rough cost range for the folder, then exit; calls no model and writes nothing |
 | `--min-coverage <percent>` | — | Refuse to start (exit 1, before any model call or spend) when fewer than this share (0 to 100) of the source files are covered by units: files too large, past the unit limit or unreadable do not count. Default: off. Narrow with --scope or raise the limits. --plan shows the same facts and the verdict |
 | `--tiers <file>` | — | An operator's tier map (YAML or JSON) that sets the budget, batches and skill for this repository, or skips it. Default: scan-tiers.yaml\|yml\|json in the 0 state folder. Never read from the scanned folder on its own; in CI read it from the base branch |
@@ -2899,6 +2901,8 @@ A true-positive verdict also stores the finding's root cause and starts a hunt f
 
 Verify reads files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
+With `--live <url> --targets <file>` no model runs. Each finding that has a replay recipe (`--recipe <file>` attaches one) gets a baseline, an attack and a control request through the scoped fetch, limited by the listed target's `requestBudget` and `rateLimit`, and a live verdict (`confirmed`, `not-reproduced` or `blocked`) stored apart from the code-based verdict. The URL must match an origin in the targets file exactly; a public host needs `--acknowledge-host` with the typed host for this run; a `production` target needs `--allow-production` with the typed host. Exit code 1 when any finding is blocked. See [Replay a finding against a running preview](/findings/#replay-a-finding-against-a-running-preview).
+
 Exit codes:
 
 - 0: done
@@ -2925,6 +2929,11 @@ Exit codes:
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant hunt, in USD |
+| `--live <url>` | — | Instead of the code check, replay each finding's recipe against this running preview (GET, HEAD, OPTIONS only; no model) and record a live verdict; needs --targets |
+| `--targets <file>` | — | With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production |
+| `--allow-production <host>` | — | With --live: name a production target for this run by typing its exact host; production is refused otherwise |
+| `--acknowledge-host <host>` | — | With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag |
+| `--recipe <file>` | — | With --live and one finding: attach this JSON replay recipe to the finding first |
 | `--dry-run` | — | List what would be checked and skipped; change nothing |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
@@ -3052,7 +3061,7 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--scan <id>` | — | Export every finding of this scan instead of selected IDs |
+| `--scan <id>` | — | Export every finding of this scan (a scan id such as scan-1a2b3c4d, or a thread id) instead of selected IDs; a batched scan merges all its batches |
 | `--format <format>` | `json` | json, md, sarif, html, pdf, defectdojo or sheet (a folder with review.csv, findings, run facts and a README; needs -o &lt;folder&gt;) |
 | `-o, --output <file>` | — | Write to a file instead of stdout; for --format sheet, the folder |
 | `--source <folder>` | — | With --format sheet: the repository folder, for its commit and relative paths |
@@ -3061,6 +3070,8 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 | `--category <category>` | — | With no IDs: only this category |
 | `--status <status>` | — | With no IDs: only this status |
 | `--triage <triage>` | — | With no IDs: only this triage state |
+| `--no-dedupe` | — | With --scan: keep every finding of a batched scan, do not merge findings that look like the same flaw |
+| `--sarif-unlocated <mode>` | `skip` | SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic) |
 | `--db-path <path>` | — | Path to SQLite database |
 | `--context <file>` | — | Business context file (JSON): order findings by what matters to you, with the reason shown. Defaults to the file set with `0security config set findingsContext` |
 | `--repository <name>` | — | Repository name the context rules are matched against (default: the git remote of the current folder) |

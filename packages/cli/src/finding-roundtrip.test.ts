@@ -43,7 +43,8 @@ function seed(): string {
 async function exportAs(dbPath: string, format: "json" | "sarif"): Promise<any> {
   let body = "";
   const deps: FindingsExportDeps = { out: () => {}, err: () => {}, writeBytes: () => {}, writeStdout: bytes => { body = new TextDecoder().decode(bytes); }, contextLoad: { settings: { findingsContext: "" } } };
-  await runFindingsExport([], { format, dbPath }, deps);
+  // These findings cite no file; repo-root keeps them in the SARIF (the default leaves them out and counts them).
+  await runFindingsExport([], { format, dbPath, sarifUnlocated: "repo-root" }, deps);
   return JSON.parse(body);
 }
 
