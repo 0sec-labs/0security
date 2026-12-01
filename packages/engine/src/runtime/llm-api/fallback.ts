@@ -9,6 +9,12 @@ export interface FallbackEntry {
   model: string;
 }
 
+export const FALLBACK_PROVIDERS: Readonly<Record<string, true>> = {
+  openrouter: true, anthropic: true, openai: true, azure: true, deepseek: true,
+  "chatgpt-codex": true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true,
+  together: true, bedrock: true,
+};
+
 /**
  * Parse the `ZERO_LLM_FALLBACK` env var into an ordered chain. Returns
  * the empty array when the env var is absent, empty, or every entry is
@@ -18,11 +24,6 @@ export function parseLlmFallbackChain(env: Readonly<NodeJS.ProcessEnv> = process
   const raw = env["ZERO_LLM_FALLBACK"];
   if (!raw || raw.trim().length === 0) return [];
   const entries: FallbackEntry[] = [];
-  const VALID_PROVIDERS: Record<string, true> = {
-    openrouter: true, anthropic: true, openai: true, azure: true, deepseek: true,
-    "chatgpt-codex": true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true,
-    together: true, bedrock: true,
-  };
   for (const part of raw.split(",")) {
     const trimmed = part.trim();
     if (!trimmed) continue;
@@ -37,7 +38,7 @@ export function parseLlmFallbackChain(env: Readonly<NodeJS.ProcessEnv> = process
     }
     const provider = trimmed.slice(0, colonIdx) as ApiProvider;
     const model = trimmed.slice(colonIdx + 1).trim();
-    if (!VALID_PROVIDERS[provider]) {
+    if (!FALLBACK_PROVIDERS[provider]) {
       diag.warn(
         "fallback_chain_unknown_provider",
         `ZERO_LLM_FALLBACK: unknown provider "${provider}" in "${trimmed}"`,

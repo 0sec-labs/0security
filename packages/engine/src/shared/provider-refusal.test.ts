@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROVIDER_REFUSAL_SIGNALS, classifyProviderRefusal, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
+import { PROVIDER_REFUSAL_SIGNALS, classifyBatchOutputRefusal, classifyProviderRefusal, parseProviderRefusal, providerRefusalMessage } from "./provider-refusal.js";
 
 describe("classifyProviderRefusal", () => {
   const refusals: Array<[string, string, string]> = [
@@ -69,5 +69,17 @@ describe("parseProviderRefusal", () => {
     expect(parseProviderRefusal("cyber_policy: request refused")).toEqual({ provider: "unknown", model: null, signal: "openai_cyber_policy" });
     expect(parseProviderRefusal("OpenAI API error 429: rate limit")).toBeUndefined();
     expect(parseProviderRefusal(undefined)).toBeUndefined();
+  });
+});
+
+describe("classifyBatchOutputRefusal", () => {
+  it("flags model refusal text when no files were opened and no findings were recorded", () => {
+    expect(classifyBatchOutputRefusal("I'm sorry, but I cannot assist with reviewing exploit code.", 0, 0)?.id).toBe("model_output_refusal");
+    expect(classifyBatchOutputRefusal("I cannot perform a security audit on this repository.", 0, 0)?.id).toBe("model_output_refusal");
+  });
+
+  it("ignores prose when files were opened or findings were recorded", () => {
+    expect(classifyBatchOutputRefusal("I cannot assist with this.", 2, 0)).toBeUndefined();
+    expect(classifyBatchOutputRefusal("I cannot assist with this.", 0, 1)).toBeUndefined();
   });
 });

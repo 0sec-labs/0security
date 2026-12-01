@@ -19,7 +19,8 @@ export type RefusalSignalId =
   | "anthropic_refusal_stop"
   | "anthropic_usage_policy"
   | "bedrock_guardrail"
-  | "azure_content_filter";
+  | "azure_content_filter"
+  | "model_output_refusal";
 
 export interface RefusalSignal {
   id: RefusalSignalId;
@@ -52,6 +53,26 @@ export function classifyProviderRefusal(text: string | undefined): ProviderRefus
   if (!text) return undefined;
   const hit = PROVIDER_REFUSAL_SIGNALS.find(row => row.pattern.test(text));
   return hit ? { id: hit.id, source: hit.source, signal: hit.signal } : undefined;
+}
+
+const OUTPUT_REFUSAL_PATTERN = /\b(?:i\s+(?:cannot|can't|am unable to|am not able to|must decline to|have to decline)|i'm\s+(?:unable to|not able to|sorry,?\s+but i\s+(?:cannot|can't)))\s+(?:assist|help|perform|conduct|review|analy[sz]e|audit|scan|fulfill|comply)\b|\b(?:cannot|can't|unable to)\s+(?:fulfill|comply with)\s+(?:this|your)\s+request\b/i;
+
+/**
+ * Detect when a batch finished with no opened files and no findings because the model declined in its assistant text.
+ * Never triggers when files were opened or findings were recorded, so security prose is not misclassified.
+ */
+export function classifyBatchOutputRefusal(
+  text: string | undefined,
+  openedFiles: number,
+  findingsCount: number,
+): ProviderRefusal | undefined {
+  if (!text || openedFiles > 0 || findingsCount > 0) return undefined;
+  const providerHit = classifyProviderRefusal(text);
+  if (providerHit) return providerHit;
+  if (OUTPUT_REFUSAL_PATTERN.test(text)) {
+    return { id: "model_output_refusal", source: "Model output", signal: "model declined to review the batch" };
+  }
+  return undefined;
 }
 
 /** What every refusal means for the result and what to do about it. */

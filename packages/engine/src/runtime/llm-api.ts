@@ -25,6 +25,7 @@ export {
 } from "./llm-api/startup-log.js";
 export {
   parseLlmFallbackChain,
+  FALLBACK_PROVIDERS,
   type ApiProviderConnection,
   resolveFailoverProvider,
   __resetFallbackChainForTests,

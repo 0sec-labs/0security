@@ -209,6 +209,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--skill <id>` | `scan` | Skill that holds the scan method |
 | `--model <model>` | — | Model for the scan thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
 | `--provider <id>` | — | Explicit model provider for this scan (use with --model) |
+| `--fallback-model <model>` | — | Opt in: re-run the batches the model provider refused, once, on this model (provider:model, split at the first colon, or a bare model on the scan's provider). The provider needs credentials configured. Spends only the remaining --budget |
+| `--rerun-refused` | — | Opt in: re-run the refused batches, once, on the first entry of ZERO_LLM_FALLBACK, within the remaining --budget. Without this or --fallback-model, 0 never switches models |
 | `--reasoning <effort>` | — | Reasoning effort for a model that supports it |
 | `--batches <mode>` | `auto` | auto reviews a large folder in batches, one thread per group of entry points, and records what each batch covered; on always does; off keeps one thread |
 | `--codeowners <file>` | — | Group batches by an operator-provided CODEOWNERS file as well as build module; reads no ownership file automatically and never skips unowned code |
