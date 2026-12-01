@@ -1,4 +1,9 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { VERSION } from "../shared/index.js";
+import { classifyAddress } from "../policy/scoped-target.js";
 import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./llm-api/provider-config.js";
 
 /**
@@ -57,8 +62,19 @@ export interface WorkbenchProviderBrokerOptions {
   wireApi?: WireApi;
   limits?: Partial<WorkbenchProviderLimits>;
   signal?: AbortSignal;
+  /**
+   * Explicit operator opt-in to an https gateway on a loopback or private
+   * network (for example a local LiteLLM). Off by default. Link-local and
+   * cloud-metadata addresses are refused even with this set.
+   */
+  allowLocalUpstream?: boolean;
   /** Dependency injection for qualification; never obtained from a guest. */
   fetchImpl?: typeof fetch;
+  /**
+   * Replaces DNS for the resolved-address check. When `fetchImpl` is injected
+   * and this is not, only the literal host is checked (no real network exists).
+   */
+  resolveHost?: (hostname: string) => Promise<string[]>;
 }
 export interface WorkbenchProviderBroker {
   readonly grant: WorkbenchProviderGrant;
@@ -74,6 +90,21 @@ export const DEFAULT_WORKBENCH_PROVIDER_LIMITS: Readonly<WorkbenchProviderLimits
 const RESPONSES_BODY_KEYS = new Set(["model", "input", "instructions", "store", "stream", "reasoning", "include", "tools", "tool_choice", "parallel_tool_calls", "context_management", "max_output_tokens", "temperature", "top_p", "metadata", "text", "access_programs"]);
 const CHAT_COMPLETIONS_BODY_KEYS = new Set(["model", "messages", "stream", "tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p", "max_tokens", "max_completion_tokens", "response_format", "n", "stop", "presence_penalty", "frequency_penalty", "user", "seed", "logit_bias", "logprobs", "top_logprobs", "stream_options"]);
 const ANTHROPIC_BODY_KEYS = new Set(["model", "messages", "system", "stream", "tools", "tool_choice", "temperature", "top_p", "top_k", "max_tokens", "stop_sequences", "metadata", "thinking", "reasoning_effort"]);
+
+/** Output-token ceiling the broker forwards; a guest cannot ask for an unbounded generation. */
+export const WORKBENCH_MAX_OUTPUT_TOKENS = 131_072;
+const MAX_STOP_ENTRIES = 16, MAX_STOP_LENGTH = 256;
+const TOKEN_CEILING_KEYS = ["max_tokens", "max_completion_tokens", "max_output_tokens"] as const;
+const SAFE_TOOL_TYPES = new Set(["function", "custom"]);
+const CHAT_MESSAGE_KEYS = new Set(["role", "content", "name", "tool_calls", "tool_call_id", "reasoning_content", "reasoning", "refusal"]);
+const TEXT_PART_KEYS = new Set(["type", "text", "cache_control"]);
+const ANTHROPIC_BLOCK_KEYS: Record<string, Set<string>> = {
+  text: TEXT_PART_KEYS,
+  tool_use: new Set(["type", "id", "name", "input", "cache_control"]),
+  tool_result: new Set(["type", "tool_use_id", "content", "is_error", "cache_control"]),
+  thinking: new Set(["type", "thinking", "signature"]),
+  redacted_thinking: new Set(["type", "data"]),
+};
 
 type BrokerWire = "responses" | "chat_completions" | "anthropic_messages";
 
@@ -116,18 +147,74 @@ function assertHttpsUpstream(url: URL, provider: WorkbenchBrokerProvider): void 
   }
 }
 
-function resolveUpstreamUrl(provider: WorkbenchBrokerProvider, baseUrl: string | undefined, wire: BrokerWire): string {
-  if (provider === "chatgpt-codex") return CODEX_API_ENDPOINT;
+function checkAddress(address: string, allowLocal: boolean): void {
+  const kind = classifyAddress(address);
+  if (kind === "blocked" || (kind !== "public" && !allowLocal)) {
+    throw new Error("Provider broker upstream must not be a private, loopback, link-local or metadata host");
+  }
+}
+
+/** Literal-host check, run at grant time. Names are resolved per request by `assertResolvedUpstream`. */
+function assertPublicLiteralHost(url: URL, allowLocal: boolean): void {
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (isIP(host)) { checkAddress(host, allowLocal); return; }
+  if (!allowLocal && (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal"))) {
+    throw new Error("Provider broker upstream must not be a private, loopback, link-local or metadata host");
+  }
+}
+
+/** Every resolved address must pass; returns the first one so the connection can be pinned to it. */
+async function assertResolvedUpstream(url: URL, allowLocal: boolean, resolve: (hostname: string) => Promise<string[]>): Promise<string> {
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (isIP(host)) return host; // already judged at grant time
+  const addresses = await resolve(host);
+  if (!addresses.length) throw new Error("Provider upstream did not resolve");
+  for (const address of addresses) checkAddress(address, allowLocal);
+  return addresses[0]!;
+}
+
+/**
+ * Default transport: connects to the address that was just validated, never re-resolving the
+ * name, while keeping the Host header and TLS server name of the configured host. Redirects are errors.
+ */
+function pinnedFetch(address: string): typeof fetch {
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const hostname = url.hostname.replace(/^\[|\]$/g, "");
+    const body = typeof init.body === "string" ? Buffer.from(init.body) : undefined;
+    const headers = Object.fromEntries(new Headers(init.headers)); delete headers["host"];
+    return new Promise<Response>((resolve, reject) => {
+      const outgoing = httpsRequest({
+        hostname: address, port: url.port || 443, path: url.pathname + url.search, method: init.method ?? "POST", agent: false, family: isIP(address),
+        servername: isIP(hostname) ? undefined : hostname,
+        headers: { ...headers, host: url.host, ...(body ? { "content-length": String(body.length) } : {}) },
+        ...(init.signal ? { signal: init.signal } : {}),
+      }, message => {
+        const status = message.statusCode ?? 0;
+        if (status >= 300 && status < 400) { message.destroy(); reject(new Error("redirect refused")); return; }
+        const responseHeaders = new Headers();
+        for (const [name, value] of Object.entries(message.headers)) if (value !== undefined) responseHeaders.set(name, Array.isArray(value) ? value.join(", ") : value);
+        resolve(new Response([101, 204, 205, 304].includes(status) ? null : Readable.toWeb(message) as unknown as ReadableStream, { status, headers: responseHeaders }));
+      });
+      outgoing.once("error", reject);
+      outgoing.end(body);
+    });
+  }) as typeof fetch;
+}
+
+const SUFFIX: Record<BrokerWire, string> = { responses: "/responses", chat_completions: "/chat/completions", anthropic_messages: "/v1/messages" };
+
+function resolveUpstreamUrl(provider: WorkbenchBrokerProvider, baseUrl: string | undefined, wire: BrokerWire, allowLocal = false): URL {
+  if (provider === "chatgpt-codex") return new URL(CODEX_API_ENDPOINT);
   if (!baseUrl || typeof baseUrl !== "string") throw new Error("Host provider broker requires a captured upstream base URL");
   let root: URL;
   try { root = new URL(baseUrl); } catch { throw new Error("Invalid host provider upstream URL"); }
   assertHttpsUpstream(root, provider);
-  const trimmed = baseUrl.replace(/\/+$/, "");
-  if (wire === "anthropic_messages") {
-    return provider === "opencode" ? `${trimmed}/messages` : `${trimmed}/v1/messages`;
-  }
-  if (wire === "responses") return `${trimmed}/responses`;
-  return `${trimmed}/chat/completions`;
+  assertPublicLiteralHost(root, allowLocal);
+  // Set the path and keep the query (Azure's ?api-version=) separate.
+  const suffix = wire === "anthropic_messages" && provider === "opencode" ? "/messages" : SUFFIX[wire];
+  root.pathname = root.pathname.replace(/\/+$/, "") + suffix;
+  return root;
 }
 
 function buildUpstreamHeaders(
@@ -170,6 +257,77 @@ function buildUpstreamHeaders(
   return headers;
 }
 
+function assertTools(tools: unknown): void {
+  const refuse = () => { throw new Error("Provider broker refuses hosted tools and external tool destinations"); };
+  if (tools === undefined) return;
+  if (!Array.isArray(tools)) refuse();
+  for (const tool of tools as unknown[]) {
+    if (!record(tool)) return refuse();
+    if (tool.type !== undefined && !(typeof tool.type === "string" && SAFE_TOOL_TYPES.has(tool.type))) refuse();
+    if (tool.server_url !== undefined || tool.url !== undefined || tool.server_label !== undefined) refuse();
+  }
+}
+
+function assertTextParts(content: unknown, allowed: Set<string> = TEXT_PART_KEYS): void {
+  const refuse = () => { throw new Error("Provider broker permits text content only"); };
+  if (typeof content === "string") return;
+  if (!Array.isArray(content)) return refuse();
+  for (const part of content) {
+    if (!record(part) || part.type !== "text" || typeof part.text !== "string" || Object.keys(part).some(key => !allowed.has(key))) refuse();
+  }
+}
+
+function assertChatMessages(messages: unknown[]): void {
+  const refuse = () => { throw new Error("Provider broker permits text content only"); };
+  for (const message of messages) {
+    if (!record(message) || typeof message.role !== "string" || Object.keys(message).some(key => !CHAT_MESSAGE_KEYS.has(key))) return refuse();
+    if (message.content !== undefined && message.content !== null) assertTextParts(message.content);
+    if (message.tool_calls !== undefined) {
+      if (!Array.isArray(message.tool_calls)) return refuse();
+      for (const call of message.tool_calls) {
+        if (!record(call) || (call.type !== undefined && call.type !== "function") || !record(call.function) || typeof call.function.name !== "string" ||
+          (call.function.arguments !== undefined && typeof call.function.arguments !== "string") ||
+          Object.keys(call).some(key => !["id", "type", "index", "function"].includes(key))) return refuse();
+      }
+    }
+  }
+}
+
+function assertAnthropicMessages(messages: unknown[], system: unknown): void {
+  const refuse = () => { throw new Error("Provider broker permits text content only"); };
+  if (system !== undefined) assertTextParts(system);
+  for (const message of messages) {
+    if (!record(message) || typeof message.role !== "string" || Object.keys(message).some(key => key !== "role" && key !== "content")) return refuse();
+    if (typeof message.content === "string") continue;
+    if (!Array.isArray(message.content)) return refuse();
+    for (const block of message.content) {
+      const allowed = record(block) && typeof block.type === "string" ? ANTHROPIC_BLOCK_KEYS[block.type] : undefined;
+      if (!record(block) || !allowed || Object.keys(block).some(key => !allowed.has(key))) return refuse();
+      if (block.type === "text" && typeof block.text !== "string") return refuse();
+      if (block.type === "tool_result" && block.content !== undefined) assertTextParts(block.content);
+    }
+  }
+}
+
+function assertCeilings(body: Record<string, unknown>): void {
+  for (const key of TOKEN_CEILING_KEYS) {
+    const value = body[key];
+    if (value !== undefined && (!Number.isSafeInteger(value) || (value as number) < 1 || (value as number) > WORKBENCH_MAX_OUTPUT_TOKENS)) {
+      throw new Error(`Provider broker caps ${key} at ${WORKBENCH_MAX_OUTPUT_TOKENS}`);
+    }
+  }
+  if (body.n !== undefined && body.n !== 1) throw new Error("Provider broker permits n=1 only");
+  if (body.logit_bias !== undefined) throw new Error("Provider broker refuses logit_bias");
+  for (const key of ["stop", "stop_sequences"]) {
+    const stop = body[key];
+    if (stop === undefined || stop === null) continue;
+    const list = Array.isArray(stop) ? stop : [stop];
+    if (list.length > MAX_STOP_ENTRIES || list.some(entry => typeof entry !== "string" || entry.length > MAX_STOP_LENGTH)) {
+      throw new Error("Provider broker bounds stop sequences");
+    }
+  }
+}
+
 function validateBody(body: Record<string, unknown>, request: WorkbenchProviderRequest, wire: BrokerWire): void {
   const keys = wire === "responses" ? RESPONSES_BODY_KEYS
     : wire === "anthropic_messages" ? ANTHROPIC_BODY_KEYS
@@ -178,12 +336,11 @@ function validateBody(body: Record<string, unknown>, request: WorkbenchProviderR
     throw new Error("Provider broker permits only allowlisted request fields");
   }
   if (body.model !== request.model) throw new Error("Provider or model is not granted to this workbench");
+  assertCeilings(body);
+  assertTools(body.tools);
   if (wire === "responses") {
     if (body.store !== false || body.stream !== true || typeof body.instructions !== "string" || !Array.isArray(body.input)) {
       throw new Error("Provider broker permits only stateless streamed Responses requests");
-    }
-    if (body.tools !== undefined && (!Array.isArray(body.tools) || body.tools.some(tool => !record(tool) || tool.type !== "function"))) {
-      throw new Error("Provider broker refuses hosted tools and external tool destinations");
     }
     for (const item of body.input) {
       if (!record(item) || (item.type !== undefined && !["message", "function_call", "function_call_output", "reasoning", "compaction"].includes(String(item.type)))) {
@@ -191,6 +348,11 @@ function validateBody(body: Record<string, unknown>, request: WorkbenchProviderR
       }
       if (item.content !== undefined && (!Array.isArray(item.content) || item.content.some(part => !record(part) || !["input_text", "output_text"].includes(String(part.type)) || typeof part.text !== "string"))) {
         throw new Error("Provider broker permits text input only");
+      }
+      if (item.output !== undefined && typeof item.output !== "string") {
+        if (!Array.isArray(item.output) || item.output.some(part => !record(part) || !["input_text", "output_text"].includes(String(part.type)) || typeof part.text !== "string")) {
+          throw new Error("Provider broker permits text input only");
+        }
       }
     }
     return;
@@ -200,18 +362,10 @@ function validateBody(body: Record<string, unknown>, request: WorkbenchProviderR
     if (!Array.isArray(body.messages) || typeof body.max_tokens !== "number") {
       throw new Error("Provider broker permits only streamed Anthropic Messages requests");
     }
-  } else if (!Array.isArray(body.messages)) {
-    throw new Error("Provider broker permits only streamed chat-completions requests");
-  }
-  if (body.tools !== undefined) {
-    if (!Array.isArray(body.tools)) throw new Error("Provider broker refuses hosted tools and external tool destinations");
-    for (const tool of body.tools) {
-      if (!record(tool)) throw new Error("Provider broker refuses hosted tools and external tool destinations");
-      const type = String(tool.type ?? "function");
-      if (type === "mcp" || type === "web_search" || typeof tool.server_url === "string" || typeof tool.url === "string") {
-        throw new Error("Provider broker refuses hosted tools and external tool destinations");
-      }
-    }
+    assertAnthropicMessages(body.messages, body.system);
+  } else {
+    if (!Array.isArray(body.messages)) throw new Error("Provider broker permits only streamed chat-completions requests");
+    assertChatMessages(body.messages);
   }
 }
 
@@ -237,10 +391,39 @@ async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T
   });
 }
 
+/** Spellings of a secret an upstream might echo inside JSON, a URL or base64 text. */
+export function secretVariants(secret: string): string[] {
+  const out = new Set<string>([secret]);
+  if (secret.length < 4) return [...out];
+  out.add(JSON.stringify(secret).slice(1, -1));
+  for (const encoded of [encodeURIComponent(secret), encodeURI(secret)]) {
+    out.add(encoded);
+    out.add(encoded.replace(/%[0-9A-F]{2}/g, escape => escape.toLowerCase()));
+  }
+  const bytes = Buffer.from(secret, "utf8");
+  // Base64 of the secret at each of the three byte alignments it can have inside a longer string.
+  for (let pad = 0; pad < 3; pad++) {
+    const full = Buffer.concat([Buffer.alloc(pad), bytes]).toString("base64");
+    const lead = [0, 2, 3][pad]!;
+    const core = full.replace(/=+$/, "");
+    const trimmed = core.slice(lead, full.endsWith("=") ? -1 : undefined);
+    for (const text of pad === 0 ? [full, core, trimmed] : [trimmed]) {
+      if (text.length < 8) continue;
+      out.add(text);
+      out.add(text.replaceAll("+", "-").replaceAll("/", "_"));
+    }
+  }
+  return [...out];
+}
+
 /** Redact even when an upstream error echoes a token across chunk boundaries. */
 class TokenRedactor {
   private tail = "";
-  constructor(private readonly secrets: readonly string[]) {}
+  private readonly secrets: readonly string[];
+  constructor(secrets: readonly string[]) {
+    // Longest first so a spelling that contains another is replaced whole.
+    this.secrets = [...new Set(secrets.flatMap(secretVariants))].sort((a, b) => b.length - a.length);
+  }
   push(text: string, final = false): string {
     let combined = this.tail + text;
     for (const secret of this.secrets) {
@@ -251,8 +434,8 @@ class TokenRedactor {
       let withhold = 0;
       for (const secret of this.secrets) {
         if (!secret) continue;
-        for (let length = Math.min(secret.length - 1, combined.length); length > 0; length--) {
-          if (combined.endsWith(secret.slice(0, length))) withhold = Math.max(withhold, length);
+        for (let length = Math.min(secret.length - 1, combined.length); length > withhold; length--) {
+          if (combined.endsWith(secret.slice(0, length))) { withhold = length; break; }
         }
       }
       if (withhold > 0) {
@@ -286,7 +469,10 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
     options.models.some(model => typeof model !== "string" || !/^[A-Za-z0-9._:/-]{1,256}$/.test(model))) throw new Error("Invalid exact provider model grant");
   const wire = normalizeWire(options.provider, options.wireApi);
   // Validate the upstream URL once at grant time so a bad host config fails closed.
-  resolveUpstreamUrl(options.provider, options.baseUrl, wire);
+  const allowLocal = options.allowLocalUpstream === true;
+  resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
+  const resolveHost = options.resolveHost ?? (options.fetchImpl ? undefined
+    : async (hostname: string) => (await dnsLookup(hostname, { all: true })).map(entry => entry.address));
   const grant: WorkbenchProviderGrant = Object.freeze({ protocol: 1, provider: options.provider,
     models: Object.freeze([...new Set(options.models)]), limits: checkedLimits(options.limits) });
   const lifetime = new AbortController();
@@ -313,11 +499,14 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
         released = true; clearTimeout(timeout); active.delete(controller);
       };
       try {
+        // Judge the destination before any credential is resolved.
+        const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
+        let pinned: string | undefined;
+        if (options.provider !== "chatgpt-codex" && resolveHost) pinned = await abortable(assertResolvedUpstream(upstreamUrl, allowLocal, resolveHost), signal);
         const credentials = await abortable(options.resolveCredentials(), signal);
         assertCredentialShape(credentials);
         signal.throwIfAborted();
-        const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, wire);
-        const upstream = await abortable((options.fetchImpl ?? fetch)(upstreamUrl, {
+        const upstream = await abortable((options.fetchImpl ?? (pinned ? pinnedFetch(pinned) : fetch))(upstreamUrl.href, {
           method: "POST", redirect: "error", signal, body: request.body,
           headers: buildUpstreamHeaders(options.provider, credentials, request.model, wire),
         }), signal);
@@ -364,8 +553,10 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
           },
           async cancel() { controller.abort(); finish(); await reader.cancel().catch(() => {}); },
         });
-        return new Response(body, { status: upstream.status,
-          headers: { "Content-Type": upstream.headers.get("content-type") ?? "text/event-stream" } });
+        // The upstream chooses this header; run it through the same redactor as the body.
+        const contentType = new TokenRedactor([credentials.accessToken, ...(credentials.redact ?? []), credentials.accountId].filter((value): value is string => Boolean(value)))
+          .push(upstream.headers.get("content-type") ?? "text/event-stream", true);
+        return new Response(body, { status: upstream.status, headers: { "Content-Type": contentType } });
       } catch {
         const wasAborted = signal.aborted;
         release(); controller.abort();
