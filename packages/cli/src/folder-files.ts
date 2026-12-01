@@ -5,7 +5,7 @@
  * file without following a link and confirm that the opened file is the one the path names, so a swap after the check cannot
  * redirect them. A path the operator names with an option (`--output`) has its own checks and does not use this.
  */
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeSync, ftruncateSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeSync, ftruncateSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
 const code = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -37,7 +37,7 @@ export function folderPathProblem(folder: string, rel: string, leaf: "file" | "f
 }
 
 /** Test seam: runs between the path check and the open. */
-export interface FolderFileHooks { afterCheck?: () => void }
+export interface FolderFileHooks { afterCheck?: () => void; /** reads only: runs after the size check, before the read */ afterStat?: () => void }
 
 /** True when the descriptor is the file the path names right now (same device and inode, not a link). */
 function sameAsPath(fd: number, path: string): boolean {
@@ -45,17 +45,37 @@ function sameAsPath(fd: number, path: string): boolean {
   return named.isFile() && opened.isFile() && opened.dev === named.dev && opened.ino === named.ino;
 }
 
-/** The text of a file inside the folder, or undefined when it is missing, unsafe or unreadable. Never follows a link. */
-export function readFolderFile(folder: string, rel: string, hooks: FolderFileHooks = {}): string | undefined {
+/** Thrown by readFolderFile when the file is larger than the cap the caller gave. */
+export class FolderFileTooLargeError extends Error {
+  constructor(readonly rel: string, readonly maxBytes: number) { super(`${rel} is larger than ${maxBytes} bytes`); }
+}
+
+/**
+ * The text of a file inside the folder, or undefined when it is missing, unsafe or unreadable. Never follows a link. A file
+ * larger than `maxBytes` throws FolderFileTooLargeError: the size is checked on the opened descriptor and at most
+ * maxBytes + 1 bytes are read, so a file that grows or misreports its size cannot exceed the cap.
+ */
+export function readFolderFile(folder: string, rel: string, options: { maxBytes: number } & FolderFileHooks): string | undefined {
+  const { maxBytes } = options;
   if (folderPathProblem(folder, rel) !== undefined) return undefined;
-  hooks.afterCheck?.();
+  options.afterCheck?.();
   const path = join(folder, rel);
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     if (!sameAsPath(fd, path) || folderPathProblem(folder, rel) !== undefined) return undefined;
-    return readFileSync(fd, "utf8");
-  } catch { return undefined; } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ } }
+    if (fstatSync(fd).size > maxBytes) throw new FolderFileTooLargeError(rel, maxBytes);
+    options.afterStat?.();
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let got = 0;
+    while (got < buffer.length) {
+      const n = readSync(fd, buffer, got, buffer.length - got, got);
+      if (n === 0) break;
+      got += n;
+    }
+    if (got > maxBytes) throw new FolderFileTooLargeError(rel, maxBytes);
+    return buffer.subarray(0, got).toString("utf8");
+  } catch (error) { if (error instanceof FolderFileTooLargeError) throw error; return undefined; } finally { if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ } }
 }
 
 /**

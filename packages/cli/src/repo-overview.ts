@@ -139,6 +139,6 @@ export function overviewPathProblem(folder: string): string | undefined {
 
 /** `.0/overview.md` of the scanned folder, only when it is a regular file that really lives inside the folder. */
 export function readRepoOverview(folder: string): string | undefined {
-  const text = readFolderFile(folder, OVERVIEW_PATH); // a link anywhere on the path could lead anywhere on this machine
-  return text !== undefined && Buffer.byteLength(text) <= MAX_OVERVIEW_BYTES ? text : undefined;
+  try { return readFolderFile(folder, OVERVIEW_PATH, { maxBytes: MAX_OVERVIEW_BYTES }); } // a link anywhere on the path could lead anywhere on this machine
+  catch { return undefined; } // too large
 }

@@ -38,6 +38,8 @@ const DEFAULT_TIMEOUT_SECONDS = 1800;
 export const DEFAULT_INTERVIEW_BUDGET_USD = 0.5;
 /** What the scan that `--scan` runs first may spend. */
 export const DEFAULT_SCAN_BUDGET_USD = 3;
+/** Cap for the files this command reads back from the folder (threat model, overview, SECURITY.md); a larger one counts as absent. */
+const MAX_FOLDER_FILE_BYTES = 1024 * 1024;
 export const SECURITY_FILE = "SECURITY.md";
 export const THREAT_MODEL_BRANCH = "0/threat-model";
 export const REQUIRED_HEADINGS = ["Summary", "What matters most", "Assets", "Actors", "Trust boundaries", "Entry points", "Authorization and business rules", "Data flows", "Open questions"];
@@ -102,7 +104,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
   writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   readFile: path => { try { return readFileSync(path, "utf8"); } catch { return undefined; } },
   writePublic: (path, text) => writeFileSync(path, text),
-  folderFiles: { read: (folder, rel) => readFolderFile(folder, rel), write: (folder, rel, text, mode) => writeFolderFile(folder, rel, text, mode) },
+  folderFiles: { read: (folder, rel) => { try { return readFolderFile(folder, rel, { maxBytes: MAX_FOLDER_FILE_BYTES }); } catch { return undefined; } }, write: (folder, rel, text, mode) => writeFolderFile(folder, rel, text, mode) },
   isTTY: () => Boolean(process.stdin.isTTY && process.stderr.isTTY),
   openTerminal: openStdioTerminal,
   now: () => new Date(),
