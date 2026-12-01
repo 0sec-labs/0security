@@ -152,7 +152,7 @@ describe("executable examples", () => {
 
 describe("regular expression analysis", () => {
   const accepted = [
-    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "x(?=y)z", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
+    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:a{2}b){3}c", "x(?=y)z", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
   ];
   const rejected: Array<[string, string, RegExp]> = [
     ["backreference", "(a)\\1", /backreference/],
@@ -167,6 +167,8 @@ describe("regular expression analysis", () => {
     ["overlapping alternatives, one a prefix", "(a|ab)+c", /overlapping/],
     ["alternatives where one extends the other", "(a|aa)+", /overlapping/],
     ["repeated group with an inner unbounded quantifier", "(.*a){20}", /nested/],
+    ["finite repeats inside finite repeats", "(?:a{1,100}){1,100}b", /nested/],
+    ["finite repeats three deep", "(?:(?:a{1,5}){1,5}){1,5}b", /nested/],
     ["adjacent quantifiers", "\\w+\\w+x", /adjacent/],
     ["adjacent quantifiers across an optional", "a*b?a*c", /adjacent/],
     ["big repeat", "a{1,1000}b", /repeat count/],
@@ -307,6 +309,21 @@ describe("webhook names", () => {
 });
 
 describe("bounds on operator matchers", () => {
+  it("charges added webhook name patterns to the time budget", () => {
+    const config = asJson({
+      webhookNamePattern: "payhook",
+      webhookNameExamples: ex(["POST /payhook/x"], ["GET /users"]),
+      lineMatchers: [line("app\\.(post)\\(\\s*'(/[^']*)'", ex(["app.post('/a')"], ["app.post(a)"]), { nameTemplate: "${1:upper} ${2}" })],
+    });
+    const file = tree({ "m.json": config });
+    const root = tree({ "r.ts": "app.post('/payhook/x', h);\n" });
+    const spent = buildInventory(root, { matchersFile: join(file, "m.json"), extraMatcherBudgetMs: 0 });
+    expect(spent.units.some(unit => unit.kind === "webhook")).toBe(false);
+    expect(spent.summary.skipped.extraMatcherLimits).toContain("time budget");
+    const open = buildInventory(root, { matchersFile: join(file, "m.json") });
+    expect(open.units.some(unit => unit.kind === "webhook")).toBe(true);
+  });
+
   const permissive = asJson({ lineMatchers: [line("\\bhit\\(", ex(["hit("], ["miss"]), { kind: "cron", exts: ["ts"], perFile: 25 })] });
 
   it("caps the units one matcher gives a whole scan", () => {

@@ -148,12 +148,18 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   const pathMatchers = extras.length ? [...PATH_MATCHERS, ...extras.flatMap(loaded => loaded.pathMatchers)] : PATH_MATCHERS;
   // An operator's webhook name pattern adds to the built-in one; it never replaces it.
   const extraWebhookRes = extras.flatMap(loaded => (loaded.webhookNameRe ? [loaded.webhookNameRe] : []));
-  const isWebhookName = (name: string): boolean => WEBHOOK_NAME.test(name) || extraWebhookRes.some(re => re.test(name));
   // Operator matchers are bounded: units in total per matcher, line length, and time.
   const totals = new Map<object, number>();
   const limits = new Set<string>();
   let extraMs = 0;
   const extraBudgetMs = options.extraMatcherBudgetMs ?? EXTRA_BUDGET_MS;
+  // Added webhook patterns run on route names the scanned code controls, so they are charged to the same time budget.
+  const isWebhookName = (name: string): boolean => {
+    if (WEBHOOK_NAME.test(name)) return true;
+    if (!extraWebhookRes.length || extraMs >= extraBudgetMs) { if (extraWebhookRes.length) limits.add("time budget"); return false; }
+    const began = performance.now();
+    try { return extraWebhookRes.some(re => re.test(name.slice(0, EXTRA_MAX_LINE))); } finally { extraMs += performance.now() - began; }
+  };
   const extraAllowed = (matcher: { extra?: { label: string; maxTotal: number } }): boolean => {
     if (!matcher.extra) return true;
     if (extraMs >= extraBudgetMs) { limits.add("time budget"); return false; }

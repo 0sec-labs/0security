@@ -275,6 +275,17 @@ const universal = (node: Node): boolean => {
   }
 };
 
+/** The most repetitions a match can stack along one path: the product of the repeat maxima (Infinity when one is unbounded). */
+const weight = (node: Node): number => {
+  switch (node.t) {
+    case "char": case "assert": return 1;
+    case "group": return weight(node.child);
+    case "alt": return Math.max(...node.branches.map(weight));
+    case "seq": return Math.max(1, ...node.items.map(weight));
+    case "rep": return Math.max(1, node.max) * weight(node.child);
+  }
+};
+
 function check(root: Node): void {
   if (nullable(root)) reject("matches the empty string");
   if (universal(root)) reject("catch-all pattern");
@@ -282,6 +293,8 @@ function check(root: Node): void {
     if (node.t === "rep" && node.max > 1) {
       const inner = [...descendants(node.child)];
       if (node.max === Infinity ? inner.some(repeats) : inner.some(item => item.t === "rep" && item.max === Infinity)) reject("nested quantifiers");
+      // Finite repeats inside finite repeats still multiply: `(?:a{1,100}){1,100}b` backtracks 10000 ways per start.
+      if (inner.some(repeats) && weight(node) > MAX_REPEAT) reject("nested quantifiers");
       for (const item of [node.child, ...inner]) {
         if (item.t !== "alt") continue;
         const firsts = item.branches.map(first);
