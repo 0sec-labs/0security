@@ -33,7 +33,7 @@ import { planScan, planText } from "../scan-plan.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
 import { wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
-import { resumeHint, type ResumeHint } from "../scan-resume.js";
+import { resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
 import { loadContextFor } from "../business-context-load.js";
 import { applyBusinessContext } from "../scan-report.js";
@@ -251,7 +251,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; repoIgnores?: boolean;
   scope?: string; repoScope?: boolean; scopeSarif?: string;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
-  batches?: string; batchSize?: string; concurrency?: string; resume?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
+  batches?: string; batchSize?: string; concurrency?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
@@ -360,7 +360,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
     if (GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--resume works on a folder on this machine, not a git URL.");
   }
   if (options.coverage !== undefined && GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--coverage reads the ledger of a folder on this machine, not a git URL.");
-  if (options.force && options.resume === undefined) throw new UsageError("--force only applies to --resume."); sarifOptions(options.sarifUnlocated);
+  if (options.force && options.resume === undefined && options.rescan === undefined) throw new UsageError("--force only applies to --resume and --rescan."); validateRescan(options, target, GIT_TARGET); sarifOptions(options.sarifUnlocated);
   const seconds = Number(options.timeout);
   if (!Number.isFinite(seconds) || seconds <= 0) throw new UsageError("--timeout must be a positive number of seconds.");
   const batchSeconds = Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS);
@@ -662,7 +662,8 @@ async function printCoverage(resolved: ResolvedTarget, options: ScanOptions, dep
     const scan = wanted === "latest" ? ledger.latestScan(resolved.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
     if (!scan) throw new UsageError(wanted === "latest" ? `No batched scan of ${resolved.folder} is recorded. A scan is batched when the folder has more entry points than one thread takes; see --batches.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}; a thread id of one of its batches also works.`);
     const units = ledger.units(scan.id);
-    const body = options.format === "json" ? `${JSON.stringify(coverageJson(scan, units), null, 2)}\n` : `${coverageText(scan, units)}\n`;
+    const extra = { rescan: ledger.rescanLink(scan.id), results: ledger.unitResults(scan.id) };
+    const body = options.format === "json" ? `${JSON.stringify(coverageJson(scan, units, extra), null, 2)}\n` : `${coverageText(scan, units, extra)}\n`;
     if (options.output) deps.writeBytes(options.output, new TextEncoder().encode(body)); else deps.out(body);
   } finally { ledger.close(); }
 }
@@ -688,10 +689,10 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const ran = new Map<string, PassResult>();
   const count = setup.batches.length;
   const batchRuns = new Map<number, { attempts: number; durationMs: number; costUsd: number | null; threadIds: string[] }>();
-  deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run` : "nothing is pending"}`);
+  deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : setup.rescanOf ? `scan ${scan.id} (rescan of ${setup.rescanOf})` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run` : "nothing is pending"}`);
 
   const run = await runBatches({
-    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep,
+    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
     run: async (batch: Batch, batchBudget: number): Promise<BatchOutcome> => {
       // Hits of the pattern scanners that sit in this batch's files are its leads; the others belong to other batches.
       const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
@@ -719,7 +720,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
         threadId: pass.threadId, reviewed,
         ...(pass.costUsd !== undefined ? { costUsd: pass.costUsd } : {}), budgetExhausted: pass.budgetExhausted, timedOut: pass.timedOut, failed: hardFailure || pass.done.claimBlocked,
         ...(pass.batchTimedOut ? { batchTimedOut: true } : {}),
-        ...(pass.done.error ? { error: pass.done.error } : {}), ...(failure && !reviewed ? { failure } : {}),
+        ...(pass.done.error ? { error: pass.done.error } : {}), ...(failure && !reviewed ? { failure } : {}), evidence: unitEvidence(pass),
         // A unit counts as reviewed only when the thread opened its files (with --coverage-rounds 0 the check is off).
         ...(reviewed && coverageRounds(options) > 0 && pass.files.unopened.length ? { notOpenedUnitIds: batch.units.filter(unit => (unit.files ?? [unit.path]).some(file => pass.files.unopened.includes(file))).map(unit => unit.id) } : {}),
       };
@@ -753,15 +754,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   };
   // Findings of every thread of this scan, including the threads an earlier run started and partial batches.
   const threadIds = ledger.getScan(scan.id)?.threadIds ?? [...ran.keys()];
-  const stored: ScanReport[] = [];
-  for (const id of threadIds) {
-    const pass = ran.get(id);
-    if (pass) { stored.push(pass.stored); continue; }
-    try { stored.push(await deps.loadReport(client, id)); }
-    catch (error) { deps.err(`could not read the findings of thread ${id} from an earlier run: ${error instanceof Error ? error.message : String(error)}`); }
-  }
-  // Batches are not passes: the same flaw found from two batches is one finding, with no "found in N passes" note.
-  const merged = mergePasses(stored.map(report => report.findings), resolved.roots, { dedupe: options.dedupe !== false }).map(({ foundInPasses: _ignored, ...finding }) => finding);
+  const { stored, merged } = await mergeScanFindings({ ledger, scan, known: ran, load: id => deps.loadReport(client, id), roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err });
   const changedError = await unexpectedChanges(deps, resolved.folder, before);
   if (changedError) deps.err(changedError);
 
@@ -856,7 +849,7 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
 }
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
-const FOLDER_ONLY = ["codeowners", "diff", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
+const FOLDER_ONLY = ["codeowners", "diff", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "rescan", "rescanUnits", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
 
 function validateTargetScan(target: string | undefined, options: ScanOptions): void {
   if (options.targetUrl === undefined) throw new UsageError("--scanner nuclei tests a running app: add --target-url <url>.");
@@ -1002,7 +995,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err)) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     batched = await planBatchedScan({
-      folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}),
+      folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: keepsOneThread(options.skill), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: deps.gitHead ?? defaultScanDeps.gitHead!, err: deps.err,
     });
@@ -1140,7 +1133,9 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--batch-timeout <seconds>", `Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout still limits the whole scan`, String(DEFAULT_BATCH_TIMEOUT_SECONDS))
     .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). With --target-url: Nuclei templates that run at once (1 to 25, default 5)`, "1")
     .option("--resume <scan>", "Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force")
-    .option("--force", "With --resume: continue even though the folder's git HEAD changed")
+    .option("--rescan <scan>", "Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each")
+    .option("--rescan-units <ids|glob>", "With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units)")
+    .option("--force", "With --resume or --rescan: continue even though the folder's git HEAD changed")
     .option("--coverage [scan]", "Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON")
     .option("--allow-partial", "Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial") .option("--no-dedupe", "Keep every finding: do not merge findings that look like the same flaw reported twice") .option("--sarif-unlocated <mode>", "SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic)", "skip")
     .option("--plan", "List the entry points, the batches and a rough cost range for the folder, then exit; calls no model and writes nothing")
