@@ -126,6 +126,7 @@ export async function reviewPullRequest(pr: PullRequest, deps: { client: Bitbuck
     if (!comments) return;
     guard();
     const existing = (await client.findComments(pr, summaryMarker))[0];
+    guard();
     if (existing) await client.updateComment(pr, existing, body); else await client.addComment(pr, body);
   };
 
