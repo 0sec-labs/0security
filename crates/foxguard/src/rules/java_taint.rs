@@ -24,6 +24,7 @@ pub use crate::rules::taint_engine::{
     LabelPolicy, NodeMatcher, Propagator, TaintFinding, TaintSpec,
 };
 mod guards;
+mod html_values;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
