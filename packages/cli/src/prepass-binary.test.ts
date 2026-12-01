@@ -68,6 +68,7 @@ describe("foxguardStatus", () => {
   it("reports not installed without touching anything", async () => {
     const dir = mkdtempSync(join(tmpdir(), "prepass-fg-test-"));
     scratches.push(dir);
-    expect(await foxguardStatus({ ZERO_FOXGUARD_PATH: join(dir, "missing"), PATH: "", HOME: dir, USERPROFILE: dir })).toEqual({ installed: false });
+    vi.stubEnv("HOME", dir);
+    try { expect(await foxguardStatus({ ZERO_FOXGUARD_PATH: join(dir, "missing"), PATH: "" })).toEqual({ installed: false }); } finally { vi.unstubAllEnvs(); }
   });
 });
