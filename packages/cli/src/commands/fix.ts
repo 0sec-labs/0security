@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Option, type Command } from "commander";
-import { assertSmolvmLinuxReady, bumpJavaDependency, parseDependencyFinding, smolvmLinuxConfigFromEnv, untrustedGitActionConfig } from "@0/engine";
+import { assertSmolvmLinuxReady, bumpJavaDependency, parseDependencyFinding, smolvmLinuxConfigFromEnv, untrustedGitActionConfig, untrustedGitEnv } from "@0/engine";
 import { fixPrompt, type FixPolicy, type FixPromptFinding, type RootCause } from "@0/engine/shared";
 import { loadPolicyBundle } from "../policy-bundle/index.js";
 import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type LoadedFixPolicy } from "./fix-policy.js";
@@ -81,7 +81,7 @@ const defaults: FixDeps = {
   out: text => process.stdout.write(`${text}\n`),
   async git(cwd, args) { return (await exec("git", ["-C", cwd, ...untrustedGitActionConfig(cwd), ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout; },
   async gh(cwd, args, input) {
-    const running = exec("gh", args, { cwd, maxBuffer: 32 * 1024 * 1024 });
+    const running = exec("gh", args, { cwd, env: untrustedGitEnv(cwd), maxBuffer: 32 * 1024 * 1024 });
     running.child.stdin?.end(input ?? "");
     return (await running).stdout;
   },

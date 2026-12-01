@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { untrustedGitActionConfig } from "@0/engine";
+import { untrustedGitActionConfig, untrustedGitEnv } from "@0/engine";
 
 const exec = promisify(execFile);
 
@@ -20,7 +20,7 @@ export interface GitGh {
 
 export const defaultGitGh: GitGh = {
   async git(cwd, args) { return (await exec("git", ["-C", cwd, ...untrustedGitActionConfig(cwd), ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout; },
-  async gh(cwd, args) { return (await exec("gh", args, { cwd, maxBuffer: 32 * 1024 * 1024 })).stdout; },
+  async gh(cwd, args) { return (await exec("gh", args, { cwd, env: untrustedGitEnv(cwd), maxBuffer: 32 * 1024 * 1024 })).stdout; },
 };
 
 /** The branch a pull request opens against: the one asked for, else the remote's default branch, else the current one. */
