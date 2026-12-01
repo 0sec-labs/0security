@@ -4,7 +4,7 @@
  */
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
-import { IsolatedRegex } from "./isolated-regex.js";
+import { IsolatedRegex, IsolatedWorkerUnavailableError } from "./isolated-regex.js";
 import { unsafeRegexReason } from "./safe-regex.js";
 
 export const UNIT_KINDS = ["http-route", "webhook", "queue-consumer", "cron", "cli-main", "deserialization", "file-upload", "exec", "other"] as const;
@@ -181,7 +181,7 @@ function compileConfigWith(parsed: MatcherConfigSpec, options: CompileOptions, c
         ...(template !== undefined ? { name: (m: RegExpExecArray) => renderNameTemplate(template, m) } : {}),
         ...extraOf(label),
       };
-    } catch (error) { throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) { if (error instanceof IsolatedWorkerUnavailableError) throw error; throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
   });
   const pathMatchers: PathMatcher[] = parsed.pathMatchers.map((spec, index) => {
     const label = `pathMatchers[${index}] (${spec.kind})`;
@@ -189,7 +189,7 @@ function compileConfigWith(parsed: MatcherConfigSpec, options: CompileOptions, c
       const pathRe = compileSafeRegex(spec.pathPattern, spec.pathFlags ?? "", options);
       checkExamples(label, pathRe, spec.examples);
       return { kind: spec.kind as UnitKind, pathRe, name: spec.name, ...extraOf(label) };
-    } catch (error) { throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
+    } catch (error) { if (error instanceof IsolatedWorkerUnavailableError) throw error; throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`); }
   });
   let webhookNameRe: RegExp | undefined;
   if (parsed.webhookNamePattern) {

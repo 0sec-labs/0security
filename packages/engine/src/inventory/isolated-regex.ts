@@ -26,6 +26,14 @@ export type Outcome<T> = { ok: true; value: T } | { ok: false; timedOut: true; /
 export const DEFAULT_DEADLINE_MS = 1000;
 const READY_WAIT_MS = 10_000;
 
+/** Raised when the worker cannot start. Extras are not loaded then; the scan never falls back to matching in the calling thread. */
+export class IsolatedWorkerUnavailableError extends Error {
+  constructor(cause: string) {
+    super(`added matchers run in an isolated worker and this build cannot start one (${cause}); use the npm/native build or omit --matchers/--repo-matchers`);
+    this.name = "IsolatedWorkerUnavailableError";
+  }
+}
+
 const WORKER_SOURCE = `
 const { parentPort, workerData } = require("node:worker_threads");
 const ctl = new Int32Array(workerData.sab);
@@ -113,7 +121,7 @@ export class IsolatedRegex {
       });
     } catch (error) {
       port1.close();
-      throw new Error(`Added matchers run in an isolated worker thread, which this runtime could not start: ${error instanceof Error ? error.message : String(error)}`);
+      throw new IsolatedWorkerUnavailableError(error instanceof Error ? error.message : String(error));
     }
     worker.unref();
     worker.on("error", () => { /* the deadline reports a worker that died */ });
@@ -122,7 +130,7 @@ export class IsolatedRegex {
     // The deadline covers matching, not start-up: wait until the worker is listening.
     if (Atomics.wait(ctl, 2, 0, READY_WAIT_MS) === "timed-out") {
       this.stop();
-      throw new Error("Added matchers run in an isolated worker thread, which did not start in time");
+      throw new IsolatedWorkerUnavailableError("the worker did not start in time");
     }
     return { worker, port: port1, ctl };
   }
