@@ -2900,6 +2900,8 @@ A true-positive verdict also stores the finding's root cause and starts a hunt f
 
 Verify reads files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
+With `--live <url> --targets <file>` no model runs. Each finding that has a replay recipe (`--recipe <file>` attaches one) gets a baseline, an attack and a control request through the scoped fetch, limited by the listed target's `requestBudget` and `rateLimit`, and a live verdict (`confirmed`, `not-reproduced` or `blocked`) stored apart from the code-based verdict. The URL must match an origin in the targets file exactly; a public host needs `--acknowledge-host` with the typed host for this run; a `production` target needs `--allow-production` with the typed host. Exit code 1 when any finding is blocked. See [Replay a finding against a running preview](/findings/#replay-a-finding-against-a-running-preview).
+
 Exit codes:
 
 - 0: done
@@ -2926,6 +2928,11 @@ Exit codes:
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant hunt, in USD |
+| `--live <url>` | — | Instead of the code check, replay each finding's recipe against this running preview (GET, HEAD, OPTIONS only; no model) and record a live verdict; needs --targets |
+| `--targets <file>` | — | With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production |
+| `--allow-production <host>` | — | With --live: name a production target for this run by typing its exact host; production is refused otherwise |
+| `--acknowledge-host <host>` | — | With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag |
+| `--recipe <file>` | — | With --live and one finding: attach this JSON replay recipe to the finding first |
 | `--dry-run` | — | List what would be checked and skipped; change nothing |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |

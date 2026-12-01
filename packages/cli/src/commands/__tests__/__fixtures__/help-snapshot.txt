@@ -1504,6 +1504,18 @@ Options:
   --no-variants                   Do not hunt for the same bug at other sites after a true-positive
                                   verdict
   --variant-budget <usd>          Spend cap for each variant hunt, in USD (default: "1")
+  --live <url>                    Instead of the code check, replay each finding's recipe against
+                                  this running preview (GET, HEAD, OPTIONS only; no model) and
+                                  record a live verdict; needs --targets
+  --targets <file>                With --live: the targets.yaml listing the origins you may test,
+                                  each tagged preview, staging, local or production
+  --allow-production <host>       With --live: name a production target for this run by typing its
+                                  exact host; production is refused otherwise
+  --acknowledge-host <host>       With --live: type the exact host being tested. A public host is
+                                  refused without it, even when the targets file lists it; local and
+                                  private hosts need no flag
+  --recipe <file>                 With --live and one finding: attach this JSON replay recipe to the
+                                  finding first
   --dry-run                       List what would be checked and skipped; change nothing
   --format <format>               Output: text or json (choices: "text", "json")
   --engine-url <url>              Attach directly to a running trusted engine
