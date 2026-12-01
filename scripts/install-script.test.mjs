@@ -349,3 +349,52 @@ test("a release without a Foxguard entry installs 0security and says so", () => 
     assert.equal(existsSync(join(home, ".0", "bin", "foxguard")), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("missing release 404 reports a 0 installer error and does not create INSTALL_DIR", () => {
+  const { root, env } = fixture();
+  try {
+    const installDir = join(root, "missing-release", "bin");
+    const tools = join(root, "tools");
+    writeFileSync(join(tools, "curl"), '#!/bin/sh\necho "curl: (22) The requested URL returned error: 404" >&2\nexit 22\n', { mode: 0o755 });
+    const res = spawnSync("bash", ["install.sh"], {
+      env: { ...env, INSTALL_DIR: installDir, RELEASE_BASE_URL: "https://github.com/0sec-labs/0security/releases/download/v9.9.9" },
+      encoding: "utf8",
+    });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /^0 installer: .*not found.*RELEASE_BASE_URL/m);
+    assert.equal(existsSync(installDir), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("network failure reports a 0 installer error and does not create INSTALL_DIR", () => {
+  const { root, env } = fixture();
+  try {
+    const installDir = join(root, "offline", "bin");
+    const tools = join(root, "tools");
+    writeFileSync(join(tools, "curl"), '#!/bin/sh\necho "curl: (7) Failed to connect to 127.0.0.1 port 9: Connection refused" >&2\nexit 7\n', { mode: 0o755 });
+    const res = spawnSync("bash", ["install.sh"], {
+      env: { ...env, INSTALL_DIR: installDir },
+      encoding: "utf8",
+    });
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /^0 installer: .*network.*RELEASE_BASE_URL/m);
+    assert.equal(existsSync(installDir), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("prints checksum verified only when attestation or signature was skipped, and verified when both pass", () => {
+  const { root, env } = fixture();
+  try {
+    const skipped = spawnSync("bash", ["install.sh"], { env, encoding: "utf8" });
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.match(skipped.stderr, /Installed 0security \(checksum verified only\) to /);
+
+    writeFileSync(join(root, "checksums.txt.sigstore.json"), "{}");
+    const verified = spawnSync("bash", ["install.sh"], {
+      env: { ...env, GH_AUTH_EXIT: "0", INSTALL_SIGNATURE: "auto" },
+      encoding: "utf8",
+    });
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.match(verified.stderr, /Installed verified 0security to /);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

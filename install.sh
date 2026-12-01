@@ -46,13 +46,13 @@ else
   fail "sha256sum or shasum is required to verify the download"
 fi
 
-mkdir -p "$INSTALL_DIR"
 manifest="$(mktemp "${TMPDIR:-/tmp}/0-checksums.XXXXXX")"
-binary="$(mktemp "${INSTALL_DIR}/.${ASSET}.XXXXXX")"
+binary=""
 fg_binary=""
 alias_link=""
+signature_bundle=""
 cleanup() {
-  rm -f "$manifest" "$binary" "$fg_binary" "$alias_link"
+  rm -f "$manifest" "$binary" "$fg_binary" "$alias_link" "$signature_bundle"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -67,8 +67,21 @@ download() {
   fi
 }
 printf '%s\n' "Fetching release checksums…" >&2
-curl --fail --location --silent --show-error --retry 3 --retry-delay 1 \
-  "${RELEASE_BASE_URL}/checksums.txt" -o "$manifest"
+set +e
+checksums_err="$(curl --fail --location --silent --show-error --retry 3 --retry-delay 1 \
+  "${RELEASE_BASE_URL}/checksums.txt" -o "$manifest" 2>&1)"
+checksums_rc=$?
+set -e
+if [ "$checksums_rc" -ne 0 ]; then
+  case "$checksums_err" in
+    *404*|*"Not Found"*)
+      fail "release or checksums.txt not found at ${RELEASE_BASE_URL} (check the version or RELEASE_BASE_URL)"
+      ;;
+    *)
+      fail "could not reach ${RELEASE_BASE_URL}/checksums.txt; check your network connection or RELEASE_BASE_URL"
+      ;;
+  esac
+fi
 
 # Provenance: checksums.txt is attested at release time (GitHub build-provenance
 # attestation). When an authenticated `gh` is available, verify that attestation
@@ -87,11 +100,13 @@ attestation_usable() {
   command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 \
     && gh attestation --help >/dev/null 2>&1
 }
+attestation_verified=0
 if [ "$INSTALL_ATTESTATION" = "0" ]; then
   printf '%s\n' "Skipping attestation check (INSTALL_ATTESTATION=0); relying on checksums.txt only." >&2
 elif attestation_usable; then
   printf '%s\n' "Verifying checksums.txt attestation with gh…" >&2
   if attestation_output="$(gh attestation verify "$manifest" --repo "$REPO" 2>&1)"; then
+    attestation_verified=1
     printf '%s\n' "checksums.txt attestation verified for ${REPO}." >&2
   else
     printf '%s\n' "$attestation_output" >&2
@@ -114,7 +129,7 @@ case "$INSTALL_SIGNATURE" in auto|require|0) ;; *) fail "INSTALL_SIGNATURE must 
 SIGNATURE_IDENTITY="^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)\$"
 SIGNATURE_ISSUER="https://token.actions.githubusercontent.com"
 signature_bundle="$(mktemp "${TMPDIR:-/tmp}/0-checksums-sig.XXXXXX")"
-trap 'rm -f "$manifest" "$binary" "$fg_binary" "$alias_link" "$signature_bundle"' EXIT HUP INT TERM
+signature_verified=0
 if [ "$INSTALL_SIGNATURE" = "0" ]; then
   printf '%s\n' "Skipping signature check (INSTALL_SIGNATURE=0)." >&2
 elif ! command -v cosign >/dev/null 2>&1; then
@@ -129,12 +144,16 @@ else
   if signature_output="$(cosign verify-blob --bundle "$signature_bundle" \
       --certificate-identity-regexp "$SIGNATURE_IDENTITY" \
       --certificate-oidc-issuer "$SIGNATURE_ISSUER" "$manifest" 2>&1)"; then
+    signature_verified=1
     printf '%s\n' "checksums.txt signature verified for ${REPO}." >&2
   else
     printf '%s\n' "$signature_output" >&2
     fail "could not verify the checksums.txt signature for ${REPO}; refusing to install (set INSTALL_SIGNATURE=0 to skip when offline or using a mirror)"
   fi
 fi
+
+mkdir -p "$INSTALL_DIR"
+binary="$(mktemp "${INSTALL_DIR}/.${ASSET}.XXXXXX")"
 
 printf '%s\n' "Downloading ${NEW_ASSET}…" >&2
 if download "${RELEASE_BASE_URL}/${NEW_ASSET}" "$binary" 2>/dev/null; then
@@ -159,12 +178,17 @@ binary=""
 # and the folder always holds a working `0`.
 alias_link="${INSTALL_DIR}/.0.link.$$"
 rm -f "$alias_link"
+if [ "$attestation_verified" = "1" ] && [ "$signature_verified" = "1" ]; then
+  verify_label="verified 0security"
+else
+  verify_label="0security (checksum verified only)"
+fi
 if ln -sf 0security "$alias_link" && mv -f "$alias_link" "${INSTALL_DIR}/0"; then
   alias_link=""
-  printf '%s\n' "Installed verified 0security to ${INSTALL_DIR}/0security (also available as ${INSTALL_DIR}/0)" >&2
+  printf '%s\n' "Installed ${verify_label} to ${INSTALL_DIR}/0security (also available as ${INSTALL_DIR}/0)" >&2
 else
   printf '%s\n' "0 installer: could not link ${INSTALL_DIR}/0 to 0security; the 0 command was left as it was" >&2
-  printf '%s\n' "Installed verified 0security to ${INSTALL_DIR}/0security" >&2
+  printf '%s\n' "Installed ${verify_label} to ${INSTALL_DIR}/0security" >&2
 fi
 
 # Install the default static analyzer (Foxguard) next to `0`, so source reviews
