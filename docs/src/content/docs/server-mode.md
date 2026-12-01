@@ -402,7 +402,7 @@ Register the exact callback URL with your provider. Omit `clientSecretEnv` for a
 
 ### SAML sign-in
 
-SAML sign-in lets members sign in through an identity provider that does not offer OIDC. It needs an enterprise license with the `saml` feature (see [Free and paid](#free-and-paid)). Without one, the SAML routes answer that a license is needed.
+SAML sign-in lets members sign in through an identity provider that does not offer OIDC. It is part of the enterprise edition and needs a license with the `saml` feature (see [Free and paid](#free-and-paid)). In the public build the SAML routes answer that the enterprise edition is needed; in the enterprise edition without a license they answer that a license is needed.
 
 Add a `saml` object and give each member the `samlNameId` the provider sends. The NameID must match exactly. Names, email addresses and groups never create a member.
 
@@ -515,7 +515,7 @@ During the 30 days of grace, nothing changes. After that, a role that is not own
 
 ### Provision accounts with SCIM
 
-With an enterprise license that includes `scim`, your identity provider can create, update and disable accounts through SCIM 2.0. SCIM needs server mode and a team workspace. The endpoint is `/scim/v2` on your public address.
+With the enterprise edition and a license that includes `scim`, your identity provider can create, update and disable accounts through SCIM 2.0. SCIM needs server mode and a team workspace. The endpoint is `/scim/v2` on your public address.
 
 Only an owner can make, list or revoke SCIM tokens. A role with `users.manage` is not enough, because a token provisions accounts and sets their roles. Make one token for each identity provider.
 
