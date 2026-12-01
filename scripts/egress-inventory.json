@@ -205,6 +205,21 @@
       "disable": "Do not run deployWorker."
     },
     {
+      "id": "hosted-sandbox",
+      "class": "feature",
+      "destinations": [
+        "api.e2b.app",
+        "sandbox.e2b.app",
+        "Vercel Sandbox, through the official SDK the operator installs"
+      ],
+      "files": [
+        "packages/engine/src/hosted-sandbox/e2b.ts"
+      ],
+      "when": "0security computers sandbox run --allow-hosted-sandbox <provider>, only after an operator ran computers sandbox setup. Never from repository settings.",
+      "sent": "The scoped workspace files listed in the manifest printed before upload (no Git data, dependencies, secret files or files over the size cap), the command, and the vendor API key to the vendor control plane only. Command output comes back. No model credential, no environment variables.",
+      "disable": "Do not run computers sandbox setup, or omit --allow-hosted-sandbox."
+    },
+    {
       "id": "llm-model-endpoint",
       "class": "model",
       "destinations": [
@@ -345,6 +360,7 @@
         "packages/engine/src/http.ts",
         "packages/engine/src/probe/runner.ts",
         "packages/engine/src/probe/scope.ts",
+        "packages/cli/src/live-proof.ts",
         "packages/cli/src/commands/scan.ts"
       ],
       "when": "0 scan with a git URL, 0 probe, and PoC steps against a target the operator authorized.",
@@ -644,8 +660,7 @@
       "destinations": [
         "the PostgreSQL server you set in ZERO_HA_DATABASE_URL or ZERO_HA_DATABASE_URL_FILE"
       ],
-      "files": [],
-      "editionFiles": [
+      "files": [
         "enterprise/src/ha/postgres.ts"
       ],
       "when": "Server mode with the ha license feature, only when ZERO_HA_DATABASE_URL or ZERO_HA_DATABASE_URL_FILE is set in the process environment. Off by default. Never read from a repository, a project file or the database.",
@@ -702,6 +717,7 @@
     "api.bitbucket.org",
     "api.deepseek.com",
     "api.deps.dev",
+    "api.e2b.app",
     "api.github.com",
     "api.kimi.com",
     "api.npmjs.org",
@@ -746,6 +762,7 @@
     "pypi.org",
     "raw.githubusercontent.com",
     "registry.npmjs.org",
+    "sandbox.e2b.app",
     "semgrep.dev",
     "spdx.org",
     "token-plan.ap-southeast-1.maas.aliyuncs.com",

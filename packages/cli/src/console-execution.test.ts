@@ -1,5 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -37,7 +36,7 @@ function setup(extra: Partial<ConsoleSessionConfig> = {}) {
   } as unknown as LlmApiRuntime;
   const dbPath = join(root, "results.sqlite");
   createIsolatedConsoleSession({ runtime, scanId: "import-fixture", target: "https://target.test", workspaceRoot: root, ...extra } as ConsoleSessionConfig,
-    { homeDir: root, dbPath, workspaceRoot: root });
+    { homeDir: root, dbPath, workspaceRoot: root, platform: "darwin" });
   return { root, dbPath, runtime, credentialResolver, input: fixture.proxy.mock.calls[0][0] as WorkbenchConsoleSessionOptions };
 }
 

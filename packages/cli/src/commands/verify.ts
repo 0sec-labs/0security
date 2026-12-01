@@ -8,10 +8,10 @@
  * the code.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
-import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
+import { CoverageLedger, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
@@ -19,7 +19,7 @@ import { resolveFindingId, shortFindingId } from "../finding-id.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
 import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
-import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport } from "../live-verify.js";
+import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport, type LiveRunOptions } from "../live-verify.js";
 import type { ResolveHost } from "@0/engine";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
@@ -36,7 +36,7 @@ const APPLY_BLOCKED_SEVERITIES: ReadonlySet<string> = new Set<string>(["critical
 
 export interface VerifyCandidate {
   id: string; dbPath: string; fingerprint: string; title: string; severity: string; category: string; tool: string | null; description: string;
-  scanId: string; status: string; triage: string; timestamp: number;
+  scanId: string; /** The batched scan (`scan-1a2b3c4d`, the id the report prints) whose threads stored this finding; `scanId` is the thread's. */ ledgerScan?: string; status: string; triage: string; timestamp: number;
   path?: string; startLine?: number; endLine?: number; impact?: string;
   verification?: FindingModelVerification;
   /** The replay recipe and last live verdict, when the finding has either. Separate from `verification`. */
@@ -57,6 +57,8 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
   readText?(path: string): string;
   /** Replaces DNS for the live target, for tests. */
   liveResolve?: ResolveHost;
+  /** Replaces the scoped fetch for the live target, for tests. */
+  liveTransport?: LiveRunOptions["transport"];
   env?: NodeJS.ProcessEnv;
   /** Suppress the finding's family with a note, the way `0 findings suppress` does. */
   suppress(candidate: VerifyCandidate, note: string): void;
@@ -72,7 +74,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
 export interface VerifyOptions extends ConsoleTransportOptions {
   folder?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
-  live?: string; targets?: string; allowProduction?: string; acknowledgeHost?: string; recipe?: string;
+  live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; format?: string;
 }
 
@@ -84,7 +86,7 @@ export interface VerifyItem {
 
 export interface VerifyReport {
   folder: string; dryRun: boolean; selected: number; verified: number; failed: number; skipped: number;
-  counts: Record<ModelVerdict, number>; applied: number; costUsd: number | null; tokens?: number; stoppedReason?: string; items: VerifyItem[]; variantsCreated?: number;
+  counts: Record<ModelVerdict, number>; applied: number; costUsd: number | null; /** Threads with no cost receipt, counted in costUsd at their spend ceiling. */ unpricedThreads?: number; tokens?: number; stoppedReason?: string; items: VerifyItem[]; variantsCreated?: number;
 }
 
 /** The metrics record of one verify run, or undefined when no thread ran (a dry run, or nothing selected). */
@@ -111,10 +113,21 @@ function databasePaths(dbPath: string | undefined): string[] {
   return [...new Set([...listOsecRunDatabasePaths(), resolveOsecDbPath()])];
 }
 
+/** Thread id to the id of the batched scan that ran it, from the coverage ledger of one database. */
+function ledgerScanOfThreads(path: string): Map<string, string> {
+  const owner = new Map<string, string>();
+  let ledger: CoverageLedger | undefined;
+  try { ledger = new CoverageLedger(path); for (const scan of ledger.recentScans(500)) for (const thread of scan.threadIds) owner.set(thread, scan.id); }
+  catch { /* no readable ledger: findings are still selectable by thread id */ }
+  finally { ledger?.close(); }
+  return owner;
+}
+
 function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
   const out: VerifyCandidate[] = [];
   for (const path of databasePaths(dbPath)) {
     if (!existsSync(path)) continue;
+    const ledgerOf = ledgerScanOfThreads(path);
     const db = new osecDB(path);
     try {
       for (const row of db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>) {
@@ -127,7 +140,7 @@ function readCandidates(dbPath: string | undefined): VerifyCandidate[] {
         const live = db.getFindingLiveVerification(id);
         out.push({
           id, dbPath: path, fingerprint: String(row.fingerprint ?? id), title: String(row.title), severity: String(row.severity), category: String(row.category),
-          tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""), scanId: String(row.scanId), status: String(row.status),
+          tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""), scanId: String(row.scanId), ...(ledgerOf.has(String(row.scanId)) ? { ledgerScan: ledgerOf.get(String(row.scanId))! } : {}), status: String(row.status),
           triage: String(row.triageStatus ?? "new"), timestamp: Number(row.timestamp ?? 0),
           ...(annotation && typeof annotation.path === "string" && annotation.path ? { path: annotation.path, ...(typeof annotation.startLine === "number" ? { startLine: annotation.startLine } : {}), ...(typeof annotation.endLine === "number" ? { endLine: annotation.endLine } : {}) } : {}),
           ...(impact ? { impact } : {}),
@@ -230,7 +243,7 @@ function select(all: VerifyCandidate[], ids: string[], options: VerifyOptions): 
     const latest = new Map<string, VerifyCandidate>();
     for (const c of all) { const seen = latest.get(c.fingerprint); if (!seen || seen.timestamp < c.timestamp) latest.set(c.fingerprint, c); }
     pool = [...latest.values()].filter(c => (!severities || severities.includes(c.severity.toLowerCase())) && (!category || c.category.toLowerCase() === category)
-      && (!tool || (c.tool ?? "").toLowerCase() === tool) && (!options.scan || c.scanId.startsWith(options.scan)));
+      && (!tool || (c.tool ?? "").toLowerCase() === tool) && (!options.scan || c.scanId.startsWith(options.scan) || (c.ledgerScan ?? "").startsWith(options.scan)));
   }
   const run: VerifyCandidate[] = [];
   for (const c of pool.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9) || (a.path ?? "").localeCompare(b.path ?? "") || a.id.localeCompare(b.id))) {
@@ -312,7 +325,7 @@ export async function runVerifyLive(ids: string[], options: VerifyOptions, deps:
   const chosen: LiveCandidate[] = withRecipe.slice(0, limit).map(c => ({ id: c.id, title: c.title, severity: c.severity, recipe: c.live!.recipe! }));
   const byId = new Map(withRecipe.map(c => [c.id, c]));
   return runLiveVerification(chosen, {
-    target, allowEnv, ...(options.allowProduction !== undefined ? { allowProduction: options.allowProduction } : {}), ...(options.acknowledgeHost !== undefined ? { acknowledgeHost: options.acknowledgeHost } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.liveResolve ? { resolve: deps.liveResolve } : {}),
+    target, allowEnv, ...(options.skipOwnershipProof ? { skipOwnershipProof: true } : {}), ...(options.allowProduction !== undefined ? { allowProduction: options.allowProduction } : {}), ...(options.acknowledgeHost !== undefined ? { acknowledgeHost: options.acknowledgeHost } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.liveResolve ? { resolve: deps.liveResolve } : {}), ...(deps.liveTransport ? { transport: deps.liveTransport } : {}),
     sleep: deps.sleep, now: deps.now,
     save: (candidate, record) => deps.saveLive?.(byId.get(candidate.id)!, { live: record }),
   });
@@ -414,7 +427,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       let failure: string | undefined;
       try { thread = await runThread(client, deps, folder, group, options, allowance); }
       catch (error) { failure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
-      reserved -= allowance; gate.record(thread.costUsd); spent = gate.spent; tokens += thread.tokens ?? 0;
+      reserved -= allowance; gate.record(thread.costUsd, thread.tokens === 0 ? 0 : allowance); spent = gate.spent; tokens += thread.tokens ?? 0;
       if (thread.tokens === undefined) tokensKnown = false;
       if (!gate.known) stoppedReason = gate.stoppedReason;
       let failed = false;
@@ -452,7 +465,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         }
         const hunt = await huntVariants(client, { store: deps.variants, err: deps.err, sleep: deps.sleep }, folder, toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
         item.variants = hunt;
-        gate.record(hunt.costUsd); spent = gate.spent;
+        gate.record(hunt.costUsd, hunt.tokens === 0 ? 0 : allowance); spent = gate.spent;
         if (hunt.tokens === undefined) tokensKnown = false;
         else tokens += hunt.tokens;
         if (!gate.known) stoppedReason = gate.stoppedReason;
@@ -472,7 +485,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     folder, dryRun: Boolean(options.dryRun), selected: selectedAll.length,
     verified: ordered.filter(i => i.result === "verified").length, failed: ordered.filter(i => i.result === "failed").length,
     skipped: ordered.filter(i => i.result === "skipped").length, counts, applied: ordered.filter(i => i.applied).length,
-    costUsd: gate.known ? Number(spent.toFixed(6)) : null, ...(tokensKnown && tokens ? { tokens } : {}), ...(stoppedReason ? { stoppedReason } : {}), items: ordered,
+    costUsd: gate.known ? Number(spent.toFixed(6)) : null, ...(gate.unpriced ? { unpricedThreads: gate.unpriced } : {}), ...(tokensKnown && tokens ? { tokens } : {}), ...(stoppedReason ? { stoppedReason } : {}), items: ordered,
     ...(ordered.some(i => i.variants) ? { variantsCreated: ordered.reduce((n, i) => n + (i.variants?.created.length ?? 0), 0) } : {}),
   };
 }
@@ -484,7 +497,7 @@ export function renderVerifyReport(report: VerifyReport): string {
     `Selected ${report.selected}, verified ${report.verified}, failed ${report.failed}, skipped ${report.skipped}`,
     `true-positive ${c["true-positive"]}, false-positive ${c["false-positive"]}, fixed ${c.fixed}, uncertain ${c.uncertain}, duplicate ${c.duplicate}${report.applied ? `, suppressed by --apply ${report.applied}` : ""}`,
     ...(report.variantsCreated !== undefined ? [`Variants recorded: ${report.variantsCreated} (see \`0security findings show\`)`] : []),
-    `Cost ${report.costUsd === null ? "unavailable" : `$${report.costUsd.toFixed(4)}`}${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
+    `Cost ${report.costUsd === null ? "unavailable" : `$${report.costUsd.toFixed(4)}`}${report.unpricedThreads ? ` (upper bound: ${report.unpricedThreads} thread${report.unpricedThreads === 1 ? "" : "s"} returned no cost receipt and count at their spend ceiling)` : ""}${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
   ];
   if (report.items.length) lines.push("");
   for (const i of report.items) {
@@ -519,10 +532,11 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--targets <file>", "With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production")
     .option("--allow-production <host>", "With --live: name a production target for this run by typing its exact host; production is refused otherwise")
     .option("--acknowledge-host <host>", "With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag")
+    .option("--skip-ownership-proof", "With --live: run against a public preview or staging host that has no proof entry in the targets file (weaker: nothing shows you control the host). Never waives the proof for production; local needs none")
     .option("--recipe <file>", "With --live and one finding: attach this JSON replay recipe to the finding first")
     .option("--dry-run", "List what would be checked and skipped; change nothing")
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"])))
-    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
+    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. A target may declare proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }; before any replay the harness fetches /.well-known/0security-live-verify.txt from the origin and requires its body to equal that token, otherwise every finding is blocked. A public preview or staging host needs a proof (or --skip-ownership-proof for this run) and production always does; local never. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
     .action(async (findings: string[], options: VerifyOptions, command: Command) => {
       const json = options.format === "json";
       const err = (text: string) => process.stderr.write(`${text}\n`);

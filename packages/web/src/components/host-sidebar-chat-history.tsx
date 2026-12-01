@@ -15,7 +15,7 @@ import { useTeamAccess } from "./team-access";
 import { Button } from "./ui/button";
 import { SidebarLabel } from "@/ui/components/sidebar";
 import { SidebarListHeader } from "./sidebar/sidebar-list-header";
-import { RowAge, RowSubline, RowTitleLine, sidebarRowClasses } from "./sidebar/sidebar-row";
+import { RowAge, RowTitleLine, sidebarRowClasses } from "./sidebar/sidebar-row";
 import { rowNavigation } from "./sidebar/use-row-navigation";
 import { useSidebarDensity } from "./sidebar/use-sidebar-list";
 import { folderMonogram, rowWorkspacePath, threadShelf, threadSubline } from "@/lib/sidebar-rows";

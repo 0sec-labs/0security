@@ -63,7 +63,13 @@ fn parse_source_for_path(
     if super::budget::has_deadline() {
         // Halt parsing once the per-file budget is spent.
         let bytes = source.as_bytes();
-        let mut halt = |_: &tree_sitter::ParseState| super::budget::expired();
+        let mut halt = |_: &tree_sitter::ParseState| {
+            if super::budget::expired() {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        };
         return parser.parse_with_options(
             &mut |i, _| bytes.get(i..).unwrap_or_default(),
             None,

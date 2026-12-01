@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Option, type Command } from "commander";
-import { bumpJavaDependency, parseDependencyFinding, untrustedGitActionConfig } from "@0/engine";
+import { assertSmolvmLinuxReady, bumpJavaDependency, parseDependencyFinding, smolvmLinuxConfigFromEnv, untrustedGitActionConfig } from "@0/engine";
 import { fixPrompt, type FixPolicy, type FixPromptFinding, type RootCause } from "@0/engine/shared";
 import { loadPolicyBundle } from "../policy-bundle/index.js";
 import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type LoadedFixPolicy } from "./fix-policy.js";
@@ -287,7 +287,13 @@ export function sandboxSpec(options: FixOptions, env: NodeJS.ProcessEnv = proces
     if (options.sandboxImage || options.sandboxNetwork || options.sandboxSetup?.length) throw new UsageError("--sandbox-image, --sandbox-network and --sandbox-setup need --sandbox docker.");
     return undefined;
   }
-  if (options.sandbox !== "docker") throw new UsageError("--sandbox must be docker.");
+  if (options.sandbox === "smolvm") {
+    if (options.sandboxImage || options.sandboxNetwork || options.sandboxSetup?.length || options.sandboxMavenSettings) throw new UsageError("--sandbox smolvm is offline and uses the operator-approved image (ZERO_SMOLVM_IMAGE); it does not take --sandbox-image, --sandbox-network, --sandbox-setup or --sandbox-maven-settings.");
+    if (process.platform !== "linux") throw new UsageError("--sandbox smolvm needs a Linux host with KVM. On macOS use the workbench; elsewhere use --sandbox docker.");
+    if (!options.test?.length) throw new UsageError("--sandbox runs your --test commands in the guest; give at least one --test.");
+    return { image: `smolvm:${smolvmLinuxConfigFromEnv(env).imageDigest ?? "unconfigured"}`, network: false, backend: "smolvm" };
+  }
+  if (options.sandbox !== "docker") throw new UsageError("--sandbox must be docker or smolvm.");
   if (!options.sandboxImage) throw new UsageError("--sandbox docker needs --sandbox-image, for example maven:3-eclipse-temurin-21.");
   if (!options.test?.length) throw new UsageError("--sandbox runs your --test commands in the container; give at least one --test.");
   let image: string;
@@ -326,6 +332,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const variantCap = Number(options.variantBudget ?? DEFAULT_VARIANT_BUDGET_USD);
     if (!Number.isFinite(variantCap) || variantCap <= 0) throw new UsageError("--variant-budget must be a positive number of USD.");
     const sandbox = sandboxSpec({ ...options, sandboxProfile: undefined });
+    // Fail closed before any model spend: a missing KVM or a wrong image digest never falls back to the host.
+    if (sandbox?.backend === "smolvm") await assertSmolvmLinuxReady(smolvmLinuxConfigFromEnv());
     if (options.computer || options.engineUrl) throw new UsageError("0security fix edits files on this machine; run it against the local console.");
     const finding = deps.loadFinding(id, options.dbPath);
     const remember = async (outcome: FixOutcome): Promise<void> => {
@@ -637,7 +645,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--base <branch>", "Branch to start from and open the pull request against (default: the remote's default branch)")
     .option("--test <command>", "Check to run after the change; repeat for several. A failing check makes the pull request a draft", collect)
     .option("--ready", "Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft")
-    .addOption(new Option("--sandbox <mode>", "Run the --test commands in a container instead of on this machine (docker)").choices(["docker"]))
+    .addOption(new Option("--sandbox <mode>", "Run the --test commands in a container (docker) or an offline microVM on a Linux KVM host (smolvm) instead of on this machine").choices(["docker", "smolvm"]))
     .option("--sandbox-profile <profile>", "Use the pinned Maven/JDK 21 verifier: online dependency setup then offline verify (java)")
     .option("--sandbox-maven-settings <file>", "Owner-only short-lived Maven credentials outside the repository; read-only mount for online setup only; setup output withheld")
     .option("--sandbox-image <image>", "Image for --sandbox docker, for example maven:3-eclipse-temurin-21. It must hold the tools and dependencies the tests need")

@@ -8,6 +8,7 @@
 #   ZEROCI_UPLOAD_TO    bitbucket-cloud (default) or bitbucket-dc
 #   ZEROCI_REPO         workspace/repo on Cloud, PROJECT/repo on Data Center. Cloud reads BITBUCKET_WORKSPACE and
 #                     BITBUCKET_REPO_SLUG in Pipelines when this is empty.
+#   ZEROCI_REPORT_ID  Code Insights report id (default: 0-security). Give each pipeline its own id so one run does not overwrite another's.
 #   BITBUCKET_URL     Data Center server, for example https://bitbucket.example.com
 #   BITBUCKET_TOKEN   token that can write Code Insights reports. Without it nothing is sent and the scan's result is kept.
 #
@@ -31,6 +32,9 @@ case "$commit" in *[!0-9a-f]*|'') fail "scan.commit is missing or is not a 40-ch
 [ "${#commit}" -eq 40 ] || fail "scan.commit is missing or is not a 40-character hash"
 target="${ZEROCI_UPLOAD_TO:-bitbucket-cloud}"
 case "$target" in bitbucket-cloud|bitbucket-dc) ;; *) fail "ZEROCI_UPLOAD_TO must be bitbucket-cloud or bitbucket-dc" ;; esac
+report_id="${ZEROCI_REPORT_ID:-}"
+case "$report_id" in *[!A-Za-z0-9._-]*) fail "ZEROCI_REPORT_ID may hold only letters, digits, dots, dashes and underscores" ;; esac
+[ "${#report_id}" -le 100 ] || fail "ZEROCI_REPORT_ID may be at most 100 characters"
 
 push_code=0
 if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ] && [ -n "${ZERO_FINDINGS_URL:-}" ] && [ -n "${ZERO_FINDINGS_API_KEY:-}" ]; then
@@ -50,6 +54,7 @@ if [ "$code" -ne 2 ] && [ -f "$dir/scan.json" ]; then
   if [ -n "${BITBUCKET_TOKEN:-}" ]; then
     set -- findings upload "$dir/scan.json" --to "$target" --commit "$commit"
     [ -z "${ZEROCI_REPO:-}" ] || set -- "$@" --repo "$ZEROCI_REPO"
+    [ -z "$report_id" ] || set -- "$@" --report-id "$report_id"
     [ "$target" != "bitbucket-dc" ] || [ -z "${BITBUCKET_URL:-}" ] || set -- "$@" --url "$BITBUCKET_URL"
     0security "$@"
   else

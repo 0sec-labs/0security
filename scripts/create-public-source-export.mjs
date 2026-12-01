@@ -47,7 +47,6 @@ const publicRoots = [
   "LICENSE-APACHE",
   "LICENSE-MIT",
   "NOTICE",
-  "LICENSING.md",
   "README.md",
   ".github/SECURITY.md",
   "assets/0-icon.gif",

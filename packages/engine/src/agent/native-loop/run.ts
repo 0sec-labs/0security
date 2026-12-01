@@ -9,7 +9,7 @@ import type { NativeMessage, NativeContentBlock, NativeToolDef } from "../../run
 import { resolve } from "node:path";
 import type { ToolDefinition, ToolCall, ToolResult, ToolContext } from "../types.js";
 import { toNativeToolDef } from "../native-tooldef.js";
-import { ToolExecutor, getToolsForRole, getPackToolDefinitions, TOOL_DEFINITIONS } from "../tools.js";
+import { ToolExecutor, getToolsForRole, getPackToolDefinitions } from "../tools.js";
 import { DeferredToolRegistry } from "../deferred-tools.js";
 import { ToolHealthTracker } from "../tool-health.js";
 import { features } from "../../config/features.js";

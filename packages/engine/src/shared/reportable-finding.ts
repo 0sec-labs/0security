@@ -24,13 +24,55 @@ export function reportableFindings<T extends FindingLike>(findings: readonly T[]
   return findings.filter(isReportableFinding);
 }
 
+/** What every output of one scan states about its findings, in these fields. */
+export interface FindingTotals {
+  /** Counted findings: after dedupe, not dismissed, not a record of "looked and found nothing", not labelled out of scope. */
+  total: number;
+  bySeverity: { critical: number; high: number; medium: number; low: number; info: number };
+  /** Records kept in the list with their status but not counted: false positive, accepted risk, suppressed. */
+  dismissed: number;
+  /** Findings the dedupe folded into another one; each is named on the survivor (`alsoReportedAs`) and is not counted. */
+  merged: number;
+  /** Counted findings that cite no file and line. */
+  unlocated: number;
+}
+
+/** What the counts, the exit code and every report treat as a finding: reportable, and inside the declared scope. */
+export function countedFindings<T extends FindingLike & { scope?: string | undefined }>(findings: readonly T[]): T[] {
+  return findings.filter(finding => isReportableFinding(finding) && finding.scope !== "out-of-scope");
+}
+
+type TotalsInput = FindingLike & { severity: string; scope?: string | undefined; reviewAnnotation?: { path?: string | undefined } | undefined; mergedFrom?: readonly unknown[] | undefined };
 /**
- * The report with its severity counts taken from the findings that count (and, as in a scan report, from those not
- * labelled out of scope). The findings stay in the list with their status. The same object when nothing was dismissed.
+ * The one counting definition. `findings` is the list after dedupe, dismissed records included. Every output
+ * (scan JSON, summary line, export in each format, SARIF, markdown, Code Insights, the exit code) takes its numbers
+ * from this function, so they cannot disagree about the same scan.
  */
-export function withCountsOfReportable<R extends { findings: readonly Finding[]; summary: { totalFindings: number; critical: number; high: number; medium: number; low: number; info: number } }>(report: R): R {
-  if (report.findings.every(isReportableFinding)) return report;
-  const counted = report.findings.filter(finding => isReportableFinding(finding) && finding.scope !== "out-of-scope");
-  const of = (severity: Finding["severity"]) => counted.filter(finding => finding.severity === severity).length;
-  return { ...report, summary: { ...report.summary, totalFindings: counted.length, critical: of("critical"), high: of("high"), medium: of("medium"), low: of("low"), info: of("info") } };
+export function findingTotals(findings: readonly TotalsInput[]): FindingTotals {
+  const counted = countedFindings(findings);
+  const of = (severity: string): number => counted.filter(finding => finding.severity === severity).length;
+  return {
+    total: counted.length,
+    bySeverity: { critical: of("critical"), high: of("high"), medium: of("medium"), low: of("low"), info: of("info") },
+    dismissed: findings.filter(finding => !isReportableFinding(finding)).length,
+    merged: findings.reduce((sum, finding) => sum + (finding.mergedFrom?.length ?? 0), 0),
+    unlocated: counted.filter(finding => !finding.reviewAnnotation?.path).length,
+  };
+}
+
+/** The totals as one sentence, the same wherever it is printed. */
+export function totalsLine(totals: FindingTotals): string {
+  const severities = (["critical", "high", "medium", "low", "info"] as const).filter(name => totals.bySeverity[name] > 0).map(name => `${totals.bySeverity[name]} ${name}`);
+  const notes = [totals.dismissed ? `${totals.dismissed} dismissed` : "", totals.merged ? `${totals.merged} merged` : "", totals.unlocated ? `${totals.unlocated} without a location` : ""].filter(Boolean);
+  return `${totals.total} finding${totals.total === 1 ? "" : "s"}${severities.length ? ` (${severities.join(", ")})` : ""}${notes.length ? `; ${notes.join(", ")}` : ""}`;
+}
+
+/**
+ * The report with its summary and `totals` taken from the one counting definition. The findings stay in the list with
+ * their status.
+ */
+export function withCountsOfReportable<R extends { findings: readonly Finding[]; summary: { totalFindings: number; critical: number; high: number; medium: number; low: number; info: number }; totals?: FindingTotals }>(report: R): R {
+  const totals = findingTotals(report.findings);
+  const { critical, high, medium, low, info } = totals.bySeverity;
+  return { ...report, summary: { ...report.summary, totalFindings: totals.total, critical, high, medium, low, info }, totals };
 }

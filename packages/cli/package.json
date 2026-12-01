@@ -19,14 +19,12 @@
   "dependencies": {
     "@0/engine": "workspace:*",
     "@0/enterprise": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
     "jose": "^6.2.18",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "simple-icons": "^16.38.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",

@@ -96,13 +96,13 @@ describe("formatSarif custom rules", () => {
 
   it("records how the scan ended in the run properties", () => {
     const report = { target: "t", scanDepth: "quick", startedAt: "", completedAt: "", durationMs: 0, warnings: [], summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], scanStatus: "budget_exhausted" } as unknown as ScanReport;
-    expect(JSON.parse(formatSarif(report)).runs[0].properties).toEqual({ status: "budget_exhausted" });
-    expect(JSON.parse(formatSarif({ ...report, scanStatus: undefined } as ScanReport)).runs[0].properties).toBeUndefined();
+    expect(JSON.parse(formatSarif(report)).runs[0].properties).toMatchObject({ status: "budget_exhausted", totals: { total: 0, dismissed: 0, merged: 0, unlocated: 0 } });
+    expect(JSON.parse(formatSarif({ ...report, scanStatus: undefined } as ScanReport)).runs[0].properties).not.toHaveProperty("status");
   });
 
   it("records why the scan did not finish in the run properties", () => {
     const report = { target: "t", scanDepth: "quick", startedAt: "", completedAt: "", durationMs: 0, warnings: [], summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], scanStatus: "partial", scanFailure: { cause: "provider_connection", message: "The model provider dropped the connection" } } as unknown as ScanReport;
-    expect(JSON.parse(formatSarif(report)).runs[0].properties).toEqual({ status: "partial", failure: { cause: "provider_connection", message: "The model provider dropped the connection" } });
+    expect(JSON.parse(formatSarif(report)).runs[0].properties).toMatchObject({ status: "partial", failure: { cause: "provider_connection", message: "The model provider dropped the connection" } });
   });
 
   it("records an accepted risk as an external suppression with its reason, expiry and approver", () => {

@@ -10,6 +10,9 @@
 //! finding (XXE excepted: an unresolvable factory is not reported at all, as
 //! the file-level `java/no-xxe` rule covers the creation site).
 
+mod xxe_creation;
+pub(super) use xxe_creation::xxe_creation_unhardened;
+
 use super::html_values::creation_wraps_response;
 pub(super) use super::html_values::{is_numeric_accessor, NUMERIC_ACCESSOR};
 use super::*;
@@ -561,7 +564,7 @@ fn literal_arg<'a>(args: &[Node<'_>], i: usize, source: &'a str) -> &'a str {
     args.get(i).map_or("", |n| node_text(*n, source))
 }
 
-fn classify_hardening(call: Node<'_>, source: &str) -> Option<Hardening> {
+fn classify_hardening(call: Node<'_>, source: &str, strict: bool) -> Option<Hardening> {
     let method = call_method_name(call, source)?;
     if !matches!(method, "setFeature" | "setProperty" | "setAttribute") {
         return None;
@@ -575,8 +578,8 @@ fn classify_hardening(call: Node<'_>, source: &str) -> Option<Hardening> {
     match (method, value) {
         ("setFeature", "true") => {
             if has("disallow-doctype-decl")
-                || has("feature/secure-processing")
-                || has("FEATURE_SECURE_PROCESSING")
+                || (!strict
+                    && (has("feature/secure-processing") || has("FEATURE_SECURE_PROCESSING")))
             {
                 return Some(Hardening::Full);
             }
@@ -597,8 +600,9 @@ fn classify_hardening(call: Node<'_>, source: &str) -> Option<Hardening> {
         ("setProperty", "false") => {
             if has("SUPPORT_DTD")
                 || has("supportDTD")
-                || has("IS_SUPPORTING_EXTERNAL_ENTITIES")
-                || has("isSupportingExternalEntities")
+                || (!strict
+                    && (has("IS_SUPPORTING_EXTERNAL_ENTITIES")
+                        || has("isSupportingExternalEntities")))
             {
                 return Some(Hardening::Full);
             }
@@ -634,7 +638,7 @@ fn xxe_unhardened(sink: Node<'_>, source: &str) -> bool {
         if !on_chain || !dominates(n, sink, scope, source) {
             return;
         }
-        if let Some(kind) = classify_hardening(n, source) {
+        if let Some(kind) = classify_hardening(n, source, false) {
             seen.push(kind);
         }
     });

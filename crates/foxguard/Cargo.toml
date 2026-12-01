@@ -18,7 +18,7 @@ uninlined_format_args = "allow"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-tree-sitter = "0.25"
+tree-sitter = "0.27"
 tree-sitter-python = "0.23"
 tree-sitter-go = "0.25"
 tree-sitter-ruby = "0.23"
@@ -32,7 +32,7 @@ tree-sitter-language = "0.1"
 tree-sitter-hcl = "1.1"
 tree-sitter-solidity = "1.2"
 tree-sitter-yaml = "0.7"
-tree-sitter-containerfile = "0.8"
+tree-sitter-containerfile = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 colored = "2"
@@ -65,7 +65,7 @@ pep440_rs = "0.7"
 x509-parser = "0.18"
 pem = "4"
 
-tree-sitter-ocaml = "0.25.0"
+tree-sitter-ocaml = "0.26.0"
 tree-sitter-scala = "0.26.0"
 tree-sitter-elixir = "0.3.5"
 tree-sitter-json = "0.24.8"

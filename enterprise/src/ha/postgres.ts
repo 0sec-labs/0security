@@ -1,18 +1,43 @@
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). Open stub: the enterprise edition replaces this file with the real implementation.
-import { editionRequired } from "../edition.js";
-import type { HaDatabaseConfig } from "./index.js";
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
+//
+// The connection pool to the shared database. This is the only file that opens a network connection to it.
+import pg from "pg";
+import type { Pool } from "pg";
+import { HaConfigError, type HaDatabaseConfig } from "./config.js";
 
-/** The slice of a PostgreSQL pool the open code touches. The enterprise edition returns a real pool. */
-export interface HaPool {
-  end(): Promise<void>;
-}
+const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
 export interface ConnectOptions {
+  /** Tests give each run its own schema. The product leaves this unset and uses the database default. */
   schema?: string;
   max?: number;
 }
-export function createHaPool(_config: HaDatabaseConfig, _options?: ConnectOptions): HaPool {
-  return editionRequired("High availability");
+
+/** A pool for the shared database. Nothing connects until the first query. */
+export function createHaPool(config: HaDatabaseConfig, options: ConnectOptions = {}): Pool {
+  if (options.schema !== undefined && !SCHEMA_NAME.test(options.schema)) throw new HaConfigError("The schema name is not valid.");
+  const pool = new pg.Pool({
+    connectionString: config.connectionString,
+    max: options.max ?? 10,
+    connectionTimeoutMillis: 10_000,
+    idleTimeoutMillis: 30_000,
+    statement_timeout: 30_000,
+    application_name: "0security",
+    ...(options.schema ? { options: `-c search_path=${options.schema}` } : {}),
+  });
+  // An idle connection that the server drops must not crash the process. The next query opens a new one.
+  pool.on("error", () => undefined);
+  return pool;
 }
-export function setHaSchema(_config: HaDatabaseConfig, _schema: string, _action: "create" | "drop"): Promise<void> {
-  return editionRequired("High availability");
+
+
+/** Create or drop a schema, for tests that need an isolated copy of the tables. The product does not call this. */
+export async function setHaSchema(config: HaDatabaseConfig, schema: string, action: "create" | "drop"): Promise<void> {
+  if (!SCHEMA_NAME.test(schema)) throw new HaConfigError("The schema name is not valid.");
+  const pool = createHaPool(config, { max: 1 });
+  try {
+    await pool.query(action === "create" ? `CREATE SCHEMA IF NOT EXISTS ${schema}` : `DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+  } finally {
+    await pool.end();
+  }
 }

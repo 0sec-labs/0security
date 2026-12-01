@@ -50,7 +50,7 @@ For `scan`, an agent can rely on these:
 | 0 | Done. |
 | 1 | A finding at or above `--fail-on`, or the scan failed. |
 | 2 | Usage error: fix the command and run it again. |
-| 3 | Not finished. The scan stopped at its budget or time limit, so the report is partial. Findings so far are kept, and `--resume` continues. |
+| 3 | Partial: the scan did not fail, but it stopped before every batch was reviewed (budget, per-batch ceiling, time limit), so the findings cover only the reviewed part. Findings so far are kept, and `--resume` continues with the batches not yet reviewed. |
 
 See [the scan reference](/commands/#scan) for the details and `--allow-partial`. Any other command that fails with an error message, for example an unexpected failure, prints the message to standard error and exits 2. With `--json` or `--format json`, a failure is one line of `{"error": "..."}` on standard error instead of plain text.
 

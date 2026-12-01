@@ -1,4 +1,4 @@
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 // The feature registry: every entitlement name a token may carry, what it gates, which component
 // honours it and which limit keys it accepts. The same registry lives in src/license.ts (tested
 // equal to this file) and, byte for byte in meaning, in the closed entitlements package; the shared

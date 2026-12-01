@@ -126,6 +126,15 @@ describe("server mode sign-in", () => {
     expect((await login(g, TOKEN, { ...ctx, clientIp: "198.51.100.8" })).status).toBe(200);
   });
 
+  it("counts an IPv6 client by its /64, so rotating addresses inside it gets no fresh budget", async () => {
+    const g = guard();
+    const v6 = (host: number) => ({ ...ctx, clientIp: `2001:db8:1:2::${host.toString(16)}` });
+    for (let i = 1; i <= 6; i++) expect((await login(g, "wrong" + i, v6(i))).status).toBe(401);
+    const locked = await login(g, TOKEN, v6(0xbeef));
+    expect(locked.status).toBe(429);
+    expect((await login(g, TOKEN, { ...ctx, clientIp: "2001:db8:1:3::1" })).status).toBe(200);
+  });
+
   it("backoff grows exponentially and caps, and the clock unlocks it", () => {
     let now = 1_000_000; const t = new LoginThrottle(() => now);
     for (let i = 0; i < 5; i++) t.fail("a");

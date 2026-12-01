@@ -168,7 +168,7 @@ Exit codes:
 - 0: done
 - 1: a finding at or above `--fail-on`, or the scan failed. A batch the model provider refused (a policy or safety block) also exits 1, even with `--allow-partial`, because it will be refused again. See [When a model refuses security work](/models/#when-a-model-refuses-security-work)
 - 2: usage error
-- 3: not finished. The scan stopped at the budget or the time limit, or entry points were not reached, so the report is partial. This is not a failure. Findings so far are kept, and `--resume` continues the scan
+- 3: partial. The scan did not fail, but it stopped before every batch was reviewed (budget, per-batch ceiling, time limit, or entry points not reached), so the findings cover only the reviewed part. The last line of output says how many batches are not reviewed. Findings so far are kept, and `--resume` continues the scan, running only the batches not yet reviewed
 
 Add `--allow-partial` when a partial scan should not fail the job. The exit code then follows the findings alone: 0, or 1 with `--fail-on`. The report still says it is partial.
 
@@ -201,6 +201,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--repo-scope` | — | Read SECURITY.md from the scanned folder as the declared scope. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --scope instead |
 | `--scope-sarif <mode>` | `label` | With --scope: label (default) writes the scope as result properties; suppress also marks out-of-scope results suppressed, which GitHub code scanning then dismisses |
 | `--repo-context` | — | Also read .0/threat-model.md from the scanned folder as context. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --context instead |
+| `--no-overview` | — | With --repo-context: do not read .0/overview.md (the short repository overview from 0security threat-model). It is read under the same opt-in and trust as .0/threat-model.md |
 | `--repo-ignores` | — | Also let the pre-pass scanners read their configuration and ignore files from the scanned folder (.foxguard.yml, .semgrepignore, .gitleaks.toml, .gitleaksignore, .trivyignore, osv-scanner.toml, .checkov.yaml). Off by default: a change under review can use them to hide findings. Inline suppressions such as nosemgrep always apply |
 | `--evaluation-sheet <folder>` | — | After the scan, write a folder for judging the findings by hand: review.csv with blank true positive, false positive, unsure and notes columns, the findings with verdict, fix explanation and business-context rank, the cost, time, model, scanner versions and coverage, the exact command and CLI version, and a README that says it is not an accuracy result. Refuses a non-empty folder |
 | `--overwrite-sheet` | — | With --evaluation-sheet: replace the sheet files in a folder that already has files (other files are left alone) |
@@ -214,6 +215,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--batch-size <n>` | `8` | Entry points one batch reviews (1 to 50); a folder with more than this many is split under --batches auto |
 | `--retries <n>` | `2` | Run a batch again when it fails for a reason that may pass: a dropped connection, a provider timeout, rate limit or server error (0 to 5; 0 turns it off). A thread that is not a batch is asked once to continue. The cost of every attempt counts against --budget |
 | `--coverage-rounds <n>` | `1` | After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to 5; 0 turns it off). Each round counts against --budget |
+| `--batch-ceiling <usd>` | — | The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency) |
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout still limits the whole scan |
 | `--concurrency <n>` | `1` | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
@@ -365,8 +367,8 @@ Install Checkov with `brew install checkov` or `pipx install checkov`, or set `Z
 A folder with more than 8 entry points, or more than 150 source files, is reviewed in batches: one thread per group of entry points, each recorded in a coverage ledger. The report states what was reviewed, for example `reviewed 41 of 57 entry points; 16 not reached (budget)`, and the exit code is 3 while anything is not reached. When a scan stops early, it prints what stopped it, how much is left and the command that continues it:
 
 ```text
-Stopped by the $5 budget; 16 of 57 entry points not reached.
-Continue with: 0security scan /home/you/code/app --resume scan-1f3a9c
+41 of 57 batches reviewed. Stopped by the $5 budget ($4.98 spent; the $0.02 left is too little for another batch); 16 of 57 entry points not reached.
+Continue with: 0security scan /home/you/code/app --resume scan-1f3a9c  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)
 ```
 
 Run that command, or read the ledger with `--coverage`:
@@ -2437,7 +2439,7 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
 | `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
 | `--ready` | — | Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft |
-| `--sandbox <mode>` | — | Run the --test commands in a container instead of on this machine (docker) Choices: docker. |
+| `--sandbox <mode>` | — | Run the --test commands in a container (docker) or an offline microVM on a Linux KVM host (smolvm) instead of on this machine Choices: docker, smolvm. |
 | `--sandbox-profile <profile>` | — | Use the pinned Maven/JDK 21 verifier: online dependency setup then offline verify (java) |
 | `--sandbox-maven-settings <file>` | — | Owner-only short-lived Maven credentials outside the repository; read-only mount for online setup only; setup output withheld |
 | `--sandbox-image <image>` | — | Image for --sandbox docker, for example maven:3-eclipse-temurin-21. It must hold the tools and dependencies the tests need |
@@ -2996,6 +2998,7 @@ Exit codes:
 | `--targets <file>` | — | With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production |
 | `--allow-production <host>` | — | With --live: name a production target for this run by typing its exact host; production is refused otherwise |
 | `--acknowledge-host <host>` | — | With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag |
+| `--skip-ownership-proof` | — | With --live: run against a public preview or staging host that has no proof entry in the targets file (weaker: nothing shows you control the host). Never waives the proof for production; local needs none |
 | `--recipe <file>` | — | With --live and one finding: attach this JSON replay recipe to the finding first |
 | `--dry-run` | — | List what would be checked and skipped; change nothing |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
@@ -3320,7 +3323,7 @@ Add and manage remote computers. A computer is a remote 0 engine that runs threa
 0security computers
 ```
 
-Subcommands: [list](#computers-list) · [add](#computers-add) · [stop](#computers-stop) · [repair](#computers-repair) · [remove](#computers-remove) · [hosts](#computers-hosts).
+Subcommands: [list](#computers-list) · [add](#computers-add) · [stop](#computers-stop) · [repair](#computers-repair) · [remove](#computers-remove) · [hosts](#computers-hosts) · [sandbox](#computers-sandbox).
 
 
 #### computers list
@@ -3430,6 +3433,65 @@ List SSH host aliases from `~/.ssh/config`, with their resolved host and user. I
 ```text
 0security computers hosts
 ```
+
+#### computers sandbox
+
+Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace files leave this machine.
+
+```text
+0security computers sandbox
+```
+
+Subcommands: [setup](#computers-sandbox-setup) · [manifest](#computers-sandbox-manifest) · [run](#computers-sandbox-run).
+
+#### computers sandbox setup
+
+Choose the hosted sandbox provider (E2B or Vercel Sandbox) for this machine. This is an operator setting stored in a private file in your home folder. A repository cannot set it. Nothing is sent until a run passes `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
+
+```text
+0security computers sandbox setup [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--provider <name>` **required** | — | Provider: e2b or vercel |
+| `--api-key-env <name>` | — | Environment variable that holds the provider API key (default E2B_API_KEY or VERCEL_TOKEN) |
+| `--lifetime-minutes <n>` | — | Vendor-side lifetime cap in minutes (default 15, at most 60) |
+| `--image <name>` | — | Vendor template (E2B) or image (Vercel); default is the vendor's own |
+
+#### computers sandbox manifest
+
+List the workspace files a hosted sandbox run would upload and the files it would skip. It sends nothing.
+
+```text
+0security computers sandbox manifest [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--workspace <path>` | — | Folder to scope (default: the current folder) |
+
+#### computers sandbox run
+
+Upload the scoped workspace to the configured hosted sandbox, run one command there, print its output and destroy the sandbox. Code and workspace files leave this machine for the provider you name. The model and its credentials do not.
+
+```text
+0security computers sandbox run [options] <command...>
+```
+
+```bash
+0security computers sandbox run --allow-hosted-sandbox e2b -- npm test
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `command` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--allow-hosted-sandbox <provider>` | — | Acknowledge that code and workspace files leave this machine for this provider, for this run |
+| `--workspace <path>` | — | Folder to scope (default: the current folder) |
+| `--timeout-seconds <n>` | — | Wallclock limit for the command |
 
 ### skills
 

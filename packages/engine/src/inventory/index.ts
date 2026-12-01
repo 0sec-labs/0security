@@ -225,7 +225,24 @@ export interface PlanBatchOptions {
 }
 
 type RawBatch = { units: InventoryUnit[]; module?: string; owners?: string[] };
-const numbered = (batches: RawBatch[]): Batch[] => batches.map((batch, index) => ({ index, ...batch }));
+
+const KIND_WEIGHT: Record<UnitKind, number> = { webhook: 1.3, deserialization: 1.3, exec: 1.3, "file-upload": 1.2, "http-route": 1.1, "queue-consumer": 1.0, cron: 0.9, "cli-main": 0.9, other: 0.5 };
+/** Paths where a flaw costs the most: identity, secrets, access control, queries, file handling. */
+const SECURITY_PATH = /(^|[/_.-])(auth|authn|authz|login|logout|session|oauth|jwt|token|password|passwd|secret|crypto|cipher|permission|acl|rbac|admin|security|sanitiz|upload|sql|query|middleware|filter|interceptor|payment|webhook)/i;
+
+/** How much a unit matters when the budget cannot cover everything: entry points by kind, security-relevant paths higher. */
+export function unitPriority(unit: InventoryUnit): number {
+  const paths = unit.files?.length ? unit.files : [unit.path];
+  const sensitive = paths.some(path => SECURITY_PATH.test(path));
+  return KIND_WEIGHT[unit.kind] + (sensitive ? 0.5 : 0);
+}
+
+/** Batches in the order a limited budget should spend on them: highest mean priority first, otherwise the planned order. */
+function byPriority(batches: RawBatch[]): RawBatch[] {
+  const score = (batch: RawBatch) => Math.round(1000 * batch.units.reduce((sum, unit) => sum + unitPriority(unit), 0) / Math.max(1, batch.units.length));
+  return batches.map((batch, at) => ({ batch, at, score: score(batch) })).sort((a, b) => b.score - a.score || a.at - b.at).map(item => item.batch);
+}
+const numbered = (batches: RawBatch[]): Batch[] => byPriority(batches).map((batch, index) => ({ index, ...batch }));
 
 /**
  * Split units into batches: entry points first, files kept together, at most `size` entry-point units in a batch. `other`

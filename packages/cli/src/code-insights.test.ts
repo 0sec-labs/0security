@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { buildCodeInsights, dedupeFindings, planRequests, postCodeInsights, readInsightFindings, type FetchLike, type InsightFinding } from "./code-insights.js";
+import { buildCodeInsights, planRequests, postCodeInsights, readInsightFindings, type FetchLike, type InsightFinding } from "./code-insights.js";
 import { runBitbucketUpload, type UploadDeps } from "./commands/findings-upload.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/code-insights/${name}`, import.meta.url), "utf8");
@@ -19,8 +19,8 @@ describe("Code Insights for records that are not findings and findings without a
   ] });
   it("never counts or annotates a dismissed record, and keeps a real finding titled like a null result", () => {
     const items = readInsightFindings(document);
-    expect(items.map(item => item.title)).toEqual(["SQL injection", "Debug mode is on in the deployment", "No vulnerability disclosure policy", "Whole file, no line"]);
-    expect(buildCodeInsights(items, "bitbucket-dc").total).toBe(4);
+    expect(items.filter(item => !item.dismissed).map(item => item.title)).toEqual(["SQL injection", "Debug mode is on in the deployment", "No vulnerability disclosure policy", "Whole file, no line"]);
+    expect(buildCodeInsights(items, "bitbucket-dc")).toMatchObject({ total: 4, unlocatedFindings: 3, totals: { total: 4, dismissed: 2, merged: 0, unlocated: 3 } });
     // Also when the record reaches the builder directly.
     const direct = buildCodeInsights([finding({ title: "Nothing here", verdict: "false-positive, confidence 90%" }), finding({ title: "Real", path: "b.py" })], "bitbucket-cloud");
     expect(direct.total).toBe(1);
@@ -55,8 +55,8 @@ describe("Code Insights payloads", () => {
     expect({ payload, requests: planRequests(payload, target) }).toEqual(JSON.parse(fixture("data-center.json")));
   });
 
-  it("carries rule id, CWE, verdict, rationale and fix guidance, and dedupes by path, line and CWE keeping the highest severity", () => {
-    expect(findings).toHaveLength(5);
+  it("carries rule id, CWE, verdict, rationale and fix guidance, and states the scan's totals without deduplicating again", () => {
+    expect(findings).toHaveLength(4);
     const annotations = (buildCodeInsights(findings, "bitbucket-cloud").batches[0] as Array<Record<string, string>>);
     expect(annotations).toHaveLength(3);
     const sql = annotations[0]!;
@@ -96,8 +96,11 @@ describe("Code Insights payloads", () => {
     expect(payload.report.details).toContain("106 less severe findings");
   });
 
-  it("dedupes without a CWE by rule and passes when there is nothing", () => {
-    expect(dedupeFindings([finding({ cwe: undefined, ruleId: "a" }), finding({ cwe: undefined, ruleId: "b" })])).toHaveLength(2);
+  it("does not dedupe on its own: two findings on one line and rule are both counted and annotated with their own ids, and nothing is passed when there is nothing", () => {
+    const twins = buildCodeInsights([finding({ title: "a" }), finding({ title: "b" })], "bitbucket-cloud");
+    expect(twins.total).toBe(2);
+    const ids = (twins.batches[0] as Array<Record<string, string>>).map(item => item.external_id);
+    expect(new Set(ids).size).toBe(2);
     expect(buildCodeInsights([], "bitbucket-cloud").report.result).toBe("PASSED");
     expect(buildCodeInsights([], "bitbucket-dc").report.result).toBe("PASS");
   });

@@ -135,7 +135,7 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
     const reportId = `0-doctor-${(deps.suffix ?? (() => randomBytes(4).toString("hex")))()}`;
     const cloud = platform === "bitbucket-cloud";
     const payload: CodeInsightsPayload = {
-      platform, reportId, batches: [], total: 0, emitted: 0, dropped: 0,
+      platform, reportId, batches: [], totals: { total: 0, bySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, dismissed: 0, merged: 0, unlocated: 0 }, total: 0, unlocatedFindings: 0, emitted: 0, dropped: 0,
       report: { title: "0 setup check (safe to delete)", details: "Created and deleted by `0security sentinels bitbucket doctor`.", reporter: "0", data: [], result: cloud ? "PASSED" : "PASS", ...(cloud ? { report_type: "SECURITY" } : {}) },
     };
     let written = false;
