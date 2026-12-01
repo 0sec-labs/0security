@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { osecDB, repairOsecDatabase, resetOsecDatabase } from "./database.js";
@@ -48,6 +48,23 @@ describe("repair/reset liveness (real processes)", () => {
     expect(sessions(dir)).toEqual([`0.db.owner.${process.pid}`]);
     handle.close();
     expect(sessions(dir)).toEqual([]);
+  });
+
+  it("sees a process that opened the database through a symlink, whichever name repair is given", async () => {
+    const linkDir = mkdtempSync(join(tmpdir(), "0-liveness-link-"));
+    const link = join(linkDir, "via-link.db");
+    symlinkSync(db, link);
+    try {
+      const { pid } = await startChild(link, "idle", dir);
+      // The session is registered beside the real file, where repair looks, not beside the link.
+      expect(sessions(dir)).toContain(`0.db.owner.${pid}`);
+      expect(sessions(linkDir)).toEqual([]);
+      const before = snapshot(dir);
+      expect(() => repairOsecDatabase(db)).toThrow(new RegExp(`process ${pid} has the database open`));
+      expect(() => repairOsecDatabase(link)).toThrow(new RegExp(`process ${pid} has the database open`));
+      expect(() => resetOsecDatabase(db)).toThrow(new RegExp(`process ${pid} has the database open`));
+      expect(snapshot(dir)).toEqual(before);
+    } finally { rmSync(linkDir, { recursive: true, force: true }); }
   });
 
   for (const mode of ["idle", "txn"] as const) {

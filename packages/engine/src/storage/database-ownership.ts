@@ -9,7 +9,7 @@
 // opener sees the lock and backs off or the repair sees the session and refuses.
 import { execFileSync } from "node:child_process";
 import {
-  closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync,
+  closeSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync,
   rmSync, statSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -22,6 +22,16 @@ export class DatabaseMaintenanceInProgressError extends Error {
     super(message);
     this.name = "DatabaseMaintenanceInProgressError";
   }
+}
+
+/**
+ * The one path every route to a database file shares. A process that opens the file through a symlink must register its
+ * session beside the real file, because that is where repair and reset look: a session beside the link would be invisible to
+ * them. Falls back to the absolute path when the file does not exist yet.
+ */
+export function canonicalDatabasePath(dbPath: string): string {
+  const path = resolve(dbPath);
+  try { return realpathSync(path); } catch { return path; }
 }
 
 export interface DatabaseOwnershipDeps {
@@ -146,7 +156,7 @@ export function _resetOwnerWarningForTests(): void { warned = false; }
  * Throws when a maintenance operation holds (or has just taken) the repair lock.
  */
 export function registerDatabaseOwner(dbPath: string, deps: DatabaseOwnershipDeps = {}): () => void {
-  const path = resolve(dbPath);
+  const path = canonicalDatabasePath(dbPath);
   let entry = held.get(path);
   if (entry) {
     entry.count++;
@@ -189,7 +199,7 @@ export interface LiveOwner { pid: number; file: string; unreadable?: boolean; }
 
 /** Live registered sessions for `path`; provably stale session files are removed. Unreadable ones count as live. */
 export function listLiveDatabaseOwners(dbPath: string, deps: DatabaseOwnershipDeps = {}): LiveOwner[] {
-  const path = resolve(dbPath);
+  const path = canonicalDatabasePath(dbPath);
   const dir = dirname(path);
   const prefix = `${basename(path)}.owner.`;
   const live: LiveOwner[] = [];
@@ -250,7 +260,7 @@ export function acquireDatabaseMaintenance(
   operation: "repair" | "reset",
   deps: DatabaseOwnershipDeps = {},
 ): () => void {
-  const path = resolve(dbPath);
+  const path = canonicalDatabasePath(dbPath);
   const lock = repairLockPath(path);
   const token = randomBytes(12).toString("hex");
   const busy = (pid?: number) => new Error(
