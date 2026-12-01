@@ -289,6 +289,7 @@ On a large repository, `--triage [model]` adds a scoring pass before the full sc
 ```
 
 - The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the model the scan itself would use.
+- Each scoring call is a direct model call from this machine, using your configured provider credentials: no thread, no tools, no file access and no repository instructions, because the text it reads comes from the scanned repository. If no provider can be reached from here, triage fails and the scan runs on every unit.
 - Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. If the cap runs out, units not yet scored are kept and scanned.
 - A unit with a pre-pass lead, or of kind `http-route`, `webhook`, `deserialization`, `file-upload` or `exec`, is never skipped, whatever it scores, unless you pass `--triage-skip-high-risk`.
 - If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.

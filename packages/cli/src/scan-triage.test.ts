@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Batch, InventoryUnit } from "@0/engine";
 import { estimateTriage, HIGH_RISK_KINDS, orderBatches, parseTriageScores, recordSkips, triageBudget, triagePlanLines, triagePrompt, triageUnits, TRIAGE_UNIT_CHAR_CAP, unitText, validateTriageFlags, type TriageModel } from "./scan-triage.js";
-import { runTriageStage } from "./scan-triage-stage.js";
+import { directTriageModel, runTriageStage } from "./scan-triage-stage.js";
 import { planScan } from "./scan-plan.js";
 import type { BatchedSetup } from "./scan-batched.js";
 
@@ -108,14 +108,14 @@ describe("failure falls back to scanning everything", () => {
     const marks: unknown[] = [];
     const err: string[] = [];
     const setup = { batches, resumed: false, scan: { id: "s" }, ledger: { mark: (...args: unknown[]) => { marks.push(args); } } } as unknown as BatchedSetup;
-    await runTriageStage({ options: { triage: true, budget: "5" }, setup, folder, prePass: undefined, deps: { err: text => err.push(text), sleep: async () => {} }, client: {} as never, wait: async () => ({ snapshot: {}, timedOut: false }), scanModel: {}, scanLabel: "m", title: "t", model: async () => ({ text: "", refused: true }) });
+    await runTriageStage({ options: { triage: true, budget: "5" }, setup, folder, prePass: undefined, deps: { err: text => err.push(text) }, scanModel: {}, scanLabel: "m", model: async () => ({ text: "", refused: true }) });
     expect(setup.batches).toBe(batches);
     expect(marks).toEqual([]);
     expect(err.join("\n")).toMatch(/triage failed \(the model provider refused.*scanning every unit, nothing is skipped/);
   });
   it("the stage skips, orders and prints a summary on success; it is off without --triage and on resume", async () => {
     const mk = (resumed = false) => ({ batches: [{ index: 0, units: [unit("a")] }, { index: 1, units: [unit("b")] }] as Batch[], resumed, scan: { id: "s" }, ledger: { mark: () => {} } }) as unknown as BatchedSetup;
-    const run = async (setup: BatchedSetup, options: object) => { const err: string[] = []; await runTriageStage({ options: { budget: "5", ...options }, setup, folder, prePass: undefined, deps: { err: text => err.push(text), sleep: async () => {} }, client: {} as never, wait: async () => ({ snapshot: {}, timedOut: false }), scanModel: {}, scanLabel: "m", title: "t", model: fake((_p, n) => n === 1 ? 0 : 3) }); return err.join("\n"); };
+    const run = async (setup: BatchedSetup, options: object) => { const err: string[] = []; await runTriageStage({ options: { budget: "5", ...options }, setup, folder, prePass: undefined, deps: { err: text => err.push(text) }, scanModel: {}, scanLabel: "m", model: fake((_p, n) => n === 1 ? 0 : 3) }); return err.join("\n"); };
     const on = mk(); const text = await run(on, { triage: "tiny" });
     expect(on.batches.map(batch => batch.index)).toEqual([1]);
     expect(text).toMatch(/model tiny.*2 units scored/s); expect(text).toMatch(/skipped cron src\/a\.ts:1 \(score 0\)/); expect(text).toMatch(/not benchmarked/);
@@ -200,5 +200,30 @@ describe("--plan", () => {
     expect(planned.estimate).toEqual(plain.estimate);
     expect(planned.budgetUsd).toBe(5);
     expect(triagePlanLines(estimateTriage(100, 0.25)).join("\n")).toMatch(/Triage \(--triage\).*5 calls over 100 units.*not benchmarked/s);
+  });
+});
+
+describe("the model call", () => {
+  const ok = { content: [{ type: "text", text: '[{"id":"u1","score":2}]' }], stopReason: "end_turn", usage: { inputTokens: 1000, outputTokens: 20 } };
+  it("is one direct call with no tools, no session and no workspace; the repository text goes only in the user message", async () => {
+    const calls: unknown[][] = [];
+    const created: unknown[] = [];
+    const model = directTriageModel({ model: "tiny" }, "tiny", async selection => { created.push(selection); return { executeNative: async (...args: unknown[]) => { calls.push(args); return ok; } } as never; });
+    const reply = await model("PROMPT <triage-units>x</triage-units>", 1);
+    expect(created).toEqual([{ model: "tiny" }]);
+    expect(calls).toHaveLength(1);
+    const [system, messages, tools] = calls[0] as [string, Array<{ role: string; content: Array<{ text: string }> }>, unknown[]];
+    expect(tools).toEqual([]);
+    expect(system).toMatch(/no tools and no access to any file/);
+    expect(system).not.toMatch(/PROMPT/);
+    expect(messages).toEqual([{ role: "user", content: [{ type: "text", text: "PROMPT <triage-units>x</triage-units>" }] }]);
+    expect(reply.text).toBe('[{"id":"u1","score":2}]');
+    expect(reply.costUsd).toBeGreaterThanOrEqual(0);
+  });
+  it("returns a refusal, an error or a failed connection as a failure, never throws", async () => {
+    const run = (result: unknown) => directTriageModel({}, "m", async () => ({ executeNative: async () => result }) as never)("p", 1);
+    expect((await run({ ...ok, refusal: { provider: "p" } })).refused).toBe(true);
+    expect((await run({ content: [], stopReason: "error", error: "boom" })).error).toBe("boom");
+    expect((await directTriageModel({}, "m", async () => { throw new Error("no credentials"); })("p", 1)).error).toBe("no credentials");
   });
 });
