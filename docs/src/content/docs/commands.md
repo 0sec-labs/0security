@@ -219,7 +219,9 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan |
 | `--concurrency <n>` | `1` | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
-| `--force` | — | With --resume: continue even though the folder's git HEAD changed |
+| `--rescan <scan>` | — | Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each |
+| `--rescan-units <ids\|glob>` | — | With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units) |
+| `--force` | — | With --resume or --rescan: continue even though the folder's git HEAD changed |
 | `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON |
 | `--allow-partial` | — | Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial |
 | `--no-dedupe` | — | Keep every finding: do not merge findings that look like the same flaw reported twice |
@@ -231,6 +233,10 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--known <sarif>` | — | SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several |
 | `--only-new` | — | With --known: leave findings that match a known item out of the report |
 | `--timeout <seconds>` | — | Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (about two minutes per batch divided by --concurrency). --batch-timeout limits each batch |
+| `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
+| `--triage-min <n>` | `1` | With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model |
+| `--triage-budget <usd>` | — | With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). Every call has a hard output-token limit, and is started only if its worst-case cost (input plus that limit, at the model's known prices) fits what is left; a model with no known price or output limit is refused. Units not yet scored are kept |
+| `--triage-skip-high-risk` | — | With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
 | `--computer <id>` | — | Use a registered remote computer |
@@ -282,6 +288,28 @@ To see what a scan involves before you run it, use `--plan`. It lists the entry 
 ```bash
 0security scan ~/code/app --plan
 ```
+
+#### Triage: rank units with a cheap model (opt in)
+
+On a large repository, `--triage [model]` adds a scoring pass before the full scan. A small model reads, for each unit, its kind, path, size, a few lines of its head and the pre-pass leads that sit in its files (cut to 250 tokens a unit, with delimiters neutralised: unit text is untrusted input) and scores it 0 to 3 for how likely it holds security-relevant code. Units scoring below `--triage-min` (default 1) are skipped; the others are scanned highest score first. It is off by default and only applies to batched scans of a new scan (not `--resume`).
+
+```bash
+0security scan ~/code/app --triage --plan                    # the triage cost is its own line
+0security scan ~/code/app --triage gpt-6-luna --triage-min 2
+0security scan ~/code/app --triage --triage-min 0            # score and reorder only, skip nothing
+```
+
+- The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the model the scan itself would use.
+- Each scoring call is a direct model call from this machine, using your configured provider credentials: no thread, no tools, no file access and no repository instructions, because the text it reads comes from the scanned repository. If no provider can be reached from here, triage fails and the scan runs on every unit.
+- Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. The cap is enforced, not estimated: every scoring call carries a hard output-token limit (24 tokens per unit plus a fixed margin), and a call is started only if its worst-case cost (input tokens, counted as one per byte of the prompt, at the model's input price plus that output limit at its output price) fits what is left of the cap. A model with no known price (including one reached through a router such as OpenRouter, whose price is the router's), or a provider route that cannot enforce an output limit (such as the ChatGPT plan), is refused: triage does not run and the scan covers every unit. After each call the real usage is charged (its worst case when no usage is reported); when no further call fits, units not yet scored are kept and scanned.
+- Triage counts against the scan's `--timeout`: no scoring call starts after it, a running call is cut at it, and units not scored are kept and scanned.
+- A unit with a pre-pass lead, or of kind `http-route`, `webhook`, `deserialization`, `file-upload` or `exec`, is never skipped, whatever it scores, unless you pass `--triage-skip-high-risk`.
+- If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.
+- Skipped units are written to the coverage ledger as `skipped` with their score and the model (`scan <folder> --coverage` lists them), and the scan prints every decision. `--triage-min 0` undoes the skipping.
+
+**Prompt injection.** Triage reads text from the scanned repository, so an adversarial repository can try to lower a unit's score to get it skipped. Units with a pre-pass lead and entry points of the high-risk kinds are never skipped unless you pass `--triage-skip-high-risk`, but other units can be. For code you do not trust, use `--triage-min 0` (which skips nothing) or do not pass `--triage`. Each scoring call goes from the machine running the CLI to the model, with your local provider credentials, and if the call fails or is refused, the scan falls back to every unit.
+
+**Not benchmarked.** How much triage saves, and how many real findings it costs, has not been measured. Issue #822 will measure it; until then treat skipped units as unreviewed. The `--plan` figure uses assumed small-model prices, not a measurement.
 
 To review a change instead of the whole folder, pass `--diff <ref>`, for example in a pull request job:
 
@@ -385,6 +413,19 @@ Run that command, or read the ledger with `--coverage`:
 ```
 
 `--batches off` keeps one thread. See [Large repositories](/findings/#large-repositories).
+
+#### Rescan with another model or settings
+
+Every time a batch finishes, the ledger appends one row per unit to an append-only result log (`unit_results`): the scan id, unit id, attempt number, the model, a hash of the settings, the ids of the findings, the unit's share of the cost and tokens, the start and finish times and the outcome. A row is never changed afterwards. A resume adds a new attempt and leaves the earlier row as it was.
+
+`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path or `path:line` equals or globs one of the comma-separated names. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`.
+
+```bash
+0security scan ~/code/app --rescan latest --model <newer-model>
+0security scan ~/code/app --rescan scan-1f3a9c --rescan-units 'src/api/**'
+```
+
+The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and the description of exported reports ends with `Found in scans scan-a, scan-b (2 of 2).` The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
 
 #### Set the effort per repository
 
@@ -5375,7 +5416,7 @@ Create the secret, or replace it; the old one keeps working for 5 minutes. Print
 
 ### license status
 
-Prints the license state (none, valid, grace, expired or not valid), the customer, the seats, the features and the expiry, then `Team seats: <used> of <allowed> used`. The free team server holds one account; a key that includes `rbac` allows its `seats`, and the 30 days of grace after expiry keep them. `used` is counted from the team workspace of the current folder (or `ZERO_TEAM_CONFIG`, or the file named by `--config`) and counts accounts that are not disabled or deleted. It never prints the key. See [Team seats](/server-mode/#team-seats).
+Prints the license state (none, valid, grace, expired or not valid), the customer, the seats, the features and the expiry, then `Team seats: <used> of <allowed> used`. The free team server holds up to 5 accounts; a key that includes `rbac` allows its `seats` (never fewer than 5), and the 30 days of grace after expiry keep them. `used` is counted from the team workspace of the current folder (or `ZERO_TEAM_CONFIG`, or the file named by `--config`) and counts accounts that are not disabled or deleted. It never prints the key. See [Team seats](/server-mode/#team-seats).
 
 ```text
 0security license status [options]

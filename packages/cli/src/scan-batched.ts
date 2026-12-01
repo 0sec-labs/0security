@@ -3,11 +3,12 @@
  * The thread running stays in `commands/scan.ts`; the orchestration is in `scan-batches.ts`.
  */
 import { buildInventory, inventorySummaryText, javaModuleResolver, planBatches, type Batch, type Inventory, type InventoryUnit } from "@0/engine";
-import { coverageSentence, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit } from "@0/engine/storage";
+import { coverageSentence, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
 import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
 import { unitFromLedger } from "./scan-batches.js";
+import { selectRescanUnits } from "./scan-rescan.js";
 
 export const DEFAULT_BATCH_SIZE = 8;
 /** `--batches auto` splits a folder with more source files than this even when few entry points are found. */
@@ -41,6 +42,8 @@ export interface BatchedSetup {
   inventory: Inventory;
   summaryText: string;
   resumed: boolean;
+  /** The earlier scan this one rescans. */
+  rescanOf?: string;
 }
 
 export interface PlanInput {
@@ -51,6 +54,11 @@ export interface PlanInput {
   batchSize: number;
   resume?: string;
   force?: boolean;
+  /** `--rescan`: queue the units of this earlier scan (an id, or latest) again as a new scan; `rescanUnits` narrows which. */
+  rescan?: string;
+  rescanUnits?: string;
+  /** The model and settings hash of this run, recorded on the link to the earlier scan. */
+  rescanRecord?: { model: string; settingsHash: string };
   budgetUsd: number;
   passes: number;
   /** The scan has a reason to stay one thread (another skill, policies). */
@@ -88,6 +96,7 @@ export function shouldBatch(inventory: Inventory, batchSize: number): boolean {
 export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | undefined> {
   const ownersOf = ownersOfFile(input.codeowners);
   const resuming = input.resume !== undefined;
+  if (input.rescan !== undefined) return planRescan(input, ownersOf);
   if (!resuming && (input.mode === "off" || (input.mode === "auto" && (input.passes > 1 || input.singleThread)))) return undefined;
   const inventory = buildInventory(input.folder, input.scope ? { only: new Set(input.scope) } : {});
   const summaryText = inventorySummaryText(inventory.summary);
@@ -121,23 +130,60 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
   } catch (error) { ledger.close(); throw error; }
 }
 
+/** The earlier scan a resume or rescan names: an id, a thread id, or latest. Throws UsageError when there is none or it is of another folder. */
+function earlierScan(ledger: CoverageLedger, input: PlanInput, wanted: string, verb: string): LedgerScan {
+  const scan = wanted === "latest" || wanted === "" ? ledger.latestScan(input.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
+  if (!scan) throw new UsageError(wanted === "latest" || wanted === "" ? `No batched scan of ${input.folder} to ${verb}. Run \`0security scan\` on it first.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}.`);
+  if (scan.folder !== input.folder) throw new UsageError(`Scan ${scan.id} was of ${scan.folder}, not ${input.folder}.`);
+  return scan;
+}
+
+/** A rescan: a new scan, linked to the earlier one, holding all of its units or the selected ones. The earlier scan is not changed. */
+async function planRescan(input: PlanInput, ownersOf: ReturnType<typeof ownersOfFile>): Promise<BatchedSetup> {
+  const inventory = buildInventory(input.folder, input.scope ? { only: new Set(input.scope) } : {});
+  const head = await input.gitHead(input.folder);
+  const ledger = input.openLedger(input.dbPath);
+  try {
+    const previous = earlierScan(ledger, input, input.rescan!.trim(), "rescan");
+    if ((previous.gitHead ?? undefined) !== head) {
+      if (!input.force) throw new UsageError(`The git HEAD of ${input.folder} changed since scan ${previous.id} began (${short(previous.gitHead)}, now ${short(head)}), so its unit ids may not match the code. Run a new scan, or pass --force to rescan anyway.`);
+      input.err(`warning: rescanning scan ${previous.id} although the git HEAD changed (${short(previous.gitHead)}, now ${short(head)}); some units may no longer match the code`);
+    }
+    const all = ledger.units(previous.id);
+    const chosen = selectRescanUnits(all, input.rescanUnits);
+    const batches = planBatches(chosen.map(unitFromLedger), input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+    const batchOf = new Map<string, number>();
+    for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
+    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd }, chosen.map(unit => ({ ...unitFromLedger(unit), batch: batchOf.get(unit.unitId) ?? 0 })));
+    ledger.linkRescan({ scanId: scan.id, previousScanId: previous.id, ...(chosen.length < all.length ? { unitIds: chosen.map(unit => unit.unitId) } : {}), model: input.rescanRecord?.model ?? "provider default", settingsHash: input.rescanRecord?.settingsHash ?? "" });
+    return { ledger, scan, inventory, summaryText: `${chosen.length} of ${all.length} units of scan ${previous.id}`, resumed: false, rescanOf: previous.id, batches };
+  } catch (error) { ledger.close(); throw error; }
+}
+
 const where = (unit: LedgerUnit): string => (unit.startLine ? `${unit.path}:${unit.startLine}` : unit.path);
 
+/** What a ledger holds beyond the unit rows: the scan this one rescans and the append-only result log. */
+export interface CoverageExtra { rescan?: RescanLink | undefined; results?: readonly UnitResult[] }
+
+const resultLine = (result: UnitResult): string => `  ${result.unitId} attempt ${result.attempt}: ${result.outcome}, model ${result.model}, settings ${result.settingsHash}, ${result.findingIds.length} finding${result.findingIds.length === 1 ? "" : "s"}${result.costUsd !== undefined ? `, $${result.costUsd.toFixed(4)}` : ""}`;
+
 /** The ledger of one scan as text, one line per unit that is not reviewed first. */
-export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[]): string {
+export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[], extra: CoverageExtra = {}): string {
   const summary = summarizeCoverage(scan.id, units);
   const order = { pending: 0, skipped: 1, reviewed: 2 } as const;
   const rows = [...units].sort((a, b) => order[a.status] - order[b.status] || a.batch - b.batch || (a.path < b.path ? -1 : a.path > b.path ? 1 : (a.startLine ?? 0) - (b.startLine ?? 0)));
   return [
     `Scan ${scan.id} of ${scan.folder} (${scan.gitHead ? `git ${short(scan.gitHead)}` : "not a git work tree"}), started ${scan.createdAt}, spent $${scan.spentUsd.toFixed(4)} of $${scan.budgetUsd}${scan.status ? `, last run ${scan.status}` : ""}`,
     `${coverageSentence(summary)}${summary.complete ? "" : " (resume with `0security scan <folder> --resume " + scan.id + "`)"}`,
+    ...(extra.rescan ? [`Rescan of ${extra.rescan.previousScanId} (${extra.rescan.unitIds ? `${extra.rescan.unitIds.length} selected units` : "all units"}), model ${extra.rescan.model}, settings ${extra.rescan.settingsHash}`] : []),
+    ...(extra.results?.length ? ["Results:", ...extra.results.map(resultLine)] : []),
     "",
     ...rows.map(unit => `${unit.status.padEnd(8)} ${unit.kind.padEnd(15)} ${where(unit)}${unit.name ? ` ${unit.name}` : ""}${unit.files ? ` [${unit.files.length} files]` : ""}${unit.reason ? `  (${unit.reason})` : ""}`),
   ].join("\n");
 }
 
 /** The ledger of one scan as JSON. */
-export function coverageJson(scan: LedgerScan, units: readonly LedgerUnit[]): Record<string, unknown> {
+export function coverageJson(scan: LedgerScan, units: readonly LedgerUnit[], extra: CoverageExtra = {}): Record<string, unknown> {
   const summary = summarizeCoverage(scan.id, units);
-  return { schemaVersion: 1, scan, statement: coverageSentence(summary), complete: summary.complete, entryPoints: summary.entryPoints, otherGroups: summary.otherGroups, byKind: summary.byKind, notReached: summary.notReached, units };
+  return { schemaVersion: 1, scan, statement: coverageSentence(summary), complete: summary.complete, entryPoints: summary.entryPoints, otherGroups: summary.otherGroups, byKind: summary.byKind, notReached: summary.notReached, units, ...(extra.rescan ? { rescan: extra.rescan } : {}), ...(extra.results ? { unitResults: extra.results } : {}) };
 }

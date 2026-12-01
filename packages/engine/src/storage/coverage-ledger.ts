@@ -3,6 +3,7 @@ import { ensureDatabaseDirectory } from "./db-directory.js";
 import { resolveOsecDbPath } from "./database.js";
 import { COVERAGE_INDEXES_SQL, SCHEMA_TABLES_SQL } from "./schema-migrations.js";
 import { createShimmedDatabase, type ShimmedDatabase } from "./wasm-shim.js";
+import { appendUnitResults, insertRescanLink, readRescanLink, readUnitResults, UNIT_RESULTS_SQL, type NewUnitResult, type RescanLink, type UnitResult } from "./unit-results.js";
 
 export type CoverageStatus = "pending" | "reviewed" | "skipped";
 
@@ -130,6 +131,7 @@ export class CoverageLedger {
     // A ledger written before scans had a status gets the column.
     const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
     if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
+    this.#db.exec(UNIT_RESULTS_SQL);
   }
 
   createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
@@ -207,6 +209,29 @@ export class CoverageLedger {
   }
 
   summary(scanId: string): CoverageSummary { return summarizeCoverage(scanId, this.units(scanId)); }
+
+  /** Append what finished units produced. Rows are never updated afterwards. */
+  appendUnitResults(rows: readonly NewUnitResult[]): void { appendUnitResults(this.#db, rows); }
+
+  unitResults(scanId: string, unitId?: string): UnitResult[] { return readUnitResults(this.#db, scanId, unitId); }
+
+  /** Record that `scanId` rescans `previousScanId` (all units, or the named ones) with this model and settings. */
+  linkRescan(link: Omit<RescanLink, "createdAt">, now = new Date()): void { insertRescanLink(this.#db, { ...link, createdAt: now.toISOString() }); }
+
+  rescanLink(scanId: string): RescanLink | undefined { return readRescanLink(this.#db, scanId); }
+
+  /** The scans a rescan builds on, oldest first, ending with the scan itself. A scan that is not a rescan is a chain of one. */
+  scanChain(scanId: string): LedgerScan[] {
+    const chain: LedgerScan[] = [];
+    const seen = new Set<string>();
+    for (let id: string | undefined = scanId; id && !seen.has(id); id = this.rescanLink(id)?.previousScanId) {
+      seen.add(id);
+      const scan = this.getScan(id);
+      if (!scan) break;
+      chain.unshift(scan);
+    }
+    return chain;
+  }
 
   close(): void { this.#db.close(); }
 }

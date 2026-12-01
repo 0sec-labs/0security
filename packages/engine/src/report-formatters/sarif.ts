@@ -1,5 +1,5 @@
 import { businessContextLabel } from "../shared/business-context.js";
-import { executedPocFor, executedPocLine, attackerImpactSentence, describeAttackerImpact, compareFindingsByBusinessContext, reproductionFor, reproductionLine, proofLine } from "../shared/index.js";
+import { executedPocFor, executedPocLine, attackerImpactSentence, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, reproductionFor, reproductionLine, proofLine } from "../shared/index.js";
 import type { PocStep, ScanReport, Finding, Severity } from "../shared/index.js";
 import { VERSION } from "../shared/index.js";
 
@@ -202,7 +202,7 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   const codeFlows = pocStepsToCodeFlows(finding.pocSteps);
   if (codeFlows) result.codeFlows = codeFlows;
 
-  if (finding.status === "false-positive" && !finding.triageStatus) {
+  if (finding.status === "false-positive" && (!finding.triageStatus || finding.triageStatus === "new")) {
     result.suppressions = [{ kind: "external", status: "accepted", justification: finding.triageNote ?? "Marked false positive", properties: { status: "false-positive" } }];
   }
   if (finding.triageStatus === "accepted" || finding.triageStatus === "suppressed") {
@@ -345,7 +345,7 @@ export function formatSarif(report: ScanReport, options: SarifOptions = {}): str
         ],
         // What a batched scan reviewed; complete is false when entry points were not reached.
         // The tier map's decision and the known set of a second-opinion scan.
-        ...(unlocated || report.scanStatus || report.scanFailure || report.coverage || report.fileCoverage || report.children || report.tier || report.known || report.scopeInfo || report.warnings?.length ? { properties: { ...(unlocated ? { unlocatedFindings: unlocated } : {}), ...(report.scanStatus ? { status: report.scanStatus } : {}), ...(report.scanFailure ? { failure: report.scanFailure } : {}), ...(report.coverage ? { coverage: report.coverage } : {}), ...(report.fileCoverage ? { fileCoverage: report.fileCoverage } : {}), ...(report.children ? { children: report.children } : {}), ...(report.tier ? { tier: report.tier } : {}), ...(report.known ? { known: report.known } : {}), ...(report.scopeInfo ? { scope: { source: report.scopeInfo.source, outOfScopeFindings: report.findings.filter(f => f.scope === "out-of-scope").length } } : {}), ...(report.warnings?.length ? { warnings: report.warnings.map(warning => warning.message) } : {}) } } : {}),
+        ...({ properties: { totals: report.totals ?? findingTotals(report.findings), ...(unlocated ? { unlocatedFindings: unlocated } : {}), ...(report.scanStatus ? { status: report.scanStatus } : {}), ...(report.scanFailure ? { failure: report.scanFailure } : {}), ...(report.coverage ? { coverage: report.coverage } : {}), ...(report.fileCoverage ? { fileCoverage: report.fileCoverage } : {}), ...(report.children ? { children: report.children } : {}), ...(report.tier ? { tier: report.tier } : {}), ...(report.known ? { known: report.known } : {}), ...(report.scopeInfo ? { scope: { source: report.scopeInfo.source, outOfScopeFindings: report.findings.filter(f => f.scope === "out-of-scope").length } } : {}), ...(report.warnings?.length ? { warnings: report.warnings.map(warning => warning.message) } : {}) } }),
       },
     ],
   };

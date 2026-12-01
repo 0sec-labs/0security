@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_SETTINGS,
@@ -901,5 +901,29 @@ describe("thread and subagent settings", () => {
   it("ignores toggling and describes the new kinds", () => {
     expect(toggleSetting(DEFAULT_SETTINGS, "subagentConcurrency")).toBe(DEFAULT_SETTINGS);
     expect(describeSetting(DEFAULT_SETTINGS, "titleInstructions")).toContain("Title instructions");
+  });
+});
+
+describe("project settings under a linked path", () => {
+  it("ignores and never writes through a linked .0 or a linked tui-settings.json", async () => {
+    const { symlinkSync, readFileSync, writeFileSync: wf, mkdirSync: mk } = await import("node:fs");
+    const outside = makeProjectDir();
+    wf(join(outside, "tui-settings.json"), JSON.stringify({ density: "compact" }));
+    const before = readFileSync(join(outside, "tui-settings.json"), "utf8");
+    const home = makeProjectDir();
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const a = makeProjectDir(); symlinkSync(outside, join(a, ".0"));
+      expect(readProjectOverrides(a)).toEqual({});
+      expect(projectSettingsExist(a)).toBe(false);
+      expect(saveProjectOverrides({ density: "compact" } as never, a)).toBe(false);
+      expect(loadLayeredSettings({ homeDir: home, projectDir: a }).sources.density).not.toBe("project");
+      const b = makeProjectDir(); mk(join(b, ".0"));
+      symlinkSync(join(outside, "tui-settings.json"), join(b, ".0", "tui-settings.json"));
+      expect(readProjectOverrides(b)).toEqual({});
+      expect(saveProjectOverrides({ density: "comfortable" } as never, b)).toBe(false);
+      expect(readFileSync(join(outside, "tui-settings.json"), "utf8")).toBe(before);
+      expect(stderr.mock.calls.filter(call => String(call[0]).includes(a)).length).toBe(1); // warned once per folder
+    } finally { stderr.mockRestore(); }
   });
 });

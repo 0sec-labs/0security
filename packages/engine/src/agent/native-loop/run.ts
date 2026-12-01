@@ -11,33 +11,30 @@ import type { ToolDefinition, ToolCall, ToolResult, ToolContext } from "../types
 import { toNativeToolDef } from "../native-tooldef.js";
 import { ToolExecutor, getToolsForRole, getPackToolDefinitions } from "../tools.js";
 import { DeferredToolRegistry } from "../deferred-tools.js";
-import { ToolHealthTracker } from "../tool-health.js";
 import { features } from "../../config/features.js";
 import { LootLedger } from "../loot.js";
 import { DriftMonitor } from "../drift.js";
 import { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";
 import { createShadowJournal, type ShadowJournal } from "../journal/shadow.js";
-import { detectPlaybooks, buildPlaybookInjection } from "../playbooks.js";
-import { detectDoomLoop, doomLoopNudge, toolCallSignature } from "../doom-loop.js";
-import { SECURITY_RULES, selectRules, buildRuleInjection, type EngagementPhase, type Rule } from "../rules.js";
+import { type EngagementPhase, type Rule } from "../rules.js";
 import { getSkillById, isAgentSkillAllowed } from "../skills/index.js";
 import { estimateCost } from "../cost.js";
 import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
 import { eventBus } from "../../events/bus.js";
-import { FindingHookRegistry, findingPersistence } from "../finding-hooks.js";
-import { loopFindingHooks } from "../finding-hooks/loop-ingest.js";
-import { diag } from "../../diagnostics/channel.js";
-import { reduceCoordinatorState, superviseCoordinator, type CoordinatorState, type CoordinatorIntervention } from "../coordinator-rails.js";
-import { sendOperatorMessage, type MessagingRuntime } from "../agent-messaging.js";
-import { toolCallPreview } from "../tool-preview.js";
-import { newCorrelationId, buildToolCallLogEntry, buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
+import { buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
 import { registerSignalCleanup } from "../signal-cleanup.js";
-import { externalMemoryPath, shouldHarvestLoot, summarizeReasoning, isTransientLlmError, isContextWindowError, NATIVE_REQUEST_PREFLIGHT_BYTES, compactMessagesForRequestPreflight, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap, toolFailureText } from "./helpers.js";
+import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextWindowError, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap } from "./helpers.js";
 import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
-import { executedPocForScan } from "../../executed-poc/run.js";
-import { resolveCompactionThresholds, ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
-import { LoopDetector, PLAYBOOK_MARKER, messagesContainText, BUDGET_WARNING_SOFT, BUDGET_WARNING_HARD, computeBudgetWarningTurns } from "./loop-detector.js";
-import { seedFromJournal, buildInitialPrompt, buildContinuePrompt, type PersistedNativeToolContext, persistSession } from "./run-support.js";
+import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
+import { LoopDetector, computeBudgetWarningTurns } from "./loop-detector.js";
+import { createCoordinatorSupervision } from "./coordinator-supervision.js";
+import { createToolContext } from "./run-context.js";
+import { createTurnInjections } from "./turn-injections.js";
+import { createTurnTools } from "./turn-tools.js";
+import { createTurnCompaction } from "./turn-compaction.js";
+import { createFindingIngest } from "./finding-ingest.js";
+import { buildContinuePrompt, persistSession } from "./run-support.js";
+import { seedConversation } from "./journal-routing.js";
 
 /**
  * Run a multi-turn agent loop using Claude's native Messages API with tool_use.
@@ -130,55 +127,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // (the default journal sink for credential_shared entries).
   let trustGraph: ReturnType<typeof maybeCreateTrustGraphSession>;
 
-  const toolCtx: ToolContext = {
-    target: config.target,
-    scanId: config.scanId,
-    role: config.role,
-    consoleSession: config.consoleSession,
-    approvals: config.approvals,
-    approveTool: config.approveTool,
-    workerPolicy: config.workerPolicy,
-    diffScopedReview: config.role === "review" && config.singleAgent === true,
-    reviewDiffBase: config.reviewDiffBase,
-    delegationSystemPrompt: config.delegationSystemPrompt ?? config.systemPrompt,
-    findings: [],
-    attackResults: [],
-    targetInfo: {},
-    scopePath: config.scopePath,
-    workspaceIdentity: config.workspaceIdentity,
-    persistFindings: db !== null || !!config.persistDelegatedFinding,
-    executedPoc: executedPocForScan(config.scanId, config.executedPoc),
-    persistDelegatedFinding: config.persistDelegatedFinding,
-    updateDelegatedFinding: config.updateDelegatedFinding,
-    authConfig: config.authConfig,
-    agentMessaging: config.agentMessaging,
-    workerTree: config.workerTree,
-    workerFindings: config.workerTree ? config.workerFindings : undefined,
-    webSearchEnabled: config.webSearchEnabled,
-    loot,
-    // Thread the shared cost ledger + ceiling onto the tool context so the
-    // spawn_agent / spawn_agents handlers can charge spawned subagents against
-    // the SAME scan-wide ledger and ceiling as this session (closing the
-    // off-ledger gap where subagent spend escaped the ceiling entirely).
-    costLedger: config.costLedger,
-    requirePricedUsage: config.requirePricedUsage,
-    costCeilingUsd: config.costCeilingUsd,
-    get costModel() { return runtime.resolvedModel?.() || config.costModel; },
-    // Tool-health aggregator (0#tool-reliability). Shared across the scan so
-    // the end-of-run summary sees every tool skip/failure; each NEW distinct
-    // event also fans out on the bus as `tool_health`.
-    toolHealth: new ToolHealthTracker({
-      emit: (event) => {
-        eventBus.emit("tool_health", {
-          tool: event.tool,
-          category: event.category,
-          message: event.message,
-          ...(event.remedy ? { remedy: event.remedy } : {}),
-          count: event.count,
-        });
-      },
-    }),
-  };
+  const toolCtx: ToolContext = createToolContext({ config, runtime, db, loot });
 
   const workspaceRoot = resolve(config.workspaceRoot ?? process.cwd());
   toolCtx.workspaceRoot = workspaceRoot;
@@ -220,8 +169,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   // Initialize or restore state
   const sessionId = config.sessionId ?? randomUUID();
-  let messages: NativeMessage[] = [];
-  let turnCount = 0;
 
   // ── Execution-journal shadow mode (#494, flag-gated, default OFF) ──
   // When ZERO_FEATURE_EXECUTION_JOURNAL is on, mirror this run's steps into
@@ -256,91 +203,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     }
   }
 
-  // ── Execution-journal context routing (#494, slice 2, flag-gated, OFF) ──
-  // When ZERO_FEATURE_JOURNAL_REHYDRATE is on, seed the loop's context off
-  // the durable on-disk journal (rehydrateContext + renderSeedMessages)
-  // instead of the truncated 40-message DB session blob. This is the slice
-  // that routes the loop OFF the journal. Independent of the shadow-WRITE flag
-  // (executionJournal): rehydrate is a READER, so it only fires when a journal
-  // was actually written for this run. A fresh run rehydrates to empty, which
-  // falls through to the identical fresh-start prompt below — so the flag only
-  // changes behaviour on RESUME of an already-journaled run. Missing / empty /
-  // corrupt journals fall back to the DB-blob path and never crash the loop.
-  let rehydratedFromJournal = false;
-  if (features.journalRehydrate) {
-    const seed = seedFromJournal(config.scanId, (reason, detail) => {
-      onEvent?.("journal_rehydrate_fallback", {
-        sessionId,
-        scanId: config.scanId,
-        reason,
-        detail: detail instanceof Error ? detail.message : detail,
-      });
-    });
-    if (seed.seeded) {
-      messages = seed.messages;
-      turnCount = seed.turnCount;
-      toolCtx.findings = seed.findings;
-      rehydratedFromJournal = true;
-      onEvent?.("journal_rehydrated", {
-        sessionId,
-        scanId: config.scanId,
-        turnCount,
-        messageCount: messages.length,
-        findingCount: seed.findings.length,
-      });
-    }
-  }
-
-  // Replay conversation state; executable definitions come from the durable
-  // source library, never metadata-only snapshots with missing implementations.
-  const existingSession = config.sessionId && db ? db.getSessionById(config.sessionId) : undefined;
-  if (existingSession && (existingSession.status === "paused" || rehydratedFromJournal)) {
-    const ctx = JSON.parse(existingSession.toolContext) as Partial<PersistedNativeToolContext>;
-    if (!rehydratedFromJournal) {
-      messages = JSON.parse(existingSession.messages) as NativeMessage[];
-      turnCount = existingSession.turnCount;
-      toolCtx.findings = ctx.findings ?? [];
-      toolCtx.attackResults = ctx.attackResults ?? [];
-      toolCtx.targetInfo = ctx.targetInfo ?? {};
-      onEvent?.("session_resumed", { sessionId, turnCount, messageCount: messages.length });
-    }
-  }
-
-  // If fresh start, add the initial user message
-  if (messages.length === 0) {
-    messages.push({
-      role: "user",
-      content: [{ type: "text", text: buildInitialPrompt(config) }],
-    });
-
-    // 0#771 — on a fresh start, inject this target's prior-scan footholds
-    // (hash + redacted preview only) alongside the normal in-scan loot render.
-    // Gated on the opt-in `trustGraph` session: when absent this whole block is
-    // skipped, so the fresh-start prompt is byte-identical to today. "" render
-    // (no prior footholds) is also skipped — no empty message is pushed.
-    if (trustGraph) {
-      try {
-        const priorText = trustGraph.renderPriorFootholds(config.target);
-        if (priorText) {
-          messages.push({
-            role: "user",
-            content: [{ type: "text", text: priorText }],
-          });
-          onEvent?.("prior_footholds_injected", {
-            scanId: config.scanId,
-            count: trustGraph.priorCount,
-          });
-        }
-      } catch {
-        /* prior-footholds injection is best-effort */
-      }
-    }
-
-    // Clean up external memory file at the start of a new scan (not between retries)
-    if (features.externalMemory && (config.retryCount ?? 0) === 0) {
-      try { fs.unlinkSync(memoryPath); } catch { /* file may not exist */ }
-    }
-  }
+  const { messages, turnCount } = seedConversation({ config, db, onEvent, toolCtx, sessionId, trustGraph, memoryPath });
 
   const state: NativeAgentState = {
     sessionId,
@@ -382,21 +245,8 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   let contextOverflowRecoveries = 0;
   let localAdmissionRecoveries = 0;
 
-  // Dynamic playbook injection. `playbookInjected` now only records that the
-  // FIRST injection has happened (for event labelling); the structured
-  // `injectedPlaybookTypes` list is what the block is re-rendered from, so the
-  // methodology can be restored after a compaction erases the message.
-  let playbookInjected = false;
-  let injectedPlaybookTypes: string[] = [];
   const recentToolResultTexts: string[] = [];
 
-  // 0#567 — loot-injection cadence. Re-surface the "known footholds"
-  // block when the ledger grew since the last injection, or at least every
-  // LOOT_REINJECT_INTERVAL turns so a foothold captured early stays in the
-  // recent context window even after the original tool result scrolls/compacts
-  // away. -1 sentinels force a first injection as soon as loot exists.
-  let lastInjectedLootRevision = -1;
-  let lastLootInjectionTurn = -1;
 
   // JIT skill tracking (#458): share the recentToolResultTexts buffer and
   // a persistent loadedSkills set with the ToolContext so skill tools can
@@ -480,208 +330,10 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   };
   const unregisterSignalCleanup = registerSignalCleanup(cleanupResources);
 
-  // ── Coordinator rails (multi-agent supervisor) ──
-  // Additive, feature-flagged (ZERO_FEATURE_COORDINATOR_RAILS, default OFF /
-  // opt-IN). Set the env var to "1"/"true" to enable. Default off so the
-  // supervisor's nudge/intervention events never surface as transcript noise
-  // unless the operator opts in. When on, this loop's
-  // spawned sub-agents (spawn_agent/spawn_agents) are observed via the eventBus
-  // and the pure rails in `coordinator-rails.ts` (stall watchdog on
-  // idle-since-last-output, kill-vs-escalate policy, anti-solo-takeover gate,
-  // and loop/repetition detection) run BETWEEN iterations. The supervisor NEVER
-  // touches `toolCtx.findings` (a reaped/stalled child's saved findings are
-  // preserved) and LOGS every intervention AND enforcement action through the
-  // diagnostics channel + `onEvent` — never raw stdout. Its enforcement is
-  // conservative and non-destructive: a spin / warn-or-escalate stall is
-  // NUDGED (a guidance message to the affected running child via
-  // `sendOperatorMessage` when a messaging runtime is wired, otherwise an
-  // `onEvent` the surface can show); an anti-takeover trip surfaces a
-  // checkpoint/yield signal; and a provably-dead 'kill' is DOWNGRADED to
-  // escalate-to-operator because no per-agent cancellation path is wired to a
-  // spawned subagent (see `actOnIntervention`). When the flag is opted out
-  // nothing subscribes and the supervise step is skipped, so behavior is
-  // byte-identical to the legacy path.
   const coordinatorRailsEnabled =
     process.env["ZERO_FEATURE_COORDINATOR_RAILS"] === "1" ||
     process.env["ZERO_FEATURE_COORDINATOR_RAILS"] === "true";
-  let coordinatorState: CoordinatorState = {};
-  // Log each (agent, kind, action) transition once so a persistent condition
-  // does not spam the diagnostics channel every turn.
-  const loggedInterventions = new Set<string>();
-  const unsubscribeCoordinator = coordinatorRailsEnabled
-    ? eventBus.subscribe({
-        emit: (type, payload) => {
-          if (type === "subagent_lifecycle" || type === "subagent_progress") {
-            coordinatorState = reduceCoordinatorState(
-              coordinatorState,
-              { type, payload },
-              Date.now(),
-            );
-          }
-        },
-      })
-    : () => {};
-
-  function runCoordinatorSupervisor(): void {
-    if (!coordinatorRailsEnabled) return;
-    let interventions: CoordinatorIntervention[];
-    try {
-      // Bind the takeover gate to this loop's own turn budget so a single
-      // child can never eat the whole allocation.
-      interventions = superviseCoordinator(coordinatorState, {
-        now: Date.now(),
-        totalBudget: config.maxTurns,
-      });
-    } catch {
-      // The supervisor is best-effort telemetry — it must never break the loop.
-      return;
-    }
-    for (const iv of interventions) {
-      const key = `${iv.agentId}:${iv.kind}:${iv.action}`;
-      if (loggedInterventions.has(key)) continue;
-      loggedInterventions.add(key);
-      diag.warn("coordinator_rails_intervention", iv.reason, {
-        scanId: config.scanId,
-        agentId: iv.agentId,
-        kind: iv.kind,
-        action: iv.action,
-        turn: state.turnCount,
-        ...(iv.idleMs !== undefined ? { idleMs: iv.idleMs } : {}),
-        ...(iv.share !== undefined ? { share: iv.share } : {}),
-        ...(iv.repeatCount !== undefined ? { repeatCount: iv.repeatCount } : {}),
-      });
-      onEvent?.("coordinator_intervention", {
-        turn: state.turnCount,
-        agentId: iv.agentId,
-        kind: iv.kind,
-        action: iv.action,
-        reason: iv.reason,
-      });
-      // ── Enforcement: ACT on the intervention (conservative, non-destructive,
-      // never touches findings). Wrapped so an action can never break the loop.
-      try {
-        actOnIntervention(iv);
-      } catch {
-        /* enforcement is best-effort — it must never break the loop */
-      }
-    }
-  }
-
-  // Narrow the loop's (deliberately untyped) `agentMessaging` handle to a
-  // MessagingRuntime we can address a running child through. Returns undefined
-  // when messaging is not wired for this session, in which case a nudge falls
-  // back to a surfaced `onEvent`.
-  function nudgeMessagingRuntime(): MessagingRuntime | undefined {
-    const m = config.agentMessaging as Partial<MessagingRuntime> | undefined;
-    if (
-      m &&
-      typeof m === "object" &&
-      typeof m.selfId === "string" &&
-      typeof m.selfRole === "string" &&
-      typeof m.projectPath === "string"
-    ) {
-      return m as MessagingRuntime;
-    }
-    return undefined;
-  }
-
-  // Log (once, via diagnostics — never stdout) AND surface the concrete
-  // ENFORCEMENT action the supervisor took for an intervention. Dedup is the
-  // caller's `loggedInterventions` key, so this fires at most once per
-  // (agent, kind, action). Never touches `toolCtx.findings`.
-  function emitCoordinatorAction(
-    iv: CoordinatorIntervention,
-    enforcement: string,
-    detail: string,
-  ): void {
-    diag.warn("coordinator_rails_action", detail, {
-      scanId: config.scanId,
-      agentId: iv.agentId,
-      kind: iv.kind,
-      intervention: iv.action,
-      enforcement,
-      turn: state.turnCount,
-    });
-    onEvent?.("coordinator_action", {
-      turn: state.turnCount,
-      agentId: iv.agentId,
-      kind: iv.kind,
-      intervention: iv.action,
-      enforcement,
-      reason: detail,
-    });
-  }
-
-  // Map one supervisor intervention to a concrete, conservative enforcement:
-  //   • loop-detection nudge/force-pivot, or stall warn/escalate → NUDGE the
-  //     affected running child (guidance message via `sendOperatorMessage` when
-  //     a messaging runtime is wired; else a surfaced `onEvent`).
-  //   • anti-takeover checkpoint → surface a checkpoint/yield signal (NO kill).
-  //   • kill-escalate 'kill' (provably dead) → DOWNGRADED to escalate-to-operator
-  //     because this intervention is not wired to the worker cancellation tree.
-  //     Cooperative cancellation alone cannot prove in-process work has stopped. Other
-  //     kill-escalate actions (escalate-to-operator / restart) surface as an
-  //     operator escalation. Findings are never touched by any branch.
-  function actOnIntervention(iv: CoordinatorIntervention): void {
-    const isNudge =
-      (iv.kind === "loop-detection" &&
-        (iv.action === "nudge" || iv.action === "force-pivot")) ||
-      (iv.kind === "stall-watchdog" &&
-        (iv.action === "warn" || iv.action === "escalate"));
-
-    if (isNudge) {
-      const body =
-        `[coordinator] ${iv.reason}. Change approach: try a different tool, ` +
-        `endpoint, parameter, or technique instead of repeating the last action.`;
-      const runtime = nudgeMessagingRuntime();
-      if (runtime) {
-        try {
-          const res = sendOperatorMessage(runtime, iv.agentId, body, Date.now());
-          if (res.ok) {
-            emitCoordinatorAction(
-              iv,
-              "nudge-message",
-              `nudged agent ${iv.agentId} via operator message`,
-            );
-            return;
-          }
-        } catch {
-          /* delivery failed — fall back to the event surface below */
-        }
-      }
-      emitCoordinatorAction(
-        iv,
-        "nudge-event",
-        `nudge surfaced via event for ${iv.agentId} (no messaging runtime wired)`,
-      );
-      return;
-    }
-
-    if (iv.kind === "anti-takeover" && iv.action === "checkpoint") {
-      emitCoordinatorAction(
-        iv,
-        "checkpoint",
-        `checkpoint/yield signal surfaced for ${iv.agentId} (no hard-kill)`,
-      );
-      return;
-    }
-
-    if (iv.kind === "kill-escalate") {
-      if (iv.action === "kill") {
-        emitCoordinatorAction(
-          iv,
-          "escalate-downgraded-from-kill",
-          `provably-dead ${iv.agentId}: no per-agent cancellation path wired — ` +
-            `escalating to operator instead of killing (in-flight work preserved)`,
-        );
-      } else {
-        // escalate-to-operator / restart both surface as an operator escalation:
-        // there is no restart-capable dispatch here either, so we hand off.
-        emitCoordinatorAction(iv, "escalate-to-operator", iv.reason);
-      }
-      return;
-    }
-  }
+  const { runCoordinatorSupervisor, unsubscribeCoordinator } = createCoordinatorSupervision({ config, state, onEvent, coordinatorRailsEnabled });
 
   // ── Hunt memory (cross-scan pattern DB) ──
   // Explicit opt-in only; ZERO_DISABLE_HUNT_MEMORY vetoes it. On each saved finding
@@ -730,36 +382,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     return pending.length > 0;
   } : undefined;
 
-  // Loop-level finding hooks (bus event, shadow journal, caller sink, findings tail) run on their own registry
-  // right after the `finding` tool result; the executor owns the in-tool hooks (executed PoC, loot).
-  const loopFindingHookRegistry = new FindingHookRegistry();
-  loopFindingHookRegistry.registerAll(loopFindingHooks({
-    suppressFindingEvents: config.suppressFindingEvents, shadowJournal, onFindingSaved, onEvent,
-    coordinatorRailsEnabled, turn: () => state.turnCount,
-  }));
-
-  async function publishSavedFinding(
-    call: ToolCall, toolResult: ToolResult,
-  ): Promise<void> {
-      if (call.name === "finding" && !call.arguments?.id && toolResult.success) {
-        const f = toolResult.output as Record<string, unknown> | undefined;
-        const input = call.arguments ?? {};
-        // The hooks fire only for a new saved record (a dedup merge is skipped); a merge is still journaled.
-        const findingId = typeof f?.findingId === "string" ? f.findingId : undefined;
-        const saved =
-          f?.message === "Finding saved" && findingId
-            ? toolCtx.findings.find((x) => x.id === findingId)
-            : undefined;
-        if (saved) {
-          await loopFindingHookRegistry.run("saved", {
-            finding: saved, args: input, toolOutput: f ?? {},
-            persisted: findingPersistence(toolCtx, db ?? null), ctx: toolCtx, db: db ?? null,
-          });
-        } else {
-          shadowJournal.append({ kind: "finding", finding: { ...(f ?? {}), ...input } });
-        }
-      }
-  }
+  const { publishSavedFinding } = createFindingIngest({
+    config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent, coordinatorRailsEnabled,
+  });
   // One gate for planner/continuation/maintenance spend and tool-turn exits.
   const enforceCostCeiling = (): boolean => {
     if (config.costCeilingUsd === undefined) return false;
@@ -774,6 +399,17 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       agentRole: config.role, payload, timestamp: Date.now() });
     return true;
   };
+  const { injectBudgetWarnings, injectToolResultNotes, injectPostToolGuidance } = createTurnInjections({
+    config, state, onEvent, db, loot, driftMonitor, loopDetector, recentToolResultTexts, toolCallLog,
+    costBudgetWarnings, pricingModel, budgetThresholds, budgetWarningsFired,
+  });
+  const { executeToolCalls } = createTurnTools({
+    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph, toolCallLog,
+    injectedRuleIds, derivePhase, publishSavedFinding,
+  });
+  const { compactContextIfNeeded, preflightCompactRequest } = createTurnCompaction({
+    config, state, runtime, onEvent, db, executionSignal, pricingModel,
+  });
   try {
   while (!state.done && !turnLimitReached()) {
     if (executionSignal.aborted) {
@@ -824,117 +460,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // ── Inject user messages queued from the TUI ──
     injectPendingUserMessages?.();
 
-    for (const warning of costBudgetWarnings(config.costLedger?.totalCostUsd() ?? estimateCost(state.totalUsage, pricingModel()))) {
-      state.messages.push({ role: "user", content: [{ type: "text", text: warning.message }] });
-      onEvent?.("budget_warning", { turn: state.turnCount, stage: warning.stage, basis: "inference_cost_usd", spent_usd: warning.spentUsd, ceiling_usd: warning.limitUsd });
-    }
+    injectBudgetWarnings();
 
-    // ── Two-stage budget warnings (#408, Strix-inspired) ──
-    // Fire before the LLM call on the turn the threshold is reached so
-    // the model sees the warning in the SAME planner invocation it
-    // would otherwise blow the budget on. Soft fires first when the
-    // two thresholds collide (small maxTurns) — see BUDGET_WARNING_*
-    // for the soft-then-hard rationale.
-    if (features.budgetWarnings && budgetThresholds) {
-      if (!budgetWarningsFired.soft && state.turnCount >= budgetThresholds.soft) {
-        budgetWarningsFired.soft = true;
-        state.messages.push({
-          role: "user",
-          content: [{ type: "text", text: BUDGET_WARNING_SOFT }],
-        });
-        onEvent?.("budget_warning", {
-          turn: state.turnCount,
-          stage: "soft",
-          maxTurns: config.maxTurns,
-        });
-      }
-      if (!budgetWarningsFired.hard && state.turnCount >= budgetThresholds.hard) {
-        budgetWarningsFired.hard = true;
-        state.messages.push({
-          role: "user",
-          content: [{ type: "text", text: BUDGET_WARNING_HARD }],
-        });
-        onEvent?.("budget_warning", {
-          turn: state.turnCount,
-          stage: "hard",
-          maxTurns: config.maxTurns,
-        });
-      }
-    }
-
-    // ── Context window compaction (BoxPwnr-inspired) ──
-    // Trigger at 60% of context window (~77k tokens for 128k models).
-    // Allow multiple compactions as context regrows — don't re-compact until
-    // tokens have grown by at least 30k since last compaction.
-    //
-    // PROMPT-CACHE INTERACTION: this REWRITES history (middle turns collapse
-    // into a summary message), which changes the cached prefix and therefore
-    // invalidates every message-level cache entry. That is unavoidable — any
-    // rewrite of a prefix-matched cache voids it by definition — and it is
-    // still the right trade: compaction only fires once the transcript is large
-    // enough that carrying it is worse than re-establishing it. Recovery is
-    // automatic and needs no bookkeeping here: `llm-api.ts` re-plans breakpoints
-    // from the CURRENT message array on every request, so the next call writes a
-    // fresh set over the rewritten transcript and the turn after that reads it
-    // back. The system prompt + tool schemas keep hitting throughout — compaction
-    // never touches them, and they carry their own breakpoint.
-    //
-    // The threshold itself is measured against total prompt tokens (cache reads
-    // included), so a high cache hit rate does not silently defer compaction
-    // past the real context limit. See `readCacheUsage` in runtime/prompt-cache.ts.
-    // Env-tunable so an operator can match the model's real context window.
-    const { threshold: COMPACTION_THRESHOLD, regrow: COMPACTION_REGROW } =
-      resolveCompactionThresholds(process.env);
-    if (
-      features.contextCompaction
-      && state.totalUsage.inputTokens > COMPACTION_THRESHOLD
-      && state.totalUsage.inputTokens - tokensAtLastCompaction > COMPACTION_REGROW
-      && state.messages.length > 15
-    ) {
-      const beforeCount = state.messages.length;
-
-      // Use LLM-based compaction if we have the runtime, otherwise regex.
-      // Default opts preserve the scan loop's original behavior (tail count 10,
-      // security-testing summarizer instruction).
-      state.messages = (await compactMessagesWithLLM(state.messages, runtime, config.systemPrompt, {
-        signal: executionSignal,
-        onSummaryUsage: usage => {
-          state.totalUsage.inputTokens += usage.inputTokens;
-          state.totalUsage.outputTokens += usage.outputTokens;
-          state.totalUsage.cachedInputTokens += usage.cachedInputTokens ?? 0;
-          config.costLedger?.add(usage, pricingModel());
-          state.estimatedCostUsd = estimateCost(state.totalUsage, pricingModel());
-        },
-      })).messages;
-
-      compactionCount++;
-      tokensAtLastCompaction = state.totalUsage.inputTokens;
-
-      const afterCount = state.messages.length;
-      onEvent?.("context_compacted", {
-        turn: state.turnCount,
-        inputTokens: state.totalUsage.inputTokens,
-        messagesBefore: beforeCount,
-        messagesAfter: afterCount,
-        compactionNumber: compactionCount,
-      });
-      if (db) {
-        db.logEvent({
-          scanId: config.scanId,
-          stage: config.role,
-          eventType: "context_compacted",
-          agentRole: config.role,
-          payload: {
-            turn: state.turnCount,
-            inputTokens: state.totalUsage.inputTokens,
-            messagesBefore: beforeCount,
-            messagesAfter: afterCount,
-            compactionNumber: compactionCount,
-          },
-          timestamp: Date.now(),
-        });
-      }
-    }
+    ({ compactionCount, tokensAtLastCompaction } = await compactContextIfNeeded({ compactionCount, tokensAtLastCompaction }));
     refreshPackTools();
     // Maintenance is a metered model call too. Re-enter the boundary gates
     // before planning if its usage/cancellation/elapsed time spent the allowance.
@@ -948,40 +476,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     let streamedUsageInputTokens: number | undefined;
     let streamedUsageOutputTokens: number | undefined;
 
-    // A large tool result can push the next serialized request over the
-    // managed gateway limit before post-turn token compaction runs.
-    const preflight = await compactMessagesForRequestPreflight(
-      state.messages,
-      runtime,
-      config.systemPrompt,
-      nativeTools,
-      NATIVE_REQUEST_PREFLIGHT_BYTES,
-      {
-        signal: executionSignal,
-        onSummaryUsage: usage => {
-          state.totalUsage.inputTokens += usage.inputTokens;
-          state.totalUsage.outputTokens += usage.outputTokens;
-          state.totalUsage.cachedInputTokens += usage.cachedInputTokens ?? 0;
-          config.costLedger?.add(usage, pricingModel());
-          state.estimatedCostUsd = estimateCost(state.totalUsage, pricingModel());
-        },
-      },
-    );
-    if (preflight.compacted) {
-      const messagesBefore = state.messages.length;
-      state.messages = preflight.messages;
-      compactionCount++;
-      tokensAtLastCompaction = state.totalUsage.inputTokens;
-      onEvent?.("context_compacted", {
-        turn: state.turnCount,
-        inputTokens: state.totalUsage.inputTokens,
-        messagesBefore,
-        messagesAfter: state.messages.length,
-        compactionNumber: compactionCount,
-        trigger: "request_size_preflight",
-        degraded: preflight.degraded,
-      });
-    }
+    ({ compactionCount, tokensAtLastCompaction } = await preflightCompactRequest({ compactionCount, tokensAtLastCompaction }, nativeTools));
 
 
     // Bus event: planner invocation. `tokens_est` is cumulative input
@@ -1356,406 +851,18 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // text blocks to the tool-results user message below so the agent sees the
     // confirmed/unconfirmed verdict on its NEXT turn.
 
-    // Calls run one at a time, in model order, and driver authority is checked serially.
-    for (const batch of toolUseBlocks.map((block) => [block])) {
-      const pending = batch.map((block) => {
-        const call: ToolCall = { name: block.name, arguments: block.input };
-        toolCalls.push(call);
-        onToolUpdate?.(state.turnCount, toolCalls, toolResults, textContent, turnTelemetry);
-        // Track the call signature for doom-loop detection (see after the loop).
-        toolCallLog.push(toolCallSignature(call.name, call.arguments));
-        if (toolCallLog.length > 12) toolCallLog.shift();
-
-        // JIT rule injection: match atomic DO/DON'T rules against THIS action (the
-        // tool + its input + the file it edits + the phase) and collect any fresh
-        // ones to inject with the tool results below. Feature-gated (default OFF).
-        if (features.ruleInjection) {
-          const args = (call.arguments ?? {}) as Record<string, unknown>;
-          const editedPath = typeof args.path === "string" ? args.path : undefined;
-          const matched = selectRules(
-            SECURITY_RULES,
-            {
-              phase: derivePhase(),
-              toolName: call.name,
-              toolInput: (() => {
-                try {
-                  return JSON.stringify(call.arguments);
-                } catch {
-                  return String(call.arguments);
-                }
-              })(),
-              ...(editedPath ? { editedPath } : {}),
-            },
-            injectedRuleIds,
-          );
-          for (const m of matched) {
-            if (!turnRuleMatches.some((x) => x.id === m.id)) turnRuleMatches.push(m);
-            injectedRuleIds.add(m.id);
-          }
-        }
-
-        // Correlation id for this single invocation — threaded into the executor
-        // so any `tool_artifact` it persists carries the same key, and recorded
-        // on the action-log entry below.
-        const correlationId = newCorrelationId();
-        const toolStartedAt = Date.now();
-
-        // Bus event: tool_call_started. `args_preview` is a short, safe
-        // rendering of the tool invocation suitable for dashboard UI.
-        let argsPreview: string;
-        try {
-          argsPreview = toolCallPreview(call).slice(0, 200);
-        } catch {
-          argsPreview = block.name;
-        }
-        eventBus.emit("tool_call_started", {
-          tool: block.name,
-          turn: state.turnCount,
-          args_preview: argsPreview,
-          ts: toolStartedAt,
-        });
-
-        // Shadow journal: record the tool call (#494). `block.id` is the native
-        // tool_use id; reuse it as the callId so the matching tool_result entry
-        // joins to this call during rehydration.
-        shadowJournal.append({
-          kind: "tool_call",
-          tool: block.name,
-          arguments: block.input as Record<string, unknown>,
-          turn: state.turnCount,
-          callId: block.id,
-        });
-
-        const execution = executor.execute(call, { correlationId, signal: executionSignal })
-          .then((toolResult) => ({ toolResult, toolEndedAt: Date.now() }));
-        return { block, call, correlationId, toolStartedAt, execution };
-      });
-      // Drain every started call even if one throws, before crossing a stateful
-      // barrier or propagating an executor failure. No orphaned rejections.
-      const settled = await Promise.allSettled(pending.map((item) => item.execution));
-      let batchFailure: { error: unknown } | undefined;
-      for (const [index, item] of pending.entries()) {
-        const { block, call, correlationId, toolStartedAt } = item;
-        const outcome = settled[index];
-        if (outcome.status === "rejected") {
-          const error = outcome.reason;
-          batchFailure ??= { error };
-          continue;
-        }
-        const { toolResult, toolEndedAt } = outcome.value;
-        // Normalize a failed result to a NON-EMPTY, informative reason at the
-        // source (see the direct-driver path above): folds any captured exit
-        // code / stdout tail into `error` so the model, the action log, the
-        // shadow journal, the bus event, and the operator's TUI card all carry
-        // the real failure detail instead of an empty/`unknown` placeholder.
-        if (!toolResult.success) toolResult.error = toolFailureText(block.name, toolResult);
-        toolResults.push(toolResult);
-        onToolUpdate?.(state.turnCount, toolCalls, toolResults, textContent, turnTelemetry);
-        actionLog.push(
-          buildToolCallLogEntry({
-            call,
-            correlationId,
-            startedAt: toolStartedAt,
-            endedAt: toolEndedAt,
-            result: { success: toolResult.success, error: toolResult.error },
-          }),
-        );
-
-        // Shadow journal: record the tool result (#494). Large outputs are
-        // sidecarred by the writer; here we only attach the raw output and let
-        // the writer's threshold logic decide. Errors are recorded too.
-        shadowJournal.append({
-          kind: "tool_result",
-          tool: block.name,
-          ok: toolResult.success,
-          ...(toolResult.success ? { output: toolResult.output } : { error: toolResult.error }),
-          turn: state.turnCount,
-          callId: block.id,
-        });
-
-        // Bus event: tool_call_completed.
-        eventBus.emit("tool_call_completed", {
-          tool: block.name,
-          turn: state.turnCount,
-          duration_ms: toolEndedAt - toolStartedAt,
-          status: toolResult.success ? "ok" : "error",
-          // `toolResult.error` is normalized non-empty on failure above; this
-          // `??` is now purely defensive and stays honest, never "unknown".
-          ...(toolResult.success ? {} : { error: toolResult.error ?? `${block.name} failed without an error message` }),
-          ts: toolEndedAt,
-        });
-
-        // Bus event: finding_ingested — fires whenever the agent successfully
-        // saves a finding so downstream sinks (cloud relay, dashboard) see the
-        // finding at creation time rather than waiting for the final report.
-        // `input.confidence` is the hybrid value the `finding` tool
-        // stamped back onto the call args (LLM self-report clamped UP to a
-        // PoC-status floor — see agent/finding-confidence.ts), not the raw
-        // LLM-reported number.
-        await publishSavedFinding(call, toolResult);
-
-        // Preserve tool output exactly as returned when serializing model context.
-        const resultContent = toolResult.success
-          ? JSON.stringify(toolResult.output)
-          : `Error: ${toolResult.error}`;
-        // 0#567 — harvest reusable footholds from evidence-bearing tool
-        // results into the loot ledger. Done on the raw output and only for tools whose
-        // output reflects target data — never our own trusted bookkeeping
-        // results (finding). Best-effort:
-        // a harvest failure must never abort the agent loop.
-        if (loot && toolResult.success && shouldHarvestLoot(block.name)) {
-          try {
-            const harvested = loot.harvest(resultContent, block.name, state.turnCount);
-            // 0#771 — if any newly-harvested value matches a credential a
-            // PRIOR scan recovered from a DIFFERENT source target, that's a
-            // cross-target reuse → emit a `credential_shared` journal entry. No-op
-            // when trustGraph is not opted in. Best-effort: never abort the loop.
-            if (trustGraph && harvested.length > 0) {
-              try {
-                trustGraph.noteHarvest(harvested, state.turnCount);
-              } catch {
-                /* credential_shared emit is best-effort */
-              }
-            }
-          } catch {
-            /* harvesting is best-effort */
-          }
-        }
-        toolResultBlocks.push({
-          type: "tool_result",
-          tool_use_id: block.id,
-          content: resultContent,
-          is_error: !toolResult.success,
-        });
-      }
-      if (batchFailure) throw batchFailure.error;
-    }
+    await executeToolCalls(toolUseBlocks, toolCalls, toolResults, toolResultBlocks, turnRuleMatches, actionLog, textContent, turnTelemetry);
 
     // Inline-validation notes (#554): append as text blocks to the SAME
     // tool-results user message so the verdict reaches the agent next turn
     // without creating an invalid two-user-messages-in-a-row sequence.
 
-    // JIT rule injection: push any atomic rules this turn's actions matched into
-    // the SAME tool-results message so they reach the agent next turn. Fired once
-    // per rule per scan (injectedRuleIds), feature-gated.
-    if (turnRuleMatches.length > 0) {
-      toolResultBlocks.push({ type: "text", text: buildRuleInjection(turnRuleMatches) });
-      const ruleIds = turnRuleMatches.map((rr) => rr.id);
-      onEvent?.("rule_injected", { turn: state.turnCount, rules: ruleIds });
-      if (db) {
-        db.logEvent({
-          scanId: config.scanId,
-          stage: config.role,
-          eventType: "rule_injected",
-          agentRole: config.role,
-          payload: { turn: state.turnCount, rules: ruleIds },
-          timestamp: Date.now(),
-        });
-      }
-    }
-
-    // Doom-loop guard: if the last several tool calls are byte-identical the
-    // agent is stuck re-running the same thing (a failing probe, a command that
-    // never changes). Inject a one-line nudge into the SAME tool-results message
-    // so it lands next turn, then reset the window so it warns once per streak.
-    const doom = detectDoomLoop(toolCallLog);
-    if (doom.looping && doom.signature) {
-      toolResultBlocks.push({ type: "text", text: `[0] ${doomLoopNudge(doom.signature, doom.count ?? 0)}` });
-      onEvent?.("doom_loop", { turn: state.turnCount, signature: doom.signature, count: doom.count ?? 0 });
-      if (db) {
-        db.logEvent({
-          scanId: config.scanId,
-          stage: config.role,
-          eventType: "doom_loop",
-          agentRole: config.role,
-          payload: { turn: state.turnCount, count: doom.count ?? 0 },
-          timestamp: Date.now(),
-        });
-      }
-      toolCallLog.length = 0;
-    }
+    injectToolResultNotes(toolResultBlocks, turnRuleMatches);
 
     // Append tool results as user message
     state.messages.push({ role: "user", content: toolResultBlocks });
 
-    // ── Collect tool result text for playbook detection + skill triggers ──
-    // Feed the shared recentToolResultTexts buffer whenever dynamic
-    // playbooks need them (pre-injection) OR JIT skills are enabled
-    // (skill trigger matching needs the full history). The buffer is the
-    // same array reference threaded into toolCtx (#458).
-    // The playbook half of this condition used to stop filling the buffer once
-    // the one-shot injection had fired. Now that the injection can be re-
-    // evaluated (below), the buffer has to keep flowing so a class detected
-    // only after deeper recon can still be picked up.
-    if (features.dynamicPlaybooks || features.jitSkills) {
-      for (const block of toolResultBlocks) {
-        if (block.type === "tool_result") {
-          recentToolResultTexts.push(block.content);
-          if (recentToolResultTexts.length > 20) recentToolResultTexts.shift();
-        }
-      }
-    }
-
-    // ── Dynamic playbook injection at ~30% budget ──
-    // After initial reconnaissance, pattern-match tool results to detect
-    // vulnerability types and inject targeted methodology playbooks.
-    //
-    // This block used to be strictly one-shot: a `playbookInjected` latch fired
-    // once and the methodology then lived ONLY in the transcript. That made it
-    // the one piece of injected guidance that did not survive compaction — a
-    // `compactMessagesWithLLM` pass at turn ~25 could silently erase the
-    // playbook injected at turn 12, so the feature aimed at long runs lost its
-    // content precisely on long runs. Worse for evaluation: whether the
-    // methodology was present at the end of a run depended on whether a
-    // compaction happened to land after the injection turn, which means an A/B
-    // of this flag would partly be measuring compaction timing rather than the
-    // feature.
-    //
-    // Fix follows the loot / plan pattern — re-render from structured state
-    // (the detected type list) rather than trusting the message to survive —
-    // with one refinement. Loot and plan re-inject on a fixed turn interval and
-    // accept duplicate blocks; a playbook block is up to ~3.6k tokens, so
-    // periodic duplication would be a real context cost. Instead we re-inject
-    // only when the block is ABSENT from the live message window, which is a
-    // cheap deterministic check over a bounded array and re-injects exactly
-    // when compaction ate it — zero duplicates in the steady state. The default
-    // for `dynamicPlaybooks` is deliberately unchanged (still OFF); this makes
-    // the mechanism sound so a future A/B measures the feature itself.
-    const playbookReady = config.maxTurns === undefined ? recentToolResultTexts.length > 0 : state.turnCount / config.maxTurns >= 0.3;
-    if (
-      features.dynamicPlaybooks
-      && playbookReady
-      && recentToolResultTexts.length > 0
-    ) {
-      const detectedTypes = detectPlaybooks(recentToolResultTexts);
-      // Re-inject when the class set changed (deeper recon revealed another
-      // vuln class) or when the block is no longer present in the window.
-      const typesChanged =
-        detectedTypes.join("|") !== injectedPlaybookTypes.join("|");
-      const needsReinject =
-        detectedTypes.length > 0
-        && (typesChanged || !messagesContainText(state.messages, PLAYBOOK_MARKER));
-      if (needsReinject) {
-        const playbookText = buildPlaybookInjection(detectedTypes);
-        if (playbookText) {
-          state.messages.push({
-            role: "user",
-            content: [{ type: "text", text: playbookText }],
-          });
-          const isFirstInjection = !playbookInjected;
-          playbookInjected = true;
-          injectedPlaybookTypes = detectedTypes;
-          onEvent?.("playbook_injected", {
-            turn: state.turnCount,
-            types: detectedTypes,
-            // Distinguishes the initial injection from a post-compaction
-            // restore so the two are separable in run analysis.
-            reason: isFirstInjection ? "initial" : typesChanged ? "types_changed" : "restored",
-          });
-          if (db) {
-            db.logEvent({
-              scanId: config.scanId,
-              stage: config.role,
-              eventType: "playbook_injected",
-              agentRole: config.role,
-              payload: { turn: state.turnCount, types: detectedTypes },
-              timestamp: Date.now(),
-            });
-          }
-        }
-      }
-    }
-
-    // ── Known-footholds (loot) injection (0#567) ──
-    // Re-surface captured footholds so the agent reuses them to chain to
-    // higher impact. The block is re-rendered from the structured ledger (not
-    // the original tool result), so it survives context compaction. Throttled:
-    // inject when the ledger grew since the last injection, OR at least every
-    // LOOT_REINJECT_INTERVAL turns — that keeps an early credential in the
-    // recent window without re-pushing identical text every single turn.
-    const LOOT_REINJECT_INTERVAL = 3;
-    if (
-      loot
-      && loot.size > 0
-      && (loot.revision !== lastInjectedLootRevision
-        || state.turnCount - lastLootInjectionTurn >= LOOT_REINJECT_INTERVAL)
-    ) {
-      const lootText = loot.render({ limit: 12 });
-      if (lootText) {
-        state.messages.push({
-          role: "user",
-          content: [{ type: "text", text: lootText }],
-        });
-        lastInjectedLootRevision = loot.revision;
-        lastLootInjectionTurn = state.turnCount;
-        onEvent?.("loot_injected", {
-          turn: state.turnCount,
-          count: loot.size,
-          revision: loot.revision,
-        });
-        if (db) {
-          db.logEvent({
-            scanId: config.scanId,
-            stage: config.role,
-            eventType: "loot_injected",
-            agentRole: config.role,
-            payload: { turn: state.turnCount, count: loot.size, revision: loot.revision },
-            timestamp: Date.now(),
-          });
-        }
-      }
-    }
-
-    // ── Task-drift detection ──
-    // Deliberately placed alongside loop detection because the two are
-    // complementary halves of "the agent has stopped making progress":
-    // `loopDetector` catches repetition (same call over and over), this catches
-    // divergence (novel activity every turn, none of it on-task). Neither sees
-    // the other's failure mode. Deterministic and free — see agent/drift.ts for
-    // the signal and, importantly, for what it cannot see.
-    if (driftMonitor) {
-      driftMonitor.record(toolCalls, "");
-      const driftWarning = driftMonitor.detect();
-      if (driftWarning) {
-        state.messages.push({
-          role: "user",
-          content: [{ type: "text", text: driftWarning }],
-        });
-        const driftState = driftMonitor.state;
-        onEvent?.("drift_detected", {
-          turn: state.turnCount,
-          streak: driftState.streak,
-          anchorSize: driftState.anchorSize,
-          warningsIssued: driftState.warningsIssued,
-        });
-        if (db) {
-          db.logEvent({
-            scanId: config.scanId,
-            stage: config.role,
-            eventType: "drift_detected",
-            agentRole: config.role,
-            payload: {
-              turn: state.turnCount,
-              streak: driftState.streak,
-              anchorSize: driftState.anchorSize,
-            },
-            timestamp: Date.now(),
-          });
-        }
-      }
-    }
-
-    // ── Loop / oscillation detection ──
-    if (features.loopDetection) loopDetector.record(toolCalls);
-    const loopWarning = features.loopDetection ? loopDetector.detect() : null;
-    if (loopWarning) {
-      // Inject warning into the conversation so the model sees it next turn
-      state.messages.push({
-        role: "user",
-        content: [{ type: "text", text: loopWarning }],
-      });
-      onEvent?.("loop_detected", { turn: state.turnCount });
-    }
+    injectPostToolGuidance(toolCalls, toolResultBlocks);
 
     // Track tool usage for early-stop logic
     for (const call of toolCalls) {

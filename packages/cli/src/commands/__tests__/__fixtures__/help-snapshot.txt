@@ -2382,7 +2382,15 @@ Options:
   --resume <scan>              Continue the units an earlier batched scan of this folder did not
                                reach (a scan id from its report, or latest); refuses when the git
                                HEAD changed unless --force
-  --force                      With --resume: continue even though the folder's git HEAD changed
+  --rescan <scan>              Queue the units of an earlier batched scan of this folder again as a
+                               new scan linked to it (a scan id, or latest), with whatever --model
+                               and settings you give now. The earlier scan and its results are kept;
+                               the report merges the findings of both and says which scans found
+                               each
+  --rescan-units <ids|glob>    With --rescan: only the units whose id, path or path:line matches one
+                               of these comma-separated names or globs (default: all units)
+  --force                      With --resume or --rescan: continue even though the folder's git HEAD
+                               changed
   --coverage [scan]            Print the coverage ledger of a batched scan of this folder (the
                                latest, or the id given) and exit; --format json for JSON
   --allow-partial              Exit by the findings alone (0, or 1 with --fail-on) when the scan
@@ -2417,6 +2425,23 @@ Options:
                                that continues it. Default: one hour, or more for a scan of many
                                batches (about two minutes per batch divided by --concurrency).
                                --batch-timeout limits each batch
+  --triage [model]             Opt in: before the full scan, a cheap model scores every unit 0 to 3
+                               for how likely it holds security-relevant code. Units below
+                               --triage-min are skipped, the rest are scanned highest score first.
+                               Optional value is the small model (default: ZERO_TRIAGE_MODEL, else
+                               the scan model). Batched scans only. Its effect on recall and cost is
+                               not benchmarked yet
+  --triage-min <n>             With --triage: units scoring below this (0 to 3) are skipped; 0 skips
+                               nothing and only reorders. Skipped units are listed in the coverage
+                               ledger with their score and model (default: "1")
+  --triage-budget <usd>        With --triage: its own spend cap in USD, apart from --budget
+                               (default: 5% of --budget). Every call has a hard output-token limit,
+                               and is started only if its worst-case cost (input plus that limit, at
+                               the model's known prices) fits what is left; a model with no known
+                               price or output limit is refused. Units not yet scored are kept
+  --triage-skip-high-risk      With --triage: also allow skipping units that have a pre-pass lead or
+                               are of a high-risk kind (http-route, webhook, deserialization,
+                               file-upload, exec). Off by default: those are never skipped
   --engine-url <url>           Attach directly to a running trusted engine
   --engine-token-env <name>    Environment variable holding the attached engine token
   --computer <id>              Use a registered remote computer

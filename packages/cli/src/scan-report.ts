@@ -6,7 +6,7 @@
  * (the thread itself or a helper agent), so the report reads the store and never the transcript.
  */
 import { createHash } from "node:crypto";
-import { classifyFinding, classifyKnown, isReportableFinding, labelWithScope, orderByScope, prepareFlaw, sameFlawPrepared, type PreparedFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
+import { categoryFamily, classifyFinding, countedFindings, findingTotals, totalsLine, type FindingTotals, classifyKnown, isReportableFinding, labelWithScope, orderByScope, prepareFlaw, sameFlawPrepared, type PreparedFlaw, type Finding, type KnownItem, type ScanCoverage, type ScanChildren, type ScanFileCoverage, type ScanKnownSummary, type ScanReport, type ScanTierInfo } from "@0/engine/shared";
 import { labelBusinessContext, type BusinessContext } from "./business-context.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
 import { failureJson } from "./scan-failure.js";
@@ -142,7 +142,8 @@ function reportFinding(finding: Finding, roots: readonly string[]): Finding {
 }
 
 /** A finding that more than one pass found, merged: how many of the passes did, and which other findings it absorbed. */
-export type MergedFinding = Finding & { foundInPasses?: number; mergedFindingIds?: string[] };
+/** With a rescan, `foundInScans` lists the scans (of `scansTotal` in the chain) that found it and `rescanStatus` says whether an earlier scan already had it. */
+export type MergedFinding = Finding & { foundInPasses?: number; mergedFindingIds?: string[]; foundInScans?: string[]; scansTotal?: number; rescanStatus?: "new" | "already-known" };
 
 const ADVISORY_ID = /\b(?:GHSA(?:-[a-z0-9]{4}){3}|CVE-\d{4}-\d{4,})\b/gi;
 const advisoryIds = (title: string): Set<string> => new Set(title.match(ADVISORY_ID)?.map(id => id.toUpperCase()) ?? []);
@@ -156,7 +157,7 @@ interface Cluster { path: string | undefined; title: string; start: number; end:
 
 const weight = (finding: Finding): number => (SEVERITIES.length - rank(finding.severity)) * 1_000_000 + finding.description.length + finding.evidence.request.length + finding.evidence.response.length + (finding.evidence.analysis?.length ?? 0);
 
-const asInput = (finding: Finding) => ({ title: finding.title, category: finding.category, description: finding.description, evidenceAnalysis: finding.evidence.analysis, ...(finding.reviewAnnotation ? { location: finding.reviewAnnotation } : {}) });
+const asInput = (finding: Finding) => ({ title: finding.title, category: finding.category, description: finding.description, evidenceAnalysis: finding.evidence.analysis, evidenceText: `${finding.evidence.request}\n${finding.evidence.response}`, ...(finding.reviewAnnotation ? { location: finding.reviewAnnotation } : {}) });
 
 /**
  * The findings of several passes (or batches) over the same code as one list. Two findings are one flaw only on the
@@ -188,7 +189,7 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
       let candidates: Cluster[] = unplaced;
       if (location) {
         prepared = prepareFlaw(asInput(finding));
-        key = `${location.path}\0${prepared.category}`;
+        key = `${location.path}\0${categoryFamily(prepared.category)}`;
         candidates = buckets.get(key) ?? [];
       }
       let match: Cluster | undefined;
@@ -239,11 +240,12 @@ export function applyScope<T extends Finding>(outcome: ScanOutcome, findings: re
 }
 
 const outOfScopeOf = (findings: readonly Finding[]): Finding[] => findings.filter(finding => finding.scope === "out-of-scope");
-/** The findings the counts and the exit code use: inside the declared scope and not dismissed (false positive, accepted risk, suppressed). */
-const inScopeOf = (findings: readonly Finding[]): Finding[] => findings.filter(finding => finding.scope !== "out-of-scope" && isReportableFinding(finding));
+/** The findings the counts and the exit code use: the one counting definition (see `findingTotals`). */
+const inScopeOf = (findings: readonly Finding[]): Finding[] => countedFindings(findings);
 const scopeSummary = (outcome: ScanOutcome) => outcome.scope ? { source: outcome.scope.source, inScope: outcome.scope.inScopeVectors, outOfScope: outcome.scope.outOfScopeVectors, ...(outcome.scope.unmatched ? { unmatchedEntries: outcome.scope.unmatched } : {}) } : undefined;
 
 const count = (findings: readonly Finding[], severity: ScanSeverity) => findings.filter(finding => finding.severity === severity).length;
+export { totalsLine, type FindingTotals };
 const compareRank = (a: Finding, b: Finding): number => rank(a.severity) - rank(b.severity) || a.title.localeCompare(b.title);
 /** In scope first (declared in-scope vectors before the rest), then findings outside the declared scope; each part by severity. */
 const byRank = (findings: readonly Finding[]): Finding[] => orderByScope(findings, (a, b) => compareFindingsByBusinessContext(a, b) || compareRank(a, b));
@@ -252,16 +254,29 @@ export function applyBusinessContext<T extends Finding>(outcome: ScanOutcome, fi
   return outcome.businessContext ? findings.map(finding => labelBusinessContext(finding, outcome.businessContext!, outcome.target, outcome.businessRepository)) : [...findings];
 }
 
+/** The stored findings as every output of this scan sees them: reported paths, tags, known set, scope and business context; not yet ordered. */
+function shapeFindings(outcome: ScanOutcome, stored: readonly Finding[]): { shaped: Finding[]; known: ReturnType<typeof markKnown> } {
+  const known = markKnown(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads)));
+  return { shaped: applyBusinessContext(outcome, known.findings), known };
+}
+
+/** The totals every output of the scan states (scan JSON, summary line, export, SARIF, markdown, Code Insights, exit code). */
+export function scanTotals(outcome: ScanOutcome, stored: readonly Finding[]): FindingTotals {
+  return findingTotals(shapeFindings(outcome, stored).shaped);
+}
+
 /** The shared report type the exporter understands (md, sarif, html, pdf), with this scan's facts on top of the stored rows. */
 export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanReport {
   const total = outcome.passes?.requested ?? 1;
-  const tagged = tagCustomFindings(stored.findings.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads);
-  const known = markKnown(outcome, applyScope(outcome, tagged));
-  const findings = byRank(applyBusinessContext(outcome, known.findings).map(shaped => {
+  const { shaped: shapedFindings, known } = shapeFindings(outcome, stored.findings);
+  const findings = byRank(shapedFindings.map(shaped => {
     const found = (shaped as MergedFinding).foundInPasses;
     // The exporters have no field for it, so say it where every format shows it.
-    return total > 1 && found ? { ...shaped, description: `${shaped.description}\n\nFound in ${found} of ${total} scan passes.` } : shaped;
+    const scans = (shaped as MergedFinding).foundInScans;
+    const note = scans?.length ? `Found in scans ${scans.join(", ")} (${scans.length} of ${(shaped as MergedFinding).scansTotal}).` : total > 1 && found ? `Found in ${found} of ${total} scan passes.` : undefined;
+    return note ? { ...shaped, description: `${shaped.description}\n\n${note}` } : shaped;
   }));
+  const totals = findingTotals(findings);
   return {
     ...stored,
     // A remote-style label makes the exporters write repo-relative paths (a folder label is read as a checkout location).
@@ -271,7 +286,8 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
     durationMs: Math.max(0, Date.parse(outcome.completedAt) - Date.parse(outcome.startedAt)),
     findings,
     // The headline counts are the findings inside the declared scope; the labelled ones are listed apart.
-    summary: { totalAttacks: 0, totalFindings: inScopeOf(findings).length, critical: count(inScopeOf(findings), "critical"), high: count(inScopeOf(findings), "high"), medium: count(inScopeOf(findings), "medium"), low: count(inScopeOf(findings), "low"), info: count(inScopeOf(findings), "info") },
+    summary: { totalAttacks: 0, totalFindings: totals.total, ...totals.bySeverity },
+    totals,
     ...(outcome.scope ? { scopeInfo: { source: outcome.scope.source, inScopeVectors: outcome.scope.inScopeVectors, outOfScopeVectors: outcome.scope.outOfScopeVectors, ...(outcome.scope.unmatched ? { unmatched: outcome.scope.unmatched } : {}), ...(outcome.scopeSarifSuppress ? { sarifSuppress: true } : {}) } } : {}),
     scanStatus: scanStatus(outcome),
     ...(outcome.failure ? { scanFailure: failureJson(outcome.failure) } : {}),
@@ -323,9 +339,9 @@ function usageJson(outcome: ScanOutcome, usage: ScanUsage): Record<string, unkno
 
 /** The documented JSON contract of `0 scan --format json`. Field names are stable within a schemaVersion. */
 export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Record<string, unknown> {
-  const known = markKnown(outcome, applyScope(outcome, tagCustomFindings(stored.map(finding => reportFinding(finding, outcome.roots ?? [])), outcome.customLeads)));
-  const findings = byRank(applyBusinessContext(outcome, known.findings));
-  const inScope = inScopeOf(findings);
+  const { shaped, known } = shapeFindings(outcome, stored);
+  const findings = byRank(shaped);
+  const totals = findingTotals(findings);
   const outside = outOfScopeOf(findings);
   return {
     schemaVersion: SCAN_REPORT_SCHEMA_VERSION,
@@ -351,8 +367,11 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     ...(outcome.summary ? { summary: outcome.summary } : {}),
     // Headline counts are the findings inside the declared scope. Out-of-scope findings are counted apart and still listed.
     // Counted findings that cite no file and line: SARIF leaves them out by default (`--sarif-unlocated`), Code Insights does not annotate them.
-    unlocatedFindings: inScope.filter(finding => !finding.reviewAnnotation?.path).length,
-    counts: { total: inScope.length, critical: count(inScope, "critical"), high: count(inScope, "high"), medium: count(inScope, "medium"), low: count(inScope, "low"), info: count(inScope, "info") },
+    unlocatedFindings: totals.unlocated,
+    // The same numbers as `totals`, in the shape earlier versions wrote.
+    counts: { total: totals.total, ...totals.bySeverity },
+    // The one counting definition, stated the same way in every output: docs/src/content/docs/findings.md.
+    totals,
     ...(outcome.scope ? { scope: scopeSummary(outcome), outOfScopeCounts: { total: outside.length, critical: count(outside, "critical"), high: count(outside, "high"), medium: count(outside, "medium"), low: count(outside, "low"), info: count(outside, "info") } } : {}),
     findings: findings.map(finding => ({
       id: finding.id,
@@ -371,6 +390,8 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       ...(finding.scope ? { scope: finding.scope, ...(finding.scopeReason ? { scopeReason: finding.scopeReason } : {}), ...(finding.scopeSource ? { scopeSource: finding.scopeSource } : {}) } : {}),
       // With several passes: how many of them found this flaw. A flaw only one pass found is real but less certain.
       ...((finding as MergedFinding).foundInPasses !== undefined ? { foundInPasses: (finding as MergedFinding).foundInPasses } : {}),
+      // With a rescan: which scans found it, out of how many, and whether an earlier scan already had it.
+      ...((finding as MergedFinding).foundInScans ? { foundInScans: (finding as MergedFinding).foundInScans, scansTotal: (finding as MergedFinding).scansTotal, rescanStatus: (finding as MergedFinding).rescanStatus } : {}),
       ...(isReportableFinding(finding) ? {} : { dismissed: true }),
       ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",

@@ -1,5 +1,6 @@
 import type { ScanDepth, ScanPlanExecution } from "./scan-config.js";
 import type { Finding } from "./finding.js";
+import type { FindingTotals } from "./reportable-finding.js";
 import type { PipelineStage } from "./attack-result.js";
 
 // ── Report ──
@@ -166,6 +167,8 @@ export interface ScanReport extends ScanPlanExecution {
   completedAt: string;
   durationMs: number;
   summary: ReportSummary;
+  /** The counts every output of the scan states: see `findingTotals`. Set by the exporter. */
+  totals?: FindingTotals;
   findings: Finding[];
   warnings: ScanWarning[];
   reviewChecks?: ReviewCheckResult[];

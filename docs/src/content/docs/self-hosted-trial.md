@@ -1,9 +1,9 @@
 ---
 title: Self-hosted trial guide
-description: "Install 0 from this repository on Docker or Helm, connect an OpenAI-compatible endpoint or Amazon Bedrock, check it with a five-minute smoke test, wire Bitbucket and GitHub, and run a 40,000-line benchmark."
+description: "Install 0 from this repository on Docker or Helm, connect an OpenAI-compatible endpoint or Amazon Bedrock, check it with a five-minute smoke test, wire Bitbucket and GitHub, and run a first audit on a 40,000-line repository."
 ---
 
-This guide takes an engineer from an empty machine to a working self-hosted 0 and a first benchmark. It covers Docker, Helm, Amazon Bedrock, Bitbucket and GitHub. It links to the full pages for each part and states what is not tested.
+This guide takes an engineer from an empty machine to a working self-hosted 0 and a first audit. It covers Docker, Helm, Amazon Bedrock, Bitbucket and GitHub. It links to the full pages for each part and states what is not tested.
 
 Real Amazon Bedrock calls are not qualified yet (see [Limits](#limits)). Run the [smoke test](#run-the-smoke-test) before you plan anything else.
 
@@ -132,36 +132,74 @@ For GitHub, the token or `gh` login needs the access each feature uses:
 
 See [Pull request checks](/ci/) and [Sentinels](/sentinels/).
 
-## Run a 40,000-line benchmark
+## Trial in an afternoon
 
-Use a public Java project of about 40,000 lines so the result does not depend on your code. WebGoat at a pinned commit has 35,209 Java lines:
+This is the path for a security engineer who wants to judge 0 on a repository of about 40,000 lines. Plan for two to three hours, most of it waiting.
+
+Prerequisites:
+
+- A machine sized as above, with 0 installed and a model provider set up from one of the sections above. The [smoke test](#run-the-smoke-test) must pass.
+- A model budget of about $6 for a 40,000-line repository, and a spending cap at your provider.
+- A checkout of the repository on a clean branch. Use a public project such as WebGoat at a pinned commit (35,209 Java lines) if you do not want to use your own code yet:
 
 ```bash
 git clone https://github.com/WebGoat/WebGoat && cd WebGoat
 git checkout 4e98f1cbbf896fdd06edcc9930515ebe0ade7c69
 ```
 
-Check the size of the work first. `--plan` lists the entry points, the batches and a rough cost range, and makes no model request:
+Step 1: check the size of the work. `--plan` lists the entry points, the batches and a rough cost range, and makes no model request:
 
 ```bash
 0security scan . --plan
 ```
 
-Then run the audit in batches at concurrency 3, with a budget (the whole-scan time limit grows with the number of batches; add --timeout only to cap it):
+Step 2: the first command.
 
 ```bash
-0security scan . --batches on --concurrency 3 --budget 5 --format json -o webgoat.json
+0security scan . --batches on --concurrency 3 --budget 6 --format json -o first.json
 ```
 
-If it stops at the budget or the time limit, it exits with code 3 and keeps its findings. Continue it:
+Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 and a last line that starts `Spent ... Exit 3 = partial` mean the scan did not fail but covers only the batches it reviewed. Any other exit code is a failure. The line before it says why it stopped (time limit, budget or batch ceiling). See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
+
+Step 4: the resume command. A first run of 35,000 to 40,000 lines often needs one or two:
 
 ```bash
-0security scan . --resume latest --batches on --concurrency 3 --budget 5 --format json -o webgoat.json
+0security scan . --resume latest --batches on --concurrency 3 --budget 6 --format json -o second.json
 ```
 
-`--format` takes json, md, sarif, html or pdf. Use json for the agent's verdicts and guidance, and sarif for tools that read it.
+Batches already reviewed are not run or paid for again. Repeat until the exit code is 0 or you are happy with the coverage. Entry points are reviewed first, so a partial result already covers the most exposed code.
 
-Plan on about $1.1 to $1.3 and 11 to 13 minutes for each 10,000 lines with `gpt-6-luna` on OpenAI (measured 2026-11-30, default settings). That puts this 35,209-line audit at roughly $4 to $5 and 40 to 45 minutes, and one full-default run of it was still unfinished at 40 minutes and $3.87 (40 of 58 batches). Expect to use `--resume` once. Bedrock costs and speed differ. See [Plan the cost of a large estate](/cost/) for the conditions and for how `--budget` and `--resume` work.
+Step 5: export SARIF for your tools. The scan id is on the last lines of the run (for example `scan-0d2a7c47`):
+
+```bash
+0security findings export --scan scan-0d2a7c47 --format sarif -o scan.sarif
+```
+
+You can also pass `--format sarif -o scan.sarif` to the scan itself.
+
+`--format` takes json, md, sarif, html or pdf. Use json for the agent's verdicts and guidance.
+
+### What to expect
+
+On WebGoat (35,209 lines, `gpt-6-luna`, 2026-12-01, one run) the audit took about 60 minutes in two commands, one of them `--resume`, and about $4.88 for 49 of 58 batches. A full run extrapolates to about $5.8. Juice Shop (23,278 lines) took 18.4 minutes and $1.80 for 9 of 22 batches. Cost per 10,000 lines reviewed was about $1.1 to $1.4. Your numbers will differ with the model, the rate limits and your network. See [Plan the cost of a large estate](/cost/) for the conditions and a table for choosing a budget. Bedrock costs and speed differ.
+
+### How to judge the results
+
+The method we used, in short:
+
+1. Export JSON. List the findings with their severity and verdict.
+2. Draw a random sample of 20 to 25 findings with a fixed seed, so you can repeat it. Do not choose the interesting ones.
+3. Read each finding against the code at the cited line. Mark it true, false, or unclear. Treat a finding as true only if the described path exists and the impact is as stated.
+4. Precision is true findings divided by the findings you marked true or false. Report unclear ones separately.
+
+On random samples from deliberately vulnerable repositories we measured 76 to 96 percent. Those projects are full of planted bugs, so expect lower precision on your own code and sample at least 20 findings before you trust a number. Recall is not measured: this method does not tell you what 0 missed.
+
+### What 0 does not do yet
+
+- Totals can differ between outputs (the console line, the JSON and the SARIF file) until the change that unifies the counts lands. Compare findings, not the totals.
+- Duplicates can survive deduplication, so the same issue may appear twice with different wording.
+- Bitbucket support has not been verified against a live Bitbucket instance.
+- A run on a large repository is usually partial on the first command. That is normal, but check it as in step 3.
 
 ## Limits
 
@@ -171,4 +209,4 @@ Plan on about $1.1 to $1.3 and 11 to 13 minutes for each 10,000 lines with `gpt-
 - The Terraform and Helm files have not been applied to a real AWS account or cluster.
 - 0 runs on one node with one volume. It has no high availability.
 - Dependency reachability labels are evidence from import lines. They are an estimate, not proof that vulnerable code runs.
-- The benchmark above measures cost and time. It does not measure precision or recall.
+- The cost and time figures come from two repositories. Precision comes from hand-read samples. Recall is not measured.

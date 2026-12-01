@@ -345,3 +345,4 @@ export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOpt
 export { detectFrameworks } from "./agent/skills/framework-detection.js";
 export type { DetectedFramework } from "./shared/scan-prompt.js";
 export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
+export { withCompletionCap, completionTokenLimit } from "./runtime/llm-api/usage-parsing.js";

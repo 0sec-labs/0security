@@ -27,6 +27,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 import { homeStateDir, writeFileAtomic } from "@0/engine/shared";
+import { folderPathProblem, readFolderFile, writeFolderFile } from "../folder-files.js";
 
 type SettingKind = "boolean" | "enum" | "number" | "text";
 
@@ -562,6 +563,31 @@ export function projectSettingsFilePath(projectDir: string = process.cwd()): str
   return join(projectStateDir(projectDir), SETTINGS_FILENAME);
 }
 
+/** Relative path of the project override file inside the project folder. */
+const PROJECT_SETTINGS_REL = join(".0", SETTINGS_FILENAME);
+const MAX_PROJECT_SETTINGS_BYTES = 1024 * 1024;
+const warnedProjectPaths = new Set<string>();
+
+/**
+ * The project folder is often a repository someone else wrote, so `.0` or `.0/tui-settings.json` there can be a link. Such a
+ * file is ignored and never written through; the operator is told once per folder.
+ */
+function warnProjectSettingsRefused(projectDir: string, problem: string): void {
+  if (warnedProjectPaths.has(projectDir)) return;
+  warnedProjectPaths.add(projectDir);
+  process.stderr.write(`warning: ignoring the project settings in ${projectDir}: ${problem}.\n`);
+}
+
+/** The project override file as a raw value; a link or other unsafe path is ignored with one warning. */
+function readProjectRawSettings(projectDir: string = process.cwd()): unknown {
+  const problem = folderPathProblem(projectDir, PROJECT_SETTINGS_REL);
+  if (problem !== undefined) { warnProjectSettingsRefused(projectDir, problem); return undefined; }
+  try {
+    const text = readFolderFile(projectDir, PROJECT_SETTINGS_REL, { maxBytes: MAX_PROJECT_SETTINGS_BYTES });
+    return text === undefined ? undefined : JSON.parse(text);
+  } catch { return undefined; }
+}
+
 /** Read + parse a settings file into a raw value, or `undefined`. Never throws:
  *  a missing/unreadable/malformed file is simply "no layer here". */
 function readRawSettingsFile(path: string): unknown {
@@ -575,7 +601,7 @@ function readRawSettingsFile(path: string): unknown {
 /** True when a project override file exists and parses to an object we can layer
  *  over. Used to decide the default write target. */
 export function projectSettingsExist(projectDir: string = process.cwd()): boolean {
-  const raw = readRawSettingsFile(projectSettingsFilePath(projectDir));
+  const raw = readProjectRawSettings(projectDir);
   return typeof raw === "object" && raw !== null && !Array.isArray(raw);
 }
 
@@ -718,7 +744,7 @@ export function resolveLayeredSettings(globalRaw: unknown, projectRaw: unknown):
  */
 export function loadLayeredSettings(opts: { homeDir?: string; projectDir?: string } = {}): LayeredSettings {
   const globalRaw = readRawSettingsFile(settingsFilePath(opts.homeDir));
-  const projectRaw = readRawSettingsFile(projectSettingsFilePath(opts.projectDir));
+  const projectRaw = readProjectRawSettings(opts.projectDir);
   return resolveLayeredSettings(globalRaw, projectRaw);
 }
 
@@ -908,7 +934,7 @@ export function sanitizeOverrides(raw: unknown): Partial<TuiSettings> {
 
 /** Read the current project override file as a sanitised sparse patch. */
 export function readProjectOverrides(projectDir?: string): Partial<TuiSettings> {
-  return sanitizeOverrides(readRawSettingsFile(projectSettingsFilePath(projectDir)));
+  return sanitizeOverrides(readProjectRawSettings(projectDir));
 }
 
 /**
@@ -918,9 +944,10 @@ export function readProjectOverrides(projectDir?: string): Partial<TuiSettings> 
  */
 export function saveProjectOverrides(patch: Partial<TuiSettings>, projectDir?: string): boolean {
   try {
-    const path = projectSettingsFilePath(projectDir);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileAtomic(path, `${JSON.stringify(sanitizeOverrides(patch), null, 2)}\n`, 0o644);
+    const dir = projectDir ?? process.cwd();
+    const problem = folderPathProblem(dir, PROJECT_SETTINGS_REL);
+    if (problem !== undefined) { warnProjectSettingsRefused(dir, problem); return false; }
+    writeFolderFile(dir, PROJECT_SETTINGS_REL, `${JSON.stringify(sanitizeOverrides(patch), null, 2)}\n`, 0o644);
     return true;
   } catch {
     return false;
