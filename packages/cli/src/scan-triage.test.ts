@@ -273,6 +273,8 @@ describe("the triage budget is enforced, not estimated", () => {
   it("refuses to run triage for a model with no known price, and for a route with no output limit", async () => {
     const unknown = directTriageModel({}, "m", undefined, async () => runtime({ resolvedModel: () => "some-unpriced-model-xyz" }));
     await expect(unknown.worstCaseUsd!("p", 10)).rejects.toThrow(/no known price/);
+    const routed = directTriageModel({}, "m", undefined, async () => runtime({ resolvedModel: () => "openrouter/z-ai/glm-5.3-flash" }));
+    await expect(routed.worstCaseUsd!("p", 10)).rejects.toThrow(/router/);
     const unbounded = directTriageModel({}, "m", undefined, async () => runtime({ outputTokenLimit: undefined }));
     await expect(unbounded.worstCaseUsd!("p", 10)).rejects.toThrow(/cannot enforce an output limit/);
     const result = await triageUnits(base([unit("a")], unknown));
