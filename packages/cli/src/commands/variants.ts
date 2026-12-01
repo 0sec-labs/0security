@@ -31,9 +31,18 @@ export const DEFAULT_VARIANT_BUDGET_USD = 1;
 export class VariantBudget {
   spent = 0;
   known = true;
+  /** Threads with no usable receipt that were charged at their ceiling (see `record`). */
+  unpriced = 0;
   constructor(readonly total: number) {}
-  record(cost: number | undefined): void {
-    if (cost === undefined || !Number.isFinite(cost) || cost < 0) this.known = false;
+  /**
+   * A missing receipt stops paid work, unless the caller passes the thread's own spend ceiling: the thread cannot
+   * spend more than that, so it is charged in full and the run goes on with the cap still enforced.
+   */
+  record(cost: number | undefined, ceiling?: number): void {
+    if ((cost === undefined || !Number.isFinite(cost) || cost < 0) && ceiling !== undefined && Number.isFinite(ceiling) && ceiling >= 0) {
+      this.unpriced++;
+      this.spent += ceiling;
+    } else if (cost === undefined || !Number.isFinite(cost) || cost < 0) this.known = false;
     else {
       this.spent += cost;
       if (!Number.isFinite(this.spent)) this.known = false;
