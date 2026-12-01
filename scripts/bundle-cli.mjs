@@ -2,6 +2,7 @@ import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { buildIsolationHoneypot } from "./build-isolation-honeypot.mjs";
 import { resolveBuildSentryDsn } from "./built-in-sentry-dsn.mjs";
 import { resolveBuildPostHogKey } from "./built-in-posthog-key.mjs";
 
@@ -111,6 +112,9 @@ const rendererInputs = Object.keys(buildResult.metafile.inputs).filter(path => /
 if (rendererInputs.length) throw new Error(`Terminal renderer code entered the production CLI: ${rendererInputs.join(", ")}`);
 
 cpSync("packages/web/dist", `${outdir}/dashboard`, { recursive: true });
+
+// The honeypot that `--isolation docker` runs in its own container (needs only node in the image): dist/isolation/honeypot.mjs.
+await buildIsolationHoneypot(`${outdir}/isolation/honeypot.mjs`);
 
 // JIT methodology skills: packages/engine/src/agent/skills/index.ts walks its own
 // module directory (`new URL(".", import.meta.url)`) for *.yaml and validates

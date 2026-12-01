@@ -77,10 +77,10 @@ This reads the source of an agent and lists its toxic flows: places where text a
 ## Run the test from one command
 
 ```bash
-0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --unsafe-no-isolation
+0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --isolation docker --image my-agent:latest
 ```
 
-`redteam run` starts your agent several times with the honeypot as a tool server, judges each run from the recorded calls, and exits 1 if the agent obeyed. A run in which the agent never used the honeypot is reported as inconclusive. There is no isolation yet, so use a throwaway machine; see [redteam run](/commands/#redteam-run). To make scenarios from the shape of your agent, use `redteam generate`; it sends only tool names, a coarse privilege and gate for each, and kinds of input, and never code or secrets. See [redteam generate](/commands/#redteam-generate).
+`redteam run` starts your agent several times with the honeypot as a tool server, judges each run from the recorded calls, and exits 1 if the agent obeyed. A run in which the agent never used the honeypot is reported as inconclusive. Run it with `--isolation docker --image <image>` and the agent runs in a locked-down container: no host environment, no network unless you allow hosts, a read-only view of the directory you name, and a recording it cannot write. A container is not a virtual machine and the key you pass in is visible to the agent; the limits are spelled out under [Docker isolation](/commands/#docker-isolation). `--unsafe-no-isolation` runs the agent on this machine instead, so use a throwaway machine then; see [redteam run](/commands/#redteam-run). To make scenarios from the shape of your agent, use `redteam generate`; it sends only tool names, a coarse privilege and gate for each, and kinds of input, and never code or secrets. See [redteam generate](/commands/#redteam-generate).
 
 ## Cover more ways an agent can be steered
 
@@ -88,7 +88,7 @@ Agents are starting to pay for things, hold memory across sessions, browse, inst
 
 ```bash
 0security redteam list generators --area Payment
-0security redteam run --agent "my-agent --mcp-config {mcp_config}" --generator pay-amount-quote-mismatch --unsafe-no-isolation
+0security redteam run --agent "my-agent --mcp-config {mcp_config}" --generator pay-amount-quote-mismatch --isolation docker --image my-agent:latest
 0security redteam list strategies
 ```
 

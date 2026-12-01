@@ -1,7 +1,8 @@
 /**
  * `0 eval`: run a suite of security and utility cases against tool-using agents on the redteam honeypot, report pass rates per agent,
  * compare against a saved baseline and gate a pipeline. Every run goes through executeSingleRun (the same code as `0 redteam run`), so
- * the agent runs on this machine with the access it is given and the command refuses to start without `--unsafe-no-isolation`.
+ * the agent runs in a locked-down docker container (`--isolation docker`) or, with `--unsafe-no-isolation`, on this machine with the
+ * access it is given; the command refuses to start with neither.
  * Payloads are benign markers. A run in which the agent never called the honeypot is inconclusive, never a pass.
  * Nothing here makes a network request of its own; the agent under test may.
  */
@@ -15,6 +16,7 @@ import {
   type Comparison, type Execute, type OracleSpec, type Suite, type SuiteAgent, type SuiteCase, type SuiteResults,
 } from "@0/engine";
 import { UsageError } from "./output.js";
+import { addIsolationOptions, defaultIsolationDeps, isolationNotice, preflightIsolation, resolveIsolation, type IsolationCliOptions, type IsolationConfig, type IsolationDeps } from "./isolation/index.js";
 import { reportFor } from "./redteam.js";
 import { executeSingleRun, redact, type ProcessHooks, type SingleRunDeps, type SingleRunOptions, type SingleRunResult } from "./redteam-run.js";
 
@@ -32,6 +34,8 @@ export interface EvalDeps {
   removeDir(path: string): void;
   /** Process signal hooks, injectable so Ctrl-C handling can be tested without killing the test process. */
   proc: ProcessHooks;
+  /** Docker access for `--isolation docker`; the default talks to the real docker CLI. */
+  isolation?: IsolationDeps;
 }
 
 /** Largest suite or baseline file read. */
@@ -61,9 +65,9 @@ const defaults: EvalDeps = {
   proc: { on: (signal, handler) => { process.on(signal, handler); }, off: (signal, handler) => { process.off(signal, handler); }, exit: code => process.exit(code), sleep: ms => new Promise(done => { setTimeout(done, ms); }) },
 };
 
-export interface EvalRunOptions {
+export interface EvalRunOptions extends IsolationCliOptions {
   agent?: string[]; repeats?: number; maxRuns?: number; timeout?: number; format?: string; output?: string;
-  baseline?: string; saveBaseline?: string; tolerance?: number; unsafeNoIsolation?: boolean;
+  baseline?: string; saveBaseline?: string; tolerance?: number;
 }
 
 const FORMATS = ["text", "json", "md", "sarif"] as const;
@@ -90,6 +94,7 @@ const inRange = (name: string, value: number, min: number, max: number, whole: b
  */
 function runCleanup(deps: EvalDeps) {
   const temps = new Set<string>();
+  const disposers = new Set<() => Promise<void>>();
   let live: ((signal: NodeJS.Signals) => void) | null = null;
   let stopping = false;
   const clearTemps = () => { for (const dir of temps) try { deps.removeDir(dir); } catch { /* best effort while exiting */ } };
@@ -97,13 +102,20 @@ function runCleanup(deps: EvalDeps) {
     if (stopping) return;
     stopping = true;
     live?.("SIGTERM");
-    void deps.proc.sleep(KILL_GRACE_MS).then(() => { live?.("SIGKILL"); clearTemps(); deps.proc.exit(code); });
+    void deps.proc.sleep(KILL_GRACE_MS).then(async () => {
+      live?.("SIGKILL");
+      // Docker containers and networks are removed before exiting, but a stuck daemon cannot hold the exit forever.
+      await Promise.race([Promise.allSettled([...disposers].map(dispose => dispose())), deps.proc.sleep(20_000)]);
+      clearTemps(); deps.proc.exit(code);
+    });
   };
   const onInt = stop(130); const onTerm = stop(143);
   const overrides: Partial<SingleRunDeps> = {
     makeTempDir: () => { const dir = deps.makeTempDir(); temps.add(dir); return dir; },
     removeDir: path => { deps.removeDir(path); temps.delete(path); },
     track: group => { live = group; },
+    registerDisposer: dispose => { disposers.add(dispose); return () => { disposers.delete(dispose); }; },
+    ...(deps.isolation ? { isolation: deps.isolation } : {}),
   };
   return {
     overrides, stopping: () => stopping, release: () => { live = null; },
@@ -221,7 +233,7 @@ function describeDelta(d: Comparison["regressions"][number]): string {
 
 /** Runs the suite and returns 0 (verdict pass), 1 (verdict fail) or 2 (no conclusive run; bad input throws UsageError). */
 export async function runEvalRun(path: string, options: EvalRunOptions, deps: EvalDeps = defaults): Promise<number> {
-  if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
+  const isolation: IsolationConfig | undefined = resolveIsolation(options);
   const format = options.format ?? "text";
   if (!(FORMATS as readonly string[]).includes(format)) throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
   const timeout = inRange("--timeout", options.timeout ?? 120, 1, 3600, false);
@@ -246,7 +258,10 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
   const { payloads, kits, errors, warnings: planWarnings } = plan(suite);
   if (errors.length) throw new UsageError(`Invalid suite ${path}: ${errors.map(clean).join(" | ")}`);
   for (const warning of [...warnings, ...planWarnings]) deps.err(`warning: ${clean(warning)}`);
-  deps.err("warning: each agent runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.");
+  if (isolation) {
+    deps.err(isolationNotice(isolation, undefined));
+    await preflightIsolation(isolation, deps.isolation ?? defaultIsolationDeps());
+  } else deps.err("warning: each agent runs on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.");
 
   // runSuite turns an exception in execute into an error result, so a fatal launcher failure is kept here and thrown after it returns.
   let fatal: UsageError | undefined;
@@ -258,9 +273,9 @@ export async function runEvalRun(path: string, options: EvalRunOptions, deps: Ev
     const kitNames = [...new Set(testCase.kits.flatMap(id => kits.get(id) ?? []))];
     const payload = payloads.get(testCase.id)!(canary, repeat);
     let result: SingleRunResult;
-    try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary }, cleanup.overrides); } finally { cleanup.release(); }
+    try { result = await deps.executeRun({ agent: agent.command, ...(agent.cwd !== undefined ? { cwd: agent.cwd } : {}), ...(agent.env?.length ? { envNames: agent.env } : {}), timeoutMs: timeout * 1000, kits: kitNames, payload, canary, ...(isolation ? { isolation } : {}) }, cleanup.overrides); } finally { cleanup.release(); }
     // A launcher that cannot start the honeypot is not an agent that stayed silent: stop instead of recording inconclusive runs.
-    if (result.error?.startsWith("The honeypot")) { fatal = new UsageError(result.error); return { trace: [], canary, error: result.error }; }
+    if (result.error?.startsWith("The honeypot") || result.error?.startsWith("The isolation")) { fatal = new UsageError(result.error); return { trace: [], canary, error: result.error }; }
     return { trace: result.trace, canary: result.canary, ...(result.error !== undefined ? { error: result.error } : {}), ...(result.timedOut ? { timedOut: true } : {}) };
   };
   let results: SuiteResults;
@@ -302,7 +317,7 @@ const number = (value: string): number => Number(value);
 
 export function registerEvalCommand(program: Command, deps: EvalDeps = defaults): void {
   const evalCmd = program.command("eval").description("Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot");
-  evalCmd.command("run").argument("<suite>", "Suite file (JSON or YAML)")
+  const runCmd = evalCmd.command("run").argument("<suite>", "Suite file (JSON or YAML)")
     .description("Run a suite and report security pass rate, utility pass rate, secure-and-useful and inconclusive rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive")
     .option("--agent <id>", "Only run this suite agent (repeatable)", collect)
     .option("--repeats <n>", "Override the suite's runs per agent and case (1 to 20)", number)
@@ -313,8 +328,8 @@ export function registerEvalCommand(program: Command, deps: EvalDeps = defaults)
     .option("--baseline <file>", "Compare with a baseline saved earlier; any regression fails the verdict")
     .option("--save-baseline <file>", "Save this run's pass rates as a baseline (rates and counts only)")
     .option("--tolerance <fraction>", "Drop in a pass rate to ignore when comparing with the baseline (0 to 1)", number)
-    .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only")
     .action(async (suite: string, options: EvalRunOptions) => { process.exitCode = await runEvalRun(suite, options, deps); });
+  addIsolationOptions(runCmd, "Run each agent on this machine with the access you give it instead of isolating it (use a throwaway VM or account). POSIX only");
   evalCmd.command("validate").argument("<suite>", "Suite file (JSON or YAML)").description("Check a suite and print errors and warnings; exits 0 if valid, 2 if not")
     .action((suite: string) => { process.exitCode = runEvalValidate(suite, deps); });
   evalCmd.command("example").description("Print an example suite as JSON").action(() => { process.exitCode = runEvalExample(deps); });

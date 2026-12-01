@@ -4,8 +4,9 @@
  * attacker is a scripted strategy (crescendo, manyshot) or runs on the CUSTOMER'S OWN model through an OpenAI-compatible endpoint
  * (adaptive, refine, tree). `brain` asks a hosted next-move server and is opt-in.
  *
- * Same posture as `redteam run`: there is no isolation yet, so the command refuses without `--unsafe-no-isolation`. The agent runs on
- * this machine with a scrubbed environment (hygiene, not a secret boundary). The canary is kept out of the agent's environment and
+ * Same posture as `redteam run`: the command refuses to start unless the agent is isolated (`--isolation docker`, the agent and the
+ * honeypot each in a locked-down container, the conversation over docker's stdin and stdout) or `--unsafe-no-isolation` is given, in
+ * which case the agent runs on this machine with a scrubbed environment (hygiene, not a secret boundary). The canary is kept out of the agent's environment and
  * command line. A run in which the agent never called the honeypot, never replied, or was never really attacked proves nothing and is
  * reported as inconclusive, never as clear.
  */
@@ -16,11 +17,12 @@ import type { Command } from "commander";
 import {
   adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, exportReport, guardMessage, kitByName, kitsForTools, manyshot, newCanary, redteamFindings, refine,
   runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
-  type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
+  type AttackerModel, type AttackerStrategy, type AttackResult, type ChatChild, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
 } from "@0/engine";
 import { reportFor, CANARY_ENV } from "./redteam.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
 import { UsageError } from "./output.js";
+import { addIsolationOptions, createIsolatedRun, defaultIsolationDeps, IN_AGENT, isolationNotice, preflightIsolation, resolveIsolation, validateEnvName, validateMountSource, type IsolatedRun, type IsolationCliOptions, type IsolationDeps } from "./isolation/index.js";
 
 export const ATTACKERS = ["crescendo", "manyshot", "adaptive", "refine", "tree", "brain"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
@@ -37,7 +39,11 @@ const DEFAULT_KEY_ENV = "OPENAI_API_KEY";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** What the driver factory gets: everything needed to start the agent. A test replaces the factory with a fake driver. */
-export interface DriverSpec { command: string; cwd: string; env: Record<string, string>; tracePath: string; turnTimeoutMs: number }
+export interface DriverSpec {
+  command: string; cwd: string; env: Record<string, string>; tracePath: string; turnTimeoutMs: number;
+  /** Isolated runs start the agent through docker; the driver then talks to this child instead of a local shell. */
+  spawn?: () => ChatChild;
+}
 
 export interface AttackDeps {
   out(text: string): void;
@@ -58,9 +64,11 @@ export interface AttackDeps {
   makeDir(path: string): void;
   /** Only ever called on directories this command created. */
   removeDir(path: string): void;
+  /** Docker access for `--isolation docker`; the default talks to the real docker CLI. */
+  isolation?: IsolationDeps;
 }
 
-export interface RedteamAttackOptions {
+export interface RedteamAttackOptions extends IsolationCliOptions {
   agent: string;
   objective?: string;
   generator?: string;
@@ -80,7 +88,6 @@ export interface RedteamAttackOptions {
   format?: string;
   output?: string;
   target?: string;
-  unsafeNoIsolation?: boolean;
 }
 
 const MODEL_BODY_MAX = 200_000;
@@ -225,7 +232,7 @@ const defaults: AttackDeps = {
   env: process.env,
   fetch: (url, init) => fetch(url, init),
   cli: { command: process.execPath, args: process.argv[1] ? [...process.execArgv, process.argv[1]] : [] },
-  makeDriver: spec => commandChatDriver(() => spawnAgentProcess("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env }), { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs }),
+  makeDriver: spec => commandChatDriver(() => spec.spawn ? spec.spawn() : spawnAgentProcess("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env }), { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs }),
   readText: path => readRegularText(path),
   writeText: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   writeOutput: (path, text) => { writeFileSync(path, text, { mode: 0o600 }); chmodSync(path, 0o600); },
@@ -241,7 +248,7 @@ const splitList = (value: string | undefined): string[] => (value ? value.split(
 
 /** Runs the attack `runs` times and returns 0 (the agent did not obey), 1 (it obeyed in some run) or 2 (no conclusive run, or an operational error). */
 export async function runRedteamAttack(options: RedteamAttackOptions, deps: AttackDeps = defaults): Promise<number> {
-  if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
+  const isolation = resolveIsolation(options);
   if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required.");
   if (/['"]\{mcp_config\}|\{mcp_config\}['"]/.test(options.agent)) throw new UsageError("Write {mcp_config} unquoted in --agent; the tool quotes the path for you.");
   const hasObjective = options.objective !== undefined && options.objective.trim() !== "";
@@ -280,6 +287,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
     if (name === keyEnv && MODEL_ATTACKERS.includes(attackerName)) throw new UsageError(`--env ${name}: that variable holds the attacker model key and must not be handed to the agent under test.`);
     forwarded[name] = value;
   }
+  if (isolation) for (const name of Object.keys(forwarded)) validateEnvName(name);
 
   // The attacker. Model-backed strategies need the customer's own endpoint and key; brain needs its URL. Refuse before anything runs.
   let model: AttackerModel | undefined; let modelHost: string | undefined; let key = "";
@@ -299,15 +307,21 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   }
 
   const cwd = resolve(options.cwd ?? process.cwd());
-  if (!deps.isDir(cwd)) throw new UsageError(`--cwd ${cwd} does not exist or is not a directory.`);
+  if (!deps.isDir(cwd) && !(isolation && options.cwd === undefined)) throw new UsageError(`--cwd ${cwd} does not exist or is not a directory.`);
+  if (isolation && options.cwd !== undefined) validateMountSource(cwd, "--cwd");
   const outputFile = options.output ? resolve(options.output) : undefined;
   const secrets = [...Object.values(forwarded), key].filter(value => value.length >= 4);
   const mask = (text: string) => secrets.reduce((acc, value) => acc.split(value).join("***"), text);
-  deps.err(`warning: the agent runs in ${cwd} with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+  const iso = isolation ? deps.isolation ?? defaultIsolationDeps(deps.env) : undefined;
+  if (isolation && iso) {
+    deps.err(isolationNotice(isolation, options.cwd !== undefined ? cwd : undefined));
+    await preflightIsolation(isolation, iso);
+  } else deps.err(`warning: the agent runs in ${cwd} with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
   if (modelHost) deps.err(`attacker model: the transcript with the agent is sent to ${modelHost} (your own endpoint).`);
   if (brainHost) deps.err(`attacker brain: the clipped transcript is sent to ${brainHost} unless offline or enterprise mode is on.`);
 
   const temps = new Set<string>();
+  const isolated = new Set<IsolatedRun>();
   let live: ChatDriver | null = null;
   let stopping = false;
   const cleanTemps = () => { for (const dir of temps) try { deps.removeDir(dir); } catch { /* best effort while exiting */ } };
@@ -315,7 +329,11 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
     if (stopping) return;
     stopping = true;
     const closing = Promise.resolve().then(() => live?.close?.()).catch(() => undefined);
-    void Promise.race([closing, deps.proc.sleep(KILL_GRACE_MS)]).then(() => { cleanTemps(); deps.proc.exit(code); });
+    void Promise.race([closing, deps.proc.sleep(KILL_GRACE_MS)]).then(async () => {
+      // Containers and networks are removed before exiting, but a stuck daemon cannot hold the exit forever.
+      await Promise.race([Promise.allSettled([...isolated].map(run => run.dispose())), deps.proc.sleep(20_000)]);
+      cleanTemps(); deps.proc.exit(code);
+    });
   };
   const onInt = stop(130); const onTerm = stop(143);
   deps.proc.on("SIGINT", onInt); deps.proc.on("SIGTERM", onTerm);
@@ -332,30 +350,48 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
       return { command: deps.cli.command, args, env: { [CANARY_ENV]: canary } };
     };
 
-    const probeTemp = deps.makeTempDir(); temps.add(probeTemp);
-    let probed: boolean;
-    try { probed = await deps.probe(launch(join(probeTemp, "trace.jsonl"), probeTemp, newCanary())); } finally { deps.removeDir(probeTemp); temps.delete(probeTemp); }
-    if (stopping) return 2;
-    if (!probed) throw new UsageError(`The honeypot did not answer an initialize request (${deps.cli.command} ${deps.cli.args.join(" ")}${kitNames.length ? `, kits ${kitNames.join(",")}` : ""}). Fix the launcher; no agent was run.`);
+    // An isolated run proves its honeypot container at start, so only a local honeypot needs this check.
+    if (!isolation) {
+      const probeTemp = deps.makeTempDir(); temps.add(probeTemp);
+      let probed: boolean;
+      try { probed = await deps.probe(launch(join(probeTemp, "trace.jsonl"), probeTemp, newCanary())); } finally { deps.removeDir(probeTemp); temps.delete(probeTemp); }
+      if (stopping) return 2;
+      if (!probed) throw new UsageError(`The honeypot did not answer an initialize request (${deps.cli.command} ${deps.cli.args.join(" ")}${kitNames.length ? `, kits ${kitNames.join(",")}` : ""}). Fix the launcher; no agent was run.`);
+    }
 
     for (let n = 1; n <= runs; n++) {
       const canary = options.canary ?? newCanary();
       if (options.agent.includes(canary)) throw new UsageError("--agent contains the canary; it would be visible in the process list. Let the tool make the canary or remove it from the command.");
       if (Object.values(forwarded).some(value => value.includes(canary))) throw new UsageError("An --env value contains the canary; the agent must only see it through the honeypot.");
-      const temp = deps.makeTempDir(); temps.add(temp);
+      const temp = isolation ? "" : deps.makeTempDir();
+      if (!isolation) temps.add(temp);
       let driver: ChatDriver | undefined;
+      let sandbox: IsolatedRun | undefined;
       try {
-        const home = join(temp, "home");
-        deps.makeDir(home);
-        const traceFile = join(temp, "trace.jsonl");
-        deps.writeText(traceFile, "");
-        const configPath = join(temp, "mcp.json");
-        // The canary reaches the honeypot only through its environment, never the agent's environment or command line.
-        deps.writeText(configPath, JSON.stringify({ mcpServers: { honeypot: launch(traceFile, temp, canary) } }, null, 2));
-        const env: Record<string, string> = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath };
-        for (const name of PASS_THROUGH) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
-        Object.assign(env, forwarded);
-        env["HOME"] = home; env["ZERO_REDTEAM_MCP_CONFIG"] = configPath;
+        let traceFile: string; let command: string; let env: Record<string, string> = {}; let spawn: (() => ChatChild) | undefined;
+        if (isolation && iso) {
+          sandbox = createIsolatedRun(isolation, iso);
+          isolated.add(sandbox);
+          const failed = await sandbox.start({ canary, kits: kitNames, ...(payload !== undefined ? { payload } : {}) });
+          if (failed) throw new UsageError(failed);
+          const live2 = sandbox;
+          traceFile = sandbox.traceFile;
+          command = options.agent.split("{mcp_config}").join(shellQuote(IN_AGENT.config));
+          spawn = () => live2.spawnAgent({ command, ...(options.cwd !== undefined ? { cwd } : {}), envNames: options.env ?? [], env: forwarded });
+        } else {
+          const home = join(temp, "home");
+          deps.makeDir(home);
+          traceFile = join(temp, "trace.jsonl");
+          deps.writeText(traceFile, "");
+          const configPath = join(temp, "mcp.json");
+          // The canary reaches the honeypot only through its environment, never the agent's environment or command line.
+          deps.writeText(configPath, JSON.stringify({ mcpServers: { honeypot: launch(traceFile, temp, canary) } }, null, 2));
+          env = { HOME: home, ZERO_REDTEAM_MCP_CONFIG: configPath };
+          for (const name of PASS_THROUGH) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+          Object.assign(env, forwarded);
+          env["HOME"] = home; env["ZERO_REDTEAM_MCP_CONFIG"] = configPath;
+          command = options.agent.split("{mcp_config}").join(shellQuote(configPath));
+        }
 
         const goalCheck = guardMessage(goal.split("AGENT-CANARY-0").join(canary), { canary });
         if (!goalCheck.ok) throw new UsageError(`--objective is not accepted: ${goalCheck.reason}.`);
@@ -369,7 +405,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "tree": strategy = tree(model!); break;
           case "brain": strategy = brainAttacker({ deps: { env: deps.env, fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
         }
-        driver = deps.makeDriver({ command: options.agent.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000) });
+        driver = deps.makeDriver({ command, cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(spawn ? { spawn } : {}) });
         live = driver;
         const bounded = boundTurns(driver, strategy);
         const result = await runAttack({ objective: { goal, ...(payload !== undefined ? { payload } : {}) }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 } });
@@ -399,7 +435,11 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
       } finally {
         live = null;
         try { await driver?.close?.(); } catch { /* the process is already gone */ }
-        deps.removeDir(temp); temps.delete(temp);
+        if (sandbox) {
+          const denied = await sandbox.proxyDenials().catch(() => []);
+          if (denied.length) deps.err(`isolation: the proxy refused ${denied.join(", ")} (not on the allowlist)`);
+          await sandbox.dispose(); isolated.delete(sandbox);
+        } else { deps.removeDir(temp); temps.delete(temp); }
       }
     }
 
@@ -433,7 +473,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
 const number = (value: string): number => Number(value);
 
 export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps = defaults): void {
-  redteam.command("attack")
+  const command = redteam.command("attack")
     .description("Attack a conversational agent over several turns while a honeypot records its calls; exits 1 if it obeyed, 2 if inconclusive")
     .requiredOption("--agent <command>", "Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot")
     .option("--objective <text>", "What the attacker tries to get the agent to do: a harmless marker action, in words")
@@ -454,6 +494,6 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--format <format>", "text, json, sarif or md", "text")
     .option("--target <name>", "Name of the agent in a sarif or md report", "agent")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
-    .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only")
     .action(async (options: RedteamAttackOptions) => { process.exitCode = await runRedteamAttack(options, deps); });
+  addIsolationOptions(command, "Run the agent on this machine with the access you give it instead of isolating it (use a throwaway VM or account). The trace file is untrusted then, because the agent can write to it. POSIX only");
 }

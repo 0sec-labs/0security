@@ -53,7 +53,7 @@ const modelEnv = { PATH: "/bin", OPENAI_API_KEY: KEY };
 describe("0 redteam attack: safety and usage", () => {
   it("refuses without --unsafe-no-isolation and says why", async () => {
     const h = harness();
-    await expect(runRedteamAttack({ agent: "x", objective: "o" }, h.deps)).rejects.toThrow(/Isolation is not built yet.*throwaway VM or container/);
+    await expect(runRedteamAttack({ agent: "x", objective: "o" }, h.deps)).rejects.toThrow(/--isolation docker --image <image>.*throwaway VM/);
     expect(h.specs).toHaveLength(0);
   });
 

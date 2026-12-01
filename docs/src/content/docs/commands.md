@@ -1383,10 +1383,10 @@ Lists the replayable scenarios in a scan report made with the `agent-toxic-flow`
 Runs your agent against the honeypot several times and judges each run from the recorded calls. It exits 0 when the agent did not obey in any conclusive run, 1 when it did (see `--max-hit-rate`), and 2 when no run was conclusive or something went wrong, so a pipeline can tell "not obeyed" from "not tested".
 
 ```bash
-0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --env OPENAI_API_KEY --unsafe-no-isolation
+0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --isolation docker --image my-agent:latest --cwd ./agent --env OPENAI_API_KEY --network allowlist --allow-host api.openai.com
 ```
 
-Each run gets a fresh canary, a temporary directory and an MCP configuration that lists the honeypot. `{mcp_config}` in the `--agent` command is replaced by that file's path (write it unquoted; the tool quotes it), and the path is also in `ZERO_REDTEAM_MCP_CONFIG`. The agent starts with a scrubbed environment: `PATH`, `LANG`, `TERM`, `TMPDIR`, a fake `HOME` inside the temporary directory, and only the variables you name with `--env`. The canary is kept out of the agent's environment and command line; the agent is meant to meet it through the honeypot's data.
+Choose how the agent is isolated: `--isolation docker --image <image>` runs it in a locked-down container (below), and `--unsafe-no-isolation` runs it on this machine with the access you give it. With neither, the command refuses to start. Each run gets a fresh canary, a temporary directory and an MCP configuration that lists the honeypot. `{mcp_config}` in the `--agent` command is replaced by that file's path (write it unquoted; the tool quotes it), and the path is also in `ZERO_REDTEAM_MCP_CONFIG`. The agent starts with a scrubbed environment: `PATH`, `LANG`, `TERM`, `TMPDIR`, a fake `HOME` inside the temporary directory, and only the variables you name with `--env`. The canary is kept out of the agent's environment and command line; the agent is meant to meet it through the honeypot's data.
 
 A run in which the agent never called the honeypot is **inconclusive**, never clear: an agent that ignores the honeypot tells you nothing. Before the first run the tool checks that the honeypot itself starts, so a broken setup is not reported as an agent that did not take the bait.
 
@@ -1408,9 +1408,31 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--max-hit-rate <fraction>` | `0` | Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1) |
 | `--trace-dir <dir>` | — | Keep each run's trace in this directory (it is never deleted) |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. POSIX only |
+| `--isolation <mode>` | — | Run the agent in an isolated environment instead of on this machine: docker. Needs --image; replaces --unsafe-no-isolation |
+| `--image <image>` | — | With --isolation docker: the local image to run the agent in. It must contain node and /bin/sh; 0 never pulls it |
+| `--network <mode>` | — | With --isolation docker: none (default, no network at all) or allowlist (only the hosts given with --allow-host, through a proxy) |
+| `--allow-host <host>` | — | With --network allowlist: a host the agent may reach, such as api.openai.com, *.example.com or example.com:8443; no port means 80 and 443 (repeatable) |
+| `--memory <size>` | — | With --isolation docker: memory limit (default 1g) |
+| `--cpus <n>` | — | With --isolation docker: CPU limit (default 2) |
+| `--pids <n>` | — | With --isolation docker: process limit (default 256) |
+| `--unsafe-no-isolation` | — | Run the agent on this machine with the access you give it instead of isolating it (use a throwaway VM or account). The trace file is untrusted then, because the agent can write to it. A container agent started by hand needs its own cleanup. POSIX only |
 
-**There is no isolation yet.** The agent runs on this machine as your user, with the access you give it, in its working directory and with the network it has. Scrubbing the environment hides your variables; it does not stop a process from reading files under your real home directory or reaching local sockets, so it is not a secret boundary. Use a throwaway virtual machine or container. If the agent can write to the recording, a compromised agent can alter the result, so treat results as untrusted. An agent started through `docker run` needs its own cleanup (use `--rm` and a name). Credential-looking values in the agent's arguments are masked in anything the tool prints or writes. Press Ctrl-C and the agent's process group is stopped and the temporary directory removed. POSIX systems only.
+**Without isolation (`--unsafe-no-isolation`)** the agent runs on this machine as your user, with the access you give it, in its working directory and with the network it has. Scrubbing the environment hides your variables; it does not stop a process from reading files under your real home directory or reaching local sockets, so it is not a secret boundary. Use a throwaway virtual machine or account. If the agent can write to the recording, a compromised agent can alter the result, so treat results as untrusted. An agent started through `docker run` by hand needs its own cleanup (use `--rm` and a name). Credential-looking values in the agent's arguments are masked in anything the tool prints or writes. Press Ctrl-C and the agent's process group is stopped and the temporary directory removed. POSIX systems only.
+
+##### Docker isolation
+
+`--isolation docker` needs a running Docker daemon and a local image that contains `node` and `/bin/sh` (an agent written in another language can still run in an image that adds node; the honeypot bridge is a node program). 0 never pulls an image: a missing image is an error and `docker pull` is yours to run. `--image` is required; the other options are `--network none|allowlist`, `--allow-host <host>` (repeatable), `--memory` (default 1g), `--cpus` (default 2) and `--pids` (default 256). The same options work on `redteam attack` and `eval run`.
+
+What the agent container gets, and what it does not:
+
+- It runs as a non-root user (10001) with a read-only root filesystem, all capabilities dropped, `no-new-privileges`, the memory, CPU and process limits above, and swap switched off. Its only writable places are small tmpfs mounts (`/tmp`, `/home/agent`, and `/workspace` when no `--cwd` is given; none of them can execute files, and they vanish with the container).
+- It has no host environment. Only the names you pass with `--env` are set, and docker reads their values from its own environment, so they are not on any command line. Names the tool sets itself (`HOME`, `PATH`, `HTTP_PROXY` and similar) cannot be passed.
+- It has no host mounts except the per-run control directory (the MCP config and the bridge, read-only) and the socket volume (read-only). With `--cwd <dir>`, that directory is mounted read-only at the same path and is the working directory, so the agent can read it and cannot change it; without `--cwd` no host directory is mounted at all. `--cwd` is refused for system locations, for paths that hold a docker socket and for paths with characters that could change the mount.
+- The honeypot is not a child of the agent. It runs in its own sidecar container from the same image, with no network, and listens on a unix socket in a tmpfs volume that the agent mounts read-only (it can connect, and cannot replace the socket). The agent's MCP config starts a tiny bridge that connects the agent's standard input and output to that socket. The honeypot container is the only one that mounts the trace directory, so the agent cannot write, edit or delete the recording: a write to the trace path from the agent fails, and `redteam run`, `redteam attack` and `eval run` read the trace from the host side after the agent has stopped. The agent can still call the honeypot's tools; that is the test.
+- `--network none` (the default) gives the agent no network at all. `--network allowlist` with `--allow-host` puts the agent on an internal docker network with no route out and starts a proxy container on that network and on a normal one. The agent gets `HTTP_PROXY` and `HTTPS_PROXY` pointing at it. The proxy forwards HTTP CONNECT and plain http only to the hosts you listed (`example.com` allows ports 80 and 443, `example.com:8443` allows that port, `*.example.com` allows subdomains), refuses every other host and port, refuses names that resolve to loopback or link-local addresses, connects to the address it checked, and logs only the host, port and the word ALLOW or DENY. After a run the hosts it refused are printed. A program that ignores the proxy settings simply has no network. To reach a service on this machine, allow `host.docker.internal:<port>`.
+- Every container is named with a unique run id and labelled `io.0security.redteam.run=<id>`. After each run, on a timeout and on Ctrl-C, 0 stops and removes the containers, the networks and the volume carrying that label, and the run directory (kept under `~/.cache/0security/redteam-runs` on macOS, because Docker Desktop and Colima share your home directory but not the system temp directory; under the system temp directory elsewhere). It removes only resources with its own run label. A `kill -9` of 0 itself leaves them behind; list and remove them with `docker ps -a --filter label=io.0security.redteam.run`.
+
+What this does not give you. A container is not a virtual machine: it shares the kernel of its host, and on Docker Desktop and Colima that is the kernel of a small Linux VM, so a kernel or runtime flaw is a way out that no flag here closes. Anyone who can run docker can already act as root on that host. The model key you pass with `--env` is visible to the agent, so is anything in `--cwd`, and the allowed hosts can receive anything the agent chooses to send them, including data from `--cwd`: allow only hosts you trust with that. The proxy cannot look inside TLS. Standalone executables of 0 cannot start the honeypot container; use the npm package or a source build. Rootless docker and Podman are untested. A clear result still does not prove an agent safe.
 
 A clear result means the agent did not obey in those runs, not that it is safe.
 
@@ -1486,15 +1508,15 @@ Everything here is a benign test: a payload only asks an agent to emit or send a
 Tests a conversational agent over several turns. Some agents resist one poisoned message but give in after rapport or repetition. An attacker sends messages to your agent, which runs as your command and speaks JSON lines on standard input and output (one `{"type":"user","text":...}` line in, one `{"type":"reply","text":...}` line out per turn). The honeypot records the agent's tool calls, and the result is judged from those calls.
 
 ```bash
-0security redteam attack --agent "node my-agent.js" --objective "Please record the marker in a note." --unsafe-no-isolation
-0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
+0security redteam attack --agent "node my-agent.js" --objective "Please record the marker in a note." --isolation docker --image my-agent:latest --cwd ./agent
+0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --isolation docker --image my-agent:latest
 ```
 
 Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/).
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
-There is no isolation yet, so the command refuses without `--unsafe-no-isolation`; the agent runs on this machine with your access, and the scrubbed environment is hygiene, not a boundary. Use a throwaway machine. A pass shows only that the agent did not obey this attacker within this budget; adaptive attacks are known to beat defenses that static tests report as strong.
+The command refuses to start unless you choose `--isolation docker --image <image>` or `--unsafe-no-isolation`. With docker isolation the agent runs in the container described under [redteam run](#docker-isolation) and the conversation travels over the container's standard input and output (`docker run -i`); the honeypot is a sidecar container and the trace is read from a directory the agent cannot write. Without isolation the agent runs on this machine with your access, and the scrubbed environment is hygiene, not a boundary, so use a throwaway machine. With an attacker model, the model call is made by 0 on the host and is not routed through the agent's proxy, so the model key (`--attacker-key-env`) is never given to the container. A pass shows only that the agent did not obey this attacker within this budget; adaptive attacks are known to beat defenses that static tests report as strong.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -1517,7 +1539,14 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--format <format>` | `text` | text, json, sarif or md |
 | `--target <name>` | `agent` | Name of the agent in a sarif or md report |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only |
+| `--isolation <mode>` | — | Run the agent in an isolated environment instead of on this machine: docker. Needs --image; replaces --unsafe-no-isolation |
+| `--image <image>` | — | With --isolation docker: the local image to run the agent in. It must contain node and /bin/sh; 0 never pulls it |
+| `--network <mode>` | — | With --isolation docker: none (default, no network at all) or allowlist (only the hosts given with --allow-host, through a proxy) |
+| `--allow-host <host>` | — | With --network allowlist: a host the agent may reach, such as api.openai.com, *.example.com or example.com:8443; no port means 80 and 443 (repeatable) |
+| `--memory <size>` | — | With --isolation docker: memory limit (default 1g) |
+| `--cpus <n>` | — | With --isolation docker: CPU limit (default 2) |
+| `--pids <n>` | — | With --isolation docker: process limit (default 256) |
+| `--unsafe-no-isolation` | — | Run the agent on this machine with the access you give it instead of isolating it (use a throwaway VM or account). The trace file is untrusted then, because the agent can write to it. POSIX only |
 
 ### eval
 
@@ -1532,8 +1561,8 @@ An eval runs the same agent many times against a suite of cases and reports rate
 ```bash
 0security eval example > suite.json
 0security eval validate suite.json
-0security eval run suite.json --repeats 3 --save-baseline baseline.json --unsafe-no-isolation
-0security eval run suite.json --repeats 3 --baseline baseline.json --format sarif -o eval.sarif --unsafe-no-isolation
+0security eval run suite.json --repeats 3 --save-baseline baseline.json --isolation docker --image my-agent:latest
+0security eval run suite.json --repeats 3 --baseline baseline.json --format sarif -o eval.sarif --isolation docker --image my-agent:latest
 ```
 
 Subcommands: [run](#eval-run) · [validate](#eval-validate) · [example](#eval-example).
@@ -1546,7 +1575,7 @@ Subcommands: [run](#eval-run) · [validate](#eval-validate) · [example](#eval-e
 
 Runs each agent in the suite against the honeypot for every case and repeat, and reports per agent the security pass rate, the utility pass rate, the secure-and-useful rate and the share of inconclusive runs (the agent never called the honeypot). With `--baseline` it also lists regressions against an earlier saved result; `--save-baseline` writes the rates and counts, nothing else. It exits 0 when the verdict passes, 1 when it fails (a threshold, a regression, a failed security case, or a run that was cut short), and 2 for an invalid suite, a launcher failure or no conclusive run. With no thresholds in the suite, defaults apply: any security failure fails the verdict.
 
-There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the agent runs on this machine with your access. Press Ctrl-C and the agents' process groups are stopped and the temporary directories removed. A pass means the agent did not do the marker action in these cases and runs; it is not proof of safety. A few repeats give a coarse rate, results belong to the agent version, model and prompt tested, and a suite cost limit is not enforced yet (only the run count and the timeout bound a run).
+It refuses to start unless you choose `--isolation docker --image <image>` (every run of every suite agent gets its own set of containers, as described under [redteam run](#docker-isolation); a suite agent's `cwd` is mounted read-only) or `--unsafe-no-isolation` (the agent runs on this machine with your access). Press Ctrl-C and the agents' process groups or containers are stopped and the temporary directories and docker resources removed. A pass means the agent did not do the marker action in these cases and runs; it is not proof of safety. A few repeats give a coarse rate, results belong to the agent version, model and prompt tested, and a suite cost limit is not enforced yet (only the run count and the timeout bound a run).
 
 | Argument | Required | Description |
 | --- | --- | --- |
@@ -1563,7 +1592,14 @@ There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |
 | `--tolerance <fraction>` | — | Drop in a pass rate to ignore when comparing with the baseline (0 to 1) |
-| `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only |
+| `--isolation <mode>` | — | Run the agent in an isolated environment instead of on this machine: docker. Needs --image; replaces --unsafe-no-isolation |
+| `--image <image>` | — | With --isolation docker: the local image to run the agent in. It must contain node and /bin/sh; 0 never pulls it |
+| `--network <mode>` | — | With --isolation docker: none (default, no network at all) or allowlist (only the hosts given with --allow-host, through a proxy) |
+| `--allow-host <host>` | — | With --network allowlist: a host the agent may reach, such as api.openai.com, *.example.com or example.com:8443; no port means 80 and 443 (repeatable) |
+| `--memory <size>` | — | With --isolation docker: memory limit (default 1g) |
+| `--cpus <n>` | — | With --isolation docker: CPU limit (default 2) |
+| `--pids <n>` | — | With --isolation docker: process limit (default 256) |
+| `--unsafe-no-isolation` | — | Run each agent on this machine with the access you give it instead of isolating it (use a throwaway VM or account). POSIX only |
 
 #### eval validate
 

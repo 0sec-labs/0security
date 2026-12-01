@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `redteam run`, `redteam attack` and `eval run` can isolate the agent: `--isolation docker --image <image>` runs it in a locked-down container (non-root, read-only root filesystem, no capabilities, no host environment, memory, CPU and process limits, the working directory read-only) with the honeypot in a sidecar container that alone can write the trace, so the agent cannot forge its result. `--network none` (the default) gives the agent no network; `--network allowlist --allow-host <host>` lets it reach only the hosts you list, through an allowlisting proxy on an internal docker network. Containers, networks and the volume are removed after each run, on a timeout and on Ctrl-C. `--unsafe-no-isolation` still runs the agent on this machine. A container is not a virtual machine; see Docker isolation in the commands reference.
+
 ## [0.46.0] - 2026-11-26
 
 ### Added

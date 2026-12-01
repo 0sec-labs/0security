@@ -613,6 +613,20 @@
       "disable": "Do not set a URL, pass --offline, or set ZERO_OFFLINE. ZERO_ENTERPRISE also keeps it off."
     },
     {
+      "id": "redteam-isolation-proxy",
+      "class": "operator",
+      "enterprise": "allowed",
+      "destinations": [
+        "only the hosts you pass with --allow-host, and only from the proxy container of --isolation docker --network allowlist"
+      ],
+      "files": [
+        "packages/cli/src/commands/isolation/scripts.ts"
+      ],
+      "when": "Only `0 redteam run`, `0 redteam attack` or `0 eval run` with `--isolation docker --network allowlist`, and only when the isolated agent itself makes a request. The CLI makes no request of its own; the proxy is a sidecar container, and 0 never pulls an image (docker pulls are yours).",
+      "sent": "What the agent sends to an allowed host, relayed unchanged (HTTP CONNECT or plain http). The proxy refuses every other host, port and any name that resolves to a loopback or link-local address, connects to the address it checked, follows no redirect, and logs only the host, port and the word ALLOW or DENY. With --network none (the default) the agent has no network at all.",
+      "disable": "Use --network none, or do not use --isolation docker."
+    },
+    {
       "id": "redteam-attack-model",
       "class": "operator",
       "enterprise": "allowed",

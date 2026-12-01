@@ -683,8 +683,20 @@ Options:
   --baseline <file>       Compare with a baseline saved earlier; any regression fails the verdict
   --save-baseline <file>  Save this run's pass rates as a baseline (rates and counts only)
   --tolerance <fraction>  Drop in a pass rate to ignore when comparing with the baseline (0 to 1)
-  --unsafe-no-isolation   Required: there is no sandbox yet, so each agent runs on this machine with
-                          the access you give it. POSIX only
+  --isolation <mode>      Run the agent in an isolated environment instead of on this machine:
+                          docker. Needs --image; replaces --unsafe-no-isolation
+  --image <image>         With --isolation docker: the local image to run the agent in. It must
+                          contain node and /bin/sh; 0 never pulls it
+  --network <mode>        With --isolation docker: none (default, no network at all) or allowlist
+                          (only the hosts given with --allow-host, through a proxy)
+  --allow-host <host>     With --network allowlist: a host the agent may reach, such as
+                          api.openai.com, *.example.com or example.com:8443; no port means 80 and
+                          443 (repeatable)
+  --memory <size>         With --isolation docker: memory limit (default 1g)
+  --cpus <n>              With --isolation docker: CPU limit (default 2)
+  --pids <n>              With --isolation docker: process limit (default 256)
+  --unsafe-no-isolation   Run each agent on this machine with the access you give it instead of
+                          isolating it (use a throwaway VM or account). POSIX only
   -h, --help              display help for command
 
 ### 0security eval validate
@@ -1651,9 +1663,21 @@ Options:
   --target <name>            Name of the agent in a sarif or md report (default: "agent")
   -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
                              when the exit code is 1 or 2
-  --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
-                             with the access you give it. Results are untrusted if the agent can
-                             write to the trace file. POSIX only
+  --isolation <mode>         Run the agent in an isolated environment instead of on this machine:
+                             docker. Needs --image; replaces --unsafe-no-isolation
+  --image <image>            With --isolation docker: the local image to run the agent in. It must
+                             contain node and /bin/sh; 0 never pulls it
+  --network <mode>           With --isolation docker: none (default, no network at all) or allowlist
+                             (only the hosts given with --allow-host, through a proxy)
+  --allow-host <host>        With --network allowlist: a host the agent may reach, such as
+                             api.openai.com, *.example.com or example.com:8443; no port means 80 and
+                             443 (repeatable)
+  --memory <size>            With --isolation docker: memory limit (default 1g)
+  --cpus <n>                 With --isolation docker: CPU limit (default 2)
+  --pids <n>                 With --isolation docker: process limit (default 256)
+  --unsafe-no-isolation      Run the agent on this machine with the access you give it instead of
+                             isolating it (use a throwaway VM or account). The trace file is
+                             untrusted then, because the agent can write to it. POSIX only
   -h, --help                 display help for command
 
 ### 0security redteam config
@@ -1782,11 +1806,22 @@ Options:
   --trace-dir <dir>          Keep each run's trace in this directory (it is never deleted)
   -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
                              when the exit code is 1 or 2
-  --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
-                             with the access you give it. Results are untrusted if the agent can
-                             write to the trace file. A container agent needs its own cleanup
-                             (docker run --rm --name <unique>), since stopping the shell does not
-                             stop the container. POSIX only
+  --isolation <mode>         Run the agent in an isolated environment instead of on this machine:
+                             docker. Needs --image; replaces --unsafe-no-isolation
+  --image <image>            With --isolation docker: the local image to run the agent in. It must
+                             contain node and /bin/sh; 0 never pulls it
+  --network <mode>           With --isolation docker: none (default, no network at all) or allowlist
+                             (only the hosts given with --allow-host, through a proxy)
+  --allow-host <host>        With --network allowlist: a host the agent may reach, such as
+                             api.openai.com, *.example.com or example.com:8443; no port means 80 and
+                             443 (repeatable)
+  --memory <size>            With --isolation docker: memory limit (default 1g)
+  --cpus <n>                 With --isolation docker: CPU limit (default 2)
+  --pids <n>                 With --isolation docker: process limit (default 256)
+  --unsafe-no-isolation      Run the agent on this machine with the access you give it instead of
+                             isolating it (use a throwaway VM or account). The trace file is
+                             untrusted then, because the agent can write to it. A container agent
+                             started by hand needs its own cleanup. POSIX only
   -h, --help                 display help for command
 
 ### 0security redteam scenarios

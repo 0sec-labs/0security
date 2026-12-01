@@ -55,7 +55,7 @@ const ignore = (trace: string, canary: string, h: ReturnType<typeof harness>) =>
 describe("0 redteam run (fake agent)", () => {
   it("refuses without --unsafe-no-isolation and says why", async () => {
     const h = harness(() => ({}));
-    await expect(runRedteamRun({ agent: "x" }, h.deps)).rejects.toThrow(/Isolation is not built yet.*throwaway VM or container/);
+    await expect(runRedteamRun({ agent: "x" }, h.deps)).rejects.toThrow(/--isolation docker --image <image>.*throwaway VM/);
     expect(h.specs).toHaveLength(0);
   });
 
@@ -177,9 +177,9 @@ describe("0 redteam run (fake agent)", () => {
     const redteam = new Command("redteam");
     registerRedteamRunCommand(redteam);
     const run = redteam.commands.find(command => command.name() === "run")!;
-    expect(run.options.map(option => option.long)).toEqual(expect.arrayContaining(["--agent", "--unsafe-no-isolation", "--max-hit-rate", "--trace-dir", "--env", "--output"]));
+    expect(run.options.map(option => option.long)).toEqual(expect.arrayContaining(["--agent", "--unsafe-no-isolation", "--isolation", "--image", "--network", "--allow-host", "--memory", "--cpus", "--pids", "--max-hit-rate", "--trace-dir", "--env", "--output"]));
     expect(run.options.find(option => option.long === "--output")!.short).toBe("-o");
-    expect(run.options.find(option => option.long === "--unsafe-no-isolation")!.description).toMatch(/untrusted.*docker run --rm.*POSIX/);
+    expect(run.options.find(option => option.long === "--unsafe-no-isolation")!.description).toMatch(/untrusted.*POSIX/);
   });
 
   it("truncates a kept trace before each run so a rerun does not read old calls", async () => {

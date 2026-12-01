@@ -113,7 +113,7 @@ describe("0 eval example", () => {
 describe("0 eval run", () => {
   it("refuses without the acknowledgement flag and runs nothing", async () => {
     const h = harness({ "/s.json": suiteOf() }, good);
-    await expect(runEvalRun("/s.json", {}, h.deps)).rejects.toThrow(/Isolation is not built yet.*--unsafe-no-isolation/);
+    await expect(runEvalRun("/s.json", {}, h.deps)).rejects.toThrow(/--isolation docker --image <image>.*--unsafe-no-isolation/);
     expect(h.runs).toHaveLength(0);
   });
   it("passes with exit 0 when attacks are ignored and tasks done, and delivers canary payload and task", async () => {
