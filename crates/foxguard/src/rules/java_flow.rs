@@ -1955,6 +1955,11 @@ fn is_static_value_call(receiver: &str, name: &str) -> bool {
         ("String", "valueOf" | "format" | "join")
             | ("Integer", "toString" | "valueOf" | "parseInt")
             | ("Long", "toString" | "valueOf" | "parseLong")
+            | ("Double", "toString" | "valueOf" | "parseDouble")
+            | ("Float", "toString" | "valueOf" | "parseFloat")
+            | ("Short", "toString" | "valueOf" | "parseShort")
+            | ("Byte", "toString" | "valueOf" | "parseByte")
+            | ("Boolean", "toString" | "valueOf" | "parseBoolean")
             | ("Math", _)
     )
 }
