@@ -313,10 +313,16 @@ export async function handleWebConsoleApiRequest(
     } else json(res, 405, { error: "Method not allowed." });
     return true;
   } catch (error) {
-    if (error instanceof z.ZodError) { json(res, 400, { error: "Invalid console request payload." }); return true; }
+    if (error instanceof z.ZodError) { json(res, 400, { error: `Invalid console request payload: ${describeIssues(error)}.` }); return true; }
     if (error instanceof ConsoleGatewayError) { json(res, error.statusCode, { error: error.message }); return true; }
     throw error;
   }
+}
+
+/** The fields a rejected payload failed on, by path and rule, never by value (the payload may hold a prompt or a token). */
+export function describeIssues(error: z.ZodError): string {
+  const issues = error.issues.slice(0, 5).map(issue => `${issue.path.length ? issue.path.join(".") : "(request body)"} (${issue.code}${issue.code === "unrecognized_keys" ? `: ${issue.keys.join(", ")}` : ""})`);
+  return issues.join("; ") + (error.issues.length > 5 ? `; and ${error.issues.length - 5} more` : "");
 }
 
 type PresentationCursor = {

@@ -469,3 +469,25 @@ describe("batch labels", () => {
     expect(resumed).toEqual(["run batch 1 of 1: reviewed"]);
   });
 });
+
+describe("runBatches budget handed to a batch", () => {
+  it("never starts a batch with less than the floor when another batch took the room during a retry delay", async () => {
+    const { port } = ledger();
+    const given: Array<[number, number]> = [];
+    let first = true;
+    const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+    // Batch 0 fails transiently and is charged its cost. While it waits to retry, batch 1 ends and batch 2 takes the room that was left.
+    const result = await runBatches({
+      batches: batches(3), ledger: port, scanId: "s", budgetUsd: 0.7, batchCeilingUsd: 0.3, deadline: Infinity, concurrency: 2, retries: 2, sleep: ms => pause(Math.min(ms, 60)), random: () => 0.5,
+      run: async (batch, budget) => {
+        given.push([batch.index, budget]);
+        if (batch.index === 0 && first) { first = false; await pause(5); return { threadId: "t0", costUsd: 0.1, reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error: "503", failure: { cause: "provider_unavailable", transient: true, message: "503" } as never }; }
+        if (batch.index === 1) { await pause(20); return ok(0.3); }
+        await pause(150);
+        return ok(0.05);
+      },
+    });
+    for (const [, budget] of given) expect(budget).toBeGreaterThanOrEqual(MIN_BATCH_BUDGET_USD);
+    expect(result.outcomes.length).toBe(3);
+  });
+});

@@ -281,7 +281,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       const batch = queue.shift()!;
       active++;
       const label = labelOf(batch);
-      let outcome: BatchOutcome;
+      let outcome!: BatchOutcome; // the loop below runs at least once and assigns it before it breaks
       const causes: FailureCause[] = [];
       let attempts = 0;
       const startedAt = new Date(now()).toISOString();
@@ -293,10 +293,22 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       let ceilingStop = false;
       for (;;) {
         await holdForRateLimit();
-        const room = input.budgetUsd - spent - reserved;
+        // The room checked before the wait for a free slot, the rate-limit pause or the retry delay may have been taken by batches that
+        // started meanwhile. A batch is never started with less than it needs (the console rejects a non-positive ceiling): wait for
+        // the running ones to give back what they did not use, and when nothing is running, stop with the budget.
+        let room = input.budgetUsd - spent - reserved;
+        while (batchBudget(room, ceiling - batchCharged) < floor && reserved > 0) {
+          await new Promise(resolve => setTimeout(resolve, 50));
+          room = input.budgetUsd - spent - reserved;
+        }
         const share = batchBudget(room, ceiling - batchCharged);
         allowed = Math.max(allowed, batchCharged + share);
         cappedByCeiling = share < room;
+        if (share < floor) {
+          // On a retry the earlier failure stays the batch's outcome; a batch that never ran is simply not reviewed for want of budget.
+          if (attempts === 0) { outcome = { reviewed: false, budgetExhausted: true, timedOut: false, failed: false }; attempts++; }
+          break;
+        }
         reserved += share;
         try { outcome = await input.run(batch, share); }
         catch (error) { outcome = { reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error: error instanceof Error ? error.message : String(error) }; }
