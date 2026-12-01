@@ -8,9 +8,13 @@
  * - no differing "via / in / through ..." tail: "command injection via filename" and "via branch argument" are two flaws.
  * Different categories or CWEs never merge, close but not overlapping lines never merge, and the place alone never merges.
  *
- * Two further rules find the same root cause worded differently. Both still need the same file, overlapping lines
+ * Titles that name different routes or CamelCase products (`/cia/quiz`, `WebWolf`) are never one flaw, and a subject only one title names
+ * must appear in the other finding's file path, description or evidence.
+ *
+ * Further rules find the same root cause worded differently. Both still need the same file, overlapping lines
  * and no differing "via / in ..." tail; neither lets the place alone decide:
  * - one site: the very same cited lines (a range of at most 60 lines), the same category and a shared CWE;
+ * - overlapping site: overlapping lines, the same category, a shared CWE and two shared title words (no CWE: the same lines and three words);
  * - one sink: the same category (or two categories of one family, such as a hardcoded secret filed as weak randomness),
  *   at least two title words in common and at least three code identifiers in common (see `codeTokens`).
  * A merge hides no finding: the survivor lists the ids and titles it absorbed and every report shows them.
@@ -70,6 +74,10 @@ export function linesWithin(a: NonNullable<SimilarityInput["location"]>, b: NonN
   return a.startLine <= bEnd + gap && b.startLine <= aEnd + gap;
 }
 
+/** Title similarity two findings of different categories of one family need. */
+export const FAMILY_TITLE_SIMILARITY = 0.6;
+/** The least title similarity the overlapping-site rule asks for. */
+export const OVERLAP_TITLE_SIMILARITY = 0.25;
 /** Title similarity two findings with a shared CWE need. */
 export const SAME_CWE_TITLE_SIMILARITY = 0.5;
 /** Title similarity two findings need when either has no CWE to compare. */
@@ -83,7 +91,7 @@ function tailTokens(title: string): Set<string> {
 }
 
 /** Categories one root cause is filed under by different runs: a hardcoded key is also reported as weak randomness or crypto misuse. */
-const CATEGORY_FAMILIES: readonly (readonly string[])[] = [["hardcoded-secret", "insecure-randomness", "crypto-misuse"]];
+const CATEGORY_FAMILIES: readonly (readonly string[])[] = [["hardcoded-secret", "insecure-randomness", "crypto-misuse"], ["broken-access-control", "broken-authentication", "information-disclosure"]];
 const sameFamily = (a: string, b: string): boolean => CATEGORY_FAMILIES.some(family => family.includes(a) && family.includes(b));
 /** What findings are bucketed by before they are compared: the category, or the first category of its family. */
 export const categoryFamily = (category: string): string => CATEGORY_FAMILIES.find(family => family.includes(category))?.[0] ?? category;
@@ -107,10 +115,35 @@ export function codeTokens(text: string): Set<string> {
   return out;
 }
 
+const ROUTE = /(?:^|[\s(])((?:\/[A-Za-z0-9_{}.-]+)+)/g;
+const PRODUCT_NAME = /\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]*)+\b/g;
+/**
+ * What a title names as its subject: routes (`/northstar/go`) and CamelCase names (`WebWolf`, `GoatBank`), lowercased.
+ * Two findings whose titles name different subjects are about different endpoints or products, whatever else they share.
+ */
+export function namedSubjects(title: string): Set<string> {
+  const out = new Set<string>();
+  for (const match of title.matchAll(ROUTE)) out.add(match[1]!.toLowerCase().replace(/\/+$/, ""));
+  for (const match of title.matchAll(PRODUCT_NAME)) out.add(match[0].toLowerCase());
+  return out;
+}
+
 /** What is compared about one finding, worked out once. */
-export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string>; code: Set<string> }
+export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string>; code: Set<string>; subjects: Set<string>; text: string }
 export function prepareFlaw(input: SimilarityInput): PreparedFlaw {
-  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title), code: codeTokens([input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n")) };
+  const text = [input.location?.path, input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n").toLowerCase();
+  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title), code: codeTokens([input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n")), subjects: namedSubjects(input.title), text };
+}
+/**
+ * Titles that name different endpoints or products are different findings. A subject only one title names must at least
+ * appear in the other finding's file path, description or evidence, or the two are about different things.
+ */
+function subjectsConflict(a: PreparedFlaw, b: PreparedFlaw): boolean {
+  if (!a.subjects.size && !b.subjects.size) return false;
+  for (const subject of a.subjects) if (b.subjects.has(subject)) return false;
+  if (a.subjects.size && b.subjects.size) return true;
+  const [named, other] = a.subjects.size ? [a, b] : [b, a];
+  return ![...named.subjects].some(subject => other.text.includes(subject));
 }
 const jaccard = <T,>(x: ReadonlySet<T>, y: ReadonlySet<T>): number => {
   if (!x.size || !y.size) return 0;
@@ -129,8 +162,11 @@ export function sameFlawPrepared(a: PreparedFlaw, b: PreparedFlaw): boolean {
   if (!sameCategory && !sameFamily(a.category, b.category)) return false;
   if (sameCategory && bothCwe && disjoint(a.cwes, b.cwes)) return false;
   if (a.tail.size > 0 && b.tail.size > 0 && disjoint(a.tail, b.tail)) return false;
+  if (subjectsConflict(a, b)) return false;
   if (sameCategory && jaccard(a.tokens, b.tokens) >= (bothCwe ? SAME_CWE_TITLE_SIMILARITY : NO_CWE_TITLE_SIMILARITY)) return true;
-  return sameSite(a, b, sameCategory, bothCwe) || sameSink(a, b);
+  // One family, two category labels (an access flaw filed as authentication): the titles must then read very much alike.
+  if (!sameCategory && jaccard(a.tokens, b.tokens) >= FAMILY_TITLE_SIMILARITY) return true;
+  return sameSite(a, b, sameCategory, bothCwe) || overlappingSite(a, b, sameCategory, bothCwe) || sameSink(a, b);
 }
 
 const rangeOf = (flaw: PreparedFlaw): [number, number] => { const l = flaw.input.location!; return [l.startLine, l.endLine !== undefined && l.endLine >= l.startLine ? l.endLine : l.startLine]; };
@@ -139,6 +175,22 @@ function sameSite(a: PreparedFlaw, b: PreparedFlaw, sameCategory: boolean, bothC
   if (!sameCategory || !bothCwe || disjoint(a.cwes, b.cwes)) return false;
   const [as, ae] = rangeOf(a), [bs, be] = rangeOf(b);
   return as === bs && ae === be && ae - as < SITE_MAX_LINES;
+}
+/**
+ * Overlapping (not identical) lines of one category, two shared title words and a CWE both carry: one site, reworded.
+ * A finding with no CWE needs the very same lines and three shared title words. The title floor keeps two flaws of one handler apart.
+ */
+function overlappingSite(a: PreparedFlaw, b: PreparedFlaw, sameCategory: boolean, bothCwe: boolean): boolean {
+  if (!sameCategory) return false;
+  let shared = 0;
+  for (const word of a.tokens) if (b.tokens.has(word)) shared++;
+  // A route or name one title carries and the other finding cites is one more thing they have in common.
+  const cited = [...a.subjects].some(subject => b.text.includes(subject)) || [...b.subjects].some(subject => a.text.includes(subject));
+  if (cited) shared++;
+  if (jaccard(a.tokens, b.tokens) < (cited ? OVERLAP_TITLE_SIMILARITY * 0.6 : OVERLAP_TITLE_SIMILARITY)) return false;
+  if (bothCwe) return !disjoint(a.cwes, b.cwes) && shared >= 2;
+  const [as, ae] = rangeOf(a), [bs, be] = rangeOf(b);
+  return shared >= 3 && as === bs && ae === be && ae - as < SITE_MAX_LINES;
 }
 /** Overlapping lines, two shared title words and three shared code identifiers: one sink described twice. */
 function sameSink(a: PreparedFlaw, b: PreparedFlaw): boolean {

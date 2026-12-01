@@ -1,0 +1,204 @@
+{
+ "northstar": [
+  {
+   "id": "91e05758-58e2-48e9-85e4-1b99bdf1dd1b",
+   "title": "Northstar publisher endpoint redirects to attacker-controlled URLs",
+   "category": "open-redirect",
+   "description": "GET /northstar/go accepts a caller-supplied url and places it directly in the Location header. A caller can make the trusted WebGoat publisher URL redirect a user to an attacker-controlled site, enabling credible phishing links. Challenge2Test explicitly demonstrates a request with https://example.org returning a 302 Location to that host. This is a distinct issue from the XML resolver's constrained internal-fetch chain.",
+   "evidence": {
+    "request": "GET /northstar/go?url=https%3A%2F%2Fexample.org",
+    "response": "Challenge2Test.publisherLinkIsAnOpenRedirect asserts HTTP 302 and Location: https://example.org (Challenge2Test.java lines 67-73); NorthstarEndpoints.redirect returns that URI as Location (lines 17-20).",
+    "analysis": "CWE: CWE-601\n\nNo allowlist or same-origin check is performed before the user-controlled URI is emitted as the redirect target. The resolver's same-origin restrictions do not protect clients navigating this endpoint directly."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/challenges/challenge2/NorthstarEndpoints.java",
+    "startLine": 17,
+    "endLine": 20
+   }
+  },
+  {
+   "id": "5d5a9fe2-ba8d-4f55-ab54-593bcc6f8784",
+   "title": "Northstar redirect endpoint accepts arbitrary destinations",
+   "category": "open-redirect",
+   "description": "GET /northstar/go takes a url parameter and returns a 302 Location created directly from it. An authenticated attacker can send a victim a WebGoat-hosted link that redirects to an attacker-controlled site, enabling a trusted-domain phishing redirect. The route appears intentionally included in the challenge chain; the reported impact is only the open redirect, and no server-side fetch is performed by this handler.",
+   "evidence": {
+    "request": "GET /northstar/go?url=https%3A%2F%2Fattacker.example%2F with a valid authenticated WebGoat session.",
+    "response": "NorthstarEndpoints.java:17-20 reads the caller's url, passes it to URI.create and uses the result as the Location header for a 302. The IllegalArgumentException handler rejects malformed URI syntax only, not external hosts.",
+    "analysis": "CWE: CWE-601\n\nStatic source review confirms no scheme/host/relative-path allowlist before emitting the redirect. The handler does not itself fetch the destination; this is a browser redirect. No network request was made."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/challenges/challenge2/NorthstarEndpoints.java",
+    "startLine": 17,
+    "endLine": 23
+   }
+  },
+  {
+   "id": "e88ccac2-8af7-4c22-ae52-029d1e3645ed",
+   "title": "User-controlled open redirect at /northstar/go",
+   "category": "open-redirect",
+   "description": "Authenticated callers can supply any syntactically valid absolute URL to GET /northstar/go. The handler constructs a URI from the request parameter and places it directly in the Location header for a 302 response, without restricting scheme, host, or destination. This can make a trusted application URL redirect users to an attacker-controlled site, enabling phishing and trust abuse.",
+   "evidence": {
+    "request": "GET /northstar/go?url=https%3A%2F%2Fattacker.example%2F",
+    "response": "URI.create accepts the absolute URI and the endpoint returns HTTP 302 with Location: https://attacker.example/.",
+    "analysis": "CWE: CWE-601\n\nThere is no destination allowlist or relative-path requirement in redirect(). The XML fetch flow separately enforces same-origin checks after following redirects, but that does not prevent direct callers of this route from receiving an external redirect."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/challenges/challenge2/NorthstarEndpoints.java",
+    "startLine": 17,
+    "endLine": 22
+   }
+  }
+ ],
+ "resetToken": [
+  {
+   "id": "5b3e4c2f-edb1-45ff-8427-0b3cfe8d38df",
+   "title": "Hard-coded admin reset token exposes the challenge reset capability",
+   "category": "hardcoded-secret",
+   "description": "`Assignment7.resetPassword` accepts `ADMIN_PASSWORD_LINK` verbatim and returns challenge 7's flag when it matches. The accepted bearer token is a literal constant in source, so any authenticated WebGoat user who can read the source can call `GET /challenge/7/reset-password/375afe1104f4a487a73823c50a9292a2` to retrieve the flag and complete the challenge without obtaining a reset email. This does not change the admin password: the endpoint only returns a success page and flag. The challenge/reset behavior appears intentionally vulnerable, but the fixed credential still bypasses the reset flow.",
+   "evidence": {
+    "request": "GET /challenge/7/reset-password/375afe1104f4a487a73823c50a9292a2",
+    "response": "Static source evidence: Assignment7.java:36 hardcodes that value as ADMIN_PASSWORD_LINK; Assignment7.java:60-68 accepts an exact match and responds with flags.getFlag(7). Assignment7Test.java:40-44 also checks that this token returns HTTP 202.",
+    "analysis": "CWE: CWE-798\n\nThe reset route treats a compile-time, source-visible constant as a bearer credential. Code readers do not need to request a reset email or guess the token; authenticated users can replay the known value to obtain the challenge flag. The code does not perform a password change, so account takeover is not evidenced."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/challenges/challenge7/Assignment7.java",
+    "startLine": 36,
+    "endLine": 36
+   }
+  },
+  {
+   "id": "2865c648-7563-408b-b78c-7ab95aadac75",
+   "title": "Fixed password-reset token exposes challenge 7 success endpoint",
+   "category": "hardcoded-secret",
+   "description": "GET /challenge/7/reset-password/{link} compares the supplied link against the hard-coded ADMIN_PASSWORD_LINK constant and returns the challenge flag on equality. Anyone able to authenticate to this application can copy the constant from the source and use it directly to trigger the success branch; the token is neither secret nor generated per request and the endpoint shows no expiry or one-time-use check. The route is protected by the application's global authenticated() rule, so this is an authenticated challenge-flag disclosure, not anonymous access.",
+   "evidence": {
+    "request": "GET /challenge/7/reset-password/375afe1104f4a487a73823c50a9292a2 while authenticated.",
+    "response": "The supplied path value equals ADMIN_PASSWORD_LINK; resetPassword returns HTTP 202 and a body containing flags.getFlag(7).",
+    "analysis": "CWE: CWE-798\n\nThe accepted reset credential is a source-controlled constant. Global application security requires authentication for this route, but any authenticated user can read the constant and call the success endpoint. This is lesson code, but the endpoint remains exploitable as deployed."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/challenges/challenge7/Assignment7.java",
+    "startLine": 36,
+    "endLine": 68
+   }
+  },
+  {
+   "id": "d5afc4a2-76ae-4c12-9d96-67135912af9f",
+   "title": "Challenge 7 admin reset token is fixed and source-visible",
+   "category": "insecure-randomness",
+   "description": "The admin reset token is a source constant and the reset endpoint returns challenge 7's flag to anyone presenting it. Because the token is fixed, callers can obtain the same link from the source or reproduce it. In the inspected code, this endpoint does not change a password or authenticate as an admin; the consequence is bypassing the lesson's intended reset-link discovery and revealing its challenge flag.",
+   "evidence": {
+    "request": "GET /challenge/7/reset-password/375afe1104f4a487a73823c50a9292a2",
+    "response": "Assignment7.java:36 defines ADMIN_PASSWORD_LINK; resetPassword compares the supplied path variable to it at line 62 and returns the lesson flag at lines 63-68.",
+    "analysis": "CWE: CWE-330\n\nThe reset link is identical for every run and directly embedded in source. PasswordResetLink.java also fixes the PRNG seed for admin (lines 16-19); however, the recorded impact is limited to the challenge flag because this handler does not perform a password change."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/challenges/challenge7/Assignment7.java",
+    "startLine": 36,
+    "endLine": 36
+   }
+  }
+ ],
+ "jwtKeyspace": [
+  {
+   "id": "b8e74090-987c-405e-8b4e-f0ccd2a3ef67",
+   "title": "JWT signing key is selected from five guessable words",
+   "category": "crypto-misuse",
+   "description": "JWTSecretKeyEndpoint initializes JWT_SECRET by Base64-encoding one of five source-visible words, selected with java.util.Random (lines 34\u201338), then uses that value to sign and verify HS256 JWTs (lines 55 and 63). An authenticated WebGoat user can enumerate the five candidate keys and forge a token containing all required claims and username=WebGoat, causing POST /JWT/secret to accept it. The only demonstrated consequence in this in-scope implementation is completing the JWT-secret lesson; no downstream application authorization consumer of these tokens was found. This looks intentional as a training challenge, but the signing key is still trivially guessable.",
+   "evidence": {
+    "request": "An authenticated user submits a JWT signed with a candidate Base64-encoded word from JWTSecretKeyEndpoint.SECRETS and claims including username=WebGoat to POST /JWT/secret.",
+    "response": "Source inspection: JWT_SECRET is selected from the five literals at src/main/java/org/owasp/webgoat/lessons/jwt/JWTSecretKeyEndpoint.java:34-38; login verifies signature with that key and accepts username WebGoat after checking required claim names at lines 63-74. No runtime request was made.",
+    "analysis": "CWE: CWE-326\n\nThe candidate set has only five publicly visible strings, so the effective key uncertainty is at most log2(5) bits. Base64 encoding does not increase entropy. The endpoint accepts authenticated requests only in the inspected global security configuration; impact established here is lesson completion, not application account takeover."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/jwt/JWTSecretKeyEndpoint.java",
+    "startLine": 34,
+    "endLine": 38
+   }
+  },
+  {
+   "id": "e383d2cb-c022-4cb0-ae90-52b1b45e8e8f",
+   "title": "Tiny hardcoded JWT keyspace lets users forge the secret-key lesson token",
+   "category": "hardcoded-secret",
+   "description": "JWTSecretKeyEndpoint selects its signing key from five hardcoded words using Random and Base64-encodes the selected word. The same key is used to verify POST /JWT/secret, which accepts any validly signed token with the listed claims and username WebGoat. A caller can enumerate the five source-known candidates and forge the expected token, causing this endpoint to report the assignment as successful. The demonstrated impact is bypass of the lesson's token-validation objective, not access to a separate application authorization boundary.",
+   "evidence": {
+    "request": "POST /JWT/secret with a signed token containing all expected claims and username=WebGoat, using any candidate from the five-word hardcoded SECRETS array.",
+    "response": "Lines 34-38 show the five candidate secrets and choose one; lines 63-71 verify the signature with that key and return success for username WebGoat if the expected claims are present.",
+    "analysis": "CWE: CWE-798\n\nAn attacker does not need to recover runtime randomness: every possible secret is present in source and the keyspace is five words. The verifier trusts JWT claims after signature verification with this trivially enumerable key. Global WebGoat authentication remains required to reach the endpoint."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/jwt/JWTSecretKeyEndpoint.java",
+    "startLine": 34,
+    "endLine": 38
+   }
+  }
+ ],
+ "csrfRoutes": [
+  {
+   "id": "0bc2c5f2-a2fb-42b6-bd9f-953d8dd51ebf",
+   "title": "Public registration can force a victim into an attacker-controlled account",
+   "category": "csrf",
+   "description": "The public `/register.mvc` handler accepts a new username/password, logs out any current session, creates that account, then authenticates the browser using the supplied credentials. `WebSecurityConfig` permits `/register.mvc` without authentication and disables Spring Security CSRF protection globally. An attacker can submit a cross-site HTML form with a valid unique username, password, matchingPassword, and agree value; the victim's browser is then logged out and receives an authenticated session for the attacker's account. This is login CSRF/account confusion: victim actions and any data they enter in the application may be associated with an account the attacker can access. Static source",
+   "evidence": {
+    "request": "A victim with a WebGoat session visits an attacker-controlled page that auto-submits a form POST to `/register.mvc` containing a valid unused username and matching password, then the attacker logs into that newly created account and checks whether victim activity is associated with it.",
+    "response": "Static evidence: RegistrationController.java:36-58 handles POST `/register.mvc`; lines 49-53 log out any existing authentication, line 55 creates the posted account, and line 56 calls `request.login` with its credentials. WebSecurityConfig.java:43-46 permits `/register.mvc` to unauthenticated requests and line 71 disables CSRF. Runtime reproduction was not performed.",
+    "analysis": "CWE: CWE-352\n\nThe request uses standard form fields accepted by UserForm validation, requires no prior authentication, and executes a server-side login as the supplied account. Since CSRF protection is disabled, the route does not require a synchronizer token. A cross-site form submission can therefore replace the victim's authenticated identity with an account whose credentials are known to the a"
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java",
+    "startLine": 71,
+    "endLine": 71
+   }
+  },
+  {
+   "id": "690e5ab4-50d3-4fcc-a732-08aebaeb7010",
+   "title": "POST /cia/quiz is callable cross-site without a CSRF token",
+   "category": "csrf",
+   "description": "`WebSecurityConfig.filterChain` disables Spring Security CSRF protection (`WebSecurityConfig.java:71`). POST /cia/quiz accepts ordinary request parameters (`CIAQuiz.java:24-30`) and requires only the authenticated session (`WebSecurityConfig.java:55-56`); there is no route-level CSRF check. A victim with an active WebGoat session can be induced to submit a cross-origin form, changing the shared quiz result array and causing a success result if supplied answer strings contain the expected values. LessonTrackerInterceptor then records success for the victim's account. Impact is limited to quiz state and the victim's own lesson progress in the reviewed code.",
+   "evidence": {
+    "request": "Victim is authenticated in a browser. A third-party page submits a form POST to /cia/quiz containing the four question_*_solution parameters, with each value containing the corresponding expected answer; no CSRF token is needed.",
+    "response": "WebSecurityConfig.java:71 calls `.csrf(csrf -> csrf.disable())`. CIAQuiz.java:24-30 accepts POST form parameters and its success path is at lines 48-49. WebSecurityConfig.java:55-56 still requires an authenticated session; LessonTrackerInterceptor.java:65-70 stores success for the current principal.",
+    "analysis": "CWE: CWE-352\n\nStatic source analysis only; no browser or live request was used. Spring CSRF protection is explicitly disabled, and the endpoint accepts form-compatible parameters under session authentication. A cross-site submission can therefore execute in the victim's session. Consequences here are limited to the quiz's shared result state and the victim's own recorded lesson completion."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java",
+    "startLine": 71,
+    "endLine": 71
+   }
+  }
+ ],
+ "access": [
+  {
+   "id": "0fae32a7-e38c-47e2-aac2-fd706486006f",
+   "title": "Account verification accepts arbitrary question keys",
+   "category": "broken-authentication",
+   "description": "An authenticated caller can bypass the account-verification checks by submitting exactly two parameter names containing `secQuestion` that are not the expected keys, such as `secQuestionX` and `secQuestionY`, with any values. `parseSecQuestions` collects these into a two-entry map. `verifyAccount` only rejects a wrong answer when an expected key exists; it never requires either expected key, and it ignores its `userId` argument. With neither expected key present and map size equal to the two stored questions, the helper returns true. The endpoint then records the caller-supplied `userId` in the lesson session as `account-verified-id` and returns success. `didUserLikelylCheat` does not block ",
+   "evidence": {
+    "request": "POST /auth-bypass/verify-account with `userId=1223445`, any required `verifyMethod` value, and exactly two extra parameters `secQuestionX=a` and `secQuestionY=b` (no `secQuestion0` or `secQuestion1`).",
+    "response": "Source-defined result: `verifyAccount` returns true for a map with two entries that omits both expected keys; the endpoint stores the submitted `userId` as `account-verified-id` and returns the `verify-account.success` result. This is static/source evidence; no runtime request was made.",
+    "analysis": "CWE: CWE-287\n\n`VerifyAccount.parseSecQuestions` accepts any parameter name containing `secQuestion`. In `AccountVerificationHelper.verifyAccount`, entry-count equality is the only unconditional validation; answer comparisons are guarded by `containsKey` checks and there is no required-key check or userId comparison. The exact input above therefore reaches the success branch. The route is authentic"
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/authbypass/AccountVerificationHelper.java",
+    "startLine": 57,
+    "endLine": 78
+   }
+  },
+  {
+   "id": "a909b6fb-d4dc-4b34-b9c4-b6a4575db731",
+   "title": "Account verification accepts two arbitrary question keys",
+   "category": "broken-access-control",
+   "description": "The `/auth-bypass/verify-account` handler parses every request parameter whose name contains `secQuestion` (VerifyAccount.java:66-75) and passes the supplied `userId` and map to `AccountVerificationHelper.verifyAccount` (line 58). The helper only checks that the map has two entries, rejects incorrect answers only when the exact expected keys are present, then returns true (AccountVerificationHelper.java:57-78). It never uses `userId` to select or validate an account. Thus two arbitrary parameter names containing `secQuestion` with arbitrary values avoid the answer checks, and the handler stores the caller-supplied userId as `account-verified-id` in the session (VerifyAccount.java:59). This p",
+   "evidence": {
+    "request": "POST /auth-bypass/verify-account with userId=<chosen ID>, verifyMethod=SEC_QUESTIONS, secQuestionX=arbitrary, secQuestionY=arbitrary. The parseSecQuestions filter includes both custom parameter names; neither exact expected answer key is present.",
+    "response": "Static source shows `parseSecQuestions` includes parameter names containing `secQuestion` at VerifyAccount.java:68-75; `didUserLikelylCheat` returns false for arbitrary keys at AccountVerificationHelper.java:39-52; `verifyAccount` checks only map size and conditionally checks known keys before returning true at AccountVerificationHelper.java:57-78. On true, VerifyAccount stores the caller-provided ID in session at lines 58-60. Runtime request was not executed.",
+    "analysis": "CWE: CWE-862\n\nThe account-verification authorization decision is not bound to a validated account or to the required answer keys. A request with two arbitrary question keys bypasses the expected-answer comparisons and sets the supplied account ID in session. The downstream security consequence is conditional and unverified because use of `account-verified-id` is outside this review's scoped code."
+   },
+   "reviewAnnotation": {
+    "path": "src/main/java/org/owasp/webgoat/lessons/authbypass/AccountVerificationHelper.java",
+    "startLine": 57,
+    "endLine": 78
+   }
+  }
+ ]
+}

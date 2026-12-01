@@ -13,6 +13,7 @@ function summary(findings: Finding[], totalAttacks = 0): ScanReport["summary"] {
 export function emptyFindingSnapshot(): ScanReport {
   return { target: "No findings", scanDepth: "default", startedAt: "", completedAt: "", durationMs: 0, findings: [], summary: summary([]), warnings: [] };
 }
+const LEGACY_NOTE = "Export reconstructed from retained scan rows. The original report warnings and review checks were not retained in this legacy record.";
 /** Legacy scan rows retain findings but may not retain the complete original report. */
 export function retainedScanSnapshot(scanId: string, dbPath?: string, original?: ScanReport): ScanReport {
   const db = new osecDB(dbPath);
@@ -45,7 +46,7 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
       target: scan.target, scanDepth: ["quick", "default", "deep"].includes(scan.depth) ? scan.depth as ScanReport["scanDepth"] : "default",
       startedAt: scan.startedAt, completedAt: scan.completedAt ?? "", durationMs: scan.durationMs ?? 0,
       findings, summary: summary(findings, typeof retained.totalAttacks === "number" ? retained.totalAttacks : 0),
-      warnings: [{ stage: "report", message: "Export reconstructed from retained scan rows. The original report warnings and review checks were not retained in this legacy record." }],
+      warnings: [{ stage: "report", message: LEGACY_NOTE }],
       ...(typeof retained.error === "string" ? { error: retained.error } : {}),
       executionSuccessful: false, exitReason: scan.status === "cancelled" ? "cancelled" as const : "partial" as const,
     });
@@ -55,12 +56,17 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
 export function batchedScanSnapshot(snapshots: ScanReport[], findings: Finding[], target: string): ScanReport {
   const first = snapshots[0] ?? emptyFindingSnapshot();
   const partial = snapshots.some(snapshot => snapshot.executionSuccessful === false);
+  const startedAt = snapshots.map(snapshot => snapshot.startedAt).filter(Boolean).sort()[0] ?? "";
+  const completedAt = snapshots.map(snapshot => snapshot.completedAt).sort().at(-1) ?? "";
+  // Wall time from the first batch's start to the last batch's end. The batches run side by side, so adding their durations (hours more than the clock showed) is not the scan's duration.
+  const wall = Date.parse(completedAt) - Date.parse(startedAt);
   return {
     ...first, target,
-    startedAt: snapshots.map(snapshot => snapshot.startedAt).filter(Boolean).sort()[0] ?? "", completedAt: snapshots.map(snapshot => snapshot.completedAt).sort().at(-1) ?? "",
-    durationMs: snapshots.reduce((sum, snapshot) => sum + snapshot.durationMs, 0),
+    startedAt, completedAt,
+    durationMs: Number.isFinite(wall) && wall > 0 ? wall : 0,
     findings, summary: summary(findings, snapshots.reduce((sum, snapshot) => sum + snapshot.summary.totalAttacks, 0)),
-    warnings: snapshots.length ? first.warnings : [],
+    // A scan the ledger knows is not a legacy record: the note belongs to a thread read on its own.
+    warnings: snapshots.length ? first.warnings.filter(warning => warning.message !== LEGACY_NOTE) : [],
     ...(partial ? { executionSuccessful: false, exitReason: "partial" as const } : {}),
   };
 }

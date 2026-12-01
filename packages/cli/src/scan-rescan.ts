@@ -55,7 +55,7 @@ interface ChainPort { getScan(id: string): LedgerScan | undefined; scanChain(sca
 export async function mergeScanFindings(input: {
   ledger: ChainPort;
   scan: LedgerScan;
-  /** Reports of threads this run already holds, by thread id. */
+  /** Reports of threads this run already holds, by thread id: used only when the thread cannot be read again. */
   known: ReadonlyMap<string, { stored: ScanReport }>;
   load(threadId: string): Promise<ScanReport>;
   roots: readonly string[];
@@ -69,10 +69,11 @@ export async function mergeScanFindings(input: {
   for (const scan of scans) {
     const loaded: ScanReport[] = [];
     for (const id of scan.threadIds) {
+      // Read the store again, as `findings export --scan` does: a report a pass took when it ended can miss what its thread stored
+      // after that (a batch retried on another thread, a helper that finished late). The pass's own copy is only a fallback.
       const held = input.known.get(id);
-      if (held) { loaded.push(held.stored); continue; }
       try { loaded.push(await input.load(id)); }
-      catch (error) { input.err(`could not read the findings of thread ${id} from ${scan.id === current.id ? "an earlier run" : `scan ${scan.id}`}: ${error instanceof Error ? error.message : String(error)}`); }
+      catch (error) { if (held) { loaded.push(held.stored); continue; } input.err(`could not read the findings of thread ${id} from ${scan.id === current.id ? "an earlier run" : `scan ${scan.id}`}: ${error instanceof Error ? error.message : String(error)}`); }
     }
     reports.set(scan.id, loaded);
   }
