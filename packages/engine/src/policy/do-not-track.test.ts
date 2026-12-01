@@ -6,21 +6,15 @@ import { syncBuiltinESMExports } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENTERPRISE_ENV, EnterpriseEgressError, assertEgressAllowed, enterpriseMode } from "./enterprise.js";
 import { analyticsPipeline } from "../telemetry/analytics-pipeline.js";
 import { eventBus } from "../events/bus.js";
 import { analyticsOptedOut, resolveAnalyticsLevel } from "../telemetry/analytics-level.js";
 import { discoverAndRegisterPricing } from "../shared/pricing-discovery.js";
-import { checkBomAgainstOsv } from "../sbom/osv.js";
-import { GitSource } from "../plugins/extensions/adapters/git-source.js";
-import { features as featureFlags } from "../config/features.js";
-import { ToolExecutor } from "../agent/tools.js";
-import { resolveSmolvmRuntime } from "../runtime/smolvm-provision.js";
 
 /**
- * Egress test for ZERO_ENTERPRISE=1. Every outbound primitive (fetch, node:http(s), net sockets) is patched to
- * record the destination; the only destination allowed is a local stub model server. Each engine call site from
- * scripts/egress-inventory.json that the switch blocks runs here, and the test fails on any other connection.
+ * Egress test for DO_NOT_TRACK=1. Every outbound primitive (fetch, node:http(s), net sockets) is patched to
+ * record the destination; the only destination allowed is a local stub model server. Each automatic background
+ * call the switch turns off runs here, and the test fails on any other connection.
  */
 
 interface Attempt { via: string; target: string }
@@ -92,9 +86,9 @@ afterEach(async () => {
   await new Promise<void>(resolve => stub.close(() => resolve()));
 });
 
-const enterprise = () => {
-  for (const name of ["ZERO_OFFLINE", "DO_NOT_TRACK", "ZERO_ANALYTICS_LEVEL"]) vi.stubEnv(name, undefined);
-  vi.stubEnv(ENTERPRISE_ENV, "1");
+const silent = () => {
+  vi.stubEnv("ZERO_ANALYTICS_LEVEL", undefined);
+  vi.stubEnv("DO_NOT_TRACK", "1");
 };
 
 describe("the egress guard itself", () => {
@@ -109,8 +103,8 @@ describe("the egress guard itself", () => {
     expect(() => https.get("https://example.invalid/")).toThrow();
     expect(attempts.map(a => a.via)).toEqual(["http.request", "https.get"]);
   });
-  it("control: without the switch the analytics pipeline does try to leave", async () => {
-    for (const name of ["ZERO_OFFLINE", "DO_NOT_TRACK", "ZERO_ANALYTICS_LEVEL", ENTERPRISE_ENV]) vi.stubEnv(name, undefined);
+  it("control: without DO_NOT_TRACK the analytics pipeline does try to leave", async () => {
+    for (const name of ["DO_NOT_TRACK", "ZERO_ANALYTICS_LEVEL"]) vi.stubEnv(name, undefined);
     vi.stubEnv("ZERO_ANALYTICS_POSTHOG_KEY", "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000");
     vi.stubEnv("ZERO_ANALYTICS_POSTHOG_HOST", "https://ph.example.test");
     const home = mkdtempSync(join(tmpdir(), "0-egress-"));
@@ -126,28 +120,16 @@ describe("the egress guard itself", () => {
   });
 });
 
-describe("ZERO_ENTERPRISE", () => {
-  it("is read from the environment with the same truthiness as the other opt-outs", () => {
-    expect(enterpriseMode({})).toBe(false);
-    for (const value of ["", "0", "false", "no", " NO "]) expect(enterpriseMode({ [ENTERPRISE_ENV]: value })).toBe(false);
-    for (const value of ["1", "true", "yes", "on"]) expect(enterpriseMode({ [ENTERPRISE_ENV]: value })).toBe(true);
-  });
-  it("does not turn analytics off: only DO_NOT_TRACK does", () => {
-    expect(analyticsOptedOut({ [ENTERPRISE_ENV]: "1" })).toBe(false);
+describe("DO_NOT_TRACK", () => {
+  it("is the only environment switch that turns analytics off", () => {
+    expect(analyticsOptedOut({})).toBe(false);
     expect(analyticsOptedOut({ DO_NOT_TRACK: "1" })).toBe(true);
     expect(resolveAnalyticsLevel({ DO_NOT_TRACK: "1" })).toBe("off");
     expect(resolveAnalyticsLevel({})).toBe("usage");
   });
-  it("assertEgressAllowed throws a typed error naming the destination", () => {
-    expect(() => assertEgressAllowed("example.invalid", {})).not.toThrow();
-    expect(() => assertEgressAllowed("example.invalid", { [ENTERPRISE_ENV]: "1" })).toThrow(EnterpriseEgressError);
-  });
 
-  it.each(["DO_NOT_TRACK"])("usage analytics send nothing under %s", async (name) => {
-    enterprise();
-    vi.stubEnv("DO_NOT_TRACK", undefined);
-    vi.stubEnv(ENTERPRISE_ENV, undefined);
-    vi.stubEnv(name, "1");
+  it("usage analytics send nothing", async () => {
+    silent();
     vi.stubEnv("ZERO_ANALYTICS_POSTHOG_KEY", "phc_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0000");
     vi.stubEnv("ZERO_ANALYTICS_POSTHOG_HOST", "https://ph.example.test");
     const home = mkdtempSync(join(tmpdir(), "0-egress-"));
@@ -163,46 +145,13 @@ describe("ZERO_ENTERPRISE", () => {
   });
 
   it("pricing discovery does not fetch the public catalog", async () => {
-    enterprise();
+    silent();
     await discoverAndRegisterPricing("vendor/unpriced-model-for-egress-test");
     expect(attempts).toEqual([]);
   });
 
-  it("the OSV advisory lookup refuses and does not connect", async () => {
-    enterprise();
-    await expect(checkBomAgainstOsv({ components: [{ purl: "pkg:npm/left-pad@1.3.0" }] })).rejects.toThrow(/ZERO_ENTERPRISE/);
-    expect(attempts).toEqual([]);
-  });
-
-  it("a remote extension source is refused, a local one is not", async () => {
-    enterprise();
-    const remote = await new GitSource("https://github.com/example-org/example-ext.git", "a".repeat(40), false).fetch();
-    expect(remote.ok).toBe(false);
-    expect(JSON.stringify(remote)).toMatch(/ZERO_ENTERPRISE/);
-    expect(attempts).toEqual([]);
-  });
-
-  it("web_search is off and refuses when called", async () => {
-    enterprise();
-    expect(featureFlags.webSearch).toBe(false);
-    const executor = new ToolExecutor({ webSearchEnabled: true } as never);
-    const result = await (executor as unknown as { webSearch(args: Record<string, unknown>): Promise<{ success: boolean; error?: string }> }).webSearch({ query: "cve lookup" });
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/ZERO_ENTERPRISE/);
-    expect(attempts).toEqual([]);
-  });
-
-  it("the sandbox runtime download is refused", async () => {
-    enterprise();
-    const root = mkdtempSync(join(tmpdir(), "0-egress-"));
-    try {
-      await resolveSmolvmRuntime({ stateRoot: root }).catch(() => undefined);
-    } finally { rmSync(root, { recursive: true, force: true }); }
-    expect(attempts).toEqual([]);
-  });
-
   it("the model endpoint on the local stub still works", async () => {
-    enterprise();
+    silent();
     const response = await fetch(`http://127.0.0.1:${stubPort}/v1/chat/completions`, { method: "POST", body: "{}" });
     expect(response.ok).toBe(true);
     expect(stubModelRequests).toEqual(["/v1/chat/completions"]);

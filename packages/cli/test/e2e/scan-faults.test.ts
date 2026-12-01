@@ -40,7 +40,7 @@ function scan(dir: string, server: FaultServer, args: string[], timeoutMs = 120_
       OPENAI_API_KEY: "stub-key-not-a-secret", OPENAI_BASE_URL: server.url, OPENAI_WIRE_API: "chat_completions",
       // Fail fast: the provider layer's own backoff would turn one injected error into minutes.
       ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_FALLBACK: "",
-      ZERO_NO_TELEMETRY: "1", ZERO_NO_UPDATE_CHECK: "1", DO_NOT_TRACK: "1", ZERO_DISABLE_MEMORY: "1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
+      DO_NOT_TRACK: "1", ZERO_DISABLE_MEMORY: "1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
     },
   });
   let stdout = ""; let stderr = "";

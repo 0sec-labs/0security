@@ -264,7 +264,7 @@ describe.each(["bitbucket-cloud", "bitbucket-dc"] as const)("polling on %s", pla
   });
 });
 
-describe("credentials and enterprise mode", () => {
+describe("credentials", () => {
   it("reads the token from the named variable only, and reports a missing one on the trigger", async () => {
     const h = await harness({ env: { BITBUCKET_TOKEN: "", BITBUCKET_OTHER: "other-token" } });
     const id = (await h.create({ ...cloudSettings, tokenEnv: "BITBUCKET_OTHER" })).data.trigger.id as string;
@@ -278,18 +278,6 @@ describe("credentials and enterprise mode", () => {
     expect(id).not.toBe(missing);
   });
 
-  it("is refused in enterprise mode before anything is sent", async () => {
-    const before = process.env["ZERO_ENTERPRISE"];
-    process.env["ZERO_ENTERPRISE"] = "1";
-    try {
-      const h = await harness();
-      const id = (await h.create(cloudSettings)).data.trigger.id as string;
-      await h.tick(0);
-      expect(h.trigger(id)).toMatchObject({ lastStatus: "blocked" });
-      expect(h.settings).toHaveLength(0);
-      expect(h.scans).toHaveLength(0);
-    } finally { if (before === undefined) delete process.env["ZERO_ENTERPRISE"]; else process.env["ZERO_ENTERPRISE"] = before; }
-  });
 });
 
 /** A client that serves the pull requests in the pinned webhook excerpts without any network. */

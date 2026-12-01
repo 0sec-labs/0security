@@ -104,12 +104,10 @@ describe("requestNextMove", () => {
     expect(result.note).toMatch(/redirect/);
     expect(followed).toBe(false);
   });
-  it("falls back, saying so, when offline, in enterprise mode, without a URL, or with a bad URL, and sends nothing", async () => {
+  it("falls back, saying so, when offline, without a URL, or with a bad URL, and sends nothing", async () => {
     let hits = 0;
     const url = await serve((_q, res) => { hits++; json(res, good); });
     expect((await requestNextMove(request, { url, offline: true }, deps())).note).toMatch(/Offline mode is on/);
-    expect((await requestNextMove(request, { url }, deps({ ZERO_OFFLINE: "1" }))).note).toMatch(/Offline mode is on/);
-    expect((await requestNextMove(request, { url }, deps({ ZERO_ENTERPRISE: "1" }))).note).toMatch(/ZERO_ENTERPRISE/);
     expect((await requestNextMove(request, {}, deps())).note).toMatch(/No brain URL/);
     expect((await requestNextMove(request, { url: "http://example.com/" }, deps())).note).toMatch(/must be https/);
     expect(hits).toBe(0);

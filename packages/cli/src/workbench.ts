@@ -135,9 +135,9 @@ export function resolveWorkbenchGuestSettings(settings: TuiSettings, env: Readon
   });
 }
 
-export function workbenchNetworkEnabled(env: Readonly<NodeJS.ProcessEnv> = process.env): boolean {
-  const offline = env.ZERO_OFFLINE?.trim().toLowerCase();
-  return offline === undefined || ["", "0", "false", "no"].includes(offline);
+/** The guest has the network. No environment variable turns it off. */
+export function workbenchNetworkEnabled(): boolean {
+  return true;
 }
 
 /** Leave admitted guest processes and explicitly local invocations in this process. */

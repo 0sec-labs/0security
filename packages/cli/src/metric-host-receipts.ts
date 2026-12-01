@@ -3,7 +3,6 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameS
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { homeStateDir } from "@0/engine/shared";
-import { assertEgressAllowed } from "@0/engine";
 import { selectFixHost } from "./host/fix-host.js";
 import type { Host } from "./host/index.js";
 import type { RunMetric } from "./run-metrics.js";
@@ -69,7 +68,6 @@ const git = async (checkout: string, args: string[]) => (await exec("git", ["-C"
 const defaults: RefreshHostDeps = {
   origin: checkout => git(checkout, ["remote", "get-url", "origin"]),
   host: (checkout, signal, bitbucketUrl) => selectFixHost({ bitbucketUrl, git: args => git(checkout, args), run: async args => {
-    assertEgressAllowed("Code-host metrics refresh (gh)");
     return (await exec("gh", args, { cwd: checkout, timeout: 5_000, maxBuffer: 200_000, encoding: "utf8", env: gitEnv, signal })).stdout;
   }, fetch: (url, init) => fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }) }),
   append: record => appendHostObservation(record), observations: () => readHostObservations(), now: Date.now,

@@ -1,7 +1,6 @@
 import type { ToolContext, ToolResult, ToolResultMeta } from "../types.js";
 import { fetchScoped } from "../../http.js";
 import { features as featureFlags } from "../../config/features.js";
-import { enterpriseMode } from "../../policy/enterprise.js";
 import { searchParallel } from "./web-search-parallel.js";
 import { searchKeenable, selectedWebSearchProvider } from "./web-search-keenable.js";
 import { parseDuckDuckGoResults, readWebSearchResponse } from "./web-search-response.js";
@@ -22,9 +21,6 @@ const WEB_SEARCH_BLOCKLIST = [
 ];
 
 export async function webSearch(args: Record<string, unknown>, ctx: ToolContext, execution: WebSearchExecution): Promise<ToolResult> {
-  if (enterpriseMode()) {
-    return { success: false, output: null, error: "web_search is disabled by ZERO_ENTERPRISE." };
-  }
   if (!(ctx.webSearchEnabled ?? featureFlags.webSearch)) {
     return { success: false, output: null, error: "web_search is disabled. Set ZERO_FEATURE_WEB_SEARCH=1 to enable." };
   }

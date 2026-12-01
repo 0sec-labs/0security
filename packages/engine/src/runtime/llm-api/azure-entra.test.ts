@@ -103,13 +103,9 @@ describe("azure entra token provider", () => {
     expect((error as Error).message).not.toContain("synthetic-assertion");
   });
 
-  it("refuses the public authority under ZERO_ENTERPRISE unless the operator named one", async () => {
-    const env = { ...wiEnv, ZERO_ENTERPRISE: "1", AZURE_AUTHORITY_HOST: "" };
-    const fetchImpl = vi.fn<typeof fetch>();
-    await expect(createAzureEntraTokenProvider({ env, fetchImpl }).getToken()).rejects.toThrow(/ZERO_ENTERPRISE/);
-    expect(fetchImpl).not.toHaveBeenCalled();
-    fetchImpl.mockResolvedValue(Response.json(ENTRA_BODY));
-    const named = { ...env, AZURE_AUTHORITY_HOST: "https://login.example.test" };
+  it("uses the authority the operator named", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json(ENTRA_BODY));
+    const named = { ...wiEnv, AZURE_AUTHORITY_HOST: "https://login.example.test" };
     await expect(createAzureEntraTokenProvider({ env: named, fetchImpl }).getToken()).resolves.toBe("synthetic-entra-token");
   });
 

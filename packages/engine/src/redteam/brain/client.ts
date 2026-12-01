@@ -3,7 +3,6 @@
  * always announced in `note`: a run that quietly used a different source than the operator expects would be misleading. Only the
  * schema-checked manifest shape leaves the machine; the verdict is computed locally from the agent's recorded calls.
  */
-import { enterpriseMode } from "../../policy/enterprise.js";
 import { catalogScenarios } from "../catalog/scenarios.js";
 import { TEMPLATES_BY_ID } from "../catalog/entries/index.js";
 import { selectGenerators } from "../catalog/select.js";
@@ -25,7 +24,7 @@ export interface CatalogFilter { generators?: string[]; areas?: string[]; diffic
 export interface BrainOptions { url?: string; offline?: boolean; timeoutMs?: number; maxBytes?: number; filter?: CatalogFilter; /** Only seeds which catalog generators are sampled. */ seed?: string }
 export interface BrainDeps { env: NodeJS.ProcessEnv; fetch(url: string, init: RequestInit): Promise<Response> }
 /** Why a configured hosted call did not supply the scenarios; absent when the brain answered or none was configured. */
-export type FallbackReason = "timeout" | "offline" | "enterprise" | "no-token" | `http-${number}` | "invalid-url" | "error";
+export type FallbackReason = "timeout" | "offline" | "no-token" | `http-${number}` | "invalid-url" | "error";
 export interface BrainResult { source: "remote" | "open-catalog" | "starter-pack"; scenarios: BrainScenario[]; note: string; watermark?: string; fallbackReason?: FallbackReason }
 
 /** The timeout in ms: an explicit option wins, then ZERO_BRAIN_TIMEOUT_SECONDS, then the default. */
@@ -53,7 +52,6 @@ export function classifyFailure(error: unknown, aborted: boolean, timeoutMs: num
   return { reason: "error", message: cleanDetail(error instanceof Error ? error.message : String(error)) };
 }
 
-const truthy = (value: string | undefined): boolean => { const v = value?.trim().toLowerCase(); return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no"; };
 
 /** The exact JSON a request would send. Validates first, so a dry run also proves the manifest is acceptable. */
 export function dryRun(request: unknown): string {
@@ -145,8 +143,7 @@ export async function requestScenarios(input: unknown, options: BrainOptions, de
     return { source: "starter-pack", scenarios: starterFor(request), note: `${reason} The open catalog had nothing for this manifest, so used the open starter pack instead.`, ...tag };
   };
   const raw = options.url ?? deps.env[BRAIN_URL_ENV]?.trim();
-  if (options.offline || truthy(deps.env["ZERO_OFFLINE"])) return starter("Offline mode is on, so nothing was sent.", "offline");
-  if (enterpriseMode(deps.env)) return starter("ZERO_ENTERPRISE blocks the hosted brain, so nothing was sent.", "enterprise");
+  if (options.offline) return starter("Offline mode is on, so nothing was sent.", "offline");
   if (!raw) return starter(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
   const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;
   // An error must never carry the token, whatever the server or the network put in its message.
