@@ -53,9 +53,4 @@ describe("searchKeenable", () => {
   it("rejects oversized responses", async () => {
     expect(await run(async () => new Response("x".repeat(1_100_000)))).toMatchObject({ ok: false });
   });
-  it("is blocked by ZERO_ENTERPRISE before any request", async () => {
-    const fetchImpl = vi.fn();
-    await expect(run(fetchImpl, { ZERO_ENTERPRISE: "1" })).rejects.toThrow(/ZERO_ENTERPRISE/);
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
 });

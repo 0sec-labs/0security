@@ -26,8 +26,14 @@ test("the console is one replica with a retained volume and probes", { skip }, (
   assert.match(out.stdout, /healthz/);
   assert.match(out.stdout, /kind: NetworkPolicy/);
   assert.match(out.stdout, /runAsNonRoot: true/);
-  assert.match(out.stdout, /ZERO_NO_EGRESS/);
-  assert.match(out.stdout, /ZERO_ENTERPRISE/);
+  // The chart sets no telemetry switch: telemetry is on by default, like every install.
+  assert.doesNotMatch(out.stdout, /DO_NOT_TRACK/);
+});
+
+test("DO_NOT_TRACK reaches the pod through extraEnv", { skip }, () => {
+  const out = template("--set", "extraEnv[0].name=DO_NOT_TRACK", "--set-string", "extraEnv[0].value=1");
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /name: DO_NOT_TRACK\n\s+value: "1"/);
 });
 
 test("the replica count cannot be raised", { skip }, () => {

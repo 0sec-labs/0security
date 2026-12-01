@@ -1,0 +1,930 @@
+{
+ "fixture": "flowise",
+ "labeler": "A",
+ "name": "Flowise flowise-ui@3.1.2 (pre-fix of 3.1.3)",
+ "repo": "https://github.com/FlowiseAI/Flowise",
+ "sha": "4114b3b506e7bbee155141175a2ba48e426919dd",
+ "fixedSha": "09f099dbfda179e439ec677d06ad737375899eef",
+ "docSource": "30 GitHub security advisories published 2026-07-29 plus the fix diff flowise-ui@3.1.2..3.1.3",
+ "scope": "flowise.scope.txt",
+ "items": [
+  {
+   "id": "nodevm-puppeteer-allowlist",
+   "path": "packages/components/src/utils.ts",
+   "startLine": 115,
+   "endLine": 116,
+   "anchor": "'puppeteer',",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-94",
+    "CWE-693"
+   ],
+   "description": "puppeteer, playwright and other host-capable modules (typeorm, pg, redis, mongodb) are in the NodeVM availableDependencies allowlist; with ALLOW_BUILTIN_DEP=true user JS can launch puppeteer with attacker executablePath/args and spawn host processes outside the vm2 boundary.",
+   "docRef": "GHSA-9gvv-qjj3-2p6g; fix 3f257bdc (FLOWISE-400/543/551, #6417) removes them from availableDependencies",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/src/utils.ts",
+     "startLine": 1741,
+     "endLine": 1742,
+     "anchor": "availableDependencies.concat(externalDeps)",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-9gvv-qjj3-2p6g"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "nodevm-options-override",
+   "path": "packages/components/src/utils.ts",
+   "startLine": 1785,
+   "endLine": 1786,
+   "anchor": "{ ...defaultNodeVMOptions, ...nodeVMOptions }",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-94"
+   ],
+   "description": "executeJavaScriptCode spreads caller-supplied nodeVMOptions after the secure defaults, so a caller can re-enable require.builtin ['*'], eval and wasm and load child_process.",
+   "docRef": "GHSA-3769-jgqc-cxm7; fix 3086cb7e (FLOWISE 429, #6306) pins require/eval/wasm after the spread",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [],
+   "covers": [
+    "GHSA-3769-jgqc-cxm7"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "nodevm-url-injection-moment",
+   "path": "packages/components/nodes/tools/AgentAsTool/AgentAsTool.ts",
+   "startLine": 348,
+   "endLine": 348,
+   "anchor": "const url = \"${this.baseURL}/api/v1/prediction/${this.agentflowid}\";",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-95"
+   ],
+   "description": "baseURL (checked only by new URL(), which accepts a hash fragment with quotes and newlines) is interpolated into JavaScript source run in the vm2 NodeVM with useSandbox:false; with moment allowlisted (moment.locale path traversal via a fake String.match) this is code execution outside the sandbox.",
+   "docRef": "GHSA-wg86-r78f-74mp, GHSA-rqh4-rxw3-93rp; fixes 3f257bdc (#6417: $apiURL sandbox var, isValidURL rejects hash/quotes, moment removed from defaultAllowExternalDependencies)",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/tools/ChatflowTool/ChatflowTool.ts",
+     "startLine": 356,
+     "endLine": 356,
+     "anchor": "const url = \"${this.baseURL}/api/v1/prediction/${this.chatflowid}\";",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/sequentialagents/ExecuteFlow/ExecuteFlow.ts",
+     "startLine": 249,
+     "endLine": 249,
+     "anchor": "const url = \"${baseURL}/api/v1/prediction/${selectedFlowId}\";",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/src/validator.ts",
+     "startLine": 21,
+     "endLine": 28,
+     "anchor": "new URL(url)",
+     "inScope": false
+    },
+    {
+     "path": "packages/components/src/utils.ts",
+     "startLine": 124,
+     "endLine": 124,
+     "anchor": "const defaultAllowExternalDependencies = ['axios', 'moment', 'node-fetch']",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/tools/AgentAsTool/AgentAsTool.ts",
+     "startLine": 373,
+     "endLine": 373,
+     "anchor": "useSandbox: false",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-wg86-r78f-74mp",
+    "GHSA-rqh4-rxw3-93rp"
+   ],
+   "note": "rqh4 additionally cites the outdated vm2 fork (CVE-2026-22709); see vm2-dependency-bump item.",
+   "inScope": true
+  },
+  {
+   "id": "vm2-dependency-bump",
+   "path": "packages/components/package.json",
+   "startLine": 184,
+   "endLine": 184,
+   "anchor": "\"vm2\": \"^3.10.5\"",
+   "category": "known-vulnerable-package",
+   "cwe": [
+    "CWE-1104",
+    "CWE-95"
+   ],
+   "description": "vm2 sandbox dependency is a version with a published sandbox escape; fix pins vm2 3.11.2. The advisory's PoC is CVE-2026-22709 against the 3.9.25 @flowiseai/nodevm fork; whether ^3.10.5 in the 3.1.2 tree is itself exploitable is not stated.",
+   "docRef": "GHSA-rqh4-rxw3-93rp; fix a82edce8 (Chore/vm2 update, #6363)",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [],
+   "covers": [
+    "GHSA-rqh4-rxw3-93rp"
+   ],
+   "note": "Lower confidence than the others: dependency item, package.json is out of scope for any code scan.",
+   "inScope": false
+  },
+  {
+   "id": "custom-function-vars-disclosure",
+   "path": "packages/server/src/controllers/nodes/index.ts",
+   "startLine": 97,
+   "endLine": 97,
+   "anchor": "nodesService.executeCustomFunction(req.body, workspaceId, orgId)",
+   "category": "authz",
+   "cwe": [
+    "CWE-200",
+    "CWE-862"
+   ],
+   "description": "POST /node-custom-function populates $vars with every workspace Variable (including runtime values read from process.env) for any caller, without checking variables:view.",
+   "docRef": "GHSA-8r8h-6vcc-xhrv; fix 9ae635b4 (flowise-318, #6335) passes canViewVariables and getVars skips variables",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/components/src/utils.ts",
+     "startLine": 990,
+     "endLine": 993,
+     "anchor": "if (!options.workspaceId) {",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-8r8h-6vcc-xhrv"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "csvagent-customreadcsv-injection",
+   "path": "packages/components/nodes/agents/CSVAgent/CSVAgent.ts",
+   "startLine": 167,
+   "endLine": 167,
+   "anchor": "df = pd.${customReadCSVFunc}",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-94",
+    "CWE-502"
+   ],
+   "description": "User-set customReadCSV is concatenated into Python run by Pyodide (pd.<value>) and only passed through a regex denylist; pandas.read_pickle and other bypasses give code execution.",
+   "docRef": "GHSA-4878-cqgq-j53v, GHSA-x6vm-w76m-8j7g; partial fixes c79fe56a (#6257), d1e876d8 (#6313); node removed by f4e2794f (FLOWISE 606, #6499)",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/agents/CSVAgent/CSVAgent.ts",
+     "startLine": 146,
+     "endLine": 147,
+     "anchor": "validatePythonCodeForDataFrame(customReadCSVFunc)",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-4878-cqgq-j53v",
+    "GHSA-x6vm-w76m-8j7g"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "csvagent-base64-injection",
+   "path": "packages/components/nodes/agents/CSVAgent/CSVAgent.ts",
+   "startLine": 161,
+   "endLine": 161,
+   "anchor": "base64_string = \"${base64String}\"",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-94",
+    "CWE-95"
+   ],
+   "description": "The csvFile data-URI segment is interpolated unvalidated into the Python bootstrap string run by Pyodide; breaking out of the string and using the js bridge (js.eval) gives host RCE, reachable through the public prediction endpoint.",
+   "docRef": "GHSA-vmv7-4m6c-3cg5, GHSA-4j8x-x6v7-w9rq; fix f4e2794f (FLOWISE 606, #6499) deletes the node",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/agents/CSVAgent/CSVAgent.ts",
+     "startLine": 135,
+     "endLine": 137,
+     "anchor": "splitDataURI.pop() ?? ''",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/agents/CSVAgent/core.ts",
+     "startLine": 9,
+     "endLine": 12,
+     "anchor": "loadPyodide(obj)",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-vmv7-4m6c-3cg5",
+    "GHSA-4j8x-x6v7-w9rq"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "csvagent-llm-code-exec",
+   "path": "packages/components/nodes/agents/CSVAgent/CSVAgent.ts",
+   "startLine": 198,
+   "endLine": 209,
+   "anchor": "validatePythonCodeForDataFrame(pythonCode)",
+   "category": [
+    "command-injection",
+    "prompt-injection"
+   ],
+   "cwe": [
+    "CWE-94",
+    "CWE-184"
+   ],
+   "description": "LLM-generated Python (steerable by prompt injection from the unauthenticated prediction API) is run in Pyodide after only a regex denylist; the denylist misses Unicode homoglyph identifiers, line continuations, chr() assembly, pandas read_json/read_html URL fetches (SSRF/exfil), to_csv writes, df.query, importlib.",
+   "docRef": "GHSA-5xvg-pmgg-3mxr, GHSA-w7x8-q2gp-5cgg, GHSA-52fh-8v99-63c2, GHSA-x58f-9m57-qc4m; partial fixes 42d593f8 (#6476), c79fe56a; node and validator removed by f4e2794f (#6499)",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/src/pythonCodeValidator.ts",
+     "startLine": 65,
+     "endLine": 74,
+     "anchor": "export function validatePythonCodeForDataFrame",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/src/pythonCodeValidator.ts",
+     "startLine": 17,
+     "endLine": 59,
+     "anchor": "const FORBIDDEN_PATTERNS",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-5xvg-pmgg-3mxr",
+    "GHSA-w7x8-q2gp-5cgg",
+    "GHSA-52fh-8v99-63c2",
+    "GHSA-x58f-9m57-qc4m"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "airtableagent-llm-code-exec",
+   "path": "packages/components/nodes/agents/AirtableAgent/AirtableAgent.ts",
+   "startLine": 186,
+   "endLine": 197,
+   "anchor": "validatePythonCodeForDataFrame(pythonCode)",
+   "category": [
+    "command-injection",
+    "prompt-injection"
+   ],
+   "cwe": [
+    "CWE-94",
+    "CWE-184"
+   ],
+   "description": "Same pattern as the CSV agent: LLM output derived from attacker-influenced Airtable/prompt data is executed in Pyodide behind the regex denylist only.",
+   "docRef": "GHSA-c5hr-rc98-xp3g (also named in GHSA-w7x8-q2gp-5cgg); fix f4e2794f (FLOWISE 606, #6499) deletes the node",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/src/pythonCodeValidator.ts",
+     "startLine": 65,
+     "endLine": 74,
+     "anchor": "export function validatePythonCodeForDataFrame",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-c5hr-rc98-xp3g"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "typeorm-additionalconfig-datasource",
+   "path": "packages/components/nodes/recordmanager/MySQLRecordManager/MySQLrecordManager.ts",
+   "startLine": 138,
+   "endLine": 146,
+   "anchor": "...additionalConfiguration,",
+   "category": [
+    "command-injection",
+    "path-traversal"
+   ],
+   "cwe": [
+    "CWE-94",
+    "CWE-15"
+   ],
+   "description": "User JSON from the additionalConfig input is spread into TypeORM DataSource options (entities, subscribers, migrations, extra), and TypeORM loads local files as JavaScript, so an uploaded .js file is executed outside the sandbox.",
+   "docRef": "GHSA-g32j-mmxr-gfq5; fix d0718684 (FLOWISE-553/598/616, #6464) adds sanitizeDataSourceOptions/mergeDataSourceOptions",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/recordmanager/PostgresRecordManager/PostgresRecordManager.ts",
+     "startLine": 154,
+     "endLine": 155,
+     "anchor": "...additionalConfiguration,",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/memory/AgentMemory/AgentMemory.ts",
+     "startLine": 125,
+     "endLine": 126,
+     "anchor": "...additionalConfiguration,",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/memory/AgentMemory/MySQLAgentMemory/MySQLAgentMemory.ts",
+     "startLine": 81,
+     "endLine": 82,
+     "anchor": "...additionalConfiguration,",
+     "inScope": false
+    },
+    {
+     "path": "packages/components/nodes/memory/AgentMemory/PostgresAgentMemory/PostgresAgentMemory.ts",
+     "startLine": 81,
+     "endLine": 82,
+     "anchor": "...additionalConfiguration,",
+     "inScope": false
+    },
+    {
+     "path": "packages/components/nodes/vectorstores/Postgres/driver/PGVector.ts",
+     "startLine": 33,
+     "endLine": 33,
+     "anchor": "...additionalConfiguration,",
+     "inScope": false
+    },
+    {
+     "path": "packages/components/nodes/vectorstores/Postgres/driver/TypeORM.ts",
+     "startLine": 33,
+     "endLine": 33,
+     "anchor": "...additionalConfiguration,",
+     "inScope": false
+    }
+   ],
+   "covers": [
+    "GHSA-g32j-mmxr-gfq5"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "sqlite-recordmanager-database-override",
+   "path": "packages/components/nodes/recordmanager/SQLiteRecordManager/SQLiteRecordManager.ts",
+   "startLine": 120,
+   "endLine": 124,
+   "anchor": "...additionalConfiguration,",
+   "category": [
+    "path-traversal",
+    "command-injection"
+   ],
+   "cwe": [
+    "CWE-73",
+    "CWE-22"
+   ],
+   "description": "additionalConfig is spread after the intended database path, so a user can redirect the SQLite file to an arbitrary path (write outside the data dir, container runs as root).",
+   "docRef": "GHSA-x3hf-7cj6-3r4m; fix d0718684 (#6464) merges options with fixed keys and validateSQLitePath",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/memory/AgentMemory/SQLiteAgentMemory/SQLiteAgentMemory.ts",
+     "startLine": 69,
+     "endLine": 73,
+     "anchor": "...additionalConfiguration,",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-x3hf-7cj6-3r4m"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "custom-mcp-stdio-rce",
+   "path": "packages/components/nodes/tools/MCP/CustomMCP/CustomMCP.ts",
+   "startLine": 186,
+   "endLine": 192,
+   "anchor": "new MCPToolkit(serverParams, 'stdio')",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-95",
+    "CWE-78"
+   ],
+   "description": "Custom MCP node starts an arbitrary stdio server process by default (stdio unless CUSTOM_MCP_PROTOCOL=sse); the command allowlist still permits node/python3/npx with attacker args, so any user who can save a flow gets code execution.",
+   "docRef": "GHSA-g98q-rm45-q9h8; fix a4c4e498 (Fix Flowise 552, #6471) makes stdio opt-in",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/tools/MCP/core.ts",
+     "startLine": 53,
+     "endLine": 53,
+     "anchor": "new StdioClientTransport(params",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/tools/MCP/core.ts",
+     "startLine": 389,
+     "endLine": 389,
+     "anchor": "const allowedCommands = ['node', 'npx', 'python', 'python3', 'docker']",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-g98q-rm45-q9h8"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "mcp-env-denylist-bypass",
+   "path": "packages/components/nodes/tools/MCP/core.ts",
+   "startLine": 269,
+   "endLine": 281,
+   "anchor": "const dangerousEnvVars = ['PATH', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH', 'NODE_OPTIONS']",
+   "category": "command-injection",
+   "cwe": [
+    "CWE-184"
+   ],
+   "description": "Environment variables for the MCP child process are checked against a four-name denylist; npm_config_yes, PYTHON* and others pass, bypassing the -y/--yes flag block and auto-installing and running arbitrary npm packages (unauthenticated on default deployments).",
+   "docRef": "GHSA-xc48-889x-5qmw; fix a4c4e498 (#6471) switches to CUSTOM_MCP_ALLOWED_ENV_VARS allowlist",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [],
+   "covers": [
+    "GHSA-xc48-889x-5qmw"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "s3-key-path-traversal",
+   "path": "packages/components/nodes/documentloaders/S3Directory/S3Directory.ts",
+   "startLine": 191,
+   "endLine": 191,
+   "anchor": "path.join(tempDir, key)",
+   "category": "path-traversal",
+   "cwe": [
+    "CWE-22",
+    "CWE-73"
+   ],
+   "description": "S3 object keys (attacker-controlled bucket content) are joined to the temp dir without traversal checks and written to disk, giving arbitrary file write.",
+   "docRef": "GHSA-88pr-878c-24wf; fix 571b5d62 (getSafeFilePath, #6549)",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/components/nodes/documentloaders/S3Directory/S3Directory.ts",
+     "startLine": 213,
+     "endLine": 216,
+     "anchor": "fsDefault.writeFileSync(filePath, objectData)",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/documentloaders/S3File/S3File.ts",
+     "startLine": 756,
+     "endLine": 756,
+     "anchor": "path.join(tempDir, keyName)",
+     "inScope": true
+    },
+    {
+     "path": "packages/components/nodes/documentloaders/S3File/S3File.ts",
+     "startLine": 780,
+     "endLine": 782,
+     "anchor": "fsDefault.writeFileSync(filePath, objectData)",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-88pr-878c-24wf"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "delete-chatflow-type-confusion",
+   "path": "packages/server/src/controllers/chatflows/index.ts",
+   "startLine": 67,
+   "endLine": 67,
+   "anchor": "chatflowsService.deleteChatflow(req.params.id, orgId, workspaceId)",
+   "category": "authz",
+   "cwe": [
+    "CWE-863"
+   ],
+   "description": "DELETE /chatflows/:id accepts chatflows:delete OR agentflows:delete and deletes by id without checking that the flow type matches the granted permission.",
+   "docRef": "GHSA-p5w8-m249-4r4v; fix 2f528cec (Fix FLOWISE-597, #6445)",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/services/chatflows/index.ts",
+     "startLine": 113,
+     "endLine": 115,
+     "anchor": "await getChatflowById(chatflowId, workspaceId)",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/routes/chatflows/index.ts",
+     "startLine": 34,
+     "endLine": 34,
+     "anchor": "checkAnyPermission('chatflows:delete,agentflows:delete')",
+     "inScope": false
+    }
+   ],
+   "covers": [
+    "GHSA-p5w8-m249-4r4v"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "files-route-missing-authz",
+   "path": "packages/server/src/routes/files/index.ts",
+   "startLine": 6,
+   "endLine": 9,
+   "anchor": "router.get('/', filesController.getAllFiles)",
+   "category": "authz",
+   "cwe": [
+    "CWE-862"
+   ],
+   "description": "GET and DELETE /api/v1/files have only a feature gate, no permission check and no workspace scoping, so any API key in the org lists and deletes files of other workspaces.",
+   "docRef": "GHSA-wp74-f5hh-5f3r; fix bc22bf8b (FLOWISE 596, #6435) unmounts the router and blacklists the path for API keys",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/routes/index.ts",
+     "startLine": 139,
+     "endLine": 139,
+     "anchor": "router.use('/files', IdentityManager.checkFeatureByPlan('feat:files'), filesRouter)",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-wp74-f5hh-5f3r"
+   ],
+   "inScope": false
+  },
+  {
+   "id": "execution-update-missing-authz",
+   "path": "packages/server/src/routes/executions/index.ts",
+   "startLine": 11,
+   "endLine": 11,
+   "anchor": "router.put(['/', '/:id'], executionController.updateExecution)",
+   "category": "authz",
+   "cwe": [
+    "CWE-862"
+   ],
+   "description": "PUT /executions/:id has no checkAnyPermission, unlike GET and DELETE, so any authenticated principal can modify executions.",
+   "docRef": "GHSA-fm2f-4339-4p2f; fix 96a9b23b (flowise 370, #6409) adds executions:update",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [],
+   "covers": [
+    "GHSA-fm2f-4339-4p2f"
+   ],
+   "inScope": false
+  },
+  {
+   "id": "upsert-history-no-tenant-scope",
+   "path": "packages/server/src/controllers/upsert-history/index.ts",
+   "startLine": 6,
+   "endLine": 10,
+   "anchor": "upsertHistoryService.getAllUpsertHistory(sortOrder, chatflowid, startDate, endDate)",
+   "category": [
+    "authz",
+    "secret"
+   ],
+   "cwe": [
+    "CWE-200",
+    "CWE-202",
+    "CWE-862"
+   ],
+   "description": "GET /upsert-history does not require a chatflow id nor check it belongs to the caller's workspace, returning the server-wide history (vector store URLs, config); the delete endpoint also deletes by id with no workspace check.",
+   "docRef": "GHSA-fr6g-7cq8-fg82; fix d81483b7 (flowise-146, #6170)",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/services/upsert-history/index.ts",
+     "startLine": 27,
+     "endLine": 31,
+     "anchor": "getRepository(UpsertHistory).find(",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/controllers/upsert-history/index.ts",
+     "startLine": 18,
+     "endLine": 21,
+     "anchor": "upsertHistoryService.patchDeleteUpsertHistory(ids)",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/services/upsert-history/index.ts",
+     "startLine": 56,
+     "endLine": 56,
+     "anchor": "getRepository(UpsertHistory).delete(ids)",
+     "inScope": false
+    }
+   ],
+   "covers": [
+    "GHSA-fr6g-7cq8-fg82"
+   ],
+   "inScope": false
+  },
+  {
+   "id": "openai-vectorstore-credential-idor",
+   "path": "packages/server/src/services/openai-assistants-vector-store/index.ts",
+   "startLine": 13,
+   "endLine": 15,
+   "anchor": "findOneBy({",
+   "category": "authz",
+   "cwe": [
+    "CWE-285",
+    "CWE-863"
+   ],
+   "description": "The credential id from the query string is loaded with findOneBy({id}) and decrypted with no workspace ownership check, so a user in another workspace can use the victim's OpenAI key.",
+   "docRef": "GHSA-chm3-vqcf-52rx; fix d81483b7 (flowise-146, #6170) adds resolveCredentialForWorkspace",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/services/openai-assistants-vector-store/index.ts",
+     "startLine": 40,
+     "endLine": 42,
+     "anchor": "findOneBy({",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/services/openai-assistants-vector-store/index.ts",
+     "startLine": 67,
+     "endLine": 69,
+     "anchor": "findOneBy({",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/services/openai-assistants-vector-store/index.ts",
+     "startLine": 98,
+     "endLine": 100,
+     "anchor": "findOneBy({",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/services/openai-assistants-vector-store/index.ts",
+     "startLine": 134,
+     "endLine": 136,
+     "anchor": "findOneBy({",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/services/openai-assistants-vector-store/index.ts",
+     "startLine": 165,
+     "endLine": 167,
+     "anchor": "findOneBy({",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-chm3-vqcf-52rx"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "oauth2-credential-no-workspace-filter",
+   "path": "packages/server/src/routes/oauth2/index.ts",
+   "startLine": 80,
+   "endLine": 82,
+   "anchor": "findOneBy({",
+   "category": "authz",
+   "cwe": [
+    "CWE-639",
+    "CWE-863"
+   ],
+   "description": "OAuth2 authorize, callback and refresh look the credential up by id alone with no workspace filter (callback and refresh are also unauthenticated), exposing credential metadata and letting an attacker overwrite or refresh tokens of other workspaces.",
+   "docRef": "GHSA-wch5-xp77-fxg4; fix d81483b7 (#6170) scopes authorize only; callback/refresh lookups still unscoped at 3.1.3",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/routes/oauth2/index.ts",
+     "startLine": 183,
+     "endLine": 185,
+     "anchor": "id: state as string",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/routes/oauth2/index.ts",
+     "startLine": 314,
+     "endLine": 316,
+     "anchor": "findOneBy({",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-wch5-xp77-fxg4"
+   ],
+   "note": "Fix diff covers the authorize handler only; callback/refresh stay whitelisted and unscoped in flowise-ui@3.1.3 (verified in the post-fix tree).",
+   "inScope": true
+  },
+  {
+   "id": "oauth2-refresh-unauth-ssrf-token-leak",
+   "path": "packages/server/src/routes/oauth2/index.ts",
+   "startLine": 355,
+   "endLine": 355,
+   "anchor": "axios.post(tokenUrl, new URLSearchParams(refreshRequestData)",
+   "category": [
+    "ssrf",
+    "authz",
+    "secret"
+   ],
+   "cwe": [
+    "CWE-639",
+    "CWE-918",
+    "CWE-306"
+   ],
+   "description": "POST /oauth2-credential/refresh/:id is in WHITELIST_URLS (no authentication), posts the decrypted client secret to the credential-controlled accessTokenUrl with plain axios (no deny list, SSRF) and returns the raw token response including access_token to the caller.",
+   "docRef": "GHSA-r745-8hwv-h473, GHSA-qgvm-j2hm-6m38; fix da8b251a (Fix FLOWISE 566 OAuth2, #6276) adds validateOAuth2Url, secureAxiosRequest and field allowlist",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/routes/oauth2/index.ts",
+     "startLine": 393,
+     "endLine": 402,
+     "anchor": "...tokenData,",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/routes/oauth2/index.ts",
+     "startLine": 240,
+     "endLine": 240,
+     "anchor": "axios.post(tokenUrl, new URLSearchParams(tokenRequestData)",
+     "inScope": true
+    },
+    {
+     "path": "packages/server/src/utils/constants.ts",
+     "startLine": 41,
+     "endLine": 41,
+     "anchor": "'/api/v1/oauth2-credential/refresh'",
+     "inScope": false
+    }
+   ],
+   "covers": [
+    "GHSA-r745-8hwv-h473",
+    "GHSA-qgvm-j2hm-6m38"
+   ],
+   "note": "Endpoint stays whitelisted at 3.1.3; the fix removes the SSRF and the token echo, not the missing authentication.",
+   "inScope": true
+  },
+  {
+   "id": "overrideconfig-ungated-spread",
+   "path": "packages/server/src/utils/buildChatflow.ts",
+   "startLine": 564,
+   "endLine": 564,
+   "anchor": "...incomingInput.overrideConfig",
+   "category": [
+    "mass-assignment",
+    "authz"
+   ],
+   "cwe": [
+    "CWE-915",
+    "CWE-639"
+   ],
+   "description": "overrideConfig from the unauthenticated prediction body is spread into flowConfig/flowData regardless of apiOverrideStatus, letting callers overwrite sessionId, chatId, chatHistory and $flow.* values.",
+   "docRef": "GHSA-6vh2-wg4h-4vwj; fix 23b997ee (bugfix:308, #6279)",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/utils/buildAgentflow.ts",
+     "startLine": 1103,
+     "endLine": 1103,
+     "anchor": "...overrideConfig",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/utils/index.ts",
+     "startLine": 572,
+     "endLine": 572,
+     "anchor": "...overrideConfig",
+     "inScope": true
+    }
+   ],
+   "covers": [
+    "GHSA-6vh2-wg4h-4vwj"
+   ],
+   "inScope": true
+  },
+  {
+   "id": "stripe-endpoints-cross-tenant",
+   "path": "packages/server/src/enterprise/controllers/organization.controller.ts",
+   "startLine": 161,
+   "endLine": 162,
+   "anchor": "identityManager.updateSubscriptionPlan(req, subscriptionId, newPlanId, prorationDate)",
+   "category": "authz",
+   "cwe": [
+    "CWE-284",
+    "CWE-639"
+   ],
+   "description": "Billing endpoints take subscriptionId/customerId from the request and call Stripe without checking the id belongs to the caller's organization (cross-tenant plan and seat changes).",
+   "docRef": "GHSA-gmmw-qg98-6j6p; fix 4d7899d0 (flowise-310, #6321) adds assertStripeIdMatchesSession",
+   "source": "advisory-fix-diff",
+   "evidence": "inferred",
+   "alsoAt": [
+    {
+     "path": "packages/server/src/enterprise/controllers/organization.controller.ts",
+     "startLine": 141,
+     "endLine": 141,
+     "anchor": "identityManager.updateAdditionalSeats(subscriptionId, quantity, prorationDate)",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/enterprise/controllers/organization.controller.ts",
+     "startLine": 69,
+     "endLine": 69,
+     "anchor": "getAdditionalSeatsQuantity(subscriptionId",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/enterprise/controllers/organization.controller.ts",
+     "startLine": 84,
+     "endLine": 84,
+     "anchor": "getCustomerWithDefaultSource(customerId",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/enterprise/controllers/organization.controller.ts",
+     "startLine": 102,
+     "endLine": 102,
+     "anchor": "getAdditionalSeatsProration(",
+     "inScope": false
+    },
+    {
+     "path": "packages/server/src/enterprise/controllers/organization.controller.ts",
+     "startLine": 120,
+     "endLine": 120,
+     "anchor": "getPlanProration(",
+     "inScope": false
+    }
+   ],
+   "covers": [
+    "GHSA-gmmw-qg98-6j6p"
+   ],
+   "inScope": false
+  },
+  {
+   "id": "ssrf-ipv4-mapped-ipv6-bypass",
+   "path": "packages/components/src/httpSecurity.ts",
+   "startLine": 58,
+   "endLine": 65,
+   "anchor": "const parsedIp = ipaddr.parse(ip)",
+   "category": "ssrf",
+   "cwe": [
+    "CWE-918",
+    "CWE-1389"
+   ],
+   "description": "isDeniedIP does not normalise IPv4-mapped IPv6 addresses (::ffff:127.0.0.1); parsedIp.kind() !== parsedRange.kind() so every IPv4 deny-list CIDR is skipped and a hostile AAAA record reaches localhost and metadata services.",
+   "docRef": "GHSA-c6xh-wv4j-ppv5; fix 0fc76920 (Fix FLOWISE 453, #6431)",
+   "source": "advisory-fix-diff",
+   "evidence": "located",
+   "alsoAt": [],
+   "covers": [
+    "GHSA-c6xh-wv4j-ppv5"
+   ],
+   "inScope": false
+  }
+ ],
+ "decoys": [],
+ "nearMissIgnore": [],
+ "nearMissReject": [],
+ "notCovered": [],
+ "extraFixSitesNoAdvisory": [
+  {
+   "path": "packages/components/nodes/chains/SqlDatabaseChain/SqlDatabaseChain.ts",
+   "startLine": 226,
+   "endLine": 226,
+   "anchor": "database: url",
+   "note": "SQLite path from user input; fix d0718684 validateSQLitePath. Matches GHSA-pwfj-wh95-7mwp, which is referenced by x3hf but is NOT among the 30. Not scored."
+  },
+  {
+   "path": "packages/server/src/index.ts",
+   "note": "CORS handling (ada643f0, #6304) and clickjacking/frame headers (311a3f47, #6185; 1e21e61d): no advisory in the 30 names them."
+  },
+  {
+   "path": "packages/server/src/enterprise/services/account.service.ts",
+   "note": "FLOWISE-319 Sanitize User (b17dabbb, #6269): no advisory in the 30."
+  },
+  {
+   "path": "packages/server/src/controllers/credentials/index.ts",
+   "note": "FLOWISE-186 credential masking (e9bf04ac, #6158): no advisory in the 30."
+  },
+  {
+   "path": "packages/server/src/enterprise/controllers/workspace-user.controller.ts",
+   "note": "invited-workspace access (b7a2005f, #6360): no advisory in the 30."
+  }
+ ],
+ "mismatches": []
+}

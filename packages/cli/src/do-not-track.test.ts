@@ -7,18 +7,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ENTERPRISE_ENV } from "@0/engine";
-import { fetchLatestTag, performAutoUpdate, shouldRunCheck, updatesDisabledByEnvironment } from "./utils/update-check.js";
+import { fetchLatestTag, shouldRunCheck, updatesDisabledByEnvironment } from "./utils/update-check.js";
 import { readUpdateStatus } from "./web/update-status.js";
 import { syncModelCatalog } from "./state/model-catalog-sync.js";
 import { FEEDBACK_OPT_OUT_ENV, submissionBlockedReason, submitFeedback } from "./state/feedback.js";
-import { ghApi } from "./web/skills-catalog.js";
-import { defaultRepositoryGh } from "./web/repositories.js";
-import { runGh } from "./host/gh.js";
-import { deployWorker, type WorkerRunner } from "./worker-deploy.js";
 
 /**
- * CLI half of the ZERO_ENTERPRISE egress test (the engine half is packages/engine/src/policy/enterprise-egress.test.ts).
+ * CLI half of the DO_NOT_TRACK egress test (the engine half is packages/engine/src/policy/do-not-track.test.ts).
  * fetch, node:http(s), sockets and the network-capable binaries (gh, curl, git, ssh) are patched to record every
  * attempt; the only destination allowed is a local stub model server.
  */
@@ -73,8 +68,8 @@ function installEgressGuard(): void {
   restore.push(() => syncBuiltinESMExports());
 }
 
-const NETWORK_ENV = ["ZERO_OFFLINE", "DO_NOT_TRACK", "ZERO_NO_UPDATE_CHECK", "ZERO_UPDATE_ORIGIN", "CI", "ZERO_FEEDBACK_URL", "ZERO_SENTRY_DSN"];
-const enterprise = () => { for (const name of NETWORK_ENV) vi.stubEnv(name, undefined); vi.stubEnv(ENTERPRISE_ENV, "1"); };
+const NETWORK_ENV = ["DO_NOT_TRACK", "ZERO_UPDATE_ORIGIN", "CI", "ZERO_FEEDBACK_URL", "ZERO_SENTRY_DSN"];
+const silent = () => { for (const name of NETWORK_ENV) vi.stubEnv(name, undefined); vi.stubEnv("DO_NOT_TRACK", "1"); };
 
 let home: string;
 beforeEach(async () => {
@@ -92,32 +87,29 @@ afterEach(async () => {
   await new Promise<void>(resolve => stub.close(() => resolve()));
 });
 
-describe("ZERO_ENTERPRISE, CLI call sites", () => {
-  it("is not a feedback or crash-report opt-out: DO_NOT_TRACK is the only one", () => {
+describe("DO_NOT_TRACK, CLI call sites", () => {
+  it("is the only feedback and crash-report opt-out", () => {
     expect(FEEDBACK_OPT_OUT_ENV).toEqual(["DO_NOT_TRACK"]);
   });
 
-  it("update check: no lookup, no install, status stays empty", async () => {
-    enterprise();
-    expect(await fetchLatestTag()).toBeNull();
+  it("update check: no automatic check, status stays empty", async () => {
+    silent();
     expect(updatesDisabledByEnvironment(process.env)).toBe(true);
     expect(shouldRunCheck(process.env, true, "automatic")).toBe(false);
-    const result = await performAutoUpdate({ version: "v99.0.0" });
-    expect(result.success).toBe(false);
+    expect(shouldRunCheck(process.env, true, "notify")).toBe(false);
     const status = readUpdateStatus({ current: "0.1.0", policy: "automatic", env: process.env, stateDir: home });
     expect(status.available).toBe(false);
     expect(attempts).toEqual([]);
   });
 
   it("model catalog sync does not call models.dev", async () => {
-    enterprise();
+    silent();
     expect(await syncModelCatalog({ force: true, homeDir: home } as never)).toBeNull();
     expect(attempts).toEqual([]);
   });
 
   it("feedback and crash reports are refused before any request under DO_NOT_TRACK", async () => {
-    enterprise();
-    vi.stubEnv("DO_NOT_TRACK", "1");
+    silent();
     vi.stubEnv("ZERO_FEEDBACK_URL", "https://feedback.example.test/v1");
     vi.stubEnv("ZERO_SENTRY_DSN", "https://abc@o1.ingest.example.test/1");
     expect(submissionBlockedReason()).toBe("opt-out");
@@ -126,32 +118,15 @@ describe("ZERO_ENTERPRISE, CLI call sites", () => {
     expect(attempts).toEqual([]);
   });
 
-  it("GitHub-backed reads (skills directory, repository list, gh runner) refuse", async () => {
-    enterprise();
-    await expect(ghApi("/repos/example/example")).rejects.toThrow(/ZERO_ENTERPRISE/);
-    await expect(Promise.resolve().then(() => defaultRepositoryGh.run(["api", "user/repos"]))).rejects.toThrow(/ZERO_ENTERPRISE/);
-    await expect(runGh(["api", "user"])).rejects.toThrow(/ZERO_ENTERPRISE/);
-    expect(attempts).toEqual([]);
-  });
-
-  it("remote worker provisioning refuses before running anything on the remote computer", async () => {
-    enterprise();
-    const shell = vi.fn(() => "");
-    const runner: WorkerRunner = { shell, copy: vi.fn(), tunnel: vi.fn(), label: "worker.example.test" };
-    await expect(deployWorker({ ssh: "worker.example.test", repoRoot: home } as never, runner)).rejects.toThrow(/ZERO_ENTERPRISE/);
-    expect(shell).not.toHaveBeenCalled();
-    expect(attempts).toEqual([]);
-  });
-
-  it("control: without the switch the same lookups do reach the guarded fetch", async () => {
-    for (const name of [...NETWORK_ENV, ENTERPRISE_ENV]) vi.stubEnv(name, undefined);
+  it("control: without DO_NOT_TRACK the same lookups do reach the guarded fetch", async () => {
+    for (const name of NETWORK_ENV) vi.stubEnv(name, undefined);
     await fetchLatestTag([{ url: "https://updates.example.test/latest", kind: "api" }] as never, 500);
     await syncModelCatalog({ force: true, homeDir: home } as never);
     expect(attempts.map(a => a.target)).toEqual(["updates.example.test", "models.dev"]);
   });
 
   it("the model endpoint on the local stub is still reachable", async () => {
-    enterprise();
+    silent();
     const response = await fetch(`http://127.0.0.1:${stubPort}/v1/models`);
     expect(response.ok).toBe(true);
     expect(attempts.filter(a => a.target !== `127.0.0.1:${stubPort}`)).toEqual([]);

@@ -5,14 +5,12 @@
  *   when the host is in the scope file or typed with `acknowledge`.
  * - A public host needs `acknowledge` with the exact host typed, and, when a scope file is given, a line for it there too.
  * - Link-local and cloud metadata addresses are refused always.
- * - `ZERO_ENTERPRISE` refuses every target that is not loopback.
  *
  * The host is resolved once and every answer is checked. The classifier matches the one in `0 probe`, so that command can
  * import `classifyAddress` from here.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
-import { assertEgressAllowed } from "./enterprise.js";
 
 export type NetworkClass = "loopback" | "private" | "public";
 export type ResolveHost = (hostname: string) => Promise<string[]>;
@@ -118,8 +116,8 @@ export interface ScopedTargetOptions {
 }
 
 /**
- * Decide whether the target may receive requests, before any is sent. Throws `ScopedTargetError` (or, under
- * `ZERO_ENTERPRISE` for a target that is not loopback, `EnterpriseEgressError`) with the way forward in the message.
+ * Decide whether the target may receive requests, before any is sent. Throws `ScopedTargetError` with the way
+ * forward in the message.
  */
 export async function assertScopedTarget(input: URL | string, options: ScopedTargetOptions = {}): Promise<ScopedTarget> {
   let url: URL;
@@ -147,8 +145,6 @@ export async function assertScopedTarget(input: URL | string, options: ScopedTar
     if (kind === "blocked") throw new ScopedTargetError(`Refused: ${hostname} is or resolves to ${address}, a link-local, metadata or otherwise reserved address. These are never tested.`);
     if (rank[kind] > rank[network]) network = kind;
   }
-  // The operator-named-destination rule: ZERO_ENTERPRISE keeps traffic on this machine.
-  if (network !== "loopback") assertEgressAllowed(host, options.env);
 
   const listed = options.scopeHosts?.some(matchesHost) ?? false;
   if (options.scopeHosts && !listed && network === "public") throw new ScopedTargetError(`Refused: ${host} is not listed in the scope file.`);

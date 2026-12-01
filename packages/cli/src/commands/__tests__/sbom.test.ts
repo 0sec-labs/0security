@@ -80,10 +80,6 @@ describe("0 sbom generate --resolve", () => {
     const no = deps({ env: env(fakeBin()), confirm: async () => false });
     await expect(runGenerateWith(project({ "pom.xml": pom }), { resolve: true }, no.deps)).rejects.toBeInstanceOf(UsageError);
   });
-  it.each(["ZERO_NO_EGRESS", "ZERO_ENTERPRISE"])("is refused under %s, even with the consent flag", async name => {
-    const io = deps({ env: { ...env(fakeBin()), [name]: "1" } });
-    await expect(runGenerateWith(project({ "pom.xml": pom }), { resolve: true, allowBuildTools: true }, io.deps)).rejects.toThrow(/ZERO_ENTERPRISE/);
-  });
   it("rejects flags that do not fit", async () => {
     const io = deps();
     await expect(runGenerateWith(project({ "pom.xml": pom }), { allowBuildTools: true }, io.deps)).rejects.toThrow(/only apply with --resolve/);
@@ -265,8 +261,8 @@ describe("0 sbom generate --resolve-from and java-usage", () => {
   const file = (text: string) => join(project({ "report.txt": text }), "report.txt");
   const real = (extra: Partial<SbomDeps> = {}) => deps({ read: (p: string) => readFileSync(p, "utf8"), ...extra });
 
-  it("reads a dependency report without running anything, even under ZERO_ENTERPRISE", async () => {
-    const io = real({ env: { ZERO_ENTERPRISE: "1", PATH: "/nonexistent" } });
+  it("reads a dependency report without running anything", async () => {
+    const io = real({ env: { PATH: "/nonexistent" } });
     await runGenerateWith(project({ "pom.xml": pom }), { resolveFrom: [file(tree)] }, io.deps);
     const bom = JSON.parse(io.out.join(""));
     expect(bom.components.map((c: { purl: string }) => c.purl)).toContain("pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1");

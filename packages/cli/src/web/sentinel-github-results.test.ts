@@ -214,15 +214,6 @@ describe("pull request trigger results", () => {
     expect(String(run!.error)).toContain("The code scanning upload failed");
   });
 
-  it("blocks every gh call under ZERO_ENTERPRISE", async () => {
-    vi.stubEnv("ZERO_ENTERPRISE", "1");
-    const f = fixture(undefined, []);
-    const { triggerId } = await f.armed("github-pr", { results: "sarif" });
-    await f.poll(0);
-    const trigger = f.store.getTrigger(triggerId)!;
-    expect(trigger.lastStatus).toBe("blocked");
-    expect(String(trigger.lastError)).toMatch(/ZERO_ENTERPRISE|enterprise/i);
-  });
 });
 
 describe("release trigger results", () => {

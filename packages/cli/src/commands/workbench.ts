@@ -137,7 +137,7 @@ export function registerWorkbenchCommand(program: Command): void {
         console.log(`Workspace: ${config.workspaceRoot ?? "each invocation's current directory"} → /workspace`);
         console.log(`Provider grants: ${config.providers.join(", ") || "none (grant chatgpt-codex on the host)"}; GitHub: ${config.github ? "granted" : "not granted"}`);
         console.log(`Sandbox image grants: ${config.approvedImages?.map((image) => image.reference).join(", ") || "none (no additional image references are granted)"}`);
-        console.log(`Network: ${workbenchNetworkEnabled() ? "online" : "offline (explicit ZERO_OFFLINE restriction)"}`);
+        console.log("Network: online");
         console.log(`Isolated sandbox hard ceilings: ${JSON.stringify(DEFAULT_WORKBENCH_BROKER_LIMITS)}`);
         console.log("Run 0security. Terminal/browser controls stay on the host; selected agent work executes inside SmolVM.");
       } catch (error) {

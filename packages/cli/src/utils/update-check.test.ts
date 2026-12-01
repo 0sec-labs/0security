@@ -70,8 +70,7 @@ describe("shouldRunCheck", () => {
   });
 
   it("honors explicit privacy and CI disablement", () => {
-    expect(shouldRunCheck({ "ZERO_UPDATE_CHECK": "1", "ZERO_NO_UPDATE_CHECK": "1" }, true)).toBe(false);
-    expect(shouldRunCheck({ "ZERO_UPDATE_CHECK": "1", "ZERO_OFFLINE": "1" }, true)).toBe(false);
+    expect(shouldRunCheck({ "ZERO_UPDATE_CHECK": "1", "DO_NOT_TRACK": "1" }, true)).toBe(false);
     expect(shouldRunCheck({ "ZERO_UPDATE_CHECK": "1", CI: "true" }, true)).toBe(false);
     expect(shouldRunCheck({ "ZERO_UPDATE_CHECK": "1" }, false)).toBe(false);
   });
@@ -97,12 +96,9 @@ describe("shouldRunCheck", () => {
       // CI beats everything including "notify" and "automatic"
       expect(shouldRunCheck({ CI: "1" }, true, "notify")).toBe(false);
       expect(shouldRunCheck({ CI: "true" }, true, "automatic")).toBe(false);
-      // NO_UPDATE_CHECK beats everything
-      expect(shouldRunCheck({ "ZERO_NO_UPDATE_CHECK": "1" }, true, "notify")).toBe(false);
-      expect(shouldRunCheck({ "ZERO_NO_UPDATE_CHECK": "1" }, true, "automatic")).toBe(false);
-      // OFFLINE beats everything
-      expect(shouldRunCheck({ "ZERO_OFFLINE": "1" }, true, "notify")).toBe(false);
-      expect(shouldRunCheck({ "ZERO_OFFLINE": "1" }, true, "automatic")).toBe(false);
+      // DO_NOT_TRACK beats everything
+      expect(shouldRunCheck({ "DO_NOT_TRACK": "1" }, true, "notify")).toBe(false);
+      expect(shouldRunCheck({ "DO_NOT_TRACK": "1" }, true, "automatic")).toBe(false);
     });
 
     it("non-TTY beats explicit policy", () => {
@@ -132,8 +128,7 @@ describe.skipIf(process.platform === "win32")("installer pipeline", () => {
     vi.stubEnv("PATH", `${fixture}:/usr/bin:/bin`);
     vi.stubEnv("HOME", fixture);
     vi.stubEnv("BASH_ENV", "");
-    vi.stubEnv("ZERO_OFFLINE", undefined);
-    vi.stubEnv("ZERO_NO_UPDATE_CHECK", undefined);
+    vi.stubEnv("DO_NOT_TRACK", undefined);
     return fixture;
   }
 
@@ -186,9 +181,9 @@ INSTALL`);
 
 describe("shouldRunCheck disabled-value parsing (legacy equivalence)", () => {
   const oldDisabled = (v: string | undefined) => v !== undefined && v !== "" && v !== "0" && v.toLowerCase() !== "false";
-  it("treats ZERO_NO_UPDATE_CHECK/ZERO_OFFLINE/CI exactly as before", () => {
+  it("treats DO_NOT_TRACK/CI exactly as before", () => {
     for (const v of [undefined, "", "0", "false", "FALSE", "False", "1", "true", "off", "no", " 0", "x"]) {
-      for (const key of ["CI", "ZERO_OFFLINE", "ZERO_NO_UPDATE_CHECK"]) {
+      for (const key of ["CI", "DO_NOT_TRACK"]) {
         const env = { ZERO_UPDATE_CHECK: "1", ...(v === undefined ? {} : { [key]: v }) } as NodeJS.ProcessEnv;
         expect(shouldRunCheck(env, true), `${key}=${JSON.stringify(v)}`).toBe(!oldDisabled(v));
       }

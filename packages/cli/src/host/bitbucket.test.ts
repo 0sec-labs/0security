@@ -127,12 +127,6 @@ it("rechecks origin after the agent has edited the worktree", async () => {
 });
 
 
-it("restricted fixing requires the actual HTTPS git destination inside the explicit allowlist", async () => {
-  const env = { ZERO_ENTERPRISE: "1", ZERO_BITBUCKET_URL: "https://code.example/bb", BITBUCKET_URL: "https://code.example/bb", BITBUCKET_TOKEN: "secret" };
-  for (const origin of ["ssh://git@code.example:7999/PRJ/repo.git", "https://code.example:8443/bb/scm/PRJ/repo.git"]) await expect(selectFixHost({ git: originRunner(origin), run: async () => "", env })).rejects.toThrow();
-  await expect(selectFixHost({ git: originRunner("https://code.example/bb/scm/PRJ/repo.git"), run: async () => "", env: { ...env, ZERO_BITBUCKET_URL: "https://code.example/other" } })).rejects.toThrow();
-  expect((await selectFixHost({ git: originRunner("https://code.example/bb/scm/PRJ/repo.git"), run: async () => "", env })).name).toBe("bitbucket-dc");
-});
 
 it("refuses initial and mid-run git URL rewrite rules before publishing", async () => {
   for (const key of ["url.https://evil.example/.insteadof", "url.ssh://git@code.example:7999/.pushinsteadof"]) {

@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { z } from "zod";
-import { hashTeamPassword, type TeamConfig } from "../web/team-auth.js";
+import { ACCOUNT_LIMIT_MESSAGE, FREE_MEMBER_LIMIT, hashTeamPassword, type TeamConfig } from "../web/team-auth.js";
+import { hasFeature } from "../enterprise-bridge.js";
 
 const HAS_POSIX_PERMISSIONS = process.platform !== "win32";
 const memberSchema = z.object({ id: z.string().trim().min(1).max(160), name: z.string().trim().min(1).max(160), role: z.enum(["owner", "editor", "viewer"]), passwordHash: z.string().regex(/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/).optional(), oidcSub: z.string().min(1).optional() }).strict();
@@ -93,7 +94,8 @@ export function registerTeamCommand(program: Command, dependencies: TeamCommandD
     try {
       const config = readPrivateConfig(path);
       if (config.users.some(user => user.id === member.id)) throw new Error("That account ID already exists");
-      if (config.users.length >= 1000) throw new Error("Workspace member limit reached");
+      // Only adding is refused. Accounts already in the file keep working.
+      if (config.users.length >= FREE_MEMBER_LIMIT && !hasFeature("rbac")) throw new Error(ACCOUNT_LIMIT_MESSAGE);
       member.passwordHash = await hashTeamPassword(await password());
       config.users.push(member); writeNew(temporary, config); renameSync(temporary, path);
       out(`Added account: ${member.id}`);

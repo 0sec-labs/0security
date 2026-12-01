@@ -35,6 +35,7 @@ Setup:
   models                           Models and provider connections
   computers                        Remote computers that run 0
   config                           Settings, API keys, team and setup checks (config doctor)
+  license                          License meter: count the active developers for the yearly true-up
 
 Run `0security <command>` to list its subcommands; `0security <command> <subcommand> --help` for flags.
 
@@ -1504,6 +1505,38 @@ Options:
   --db-path <path>                Control database of the local engine to attach to
   -h, --help                      display help for command
 
+### 0security license
+Usage: 0security license [options] [command]
+
+License meter: count the active developers for the yearly true-up
+
+Options:
+  -h, --help                  display help for command
+
+Commands:
+  usage [options] [repos...]  Count distinct commit authors in the last 90 days across repositories,
+                              de-duplicated, from local git history
+  help [command]              display help for command
+
+### 0security license usage
+Usage: 0security license usage [options] [repos...]
+
+Count distinct commit authors in the last 90 days across repositories, de-duplicated, from local git
+history
+
+Options:
+  --repos-file <file>  Text file with one repository path per line (# starts a comment; relative
+                       paths are relative to the file)
+  --days <n>           Window in days (default: 90)
+  --exclude <glob>     Also leave out authors whose name or email matches (* wildcard); repeat for
+                       several
+  --show-emails        Include author emails in the output. By default the export carries salted
+                       sha256 ids only
+  --json               Print JSON
+  --format <format>    text or json
+  -o, --output <file>  Write the report to a file (mode 600) instead of stdout
+  -h, --help           display help for command
+
 ### 0security models
 Usage: 0security models [options] [command]
 
@@ -1994,8 +2027,7 @@ Options:
                                   only cached artifacts resolve
   --resolve-from <file>           Maven and Gradle: read the output of mvn dependency:tree (text) or
                                   gradle dependencies that you already ran; repeat for more files.
-                                  Nothing runs or downloads, so it works offline and under
-                                  ZERO_NO_EGRESS (default: [])
+                                  Nothing runs or downloads, so it works offline (default: [])
   --maven-settings <file>         With --resolve, pass this settings.xml to mvn (-s): your mirror,
                                   proxy and credentials
   --gradle-init-script <file>     With --resolve, pass this init script to gradle (-I): your mirror

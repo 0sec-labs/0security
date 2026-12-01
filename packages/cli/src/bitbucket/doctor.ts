@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { resolve } from "node:path";
-import { UNTRUSTED_GIT_ACTION_CONFIG, UNTRUSTED_GIT_BASE_CONFIG, enterpriseMode } from "@0/engine";
+import { UNTRUSTED_GIT_ACTION_CONFIG, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { BitbucketClient, BitbucketError, type Http, type Platform } from "./client.js";
 import type { CodeInsightsPayload } from "../code-insights.js";
 import { defaultExec, type Exec } from "./runner.js";
@@ -96,16 +96,6 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
   if (token) add("token", "BITBUCKET_TOKEN is set", "PASS", `set, ${token.length} chars`);
   else add("token", "BITBUCKET_TOKEN is set", "FAIL", "not set", "Set BITBUCKET_TOKEN to a token that can read pull requests, write comments and write Code Insights.");
 
-  // 9. Restricted egress.
-  const restricted = enterpriseMode(env);
-  const approved = (env["ZERO_BITBUCKET_URL"] ?? "").trim();
-  let blocked = false;
-  if (restricted && !approved) {
-    blocked = true;
-    add("enterprise", "ZERO_ENTERPRISE does not block Bitbucket", "FAIL", "ZERO_ENTERPRISE is set, so every Bitbucket request is refused", "Unset ZERO_ENTERPRISE, or set ZERO_BITBUCKET_URL to the approved Bitbucket server base URL.");
-  } else if (restricted) add("enterprise", "ZERO_ENTERPRISE does not block Bitbucket", "PASS", `ZERO_ENTERPRISE is set; requests are allowed only inside ${approved}`);
-  else add("enterprise", "ZERO_ENTERPRISE does not block Bitbucket", "PASS", "not set");
-
   // Server address and client.
   const baseUrl = options.url || env["BITBUCKET_URL"] || undefined;
   let client: BitbucketClient | undefined;
@@ -117,8 +107,8 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
     } catch (error) { add("server", "Server address is usable", "FAIL", (error as Error).message, "Fix --url (https:// URL with no credentials, query or fragment)."); }
   }
 
-  const online = !!token && !!client && !blocked;
-  const skipOffline = (id: string, title: string) => add(id, title, "SKIP", !token ? "needs BITBUCKET_TOKEN" : blocked ? "Bitbucket requests are refused" : "needs a usable server address");
+  const online = !!token && !!client;
+  const skipOffline = (id: string, title: string) => add(id, title, "SKIP", !token ? "needs BITBUCKET_TOKEN" : "needs a usable server address");
 
   // 2. Token accepted.
   let reachable = false;
@@ -127,7 +117,7 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
     try { const name = await client!.checkRepository(owner, repo); reachable = true; add("repo", "Token accepted and repository visible", "PASS", `HTTP 200, ${name}`); }
     catch (error) { const why = reasonFor(error, scopes.read); add("repo", "Token accepted and repository visible", "FAIL", why.detail, why.next); }
   }
-  const afterRepo = (id: string, title: string, run: () => Promise<void>) => reachable ? run() : Promise.resolve(add(id, title, "SKIP", online ? "needs the repository check to pass" : !token ? "needs BITBUCKET_TOKEN" : blocked ? "Bitbucket requests are refused" : "needs a usable server address"));
+  const afterRepo = (id: string, title: string, run: () => Promise<void>) => reachable ? run() : Promise.resolve(add(id, title, "SKIP", online ? "needs the repository check to pass" : !token ? "needs BITBUCKET_TOKEN" : "needs a usable server address"));
 
   // 3. List pull requests.
   await afterRepo("pulls", "Can list pull requests", async () => {
@@ -199,7 +189,6 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
           const found = remoteRepo(origin.stdout);
           const want = `${owner}/${repo}`.toLowerCase();
           if (found !== want) add("checkout", "Local clone matches the repository", "FAIL", `origin points at ${found ?? "an address this check cannot read"}, not ${options.repo}`, `Point origin at ${options.repo}, or pass the clone of that repository.`);
-          else if (restricted) add("checkout", "Local clone matches the repository", "PASS", "origin matches; git ls-remote skipped under ZERO_ENTERPRISE (the review checks the transport itself)");
           else {
             const remote = await git(["ls-remote", "--exit-code", "origin", "HEAD"], 30_000);
             if (remote.code === 0) add("checkout", "Local clone matches the repository", "PASS", "origin matches and git ls-remote origin works with your own git credentials");

@@ -53,6 +53,12 @@ const FAMILY_PATTERNS = {
   "rate-limit": /rate[-_ ]?limit|brute[-_ ]?force|resource consumption|throttl|lockout/i,
   "business-logic": /business[-_ ]?logic|missing[-_ ]validation|logic (flaw|bug|error)|state (check|machine|transition)|workflow|maker[-_ ]checker|separation of dut|four[-_ ]eyes|over-?refund|refund|replay|not bound|unbound|binding/i,
   "mass-assignment": /mass[-_ ]assign|over-?posting|admin (flag|field|role).*(register|request|body)/i,
+  // Families added for the pre-fix-commit benchmark (docs/design/benchmark-pre-fix-commits.md): classes that advisories
+  // name and that the older patterns above only matched by accident.
+  "resource-exhaustion": /resource exhaustion|(memory|cpu|worker|disk|resource)s? exhaust|exhaust(s|ing|ion)?\b[^.]{0,30}(memory|cpu|worker|resource|disk)|denial[-_ ]of[-_ ]service|\bdos\b|decompression bomb|zip bomb|billion laughs|unbounded|uncontrolled (resource|recursion|allocation)|out[-_ ]of[-_ ]memory|\boom\b|infinite loop|(worker|server|instance|event loop)[^.]{0,20}(stall|hang|freez)|stall(s|ed|ing)? (a |the )?(worker|server|instance|scheduler)|no (size|length|memory|iteration) (limit|cap|bound)/i,
+  "sandbox-escape": /sandbox[-_ ]?(escape|bypass|breakout|break[-_ ]out)|escape[sd]? (from )?(the |a )?(sandbox|vm2?|nodevm|jail|container)|\bvm2\b|nodevm|pyodide|(allow|deny)[-_ ]?list bypass|breaks? out of (the )?sandbox|restricted (python|javascript|code) (bypass|escape)|validator bypass|homoglyph/i,
+  "session-revocation": /session (revocation|invalidation|not (revoked|invalidated|terminated))|(token|session|jwt|api[-_ ]?key)s? (is |are |was |were )?(not |never )?(revoked|invalidated|expired)|revoked (user|account|token|session|access)|(deactivated|disabled|deleted|suspended|removed|banned) (user|account|member|collaborator)s?[^.]{0,60}(still|keep|retain|continue|remain)|(still|keeps?|retains?|continues? to) (sign|log) ?in|stale (session|token|credential|grant|permission)|removed (access|member|collaborator|file)[^.]{0,40}(still|keep|retain)|\bcwe-613\b|insufficient session expiration/i,
+  "cors-origin": /\bcors\b|cross[-_ ]origin|origin (check|validation|header|allow|whitelist|allowlist)|(missing|no|without|unvalidated|wildcard|reflected) origin|websocket[^.]{0,40}origin|origin[^.]{0,40}websocket|cross-site websocket|\bcswsh\b|allow[-_]origins?|access-control-allow|postmessage[^.]{0,30}origin|origin[^.]{0,30}postmessage/i,
 };
 export const FAMILIES = Object.keys(FAMILY_PATTERNS);
 
@@ -83,6 +89,8 @@ export const CATEGORY_FAMILIES = {
   "supply-chain": ["vuln-dependency", "iac-supply"],
   "information-disclosure": ["secret"],
   "crypto-misuse": ["weak-crypto"],
+  "denial-of-service": ["resource-exhaustion"],
+  cors: ["cors-origin"],
 };
 
 /** The set of families a finding belongs to: category and title first, the description only when those say nothing. */
@@ -225,7 +233,8 @@ export function validateAnswer(answer, { fileLines } = {}) {
   if (!Array.isArray(answer.items)) problems.push("items must be a list");
   if (!Array.isArray(answer.decoys)) problems.push("decoys must be a list");
   if (answer.clean && answer.items?.length) problems.push("a clean fixture has no planted items");
-  if (!answer.clean && !answer.items?.length) problems.push("a non-clean fixture needs at least one item");
+  // A draft key is a skeleton: pinned commit and scope in place, labels not written yet (they come from two labelers).
+  if (!answer.clean && !answer.draft && !answer.items?.length) problems.push("a non-clean fixture needs at least one item");
   const ids = new Set();
   for (const entry of [...(answer.items ?? []), ...(answer.decoys ?? [])]) {
     if (!entry.id || ids.has(entry.id)) problems.push(`duplicate or missing id: ${entry.id}`);

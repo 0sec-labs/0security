@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +12,27 @@ const { osecDB } = await import(pathToFileURL(join(repo, "packages/engine/dist/s
 const { defaultTeamConfigPath, isolatedTeamPaths } = await import(pathToFileURL(join(repo, "packages/cli/dist/web/team-setup.js")));
 const directory = await mkdtemp(join(tmpdir(), "zero-team-workspace-smoke-"));
 const workspace = join(directory, "workspace"); await mkdir(workspace);
+
+// The free team server holds one account, and this run adds teammates, so it needs the rbac feature. The license is signed
+// with a key that exists only for this run. The server trusts it through a loader hook written into this run's folder;
+// the product has no setting that adds a trusted license key.
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const licensePayload = Buffer.from(JSON.stringify({ v: 1, id: "lic_team_smoke", customer: "test", seats: 10, features: ["rbac"], kid: "t1", issuedAt: new Date(Date.now() - 864e5).toISOString().replace(/\.\d+Z$/, "Z"), expires: new Date(Date.now() + 30 * 864e5).toISOString().replace(/\.\d+Z$/, "Z") }));
+const testLicense = `${licensePayload.toString("base64url")}.${sign(null, licensePayload, privateKey).toString("base64url")}`;
+const enterpriseEntry = pathToFileURL(join(repo, "enterprise/dist/index.js")).href;
+await mkdir(join(directory, "shim"));
+await writeFile(join(directory, "shim/shim.mjs"), `import * as real from ${JSON.stringify(enterpriseEntry)};
+const extra = ${JSON.stringify({ t1: publicKey.export({ format: "der", type: "spki" }).toString("base64") })};
+const merged = () => ({ ...real.PRODUCTION_PUBLIC_KEYS, ...extra });
+export * from ${JSON.stringify(enterpriseEntry)};
+export const hasFeature = (n, e, t, k) => real.hasFeature(n, e, t, k ?? merged());
+export const featureMode = (n, e, t, k) => real.featureMode(n, e, t, k ?? merged());
+export const requireFeature = (n, e, t, k) => real.requireFeature(n, e, t, k ?? merged());
+export const licenseStatus = (e, t, k) => real.licenseStatus(e, t, k ?? merged());
+export const loadLicense = (e, t, k) => real.loadLicense(e, t, k ?? merged());
+`);
+await writeFile(join(directory, "shim/hooks.mjs"), `export async function resolve(s, c, next) { if (s === "@0/enterprise") return { url: ${JSON.stringify(pathToFileURL(join(directory, "shim/shim.mjs")).href)}, shortCircuit: true }; return next(s, c); }\n`);
+await writeFile(join(directory, "shim/register.mjs"), `import { register } from "node:module"; register(${JSON.stringify(pathToFileURL(join(directory, "shim/hooks.mjs")).href)});\n`);
 const mountFixture = join(workspace, "qa-skill-folder");
 await mkdir(join(mountFixture, "disposable-host-review"), { recursive: true });
 await writeFile(join(mountFixture, "disposable-host-review", "SKILL.md"), "---\nname: disposable-host-review\ndescription: Disposable owner mount QA fixture.\n---\n\nReview retained local evidence without executing commands.\n");
@@ -32,8 +53,8 @@ function check(condition, message) { assert.ok(condition, message); checks++; }
 const nonReusable = { Connection: "close" };
 const wait = ms => new Promise(resolveWait => setTimeout(resolveWait, ms));
 async function start(port = "0") {
-  child = spawn(process.execPath, [join(repo, "packages/cli/dist/index.js"), "--port", port, "--db-path", personalDB, "--engine-workspace", workspace, "--engine-token-env", "ZERO_TEAM_SMOKE_ENGINE_KEY", "--engines-config", registry, "--asset-dir", join(repo, "packages/web/dist"), "--ready-json", "--no-open"], {
-    cwd: workspace, env: { ...process.env, ZERO_TEAM_SMOKE_ENGINE_KEY: randomUUID(), ZERO_TEAM_CONFIG: "" }, stdio: ["ignore", "pipe", "pipe"],
+  child = spawn(process.execPath, ["--import", join(directory, "shim/register.mjs"), join(repo, "packages/cli/dist/index.js"), "--port", port, "--db-path", personalDB, "--engine-workspace", workspace, "--engine-token-env", "ZERO_TEAM_SMOKE_ENGINE_KEY", "--engines-config", registry, "--asset-dir", join(repo, "packages/web/dist"), "--ready-json", "--no-open"], {
+    cwd: workspace, env: { ...process.env, ZERO_TEAM_SMOKE_ENGINE_KEY: randomUUID(), ZERO_TEAM_CONFIG: "", ZERO_LICENSE: testLicense, ZERO_LICENSE_FILE: "" }, stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr.resume();
   let output = "";
@@ -65,7 +86,7 @@ function jar() {
       const setCookie = response.headers.getSetCookie?.()[0] ?? response.headers.get("set-cookie");
       if (setCookie) cookie = setCookie.split(";")[0];
       const data = await response.json().catch(() => null);
-      if (expected !== null) check(response.status === expected, `${method} ${path}: expected ${expected}, received ${response.status}.`);
+      if (expected !== null) check(response.status === expected, `${method} ${path}: expected ${expected}, received ${response.status}. ${JSON.stringify(data)}`);
       return { status: response.status, data };
     },
     async stream() {

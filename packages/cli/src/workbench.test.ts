@@ -50,12 +50,7 @@ describe("workbench authority boundary", () => {
     const optedOut = resolveWorkbenchGuestSettings(optedIn, { DO_NOT_TRACK: "true" });
     expect(optedOut.analyticsLevel).toBe("off");
     expect(optedOut.diagnosticReporting).toBe("off");
-    expect(workbenchNetworkEnabled({ DO_NOT_TRACK: "true" })).toBe(true);
-    const offline = resolveWorkbenchGuestSettings(optedIn, { ZERO_OFFLINE: "true" });
-    expect(offline.analyticsLevel).toBe("usage");
-    expect(offline.diagnosticReporting).toBe("automatic");
-    expect(workbenchNetworkEnabled({ ZERO_OFFLINE: "true" })).toBe(false);
-    expect(workbenchNetworkEnabled({ ZERO_OFFLINE: "false" })).toBe(true);
+    expect(workbenchNetworkEnabled()).toBe(true);
     const savedRefusal = resolveWorkbenchGuestSettings({ ...DEFAULT_SETTINGS, analyticsLevel: "off", diagnosticReporting: "off" }, { ZERO_ANALYTICS_LEVEL: "full" });
     expect(savedRefusal.analyticsLevel).toBe("off");
     expect(savedRefusal.diagnosticReporting).toBe("off");

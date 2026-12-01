@@ -62,7 +62,7 @@ export const ALLOWED_BRIDGES = [
 ];
 
 /** The only environment variables the license code reads, plus the unrelated no-egress switch. */
-export const ALLOWED_LICENSE_ENV = new Set(["ZERO_LICENSE", "ZERO_LICENSE_FILE", "ZERO_NO_EGRESS", "ZERO_ENTERPRISE"]);
+export const ALLOWED_LICENSE_ENV = new Set(["ZERO_LICENSE", "ZERO_LICENSE_FILE"]);
 
 export const FREE_FEATURES_FILE = "scripts/released-free-features.json";
 
