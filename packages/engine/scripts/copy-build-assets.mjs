@@ -66,3 +66,4 @@ copyYamlTree("src/agent/skills", "dist/agent/skills");
 // Attack-template YAMLs: the templates loader (src/templates/loader.ts) looks
 // for an `attacks/` dir beside its own module, so mirror it into dist/templates.
 copyDir("src/templates/attacks", "dist/templates/attacks");
+copyByExt("src/inventory", ".yaml", "dist/inventory");

@@ -189,6 +189,10 @@ copyFileSync("README.md", `${outdir}/README.md`);
 
 console.log(`Bundled 0 v${rootPkg.version} → ${outdir}/`);
 
+// Include built-in inventory matchers data file beside the bundled CLI.
+mkdirSync(`${outdir}/inventory`, { recursive: true });
+copyFileSync("packages/engine/src/inventory/matchers.yaml", `${outdir}/inventory/matchers.yaml`);
+
 // Include the optional worker demo workspace in dist/.
 for (const asset of ["README.md", "include/decoder.h", "src/decoder.c", "patched-decoder.c", "witness-65537x1.bin"]) {
   const destination = `${outdir}/worker-assets/demo-target/${asset}`;
