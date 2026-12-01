@@ -217,7 +217,9 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout still limits the whole scan |
 | `--concurrency <n>` | `1` | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
-| `--force` | — | With --resume: continue even though the folder's git HEAD changed |
+| `--rescan <scan>` | — | Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each |
+| `--rescan-units <ids\|glob>` | — | With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units) |
+| `--force` | — | With --resume or --rescan: continue even though the folder's git HEAD changed |
 | `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON |
 | `--allow-partial` | — | Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial |
 | `--no-dedupe` | — | Keep every finding: do not merge findings that look like the same flaw reported twice |
@@ -375,6 +377,19 @@ Run that command, or read the ledger with `--coverage`:
 ```
 
 `--batches off` keeps one thread. See [Large repositories](/findings/#large-repositories).
+
+#### Rescan with another model or settings
+
+Every time a batch finishes, the ledger appends one row per unit to an append-only result log (`unit_results`): the scan id, unit id, attempt number, the model, a hash of the settings, the ids of the findings, the unit's share of the cost and tokens, the start and finish times and the outcome. A row is never changed afterwards. A resume adds a new attempt and leaves the earlier row as it was.
+
+`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path or `path:line` equals or globs one of the comma-separated names. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`.
+
+```bash
+0security scan ~/code/app --rescan latest --model <newer-model>
+0security scan ~/code/app --rescan scan-1f3a9c --rescan-units 'src/api/**'
+```
+
+The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and the description of exported reports ends with `Found in scans scan-a, scan-b (2 of 2).` The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
 
 #### Set the effort per repository
 

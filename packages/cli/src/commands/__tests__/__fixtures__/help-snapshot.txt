@@ -2319,7 +2319,15 @@ Options:
   --resume <scan>              Continue the units an earlier batched scan of this folder did not
                                reach (a scan id from its report, or latest); refuses when the git
                                HEAD changed unless --force
-  --force                      With --resume: continue even though the folder's git HEAD changed
+  --rescan <scan>              Queue the units of an earlier batched scan of this folder again as a
+                               new scan linked to it (a scan id, or latest), with whatever --model
+                               and settings you give now. The earlier scan and its results are kept;
+                               the report merges the findings of both and says which scans found
+                               each
+  --rescan-units <ids|glob>    With --rescan: only the units whose id, path or path:line matches one
+                               of these comma-separated names or globs (default: all units)
+  --force                      With --resume or --rescan: continue even though the folder's git HEAD
+                               changed
   --coverage [scan]            Print the coverage ledger of a batched scan of this folder (the
                                latest, or the id given) and exit; --format json for JSON
   --allow-partial              Exit by the findings alone (0, or 1 with --fail-on) when the scan

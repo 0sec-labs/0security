@@ -7,9 +7,10 @@
  * finish, a unit whose files the thread never opened stays pending with the reason "not opened".
  */
 import type { Batch, InventoryUnit } from "@0/engine";
-import type { CoverageStatus, CoverageSummary, LedgerUnit } from "@0/engine/storage";
+import type { CoverageStatus, CoverageSummary, LedgerUnit, NewUnitResult } from "@0/engine/storage";
 import type { ScanCoverage, ScanFileCoverage } from "@0/engine/shared";
 import type { FailureCause, ScanFailure } from "./scan-failure.js";
+import { unitResultRows, type BatchEvidence, type UnitRecord } from "./scan-unit-results.js";
 
 /** The least a batch gets. Below this the scan stops and leaves the rest pending instead of starting threads that cannot finish. */
 export const MIN_BATCH_BUDGET_USD = 0.05;
@@ -59,6 +60,8 @@ export interface BatchOutcome {
   failure?: ScanFailure;
   /** Units of a batch that finished normally whose files the thread never opened, even after the follow-up rounds: they stay pending. */
   notOpenedUnitIds?: readonly string[];
+  /** The findings and tokens of the thread, for the per-unit result log. */
+  evidence?: BatchEvidence;
 }
 
 /** One batch that was tried more than once. */
@@ -70,6 +73,8 @@ export interface LedgerPort {
   addSpend(scanId: string, usd: number): void;
   addThread(scanId: string, threadId: string): void;
   setPendingReason(scanId: string, reason: string): void;
+  /** The append-only per-unit result log; a ledger without it records no results. */
+  appendUnitResults?(rows: readonly NewUnitResult[]): void;
 }
 
 export interface RunBatchesInput {
@@ -89,6 +94,8 @@ export interface RunBatchesInput {
   random?: () => number;
   now?: () => number;
   log?: (text: string) => void;
+  /** The model and settings behind this run: when given, every finished unit is appended to the ledger's result log. */
+  record?: UnitRecord;
 }
 
 export interface RunBatchesResult {
@@ -170,6 +177,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       let outcome: BatchOutcome;
       const causes: FailureCause[] = [];
       let attempts = 0;
+      const startedAt = new Date(now()).toISOString();
       for (;;) {
         await holdForRateLimit();
         const room = input.budgetUsd - spent - reserved;
@@ -201,6 +209,10 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       if (attempts > 1) retried.push({ batch: batch.index + 1, attempts, causes, recovered: outcome.reviewed });
       const ids = batch.units.map(unit => unit.id);
       const threadId = outcome.threadId;
+      if (input.record && input.ledger.appendUnitResults) {
+        try { input.ledger.appendUnitResults(unitResultRows({ scanId: input.scanId, units: batch.units, outcome, record: input.record, startedAt, finishedAt: new Date(now()).toISOString() })); }
+        catch (error) { input.log?.(`${label}: could not record the unit results: ${error instanceof Error ? error.message : String(error)}`); }
+      }
       if (outcome.reviewed) {
         // A thread that ended normally has reviewed the units whose files it opened; the others wait for a resume.
         const skipped = new Set(outcome.notOpenedUnitIds ?? []);

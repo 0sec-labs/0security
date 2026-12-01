@@ -140,7 +140,8 @@ function reportFinding(finding: Finding, roots: readonly string[]): Finding {
 }
 
 /** A finding that more than one pass found, merged: how many of the passes did, and which other findings it absorbed. */
-export type MergedFinding = Finding & { foundInPasses?: number; mergedFindingIds?: string[] };
+/** With a rescan, `foundInScans` lists the scans (of `scansTotal` in the chain) that found it and `rescanStatus` says whether an earlier scan already had it. */
+export type MergedFinding = Finding & { foundInPasses?: number; mergedFindingIds?: string[]; foundInScans?: string[]; scansTotal?: number; rescanStatus?: "new" | "already-known" };
 
 const ADVISORY_ID = /\b(?:GHSA(?:-[a-z0-9]{4}){3}|CVE-\d{4}-\d{4,})\b/gi;
 const advisoryIds = (title: string): Set<string> => new Set(title.match(ADVISORY_ID)?.map(id => id.toUpperCase()) ?? []);
@@ -258,7 +259,9 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
   const findings = byRank(applyBusinessContext(outcome, known.findings).map(shaped => {
     const found = (shaped as MergedFinding).foundInPasses;
     // The exporters have no field for it, so say it where every format shows it.
-    return total > 1 && found ? { ...shaped, description: `${shaped.description}\n\nFound in ${found} of ${total} scan passes.` } : shaped;
+    const scans = (shaped as MergedFinding).foundInScans;
+    const note = scans?.length ? `Found in scans ${scans.join(", ")} (${scans.length} of ${(shaped as MergedFinding).scansTotal}).` : total > 1 && found ? `Found in ${found} of ${total} scan passes.` : undefined;
+    return note ? { ...shaped, description: `${shaped.description}\n\n${note}` } : shaped;
   }));
   return {
     ...stored,
@@ -368,6 +371,8 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       ...(finding.scope ? { scope: finding.scope, ...(finding.scopeReason ? { scopeReason: finding.scopeReason } : {}), ...(finding.scopeSource ? { scopeSource: finding.scopeSource } : {}) } : {}),
       // With several passes: how many of them found this flaw. A flaw only one pass found is real but less certain.
       ...((finding as MergedFinding).foundInPasses !== undefined ? { foundInPasses: (finding as MergedFinding).foundInPasses } : {}),
+      // With a rescan: which scans found it, out of how many, and whether an earlier scan already had it.
+      ...((finding as MergedFinding).foundInScans ? { foundInScans: (finding as MergedFinding).foundInScans, scansTotal: (finding as MergedFinding).scansTotal, rescanStatus: (finding as MergedFinding).rescanStatus } : {}),
       ...(isReportableFinding(finding) ? {} : { dismissed: true }),
       ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",
