@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -150,6 +150,44 @@ describe("license usage on fixture repositories", () => {
     const notRepo = await usage([plain]);
     expect(notRepo.code).toBe(1);
     expect(notRepo.err).toMatch(/not a git repository/);
+  });
+
+  it("does not run a signing program the repository's own config names", async () => {
+    const r = repo("signed");
+    commit(r, "Kim", "kim@example.com", 2);
+    // A signed commit on top, made by hand so no real gpg is needed.
+    const tree = git(r, "rev-parse", "HEAD^{tree}").trim();
+    const parent = git(r, "rev-parse", "HEAD").trim();
+    const stamp = Math.floor(new Date(day(1)).getTime() / 1000);
+    const object = `tree ${tree}
+parent ${parent}
+author Lee <lee@example.com> ${stamp} +0000
+committer Lee <lee@example.com> ${stamp} +0000
+gpgsig -----BEGIN PGP SIGNATURE-----
+ 
+ iQ
+ -----END PGP SIGNATURE-----
+
+signed
+`;
+    const signed = execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: r, env, input: object }).toString().trim();
+    git(r, "update-ref", "refs/heads/main", signed);
+    const marker = join(root, "gpg-ran");
+    const program = join(root, "gpg.sh");
+    writeFileSync(program, `#!/bin/sh
+echo x > '${marker.replaceAll("\\", "/")}'
+exit 1
+`, { mode: 0o755 });
+    git(r, "config", "log.showSignature", "true");
+    git(r, "config", "gpg.program", program.replaceAll("\\", "/"));
+    // Control: plain git log runs it.
+    git(r, "log", "--all", "--format=%aE");
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+    const result = await usage([r]);
+    expect(result.code).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    expect(result.json.repositories[0].activeDevelopers).toBe(2);
   });
 
   it("text output lists each repository and the total", async () => {
