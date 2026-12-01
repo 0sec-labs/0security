@@ -1224,6 +1224,39 @@ Options:
   --format <format>      Output: text, json, or csv (with --by) (choices: "text", "json", "csv")
   -h, --help             display help for command
 
+### 0security findings push (hidden)
+Usage: 0security findings push [options] <file>
+
+Push a scan's findings to the shared findings server from a CI job or a laptop: batched under the
+server's limits, retried, spooled when the server is down, with a coverage record. A failed push
+does not fail the build unless --strict is set.
+
+Arguments:
+  file                    SARIF 2.1.0 file or `0security scan --format json` output
+
+Options:
+  --url <url>             Findings server URL (default: ZERO_FINDINGS_URL); the key comes from
+                          ZERO_FINDINGS_API_KEY
+  --repo <owner/name>     Repository label (default: the CI job's, else the clone's origin)
+  --source <label>        Name of this CI system or machine (default: detected from the CI
+                          environment, else local-<host>)
+  --ref <ref>             Branch or ref label (default: the CI job's, else the current branch)
+  --commit <sha>          Commit label (default: the CI job's, else HEAD)
+  --scan-scope <label>    How much was scanned, for the coverage record: for example full, diff or a
+                          folder (default: unspecified)
+  --spool-dir <dir>       Where unsent batches wait for the next push (default:
+                          ZERO_FINDINGS_SPOOL_DIR, else ~/.0/findings-spool)
+  --retries <n>           Retries per request after the first try, with exponential backoff (default
+                          3, at most 10)
+  --strict                Exit 1 when anything was not delivered (and 2 on a configuration problem);
+                          without it a failed push exits 0
+  --include-out-of-scope  Also send findings the declared scope labelled out of scope; they are
+                          skipped by default
+  --allow-insecure-http   Allow sending the key to an http:// URL that is not on this machine
+                          (default: refuse)
+  --format <format>       Output: text or json (default: "text")
+  -h, --help              display help for command
+
 ### 0security findings reopen (hidden)
 Usage: 0security findings reopen [options] <id>
 

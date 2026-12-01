@@ -31,6 +31,18 @@ variables:
     default: ''
   - name: BITBUCKET_TOKEN
     default: ''
+  - name: ZERO_FINDINGS_URL
+    default: ''
+  - name: ZERO_FINDINGS_API_KEY
+    default: ''
+  - name: ZERO_FINDINGS_SOURCE
+    default: ''
+  - name: ZERO_FINDINGS_SPOOL_DIR
+    default: ''
+  - name: ZEROCI_SCAN_SCOPE
+    default: ''
+  - name: ZEROCI_FINDINGS_STRICT
+    default: ''
   - name: OPENAI_API_KEY
     default: ''
   - name: OPENAI_BASE_URL

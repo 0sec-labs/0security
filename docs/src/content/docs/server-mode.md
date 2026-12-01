@@ -651,6 +651,8 @@ export ZERO_FINDINGS_API_KEY="<the key>"
 0security findings upload scan.sarif --to https://findings.example.com --repo acme/api --source ci-main
 ```
 
+In CI, prefer `0security findings push`. It reads `ZERO_FINDINGS_URL` and `ZERO_FINDINGS_API_KEY`, labels the repository, source, ref and commit from the CI environment, splits large results under the limits, retries, and keeps what it could not deliver in a spool folder for the next run. A failed push does not fail the build unless you pass `--strict`. It also sends a coverage record with every push, so a clean scan still shows that the repository was tested. See [CI](/ci/#push-findings-to-the-shared-findings-server).
+
 The server accepts SARIF 2.1.0, the JSON that `0security scan --format json` writes, or a file from `0security findings rollup --export`. It labels each finding with the repository and the source, and recognises a finding it has seen before in the same repository, so a second upload adds only what is new. Sending the same file twice stores it once. An upload is limited to 20 MB and 5,000 findings.
 
 Open the Org tab on the Findings page to see counts by severity, status and repository, filter to one repository, and read the history of a finding. The history shows who changed it, when and why.

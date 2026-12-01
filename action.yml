@@ -32,6 +32,15 @@ inputs:
   github-token:
     description: Token used to upload to code scanning.
     default: ${{ github.token }}
+  findings-url:
+    description: "URL of your shared findings server. With findings-key set, the findings are also pushed there (batched, retried, with a coverage record). Empty skips it."
+    default: ""
+  findings-key:
+    description: "A write:findings key for the findings server, from a secret (never a literal). Without it nothing is pushed, for example on pull requests from forks."
+    default: ""
+  findings-strict:
+    description: "Fail the job when the push to the findings server did not deliver everything. By default a failed push never fails the job."
+    default: "false"
   mode:
     description: "scan (default) reviews the code with a model. sbom generates a CycloneDX SBOM from lockfiles, checks it against known advisories and uploads it as an artifact. In sbom mode only target, upload, fail-on, licenses-preset and github-token apply. agent-config checks AI-tool rule, MCP and settings files with no model (target, upload, fail-on, github-token apply). redteam runs your agent against a honeypot with no isolation and needs the redteam-* inputs."
     default: scan
@@ -185,6 +194,30 @@ runs:
         tool="0"
         case "$MODE" in sbom) tool="0 sbom" ;; agent-config) tool="0 agent-config" ;; redteam) tool="0 redteam" ;; esac
         0 findings upload "$SARIF" --tool "$tool"
+
+    - name: Push to the findings server
+      if: ${{ inputs.findings-url != '' && inputs.findings-key != '' && (steps.scan.outputs.code != '2' || inputs.mode == 'redteam') && steps.scan.outputs.sarif != '' }}
+      shell: bash
+      env:
+        ZERO_FINDINGS_URL: ${{ inputs.findings-url }}
+        ZERO_FINDINGS_API_KEY: ${{ inputs.findings-key }}
+        SARIF: ${{ steps.scan.outputs.sarif }}
+        MODE: ${{ inputs.mode }}
+        DIFF_BASE: ${{ inputs.diff-base }}
+        STRICT: ${{ inputs.findings-strict }}
+      run: |
+        scope="full"
+        [ -z "$DIFF_BASE" ] || scope="diff"
+        case "${GITHUB_EVENT_NAME:-}" in pull_request|pull_request_target) scope="diff" ;; esac
+        case "$MODE" in sbom|agent-config|redteam) scope="$MODE" ;; esac
+        set -- findings push "$SARIF" --scan-scope "$scope"
+        [ "$STRICT" != "true" ] || set -- "$@" --strict
+        if ! 0 findings push --help 2>/dev/null | grep -q 'findings push \[options\]'; then
+          echo "::warning::findings push needs a release that includes it; skipping the push."
+          [ "$STRICT" != "true" ] || exit 1
+          exit 0
+        fi
+        0 "$@"
 
     - name: Upload the SBOM
       if: ${{ inputs.mode == 'sbom' && steps.scan.outputs.sbom != '' && steps.scan.outputs.code != '2' }}

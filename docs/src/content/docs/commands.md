@@ -2170,7 +2170,7 @@ Browse and manage persisted findings
 
 Triage (`new`, `accepted`, `suppressed`) and verification are separate states. Accepting a finding records your decision; reproduction and fix verification are separate steps.
 
-Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [issues](#findings-issues) · [reports](#findings-reports).
+Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findings-update) · [import](#findings-import) · [fix](#findings-fix) · [burndown](#findings-burndown) · [verify](#findings-verify) · [metrics](#findings-metrics) · [rollup](#findings-rollup) · [evidence](#findings-evidence) · [export-fixes](#findings-export-fixes) · [report-draft](#findings-report-draft) · [reproduce](#findings-reproduce) · [context](#findings-context) · [accept](#findings-accept) · [suppress](#findings-suppress) · [reopen](#findings-reopen) · [export](#findings-export) · [keys](#findings-keys) · [variants](#findings-variants) · [upload](#findings-upload) · [push](#findings-push) · [issues](#findings-issues) · [reports](#findings-reports).
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -3041,6 +3041,52 @@ With `--to` set to an https URL, the findings go to your own shared findings ser
 | `--tool <name>` | — | Name the tool shown in GitHub |
 | `--include-out-of-scope` | — | Also send findings the declared scope (0security scan --scope) labelled out of scope; they are skipped by default |
 | `--no-wait` | — | Return when GitHub has accepted the upload instead of waiting for it to be processed |
+| `--format <format>` | `text` | Output: text or json |
+
+#### findings push
+
+Push a scan's findings to the shared findings server from a CI job or a laptop: batched under the server's limits, retried, spooled when the server is down, with a coverage record. A failed push does not fail the build unless --strict is set.
+
+```text
+0security findings push [options] <file>
+```
+
+Scan, then push the result. The server and the key come from the environment, so a pipeline needs no flags:
+
+```bash
+export ZERO_FINDINGS_URL=https://findings.example.com
+export ZERO_FINDINGS_API_KEY="<a write key from: 0security findings keys create <name> --scope write>"
+0security scan . --format json -o scan.json
+0security findings push scan.json --scan-scope diff
+```
+
+The key is sent only in the `Authorization` header. It is never printed, logged, put in a URL or written to the spool. If either variable is missing the command says so and sends nothing.
+
+The repository, source, ref and commit labels come from the flags, then from GitHub, GitLab, Bitbucket, Azure and Jenkins variables, then from git. Findings are collapsed by a stable key (the scan's location fingerprint, or the tool's own `partialFingerprints` in SARIF), so a flaw the model worded differently on another run is still the same finding, and the same file pushed twice stores once. Findings are cut into requests under the server's limits of 20 MB and 5,000 findings, and a request the server calls too large is halved and retried. Findings the declared scope marks out of scope are left out unless `--include-out-of-scope` is set.
+
+Every push carries one coverage record: the repository, when the scan finished, the tool and scanner versions, the scan scope and the scan status. A clean scan is pushed too, so the server can tell a repository that was tested and found clean from one that was never tested.
+
+Network errors, timeouts, 429 and 5xx replies are retried with exponential backoff. If the server stays unavailable, the rest of the run is written to a spool folder (`~/.0/findings-spool`, or `ZERO_FINDINGS_SPOOL_DIR`; set it to a persistent folder on throwaway runners) and the next push sends it first. A wrong key keeps the batch in the spool and is not retried. A reply that is not an ingest reply keeps the batch too, since sending it again is safe. A body the server refuses as invalid is set aside in `rejected/` inside the spool.
+
+By default the command exits 0 even when nothing was delivered, so an outage never fails a build. With `--strict` it exits 1 when anything was not delivered and 2 when the configuration is wrong. A bad `--retries` value exits 2. See [Collect findings from many repositories](/server-mode/#collect-findings-from-many-repositories) and [CI](/ci/).
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `file` | Yes | SARIF 2.1.0 file or `0security scan --format json` output |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--url <url>` | — | Findings server URL (default: ZERO_FINDINGS_URL); the key comes from ZERO_FINDINGS_API_KEY |
+| `--repo <owner/name>` | — | Repository label (default: the CI job's, else the clone's origin) |
+| `--source <label>` | — | Name of this CI system or machine (default: detected from the CI environment, else local-&lt;host&gt;) |
+| `--ref <ref>` | — | Branch or ref label (default: the CI job's, else the current branch) |
+| `--commit <sha>` | — | Commit label (default: the CI job's, else HEAD) |
+| `--scan-scope <label>` | — | How much was scanned, for the coverage record: for example full, diff or a folder (default: unspecified) |
+| `--spool-dir <dir>` | — | Where unsent batches wait for the next push (default: ZERO_FINDINGS_SPOOL_DIR, else ~/.0/findings-spool) |
+| `--retries <n>` | — | Retries per request after the first try, with exponential backoff (default 3, at most 10) |
+| `--strict` | — | Exit 1 when anything was not delivered (and 2 on a configuration problem); without it a failed push exits 0 |
+| `--include-out-of-scope` | — | Also send findings the declared scope labelled out of scope; they are skipped by default |
+| `--allow-insecure-http` | — | Allow sending the key to an http:// URL that is not on this machine (default: refuse) |
 | `--format <format>` | `text` | Output: text or json |
 
 #### findings issues

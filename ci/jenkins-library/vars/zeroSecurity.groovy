@@ -15,12 +15,16 @@ def call(Map config = [:]) {
   }
   String credentialVariable = config.modelCredentialVariable ?: 'OPENAI_API_KEY'
   if (!(credentialVariable in ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GOOGLE_API_KEY', 'AWS_BEARER_TOKEN_BEDROCK'])) error('zeroSecurity: modelCredentialVariable must be OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY or AWS_BEARER_TOKEN_BEDROCK')
+  // Optional: also push the report to your shared findings server. findingsUrl is its https URL; findingsCredential is a Jenkins secret
+  // text credential holding a write:findings key. A failed push never fails the build unless findingsStrict is true.
+  if (config.findingsUrl && !(config.findingsUrl.toString() ==~ /https?:\/\/[A-Za-z0-9._:\/-]+/)) error('zeroSecurity: findingsUrl must be an http(s) URL')
+  if (config.findingsUrl && !config.findingsCredential) error('zeroSecurity: findingsUrl needs findingsCredential')
   String scanNode = ''
   String stashName = "zero-security-${env.BUILD_NUMBER}"
   node(config.scanLabel) {
     scanNode = env.NODE_NAME
     checkout scm
-    withEnv(["VERSION=${version}", "ZEROCI_BASE_BRANCH=${config.baseBranch ?: env.CHANGE_TARGET ?: ''}", "ZEROCI_PREPASS_ONLY=${config.prepassOnly ? '1' : '0'}", "ZEROCI_TARGET=${config.target ?: '.'}", "ZEROCI_BUDGET=${config.budget ?: '3'}", "ZEROCI_FAIL_ON=${config.failOn ?: 'high'}", 'BITBUCKET_TOKEN=', 'DO_NOT_TRACK=1']) {
+    withEnv(["VERSION=${version}", "ZEROCI_BASE_BRANCH=${config.baseBranch ?: env.CHANGE_TARGET ?: ''}", "ZEROCI_PREPASS_ONLY=${config.prepassOnly ? '1' : '0'}", "ZEROCI_TARGET=${config.target ?: '.'}", "ZEROCI_BUDGET=${config.budget ?: '3'}", "ZEROCI_FAIL_ON=${config.failOn ?: 'high'}", 'BITBUCKET_TOKEN=', 'ZERO_FINDINGS_API_KEY=', 'DO_NOT_TRACK=1']) {
       String tools = pwd(tmp: true)
       dir(tools) {
         writeFile file: 'install.sh', text: libraryResource('0security/install.sh')
@@ -54,8 +58,8 @@ def call(Map config = [:]) {
         unstash stashName
         writeFile file: 'install.sh', text: libraryResource('0security/install.sh')
         writeFile file: '0-ci-publish.sh', text: libraryResource('0security/0-ci-publish.sh')
-        withEnv(["VERSION=${version}", "ZEROCI_REPO=${config.repo}", "ZEROCI_UPLOAD_TO=${config.platform ?: 'bitbucket-dc'}", "BITBUCKET_URL=${config.bitbucketUrl ?: ''}", 'OPENAI_API_KEY=', 'ANTHROPIC_API_KEY=', 'GOOGLE_API_KEY=', 'AWS_BEARER_TOKEN_BEDROCK=', 'DO_NOT_TRACK=1']) {
-          withCredentials([string(credentialsId: config.bitbucketCredential, variable: 'BITBUCKET_TOKEN')]) {
+        withEnv(["VERSION=${version}", "ZEROCI_REPO=${config.repo}", "ZEROCI_UPLOAD_TO=${config.platform ?: 'bitbucket-dc'}", "BITBUCKET_URL=${config.bitbucketUrl ?: ''}", "ZERO_FINDINGS_URL=${config.findingsUrl ?: ''}", "ZEROCI_FINDINGS_STRICT=${config.findingsStrict ? '1' : ''}", "ZEROCI_SCAN_SCOPE=${config.scanScope ?: 'diff'}", 'OPENAI_API_KEY=', 'ANTHROPIC_API_KEY=', 'GOOGLE_API_KEY=', 'AWS_BEARER_TOKEN_BEDROCK=', 'DO_NOT_TRACK=1']) {
+          Closure runPublish = {
             sh '''
               set -eu
               for artifact in scan.json scan.exit scan.commit; do
@@ -66,6 +70,13 @@ def call(Map config = [:]) {
               RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh
               sh 0-ci-publish.sh
             '''
+          }
+          withCredentials([string(credentialsId: config.bitbucketCredential, variable: 'BITBUCKET_TOKEN')]) {
+            if (config.findingsCredential) {
+              withCredentials([string(credentialsId: config.findingsCredential, variable: 'ZERO_FINDINGS_API_KEY')]) { runPublish() }
+            } else {
+              runPublish()
+            }
           }
         }
       } finally { deleteDir() }
