@@ -16,9 +16,14 @@ name: "0: Release"
 # and nightly on main, so a broken binary shows up days before tag time.
 
 on:
+  # Branch pushes used to start a four-binary dry run whenever a feature touched
+  # commands/index.ts, about two dozen an hour. It now runs on main and tags; run
+  # it by hand (workflow_dispatch with dry_run) for a branch that changes how the
+  # binaries are built. No pull_request trigger: this file references the release
+  # keys and scripts/docker-telemetry-embed.test.mjs forbids that on pull requests.
   push:
     tags: ["v*"]
-    branches: ["**"]
+    branches: ["main"]
     paths:
       - ".github/workflows/release.yml"
       - "packages/cli/package.json"
