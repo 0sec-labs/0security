@@ -29,12 +29,12 @@ Set `DO_NOT_TRACK=1` to stop every other automatic call, and limit the traffic t
 Clone the repository and start the console:
 
 ```bash
-git clone --depth 1 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
+git clone --depth 1 --branch v0.47.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
 cp .env.example .env
 docker compose up -d
 ```
 
-Edit `.env` before `docker compose up`. Set `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`, and uncomment the provider settings from the next section. Without a provider key the console starts but no scan can run. Open `http://127.0.0.1:48123` and enter the token. To reach the console from another machine, see [Server mode and Docker](/server-mode/#start-it).
+`--branch v0.47.0` checks out the release you are trialling; without it you get the tip of `main`. Edit `.env` before `docker compose up`, and set `ZERO_IMAGE_TAG=v0.47.0` in it so the image matches (see [Tags](/server-mode/#one-shot-prompts)). Set `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`, and uncomment the provider settings from the next section. Without a provider key the console starts but no scan can run. Open `http://127.0.0.1:48123` and enter the token. To reach the console from another machine, see [Server mode and Docker](/server-mode/#start-it).
 
 ## Start with Helm
 
@@ -56,7 +56,7 @@ kubectl port-forward svc/zero-zero 48123:80 -n zero
 
 The chart's default volume is 20Gi, which is below the 30 GB minimum, so the command sets `persistence.size`. Telemetry is on by default; add `DO_NOT_TRACK=1` under `extraEnv` to turn it off. For ingress, TLS and the other values, see [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
 
-If `docker compose pull` fails on Apple Silicon or another arm64 machine with `no matching manifest for linux/arm64/v8`, your image tag was published before multi-architecture images. Pull the amd64 image, which runs under emulation: set `DOCKER_DEFAULT_PLATFORM=linux/amd64` in the shell, or run `docker pull --platform linux/amd64 ghcr.io/0sec-labs/0security:latest`. Current releases and the nightly `edge` image list both `linux/amd64` and `linux/arm64`; check with `docker buildx imagetools inspect ghcr.io/0sec-labs/0security:edge`.
+If `docker compose pull` fails on Apple Silicon or another arm64 machine with `no matching manifest for linux/arm64/v8`, your image tag is amd64 only. The `v0.47.0` image is: its release workflow built `linux/amd64` alone. Pull the amd64 image, which runs under emulation: set `DOCKER_DEFAULT_PLATFORM=linux/amd64` in the shell, or run `docker pull --platform linux/amd64 ghcr.io/0sec-labs/0security:v0.47.0`. The nightly `edge` image lists both `linux/amd64` and `linux/arm64`, and the release workflow on `main` is set up to publish both for later releases; check any tag with `docker buildx imagetools inspect ghcr.io/0sec-labs/0security:edge`.
 
 ## Connect an OpenAI-compatible endpoint
 
@@ -102,7 +102,7 @@ This takes about five minutes. It checks the model connection before you scan an
 
 `doctor` checks the machine and the engine. The prompt makes one model request. If it answers, the provider, credentials and model work. If it fails with an access error, check the model ID, the region and the IAM resources first. This is the same for an OpenAI-compatible endpoint and for Bedrock, and it costs a fraction of a cent, so run it before a long scan.
 
-In Docker, the one-command version is:
+In Docker, the one-command version is below. `doctor` in the container reports the OS sandbox as unavailable because the image has no `bwrap`. That sandbox only confines extension scripts and MCP servers (see [Sandboxing](/extensions/#sandboxing)); a scan does not need it, but an extension that requires it will not run in the container.
 
 ```bash
 docker compose exec zero 0security -p "Reply with the single word ready"
@@ -121,7 +121,7 @@ export BITBUCKET_TOKEN=...
 0security sentinels bitbucket doctor --platform dc --repo PROJECT/repo --url https://bitbucket.example.com --checkout ~/code/repo
 ```
 
-0 sends the Bitbucket token as a bearer token. App passwords and email-and-token basic authentication do not work. The pull request is fetched with git, not with the token. Git uses the machine's own credentials, and `BITBUCKET_TOKEN` never reaches it. In a container, mount a clone whose `origin` is the Bitbucket repository, read-only, and give git credentials yourself. `sentinels bitbucket doctor` checks this with `--checkout`.
+0 sends the Bitbucket token as a bearer token. App passwords and email-and-token basic authentication do not work. The pull request is fetched with git, not with the token. Git uses the machine's own credentials, and `BITBUCKET_TOKEN` never reaches it. In a container, mount a clone whose `origin` is the Bitbucket repository, read-only, and give git credentials yourself. If the mounted files belong to another user than the container's, git refuses them with `dubious ownership`, and `scan --diff` then wrongly says the branch "is not a git ref". Fix it with `git config --global --add safe.directory /path/in/container`, or make the clone owned by the container's user. `sentinels bitbucket doctor` checks this with `--checkout`.
 
 For GitHub, the token or `gh` login needs the access each feature uses:
 
@@ -138,7 +138,7 @@ This is the path for a security engineer who wants to judge 0 on a repository of
 
 Prerequisites:
 
-- A machine sized as above, with 0 installed and a model provider set up from one of the sections above. The [smoke test](#run-the-smoke-test) must pass.
+- A machine sized as above, with 0 installed (a [signed, pinned install](/#install-a-specific-version); see [Verify a release](/self-hosting/#verify-a-release)) and a model provider set up from one of the sections above. The [smoke test](#run-the-smoke-test) must pass.
 - A model budget of about $6 for a 40,000-line repository, and a spending cap at your provider.
 - A checkout of the repository on a clean branch. Use a public project such as WebGoat at a pinned commit (35,209 Java lines) if you do not want to use your own code yet:
 
@@ -153,10 +153,10 @@ Step 1: check the size of the work. `--plan` lists the entry points, the batches
 0security scan . --plan
 ```
 
-Step 2: the first command. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 120 seconds divided by `--concurrency`, so a first run of this size is not cut off while it makes progress. With `--concurrency` above 1, the scan lowers the concurrency by one after 3 transient failures among the last 6 attempts, and raises it again after 4 reviewed batches in a row.
+Step 2: the first command. It uses `--concurrency 1` because in v0.47.0 a run with `--concurrency 3` failed some batches with `Invalid console request payload.`; a fix for higher concurrency is in progress. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 120 seconds divided by `--concurrency`, so a first run of this size is not cut off while it makes progress. With `--concurrency` above 1, the scan lowers the concurrency by one after 3 transient failures among the last 6 attempts, and raises it again after 4 reviewed batches in a row.
 
 ```bash
-0security scan . --batches on --concurrency 3 --budget 6 --format json -o first.json
+0security scan . --batches on --concurrency 1 --budget 6 --format json -o first.json
 ```
 
 Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 means the scan did not fail but covers only the batches it reviewed. The last line of a partial batched scan is the exact command that continues it; copy it. Exit code 130 (SIGINT) or 143 (SIGTERM) means you interrupted the scan: it wrote a partial report and printed one `scan interrupted ... resume with: <command>` line. Any other non-zero exit code is a failure. The line before says why it stopped: the time limit, the budget, a batch ceiling, a failed batch or an interrupt. See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
@@ -164,24 +164,24 @@ Step 3: find out whether it finished. Read the last line and the exit code. Exit
 Step 4: the resume command, if the last line gave you one. A first run of 35,000 to 40,000 lines may need none or one:
 
 ```bash
-0security scan . --resume latest --batches on --concurrency 3 --budget 6 --format json -o second.json
+0security scan . --resume latest --batches on --concurrency 1 --budget 6 --format json -o second.json
 ```
 
 Batches already reviewed are not run or paid for again. Repeat until the exit code is 0 or you are happy with the coverage. Entry points are reviewed first, so a partial result already covers the most exposed code.
 
-Step 5: export SARIF for your tools. The scan id is on the last lines of the run (for example `scan-0d2a7c47`):
+Step 5: export SARIF for your tools. Ask the scan for it:
 
 ```bash
-0security findings export --scan scan-0d2a7c47 --format sarif -o scan.sarif
+0security scan . --resume latest --batches on --concurrency 1 --budget 6 --format sarif -o scan.sarif
 ```
 
-You can also pass `--format sarif -o scan.sarif` to the scan itself.
+Batches already reviewed are not run again, so this only writes the report. In v0.47.0, `findings export --scan` does not accept the scan id (`scan-0d2a7c47`) or `latest`: it prints `Scan not found.` It takes a thread id and exports only that thread's findings, not the whole batched scan. A later change on `main` makes `--scan` accept a scan id and merge all its batches; use it only after you upgrade to a release that has it.
 
 `--format` takes json, md, sarif, html or pdf. Use json for the agent's verdicts and guidance.
 
 ### What to expect
 
-On WebGoat (35,209 lines, `gpt-6-luna`, 2026-12-01, one run) the audit took about 60 minutes in two commands, one of them `--resume`, and about $4.88 for 49 of 58 batches. A full run extrapolates to about $5.8. Juice Shop (23,278 lines) took 18.4 minutes and $1.80 for 9 of 22 batches. Cost per 10,000 lines reviewed was about $1.1 to $1.4. Your numbers will differ with the model, the rate limits and your network. See [Plan the cost of a large estate](/cost/) for the conditions and a table for choosing a budget. Bedrock costs and speed differ.
+Measured on 2026-12-01 with `gpt-6-luna`, one run each, so treat these as rough. A small sample of 19 files (about 1,500 lines of WebGoat) took 8 minutes 26 seconds at `--concurrency 1` and cost $0.09. The whole of WebGoat (35,209 lines) took about 12 to 30 minutes at `--concurrency` 3 to 8 and cost about $1 to $1.8. `--plan` shows the cost range for your own repository before you spend anything, and the time depends mostly on the rate limit of your model endpoint. At `--concurrency 1` expect a longer run than those larger-concurrency figures. See [Plan the cost of a large estate](/cost/) for the conditions and a table for choosing a budget. Bedrock costs and speed differ.
 
 ### How to judge the results
 
