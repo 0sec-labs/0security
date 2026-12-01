@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchBudget, BATCH_CONCURRENCY_CEILING, DEFAULT_MAX_BATCH_CONCURRENCY, isRetryable, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, retryDelayMs, runBatches, type BatchOutcome, type LedgerPort } from "./scan-batches.js";
+import { batchBudget, BATCH_CONCURRENCY_CEILING, CEILING_REASON, defaultBatchCeiling, DEFAULT_MAX_BATCH_CONCURRENCY, isRetryable, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, retryDelayMs, runBatches, type BatchOutcome, type LedgerPort } from "./scan-batches.js";
 
 const batches = (count: number) => Array.from({ length: count }, (_, index) => ({ index, units: [{ id: `u${index}`, kind: "http-route" as const, path: `f${index}.js`, startLine: 1 }] }));
 const ok = (cost = 0.1): BatchOutcome => ({ threadId: "t", reviewed: true, costUsd: cost, budgetExhausted: false, timedOut: false, failed: false });
@@ -15,11 +15,16 @@ function ledger() {
 }
 
 describe("batchBudget", () => {
-  it("shares what is left between the batches not yet started, with a floor, never above what is left", () => {
-    expect(batchBudget(5, 4)).toBe(1.25);
-    expect(batchBudget(0.1, 10)).toBe(MIN_BATCH_BUDGET_USD);
-    expect(batchBudget(0.03, 2)).toBe(0.03);
-    expect(batchBudget(5, 0)).toBe(5);
+  it("lets a batch use whatever the pool has left, up to the per-batch ceiling", () => {
+    expect(batchBudget(5, 1.25)).toBe(1.25);
+    expect(batchBudget(0.6, 1.25)).toBe(0.6);
+    expect(batchBudget(-1, 1)).toBe(0);
+  });
+  it("defaults the ceiling to half the budget, less with more batches at once, never below a quarter", () => {
+    expect(defaultBatchCeiling(4, 1)).toBe(2);
+    expect(defaultBatchCeiling(4, 2)).toBe(2);
+    expect(defaultBatchCeiling(3, 3)).toBeCloseTo(1, 5);
+    expect(defaultBatchCeiling(4, 8)).toBe(1);
   });
 });
 
@@ -28,17 +33,51 @@ describe("runBatches", () => {
     const { port, marks } = ledger();
     const outcomes: BatchOutcome[] = [ok(), { ...ok(), reviewed: false, budgetExhausted: true }, { ...ok(), reviewed: false, failed: true, error: "boom" }, ok()];
     const result = await runBatches({ batches: batches(4), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, run: async batch => outcomes[batch.index]! });
-    expect(marks.map(([, status, reason]) => `${status}${reason ? `:${reason}` : ""}`)).toEqual(["reviewed", "pending:budget", "pending:thread failed", "reviewed"]);
-    expect(result.budgetHit).toBe(true);
+    // $10 pool: a thread that stopped at its own ceiling after $0.10 did not use the budget up, so the reason is the ceiling.
+    expect(marks.map(([, status, reason]) => `${status}${reason ? `:${reason}` : ""}`)).toEqual(["reviewed", `pending:${CEILING_REASON}`, "pending:thread failed", "reviewed"]);
+    expect(result.budgetHit).toBe(false);
+    expect(result.ceilingHits).toEqual([2]);
     expect(result.stopped).toBeUndefined();
   });
 
-  it("gives each batch a share of the remaining budget, not the whole of it", async () => {
+  it("pools the budget: every batch may use what is left, up to the ceiling, not an even slice", async () => {
     const { port } = ledger();
     const given: number[] = [];
     await runBatches({ batches: batches(4), ledger: port, scanId: "s", budgetUsd: 2, deadline: Infinity, concurrency: 1, run: async (_batch, budget) => { given.push(budget); return ok(0.1); } });
-    // 2/4, then 1.9/3, 1.8/2, 1.7/1: unused budget rolls on to later batches.
-    expect(given.map(value => Number(value.toFixed(3)))).toEqual([0.5, 0.633, 0.9, 1.7]);
+    // The default ceiling is half of $2; the pool is $2 - spent, so all four may use $1.
+    expect(given.map(value => Number(value.toFixed(3)))).toEqual([1, 1, 1, 1]);
+  });
+
+  it("lets a heavy batch use far more than an even slice when the others are cheap", async () => {
+    const { port } = ledger();
+    const given: number[] = [];
+    const cost = [0.05, 0.05, 1.4, 0.05];
+    const result = await runBatches({ batches: batches(4), ledger: port, scanId: "s", budgetUsd: 2, deadline: Infinity, concurrency: 1, batchCeilingUsd: 1.5, run: async (batch, budget) => { given.push(budget); return ok(cost[batch.index]!); } });
+    expect(given[2]).toBeCloseTo(1.5, 5);
+    expect(result.outcomes.every(item => item.outcome.reviewed)).toBe(true);
+    expect(result.perBatch.map(item => item.spentUsd)).toEqual([0.05, 0.05, 1.4, 0.05]);
+  });
+
+  it("does not drop batches while budget remains, and a batch at its ceiling is not reported as the budget", async () => {
+    const { port, marks } = ledger();
+    const result = await runBatches({ batches: batches(5), ledger: port, scanId: "s", budgetUsd: 10, deadline: Infinity, concurrency: 1, batchCeilingUsd: 0.3, run: async batch => (batch.index === 1 ? { ...ok(0.3), reviewed: false, budgetExhausted: true } : ok(0.1)) });
+    expect(result.outcomes).toHaveLength(5);
+    expect(result.budgetHit).toBe(false);
+    expect(result.stopped).toBeUndefined();
+    expect(result.ceilingHits).toEqual([2]);
+    expect(result.perBatch[1]).toMatchObject({ batch: 2, spentUsd: 0.3, allowedUsd: 0.3, ceilingHit: true });
+    expect(marks[1]).toEqual([["u1"], "pending", CEILING_REASON]);
+    expect(result.spentUsd).toBeCloseTo(0.7, 5);
+  });
+
+  it("says the budget stopped the scan only when the pool is used up", async () => {
+    const { port } = ledger();
+    const result = await runBatches({ batches: batches(5), ledger: port, scanId: "s", budgetUsd: 1, deadline: Infinity, concurrency: 1, run: async () => ({ ...ok(0.5), reviewed: false, budgetExhausted: true }) });
+    // The first batch is allowed $0.5 (half), stops there: the pool still has $0.5, so it is a ceiling hit, and the second spends the rest.
+    expect(result.ceilingHits).toEqual([1]);
+    expect(result.budgetHit).toBe(true);
+    expect(result.spentUsd).toBeCloseTo(1, 5);
+    expect(result.perBatch.map(item => item.ceilingHit ?? false)).toEqual([true, false]);
   });
 
   it("stops at the budget and leaves the rest pending with that reason", async () => {
@@ -75,8 +114,9 @@ describe("runBatches", () => {
     const given: number[] = [];
     await runBatches({ batches: batches(6), ledger: port, scanId: "s", budgetUsd: 3, deadline: Infinity, concurrency: 3, run: async (_batch, budget) => { given.push(budget); peak = Math.max(peak, ++running); await new Promise(resolve => setTimeout(resolve, 5)); running--; return ok(0.05); } });
     expect(peak).toBe(3);
-    // Three start together: 3/6, then (3-0.5)/5, then (3-0.5-0.5)/4; their sum stays within the total.
+    // Three start together, each up to the ceiling (a third of $3); their sum stays within the total.
     expect(given.slice(0, 3).reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(3);
+    expect(given.every(value => value <= 3 / 3 + 1e-9)).toBe(true);
   });
 
   it("records every thread it starts", async () => {

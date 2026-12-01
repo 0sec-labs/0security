@@ -97,6 +97,10 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   /** Totals of the helper threads of every batch, so delegated work is part of the coverage; the list is in the report's `children`. */
   children?: Omit<ScanChildren, "items" | "omitted">;
 
+  /** Batches that are not reviewed and why (units counted by the most common reason of the batch). Batch numbers start at 1. */
+  notReviewed?: Array<{ batch: number; units: number; reason: string }>;
+  /** What this run spent of the budget pool, and what each batch drew from it. Costs are null when a thread did not report one. */
+  budget?: { totalUsd: number; spentUsd: number; remainingUsd: number; batchCeilingUsd: number; perBatch: Array<{ batch: number; spentUsd: number | null; allowedUsd: number; attempts: number; ceilingHit?: boolean }> };
   /** The first units not reached (at most 100). */
   pendingUnits: Array<{ kind: string; path: string; startLine?: number; name?: string; reason?: string }>;
   /** What stopped the scan, when it ended with units pending: the budget, the time limit or failed batches. */

@@ -4,6 +4,7 @@ import "./crash-capture-install.js";
 import { Command } from "commander";
 import { pathToFileURL } from "node:url";
 import chalk from "chalk";
+import { exitWhenOrphaned } from "./child-lifecycle.js";
 import { VERSION } from "@0/engine/shared";
 import {
   analyticsPipeline,
@@ -158,6 +159,9 @@ async function showWebConsole(): Promise<void> {
   analyticsPipeline.recordStartup({ command: "web" });
   await program.parseAsync(["web"], { from: "user" });
 }
+
+// A console a scan started for itself stops when that scan's process is gone, so its workers stop spending.
+exitWhenOrphaned();
 
 // Debounce timers are unreferenced; flush the final batch of a short-lived
 // command before natural process exit. Hard termination remains best-effort.
