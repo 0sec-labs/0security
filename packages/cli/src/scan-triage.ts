@@ -10,7 +10,7 @@
  * - `--triage-min 0` skips nothing.
  * The model call is a function (`TriageModel`) so the stage is tested without a model.
  */
-import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { Batch, InventoryUnit } from "@0/engine";
 import { neutraliseDelimiters } from "@0/engine/shared";
@@ -82,12 +82,23 @@ export function triageBudget(options: TriageOptions, scanBudgetUsd: number): num
 
 export interface TriageLead { path?: string | undefined; ruleId: string; title: string }
 
-function headOf(folder: string, relative: string, startLine: number | undefined): { head: string; size: number } {
+/** The real path of a file of the folder, or undefined when it is not a regular file that resolves inside the folder (a symlink out of it, a missing file). Nothing is statted or read before this passes. */
+function insideFolder(folder: string, relative: string): string | undefined {
   try {
     const root = realpathSync(folder);
-    const real = realpathSync(join(root, relative));
-    // A path that resolves outside the folder (a symlink) is not read.
-    if (real !== root && !real.startsWith(root + sep)) return { head: "", size: 0 };
+    const link = join(root, relative);
+    if (lstatSync(link).isSymbolicLink()) { const target = realpathSync(link); if (target !== root && !target.startsWith(root + sep)) return undefined; }
+    const real = realpathSync(link);
+    if (real !== root && !real.startsWith(root + sep)) return undefined;
+    return statSync(real).isFile() ? real : undefined;
+  } catch { return undefined; }
+}
+
+/** Whether every file of the unit resolves inside the folder. A unit that fails this sends no size and no text, and is never skipped. */
+export const unitReadable = (unit: InventoryUnit, folder: string): boolean => (unit.files ?? [unit.path]).every(file => insideFolder(folder, file) !== undefined);
+
+function headOf(real: string, startLine: number | undefined): { head: string; size: number } {
+  try {
     const fd = openSync(real, "r");
     try {
       const { size } = fstatSync(fd);
@@ -100,14 +111,16 @@ function headOf(folder: string, relative: string, startLine: number | undefined)
   } catch { return { head: "", size: 0 }; }
 }
 
-/** One unit as the model sees it, trimmed to the hard cap. The repository's text is untrusted: it is neutralised, then cut. */
+/** One unit as the model sees it, trimmed to the hard cap. The repository's text is untrusted: it is neutralised, then cut. A unit with a file outside the folder gets its header only, with no size or text. */
 export function unitText(index: number, unit: InventoryUnit, folder: string, leads: readonly TriageLead[]): string {
   const files = unit.files ?? [unit.path];
-  const first = headOf(folder, files[0] ?? unit.path, unit.startLine);
-  const size = files.length === 1 ? first.size : files.reduce((sum, file) => { try { return sum + statSync(join(folder, file)).size; } catch { return sum; } }, 0);
+  const reals = files.map(file => insideFolder(folder, file));
+  const readable = reals.every(real => real !== undefined);
+  const first = readable && reals[0] ? headOf(reals[0], unit.startLine) : { head: "", size: 0 };
+  const size = !readable ? undefined : files.length === 1 ? first.size : reals.reduce((sum, real) => sum + (real ? statSync(real).size : 0), 0);
   const own = leads.filter(lead => lead.path !== undefined && files.includes(lead.path)).slice(0, MAX_LEADS_PER_UNIT);
   const raw = [
-    `u${index} kind=${unit.kind} path=${unit.path}${unit.startLine ? `:${unit.startLine}` : ""}${unit.name ? ` name=${unit.name.replace(/\s+/g, " ").slice(0, 80)}` : ""} files=${files.length} bytes=${size}`,
+    `u${index} kind=${unit.kind} path=${unit.path}${unit.startLine ? `:${unit.startLine}` : ""}${unit.name ? ` name=${unit.name.replace(/\s+/g, " ").slice(0, 80)}` : ""} files=${files.length}${size === undefined ? " path not readable" : ` bytes=${size}`}`,
     ...own.map(lead => `lead: ${lead.ruleId} ${lead.title.replace(/\s+/g, " ").slice(0, 100)}`),
     ...(first.head ? ["head:", first.head] : []),
   ].join("\n");
@@ -164,7 +177,7 @@ export interface TriageReply { text: string; costUsd?: number | undefined; refus
 /** One model call. `ceilingUsd` is what the call may still spend. Replaced by a fake in tests. */
 export type TriageModel = (prompt: string, ceilingUsd: number) => Promise<TriageReply>;
 
-export type KeptReason = "high-risk kind" | "pre-pass lead" | "not scored";
+export type KeptReason = "high-risk kind" | "pre-pass lead" | "not scored" | "path not readable";
 export interface TriageDecision { unitId: string; kind: string; path: string; startLine?: number | undefined; score?: number | undefined; model: string; skipped: boolean; kept?: KeptReason | undefined }
 
 export type TriageResult =
@@ -214,6 +227,8 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
     const score = scores.get(unit.id);
     if (score === undefined) return { ...base, skipped: false, kept: "not scored" };
     if (score >= input.min) return { ...base, score, skipped: false };
+    // The model saw no size or text for this unit: a low score says nothing, so it is kept whatever --triage-skip-high-risk says.
+    if (!unitReadable(unit, input.folder)) return { ...base, score, skipped: false, kept: "path not readable" };
     const kept: KeptReason | undefined = input.skipHighRisk ? undefined : HIGH_RISK_KINDS.has(unit.kind) ? "high-risk kind" : withLead(unit) ? "pre-pass lead" : undefined;
     return { ...base, score, skipped: kept === undefined, ...(kept ? { kept } : {}) };
   });
@@ -250,7 +265,7 @@ export function triageSummary(result: Extract<TriageResult, { ok: true }>, min: 
   const where = (item: TriageDecision): string => `${item.path}${item.startLine ? `:${item.startLine}` : ""}`;
   return [
     `triage (model ${modelName}): ${decisions.length} unit${decisions.length === 1 ? "" : "s"} scored in ${result.calls} call${result.calls === 1 ? "" : "s"}, $${result.spentUsd.toFixed(4)} of the $${Number(budgetUsd.toFixed(4))} triage budget; scores ${tally}`,
-    `triage: ${skipped.length} skipped (score below ${min}); kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("not scored") ? `; ${keptBy("not scored")} not scored (triage budget spent)` : ""}. The rest are scanned highest score first.`,
+    `triage: ${skipped.length} skipped (score below ${min}); kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored (triage budget spent)` : ""}. The rest are scanned highest score first.`,
     ...skipped.slice(0, 25).map(item => `  skipped ${item.kind} ${where(item)} (score ${item.score})`),
     ...(skipped.length > 25 ? [`  ... and ${skipped.length - 25} more; \`--coverage\` lists them all`] : []),
     `triage is not benchmarked: its effect on recall is unmeasured. To scan everything, run again with --triage-min 0 (or without --triage).`,

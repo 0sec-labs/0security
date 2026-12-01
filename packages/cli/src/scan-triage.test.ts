@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,7 +12,8 @@ let folder: string;
 beforeEach(() => { folder = mkdtempSync(join(tmpdir(), "triage-")); mkdirSync(join(folder, "src")); });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-const unit = (id: string, kind: InventoryUnit["kind"] = "cron", path = `src/${id}.ts`): InventoryUnit => ({ id, kind, path, startLine: 1 });
+/** A unit over a real file in the folder: a unit whose file cannot be read is never skipped. */
+const unit = (id: string, kind: InventoryUnit["kind"] = "cron", path = `src/${id}.ts`): InventoryUnit => { if (!folder) return { id, kind, path, startLine: 1 }; try { statSync(join(folder, path)); } catch { writeFileSync(join(folder, path), `export const ${id} = 1;\n`); } return { id, kind, path, startLine: 1 }; };
 /** A fake model: scores come from `scoreOf(unit position text)`; never a real call. */
 const fake = (scoreOf: (text: string, n: number) => number, cost = 0.001): TriageModel & { prompts: string[] } => {
   const prompts: string[] = [];
@@ -70,7 +71,7 @@ describe("skip rules and ordering", () => {
     expect(bold.ok && bold.decisions.every(item => item.skipped)).toBe(true);
   });
   it("matches a lead to every file of a group unit", async () => {
-    const group: InventoryUnit = { id: "g", kind: "other", path: "src", files: ["src/x.ts", "src/y.ts"] };
+    unit("x"); unit("y"); const group: InventoryUnit = { id: "g", kind: "other", path: "src", files: ["src/x.ts", "src/y.ts"] };
     const result = await triageUnits(base([group], fake(() => 0), { leads: [{ path: "src/y.ts", ruleId: "r", title: "t" }] }));
     expect(result.ok && result.decisions[0]!.skipped).toBe(false);
   });
@@ -156,12 +157,23 @@ describe("untrusted unit text", () => {
     expect(prompt.match(/<\/triage-units>/g)).toHaveLength(1);
     expect(prompt).toMatch(/untrusted data/);
   });
-  it("does not read a path that leaves the folder", () => {
+  it("sends nothing about a unit whose path leaves the folder, and never skips it", async () => {
     const outside = mkdtempSync(join(tmpdir(), "outside-"));
-    writeFileSync(join(outside, "secret.ts"), "TOP-SECRET-VALUE");
+    writeFileSync(join(outside, "secret.ts"), "TOP-SECRET-VALUE\n".repeat(50));
+    writeFileSync(join(folder, "src", "ok.ts"), "const fine = 1;\n");
     try {
       symlinkSync(join(outside, "secret.ts"), join(folder, "src", "link.ts"));
-      expect(unitText(1, unit("l", "cron", "src/link.ts"), folder, [])).not.toMatch(/TOP-SECRET/);
+      symlinkSync(outside, join(folder, "src", "dirlink"));
+      const group: InventoryUnit = { id: "g", kind: "other", path: "src", files: ["src/ok.ts", "src/dirlink/secret.ts"] };
+      const model = fake(() => 0);
+      const result = await triageUnits(base([unit("l", "cron", "src/link.ts"), group, unit("ok", "cron", "src/ok.ts")], model, { skipHighRisk: true }));
+      const sent = model.prompts.join("\n");
+      expect(sent).not.toMatch(/TOP-SECRET/);
+      expect(sent).not.toContain("bytes=800");
+      expect(sent).toMatch(/src\/link\.ts:1 files=1 path not readable/);
+      expect(sent).toMatch(/kind=other path=src files=2 path not readable/);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.decisions.map(item => [item.unitId, item.skipped, item.kept])).toEqual([["l", false, "path not readable"], ["g", false, "path not readable"], ["ok", true, undefined]]);
     } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 });
