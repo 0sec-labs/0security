@@ -162,4 +162,15 @@ describe("issue-license --trial with a linked ledger", () => {
     expect(r.stdout).toBe("");
     expect(existsSync(target)).toBe(false);
   });
+
+  it("uses the very path it checked, so a .. after a link cannot make the checked and used paths differ", () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const key = join(out, "cli2.pem");
+    writeFileSync(key, privateKey.export({ type: "pkcs8", format: "pem" }) as string, { mode: 0o600 });
+    symlinkSync(join(wc, "sub", "deep"), join(out, "lnk2"));
+    const r = spawnSync(process.execPath, [tool, "--key", key, "--kid", "t1", "--trial", "--org", "X", "--ledger", `${out}/lnk2/../cli2-ledger.jsonl`], { encoding: "utf8", timeout: 15_000 });
+    expect(r.status).toBe(2);
+    expect(existsSync(join(wc, "sub", "cli2-ledger.jsonl"))).toBe(false);
+    expect(existsSync(join(out, "cli2-ledger.jsonl"))).toBe(false);
+  });
 });

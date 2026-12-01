@@ -92,7 +92,7 @@ export function resolveLedgerPath({ flag, env = process.env, keyFile }) {
   if (keyFile) assertOutsideRepo(keyFile, "the --key file");
   const path = flag || env?.[LEDGER_ENV] || defaultLedgerPath(keyFile);
   assertOutsideRepo(path, "the trial ledger");
-  return resolve(path);
+  return path; // the exact string that was checked is the one that is used
 }
 
 /**
