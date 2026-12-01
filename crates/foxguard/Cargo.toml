@@ -63,7 +63,7 @@ pep440_rs = "0.7"
 # Pure-Rust, no OpenSSL; used only to extract algorithm identity + public
 # metadata (never private-key bytes). See src/certscan.rs.
 x509-parser = "0.18"
-pem = "3"
+pem = "4"
 
 tree-sitter-ocaml = "0.25.0"
 tree-sitter-scala = "0.26.0"
