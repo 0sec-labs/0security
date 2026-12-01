@@ -3,30 +3,38 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChildRegistry, installChildCleanup, PARENT_PID_ENV, processAlive, spawnOwned, stopTree, watchParent } from "./child-lifecycle.js";
+import { ChildRegistry, groupAlive, installChildCleanup, PARENT_PID_ENV, processAlive, spawnOwned, stopTree, watchParent } from "./child-lifecycle.js";
 
 const posix = process.platform !== "win32";
 const dirs: string[] = [];
 const live: number[] = [];
+const fakeProc = (handlers: Map<string, () => void>) => ({ on: (name: string, fn: () => void) => { handlers.set(name, fn); return process; }, off: () => process, once: () => process }) as never;
 afterEach(() => {
   for (const pid of live.splice(0)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A fake console: it starts two fake workers that run until killed, writes every pid to a file, and ignores nothing. */
-function fakeConsole(): { script: string; pids: () => number[] } {
+type Mode = "plain" | "leader-exits-on-term" | "workers-ignore-term";
+/**
+ * A fake console: it starts two fake workers that run until killed and writes every pid to a file.
+ * plain: everything dies on SIGTERM. leader-exits-on-term: the leader exits at once on SIGTERM while its workers ignore
+ * SIGTERM. workers-ignore-term: only the workers ignore SIGTERM.
+ */
+function fakeConsole(mode: Mode = "plain"): { script: string; pids: () => number[] } {
   const dir = mkdtempSync(join(tmpdir(), "child-lifecycle-"));
   dirs.push(dir);
   const pidFile = join(dir, "pids");
   const script = join(dir, "console.mjs");
+  const ignore = mode !== "plain";
   writeFileSync(script, `
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(pidFile)}, process.pid + "\\n");
 for (let i = 0; i < 2; i++) {
-  const worker = spawn(process.execPath, ["-e", "require('fs').appendFileSync(process.argv[1], process.pid + '\\\\n'); setInterval(() => {}, 1000)", ${JSON.stringify(pidFile)}], { stdio: "ignore" });
+  const worker = spawn(process.execPath, ["-e", ${JSON.stringify(`${ignore ? "process.on('SIGTERM', () => {});" : ""}require('fs').appendFileSync(process.argv[1], process.pid + '\\n'); setInterval(() => {}, 1000)`)}, ${JSON.stringify(pidFile)}], { stdio: "ignore" });
   worker.unref();
 }
+${mode === "leader-exits-on-term" ? "process.on('SIGTERM', () => process.exit(0));" : ""}
 setInterval(() => {}, 1000);
 `);
   return { script, pids: () => { try { return readFileSync(pidFile, "utf8").trim().split("\n").filter(Boolean).map(Number); } catch { return []; } } };
@@ -40,14 +48,14 @@ async function until(check: () => boolean, ms = 8000): Promise<void> {
 describe.skipIf(!posix)("the scan owns its children", () => {
   it("stops the console and every worker below it with one signal to the group", async () => {
     const fake = fakeConsole();
-    const registry = new ChildRegistry();
+    const registry = new ChildRegistry(500);
     const child = spawnOwned(process.execPath, [fake.script], { stdio: "ignore" }, registry);
     await until(() => fake.pids().length === 3);
     const pids = fake.pids();
     live.push(...pids);
     expect(pids.every(processAlive)).toBe(true);
     expect(registry.size).toBe(1);
-    stopTree(child, 500);
+    stopTree(child, registry);
     await until(() => pids.every(pid => !processAlive(pid)));
     await until(() => registry.size === 0);
   });
@@ -65,14 +73,14 @@ describe.skipIf(!posix)("the scan owns its children", () => {
   it("forwards SIGINT and SIGTERM to every group, then exits with 130 or 143", async () => {
     for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
       const fake = fakeConsole();
-      const registry = new ChildRegistry();
+      const registry = new ChildRegistry(500);
       spawnOwned(process.execPath, [fake.script], { stdio: "ignore" }, registry);
       await until(() => fake.pids().length === 3);
       const pids = fake.pids();
       live.push(...pids);
       const handlers = new Map<string, () => void>();
       const exit = vi.fn();
-      const dispose = installChildCleanup({ proc: { on: (name: string, fn: () => void) => { handlers.set(name, fn); return process; }, off: () => process, once: () => process } as never, exit, registry, graceMs: 2000 });
+      const dispose = installChildCleanup({ proc: fakeProc(handlers), exit, registry });
       handlers.get(signal)!();
       await until(() => exit.mock.calls.length > 0);
       expect(exit).toHaveBeenCalledWith(code);
@@ -85,17 +93,106 @@ describe.skipIf(!posix)("the scan owns its children", () => {
     const dir = mkdtempSync(join(tmpdir(), "child-lifecycle-"));
     dirs.push(dir);
     const pidFile = join(dir, "pid");
-    const registry = new ChildRegistry();
+    const registry = new ChildRegistry(300);
     spawnOwned(process.execPath, ["-e", `process.on('SIGTERM', () => {}); require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`], { stdio: "ignore" }, registry);
     await until(() => { try { return readFileSync(pidFile, "utf8").length > 0; } catch { return false; } });
     const pid = Number(readFileSync(pidFile, "utf8"));
     live.push(pid);
     const handlers = new Map<string, () => void>();
     const exit = vi.fn();
-    installChildCleanup({ proc: { on: (name: string, fn: () => void) => { handlers.set(name, fn); return process; }, off: () => process, once: () => process } as never, exit, registry, graceMs: 300 });
+    installChildCleanup({ proc: fakeProc(handlers), exit, registry });
     handlers.get("SIGTERM")!();
     await until(() => exit.mock.calls.length > 0);
     await until(() => !processAlive(pid));
+  });
+
+  it("waits for a worker that ignores SIGTERM after the leader exited, SIGKILLs its group after the grace period, and only then exits", async () => {
+    const fake = fakeConsole("leader-exits-on-term");
+    const registry = new ChildRegistry(600);
+    const leader = spawnOwned(process.execPath, [fake.script], { stdio: "ignore" }, registry);
+    await until(() => fake.pids().length === 3);
+    const pids = fake.pids();
+    live.push(...pids);
+    const workers = pids.slice(1);
+    const handlers = new Map<string, () => void>();
+    let exitedAt = 0;
+    const exit = vi.fn(() => { exitedAt = Date.now(); });
+    installChildCleanup({ proc: fakeProc(handlers), exit, registry, hardCapMs: 8000 });
+    const started = Date.now();
+    handlers.get("SIGTERM")!();
+    await new Promise(resolve => leader.once("exit", resolve));
+    // The leader is gone, the workers ignore SIGTERM: the scan must not have exited and the group is still tracked.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(exit).not.toHaveBeenCalled();
+    expect(workers.every(processAlive)).toBe(true);
+    expect(groupAlive(pids[0]!)).toBe(true);
+    await until(() => exit.mock.calls.length > 0);
+    expect(exitedAt - started).toBeGreaterThanOrEqual(500);
+    expect(workers.every(pid => !processAlive(pid))).toBe(true);
+    expect(registry.size).toBe(0);
+  });
+
+  it("kills the workers when the leader dies on its own while they keep running", async () => {
+    const fake = fakeConsole("workers-ignore-term");
+    const registry = new ChildRegistry(400);
+    spawnOwned(process.execPath, [fake.script], { stdio: "ignore" }, registry);
+    await until(() => fake.pids().length === 3);
+    const pids = fake.pids();
+    live.push(...pids);
+    process.kill(pids[0]!, "SIGKILL");
+    await until(() => pids.slice(1).every(pid => !processAlive(pid)));
+    await until(() => registry.size === 0);
+  });
+
+  it("exits at once when the group is already empty, or nothing is tracked", async () => {
+    const handlers = new Map<string, () => void>();
+    const none = vi.fn();
+    installChildCleanup({ proc: fakeProc(handlers), exit: none, registry: new ChildRegistry(100) });
+    handlers.get("SIGINT")!();
+    expect(none).toHaveBeenCalledWith(130);
+    const registry = new ChildRegistry(100);
+    const quick = spawnOwned(process.execPath, ["-e", ""], { stdio: "ignore" }, registry);
+    await new Promise(resolve => quick.once("exit", resolve));
+    await until(() => registry.size === 0);
+    const gone = vi.fn();
+    const more = new Map<string, () => void>();
+    installChildCleanup({ proc: fakeProc(more), exit: gone, registry });
+    more.get("SIGHUP")!();
+    expect(gone).toHaveBeenCalledWith(129);
+  });
+
+  it("handles repeated signals without a second wait or a hang, and exits once", async () => {
+    const fake = fakeConsole("workers-ignore-term");
+    const registry = new ChildRegistry(5000);
+    spawnOwned(process.execPath, [fake.script], { stdio: "ignore" }, registry);
+    await until(() => fake.pids().length === 3);
+    const pids = fake.pids();
+    live.push(...pids);
+    const handlers = new Map<string, () => void>();
+    const exit = vi.fn();
+    installChildCleanup({ proc: fakeProc(handlers), exit, registry, hardCapMs: 8000 });
+    handlers.get("SIGTERM")!();
+    handlers.get("SIGTERM")!();
+    handlers.get("SIGINT")!();
+    handlers.get("SIGINT")!();
+    // The second signal escalates to SIGKILL once, long before the 5 s grace period.
+    await until(() => exit.mock.calls.length > 0, 3000);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(exit).toHaveBeenCalledTimes(1);
+    expect(pids.every(pid => !processAlive(pid))).toBe(true);
+  });
+
+  it("after the hard cap kills what is left, names the leftover groups in a log line and exits", async () => {
+    const stuck = { size: 1, pids: () => [4242], terminateAll: vi.fn(), killAll: vi.fn() } as unknown as ChildRegistry;
+    const handlers = new Map<string, () => void>();
+    const exit = vi.fn();
+    const log = vi.fn();
+    installChildCleanup({ proc: fakeProc(handlers), exit, registry: stuck, hardCapMs: 120, log });
+    handlers.get("SIGTERM")!();
+    await until(() => exit.mock.calls.length > 0, 3000);
+    expect(exit).toHaveBeenCalledWith(143);
+    expect(log.mock.calls[0]![0]).toMatch(/group 4242.*SIGKILL/);
+    expect((stuck as unknown as { killAll: ReturnType<typeof vi.fn> }).killAll).toHaveBeenCalledWith("SIGKILL");
   });
 
   it("is not blocked by a child that already exited", () => {
