@@ -867,7 +867,9 @@ export class SentinelRunner {
    * the console gateway already runs every thread in the sandbox; otherwise the run is on the host and says so.
    */
   #executionNote(checkout: string | undefined, kind = "github-pr"): string {
-    const where = this.#executionProfile() === "smolvm" ? "Runs in the SmolVM sandbox." : "Runs on this host: no sandbox is enabled.";
+    const where = this.#executionProfile() === "smolvm" ? "Runs in the SmolVM sandbox."
+      : process.env.ZERO_SANDBOX_BACKEND?.trim().toLowerCase() === "smolvm" ? "The agent runs on this host; its verification steps run in an offline microVM guest, or fail, never on the host."
+      : "Runs on this host: no sandbox is enabled.";
     if (kind !== "github-pr") return `${where} ${checkout ? `Folder: the checked-out folder ${checkout}, in its current state (not necessarily the tagged or checked commit).` : "No local checkout of this repository was found, so the run only sees the event data."}`;
     return `${where} ${checkout ? `Folder: the checked-out folder ${checkout}.` : "No local checkout of this repository was found, so the run only sees the pull request diff."}`;
   }

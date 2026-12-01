@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { OciRunner, UNTRUSTED_GIT_BASE_CONFIG, isGitRepo, isPinnedImage, reproduceFinding, snapshotHead, untrustedGitConfig, type ContainerRunner } from "@0/engine";
+import { defaultContainerRunner, UNTRUSTED_GIT_BASE_CONFIG, isGitRepo, isPinnedImage, reproduceFinding, snapshotHead, untrustedGitConfig, type ContainerRunner } from "@0/engine";
 import { reproductionLine, type FindingReproduction, type ReproductionResult } from "@0/engine/shared";
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { resolveFindingId } from "../finding-id.js";
@@ -36,7 +36,7 @@ export interface ReproduceDeps {
 const defaults: ReproduceDeps = {
   out: (text) => process.stdout.write(`${text}\n`),
   err: (text) => process.stderr.write(`${text}\n`),
-  runner: () => new OciRunner(),
+  runner: () => defaultContainerRunner(),
   async head(folder) {
     if (!(await isGitRepo(folder))) return undefined;
     const commit = (await run("git", ["-C", folder, ...UNTRUSTED_GIT_BASE_CONFIG, "rev-parse", "HEAD"], { timeout: 10_000 })).stdout.trim();
