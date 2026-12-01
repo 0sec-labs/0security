@@ -13,7 +13,7 @@ function fixture({ files, entries, knownHosts = [], docs = "" }) {
   write("docs/src/content/docs/data-flow.md", docs);
   return root;
 }
-const entry = (id, file, destinations = []) => ({ id, class: "feature", enterprise: "blocked", destinations, files: [file], when: "", sent: "", disable: "" });
+const entry = (id, file, destinations = []) => ({ id, class: "feature", destinations, files: [file], when: "", sent: "", disable: "" });
 
 test("the real repository is registered and documented", () => {
   assert.deepEqual(checkInventory(), []);

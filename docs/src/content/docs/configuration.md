@@ -305,7 +305,7 @@ PostHog discards IP addresses, and 0security disables GeoIP lookup. To get a new
 
 Lifecycle events (this includes `scan_finished`) are not sent for `--help`, `--version`, `help`, shell completion, or the `config`, `reports` and `workbench` commands. They are also not sent in CI (`CI` set) or with machine output (`--json`, `--format json`, `ZERO_LOG_FORMAT=json`), because the notice is not shown there. To send them anyway, run `0security config set analyticsLevel usage`.
 
-`DO_NOT_TRACK=1` stops every event. So does `ZERO_NO_EGRESS=1`.
+`DO_NOT_TRACK=1` stops every event.
 
 
 ### What is never collected
@@ -335,12 +335,11 @@ A report contains the error class (for example `TypeError`), the 0security versi
 
 ### Opt out of telemetry
 
-`DO_NOT_TRACK=1` is the switch. `ZERO_NO_EGRESS=1` also turns telemetry off. Both beat every saved setting.
+`DO_NOT_TRACK=1` is the one environment switch. It beats every saved setting.
 
 | How | Effect |
 | --- | --- |
 | `DO_NOT_TRACK=1` | Turns off usage metrics, lifecycle events and crash reports. Any value except empty, `0`, `false` or `no` counts. An organization can set it for every operator, and it overrides each person's settings. |
-| `ZERO_NO_EGRESS=1` | No-egress mode. It turns off telemetry, lifecycle events, crash reports, update checks, model catalog and price lookups, web search, remote extension sources and the other third-party calls. Project settings cannot change it. `ZERO_ENTERPRISE=1` is an alias with the same effect. See [Data flow and no-egress mode](/data-flow/). |
 | `0security config set analyticsLevel off` | Turns off usage metrics and lifecycle events. |
 | `0security config set diagnosticReporting off` | Turns off crash reports. Use `ask` to review each one first. |
 | Browser app, Settings, Privacy | The same two switches. |
@@ -373,12 +372,12 @@ At startup, 0 checks GitHub for a newer release, at most once every 24 hours. Wh
 
 Only an explicit global choice moves the setting off `automatic`.
 
-The check runs only in an interactive terminal. It is skipped when `CI`, `ZERO_NO_UPDATE_CHECK` or `ZERO_OFFLINE` is set to a non-empty value other than `0` or `false`. Project settings cannot change the policy. Windows has no automatic installation, so download a release instead. A Windows install has a single `0.exe`, with no `0security` alias.
+The check runs only in an interactive terminal. It is skipped when `CI` or `DO_NOT_TRACK` is set to a non-empty value other than `0` or `false`. Project settings cannot change the policy. Windows has no automatic installation, so download a release instead. A Windows install has a single `0.exe`, with no `0security` alias.
 
 ```bash
 0security config doctor upgrade                    # install the latest release now
 0security config doctor upgrade --version v0.10.0  # pin a release
-env ZERO_NO_UPDATE_CHECK=1 0               # skip the check for one run
+env DO_NOT_TRACK=1 0               # skip the check for one run
 ```
 
 The upgrade runs the same `install.sh` as a fresh install. 0 rate limits repeated attempts for one release tag. It replaces the folder the running binary lives in when that folder is writable. Otherwise it installs to `~/.0/bin`. Override the folder with `--install-dir` or `ZERO_INSTALL_DIR`.

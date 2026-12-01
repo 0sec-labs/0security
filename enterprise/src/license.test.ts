@@ -273,6 +273,63 @@ function payload2(over: Partial<LicensePayloadV2> = {}): LicensePayloadV2 {
   };
 }
 
+describe("trial keys", () => {
+  const ISSUED = "2027-01-15T12:00:00Z";
+  const trialPayload = (over: Partial<LicensePayloadV2> = {}) =>
+    payload2({ plan: "trial", entitlements: { rbac: {}, ha: {} }, issuedAt: ISSUED, nbf: ISSUED, expires: "2027-02-14T12:00:00Z", trial: true, org: "example-org", ...over });
+  const lines = (token: string, now: Date) => formatLicenseStatus(licenseStatus({ ZERO_LICENSE: token }, now, KEYS));
+
+  it("reads the trial markers and reports 30 days left on a fresh key", () => {
+    const token = mint(trialPayload());
+    expect(verify(token)).toMatchObject({ ok: true, state: "valid" });
+    expect(licenseStatus({ ZERO_LICENSE: token }, NOW, KEYS)).toMatchObject({ trial: true, org: "example-org", trialExtended: false, daysLeft: 30 });
+    const out = lines(token, NOW);
+    expect(out[0]).toBe("License: trial, 30 days left");
+    expect(out).toContain("Organisation: example-org");
+    expect(lines(token, new Date("2027-02-13T13:00:00Z"))[0]).toBe("License: trial, 1 day left");
+    expect(lines(token, new Date("2027-02-14T11:59:59Z"))[0]).toBe("License: trial, 1 day left");
+  });
+
+  it("is not a trial without the marker, and v1 never is", () => {
+    expect(licenseStatus({ ZERO_LICENSE: mint(payload2()) }, NOW, KEYS)).toMatchObject({ trial: false, org: null, trialExtended: false });
+    expect(licenseStatus({ ZERO_LICENSE: mint(payload()) }, NOW, KEYS).trial).toBe(false);
+    expect(lines(mint(payload2()), NOW)[0]).toBe("License: valid");
+    expect(licenseStatus({ ZERO_LICENSE: mint({ ...payload2(), trial: "yes" }) }, NOW, KEYS).trial).toBe(false);
+  });
+
+  it("keeps the 30-day grace, then read-only, with the same rules as any key", () => {
+    const token = mint(trialPayload());
+    const env = { ZERO_LICENSE: token };
+    const exp = Date.parse("2027-02-14T12:00:00Z");
+    const inGrace = new Date(exp + 5 * DAY);
+    expect(lines(token, inGrace)[0]).toBe("License: trial, expired (grace)");
+    expect(lines(token, inGrace).join("\n")).toContain("Grace:");
+    expect(hasFeature("rbac", env, inGrace, KEYS)).toBe(true);
+    const past = new Date(exp + GRACE_DAYS * DAY);
+    expect(lines(token, past)[0]).toBe("License: trial, expired");
+    expect(lines(token, past).join("\n")).toContain("Reads, export and verification still work");
+    expect(featureMode("rbac", env, past, KEYS)).toBe("read-only");
+    expect(verify(token, past)).toMatchObject({ ok: false, state: "expired", features: ["rbac", "ha"] });
+  });
+
+  it("shows an extension and ignores trial detail it does not understand", () => {
+    const extended = mint(trialPayload({ expires: "2027-03-16T12:00:00Z", trialExtension: { reason: "review slipped", at: "2027-02-10T00:00:00Z" } }));
+    expect(licenseStatus({ ZERO_LICENSE: extended }, NOW, KEYS)).toMatchObject({ trialExtended: true, daysLeft: 60 });
+    expect(lines(extended, NOW)).toContain("Trial: extended once; no further extension.");
+    const odd = mint({ ...trialPayload(), trialExtension: "x", org: 5, futureField: [1] });
+    expect(verify(odd).ok).toBe(true);
+    expect(licenseStatus({ ZERO_LICENSE: odd }, NOW, KEYS)).toMatchObject({ trial: true, org: null, trialExtended: false });
+  });
+
+  it("verifies offline with the new fields stripped, as an older build would read it", () => {
+    // An older build never reads these names; removing them from the payload must not change the verdict.
+    const full = verify(mint(trialPayload({ trialExtension: { reason: "r", at: ISSUED } })));
+    const { trial: _t, org: _o, ...plain } = trialPayload();
+    const old = verify(mint(plain));
+    expect({ ok: old.ok, state: old.state, features: old.features, expires: old.expires }).toEqual({ ok: full.ok, state: full.state, features: full.features, expires: full.expires });
+  });
+});
+
 describe("license v2", () => {
   it("grants known entitlements with limits and ignores unknown ones", () => {
     const v = verify(mint(payload2()));

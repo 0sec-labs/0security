@@ -157,11 +157,6 @@ describe("no model, no network, no enterprise dependency", () => {
       expect(source, name).not.toMatch(/\bfetch\(|node:(?:http|https|net|tls|dns|child_process|worker_threads)|from "\.\.\/(?:runtime|cloud|hub|integrations)/);
     }
   });
-  it("works with ZERO_ENTERPRISE set", () => {
-    const before = process.env.ZERO_ENTERPRISE;
-    process.env.ZERO_ENTERPRISE = "1";
-    try { expect(scanAgentConfig(repo({ "CLAUDE.md": `a${cp(0x200b)}\n` })).findings).toHaveLength(1); } finally { if (before === undefined) delete process.env.ZERO_ENTERPRISE; else process.env.ZERO_ENTERPRISE = before; }
-  });
 });
 
 describe("sbom generate --ai finds launchers in more places", () => {

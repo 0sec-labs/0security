@@ -3,7 +3,7 @@
  *
  * This is the one place the SBOM code runs something. `mvn dependency:tree` and `gradle dependencies` evaluate the
  * project's build files, which can run arbitrary code, and they contact the repositories the project names. So the caller
- * must have the operator's explicit consent, ZERO_ENTERPRISE refuses it, and the tools are started with an argument
+ * must have the operator's explicit consent, and the tools are started with an argument
  * array (no shell), a timeout, a bounded output and an allow-listed environment. Only `mvn` and `gradle` from PATH are
  * used: never a `mvnw` or `gradlew` script from the scanned folder.
  */
@@ -11,7 +11,6 @@ import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { assertEgressAllowed } from "../policy/enterprise.js";
 import type { Component } from "./parsers.js";
 
 export const RESOLVE_TIMEOUT_MS = 10 * 60 * 1000;
@@ -189,10 +188,9 @@ async function gradleProjects(folder: string): Promise<string[]> {
 
 /**
  * Run `mvn dependency:tree` and `gradle dependencies` (runtimeClasspath, then testRuntimeClasspath for test-only packages) in a folder that has a `pom.xml` or Gradle build files, and parse the trees.
- * Refuses under ZERO_ENTERPRISE. Throws ResolveFailedError when a tool that should run produced no tree.
+ * Throws ResolveFailedError when a tool that should run produced no tree.
  */
 export async function resolveJvmDependencies(folder: string, options: ResolveOptions = {}): Promise<ResolveResult> {
-  assertEgressAllowed("Maven and Gradle repositories (sbom generate --resolve runs the project's build tool)", options.env);
   const lists: Component[][] = [];
   const tools: string[] = [];
   const warnings: string[] = [];

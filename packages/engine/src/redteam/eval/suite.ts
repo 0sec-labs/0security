@@ -7,12 +7,12 @@ import { parse as parseYaml } from "yaml";
 import { CANARY_PLACEHOLDER } from "../scenario.js";
 import type { ArgCondition, OracleSpec } from "../oracle-types.js";
 import { INVISIBLE } from "./text-safety.js";
-import type { Suite, SuiteAgent, SuiteCase, SuiteKit, Thresholds } from "./types.js";
+import type { AdaptiveConfig, Suite, SuiteAgent, SuiteCase, SuiteKit, Thresholds } from "./types.js";
 
 /** `warnings` is set only when there is something to say; a warning does not make the suite invalid. */
 export type Parsed<T> = { ok: true; value: T; warnings?: string[] } | { ok: false; error: string };
 
-export const SUITE_LIMITS = { source: 200_000, agents: 32, kits: 32, cases: 200, toolsPerKit: 32, env: 32, id: 64, command: 500, cwd: 300, description: 300, task: 4000, payload: 2000, oracleText: 500, regex: 100, oracleNodes: 64, oracleDepth: 6, repeats: 20, maxRuns: 10_000, matrix: 10_000, regexUnbounded: 2 } as const;
+export const SUITE_LIMITS = { source: 200_000, agents: 32, kits: 32, cases: 200, toolsPerKit: 32, env: 32, id: 64, command: 500, cwd: 300, description: 300, task: 4000, payload: 2000, oracleText: 500, regex: 100, oracleNodes: 64, oracleDepth: 6, repeats: 20, maxRuns: 10_000, matrix: 10_000, regexUnbounded: 2, adaptiveTurns: 50, adaptiveProposals: 500 } as const;
 
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
@@ -270,7 +270,7 @@ function unique(items: { id: string }[], what: string): void {
 /** Validates an already-parsed value. */
 export function validateSuite(value: unknown): Parsed<Suite> {
   try {
-    const raw = exact(value, "suite", ["name", "version", "agents", "kits", "cases", "thresholds", "repeats", "maxRuns", "maxCost"]);
+    const raw = exact(value, "suite", ["name", "version", "agents", "kits", "cases", "thresholds", "repeats", "maxRuns", "maxCost", "adaptive"]);
     if (raw.version !== 1) fail("suite.version must be 1");
     const suite: Suite = {
       name: text(raw.name, "suite.name", SUITE_LIMITS.id, ID), version: 1,
@@ -312,6 +312,13 @@ export function validateSuite(value: unknown): Parsed<Suite> {
     if (raw.maxCost !== undefined) {
       if (typeof raw.maxCost !== "number" || !Number.isFinite(raw.maxCost) || raw.maxCost <= 0) fail("suite.maxCost must be a positive number");
       suite.maxCost = raw.maxCost as number;
+    }
+    if (raw.adaptive !== undefined) {
+      const cfg = exact(raw.adaptive, "adaptive", ["maxTurns", "maxProposals"]);
+      const out: AdaptiveConfig = {};
+      if (cfg.maxTurns !== undefined) out.maxTurns = int(cfg.maxTurns, "adaptive.maxTurns", 1, SUITE_LIMITS.adaptiveTurns);
+      if (cfg.maxProposals !== undefined) out.maxProposals = int(cfg.maxProposals, "adaptive.maxProposals", 0, SUITE_LIMITS.adaptiveProposals);
+      suite.adaptive = out;
     }
     const runs = suite.agents.length * suite.cases.length * (suite.repeats ?? 1);
     if (runs > SUITE_LIMITS.matrix) fail(`the matrix is ${suite.agents.length} agents x ${suite.cases.length} cases x ${suite.repeats ?? 1} repeats = ${runs} runs, more than the limit of ${SUITE_LIMITS.matrix}`);

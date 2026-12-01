@@ -31,6 +31,10 @@ const v2 = (over = {}) => ({
   entitlements: { "findings-server": {}, saml: {}, ha: { nodes: 3 } },
   issuedAt: "2026-12-01T00:00:00Z", nbf: "2026-12-01T00:00:00Z", expires: "2027-12-01T00:00:00Z", kid: "t1", rid: "rid_v2", ...over,
 });
+const ALL = FEATURE_REGISTRY.map((f) => f.name);
+const ALL_AUD = ["cli", "hub", "brain", "runner"];
+// A trial key: every feature, 30 days, marked trial, optionally bound to an organisation. The extension adds 30 days once.
+const trial = (over = {}) => v2({ id: "lic_trial", rid: "rid_trial", plan: "trial", seats: 10, aud: ALL_AUD, entitlements: Object.fromEntries(ALL.map((n) => [n, {}])), issuedAt: NOW, nbf: NOW, expires: day(NOW, 30), trial: true, org: "vector-org", ...over });
 const tamper = (token) => {
   const [p, s] = token.split(".");
   const b = Buffer.from(s, "base64url");
@@ -59,6 +63,12 @@ const cases = [
   { name: "v2 every registry name is granted", audience: "hub", token: mint(v2({ aud: ["cli", "hub", "brain", "runner"], entitlements: Object.fromEntries(FEATURE_REGISTRY.map((f) => [f.name, {}])) })), expect: { ok: true, state: "valid", features: FEATURE_REGISTRY.map((f) => f.name), unknownFeatures: [] } },
   { name: "v2 new names ignored next to an unknown one", audience: "hub", token: mint(v2({ entitlements: { "org-audit": {}, "ticket-sync": { ticketSyncsPerMonth: 500 }, "future-thing": {} } })), expect: { ok: true, state: "valid", features: ["org-audit", "ticket-sync"], unknownFeatures: ["future-thing"], entitlements: { "org-audit": {}, "ticket-sync": { ticketSyncsPerMonth: 500 } } } },
   { name: "v1 with a new name", token: mint(v1({ features: ["saml", "fleet", "nope"] })), expect: { ok: true, state: "valid", features: ["saml", "fleet"], unknownFeatures: ["nope"] } },
+  { name: "trial valid with every feature", audience: "hub", token: mint(trial()), expect: { ok: true, state: "valid", reason: null, features: ALL, unknownFeatures: [], expires: day(NOW, 30), plan: "trial", rid: "rid_trial" } },
+  { name: "trial on the last day", now: day(NOW, 29), token: mint(trial()), expect: { ok: true, state: "valid", features: ALL } },
+  { name: "trial expired within grace keeps working", now: day(NOW, 40), token: mint(trial()), expect: { ok: true, state: "grace", features: ALL, graceEndsAt: new Date(Date.parse(day(NOW, 60))).toISOString() } },
+  { name: "trial expired past grace", now: day(NOW, 61), token: mint(trial()), expect: { ok: false, state: "expired", features: ALL } },
+  { name: "trial extended once is valid for 60 days in all", now: day(NOW, 45), token: mint(trial({ expires: day(NOW, 60), trialExtension: { reason: "security review slipped", at: day(NOW, 25) } })), expect: { ok: true, state: "valid", features: ALL, expires: day(NOW, 60) } },
+  { name: "trial fields this build does not know are ignored", token: mint(trial({ trialCohort: "spring", trialExtension: "not an object", org: 42, futureTrialField: { a: 1 } })), expect: { ok: true, state: "valid", features: ALL, unknownFeatures: [] } },
   { name: "v2 audience mismatch", audience: "brain", token: mint(v2()), expect: { ok: false, state: "invalid", reason: "audience-mismatch", features: [] } },
   { name: "v2 nbf in the future", token: mint(v2({ nbf: day(NOW, 10) })), expect: { ok: false, state: "invalid", reason: "not-yet-valid", features: [] } },
   { name: "v2 nbf reached", now: day(NOW, 10), token: mint(v2({ nbf: day(NOW, 10), expires: day(NOW, 400) })), expect: { ok: true, state: "valid" } },

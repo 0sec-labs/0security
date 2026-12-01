@@ -115,12 +115,6 @@ describe("findings verify --live", () => {
     expect(hits.length).toBe(2);
   });
 
-  it("refuses a non-loopback target under ZERO_ENTERPRISE before sending anything", async () => {
-    const h = harness([cand("a", { recipe: recipe() })], { targets: "targets:\n  - origin: https://pr-1.preview.test\n    kind: preview\n", env: { ZERO_ENTERPRISE: "1" }, resolve: async () => ["93.184.216.34"] });
-    await expect(runVerifyLive([], options({ live: "https://pr-1.preview.test" }), h.deps)).rejects.toThrow(/ZERO_ENTERPRISE|ZERO_NO_EGRESS/);
-    expect(h.saved).toEqual([]);
-  });
-
   it("attaches a valid recipe with --recipe and rejects an invalid one before any request", async () => {
     const good = JSON.stringify({ path: "/vuln", expect: { type: "status", equals: 200 } });
     const h = harness([cand("a")], { files: { "r.json": good } });

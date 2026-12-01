@@ -100,7 +100,22 @@ export interface LicensePayloadV2 {
   kid: string;
   /** Revocation id. Defaults to `id` when the token omits it. */
   rid: string;
+  /** Present and true on a trial key (30 days, every feature). Older builds do not read it and treat the token as a normal one. */
+  trial?: true;
+  /** Organisation a trial key is bound to. Informational: the verifier does not check it against anything. */
+  org?: string;
+  /** Set when the one allowed 30-day extension of a trial was issued, with the reason given at issue time. */
+  trialExtension?: TrialExtension;
 }
+
+export interface TrialExtension {
+  reason: string;
+  /** ISO time of the extension. */
+  at: string;
+}
+
+/** Length of a trial term, and of its single extension, in days. */
+export const TRIAL_DAYS = 30;
 
 export type LicensePayload = LicensePayloadV1 | LicensePayloadV2;
 
@@ -226,10 +241,17 @@ function parsePayload(bytes: Buffer): Parsed | "unsupported-version" | null {
     if (!limits) return null;
     entitlements[name] = limits;
   }
+  // Trial markers are optional and read leniently: a shape this build does not understand is ignored,
+  // like any other field it does not know, so a token never fails because a newer issuer added detail.
+  const ext = typeof p.trialExtension === "object" && p.trialExtension !== null && !Array.isArray(p.trialExtension) ? (p.trialExtension as Record<string, unknown>) : null;
+  const trialExtension: TrialExtension | undefined = ext && typeof ext.reason === "string" && ext.reason !== "" && parseIso(ext.at) !== null ? { reason: ext.reason, at: ext.at as string } : undefined;
   return {
     payload: {
       v: 2, id: p.id, customer: p.customer, plan: p.plan, seats: p.seats, aud: p.aud as string[], entitlements,
       issuedAt: p.issuedAt as string, nbf: p.nbf as string, expires: p.expires as string, kid: p.kid, rid: (p.rid as string | undefined) ?? p.id,
+      ...(p.trial === true ? { trial: true as const } : {}),
+      ...(typeof p.org === "string" && p.org !== "" ? { org: p.org } : {}),
+      ...(trialExtension ? { trialExtension } : {}),
     },
     issuedMs,
     expiresMs,
@@ -411,6 +433,12 @@ export interface LicenseStatus {
   plan: string | null;
   /** Revocation id (v2; for v1 the license id). */
   rid: string | null;
+  /** True for a trial key. */
+  trial: boolean;
+  /** Organisation a trial key is bound to, when it names one. */
+  org: string | null;
+  /** True when the trial carries its one 30-day extension. */
+  trialExtended: boolean;
   features: EnterpriseFeature[];
   unknownFeatures: string[];
   issuedAt: string | null;
@@ -418,6 +446,8 @@ export interface LicenseStatus {
   graceEndsAt: string | null;
   /** Whole days until expiry (negative once expired); null without a genuine license. */
   daysToExpiry: number | null;
+  /** Days left rounded up, never below 0; null without a genuine license. A fresh 30-day key reads 30. */
+  daysLeft: number | null;
   reason: LicenseFailure | null;
 }
 
@@ -433,14 +463,27 @@ export function licenseStatus(env: Env = process.env, now: Date = new Date(), ke
     seats: lic.payload?.seats ?? null,
     plan: lic.payload?.v === 2 ? lic.payload.plan : null,
     rid: lic.payload ? (lic.payload.v === 2 ? lic.payload.rid : lic.payload.id) : null,
+    trial: lic.payload?.v === 2 && lic.payload.trial === true,
+    org: lic.payload?.v === 2 ? lic.payload.org ?? null : null,
+    trialExtended: lic.payload?.v === 2 && lic.payload.trialExtension !== undefined,
     features: lic.features,
     unknownFeatures: lic.unknownFeatures,
     issuedAt: lic.payload?.issuedAt ?? null,
     expires: lic.expires,
     graceEndsAt: lic.graceEndsAt,
+    daysLeft: expiresMs === null ? null : Math.max(0, Math.ceil((expiresMs - now.getTime()) / DAY_MS)),
     daysToExpiry: expiresMs === null ? null : Math.floor((expiresMs - now.getTime()) / DAY_MS),
     reason: lic.reason,
   };
+}
+
+/** `trial, 12 days left` while valid; `trial, expired (grace)` and `trial, expired` after. Days round up, so a fresh key reads 30. */
+function trialHeadline(status: LicenseStatus): string {
+  if (status.state === "valid") {
+    const left = status.daysLeft ?? 0;
+    return `trial, ${left} ${left === 1 ? "day" : "days"} left`;
+  }
+  return status.state === "grace" ? "trial, expired (grace)" : "trial, expired";
 }
 
 /** Plain-text lines for the CLI and the startup log. */
@@ -448,13 +491,15 @@ export function formatLicenseStatus(status: LicenseStatus): string[] {
   if (status.state === "none") return ["License: none (free features only)", `Enterprise features need a key: ${ENTERPRISE_URL}`];
   if (status.state === "invalid") return [`License: not valid (${status.reason})`, `Get a key at ${ENTERPRISE_URL}`];
   const lines = [
-    `License: ${status.state}`,
+    `License: ${status.trial ? trialHeadline(status) : status.state}`,
     `Customer: ${status.customer}`,
+    ...(status.org ? [`Organisation: ${status.org}`] : []),
     `Seats: ${status.seats}`,
     ...(status.plan ? [`Plan: ${status.plan}`] : []),
     `Features: ${status.features.length ? status.features.join(", ") : "none"}`,
     `Expires: ${status.expires?.slice(0, 10)}`,
   ];
+  if (status.trial && status.trialExtended) lines.push("Trial: extended once; no further extension.");
   if (status.state === "grace") lines.push(`Grace: paid features keep working until ${status.graceEndsAt?.slice(0, 10)}. Renew at ${ENTERPRISE_URL}`);
   if (status.state === "expired") lines.push(`Expired: paid writes are stopped. Reads, export and verification still work. Renew at ${ENTERPRISE_URL}`);
   return lines;

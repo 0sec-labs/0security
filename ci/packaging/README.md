@@ -33,7 +33,7 @@ zeroSecurity scanLabel: 'ephemeral-scan', publishLabel: 'trusted-publish',
   repo: 'PROJECT/repo', bitbucketUrl: 'https://bitbucket.example.com'
 ```
 
-Options: `version` (pinned release, default package version), `baseBranch` (default `CHANGE_TARGET`), `budget` (default `3`), `failOn` (default `high`), `target` (default `.`), `prepassOnly` (installed scanners only, no model), `platform` (`bitbucket-dc` default or `bitbucket-cloud`), `enterprise` and `allowedBitbucketUrl` for the explicit restricted-egress policy. Do not attach the Bitbucket credential globally to a scan node.
+Options: `version` (pinned release, default package version), `baseBranch` (default `CHANGE_TARGET`), `budget` (default `3`), `failOn` (default `high`), `target` (default `.`), `prepassOnly` (installed scanners only, no model), `platform` (`bitbucket-dc` default or `bitbucket-cloud`). Do not attach the Bitbucket credential globally to a scan node.
 
 The existing `ci/azure-pipelines.yml` already satisfies the Azure **template** acceptance criterion; an Azure Marketplace extension is outside #453's stated criteria.
 

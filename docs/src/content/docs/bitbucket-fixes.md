@@ -30,6 +30,5 @@ Bitbucket PRs do not support GitHub labels. Data Center reviewer settings use us
 
 `--no-pr` makes a local fix commit without API credentials or a push. It works when the code host is unavailable.
 
-In restricted network mode, Bitbucket remains blocked unless the process environment explicitly sets `ZERO_BITBUCKET_URL` for the destination. See the data-flow documentation for the allowlist policy; setting `BITBUCKET_URL` alone does not grant an exception.
 
 The test suite exercises actual git pushes against a temporary bare repository and the HTTP request flow against a local server. A successful local test is not proof of compatibility with your live Bitbucket version or credentials. Run the same fix flow in a dedicated repository on your server before enabling it for production repositories.

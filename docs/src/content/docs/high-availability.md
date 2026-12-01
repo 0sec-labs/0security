@@ -1,6 +1,6 @@
 ---
 title: Replicas and a shared database
-description: Run several server replicas that share one PostgreSQL database for coordination (preview, enterprise license).
+description: Run several server replicas that share one PostgreSQL database for coordination (preview, enterprise edition).
 ---
 
 Server mode can run several replicas that share one PostgreSQL database. This page covers what the replicas share today, how to set it up and how to operate it. It is a preview, so read [what is not shared](#what-is-not-shared) before you rely on it.
@@ -26,7 +26,7 @@ A standby replica does not run the Sentinel triggers stored in its own volume. A
 
 ## Requirements
 
-- The enterprise license feature `ha`. See [Free and paid](/server-mode/#free-and-paid).
+- The enterprise edition image and a license that includes the feature `ha`. The public image has no code for a shared database. See [Free and paid](/server-mode/#free-and-paid).
 - PostgreSQL 16 or newer, with TLS, backups and its own failover. 0 does not run a database for you.
 - The same access token or team sign-in on every replica.
 - A load balancer that checks `/readyz`.

@@ -7,7 +7,7 @@
  * The live verdict is stored apart from the static one and never changes severity or status.
  */
 import { parse as parseYaml } from "yaml";
-import { assertScopedTarget, createScopedFetch, EnterpriseEgressError, ProbeScopeError, ScopedTargetError, type ResolveHost } from "@0/engine";
+import { assertScopedTarget, createScopedFetch, ProbeScopeError, ScopedTargetError, type ResolveHost } from "@0/engine";
 import { redactEvidence } from "@0/engine/shared";
 import { expandHeaderValue, headerEnvNames } from "@0/engine/storage";
 import type { FindingLiveVerification, LiveVerdict, LiveVerification, ReplayMatcher, ReplayRecipe, ReplayRequest } from "@0/engine/storage";
@@ -180,8 +180,7 @@ class Blocked extends Error {
 
 /**
  * Replay every candidate's recipe against the target. The scope guard runs once, before any request; a refusal blocks
- * every finding without sending anything. Under ZERO_ENTERPRISE a target that is not loopback throws, like every other
- * command that sends traffic to an operator-named host.
+ * every finding without sending anything.
  */
 export async function runLiveVerification(candidates: LiveCandidate[], options: LiveRunOptions): Promise<LiveReport> {
   const { target } = options;
@@ -204,7 +203,6 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
     const scoped = await assertScopedTarget(url, { scopeHosts: [url.host.toLowerCase()], ...(options.acknowledgeHost !== undefined ? { acknowledge: options.acknowledgeHost } : {}), ...(options.resolve ? { resolve: options.resolve } : {}), ...(options.env ? { env: options.env } : {}) });
     fetcher = createScopedFetch({ target: scoped.url, host: scoped.host, addresses: scoped.addresses, network: scoped.network });
   } catch (error) {
-    if (error instanceof EnterpriseEgressError) throw error;
     if (!(error instanceof ScopedTargetError)) throw error;
     refusal = `scope guard refused: ${error.message.replace("add --acknowledge-host", "pass --acknowledge-host")}`;
   }

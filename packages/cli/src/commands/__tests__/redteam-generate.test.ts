@@ -250,10 +250,9 @@ describe("0 redteam generate with a license token", () => {
       expect([...h.out, ...h.err].join("\n")).not.toContain(lic.token);
     } finally { redirector.close(); await other.close(); }
   });
-  it("does not send a license when ZERO_ENTERPRISE or offline blocks the brain", async () => {
+  it("does not send a license when offline blocks the brain", async () => {
     const lic = makeTestLicense(["ha"]);
     mock = createMockBrain(); const url = await mock.start();
-    await runGenerate({ manifest: "/m.json" }, harness({ ...lic.env, ZERO_BRAIN_URL: url, ZERO_ENTERPRISE: "1" }).deps);
     await runGenerate({ manifest: "/m.json", offline: true }, harness({ ...lic.env, ZERO_BRAIN_URL: url }).deps);
     expect(mock.requests).toHaveLength(0);
   });

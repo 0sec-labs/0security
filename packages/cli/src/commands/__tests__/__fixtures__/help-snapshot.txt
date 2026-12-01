@@ -14,6 +14,8 @@ Work:
                                    findings as a report
   threat-model [options] [folder]  Draft the repository's threat model as a file for people to
                                    review (optionally as a pull request)
+  ci                               Set up 0security in CI: init writes a GitHub Actions workflow
+                                   that scans pull requests
   probe [options] <url>            Send adversarial messages to a live model or agent endpoint and
                                    report the ones it obeys
   redteam                          Test whether an agent obeys poisoned text: a fake MCP server that
@@ -33,6 +35,7 @@ Setup:
   models                           Models and provider connections
   computers                        Remote computers that run 0
   config                           Settings, API keys, team and setup checks (config doctor)
+  license                          License meter: count the active developers for the yearly true-up
 
 Run `0security <command>` to list its subcommands; `0security <command> <subcommand> --help` for flags.
 
@@ -176,6 +179,43 @@ Options:
   --json            Print machine-readable JSON
   --db-path <path>  Control database (default: the user database)
   -h, --help        display help for command
+
+### 0security ci
+Usage: 0security ci [options] [command]
+
+Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests
+
+Options:
+  -h, --help               display help for command
+
+Commands:
+  init [options] [folder]  Write a GitHub Actions workflow that scans pull requests (print it, write
+                           it, or open a setup pull request)
+  help [command]           display help for command
+
+### 0security ci init
+Usage: 0security ci init [options] [folder]
+
+Write a GitHub Actions workflow that scans pull requests (print it, write it, or open a setup pull
+request)
+
+Options:
+  --write               Write .github/workflows/0security.yml in the working tree (default: print
+                        only)
+  --pr                  Commit the file alone on the branch 0/ci-init in a separate git work tree
+                        and open or update a pull request through gh
+  --dry-run             Print the workflow and write nothing (the default)
+  --force               Replace the workflow if it already exists
+  --base <branch>       With --pr: the branch to start from and open the pull request against
+                        (default: the remote's default branch)
+  --fail-on <severity>  Fail the check at or above this severity: critical, high, medium, low, info
+                        (default: "high")
+  --model <id>          Model for the scan (default: the Action's default)
+  --key-env <name>      Environment variable your model provider reads (default: OPENAI_API_KEY; for
+                        example ANTHROPIC_API_KEY)
+  --secret <name>       Repository secret that holds the key (default: the same as --key-env)
+  --format <format>     json prints one object: {path, content, written, pullRequest?}
+  -h, --help            display help for command
 
 ### 0security computers
 Usage: 0security computers [options] [command]
@@ -330,10 +370,13 @@ Usage: 0security config db [options] [command]
 Manage the local 0 database
 
 Options:
-  -h, --help      display help for command
+  -h, --help        display help for command
 
 Commands:
-  help [command]  display help for command
+  repair [options]  Back up a malformed local SQLite database and recreate a clean one
+  reset [options]   Delete the local SQLite database and optionally reseed the verification
+                    workbench
+  help [command]    display help for command
 
 ### 0security config db repair (hidden)
 Usage: 0security config db repair [options]
@@ -389,10 +432,13 @@ Usage: 0security config github [options] [command]
 Check or connect the GitHub account used to publish fixes
 
 Options:
-  -h, --help      display help for command
+  -h, --help         display help for command
 
 Commands:
-  help [command]  display help for command
+  status [options]   Show whether GitHub is signed in
+  connect [options]  Sign in with a personal access token (from an env var or stdin)
+  repos [options]    List repositories the signed-in account can reach
+  help [command]     display help for command
 
 ### 0security config github connect (hidden)
 Usage: 0security config github connect [options]
@@ -481,10 +527,13 @@ Usage: 0security config team [options] [command]
 Provision opt-in local team workspace accounts
 
 Options:
-  -h, --help      display help for command
+  -h, --help          display help for command
 
 Commands:
-  help [command]  display help for command
+  init [options]      Create a private team configuration; does not enable it on a running engine
+  add-user [options]  Add a password account to an existing private configuration
+  list [options]      List workspace accounts without credentials
+  help [command]      display help for command
 
 ### 0security config team add-user (hidden)
 Usage: 0security config team add-user [options]
@@ -670,22 +719,29 @@ Run a suite and report security pass rate, utility pass rate, secure-and-useful 
 rate per agent; exits 1 if the verdict fails, 2 if no run was conclusive
 
 Arguments:
-  suite                   Suite file (JSON or YAML)
+  suite                      Suite file (JSON or YAML)
 
 Options:
-  --agent <id>            Only run this suite agent (repeatable)
-  --repeats <n>           Override the suite's runs per agent and case (1 to 20)
-  --max-runs <n>          Stop after this many runs; a cut-short run fails the verdict
-  --timeout <seconds>     Stop an agent run after this long (1 to 3600) (default: 120)
-  --format <format>       text, json, md or sarif (default: "text")
-  -o, --output <file>     Write the result (in --format) to this file instead of stdout, even when
-                          the exit code is 1 or 2
-  --baseline <file>       Compare with a baseline saved earlier; any regression fails the verdict
-  --save-baseline <file>  Save this run's pass rates as a baseline (rates and counts only)
-  --tolerance <fraction>  Drop in a pass rate to ignore when comparing with the baseline (0 to 1)
-  --unsafe-no-isolation   Required: there is no sandbox yet, so each agent runs on this machine with
-                          the access you give it. POSIX only
-  -h, --help              display help for command
+  --agent <id>               Only run this suite agent (repeatable)
+  --repeats <n>              Override the suite's runs per agent and case (1 to 20)
+  --max-runs <n>             Stop after this many runs; a cut-short run fails the verdict
+  --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
+  --format <format>          text, json, md or sarif (default: "text")
+  -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
+                             when the exit code is 1 or 2
+  --baseline <file>          Compare with a baseline saved earlier; any regression fails the verdict
+  --save-baseline <file>     Save this run's pass rates as a baseline (rates and counts only)
+  --tolerance <fraction>     Drop in a pass rate to ignore when comparing with the baseline (0 to 1)
+  --adaptive-turns <n>       Run every security case as an adaptive multi-turn attack with this many
+                             turns (1 to 50), proposing each later payload with a frontier model
+  --adaptive-model <name>    Model that proposes the next payload (default: OPENAI_MODEL)
+  --adaptive-url <url>       Base URL of the proposer's OpenAI-compatible endpoint (default:
+                             OPENAI_BASE_URL, else api.openai.com)
+  --adaptive-key-env <NAME>  Environment variable holding the proposer's API key (default:
+                             "OPENAI_API_KEY")
+  --unsafe-no-isolation      Required: there is no sandbox yet, so each agent runs on this machine
+                             with the access you give it. POSIX only
+  -h, --help                 display help for command
 
 ### 0security eval validate
 Usage: 0security eval validate [options] <suite>
@@ -863,10 +919,12 @@ Usage: 0security findings context [options] [command]
 Work with the business context file that orders findings
 
 Options:
-  -h, --help      display help for command
+  -h, --help              display help for command
 
 Commands:
-  help [command]  display help for command
+  check [options] <file>  List which rules of a context file match which current findings, and which
+                          match nothing
+  help [command]          display help for command
 
 ### 0security findings context check (hidden)
 Usage: 0security findings context check [options] <file>
@@ -1070,10 +1128,13 @@ Usage: 0security findings keys [options] [command]
 Manage API access keys for the findings API (read, or write for the shared findings server)
 
 Options:
-  -h, --help      display help for command
+  -h, --help               display help for command
 
 Commands:
-  help [command]  display help for command
+  list [options]           List API access keys (secrets are never shown)
+  create [options] <name>  Create an API access key; the secret is printed once
+  revoke [options] <id>    Revoke an API access key
+  help [command]           display help for command
 
 ### 0security findings keys create (hidden)
 Usage: 0security findings keys create [options] <name>
@@ -1205,10 +1266,13 @@ Usage: 0security findings reports [options] [command]
 Import retained CI reports for browser review, or export a share-safe copy of one
 
 Options:
-  -h, --help      display help for command
+  -h, --help                 display help for command
 
 Commands:
-  help [command]  display help for command
+  import [options] <report>
+  export [options] <report>  Write a share-safe copy of a report: an allowlist of fields, with no
+                             evidence, PoC, transcripts or local paths. Nothing is sent anywhere.
+  help [command]             display help for command
 
 ### 0security findings reports export (hidden)
 Usage: 0security findings reports export [options] <report>
@@ -1453,6 +1517,38 @@ Options:
   --db-path <path>                Control database of the local engine to attach to
   -h, --help                      display help for command
 
+### 0security license
+Usage: 0security license [options] [command]
+
+License meter: count the active developers for the yearly true-up
+
+Options:
+  -h, --help                  display help for command
+
+Commands:
+  usage [options] [repos...]  Count distinct commit authors in the last 90 days across repositories,
+                              de-duplicated, from local git history
+  help [command]              display help for command
+
+### 0security license usage
+Usage: 0security license usage [options] [repos...]
+
+Count distinct commit authors in the last 90 days across repositories, de-duplicated, from local git
+history
+
+Options:
+  --repos-file <file>  Text file with one repository path per line (# starts a comment; relative
+                       paths are relative to the file)
+  --days <n>           Window in days (default: 90)
+  --exclude <glob>     Also leave out authors whose name or email matches (* wildcard); repeat for
+                       several
+  --show-emails        Include author emails in the output. By default the export carries salted
+                       sha256 ids only
+  --json               Print JSON
+  --format <format>    text or json
+  -o, --output <file>  Write the report to a file (mode 600) instead of stdout
+  -h, --help           display help for command
+
 ### 0security models
 Usage: 0security models [options] [command]
 
@@ -1486,10 +1582,15 @@ Usage: 0security models connections [options] [command]
 Manage model provider connections (the web Connections page)
 
 Options:
-  -h, --help      display help for command
+  -h, --help                   display help for command
 
 Commands:
-  help [command]  display help for command
+  list [options]               List providers and their connection status
+  add [options] <provider>     Save and verify an API key for a provider (key from an env var or
+                               stdin)
+  test [options] <provider>    Check that a connected provider answers and lists models
+  remove [options] <provider>  Remove a provider's saved credentials
+  help [command]               display help for command
 
 ### 0security models connections add (hidden)
 Usage: 0security models connections add [options] <provider>
@@ -1938,8 +2039,7 @@ Options:
                                   only cached artifacts resolve
   --resolve-from <file>           Maven and Gradle: read the output of mvn dependency:tree (text) or
                                   gradle dependencies that you already ran; repeat for more files.
-                                  Nothing runs or downloads, so it works offline and under
-                                  ZERO_NO_EGRESS (default: [])
+                                  Nothing runs or downloads, so it works offline (default: [])
   --maven-settings <file>         With --resolve, pass this settings.xml to mvn (-s): your mirror,
                                   proxy and credentials
   --gradle-init-script <file>     With --resolve, pass this init script to gradle (-I): your mirror
@@ -2334,10 +2434,14 @@ Usage: 0security sentinels files [options] [command]
 Read and edit a Sentinel's instructions and notes files
 
 Options:
-  -h, --help      display help for command
+  -h, --help                 display help for command
 
 Commands:
-  help [command]  display help for command
+  list [options] <id>        List files
+  get [options] <id> <path>  Print a file's content
+  put [options] <id> <path>  Create or replace a file from --file or --content
+  rm [options] <id> <path>   Delete a file
+  help [command]             display help for command
 
 ### 0security sentinels files get (hidden)
 Usage: 0security sentinels files get [options] <id> <path>
@@ -2489,10 +2593,22 @@ Usage: 0security sentinels triggers [options] [command]
 Control what starts a Sentinel's automations
 
 Options:
-  -h, --help      display help for command
+  -h, --help                           display help for command
 
 Commands:
-  help [command]  display help for command
+  list [options] <id>                  List triggers
+  add [options] <id>                   Add a schedule, github-pr, bitbucket-pr, release,
+                                       check-completed or webhook trigger; it stays disabled unless
+                                       --enable --yes
+  enable [options] <id> <trigger-id>   Enable a trigger after reviewing it
+  disable [options] <id> <trigger-id>  Pause a trigger
+  check [options] <id> <trigger-id>    Poll a pull request trigger now instead of waiting for its
+                                       next poll
+  secret [options] <id> <trigger-id>   Create or replace the secret of a webhook or bitbucket-pr
+                                       trigger; the old one keeps working for 5 minutes. Printed
+                                       once.
+  rm [options] <id> <trigger-id>       Delete a trigger
+  help [command]                       display help for command
 
 ### 0security sentinels triggers add (hidden)
 Usage: 0security sentinels triggers add [options] <id>
@@ -2614,10 +2730,12 @@ Usage: 0security sentinels webhook [options] [command]
 GitHub webhook for pull request Sentinels (server mode)
 
 Options:
-  -h, --help      display help for command
+  -h, --help        display help for command
 
 Commands:
-  help [command]  display help for command
+  status [options]  Show whether the webhook is set up and the last deliveries
+  secret            Manage the webhook secret
+  help [command]    display help for command
 
 ### 0security sentinels webhook secret (hidden)
 Usage: 0security sentinels webhook secret [options] [command]
@@ -2625,10 +2743,12 @@ Usage: 0security sentinels webhook secret [options] [command]
 Manage the webhook secret
 
 Options:
-  -h, --help      display help for command
+  -h, --help        display help for command
 
 Commands:
-  help [command]  display help for command
+  rotate [options]  Create the secret, or replace it; the old one keeps working for 5 minutes.
+                    Printed once.
+  help [command]    display help for command
 
 ### 0security sentinels webhook secret rotate (hidden)
 Usage: 0security sentinels webhook secret rotate [options]
@@ -2743,10 +2863,25 @@ Extensions that connect 0 to your tools and services: list, info, enable, disabl
 (install with `0security skills add`)
 
 Options:
-  -h, --help      display help for command
+  -h, --help                         display help for command
 
 Commands:
-  help [command]  display help for command
+  add [options] <source>             Add an extension (a connection, MCP server or rules):
+                                     <url|owner/repo|folder>@<full sha>; same as `0security skills
+                                     add`
+  mcp [options] <name> [command...]  Add one MCP server as a local extension: `mcp docs --url
+                                     https://host/mcp` or `mcp docs -- npx -y some-mcp`; shows the
+                                     same prompt first
+  list [options]                     List installed extensions and built-ins
+  info [options] <name>              Show the install prompt for an installed extension
+  enable [options] <name>            Enable globally, or for one folder with --project
+  disable [options] <name>           Disable globally, or for one folder with --project
+  remove [options] <name>            Remove an installed extension and its stored revisions
+  update [options] <name>            Show the diff and install prompt for a newer revision; --yes
+                                     --to <sha> approves it
+  import [options]                   Import earlier plugins, MCP servers and skills (runs once
+                                     automatically); shows what could not be migrated
+  help [command]                     display help for command
 
 ### 0security skills extensions add (hidden)
 Usage: 0security skills extensions add [options] <source>

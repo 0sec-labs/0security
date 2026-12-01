@@ -25,6 +25,10 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     (await import("./threat-model.js")).registerThreatModelCommand(root);
   },
 
+  async ci(root) {
+    (await import("./ci-init.js")).registerCiCommand(root);
+  },
+
   async probe(root) {
     (await import("./probe.js")).registerProbeCommand(root);
   },
@@ -99,6 +103,10 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     github.registerGithubCommand(root);
     auditLog.registerAuditLogCommand(root);
     adoptCommands(root, "config");
+  },
+
+  async license(root) {
+    (await import("./license.js")).registerLicenseCommand(root);
   },
 
   async models(root) {

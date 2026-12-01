@@ -34,7 +34,7 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(() => { server.closeAllConnections(); server.close(); });
-afterEach(() => { routes.clear(); hits.length = 0; delete process.env["ZERO_ENTERPRISE"]; delete process.env["ZERO_OFFLINE"]; });
+afterEach(() => { routes.clear(); hits.length = 0; });
 const run = (bom: unknown, extra: Parameters<typeof checkSlopsquat>[1] = {}) => checkSlopsquat(bom, { baseUrls: { npm: base, npmDownloads: base, pypi: base }, now: NOW, ...extra });
 
 describe("name signals", () => {
@@ -120,22 +120,6 @@ describe("private and local packages", () => {
     const result = await run(bomOf(component("pkg:npm/%40types/zzz-made-up@1.0.0")));
     expect(result.findings[0]!.ruleId).toBe("slopsquat/nonexistent");
   });
-});
-
-describe("offline and enterprise", () => {
-  for (const name of ["ZERO_ENTERPRISE", "ZERO_OFFLINE"]) {
-    it(`refuses under ${name} without a request and never says ok`, async () => {
-      process.env[name] = "1";
-      const calls: string[] = [];
-      const result = await checkSlopsquat(bomOf(component("pkg:npm/lodash@4.17.21")));
-      expect(calls).toEqual([]);
-      expect(result.notChecked).toContain(name);
-      expect(result.checked).toBe(0);
-      const text = slopsquatToText(result);
-      expect(text).toContain("Not checked: offline");
-      expect(text).not.toContain("No signals");
-    });
-  }
 });
 
 describe("hostile registries", () => {

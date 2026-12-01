@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { bump, digestPins, findStale, findStaleDigests, rewrite } from "./bump-docs-pins.mjs";
+import { execFileSync } from "node:child_process";
+import { bump, digestPins, findStale, findStaleActionPin, findStaleDigests, pinAction, rewrite } from "./bump-docs-pins.mjs";
 
 const fixture = (version, doc) => {
   const root = mkdtempSync(join(tmpdir(), "pins-"));
@@ -41,4 +42,21 @@ test("bump rewrites pinned script digests from the working tree; findStaleDigest
   // A pin for a tag that is neither this release nor in git cannot be checked, which counts as a failure.
   writeFileSync(join(root, "docs/src/content/docs/a.md"), "VERSION=0.30.0\nfetch install.sh " + digest + "\n");
   assert.match(findStaleDigests(root)[0], /tag v0\.30\.0 not available/);
+});
+
+test("the ci init Action pin must be the commit of its release tag, and pinAction moves it", () => {
+  const root = fixture("0.37.0", "x\n");
+  const vcs = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  mkdirSync(join(root, "packages/cli/src/commands"), { recursive: true });
+  const pin = join(root, "packages/cli/src/commands/ci-init-pin.ts");
+  writeFileSync(pin, `export const ACTION_PIN = {\n  version: "0.36.0",\n  sha: "${"a".repeat(40)}",\n} as const;\n`);
+  vcs("init", "-q"); vcs("add", "."); vcs("commit", "-q", "-m", "one"); vcs("tag", "-a", "v0.36.0", "-m", "v0.36.0");
+  const tagged = vcs("rev-parse", "v0.36.0^{}");
+  assert.match(findStaleActionPin(root)[0], /is not the commit of v0\.36\.0/);
+  assert.equal(pinAction(root, "0.36.0"), tagged);
+  assert.deepEqual(findStaleActionPin(root), []);
+  assert.match(readFileSync(pin, "utf8"), new RegExp(`sha: "${tagged}"`));
+  writeFileSync(pin, readFileSync(pin, "utf8").replace("0.36.0", "0.99.0"));
+  assert.match(findStaleActionPin(root)[0], /tag v0\.99\.0 not available/);
+  assert.throws(() => pinAction(root, "0.99.0"), /not found/);
 });

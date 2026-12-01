@@ -5,9 +5,11 @@ import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerTeamCommand } from "../team.js";
 import { TeamAuth, type TeamConfig } from "../../web/team-auth.js";
+import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 let directory: string; let config: string; let priorExitCode: typeof process.exitCode;
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "zero-team-")); config = join(directory, "team.json"); priorExitCode = process.exitCode; process.exitCode = undefined; });
-afterEach(() => { rmSync(directory, { recursive: true, force: true }); process.exitCode = priorExitCode; });
+let restoreLicense: (() => void) | undefined;
+afterEach(() => { restoreLicense?.(); restoreLicense = undefined; rmSync(directory, { recursive: true, force: true }); process.exitCode = priorExitCode; });
 function command(password = "private test password") {
   const program = new Command().exitOverride(); const out = vi.fn(); const error = vi.fn(); const readPassword = vi.fn(async () => password);
   registerTeamCommand(program, { out, error, readPassword });
@@ -32,7 +34,15 @@ describe("team account provisioning", () => {
     await cli.run("init", "--config", config, "--name", "Changed", "--owner", "other", "--display-name", "Other");
     expect(process.exitCode).toBe(1); expect(readFileSync(config, "utf8")).toBe(original); expect(cli.readPassword).not.toHaveBeenCalled();
   });
+  it("refuses a second account without a license and leaves the file untouched", async () => {
+    await initialize(); const original = readFileSync(config, "utf8"); const add = command("viewer test secret");
+    await add.run("add-user", "--config", config, "--user", "morgan", "--display-name", "Morgan", "--role", "viewer");
+    expect(process.exitCode).toBe(1); expect(add.readPassword).not.toHaveBeenCalled();
+    expect(add.error.mock.calls[0]![0]).toContain("`rbac`"); expect(add.error.mock.calls[0]![0]).toContain("https://docs.0.security/server-mode/#free-and-paid");
+    expect(readFileSync(config, "utf8")).toBe(original);
+  });
   it("adds a role explicitly, lists without hashes, and rejects duplicate accounts", async () => {
+    restoreLicense = applyTestLicense(["rbac"]);
     await initialize(); const add = command("viewer test secret");
     await add.run("add-user", "--config", config, "--user", "morgan", "--display-name", "Morgan", "--role", "viewer");
     if (process.platform !== "win32") expect(statSync(config).mode & 0o777).toBe(0o600);

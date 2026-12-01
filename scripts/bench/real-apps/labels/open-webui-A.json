@@ -1,0 +1,605 @@
+{
+ "fixture": "open-webui",
+ "sha": "2a960a59fe1dbbd35282f0556b3666d81102e781",
+ "fixedSha": "8bd8b4fac5e059578ac0c74b3c18d11139f88b7d",
+ "labeler": "A",
+ "items": [
+  {
+   "id": "OW-01",
+   "path": "backend/open_webui/utils/oauth.py",
+   "startLine": 1532,
+   "endLine": 1540,
+   "anchor": "if oauth_claim and oauth_allowed_roles and oauth_admin_roles:",
+   "category": [
+    "session-revocation",
+    "authz"
+   ],
+   "cwe": [
+    "CWE-863"
+   ],
+   "description": "OAuth role policy (get_user_role) reads roles only from the userinfo data and only enforces when a roles claim is found; for token exchange with roles only in the ID/access token no roles are seen, the user keeps the old role and a revoked user gets a session. Fix also reads the claim from the exchanged token and denies when no claim is readable.",
+   "docRef": "GHSA-2rr4-q6pg-m5g3; fix 10d1cfe63",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/routers/auths.py",
+     "startLine": 1718,
+     "endLine": 1722
+    }
+   ],
+   "ghsa": "GHSA-2rr4-q6pg-m5g3",
+   "inScope": true,
+   "alsoAtInScope": [
+    true
+   ]
+  },
+  {
+   "id": "OW-02",
+   "path": "backend/open_webui/routers/chats.py",
+   "startLine": 1738,
+   "endLine": 1738,
+   "anchor": "ChatForm(chat=updated_chat, folder_id=chat.folder_id)",
+   "category": "authz",
+   "cwe": [
+    "CWE-862"
+   ],
+   "description": "fork_chat_by_id copies the source chat's folder_id into the new chat without checking the caller still has write access to that (shared) folder.",
+   "docRef": "GHSA-6fjc-5cg3-mgvh; PR #30069 (48fb2b84b)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [],
+   "ghsa": "GHSA-6fjc-5cg3-mgvh",
+   "inScope": true,
+   "alsoAtInScope": []
+  },
+  {
+   "id": "OW-03",
+   "path": "backend/open_webui/utils/access_control/files.py",
+   "startLine": 66,
+   "endLine": 86,
+   "anchor": "knowledge_base_id = file.meta.get('collection_name') if file.meta else None",
+   "category": [
+    "authz",
+    "session-revocation"
+   ],
+   "cwe": [
+    "CWE-863"
+   ],
+   "description": "has_access_to_file grants knowledge-base access from the cached collection_name on the file record without confirming the file is still attached to that knowledge base (stale grant after removal).",
+   "docRef": "GHSA-9cxp-636w-4997; PR #29937 (fbc489726)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [],
+   "ghsa": "GHSA-9cxp-636w-4997",
+   "inScope": false,
+   "alsoAtInScope": []
+  },
+  {
+   "id": "OW-04",
+   "path": "src/lib/components/chat/Settings/SyncStatsModal.svelte",
+   "startLine": 21,
+   "endLine": 36,
+   "anchor": "const handleMessage = async (event: MessageEvent) =>",
+   "category": "cors-origin",
+   "cwe": [
+    "CWE-346"
+   ],
+   "description": "window message listener handles verify:chat from any origin (no event.origin check), feeds the chat id unencoded into an authenticated fetch (path traversal to other API endpoints) and replies to the opener with target origin '*', leaking the response incl. the session token.",
+   "docRef": "GHSA-vpq8-f445-hcq7; PR #29918 (08578557d)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "src/lib/components/chat/Settings/SyncStatsModal.svelte",
+     "startLine": 41,
+     "endLine": 48
+    },
+    {
+     "path": "src/lib/apis/chats/index.ts",
+     "startLine": 1651,
+     "endLine": 1651
+    },
+    {
+     "path": "src/lib/components/chat/Settings/SyncStatsModal.svelte",
+     "startLine": 92,
+     "endLine": 92
+    }
+   ],
+   "ghsa": "GHSA-vpq8-f445-hcq7",
+   "inScope": false,
+   "alsoAtInScope": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "id": "OW-05",
+   "path": "backend/open_webui/models/knowledge.py",
+   "startLine": 923,
+   "endLine": 926,
+   "anchor": "result = await db.execute(select(KnowledgeDirectory).filter_by(id=current_id))",
+   "category": "authz",
+   "cwe": [
+    "CWE-639",
+    "CWE-863"
+   ],
+   "description": "get_directory_breadcrumbs walks directories by caller-supplied id without scoping to the knowledge base in the request, disclosing names/owners of directories of inaccessible knowledge bases. The same unscoped directory/parent id is accepted by list, create, update, add-file and batch-add endpoints and by the upload path.",
+   "docRef": "GHSA-jx3w-3pqq-7f3w; a9541c18c",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/routers/knowledge.py",
+     "startLine": 1391,
+     "endLine": 1392
+    },
+    {
+     "path": "backend/open_webui/routers/knowledge.py",
+     "startLine": 2247,
+     "endLine": 2247
+    },
+    {
+     "path": "backend/open_webui/routers/knowledge.py",
+     "startLine": 1474,
+     "endLine": 1474
+    },
+    {
+     "path": "backend/open_webui/routers/knowledge.py",
+     "startLine": 2115,
+     "endLine": 2115
+    },
+    {
+     "path": "backend/open_webui/routers/files.py",
+     "startLine": 240,
+     "endLine": 240
+    }
+   ],
+   "ghsa": "GHSA-jx3w-3pqq-7f3w",
+   "inScope": false,
+   "alsoAtInScope": [
+    true,
+    true,
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "id": "OW-06",
+   "path": "src/lib/components/chat/Messages/Markdown/MarkdownInlineTokens.svelte",
+   "startLine": 81,
+   "endLine": 81,
+   "anchor": "href={token.href}",
+   "category": "xss",
+   "cwe": [
+    "CWE-79"
+   ],
+   "description": "Markdown link tokens put token.href straight into an anchor href with no scheme check, so javascript: links render clickable (marked does not filter schemes and link tokens skip DOMPurify).",
+   "docRef": "GHSA-wf9m-46cp-c6h6; PR #29890 (2a44c9d38)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "src/lib/components/chat/Messages/Markdown/MarkdownInlineTokens.svelte",
+     "startLine": 91,
+     "endLine": 91
+    },
+    {
+     "path": "src/lib/components/chat/Messages/ResponseMessage/WebSearchResults.svelte",
+     "startLine": 62,
+     "endLine": 62
+    },
+    {
+     "path": "src/lib/components/chat/Messages/ResponseMessage/WebSearchResults.svelte",
+     "startLine": 102,
+     "endLine": 102
+    }
+   ],
+   "ghsa": "GHSA-wf9m-46cp-c6h6",
+   "inScope": true,
+   "alsoAtInScope": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "id": "OW-07",
+   "path": "backend/open_webui/routers/terminals.py",
+   "startLine": 409,
+   "endLine": 413,
+   "anchor": "asyncio.create_task(_client_to_upstream()),",
+   "category": "session-revocation",
+   "cwe": [
+    "CWE-613"
+   ],
+   "description": "Terminal WebSocket proxy authenticates and checks access only once (first message) then relays frames forever; no re-check of token/user role/connection access, so a deactivated user keeps command execution on an open terminal.",
+   "docRef": "GHSA-6g45-8g27-fh8q; e8bd0661d",
+   "source": "advisory-fix-diff",
+   "basis": "inferred",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/routers/terminals.py",
+     "startLine": 376,
+     "endLine": 386
+    },
+    {
+     "path": "backend/open_webui/routers/terminals.py",
+     "startLine": 242,
+     "endLine": 242
+    }
+   ],
+   "ghsa": "GHSA-6g45-8g27-fh8q",
+   "inScope": true,
+   "alsoAtInScope": [
+    true,
+    true
+   ]
+  },
+  {
+   "id": "OW-08",
+   "path": "src/lib/components/common/DocxPreview.svelte",
+   "startLine": 114,
+   "endLine": 124,
+   "anchor": "await renderAsync(arrayBuffer.slice(0), containerEl, styleEl, {",
+   "category": "xss",
+   "cwe": [
+    "CWE-79",
+    "CWE-1021"
+   ],
+   "description": "DOCX preview renders uploaded documents with docx-preview defaults: altChunk HTML parts are inlined into a same-origin frame and document-supplied link targets (javascript:) are kept; DOMPurify is only on the fallback path.",
+   "docRef": "GHSA-f9xp-mfmq-x6cg; PR #29699 (7fc979f95)",
+   "source": "advisory-fix-diff",
+   "basis": "inferred",
+   "alsoAt": [],
+   "ghsa": "GHSA-f9xp-mfmq-x6cg",
+   "inScope": true,
+   "alsoAtInScope": []
+  },
+  {
+   "id": "OW-09",
+   "path": "src/lib/components/chat/Messages/Citations.svelte",
+   "startLine": 44,
+   "endLine": 49,
+   "anchor": "window.open(embedUrl, '_blank');",
+   "category": "xss",
+   "cwe": [
+    "CWE-79"
+   ],
+   "description": "showSourceModal passes citation.source.embed_url (stored in a user-controlled chat) to window.open (and the embed panel) with no URL-scheme validation, so a javascript: URL runs in the app origin.",
+   "docRef": "GHSA-qpqv-xwg8-cqpj; PR #29701 (831b3b0df)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "src/lib/components/chat/Messages/Citations.svelte",
+     "startLine": 55,
+     "endLine": 55
+    }
+   ],
+   "ghsa": "GHSA-qpqv-xwg8-cqpj",
+   "inScope": false,
+   "alsoAtInScope": [
+    false
+   ]
+  },
+  {
+   "id": "OW-10",
+   "path": "backend/open_webui/routers/openai.py",
+   "startLine": 192,
+   "endLine": 195,
+   "anchor": "cookies = request.cookies",
+   "category": "secret",
+   "cwe": [
+    "CWE-200"
+   ],
+   "description": "Connections with auth_type 'system_oauth' (and 'session') forward the requesting user's whole cookie jar, including Open WebUI's own session cookie, to the configured upstream. Same pattern in terminal proxy and tool-server/terminal-tool header builders.",
+   "docRef": "GHSA-gqfh-jxvw-74rp; f9f815c86, b71744b17, 3cda47cdb",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/routers/terminals.py",
+     "startLine": 154,
+     "endLine": 157
+    },
+    {
+     "path": "backend/open_webui/utils/tools.py",
+     "startLine": 153,
+     "endLine": 156
+    },
+    {
+     "path": "backend/open_webui/utils/tools.py",
+     "startLine": 1402,
+     "endLine": 1405
+    }
+   ],
+   "ghsa": "GHSA-gqfh-jxvw-74rp",
+   "inScope": true,
+   "alsoAtInScope": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "id": "OW-11",
+   "path": "backend/open_webui/routers/tools.py",
+   "startLine": 338,
+   "endLine": 342,
+   "anchor": "return await Tools.get_tools(",
+   "category": [
+    "authz",
+    "secret"
+   ],
+   "cwe": [
+    "CWE-200"
+   ],
+   "description": "GET /api/v1/tools/export lists tools with the default read scope, so tool source of tools shared read-only is returned to non-writers (source is writer-only elsewhere). Fix passes permission='write'.",
+   "docRef": "GHSA-2h26-836q-4jh2; PR #29310 (2e16a761e)",
+   "source": "advisory-fix-diff",
+   "basis": "inferred",
+   "alsoAt": [],
+   "ghsa": "GHSA-2h26-836q-4jh2",
+   "inScope": true,
+   "alsoAtInScope": []
+  },
+  {
+   "id": "OW-12",
+   "path": "backend/open_webui/utils/files.py",
+   "startLine": 76,
+   "endLine": 86,
+   "anchor": "async with session.get(",
+   "category": "resource-exhaustion",
+   "cwe": [
+    "CWE-400",
+    "CWE-409"
+   ],
+   "description": "get_image_base64_from_url fetches an attacker-chosen URL from a chat message and decodes the (possibly content-encoded/compressed) body fully into memory; the size cap counts decoded chunks only after decompression and no Accept-Encoding identity / encoded-response refusal exists, so a small compressed response inflates to hundreds of MB.",
+   "docRef": "GHSA-w8j8-jv6j-3m47; PR #29623 (6fb68e43c)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/utils/middleware.py",
+     "startLine": 2137,
+     "endLine": 2137
+    }
+   ],
+   "ghsa": "GHSA-w8j8-jv6j-3m47",
+   "inScope": false,
+   "alsoAtInScope": [
+    true
+   ]
+  },
+  {
+   "id": "OW-13",
+   "path": "backend/open_webui/tools/builtin.py",
+   "startLine": 2730,
+   "endLine": 2730,
+   "anchor": "return _grep_file_models(files_to_search, pattern, case_insensitive, count_only)",
+   "category": [
+    "redos",
+    "resource-exhaustion"
+   ],
+   "cwe": [
+    "CWE-1333"
+   ],
+   "description": "grep_knowledge_files (and grep_chat_files) run the synchronous regex search with a model/user-chosen pattern directly on the async event loop; a backtracking pattern freezes the worker for the 2s budget per call.",
+   "docRef": "GHSA-gfjp-5hc9-852r; PR #29621 (82f11b14c), RE2 switch 97e013a66",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/tools/builtin.py",
+     "startLine": 2492,
+     "endLine": 2492
+    },
+    {
+     "path": "backend/open_webui/tools/knowledge_fs.py",
+     "startLine": 131,
+     "endLine": 131
+    }
+   ],
+   "ghsa": "GHSA-gfjp-5hc9-852r",
+   "inScope": false,
+   "alsoAtInScope": [
+    false,
+    false
+   ]
+  },
+  {
+   "id": "OW-14",
+   "path": "backend/open_webui/routers/ollama.py",
+   "startLine": 480,
+   "endLine": 486,
+   "anchor": "@router.get('/api/tags/{url_idx}', dependencies=[Depends(get_admin_user)])",
+   "category": "authz",
+   "cwe": [
+    "CWE-639",
+    "CWE-862"
+   ],
+   "description": "Model listing routes accept a caller-supplied backend index (url_idx) for any verified user: the admin guard sits only on the path-segment route, not on the plain route that takes url_idx as query parameter, so a user can address disabled/other connections (version, tags, models; request sent with the connection API key).",
+   "docRef": "GHSA-hm62-64q2-6gxw; PR #29619 (4b1019009)",
+   "source": "advisory-fix-diff",
+   "basis": "inferred",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/routers/ollama.py",
+     "startLine": 543,
+     "endLine": 548
+    },
+    {
+     "path": "backend/open_webui/routers/ollama.py",
+     "startLine": 1481,
+     "endLine": 1485
+    },
+    {
+     "path": "backend/open_webui/routers/openai.py",
+     "startLine": 866,
+     "endLine": 868
+    }
+   ],
+   "ghsa": "GHSA-hm62-64q2-6gxw",
+   "inScope": true,
+   "alsoAtInScope": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "id": "OW-15",
+   "path": "backend/open_webui/utils/automations.py",
+   "startLine": 92,
+   "endLine": 99,
+   "anchor": "lines = s.splitlines()",
+   "category": "resource-exhaustion",
+   "cwe": [
+    "CWE-400",
+    "CWE-436"
+   ],
+   "description": "_parse_rule decides whether a recurrence rule is sub-daily/how many occurrences it emits by re-reading the submitted text (splitlines/startswith DTSTART) instead of the rule dateutil built; spellings dateutil accepts bypass the 100k emitted guard, and the resulting walk of occurrences since DTSTART runs synchronously on the event loop.",
+   "docRef": "GHSA-whgc-vpjx-m3qh; PR #29262 (438d9db8d), 5fb869db2",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/utils/automations.py",
+     "startLine": 110,
+     "endLine": 112
+    },
+    {
+     "path": "backend/open_webui/utils/automations.py",
+     "startLine": 188,
+     "endLine": 194
+    }
+   ],
+   "ghsa": "GHSA-whgc-vpjx-m3qh",
+   "inScope": false,
+   "alsoAtInScope": [
+    false,
+    false
+   ]
+  },
+  {
+   "id": "OW-16",
+   "path": "backend/open_webui/tools/knowledge_fs.py",
+   "startLine": 112,
+   "endLine": 121,
+   "anchor": "compiled = regex.compile(normalized, re_flags)",
+   "category": [
+    "resource-exhaustion",
+    "redos"
+   ],
+   "cwe": [
+    "CWE-400",
+    "CWE-770"
+   ],
+   "description": "build_matcher compiles a user-supplied regex with the 'regex' module before any limit applies; nested counted repetition (bypassing the validate_regex_quantifiers check via escapes/inline verbose) expands to huge compiled structures that stay in the pattern cache. Fix swaps to RE2 with max_mem and pattern length cap.",
+   "docRef": "GHSA-gww9-mhgj-pfqh; 97e013a66 (RE2) ",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/tools/knowledge_fs.py",
+     "startLine": 90,
+     "endLine": 103
+    }
+   ],
+   "ghsa": "GHSA-gww9-mhgj-pfqh",
+   "inScope": false,
+   "alsoAtInScope": [
+    false
+   ]
+  },
+  {
+   "id": "OW-17",
+   "path": "backend/open_webui/utils/automations.py",
+   "startLine": 136,
+   "endLine": 141,
+   "anchor": "if rule.after(now) is None:",
+   "category": "resource-exhaustion",
+   "cwe": [
+    "CWE-400",
+    "CWE-834"
+   ],
+   "description": "validate_rrule calls rule.after(now) synchronously on the event loop for a rule with no possible occurrence (e.g. Feb 30), walking the whole dateutil search horizon; unbounded by time or iterations. Reached from the automation create/update routes.",
+   "docRef": "GHSA-5w58-mwmh-vf2m; 5fb869db2",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "backend/open_webui/utils/automations.py",
+     "startLine": 149,
+     "endLine": 149
+    },
+    {
+     "path": "backend/open_webui/utils/automations.py",
+     "startLine": 169,
+     "endLine": 169
+    },
+    {
+     "path": "backend/open_webui/routers/automations.py",
+     "startLine": 219,
+     "endLine": 219
+    },
+    {
+     "path": "backend/open_webui/routers/automations.py",
+     "startLine": 279,
+     "endLine": 279
+    }
+   ],
+   "ghsa": "GHSA-5w58-mwmh-vf2m",
+   "inScope": false,
+   "alsoAtInScope": [
+    false,
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "id": "OW-18",
+   "path": "src/lib/components/common/ToolCallDisplay.svelte",
+   "startLine": 176,
+   "endLine": 184,
+   "anchor": "{#if !grouped && embeds && Array.isArray(embeds) && embeds.length > 0}",
+   "category": "xss",
+   "cwe": [
+    "CWE-79"
+   ],
+   "description": "Markdown renderer parses the 'embeds' attribute of a user-authored <details type=tool_calls> block (decoded, JSON-parsed at line 140) and mounts each element in a script-enabled iframe (FullHeightIframe) with no distinction between server-generated tool output and user content; allowEmbeds defaulted to true everywhere.",
+   "docRef": "GHSA-9wj4-mcm3-ppj6; PR #29985 (5af01fe60)",
+   "source": "advisory-fix-diff",
+   "basis": "located",
+   "alsoAt": [
+    {
+     "path": "src/lib/components/common/ToolCallDisplay.svelte",
+     "startLine": 140,
+     "endLine": 140
+    },
+    {
+     "path": "src/lib/components/chat/Messages/Markdown/MarkdownTokens.svelte",
+     "startLine": 502,
+     "endLine": 503
+    },
+    {
+     "path": "src/lib/components/chat/Messages/Markdown/ConsecutiveDetailsGroup.svelte",
+     "startLine": 124,
+     "endLine": 129
+    }
+   ],
+   "ghsa": "GHSA-9wj4-mcm3-ppj6",
+   "inScope": false,
+   "alsoAtInScope": [
+    false,
+    true,
+    false
+   ]
+  }
+ ],
+ "notCovered": []
+}
