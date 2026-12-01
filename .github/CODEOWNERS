@@ -1,3 +1,3 @@
-# The enterprise/ edition seam and the license files need the maintainer to review.
+# The enterprise/ directory takes no outside contributions. See enterprise/LICENSE.
 /enterprise/ @peaktwilight
 /LICENSING.md @peaktwilight

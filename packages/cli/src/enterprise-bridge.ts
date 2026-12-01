@@ -3,8 +3,6 @@ import { readFileSync } from "node:fs";
 import { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
-/** False in the open build: the paid code (SAML, SCIM, shared findings server, HA, evidence signing, audit export and retention) is in the enterprise edition. */
-export { EDITION_INCLUDED } from "@0/enterprise";
 export type { SamlIdentity };
 // Licenses are checked against the public keys compiled into @0/enterprise and no others. Nothing in the
 // environment, a file or a repository can add a signing key. Tests inject throwaway keys by mocking
@@ -73,7 +71,7 @@ export function samlLicenseDenial(): string | null {
   return requireFeature("saml");
 }
 // Role-based access control. These are pure functions of their input; the license is checked at the call site with hasFeature("rbac").
-export { ScimError, applyPatch, errorFrom, matchesFilter, paginate, parseFilter, resourceTypes, schemaDocuments, serviceProviderConfig, SCHEMA_GROUP, SCHEMA_USER } from "@0/enterprise";
+export { scimFixtures, ScimError, applyPatch, errorFrom, matchesFilter, paginate, parseFilter, resourceTypes, schemaDocuments, serviceProviderConfig, SCHEMA_GROUP, SCHEMA_USER } from "@0/enterprise";
 export { BUILT_IN_ROLES, PERMISSIONS, ROUTE_RULES, decideRoute, nearestBuiltInRole, parseScope, repoOfTarget, resolveRoles, roleFromGroups, routePermission, scopePatterns, targetFilter } from "@0/enterprise";
 export type { Permission, RoleDefinition, RoleScope, RouteDecision } from "@0/enterprise";
 
