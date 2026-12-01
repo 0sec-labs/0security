@@ -191,6 +191,34 @@ Give the scan what another tool already found. It looks for other classes of bug
 
 `only-new` leaves matched findings out of the report and out of `fail-on`. Without it, every finding stays and carries its label.
 
+## Gate on new findings only (a baseline)
+
+SonarQube's quality gate on new code has a counterpart here: keep a SARIF report of the findings you accept today, and fail only on what a pull request adds. The triage statuses from `findings accept` and `findings suppress` live in a local database, which a fresh CI runner does not have. A SARIF file in the repository does carry over.
+
+1. On the main branch, write a full scan as SARIF and commit it, for example `.0/baseline.sarif`:
+
+   ```sh
+   0security scan . --format sarif -o .0/baseline.sarif
+   ```
+
+2. Read it from the base branch in the pull request job, never from the pull request, so a change cannot add its own finding to the baseline (see [Add your own rules](#add-your-own-rules)):
+
+   ```yaml
+         - uses: actions/checkout@v4
+           with:
+             ref: ${{ github.base_ref }}
+             path: base
+         - uses: actions/checkout@v4
+         - uses: 0sec-labs/0security@v0.47.0
+           with:
+             version: 0.47.0 # Pin the CLI
+             known-sarif: base/.0/baseline.sarif
+             only-new: true
+             fail-on: high
+   ```
+
+A finding matches the baseline when it is in the same file, within 5 lines and of the same kind of flaw. A refactor that moves code further than that makes the finding count as new, so refresh the baseline from time to time. Run the scan that writes the baseline without `only-new`, or the matched findings are missing from it. A model finds a slightly different set on each run, so the baseline does not list every flaw that exists. It lists the ones the earlier scan found.
+
 ## SBOM mode
 
 `mode: sbom` generates a CycloneDX SBOM from the lockfiles in `target`, checks every component against the public OSV database and uploads the advisories to code scanning as `0 sbom`. It also uploads the SBOM as the `0-sbom` artifact. It needs no model key.
