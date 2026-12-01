@@ -4,12 +4,12 @@ import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./llm-
 /**
  * Providers the host broker can serve. Guest processes never receive their
  * real credentials; the host injects auth only on the allowed upstream host.
- * Excluded: `chatgpt-plan` (SIWC transport) and `google` (removed).
- * `bedrock` is bearer-token only here (AWS chain stays on the host SDK path).
+ * Excluded: `chatgpt-plan` (SIWC transport), `bedrock` (host AWS SDK / chain),
+ * and `google` (removed).
  */
 export const WORKBENCH_BROKER_PROVIDERS = [
   "chatgpt-codex", "openai", "anthropic", "azure", "deepseek", "openrouter",
-  "z-ai", "kimi", "qwen", "xai", "together", "opencode", "bedrock",
+  "z-ai", "kimi", "qwen", "xai", "together", "opencode",
 ] as const;
 export type WorkbenchBrokerProvider = (typeof WORKBENCH_BROKER_PROVIDERS)[number];
 
@@ -116,7 +116,7 @@ function assertHttpsUpstream(url: URL, provider: WorkbenchBrokerProvider): void 
   }
 }
 
-function resolveUpstreamUrl(provider: WorkbenchBrokerProvider, baseUrl: string | undefined, model: string, wire: BrokerWire): string {
+function resolveUpstreamUrl(provider: WorkbenchBrokerProvider, baseUrl: string | undefined, wire: BrokerWire): string {
   if (provider === "chatgpt-codex") return CODEX_API_ENDPOINT;
   if (!baseUrl || typeof baseUrl !== "string") throw new Error("Host provider broker requires a captured upstream base URL");
   let root: URL;
@@ -127,10 +127,6 @@ function resolveUpstreamUrl(provider: WorkbenchBrokerProvider, baseUrl: string |
     return provider === "opencode" ? `${trimmed}/messages` : `${trimmed}/v1/messages`;
   }
   if (wire === "responses") return `${trimmed}/responses`;
-  if (provider === "bedrock") {
-    // ConverseStream path; model id is part of the URL for Bedrock Runtime.
-    return `${trimmed}/model/${encodeURIComponent(model)}/converse-stream`;
-  }
   return `${trimmed}/chat/completions`;
 }
 
@@ -290,7 +286,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
     options.models.some(model => typeof model !== "string" || !/^[A-Za-z0-9._:/-]{1,256}$/.test(model))) throw new Error("Invalid exact provider model grant");
   const wire = normalizeWire(options.provider, options.wireApi);
   // Validate the upstream URL once at grant time so a bad host config fails closed.
-  resolveUpstreamUrl(options.provider, options.baseUrl, options.models[0]!, wire);
+  resolveUpstreamUrl(options.provider, options.baseUrl, wire);
   const grant: WorkbenchProviderGrant = Object.freeze({ protocol: 1, provider: options.provider,
     models: Object.freeze([...new Set(options.models)]), limits: checkedLimits(options.limits) });
   const lifetime = new AbortController();
@@ -320,7 +316,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
         const credentials = await abortable(options.resolveCredentials(), signal);
         assertCredentialShape(credentials);
         signal.throwIfAborted();
-        const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, request.model, wire);
+        const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, wire);
         const upstream = await abortable((options.fetchImpl ?? fetch)(upstreamUrl, {
           method: "POST", redirect: "error", signal, body: request.body,
           headers: buildUpstreamHeaders(options.provider, credentials, request.model, wire),

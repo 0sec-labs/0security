@@ -1147,9 +1147,9 @@ Verify or provision the signed native runtime, approve a local archive by digest
 | `--storage <GiB>` | — | Guest private writable storage in GiB |
 | `--sandbox-image <reference=archive>` | — | Approve an immutable image reference for brokered isolated container actions; repeat for multiple images |
 
-Supported provider grants are the host-brokered IDs from `doctor workbench providers` (ChatGPT Codex OAuth, OpenAI/Anthropic API keys, Azure, OpenRouter, and the other key-based providers). Model requests go through the host broker; the guest receives only a non-secret placeholder and never the real key. `chatgpt-plan` (SIWC) and Bedrock's AWS credential chain are not brokered this way. GitHub credential forwarding is refused. The host HOME, SSH configuration and Docker socket are not mounted into the guest.
+Supported provider grants are the host-brokered IDs from `doctor workbench providers` (ChatGPT Codex OAuth, OpenAI/Anthropic API keys, Azure, OpenRouter, and the other key-based providers). Model requests go through the host broker; the guest receives only a non-secret placeholder and never the real key. `chatgpt-plan` (SIWC) and Bedrock (host AWS SDK path) are not brokered. GitHub credential forwarding is refused. The host HOME, SSH configuration and Docker socket are not mounted into the guest.
 
-Run modes that keep the model credential outside the agent's trust domain: SmolVM workbench (CLI and console), and the in-process / remote ChatGPT Codex provider relay. Host-local execution and pi-ai without a workbench proxy still resolve keys in-process.
+`executionProfile` is the run mode: `smolvm` routes CLI and console inference through the host provider broker so the guest never holds the key; the ChatGPT Codex provider relay uses the same broker. `local` (default) and pi-ai without a workbench proxy resolve keys in-process on the host.
 
 #### doctor workbench status
 

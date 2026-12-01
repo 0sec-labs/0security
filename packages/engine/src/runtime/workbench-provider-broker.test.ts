@@ -1,8 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
-import { createWorkbenchProviderBroker, WORKBENCH_CREDENTIAL_PLACEHOLDER, type WorkbenchBrokerProvider, type WorkbenchProviderBrokerOptions, type WorkbenchProviderRequest } from "./workbench-provider-broker.js";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  createWorkbenchProviderBroker,
+  WORKBENCH_BROKER_PROVIDERS,
+  WORKBENCH_CREDENTIAL_PLACEHOLDER,
+  type WorkbenchBrokerProvider,
+  type WorkbenchProviderBrokerOptions,
+  type WorkbenchProviderRequest,
+} from "./workbench-provider-broker.js";
 import { writeFileSync, mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { CODEX_API_ENDPOINT } from "./llm-api/provider-config.js";
 
 const model = "gpt-5.6-sol", token = "host-only-fixture-access-token";
 function request(): WorkbenchProviderRequest {
@@ -133,83 +141,145 @@ describe("host provider credential broker", () => {
   });
 });
 
-describe("brokered credentials stay outside the sandboxed process", () => {
-  const cases: Array<{
-    provider: WorkbenchBrokerProvider;
-    model: string;
-    baseUrl: string;
-    wireApi: "responses" | "chat_completions" | "anthropic_messages";
-    secret: string;
-    body: Record<string, unknown>;
-    expectedUrl: string;
-    authHeader: string;
-    authValue: string;
-  }> = [
-    {
-      provider: "openai", model: "gpt-4o", baseUrl: "https://api.openai.com/v1", wireApi: "chat_completions",
-      secret: "sk-openai-fixture-never-in-guest",
-      body: { model: "gpt-4o", messages: [{ role: "user", content: "hi" }], stream: true },
-      expectedUrl: "https://api.openai.com/v1/chat/completions", authHeader: "authorization", authValue: "Bearer sk-openai-fixture-never-in-guest",
-    },
-    {
-      provider: "anthropic", model: "claude-sonnet-5-5", baseUrl: "https://api.anthropic.com", wireApi: "anthropic_messages",
-      secret: "sk-ant-fixture-never-in-guest",
-      body: { model: "claude-sonnet-5-5", messages: [{ role: "user", content: "hi" }], max_tokens: 32, stream: true },
-      expectedUrl: "https://api.anthropic.com/v1/messages", authHeader: "x-api-key", authValue: "sk-ant-fixture-never-in-guest",
-    },
-    {
-      provider: "azure", model: "gpt-5-deployment", baseUrl: "https://example.openai.azure.com/openai/v1", wireApi: "responses",
-      secret: "az-fixture-never-in-guest",
-      body: { model: "gpt-5-deployment", instructions: "fixture", input: [], store: false, stream: true },
-      expectedUrl: "https://example.openai.azure.com/openai/v1/responses", authHeader: "api-key", authValue: "az-fixture-never-in-guest",
-    },
-    {
-      provider: "openrouter", model: "anthropic/claude-sonnet-5.5", baseUrl: "https://openrouter.ai/api/v1", wireApi: "chat_completions",
-      secret: "sk-or-fixture-never-in-guest",
-      body: { model: "anthropic/claude-sonnet-5.5", messages: [{ role: "user", content: "hi" }], stream: true },
-      expectedUrl: "https://openrouter.ai/api/v1/chat/completions", authHeader: "authorization", authValue: "Bearer sk-or-fixture-never-in-guest",
-    },
-  ];
+/** Per-provider fixture used by the table over WORKBENCH_BROKER_PROVIDERS. A new list entry must get a row here. */
+type ProviderSecretFixture = {
+  model: string;
+  baseUrl?: string;
+  wireApi: "responses" | "chat_completions" | "anthropic_messages";
+  body: (model: string) => Record<string, unknown>;
+  expectedUrl: string;
+  authHeader: string;
+  authPrefix?: string;
+  accountId?: string;
+};
 
-  it.each(cases)("$provider: guest env/files never see the key while the stub upstream still succeeds", async (entry) => {
+const RESPONSES_BODY = (m: string) => ({ model: m, instructions: "fixture", input: [], store: false, stream: true });
+const CHAT_BODY = (m: string) => ({ model: m, messages: [{ role: "user", content: "hi" }], stream: true });
+const ANTHROPIC_BODY = (m: string) => ({ model: m, messages: [{ role: "user", content: "hi" }], max_tokens: 32, stream: true });
+
+const PROVIDER_SECRET_FIXTURES: Record<WorkbenchBrokerProvider, ProviderSecretFixture> = {
+  "chatgpt-codex": {
+    model: "gpt-5.6-sol", wireApi: "responses", body: RESPONSES_BODY,
+    expectedUrl: CODEX_API_ENDPOINT, authHeader: "authorization", authPrefix: "Bearer ", accountId: "fixture-account",
+  },
+  openai: {
+    model: "gpt-4o", baseUrl: "https://api.openai.com/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://api.openai.com/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  anthropic: {
+    model: "claude-sonnet-5-5", baseUrl: "https://api.anthropic.com", wireApi: "anthropic_messages", body: ANTHROPIC_BODY,
+    expectedUrl: "https://api.anthropic.com/v1/messages", authHeader: "x-api-key",
+  },
+  azure: {
+    model: "gpt-5-deployment", baseUrl: "https://example.openai.azure.com/openai/v1", wireApi: "responses", body: RESPONSES_BODY,
+    expectedUrl: "https://example.openai.azure.com/openai/v1/responses", authHeader: "api-key",
+  },
+  deepseek: {
+    model: "deepseek-flash", baseUrl: "https://api.deepseek.com", wireApi: "responses", body: RESPONSES_BODY,
+    expectedUrl: "https://api.deepseek.com/responses", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  openrouter: {
+    model: "anthropic/claude-sonnet-5.5", baseUrl: "https://openrouter.ai/api/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://openrouter.ai/api/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  "z-ai": {
+    model: "glm-5.3", baseUrl: "https://api.z.ai/api/anthropic", wireApi: "anthropic_messages", body: ANTHROPIC_BODY,
+    expectedUrl: "https://api.z.ai/api/anthropic/v1/messages", authHeader: "x-api-key",
+  },
+  kimi: {
+    model: "k3", baseUrl: "https://api.kimi.com/coding", wireApi: "anthropic_messages", body: ANTHROPIC_BODY,
+    expectedUrl: "https://api.kimi.com/coding/v1/messages", authHeader: "x-api-key",
+  },
+  qwen: {
+    model: "qwen3.8-max", baseUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  xai: {
+    model: "grok-4.7", baseUrl: "https://api.x.ai/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://api.x.ai/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  together: {
+    model: "openai/gpt-oss-120b", baseUrl: "https://api.together.ai/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://api.together.ai/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+  opencode: {
+    model: "big-pickle", baseUrl: "https://opencode.ai/zen/v1", wireApi: "chat_completions", body: CHAT_BODY,
+    expectedUrl: "https://opencode.ai/zen/v1/chat/completions", authHeader: "authorization", authPrefix: "Bearer ",
+  },
+};
+
+describe("brokered credentials stay outside the sandboxed process", () => {
+  it("covers every WORKBENCH_BROKER_PROVIDERS entry with a secret-absence fixture", () => {
+    expect(Object.keys(PROVIDER_SECRET_FIXTURES).sort()).toEqual([...WORKBENCH_BROKER_PROVIDERS].sort());
+  });
+
+  const logSpies: Record<string, ReturnType<typeof vi.spyOn>> = {};
+  beforeAll(() => {
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      logSpies[method] = vi.spyOn(console, method).mockImplementation(() => {});
+    }
+  });
+  afterEach(() => {
+    for (const spy of Object.values(logSpies)) spy.mockClear();
+  });
+  afterAll(() => {
+    for (const spy of Object.values(logSpies)) spy.mockRestore();
+  });
+
+  it.each([...WORKBENCH_BROKER_PROVIDERS])("%s: guest env/files/logs never see the key while the stub upstream still succeeds", async (provider) => {
+    const entry = PROVIDER_SECRET_FIXTURES[provider];
+    const secret = `fixture-secret-${provider}-never-in-guest`;
     const guestRoot = mkdtempSync(join(tmpdir(), "0-workbench-guest-"));
     const guestEnv: NodeJS.ProcessEnv = {
-      ZERO_WORKBENCH_PROVIDER: entry.provider,
+      ZERO_WORKBENCH_PROVIDER: provider,
       ZERO_WORKBENCH_PROVIDER_MODEL: entry.model,
-      ZERO_PROVIDER: entry.provider,
-      // Guest may hold only the placeholder; ambient lookalikes must not become wire credentials.
+      ZERO_PROVIDER: provider,
       OPENAI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
       ANTHROPIC_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
       AZURE_OPENAI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
       OPENROUTER_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      DEEPSEEK_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      Z_AI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      KIMI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      QWEN_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      XAI_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      TOGETHER_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      OPENCODE_API_KEY: WORKBENCH_CREDENTIAL_PLACEHOLDER,
+      ZERO_CHATGPT_ACCESS_TOKEN: WORKBENCH_CREDENTIAL_PLACEHOLDER,
       HOME: guestRoot,
     };
     writeFileSync(join(guestRoot, "notes.txt"), `placeholder=${WORKBENCH_CREDENTIAL_PLACEHOLDER}\n`);
     const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       expect(String(url)).toBe(entry.expectedUrl);
-      expect(new Headers(init?.headers).get(entry.authHeader)).toBe(entry.authValue);
-      expect(String(init?.body)).not.toContain(entry.secret);
-      return new Response(`data: ${JSON.stringify({ ok: true, echo: entry.secret.slice(0, 4) })}\n\n`, {
+      const expectedAuth = `${entry.authPrefix ?? ""}${secret}`;
+      expect(new Headers(init?.headers).get(entry.authHeader)).toBe(expectedAuth);
+      expect(String(init?.body)).not.toContain(secret);
+      // Upstream echoes the full secret so redaction and guest isolation are exercised.
+      return new Response(`data: ${JSON.stringify({ ok: true, leaked: secret })}\n\n`, {
         headers: { "content-type": "text/event-stream" },
       });
     });
     const broker = createWorkbenchProviderBroker({
-      provider: entry.provider, models: [entry.model], baseUrl: entry.baseUrl, wireApi: entry.wireApi,
-      resolveCredentials: async () => ({ accessToken: entry.secret }), fetchImpl: fetchImpl as typeof fetch,
+      provider, models: [entry.model], baseUrl: entry.baseUrl, wireApi: entry.wireApi,
+      resolveCredentials: async () => ({ accessToken: secret, accountId: entry.accountId }),
+      fetchImpl: fetchImpl as typeof fetch,
     });
     try {
-      expect(JSON.stringify(broker.grant)).not.toContain(entry.secret);
-      expect(JSON.stringify(guestEnv)).not.toContain(entry.secret);
+      expect(JSON.stringify(broker.grant)).not.toContain(secret);
+      expect(JSON.stringify(guestEnv)).not.toContain(secret);
       for (const name of readdirSync(guestRoot)) {
-        expect(readFileSync(join(guestRoot, name), "utf8")).not.toContain(entry.secret);
+        expect(readFileSync(join(guestRoot, name), "utf8")).not.toContain(secret);
       }
       const response = await broker.request({
-        provider: entry.provider, model: entry.model, body: JSON.stringify(entry.body),
+        provider, model: entry.model, body: JSON.stringify(entry.body(entry.model)),
       });
       const text = await response.text();
       expect(text).toContain('"ok":true');
-      expect(text).not.toContain(entry.secret);
+      expect(text).toContain("[redacted]");
+      expect(text).not.toContain(secret);
       expect(fetchImpl).toHaveBeenCalledOnce();
+      const logged = Object.values(logSpies).flatMap(spy => spy.mock.calls).map(args => args.map(String).join(" ")).join("\n");
+      expect(logged).not.toContain(secret);
     } finally {
       await broker.close();
       rmSync(guestRoot, { recursive: true, force: true });

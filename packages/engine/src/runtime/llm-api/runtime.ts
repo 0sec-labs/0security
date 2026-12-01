@@ -16,7 +16,7 @@ import { appendNativeTrace, logProviderStartup } from "./startup-log.js";
 import { modelFetch } from "./transport.js";
 import { providerRefusalMessage } from "../../shared/provider-refusal.js";
 import { OperatorAbortError, QuotaExhaustedError, classifyTransportFailure, composeCallAbort, delayWithAbort, providerRefusalOf, isRetryableHttpStatus, llm429MaxRetries, llm429MaxRetryWaitMs, llmMaxRetries, llmMaxRetryWaitMs, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, llmStreamMaxAttempts, noteRateLimitCooldown, parseRetryAfterMs, parseUsageLimitReached, retryAfterMsFromHeaders, retryBackoffMs, retryNoticeFor, notifyRetry, withRetryListener, shouldRetryNativeStream, sleepWithAbort, streamRetryBackoffMs, waitForRateLimitCooldown, type CallAbort, unknownTransportOutcome } from "./retry.js";
-import { BEDROCK_CREDENTIAL_CHAIN_MARKER, CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi, zaiThinkingBudget } from "./provider-config.js";
+import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi, zaiThinkingBudget } from "./provider-config.js";
 import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "./fallback.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "./codex-auth.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
@@ -520,8 +520,8 @@ export class LlmApiRuntime implements Runtime, NativeRuntime {
     if (this.provider === "chatgpt-plan") {
       throw new Error("Host workbench credential broker does not support chatgpt-plan SIWC credentials");
     }
-    if (this.provider === "bedrock" && this.apiKey === BEDROCK_CREDENTIAL_CHAIN_MARKER) {
-      throw new Error("Host workbench credential broker requires an explicit Bedrock bearer token; the AWS credential chain stays on the host SDK path");
+    if (this.provider === "bedrock") {
+      throw new Error("Host workbench credential broker does not support bedrock; AWS credentials stay on the host SDK path");
     }
     if (this.provider === "azure" && this.apiKey === AZURE_ENTRA_PLACEHOLDER) {
       const tokens = this.entraTokens;

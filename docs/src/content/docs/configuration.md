@@ -22,8 +22,8 @@ description: Settings, environment variables, telemetry, updates and the securit
 
 | Value | Meaning |
 | --- | --- |
-| `local` | Default. Helpers, browser and shell run on your computer. |
-| `smolvm` | Everything runs inside a local Kali VM (the workbench). |
+| `local` | Default. Helpers, browser and shell run on your computer. Model credentials resolve in-process on the host. |
+| `smolvm` | Everything runs inside a local Kali VM (the workbench). Model requests go through the host provider broker; the guest holds only a placeholder, never the real key. |
 
 Set up the workbench, then start the app:
 
