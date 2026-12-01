@@ -12,7 +12,7 @@ import {
 } from "@0/engine/storage";
 import { buildFindingConsoleCommand } from "../finding-handoff.js";
 import { resolveFindingId, shortFindingId, shortFingerprint } from "../finding-id.js";
-import { rowVerification, verificationJudgment, verificationPhrase } from "../finding-verification.js";
+import { livePhrase, rowLive, rowVerification, verificationJudgment, verificationPhrase } from "../finding-verification.js";
 import { readVariantLinks, VARIANT_FIXED_PENDING_MERGE, rowRootCause, rowVariantOf, variantLines, type VariantLink } from "../finding-variants.js";
 import { executedPocPhrase, rowExecutedPoc, reproductionDetail, reproductionPhrase, rowReproduction } from "../finding-reproduction.js";
 import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "./findings-triage.js";
@@ -55,6 +55,8 @@ type FindingRow = {
   scopeSource?: string | null;
   /** JSON of the second-pass verification from `0 findings verify`; null until verified. */
   modelVerification?: string | null;
+  /** JSON of the replay recipe and live verdict from `0 findings verify --live`; null until either exists. */
+  liveVerification?: string | null;
   /** JSON of the proposed proof and harness result; null until either exists. */
   reproduction?: string | null;
   /** JSON of the executed-PoC outcome and run record; null until a PoC attempt is recorded. */
@@ -206,6 +208,8 @@ function renderVariants(row: FindingRow, links: readonly VariantLink[]): void {
 function renderVerification(row: FindingRow, withProof = true): void {
   const phrase = verificationPhrase(rowVerification(row));
   if (phrase) console.log(`  ${chalk.gray(phrase)}`);
+  const live = livePhrase(row);
+  if (live) console.log(`  ${chalk.gray(live)}`);
   const proof = withProof ? reproductionPhrase(row as { reproduction?: unknown; pocSteps?: unknown }) : undefined;
   if (proof) console.log(`  ${chalk.gray(`proof: ${proof}`)}`);
   const executed = withProof ? executedPocPhrase(row as { executedPoc?: unknown; severity?: string }) : undefined;
@@ -386,7 +390,7 @@ export function registerFindingsCommand(program: Command): void {
         const related = finding.fingerprint ? db.getRelatedFindings(finding.fingerprint) as FindingRow[] : [finding];
 
         if (opts.json) {
-          const { modelVerification: _raw, reproduction: _rawRepro, executedPoc: _rawExec, rootCause: _rawCause, variantOf: _rawVariantOf, ...plain } = finding as FindingRow & { reproduction?: unknown; executedPoc?: unknown };
+          const { modelVerification: _raw, liveVerification: _rawLive, reproduction: _rawRepro, executedPoc: _rawExec, rootCause: _rawCause, variantOf: _rawVariantOf, ...plain } = finding as FindingRow & { reproduction?: unknown; executedPoc?: unknown };
           const executedRecord = rowExecutedPoc(finding as { executedPoc?: unknown; severity?: string });
           const rootCause = rowRootCause(finding);
           const variantOf = rowVariantOf(finding);
@@ -394,7 +398,7 @@ export function registerFindingsCommand(program: Command): void {
           const stored = rowVerification(finding);
           const proofRecord = rowReproduction(finding as { reproduction?: unknown; pocSteps?: unknown });
           const why = context ? adjustmentFor(context.context, findingPath((finding as { reviewAnnotation?: unknown }).reviewAnnotation), context.repository) : undefined;
-          console.log(JSON.stringify({ ...plain, ...(why?.tags.length ? { ranking: { shift: why.shift, tags: why.tags, notes: why.notes } } : {}), ...(stored ? { verification: stored } : {}), ...(proofRecord ? { reproduction: proofRecord } : {}), ...(executedRecord ? { executedPoc: executedRecord } : {}), ...(rootCause ? { rootCause } : {}), ...(variantOf ? { variantOf } : {}), ...(variants.length ? { variants } : {}), related: related.map((row) => ({ id: row.id, scanId: row.scanId, status: row.status, triage: row.triageStatus ?? "new" })) }, null, 2));
+          console.log(JSON.stringify({ ...plain, ...(why?.tags.length ? { ranking: { shift: why.shift, tags: why.tags, notes: why.notes } } : {}), ...(stored ? { verification: stored } : {}), ...(rowLive(finding) ? { live: rowLive(finding) } : {}), ...(proofRecord ? { reproduction: proofRecord } : {}), ...(executedRecord ? { executedPoc: executedRecord } : {}), ...(rootCause ? { rootCause } : {}), ...(variantOf ? { variantOf } : {}), ...(variants.length ? { variants } : {}), related: related.map((row) => ({ id: row.id, scanId: row.scanId, status: row.status, triage: row.triageStatus ?? "new" })) }, null, 2));
           return;
         }
         console.log("");
