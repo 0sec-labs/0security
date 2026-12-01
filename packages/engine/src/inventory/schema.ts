@@ -95,6 +95,8 @@ export type MatcherProposal = Omit<z.input<typeof MatcherConfigSchema>, "version
 export interface CompileOptions {
   /** Bundled data that ships with 0: may use lookbehind. Only the bundled file's loader sets this; no operator or repository path does. */
   trusted?: boolean;
+  /** Tests only: the time all examples of one file together may take (default 3000). */
+  examplesBudgetMs?: number;
 }
 
 /** Compile a regex pattern after rejecting unsafe constructs (see safe-regex.ts) and invalid flags. */
@@ -120,12 +122,19 @@ type ExampleCheck = (label: string, re: RegExp, examples: { match: string[]; noM
  * Throws when an example disagrees with the pattern it documents. Examples of added matchers run in the isolated worker, with a
  * time limit: the pattern is untrusted and so is its example text. The bundled matchers run them in this thread.
  */
-function exampleChecker(runner: IsolatedRegex | undefined): ExampleCheck {
+/** All the examples of one file together get this long; a file that needs more is refused. */
+export const EXAMPLES_BUDGET_MS = 3000;
+
+function exampleChecker(runner: IsolatedRegex | undefined, budgetMs: number): ExampleCheck {
+  let spentMs = 0;
   return (label, re, examples) => {
     const texts = [...examples.match, ...examples.noMatch];
     let results: boolean[];
     if (runner) {
-      const outcome = runner.test(texts.map(text => ({ source: re.source, flags: re.flags, text })));
+      if (spentMs >= budgetMs) throw new Error(`${label}: the examples of this file together ran longer than ${budgetMs} ms and were stopped`);
+      const began = performance.now();
+      const outcome = runner.test(texts.map(text => ({ source: re.source, flags: re.flags, text })), Math.max(20, Math.min(1000, budgetMs - spentMs)));
+      spentMs += performance.now() - began;
       if (!outcome.ok) throw new Error(`${label}: the pattern ran too long on its examples and was stopped`);
       results = outcome.value;
     } else results = texts.map(text => re.test(text));
@@ -155,7 +164,7 @@ export interface CompiledMatchers {
 /** Compile every pattern of a validated config, run its examples, and return the matchers. Throws on the first problem. */
 function compileConfig(parsed: MatcherConfigSpec, options: CompileOptions): CompiledMatchers {
   const runner = options.trusted ? undefined : new IsolatedRegex();
-  try { return compileConfigWith(parsed, options, exampleChecker(runner)); } finally { runner?.close(); }
+  try { return compileConfigWith(parsed, options, exampleChecker(runner, options.examplesBudgetMs ?? EXAMPLES_BUDGET_MS)); } finally { runner?.close(); }
 }
 
 function compileConfigWith(parsed: MatcherConfigSpec, options: CompileOptions, checkExamples: ExampleCheck): CompiledMatchers {

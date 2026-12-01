@@ -473,6 +473,12 @@ describe("added matchers run isolated, with a hard time limit", () => {
     expect(liveIsolatedWorkers()).toBe(0);
   });
 
+  it("refuses a file whose examples together run past the time budget", () => {
+    const many = asJson({ lineMatchers: Array.from({ length: 150 }, (_, i) => line(`tick${i}\\(`, ex([`tick${i}(`], ["nothing"]))) });
+    expect(parseMatcherConfig(many, "json").lineMatchers).toHaveLength(150);
+    expect(() => parseMatcherConfig(many, "json", { examplesBudgetMs: 1 })).toThrow(/together ran longer than 1 ms/);
+  });
+
   it("is not used for the bundled matchers", () => {
     const before = startedIsolatedWorkers();
     buildInventory(tree({ "a.ts": "app.get('/x', h);\nexec(cmd);\n", "hooks/w.ts": "x();\n" }));
