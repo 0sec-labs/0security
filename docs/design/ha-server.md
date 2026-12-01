@@ -105,7 +105,7 @@ We do not use a query builder or ORM across both dialects. The reasons:
 
 ### Connection and egress
 
-The database is an operator-named destination, like the audit sink. The URL comes only from `ZERO_HA_DATABASE_URL` or from the file that `ZERO_HA_DATABASE_URL_FILE` names. A repository, a project file or a database cannot supply it. A database on another machine needs `sslmode` of `require`, `verify-ca` or `verify-full`. The password never appears in logs or errors. The entry `ha-shared-database` in `scripts/egress-inventory.json` and the data-flow page register it. `ZERO_ENTERPRISE` leaves it on.
+The database is an operator-named destination, like the audit sink. The URL comes only from `ZERO_HA_DATABASE_URL` or from the file that `ZERO_HA_DATABASE_URL_FILE` names. A repository, a project file or a database cannot supply it. A database on another machine needs `sslmode` of `require`, `verify-ca` or `verify-full`. The password never appears in logs or errors. The entry `ha-shared-database` in `scripts/egress-inventory.json` and the data-flow page register it.
 
 ### Migrations
 

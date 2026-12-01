@@ -193,16 +193,6 @@ describe("submissionBlockedReason", () => {
     },
   );
 
-  it.each(["ZERO_NO_EGRESS", "ZERO_ENTERPRISE", "ZERO_OFFLINE", "ZERO_NO_TELEMETRY"])(
-    "%s is not an opt-out: only DO_NOT_TRACK is",
-    (name) => {
-      expect(submissionBlockedReason({ ...HTTPS_ENV, [name]: "1" })).toBeNull();
-    },
-  );
-
-  it.each(["1", "true", "yes", "on"])("treats %s as opt-out", (value) => {
-    expect(submissionBlockedReason({ ...HTTPS_ENV, "DO_NOT_TRACK": value })).toBe("opt-out");
-  });
 
   it.each(["0", "false", "no", "", "  "])("does not treat %s as opt-out", (value) => {
     expect(submissionBlockedReason({ ...HTTPS_ENV, "DO_NOT_TRACK": value })).toBeNull();

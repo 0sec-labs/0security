@@ -306,7 +306,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   const mask = (text: string) => secrets.reduce((acc, value) => acc.split(value).join("***"), text);
   deps.err(`warning: the agent runs in ${cwd} with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
   if (modelHost) deps.err(`attacker model: the transcript with the agent is sent to ${modelHost} (your own endpoint).`);
-  if (brainHost) deps.err(`attacker brain: the clipped transcript is sent to ${brainHost} unless offline or enterprise mode is on.`);
+  if (brainHost) deps.err(`attacker brain: the clipped transcript is sent to ${brainHost}.`);
 
   const temps = new Set<string>();
   let live: ChatDriver | null = null;

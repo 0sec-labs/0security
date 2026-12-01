@@ -4,8 +4,7 @@
  * `DO_NOT_TRACK` (the cross-tool standard) is the only environment variable that
  * forces "off", and it wins unconditionally. The one other off-switch is the saved
  * `analyticsLevel: off` setting, which the CLI settings store bridges into the internal
- * `ZERO_ANALYTICS_LEVEL`; that variable is not a documented switch. `ZERO_NO_EGRESS`,
- * `ZERO_ENTERPRISE`, `ZERO_OFFLINE` and `ZERO_NO_TELEMETRY` do not affect analytics.
+ * `ZERO_ANALYTICS_LEVEL`; that variable is not a documented switch.
  *
  * DEFAULT: usage analytics are ON for a fresh install (anonymous counters and
  * lifecycle events only; see analytics-pipeline.ts for where they may go).

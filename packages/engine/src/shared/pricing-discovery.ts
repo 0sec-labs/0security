@@ -1,4 +1,3 @@
-import { enterpriseMode } from "../policy/enterprise.js";
 import { hasKnownPricing, modelNormalizationStages, normalizeModel, registerModelPricing, type ModelRates } from "./pricing.js";
 
 /**
@@ -97,11 +96,8 @@ async function fetchCatalog(impl: PricingDiscoveryFetch): Promise<Map<string, Mo
  * add a shared -> telemetry edge to the engine directory cycle. Keep in sync.
  */
 function networkOptedOut(env: NodeJS.ProcessEnv = process.env): boolean {
-  if (enterpriseMode(env)) return true;
-  return ["ZERO_OFFLINE", "DO_NOT_TRACK"].some(name => {
-    const v = env[name]?.trim().toLowerCase();
-    return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no";
-  });
+  const v = env["DO_NOT_TRACK"]?.trim().toLowerCase();
+  return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no";
 }
 
 /** Look up `model` (raw or vendor-normalized) in the OpenRouter catalog and register
@@ -110,10 +106,8 @@ function networkOptedOut(env: NodeJS.ProcessEnv = process.env): boolean {
 export async function discoverAndRegisterPricing(model: string, fetchImpl?: PricingDiscoveryFetch): Promise<void> {
   try {
     if (!model || hasKnownPricing(model)) return;
-    // The public OpenRouter catalog is a third-party lookup. With an opt-out
-    // set (ZERO_NO_EGRESS, ZERO_ENTERPRISE, ZERO_OFFLINE, DO_NOT_TRACK) nothing may
-    // leave for it, so an enterprise gateway sees the only outbound model traffic.
-    // The guard sits before the fetch whoever supplies it (injected or configured).
+    // The public OpenRouter catalog is a third-party lookup. With DO_NOT_TRACK set nothing
+    // leaves for it. The guard sits before the fetch whoever supplies it (injected or configured).
     if (networkOptedOut()) return;
     const impl = isFetch(fetchImpl) ? fetchImpl : configuredFetch ?? globalThis.fetch;
     const catalog = await loadCatalog(impl);

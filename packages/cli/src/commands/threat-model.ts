@@ -12,14 +12,12 @@
  * being moved behind a Host port in fix.ts, burndown.ts and the findings commands; when that lands, `git` and `gh`
  * in ThreatModelDeps should become calls on the port.
  */
-import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 import { Command } from "commander";
-import { buildInventory, untrustedGitActionConfig, untrustedGitConfig } from "@0/engine";
+import { buildInventory, untrustedGitConfig } from "@0/engine";
 import { parseScope, THREAT_MODEL_PATH, threatModelPrompt } from "@0/engine/shared";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, defaultScanDeps, registerScanCommand, waitForThread, type ScanDeps } from "./scan.js";
@@ -27,11 +25,11 @@ import { planScan } from "../scan-plan.js";
 import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
 import { findingsFromReport, latestScanFindings, loadReportFile, MAX_SCAN_AGE_DAYS, type ScanSnapshot } from "../threat-interview-findings.js";
 import { finishWithError, UsageError } from "./output.js";
+import { defaultBase, defaultGitGh } from "./pull-request-file.js";
 import { checkThreatMap } from "./threat-map.js";
 import { asJson, finishedThread, usageLine } from "./thread-output.js";
 import { ensureScopeLink, runInterview, scopeLinkFor, upsertScopeDecisions, type InterviewIO, type InterviewModel, type InterviewResult } from "../threat-interview.js";
 
-const exec = promisify(execFile);
 const DEFAULT_BUDGET_USD = 3;
 const DEFAULT_TIMEOUT_SECONDS = 1800;
 /** What the two interview threads (questions, wording) may spend together. */
@@ -89,8 +87,8 @@ async function folderStatus(deps: Pick<ThreatModelDeps, "git">, folder: string):
 export const defaultThreatModelDeps: ThreatModelDeps = {
   open: defaultScanDeps.open, err: defaultScanDeps.err, sleep: defaultScanDeps.sleep, startConsole: defaultScanDeps.startConsole,
   out: text => process.stdout.write(`${text}\n`),
-  async git(cwd, args) { return (await exec("git", ["-C", cwd, ...untrustedGitActionConfig(cwd), ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout; },
-  async gh(cwd, args) { return (await exec("gh", args, { cwd, maxBuffer: 32 * 1024 * 1024 })).stdout; },
+  git: defaultGitGh.git,
+  gh: defaultGitGh.gh,
   makeTemp: () => mkdtempSync(join(tmpdir(), "0-threat-model-")),
   removeTemp: path => rmSync(path, { recursive: true, force: true }),
   writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
@@ -214,16 +212,6 @@ export function pullRequestBody(summary: string | undefined, problems: string[],
     "",
     "0 does not merge this; a person should.",
   ].join("\n");
-}
-
-async function defaultBase(deps: ThreatModelDeps, repo: string, requested?: string): Promise<{ ref: string; name: string }> {
-  if (requested) return { ref: requested, name: requested.replace(/^origin\//, "") };
-  try {
-    const head = (await deps.git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).trim();
-    if (head) return { ref: head, name: head.replace(/^origin\//, "") };
-  } catch { /* no remote HEAD */ }
-  const current = (await deps.git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
-  return { ref: "HEAD", name: current === "HEAD" ? "main" : current };
 }
 
 async function runThread(client: ConsoleClient, deps: ThreatModelDeps, folder: string, text: string, options: ThreatModelOptions, budget: number, title: string, note: string) {

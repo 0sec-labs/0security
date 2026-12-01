@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Checks that 0 makes no outbound connection with ZERO_ENTERPRISE=1, by running the real CLI.
+ * Checks that 0 makes no automatic outbound connection with DO_NOT_TRACK=1, by running the real CLI.
  *
  *   node scripts/airgap/verify-no-egress.mjs [--cli packages/cli/dist/index.js] [--json]
  *
@@ -8,10 +8,15 @@
  * refuses any socket, name lookup, fetch or network launcher that is not loopback. The model
  * endpoint is a stub server on 127.0.0.1, so a one-shot prompt completes without leaving the host.
  *
+ * DO_NOT_TRACK=1 turns off every automatic background call: telemetry, crash reports, the update
+ * check, the model catalog and price lookups. Calls you start yourself (a scan target, an SBOM
+ * advisory lookup, web search) are not covered; for a true air gap, firewall the network.
+ * Each run also points telemetry at a non-loopback host, so a leak would be recorded and refused.
+ *
  * The run fails when
- *  - a run with ZERO_ENTERPRISE=1 attempts any non-loopback connection;
- *  - a command that the switch must refuse does not refuse;
- *  - the control run (switch off) records no attempt, which would mean the recorder sees nothing.
+ *  - a run with DO_NOT_TRACK=1 attempts any non-loopback connection;
+ *  - a command does not complete as expected;
+ *  - the control run (DO_NOT_TRACK unset) records no attempt, which would mean the recorder sees nothing.
  *
  * It needs the Node build of the CLI. The compiled standalone binary does not read NODE_OPTIONS.
  * For the strongest check, also run it in a container with no network: see docs, "Air-gapped".
@@ -85,7 +90,7 @@ const stub = createServer((req, res) => {
 await new Promise((ready) => stub.listen(0, "127.0.0.1", ready));
 const port = stub.address().port;
 
-function baseEnv(label, enterprise) {
+function baseEnv(label, silent) {
   const home = join(work, `home-${label}`);
   mkdirSync(home, { recursive: true });
   const env = {
@@ -99,13 +104,19 @@ function baseEnv(label, enterprise) {
     ZERO_SELECTED_PROVIDER: "openai",
     ZERO_MODEL: "stub",
     CI: "1",
+    // A telemetry destination that is not loopback: with DO_NOT_TRACK unset the CLI tries it,
+    // and the recorder refuses and logs the attempt.
+    ZERO_ANALYTICS_POSTHOG_KEY: "phc_airgapverifier000000000000",
+    ZERO_ANALYTICS_POSTHOG_HOST: "https://posthog.invalid",
   };
-  if (enterprise) { env.ZERO_NO_EGRESS = "1"; env.DO_NOT_TRACK = "1"; }
+  if (silent) env.DO_NOT_TRACK = "1";
+  // Telemetry lifecycle events are skipped under CI, so the control runs without it.
+  else delete env.CI;
   return env;
 }
 
-function run(label, argv, { enterprise = true } = {}) {
-  const env = baseEnv(label, enterprise);
+function run(label, argv, { silent = true } = {}) {
+  const env = baseEnv(label, silent);
   return new Promise((done) => {
     const child = spawn(process.execPath, [cli, ...argv], { env, cwd: fixture, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
@@ -124,8 +135,6 @@ const scenarios = [
   { label: "version", argv: ["--version"], expect: (r) => r.status === 0 },
   { label: "sbom-generate", argv: ["sbom", "generate", ".", "--format", "cyclonedx", "--output", join(work, "sbom.json")], expect: (r) => r.status === 0 && existsSync(join(work, "sbom.json")) },
   { label: "one-shot-prompt", argv: ["-p", "Reply with the word ready"], expect: (r) => r.status === 0 && modelRequests > 0 },
-  { label: "sbom-check-refused", argv: ["sbom", "check", join(work, "sbom.json")], expect: (r) => r.status !== 0 && /ZERO_ENTERPRISE/.test(r.output) },
-  { label: "upgrade-refused", argv: ["doctor", "upgrade"], expect: (r) => r.status !== 0 && /disabled|ZERO_ENTERPRISE/i.test(r.output) },
 ];
 
 const rows = [];
@@ -138,8 +147,8 @@ for (const scenario of scenarios) {
   rows.push({ scenario: scenario.label, exit: result.status, behaved, attempts: leaked.map((a) => `${a.kind} ${a.target}`), tail: behaved ? "" : result.output.split("\n").slice(-6).join("\n") });
 }
 
-// Control: the same advisory lookup with the switch off must be seen by the recorder.
-const control = await run("control", ["sbom", "check", join(work, "sbom.json")], { enterprise: false });
+// Control: the same one-shot prompt without DO_NOT_TRACK must be seen trying to send telemetry.
+const control = await run("control", ["-p", "Reply with the word ready"], { silent: false });
 const controlSeen = control.attempts.some((attempt) => attempt.blocked);
 if (!controlSeen) failed = true;
 stub.close();
@@ -147,13 +156,13 @@ stub.close();
 if (flag("--json")) {
   console.log(JSON.stringify({ ok: !failed, rows, control: { seen: controlSeen, attempts: control.attempts } }, null, 2));
 } else {
-  console.log("No-egress check with ZERO_NO_EGRESS=1 (non-loopback attempts are recorded and refused)\n");
+  console.log("Air-gap check with DO_NOT_TRACK=1 (non-loopback attempts are recorded and refused)\n");
   for (const row of rows) {
     const verdict = row.attempts.length === 0 && row.behaved ? "ok  " : "FAIL";
     console.log(`${verdict} ${row.scenario.padEnd(20)} exit ${String(row.exit).padEnd(4)} attempts: ${row.attempts.length === 0 ? "none" : row.attempts.join(", ")}`);
     if (row.tail) console.log(row.tail.replace(/^/gm, "     "));
   }
-  console.log(`${controlSeen ? "ok  " : "FAIL"} control (switch off)   recorder saw ${control.attempts.length} attempt(s): ${control.attempts.map((a) => `${a.kind} ${a.target}`).join(", ") || "none"}`);
-  console.log(failed ? "\nFAILED: 0 attempted a connection that the switch should have prevented, or a check did not run as expected." : "\nPASSED: no non-loopback connection was attempted with ZERO_ENTERPRISE=1.");
+  console.log(`${controlSeen ? "ok  " : "FAIL"} control (DO_NOT_TRACK unset) recorder saw ${control.attempts.length} attempt(s): ${control.attempts.map((a) => `${a.kind} ${a.target}`).join(", ") || "none"}`);
+  console.log(failed ? "\nFAILED: 0 attempted an automatic connection that DO_NOT_TRACK should have prevented, or a check did not run as expected." : "\nPASSED: no non-loopback connection was attempted with DO_NOT_TRACK=1.");
 }
 process.exit(failed ? 1 : 0);

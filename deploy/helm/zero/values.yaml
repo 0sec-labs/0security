@@ -48,10 +48,8 @@ team:
   #     clientSecretEnv: ZERO_TEAM_OIDC_SECRET
   #     redirectUri: https://0.example.com/api/team/auth/callback
 
-# ZERO_NO_EGRESS=1 (alias ZERO_ENTERPRISE=1) turns off update checks, registry lookups and other outbound calls except the model endpoint you configured.
-# The chart also sets DO_NOT_TRACK=1, the only switch for telemetry and crash reports.
-enterprise: true
-
+# Anonymous telemetry is on by default. To turn it off, add DO_NOT_TRACK=1 under extraEnv.
+# For a true air gap, firewall the network.
 extraEnv: []        # list of name/value or valueFrom entries
 extraEnvFrom: []    # list of configMapRef or secretRef entries
 

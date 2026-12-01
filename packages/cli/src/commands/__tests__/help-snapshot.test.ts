@@ -81,4 +81,24 @@ describe("help snapshot", () => {
     expect(doctor.helpInformation()).toMatch(/^Usage: 0security config doctor /);
     expect(doctor.commands.find((c) => c.name() === "upgrade")!.helpInformation()).toMatch(/^Usage: 0security config doctor upgrade /);
   });
+
+  it("every group, hidden old-form groups included, lists its subcommands in its own help", () => {
+    const bare: string[] = [];
+    const walk = (command: Command, path: string): void => {
+      const listed = command.createHelp().visibleCommands(command).filter((sub) => sub.name() !== "help");
+      if (command.commands.length && !listed.length) bare.push(path);
+      for (const sub of command.commands) walk(sub, `${path} ${sub.name()}`);
+    };
+    for (const top of eagerProgram().commands) walk(top, `0security ${top.name()}`);
+    expect(bare).toEqual([]);
+  });
+
+  it("an old-form group such as sentinels triggers lists its subcommands when asked directly, while the parent still hides them", () => {
+    const program = eagerProgram();
+    const sentinels = program.commands.find((c) => c.name() === "sentinels")!;
+    const triggers = sentinels.commands.find((c) => c.name() === "triggers")!;
+    expect(triggers.helpInformation()).toMatch(/^ {2}add \[options\] <id>/m);
+    expect(triggers.helpInformation()).toMatch(/^ {2}rm \[options\] <id> <trigger-id>/m);
+    expect(sentinels.helpInformation()).not.toMatch(/^ {2}triggers/m);
+  });
 });

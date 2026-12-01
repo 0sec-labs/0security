@@ -7,7 +7,6 @@
  * Opt-in network use: only the package name goes out (registry.npmjs.org, api.npmjs.org, pypi.org). Registry answers
  * are untrusted: size-capped, parsed with a fixed set of reads, and every value is bounded before use.
  */
-import { EnterpriseEgressError, assertEgressAllowed } from "../policy/enterprise.js";
 import { POPULAR_NPM, POPULAR_PYPI } from "./popular-packages.js";
 
 export type SlopSeverity = "high" | "medium" | "low";
@@ -71,7 +70,6 @@ const POPULAR = { npm: new Set(POPULAR_NPM), pypi: new Set(POPULAR_PYPI) };
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const own = (value: Record<string, unknown>, key: string): unknown => Object.hasOwn(value, key) ? value[key] : undefined;
-const truthyEnv = (value: string | undefined): boolean => { const text = value?.trim().toLowerCase(); return text !== undefined && text !== "" && text !== "0" && text !== "false" && text !== "no"; };
 
 /** Edit distance where swapping two neighbouring letters counts as one edit. */
 export function editDistance(a: string, b: string): number {
@@ -176,12 +174,6 @@ function pypiFacts(body: unknown): Facts {
 export async function checkSlopsquat(bom: unknown, options: SlopOptions = {}): Promise<SlopResult> {
   const cap = options.cap ?? SLOPSQUAT_CAP;
   const base: SlopResult = { checked: 0, skipped: [], unsupported: 0, overCap: 0, failed: [], cap, findings: [] };
-  const injected = !!(options.fetch || options.baseUrls);
-  if (!injected) {
-    if (truthyEnv(process.env["ZERO_OFFLINE"])) return { ...base, notChecked: "offline (ZERO_OFFLINE is set)" };
-    try { assertEgressAllowed("registry.npmjs.org, api.npmjs.org, pypi.org (slopsquat check)"); }
-    catch (error) { if (error instanceof EnterpriseEgressError) return { ...base, notChecked: "offline (ZERO_ENTERPRISE is set)" }; throw error; }
-  }
   const fetcher = options.fetch ?? fetch;
   const npmBase = (options.baseUrls?.npm ?? "https://registry.npmjs.org").replace(/\/$/, "");
   const downloadsBase = (options.baseUrls?.npmDownloads ?? "https://api.npmjs.org").replace(/\/$/, "");

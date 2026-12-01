@@ -51,6 +51,7 @@ import { registerUsageCommand } from "./usage.js";
 import { registerAuditLogCommand } from "./audit-log.js";
 import { registerScanCommand } from "./scan.js";
 import { registerThreatModelCommand } from "./threat-model.js";
+import { registerCiCommand } from "./ci-init.js";
 import { registerSbomCommand } from "./sbom.js";
 import { registerEvidenceCommand } from "./evidence.js";
 import { registerProbeCommand } from "./probe.js";
@@ -60,6 +61,7 @@ import { registerEvalCommand } from "./eval.js";
 export function registerCommandTree(program: Command): void {
   registerScanCommand(program);
   registerThreatModelCommand(program);
+  registerCiCommand(program);
   registerSbomCommand(program);
   registerProbeCommand(program);
   registerRedteamCommand(program);

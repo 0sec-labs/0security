@@ -96,7 +96,7 @@ describe("OpenRouter pricing discovery", () => {
     await discoverAndRegisterPricing("openrouter/acme-labs/novel-93");
     expect(getRates("openrouter/acme-labs/novel-93")).toEqual(CONVERTED_RATES());
   });
-  describe.each(["ZERO_NO_EGRESS", "ZERO_ENTERPRISE", "DO_NOT_TRACK", "ZERO_OFFLINE"])("with %s set", name => {
+  describe.each(["DO_NOT_TRACK"])("with %s set", name => {
     afterEach(() => vi.unstubAllEnvs());
 
     it("never calls an injected or configured fetch", async () => {
@@ -112,7 +112,7 @@ describe("OpenRouter pricing discovery", () => {
     });
 
     it("still fetches when the switch is explicitly off", async () => {
-      for (const other of ["ZERO_NO_EGRESS", "ZERO_ENTERPRISE", "DO_NOT_TRACK", "ZERO_OFFLINE"]) vi.stubEnv(other, "");
+      for (const other of ["DO_NOT_TRACK"]) vi.stubEnv(other, "");
       vi.stubEnv(name, "0");
       const injected = catalogFetch(`acme-labs/novel-83-${name.toLowerCase()}`);
       await discoverAndRegisterPricing(`openrouter/acme-labs/novel-83-${name.toLowerCase()}`, injected);

@@ -51,7 +51,7 @@ fs2 = "0.4"
 ratatui = { version = "0.30", features = ["unstable-rendered-line-info"] }
 crossterm = "0.29"
 toml = "1.2"
-shlex = "1"
+shlex = "2"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 wait-timeout = "0.2.1"
@@ -63,7 +63,7 @@ pep440_rs = "0.7"
 # Pure-Rust, no OpenSSL; used only to extract algorithm identity + public
 # metadata (never private-key bytes). See src/certscan.rs.
 x509-parser = "0.18"
-pem = "3"
+pem = "4"
 
 tree-sitter-ocaml = "0.25.0"
 tree-sitter-scala = "0.26.0"

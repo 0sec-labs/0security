@@ -130,8 +130,6 @@ export async function readHostedChecks(repo: string, url: string): Promise<Findi
         fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }),
         git: async args => (await git(repo, args)).stdout,
         run: async args => {
-          const { assertEgressAllowed } = await import("@0/engine");
-          assertEgressAllowed("Code host CI (gh)");
           return (await exec("gh", args, { cwd: repo, timeout: 5_000, maxBuffer: 200_000, encoding: "utf8", env: GIT_ENV })).stdout;
         },
       });

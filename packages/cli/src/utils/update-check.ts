@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { homeStateDir } from "@0/engine/shared";
-import { enterpriseMode, parseFlag, type FlagParseOptions } from "@0/engine";
+import { parseFlag, type FlagParseOptions } from "@0/engine";
 import { loadLayeredSettings } from "../state/settings.js";
 import { terminalProgress } from "./terminal-progress.js";
 
@@ -100,9 +100,9 @@ function disabled(value: string | undefined): boolean {
   return value !== undefined && parseFlag(value, LEGACY_DISABLE_FLAG);
 }
 
-/** Offline, update-check opt-out, or enterprise no-egress mode (ZERO_ENTERPRISE). */
+/** The automatic update check is off when DO_NOT_TRACK is set. */
 function updatesOff(env: NodeJS.ProcessEnv): boolean {
-  return disabled(env["ZERO_OFFLINE"]) || disabled(env["ZERO_NO_UPDATE_CHECK"]) || enterpriseMode(env);
+  return disabled(env["DO_NOT_TRACK"]);
 }
 
 export function shouldRunCheck(
@@ -167,7 +167,6 @@ function stableTag(value: unknown): string | null {
 }
 
 async function fetchTagFrom(source: LatestSource, timeoutMs: number): Promise<string | null> {
-  if (enterpriseMode()) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -199,12 +198,9 @@ export async function fetchLatestTag(sources: readonly LatestSource[] = latestSo
 let installInProgress = false;
 const attemptedAutomaticTags = new Set<string>();
 
-/** One canonical installer, shared by explicit upgrade and startup auto-update. */
+/** One canonical installer, shared by explicit upgrade and startup auto-update. The automatic callers check DO_NOT_TRACK before they get here; an explicit `0 upgrade` is yours to ask for. */
 export async function performAutoUpdate(options: AutoUpdateOptions = {}): Promise<AutoUpdateResult> {
   if (process.platform === "win32") return { success: false, installed: false, error: "Automatic installation is unavailable on Windows; download a release from https://github.com/0sec-labs/0security/releases/latest." };
-  if (updatesOff(process.env)) {
-    return { success: false, installed: false, error: "Updates are disabled by the current offline/update policy." };
-  }
   if (installInProgress) return { success: false, installed: false, error: "An update is already in progress." };
   installInProgress = true;
   try {

@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import {
   runConfigShow,
   type ConfigCommandDeps,
 } from "../config.js";
+import { testPublicKeys } from "../../web/__fixtures__/test-license.js";
 import {
   DEFAULT_SETTINGS,
   loadGlobalSettings,
@@ -231,5 +233,37 @@ describe("config get license", () => {
     const status = JSON.parse(cap.out.join("\n"));
     expect(status).toMatchObject({ state: "invalid", source: "env", features: [] });
     expect(cap.out.join("\n")).not.toContain("not-a-real-key");
+  });
+
+  it("shows a trial key as trial with the days left, and keeps the status readable after expiry", () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const kid = `trial-${Math.random().toString(36).slice(2, 8)}`;
+    testPublicKeys[kid] = publicKey.export({ format: "der", type: "spki" }).toString("base64");
+    const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+    const mintAt = (issuedMs: number) => {
+      const bytes = Buffer.from(JSON.stringify({
+        v: 2, id: "lic_trial_cli", customer: "Trial Customer", plan: "trial", seats: 10, aud: ["cli"], entitlements: { rbac: {} },
+        issuedAt: iso(issuedMs), nbf: iso(issuedMs), expires: iso(issuedMs + 30 * 86_400_000), kid, rid: "rid_trial_cli", trial: true, org: "example-org",
+      }));
+      return `${bytes.toString("base64url")}.${sign(null, bytes, privateKey).toString("base64url")}`;
+    };
+    try {
+      delete process.env.ZERO_LICENSE_FILE;
+      process.env.ZERO_LICENSE = mintAt(Date.now() - 3_600_000);
+      let cap = capture();
+      runConfigGet("license", cap.deps());
+      expect(cap.out.join("\n")).toContain("License: trial, 30 days left");
+      expect(cap.out.join("\n")).toContain("Organisation: example-org");
+      process.env.ZERO_LICENSE = mintAt(Date.now() - 35 * 86_400_000);
+      cap = capture();
+      runConfigGet("license", cap.deps());
+      expect(cap.out.join("\n")).toContain("License: trial, expired (grace)");
+      process.env.ZERO_LICENSE = mintAt(Date.now() - 70 * 86_400_000);
+      cap = capture();
+      runConfigGet("license", { ...cap.deps(), json: true });
+      expect(JSON.parse(cap.out.join("\n"))).toMatchObject({ state: "expired", trial: true, org: "example-org" });
+    } finally {
+      delete testPublicKeys[kid];
+    }
   });
 });

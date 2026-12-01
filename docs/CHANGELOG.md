@@ -12,9 +12,18 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `0security ci init [folder]` sets a GitHub repository up for pull request scanning with no configuration. It prints the workflow `.github/workflows/0security.yml`, writes it with `--write`, or opens a setup pull request with `--pr` (a separate work tree on the branch `0/ci-init`, through `gh`). The workflow runs on `pull_request`, has least-privilege permissions, pins the action by commit SHA, scans only the pull request's diff, uploads to code scanning and reads the model key from a repository secret you name. The command is free, sends nothing to 0security and never reads or sets a secret; it prints the `gh secret set` line instead.
 ### Changed
 
 - The paid enterprise features (shared findings server, SAML, SCIM, evidence signing, audit chain export and retention, high availability) are no longer in this repository. They are built into a separate enterprise edition image that customers receive with their license. In this build those features say they are part of the enterprise edition, even with a valid license key. The license check, the free roles and the feature registry stay here under MIT OR Apache-2.0. The Helm chart refuses `highAvailability.enabled` with the public image, and `docker-compose.ha.yml` now takes the enterprise image from `ZERO_ENTERPRISE_IMAGE`. Code published earlier stays in the git history and in older releases.
+
+### Removed
+
+- **Breaking:** `DO_NOT_TRACK=1` is now the only environment switch. It turns off every automatic background call: telemetry and lifecycle events, crash reports and feedback upload, the update check, and the public model catalog and price lookups. These variables are gone and 0 no longer reads them: `ZERO_NO_EGRESS`, its alias `ZERO_ENTERPRISE`, `ZERO_OFFLINE`, `ZERO_NO_TELEMETRY` and `ZERO_NO_UPDATE_CHECK`. The saved `analyticsLevel`, `diagnosticReporting` and `updatePolicy` settings still work, and `DO_NOT_TRACK` overrides them.
+- **Breaking:** the enterprise no-egress mode no longer exists. Calls you start yourself used to be refused under it, and they are not any more: SBOM advisory, license, outdated and registry lookups and `--resolve`, `web_search`, remote extension sources, the sandbox runtime download, GitHub and skills reads and `gh` calls, SAML metadata addresses, policy bundle URLs, Jira, Bitbucket (the `ZERO_BITBUCKET_URL` allowlist is gone too), remote worker provisioning, `--sandbox-network` and `--sandbox-setup`, non-loopback scan targets, and the hosted red-team brain. Foxguard's OSV lookup under `--sca` no longer skips itself when those variables are set. They stay off until you use the feature. For a true air gap, firewall the network.
+- A build with only `ZERO_NO_EGRESS`, `ZERO_ENTERPRISE` or `ZERO_OFFLINE` set now sends anonymous telemetry unless `DO_NOT_TRACK=1` is also set. The Helm chart's `enterprise` value and the Jenkins and Bitbucket pipe `enterprise` and `allowedBitbucketUrl` options are removed; the chart sets no telemetry variable, so add `DO_NOT_TRACK=1` under `extraEnv` to turn it off. The workbench guest always has a network, and a `0 redteam` run is offline only with `--offline`. `scripts/airgap/verify-no-egress.mjs` now checks that no automatic call leaves the machine under `DO_NOT_TRACK=1`.
 
 ### Fixed
 

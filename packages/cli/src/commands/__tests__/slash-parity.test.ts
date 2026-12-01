@@ -12,7 +12,8 @@ import { registerCommandTree } from "../tree.js";
 // Reads lockfiles and calls an advisory database; there is no thread to talk to.
 // threat-model writes a file (and with --pr a branch and a pull request) on this machine; a chat thread has no such flow.
 // redteam serves a fake MCP server over stdio for another agent to connect to, and eval runs suites of agent commands against it; a chat thread has no such flow.
-const CLI_ONLY = new Set<string>(["sbom", "probe", "threat-model", "evidence", "redteam", "eval"]);
+// ci init writes a workflow file (and with --pr a branch and a pull request) in this repository; a chat thread has no such flow.
+const CLI_ONLY = new Set<string>(["ci", "sbom", "probe", "threat-model", "evidence", "redteam", "eval"]);
 
 const isHidden = (command: Command): boolean => (command as unknown as { _hidden?: boolean })._hidden === true;
 

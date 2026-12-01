@@ -72,14 +72,13 @@ describe("loadPolicyBundle", () => {
     await expect(loadPolicyBundle({ policyBundle: write("x.json", bundle(other.privateKey, 9)), policyBundleKey: [pem(a.publicKey)] }, dir, {})).rejects.toThrow(/does not match/);
     expect((await loadPolicyBundle(opts(write("y.json", bundle(a.privateKey, 1))), dir, {}))?.version).toBe(1);
   });
-  it("reads keys from a file or the environment, and refuses http and enterprise mode", async () => {
+  it("reads keys from a file or the environment, and refuses http", async () => {
     const keyFile = write("k.pem", pem(a.publicKey));
     const f = write("f.json", bundle(a.privateKey, 1));
     expect((await loadPolicyBundle({ policyBundle: f, policyBundleKeyFile: [keyFile] }, dir, {}))?.version).toBe(1);
     expect((await loadPolicyBundle({ policyBundle: f }, dir, { ZERO_POLICY_BUNDLE_KEY_FILE: keyFile }))?.version).toBe(1);
     expect((await loadPolicyBundle({ policyBundle: f }, dir, { ZERO_POLICY_BUNDLE_KEY: pem(a.publicKey) }))?.version).toBe(1);
     await expect(loadPolicyBundle({ policyBundle: "http://example.com/b.json", policyBundleKeyFile: [keyFile] }, dir, {})).rejects.toThrow(/https/);
-    await expect(loadPolicyBundle({ policyBundle: "https://example.com/b.json", policyBundleKeyFile: [keyFile] }, dir, { ZERO_ENTERPRISE: "1" })).rejects.toThrow();
     await expect(loadPolicyBundle({ policyBundle: join(dir, "missing.json"), policyBundleKeyFile: [keyFile] }, dir, {})).rejects.toThrow(/not found/);
   });
 });

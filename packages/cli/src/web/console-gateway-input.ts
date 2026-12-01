@@ -5,6 +5,7 @@ import { isRemovedProviderId, isRemovedProviderModel } from "../state/provider-s
 import { exportChatConversation } from "../state/chat-export.js";
 import { ConsoleGatewayError } from "./console-gateway-types.js";
 import type { OperatorQuestionAnswer, OperatorQuestionRequest } from "@0/engine";
+import { SecurityWorkflowBindingsSchema } from "@0/engine/shared";
 import type {
   ConsoleJsonValue, ConsoleMessageInput, ConsolePublicExport, ConsolePublicMessage, ConsoleRuntimeSelection, ConsoleSessionConfiguration,
   ConsoleUserAttribution, ConsoleWorkerPolicy, DesktopConsoleAutonomyMode, DesktopConsoleDecisionResponse, DesktopConsoleOperatorAnswer, DesktopConsoleRole,
@@ -208,3 +209,19 @@ export function messageInput(value: unknown): ConsoleMessageInput {
   return result;
 }
 
+export const MAX_EVENTS = 2_000;
+export const MAX_QUEUED_MESSAGES = 20;
+export const ACTIVE_WORKERS: Record<string, true> = { queued: true, running: true, parked: true };
+
+/** Events that represent real conversation activity; passive restore/notice/session events do not count. */
+export const ACTIVITY_EVENTS: ReadonlySet<string> = new Set(["user", "text", "assistant-delta", "reasoning-delta", "turn-complete", "tool-start", "tool-result", "queued", "image", "visual", "clear", "decision", "decision-resolved", "compaction"]);
+export const SCHEDULE_TOOL_NAMES = new Set(["list_schedules", "create_schedule", "update_schedule", "delete_schedule"]);
+export const workflowLaunchSchema = z.object({
+  templateId: z.string().trim().min(1).max(160).optional(), workflowId: z.string().trim().min(1).max(160).optional(),
+  revision: z.number().int().positive().optional(), target: z.string().trim().min(1).max(4096),
+  inputs: SecurityWorkflowBindingsSchema.optional(), allowApply: z.boolean().optional(),
+  timeCapMs: z.number().int().positive().max(86_400_000).optional(), costCapUsd: z.number().positive().max(1000).optional(),
+  idempotencyKey: z.string().trim().min(1).max(160).optional(),
+}).strict();
+/** A reporting deadline, never permission to pretend live work has stopped. */
+export const CONSOLE_CANCELLATION_TIMEOUT_MS = 15_000;

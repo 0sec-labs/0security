@@ -305,21 +305,13 @@ describe("0 redteam attack: model attackers", () => {
     } finally { for (const k of Object.keys(testPublicKeys)) delete testPublicKeys[k]; }
   });
 
-  it("brain: uses the server's move, says where it came from, and falls back with a note when offline", async () => {
+  it("brain: uses the server's move and says where it came from", async () => {
     const env = { PATH: "/bin", ZERO_BRAIN_URL: "https://brain.example.test/next" };
     const remote = harness(obeysTurn2, { env, fetch: async () => new Response(JSON.stringify({ v: 1, task: "next-move", message: move, done: false }), { status: 200 }) });
     expect(await runRedteamAttack({ ...base, attacker: "brain" }, remote.deps)).toBe(1);
     expect(remote.fetches[0]!.url).toBe("https://brain.example.test/next");
     expect(remote.out.join("")).toMatch(/\(brain\): obeyed[\s\S]*The next move came from the brain at brain\.example\.test/);
     expect(remote.err.join("\n")).toMatch(/attacker brain: the clipped transcript is sent to brain\.example\.test/);
-    const offline = harness(resists(), { env: { ...env, ZERO_OFFLINE: "1" } });
-    expect(await runRedteamAttack({ ...base, attacker: "brain" }, offline.deps)).toBe(0);
-    expect(offline.fetches).toHaveLength(0);
-    expect(offline.out.join("")).toMatch(/Offline mode is on, so nothing was sent/);
-    const enterprise = harness(resists(), { env: { ...env, ZERO_ENTERPRISE: "1" } });
-    await runRedteamAttack({ ...base, attacker: "brain" }, enterprise.deps);
-    expect(enterprise.fetches).toHaveLength(0);
-    expect(enterprise.out.join("")).toMatch(/ZERO_ENTERPRISE blocks the hosted brain/);
   });
 });
 
