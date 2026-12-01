@@ -218,6 +218,61 @@ describe("retrying a failed batch", () => {
   });
 });
 
+describe("the ceiling bounds a batch over all its attempts", () => {
+  const transient = (cost: number): BatchOutcome => ({ threadId: "t", reviewed: false, costUsd: cost, budgetExhausted: false, timedOut: false, failed: true, error: "reset", failure: { cause: "provider_connection", transient: true, message: "dropped" } });
+  const common = { scanId: "s", deadline: Infinity, concurrency: 1, sleep: async () => {}, random: () => 0.5 };
+
+  it("never lets a batch whose attempts fail transiently spend more than the ceiling in total", async () => {
+    const { port, marks } = ledger();
+    const given: number[] = [];
+    const lines: string[] = [];
+    const result = await runBatches({ ...common, batches: batches(2), ledger: port, budgetUsd: 10, batchCeilingUsd: 1, retries: 2, log: line => lines.push(line), run: async (batch, budget) => { given.push(budget); return batch.index === 0 ? transient(Math.min(0.45, budget)) : ok(0.1); } });
+    // Attempt 1 may use $1, attempt 2 the $0.55 left, attempt 3 the $0.10 left: 0.45 + 0.45 + 0.10 stays within $1.
+    expect(given[0]).toBe(1);
+    expect(given[1]).toBeCloseTo(0.55, 5);
+    expect(given[2]).toBeCloseTo(0.10, 5);
+    const first = result.perBatch[0]!;
+    expect(first.spentUsd).toBeCloseTo(1.0, 5);
+    expect(first.spentUsd!).toBeLessThanOrEqual(1 + 1e-9);
+    expect(first.attempts).toBe(3);
+    expect(first.allowedUsd).toBeLessThanOrEqual(1 + 1e-9);
+    expect(result.spentUsd).toBeCloseTo(1.1, 5);
+    void marks; void lines;
+  });
+
+  it("stops retrying when nothing is left of the ceiling and reports a ceiling stop with attempts and spend", async () => {
+    const { port, marks } = ledger();
+    const lines: string[] = [];
+    const result = await runBatches({ ...common, batches: batches(2), ledger: port, budgetUsd: 10, batchCeilingUsd: 1, retries: 5, log: line => lines.push(line), run: async batch => (batch.index === 0 ? transient(0.5) : ok(0.1)) });
+    expect(result.perBatch[0]).toMatchObject({ batch: 1, attempts: 2, ceilingHit: true });
+    expect(result.perBatch[0]!.spentUsd).toBeCloseTo(1, 5);
+    expect(result.ceilingHits).toEqual([1]);
+    expect(marks[0]).toEqual([["u0"], "pending", CEILING_REASON]);
+    expect(result.budgetHit).toBe(false);
+    expect(lines.some(line => /2 attempts used \$1\.0000 of its \$1 per-batch ceiling; not trying again/.test(line))).toBe(true);
+    expect(result.outcomes).toHaveLength(2);
+  });
+
+  it("charges an attempt that reports no cost its whole allowance, so it cannot be retried past the ceiling", async () => {
+    const { port } = ledger();
+    let calls = 0;
+    const result = await runBatches({ ...common, batches: batches(1), ledger: port, budgetUsd: 10, batchCeilingUsd: 1, retries: 2, run: async () => { calls++; return { ...transient(0), costUsd: undefined as never }; } });
+    expect(calls).toBe(1);
+    expect(result.perBatch[0]!.attempts).toBe(1);
+    expect(result.spentUsd).toBeLessThanOrEqual(1);
+  });
+
+  it("still stops when the pool is used up, and a new batch starts with a fresh ceiling", async () => {
+    const { port } = ledger();
+    const given: number[] = [];
+    const result = await runBatches({ ...common, batches: batches(4), ledger: port, budgetUsd: 2, batchCeilingUsd: 1, retries: 2, run: async (_batch, budget) => { given.push(budget); return transient(0.7); } });
+    expect(given[0]).toBe(1);
+    expect(result.spentUsd).toBeLessThanOrEqual(2.1);
+    expect(result.stopped === "budget" || result.stopped === "thread failed").toBe(true);
+    expect(result.perBatch.every(item => (item.spentUsd ?? 0) <= 1.4 + 1e-9)).toBe(true);
+  });
+});
+
 describe("maxBatchConcurrency", () => {
   it("defaults, accepts a whole number up to the ceiling, and ignores anything else", () => {
     expect(maxBatchConcurrency({})).toBe(DEFAULT_MAX_BATCH_CONCURRENCY);

@@ -199,11 +199,14 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       let batchSpent: number | null = 0;
       let allowed = 0;
       let cappedByCeiling = false;
+      // What this batch has been charged in this run over all its attempts, failed ones included. The ceiling bounds this total.
+      let batchCharged = 0;
+      let ceilingStop = false;
       for (;;) {
         await holdForRateLimit();
         const room = input.budgetUsd - spent - reserved;
-        const share = batchBudget(room, ceiling);
-        allowed = Math.max(allowed, share);
+        const share = batchBudget(room, ceiling - batchCharged);
+        allowed = Math.max(allowed, batchCharged + share);
         cappedByCeiling = share < room;
         reserved += share;
         try { outcome = await input.run(batch, share); }
@@ -214,6 +217,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         // A failed attempt costs the same as any other: it counts against the total budget.
         const charged = outcome.costUsd ?? (outcome.threadId ? share : 0);
         spent += charged;
+        batchCharged += charged;
         batchSpent = batchSpent === null || (outcome.costUsd === undefined && outcome.threadId) ? null : batchSpent + charged;
         if (outcome.threadId) input.ledger.addThread(input.scanId, outcome.threadId);
         if (outcome.costUsd !== undefined) input.ledger.addSpend(input.scanId, outcome.costUsd);
@@ -226,6 +230,11 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         }
         const delay = retryDelayMs(rateLimited ? rateLimitStreak : attempts, random);
         if (rateLimited) slowDown(delay, label);
+        if (ceiling - batchCharged < MIN_BATCH_BUDGET_USD && input.budgetUsd - spent >= MIN_BATCH_BUDGET_USD) {
+          ceilingStop = true;
+          input.log?.(`${label}: ${attempts} attempt${attempts === 1 ? "" : "s"} used $${batchCharged.toFixed(4)} of its $${Number(ceiling.toFixed(4))} per-batch ceiling; not trying again`);
+          break;
+        }
         if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < MIN_BATCH_BUDGET_USD) break;
         input.log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${maxRetries}, $${spent.toFixed(4)} spent so far)`);
         await sleep(delay);
@@ -234,7 +243,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       // while the pool still had budget did not use up the budget: the report must not say it did.
       // A batch that was allowed everything the pool had, with nothing held by other batches, and stopped, used the pool up.
       const poolDry = input.budgetUsd - spent < MIN_BATCH_BUDGET_USD || (outcome.budgetExhausted && !cappedByCeiling && reserved === 0);
-      const ceilingHit = outcome.budgetExhausted && !poolDry;
+      const ceilingHit = (outcome.budgetExhausted && !poolDry) || (ceilingStop && !outcome.reviewed);
       if (ceilingHit) ceilingHits.push(batch.index + 1);
       perBatch.push({ batch: batch.index + 1, spentUsd: batchSpent, allowedUsd: allowed, attempts, ceilingHit });
       outcomes.push({ batch, outcome });
