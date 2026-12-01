@@ -152,7 +152,7 @@ describe("executable examples", () => {
 
 describe("regular expression analysis", () => {
   const accepted = [
-    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:a{2}b){3}c", "x(?=y)z", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
+    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:ab)?c", "(?:a|b)+c", "(?:a{2}b){3}c", "x(?=y)z", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
   ];
   const rejected: Array<[string, string, RegExp]> = [
     ["backreference", "(a)\\1", /backreference/],
@@ -169,6 +169,8 @@ describe("regular expression analysis", () => {
     ["repeated group with an inner unbounded quantifier", "(.*a){20}", /nested/],
     ["finite repeats inside finite repeats", "(?:a{1,100}){1,100}b", /nested/],
     ["finite repeats three deep", "(?:(?:a{1,5}){1,5}){1,5}b", /nested/],
+    ["optional part inside a finite repeat", "(?:a?){100}a{100}b", /nested/],
+    ["optional part inside a repeat", "(?:a?)+b", /nested/],
     ["adjacent quantifiers", "\\w+\\w+x", /adjacent/],
     ["adjacent quantifiers across an optional", "a*b?a*c", /adjacent/],
     ["big repeat", "a{1,1000}b", /repeat count/],

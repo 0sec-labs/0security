@@ -295,6 +295,8 @@ function check(root: Node): void {
       if (node.max === Infinity ? inner.some(repeats) : inner.some(item => item.t === "rep" && item.max === Infinity)) reject("nested quantifiers");
       // Finite repeats inside finite repeats still multiply: `(?:a{1,100}){1,100}b` backtracks 10000 ways per start.
       if (inner.some(repeats) && weight(node) > MAX_REPEAT) reject("nested quantifiers");
+      // An optional or ranged part inside a repeat is still a choice per iteration: `(?:a?){100}a{100}b`.
+      if (inner.some(item => item.t === "rep" && item.max > item.min)) reject("nested quantifiers");
       for (const item of [node.child, ...inner]) {
         if (item.t !== "alt") continue;
         const firsts = item.branches.map(first);
