@@ -48,6 +48,29 @@ export function selectRescanUnits(units: readonly LedgerUnit[], spec: string | u
 interface ChainPort { getScan(id: string): LedgerScan | undefined; scanChain(scanId: string): LedgerScan[] }
 
 /**
+ * Mark each merged finding with the scans in `scans` that contributed it. A chain of one adds no rescan fields.
+ * Shared by live `--rescan` merges and by `loadScanSnapshot` for `findings list`/`show`/`export --scan`.
+ */
+export function markRescanOrigins(
+  scans: readonly LedgerScan[],
+  perScan: readonly (readonly Finding[])[],
+  roots: readonly string[],
+  dedupe: boolean,
+): ScanMergedFinding[] {
+  if (scans.length <= 1) {
+    return mergePasses(perScan, roots, { dedupe }).map(({ foundInPasses: _ignored, ...finding }) => finding);
+  }
+  const current = scans[scans.length - 1]!;
+  const scanOf = new Map<string, string>();
+  scans.forEach((scan, index) => { for (const finding of perScan[index] ?? []) scanOf.set(finding.id, scan.id); });
+  return mergePasses(perScan, roots, { dedupe }).map(({ foundInPasses: _ignored, ...finding }): ScanMergedFinding => {
+    const ids = new Set([finding.id, ...(finding.mergedFindingIds ?? [])].map(id => scanOf.get(id)));
+    const foundInScans = scans.map(scan => scan.id).filter(id => ids.has(id));
+    return { ...finding, foundInScans, scansTotal: scans.length, rescanStatus: foundInScans.every(id => id === current.id) ? "new" : "already-known" };
+  });
+}
+
+/**
  * The findings of a scan and, for a rescan, of every scan it builds on, as one list. Each scan counts as one pass of
  * `mergePasses`: the same flaw found by two scans is one finding that says which scans found it. With no earlier scan this is
  * exactly the merge of a plain batched scan (its batches are not passes, so no scan list is added).
@@ -77,18 +100,12 @@ export async function mergeScanFindings(input: {
     reports.set(scan.id, loaded);
   }
   const stored = reports.get(current.id) ?? [];
-  if (scans.length === 1) {
+  // A scan that is not a rescan keeps one pass per thread. Flattening those threads would stop same-titled findings with no location from merging.
+  if (scans.length <= 1) {
     return { stored, merged: mergePasses(stored.map(report => report.findings), input.roots, { dedupe: input.dedupe }).map(({ foundInPasses: _ignored, ...finding }) => finding) };
   }
-  const scanOf = new Map<string, string>();
-  const perScan: Finding[][] = scans.map(scan => (reports.get(scan.id) ?? []).flatMap(report => report.findings));
-  scans.forEach((scan, index) => { for (const finding of perScan[index]!) scanOf.set(finding.id, scan.id); });
-  const merged = mergePasses(perScan, input.roots, { dedupe: input.dedupe }).map(({ foundInPasses: _ignored, ...finding }): ScanMergedFinding => {
-    const ids = new Set([finding.id, ...(finding.mergedFindingIds ?? [])].map(id => scanOf.get(id)));
-    const foundInScans = scans.map(scan => scan.id).filter(id => ids.has(id));
-    return { ...finding, foundInScans, scansTotal: scans.length, rescanStatus: foundInScans.every(id => id === current.id) ? "new" : "already-known" };
-  });
-  return { stored, merged };
+  const perScan = scans.map(scan => (reports.get(scan.id) ?? []).flatMap(report => report.findings));
+  return { stored, merged: markRescanOrigins(scans, perScan, input.roots, input.dedupe) };
 }
 
 /** The `--rescan` members of the batched-scan plan: nothing when the flag is absent. */

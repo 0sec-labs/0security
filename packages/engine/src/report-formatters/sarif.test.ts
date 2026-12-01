@@ -85,6 +85,15 @@ describe("formatSarif finding keys", () => {
 });
 
 describe("formatSarif custom rules", () => {
+  it("records which scans found a finding on the result properties", () => {
+    const base = { title: "t", description: "The handler joins the user path to the storage root.", severity: "high", category: "path-traversal", status: "confirmed", evidence: { request: "", response: "", analysis: "" }, timestamp: 1 } as const;
+    const report = { target: "source:app", scanDepth: "quick", startedAt: "", completedAt: "", durationMs: 0, warnings: [], summary: { totalAttacks: 0, totalFindings: 1, critical: 0, high: 1, medium: 0, low: 0, info: 0 },
+      findings: [{ ...base, id: "a", templateId: "path-traversal", reviewAnnotation: { path: "src/a.ts", startLine: 4 }, foundInScans: ["scan-a", "scan-b"], scansTotal: 2, rescanStatus: "already-known" }] } as unknown as ScanReport;
+    const result = JSON.parse(formatSarif(report)).runs[0].results[0];
+    expect(result.properties).toMatchObject({ foundInScans: ["scan-a", "scan-b"], scansTotal: 2, rescanStatus: "already-known" });
+    expect(result.message.text).not.toContain("Found in scans");
+  });
+
   it("marks a finding that a user-supplied rule flagged, and only that one", () => {
     const base = { title: "t", description: "d", severity: "high", category: "other", status: "confirmed", evidence: { request: "", response: "", analysis: "" }, timestamp: 1 } as const;
     const report = { target: "t", scanDepth: "quick", startedAt: "", completedAt: "", durationMs: 0, warnings: [], summary: { totalAttacks: 0, totalFindings: 2, critical: 0, high: 2, medium: 0, low: 0, info: 0 },

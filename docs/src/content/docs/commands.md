@@ -429,7 +429,7 @@ Every time a batch finishes, the ledger appends one row per unit to an append-on
 0security scan ~/code/app --rescan scan-1f3a9c --rescan-units 'src/api/**'
 ```
 
-The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and the description of exported reports ends with `Found in scans scan-a, scan-b (2 of 2).` The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
+The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and SARIF puts the same three fields on each result's `properties`. `findings list --scan` and `findings show` print them for a rescan. The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
 
 #### Set the effort per repository
 

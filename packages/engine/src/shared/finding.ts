@@ -272,6 +272,12 @@ export interface Finding {
   triageStatus?: FindingTriageStatus;
   /** Findings this one absorbed as the same flaw reported twice (by two passes or batches): id and title of each. Reports list them as "also reported as". */
   mergedFrom?: Array<{ id: string; title: string }>;
+  /** Scan ids in a `--rescan` chain that found this flaw. Absent on a plain scan. */
+  foundInScans?: string[];
+  /** With `--rescan`: how many scans the chain has (including the latest). Absent on a plain scan. */
+  scansTotal?: number;
+  /** With `--rescan`: `new` when only the latest scan found it, `already-known` when an earlier scan had it too. */
+  rescanStatus?: "new" | "already-known";
   triageNote?: string;
   /** ISO time an accepted risk lapses. See `effectiveTriageStatus`. */
   triageExpiresAt?: string;

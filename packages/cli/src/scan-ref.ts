@@ -11,8 +11,12 @@ export interface ResolvedScan {
   /** The batched scan's id, when the reference named one (or a thread of one). */
   scanId?: string;
   ledger?: LedgerScan;
+  /** Database path that holds the coverage ledger for `ledger`. */
+  ledgerPath?: string;
   /** Every thread whose findings belong to the scan, with the database that holds it. */
   threads: Array<{ id: string; dbPath: string }>;
+  /** Thread id to database path for every thread seen while resolving a ledger scan. */
+  threadPaths?: ReadonlyMap<string, string>;
 }
 
 export class UnknownScanError extends Error {}
@@ -51,7 +55,9 @@ export function resolveScan(ref: string, dbPath?: string): ResolvedScan {
   const ledger = exact ?? prefixed[0] ?? all.find(scan => scan.threadIds.includes(wanted));
   if (ledger) {
     const held = ledger.threadIds.flatMap(id => { const thread = threads.find(item => item.id === id); return thread ? [{ id, dbPath: thread.dbPath }] : []; });
-    return { scanId: ledger.id, ledger, threads: held };
+    const ledgerPath = ledgers.find(entry => entry.scans.some(scan => scan.id === ledger.id))?.path;
+    const threadPaths = new Map(threads.map(item => [item.id, item.dbPath]));
+    return { scanId: ledger.id, ledger, ...(ledgerPath ? { ledgerPath } : {}), threads: held, threadPaths };
   }
   const thread = threads.find(item => item.id === wanted);
   if (thread) return { threads: [{ id: thread.id, dbPath: thread.dbPath }] };
