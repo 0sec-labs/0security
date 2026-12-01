@@ -21,11 +21,13 @@ class SafePatternSinks {
         new File(System.getProperty("java.io.tmpdir") + "/cache").delete();
     }
 
-    void urls(URL base, URL existing, File file) throws IOException {
-        new URL(base, "relative/path").openStream();
-        new URL(base, CONFIG_NAME).openStream();
-        new URL(existing.toString() + "&part=1").openStream();
-        new URL(file.toURI().toString()).openStream();
+    void urls(File dir) throws IOException {
+        URL fixedBase = new URL("http://internal.example/");
+        File fixedFile = new File("/srv/static");
+        new URL(fixedBase, "relative/path").openStream();
+        new URL(fixedBase, CONFIG_NAME).openStream();
+        new URL(fixedBase.toString() + "&part=1").openStream();
+        new URL(fixedFile.toURI().toString()).openStream();
         new URL("http://internal.example/health").openStream();
     }
 

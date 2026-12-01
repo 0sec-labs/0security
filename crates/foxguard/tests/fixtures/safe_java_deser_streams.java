@@ -23,6 +23,25 @@ class SafeStreams {
         }
     }
 
+    static class ReturnOrThrowStream extends ObjectInputStream {
+        ReturnOrThrowStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (desc.getName().startsWith("com.example.model.")) {
+                return super.resolveClass(desc);
+            }
+            throw new java.io.InvalidClassException("Unauthorized class", desc.getName());
+        }
+    }
+
+    Object returnOrThrow(InputStream in) throws Exception {
+        return new ReturnOrThrowStream(in).readObject();
+    }
+
     Object allowlistSubclass(InputStream in) throws Exception {
         return new AllowlistStream(in).readObject();
     }

@@ -145,36 +145,104 @@ fn leftmost_root<'t>(mut node: tree_sitter::Node<'t>) -> tree_sitter::Node<'t> {
     }
 }
 
-/// The argument of `new URL(..)` that can redirect the request, if any. A URL
-/// resolved against a context (`new URL(context, spec)`) is decided by `spec`
-/// alone (an absolute spec replaces the context); a string derived from an
-/// existing URL, URI, File or Path keeps that value's host.
-pub(crate) fn url_target_arg<'t>(
-    args: tree_sitter::Node<'t>,
-    src: &str,
-    types: &std::collections::HashMap<String, String>,
-) -> Option<tree_sitter::Node<'t>> {
-    let count = args.named_child_count();
-    let arg = match count {
-        2 => args.named_child(1)?,
-        // `new URL(protocol, host, port, file)`: any of them can be dynamic.
-        3.. => (0..count)
-            .filter_map(|i| args.named_child(i as u32))
-            .find(|a| !is_constant_like(*a, src))?,
-        _ => args.named_child(0)?,
-    };
-    if is_constant_like(arg, src) {
-        return None;
+/// A local variable of the enclosing method that is declared once, never
+/// reassigned, and built only from fixed values (`new URL("http://h/")`,
+/// `new File("/srv")`, a literal or constant). A parameter or field is
+/// caller-controlled and does not count.
+fn is_fixed_local(root: tree_sitter::Node, src: &str) -> bool {
+    let name = &src[root.byte_range()];
+    let mut scope = root;
+    while let Some(p) = scope.parent() {
+        scope = p;
+        if matches!(
+            p.kind(),
+            "method_declaration" | "constructor_declaration" | "lambda_expression"
+        ) {
+            break;
+        }
     }
+    let mut inits: Vec<Option<tree_sitter::Node>> = Vec::new();
+    let mut assigned = false;
+    crate::rules::java_primitives::walk(scope, &mut |n| match n.kind() {
+        "variable_declarator" => {
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+            {
+                let local = n
+                    .parent()
+                    .is_some_and(|p| p.kind() == "local_variable_declaration");
+                inits.push(if local {
+                    n.child_by_field_name("value")
+                } else {
+                    None
+                });
+            }
+        }
+        "formal_parameter" | "spread_parameter" | "catch_formal_parameter" => {
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+            {
+                inits.push(None);
+            }
+        }
+        "assignment_expression" => {
+            if n.child_by_field_name("left")
+                .is_some_and(|l| &src[l.byte_range()] == name)
+            {
+                assigned = true;
+            }
+        }
+        _ => {}
+    });
+    let [Some(init)] = inits.as_slice() else {
+        return false;
+    };
+    if assigned {
+        return false;
+    }
+    if is_constant_like(*init, src) {
+        return true;
+    }
+    if init.kind() == "object_creation_expression" {
+        return init.child_by_field_name("arguments").is_some_and(|a| {
+            let mut cursor = a.walk();
+            let all_fixed = a
+                .named_children(&mut cursor)
+                .all(|c| is_constant_like(c, src));
+            all_fixed
+        });
+    }
+    false
+}
+
+/// The value is built from a fixed local (`base.toString() + "&x"`,
+/// `file.toURI().toString()`), so it keeps that local's fixed host.
+fn derived_from_fixed_local(arg: tree_sitter::Node, src: &str, types: &Types) -> bool {
     let root = leftmost_root(arg);
-    if root.kind() == "identifier"
+    root.kind() == "identifier"
         && types
             .get(&src[root.byte_range()])
             .is_some_and(|t| is_location_type(t))
-    {
-        return None;
-    }
-    Some(arg)
+        && is_fixed_local(root, src)
+}
+
+type Types = std::collections::HashMap<String, String>;
+
+/// The argument of `new URL(..)` that can redirect the request, if any. In
+/// `new URL(context, spec)` both decide the host: an absolute `spec` replaces
+/// the context, and a caller-supplied `context` is a caller-chosen host. An
+/// argument counts as fixed when it is constant, or derived from a local that
+/// was built only from fixed values; a parameter of URL, URI, File or Path
+/// type is not fixed.
+pub(crate) fn url_target_arg<'t>(
+    args: tree_sitter::Node<'t>,
+    src: &str,
+    types: &Types,
+) -> Option<tree_sitter::Node<'t>> {
+    let count = args.named_child_count();
+    (0..count)
+        .filter_map(|i| args.named_child(i as u32))
+        .find(|a| !is_constant_like(*a, src) && !derived_from_fixed_local(*a, src, types))
 }
 
 /// True when a writer named like `out`, `writer` or `pw` (or built from a

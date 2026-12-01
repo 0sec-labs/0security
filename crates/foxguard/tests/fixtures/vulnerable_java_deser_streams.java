@@ -7,6 +7,71 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 
 // Every line marked FLAG must be reported by java/no-unsafe-deserialization.
 class Streams {
+    // A throw that does not look at the requested class proves nothing.
+    static class UnrelatedThrowStream extends ObjectInputStream {
+        private final boolean strict = false;
+
+        UnrelatedThrowStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (strict) {
+                throw new java.io.InvalidClassException("strict mode", desc.getName());
+            }
+            return super.resolveClass(desc);
+        }
+    }
+
+    // A denylist leaves every other class allowed.
+    static class DenylistStream extends ObjectInputStream {
+        DenylistStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (desc.getName().equals("com.example.Evil")) {
+                throw new java.io.InvalidClassException("denied", desc.getName());
+            }
+            return super.resolveClass(desc);
+        }
+    }
+
+    // The check only runs for some classes; the others are returned unchecked.
+    static class CheckAfterReturnStream extends ObjectInputStream {
+        CheckAfterReturnStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (desc.getName().startsWith("java.")) {
+                return super.resolveClass(desc);
+            }
+            if (!desc.getName().startsWith("com.example.")) {
+                throw new java.io.InvalidClassException("denied", desc.getName());
+            }
+            return super.resolveClass(desc);
+        }
+    }
+
+    Object unrelatedThrow(InputStream in) throws Exception {
+        return new UnrelatedThrowStream(in).readObject(); // FLAG
+    }
+
+    Object denylist(InputStream in) throws Exception {
+        return new DenylistStream(in).readObject(); // FLAG
+    }
+
+    Object checkAfterReturn(InputStream in) throws Exception {
+        return new CheckAfterReturnStream(in).readObject(); // FLAG
+    }
+
     Object plain(InputStream in) throws Exception {
         ObjectInputStream ois = new ObjectInputStream(in);
         return ois.readObject(); // FLAG

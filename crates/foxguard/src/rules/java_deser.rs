@@ -230,23 +230,151 @@ impl Rule for InsecureDeserializerConfig {
 
 // ─── Recognised filters (used by java/no-unsafe-deserialization) ────────────
 
+/// The class overrides `resolveClass`/`resolveProxyClass` with an allowlist:
+/// the class name is checked before any class is returned, and the path that
+/// fails the check throws. Anything else (a throw that does not look at the
+/// requested class, a throw under an unrelated condition, a denylist test)
+/// is not trusted and the read stays reported.
 fn class_overrides_resolve_class_with_check(class: Node, src: &str) -> bool {
     let mut ok = false;
     walk(class, &mut |n| {
         if n.kind() == "method_declaration"
             && n.child_by_field_name("name")
                 .is_some_and(|m| matches!(text(m, src), "resolveClass" | "resolveProxyClass"))
+            && resolve_method_is_allowlist(n, src)
         {
-            let mut has_throw = false;
-            walk(n, &mut |c| {
-                if c.kind() == "throw_statement" {
-                    has_throw = true;
-                }
-            });
-            ok |= has_throw;
+            ok = true;
         }
     });
     ok
+}
+
+fn mentions(node: Node, src: &str, name: &str) -> bool {
+    let mut found = false;
+    walk(node, &mut |n| {
+        if n.kind() == "identifier" && text(n, src) == name {
+            found = true;
+        }
+    });
+    found
+}
+
+/// `!x` or `!a && !b ...`: true when the condition holds only for classes that
+/// are not on some list.
+fn is_negated_test(cond: Node, src: &str) -> bool {
+    let mut c = cond;
+    while c.kind() == "parenthesized_expression" {
+        match c.named_child(0) {
+            Some(i) => c = i,
+            None => return false,
+        }
+    }
+    match c.kind() {
+        "unary_expression" => c
+            .child_by_field_name("operator")
+            .is_some_and(|o| text(o, src) == "!"),
+        "binary_expression" => {
+            c.child_by_field_name("operator")
+                .is_some_and(|o| text(o, src) == "&&")
+                && c.child_by_field_name("left")
+                    .is_some_and(|l| is_negated_test(l, src))
+                && c.child_by_field_name("right")
+                    .is_some_and(|r| is_negated_test(r, src))
+        }
+        _ => false,
+    }
+}
+
+fn branch_throws(branch: Node) -> bool {
+    match branch.kind() {
+        "throw_statement" => true,
+        "block" => {
+            let mut cursor = branch.walk();
+            let last = branch
+                .named_children(&mut cursor)
+                .filter(|c| !matches!(c.kind(), "line_comment" | "block_comment"))
+                .last();
+            last.is_some_and(branch_throws)
+        }
+        _ => false,
+    }
+}
+
+fn resolve_method_is_allowlist(method: Node, src: &str) -> bool {
+    let Some(param) = method
+        .child_by_field_name("parameters")
+        .and_then(|p| p.named_child(0))
+        .and_then(|p| p.child_by_field_name("name"))
+        .map(|p| text(p, src))
+    else {
+        return false;
+    };
+    let Some(body) = method.child_by_field_name("body") else {
+        return false;
+    };
+    let mut cursor = body.walk();
+    let stmts: Vec<Node> = body
+        .named_children(&mut cursor)
+        .filter(|c| !matches!(c.kind(), "line_comment" | "block_comment"))
+        .collect();
+    // Form 1: `if (!allowed(desc...)) throw ..;` before any other statement
+    // that can return a class.
+    let first_exit = stmts
+        .iter()
+        .position(|s| {
+            let mut returns = s.kind() == "return_statement";
+            walk(*s, &mut |n| returns |= n.kind() == "return_statement");
+            returns && !(s.kind() == "if_statement" && is_guard_throw(*s, src, param))
+        })
+        .unwrap_or(stmts.len());
+    if stmts[..first_exit]
+        .iter()
+        .any(|s| is_guard_throw(*s, src, param))
+    {
+        return true;
+    }
+    // Form 2: every `return` sits under an `if` that tests the class and the
+    // method ends in a `throw`.
+    if stmts.last().is_none_or(|l| l.kind() != "throw_statement") {
+        return false;
+    }
+    let mut all_guarded = true;
+    let mut any_return = false;
+    walk(body, &mut |n| {
+        if n.kind() != "return_statement" {
+            return;
+        }
+        any_return = true;
+        let mut cur = n.parent();
+        let mut guarded = false;
+        while let Some(p) = cur {
+            if p.id() == body.id() {
+                break;
+            }
+            if p.kind() == "if_statement"
+                && p.child_by_field_name("condition")
+                    .is_some_and(|c| mentions(c, src, param) && !is_negated_test(c, src))
+                && p.child_by_field_name("consequence").is_some_and(|c| {
+                    c.start_byte() <= n.start_byte() && n.end_byte() <= c.end_byte()
+                })
+            {
+                guarded = true;
+            }
+            cur = p.parent();
+        }
+        all_guarded &= guarded;
+    });
+    any_return && all_guarded
+}
+
+/// `if (!<test on the class>) throw ..;` with no `else`.
+fn is_guard_throw(s: Node, src: &str, param: &str) -> bool {
+    s.kind() == "if_statement"
+        && s.child_by_field_name("alternative").is_none()
+        && s.child_by_field_name("condition")
+            .is_some_and(|c| mentions(c, src, param) && is_negated_test(c, src))
+        && s.child_by_field_name("consequence")
+            .is_some_and(branch_throws)
 }
 
 /// A class declared in this file that extends `ObjectInputStream`.

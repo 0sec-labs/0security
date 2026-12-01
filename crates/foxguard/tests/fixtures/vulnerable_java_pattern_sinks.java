@@ -36,6 +36,17 @@ class PatternSinks {
         new URL(REMOTE_URL).openStream(); // FLAG
     }
 
+    void callerControlledBases(URL base, URL existing, File file, String host) throws IOException {
+        new URL(base, "relative/path").openStream(); // FLAG
+        new URL(existing.toString() + "&part=1").openStream(); // FLAG
+        new URL(file.toURI().toString()).openStream(); // FLAG
+        URL fromParameter = new URL(host); // FLAG
+        new URL(fromParameter, "x").openStream(); // FLAG
+        URL reassigned = new URL("http://internal.example/");
+        reassigned = new URL(host); // FLAG
+        new URL(reassigned.toString() + "&a=1").openStream(); // FLAG
+    }
+
     void dynamicHost(String requestHost) throws IOException {
         new URL("http", requestHost, 80, "/").openStream(); // FLAG
     }
