@@ -29,6 +29,15 @@ beforeEach(async () => {
 });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 
+describe("password sign-in rate limit", () => {
+  const from = (address: string) => handleTeamRequest({ method: "POST", headers: {}, socket: { remoteAddress: address } } as unknown as IncomingMessage, new URL("/api/team/auth/login", origin), auth, collaboration, gateway, async () => ({ userId: "owner", password: "wrong-password" }));
+  it("counts an IPv6 client by its /64, so rotating addresses inside it gets no fresh budget", async () => {
+    for (let i = 1; i <= 10; i++) await expect(from(`2001:db8:5:6::${i.toString(16)}`)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(from("2001:db8:5:6::ffff")).rejects.toMatchObject({ statusCode: 429 });
+    await expect(from("2001:db8:5:7::1")).rejects.toMatchObject({ statusCode: 401 });
+  });
+});
+
 describe("shared room HTTP authorization", () => {
   it("allows authenticated viewers to inspect unified work without granting execution rights", () => {
     for (const path of ["/api/work", "/api/work/workflow%3Arun-1"]) {

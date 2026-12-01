@@ -19,7 +19,7 @@ import { resolveFindingId, shortFindingId } from "../finding-id.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
 import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
-import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport } from "../live-verify.js";
+import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport, type LiveRunOptions } from "../live-verify.js";
 import type { ResolveHost } from "@0/engine";
 import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
@@ -57,6 +57,8 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
   readText?(path: string): string;
   /** Replaces DNS for the live target, for tests. */
   liveResolve?: ResolveHost;
+  /** Replaces the scoped fetch for the live target, for tests. */
+  liveTransport?: LiveRunOptions["transport"];
   env?: NodeJS.ProcessEnv;
   /** Suppress the finding's family with a note, the way `0 findings suppress` does. */
   suppress(candidate: VerifyCandidate, note: string): void;
@@ -72,7 +74,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
 export interface VerifyOptions extends ConsoleTransportOptions {
   folder?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
-  live?: string; targets?: string; allowProduction?: string; acknowledgeHost?: string; recipe?: string;
+  live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; format?: string;
 }
 
@@ -323,7 +325,7 @@ export async function runVerifyLive(ids: string[], options: VerifyOptions, deps:
   const chosen: LiveCandidate[] = withRecipe.slice(0, limit).map(c => ({ id: c.id, title: c.title, severity: c.severity, recipe: c.live!.recipe! }));
   const byId = new Map(withRecipe.map(c => [c.id, c]));
   return runLiveVerification(chosen, {
-    target, allowEnv, ...(options.allowProduction !== undefined ? { allowProduction: options.allowProduction } : {}), ...(options.acknowledgeHost !== undefined ? { acknowledgeHost: options.acknowledgeHost } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.liveResolve ? { resolve: deps.liveResolve } : {}),
+    target, allowEnv, ...(options.skipOwnershipProof ? { skipOwnershipProof: true } : {}), ...(options.allowProduction !== undefined ? { allowProduction: options.allowProduction } : {}), ...(options.acknowledgeHost !== undefined ? { acknowledgeHost: options.acknowledgeHost } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.liveResolve ? { resolve: deps.liveResolve } : {}), ...(deps.liveTransport ? { transport: deps.liveTransport } : {}),
     sleep: deps.sleep, now: deps.now,
     save: (candidate, record) => deps.saveLive?.(byId.get(candidate.id)!, { live: record }),
   });
@@ -530,10 +532,11 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--targets <file>", "With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production")
     .option("--allow-production <host>", "With --live: name a production target for this run by typing its exact host; production is refused otherwise")
     .option("--acknowledge-host <host>", "With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag")
+    .option("--skip-ownership-proof", "With --live: run against a public preview or staging host that has no proof entry in the targets file (weaker: nothing shows you control the host). Never waives the proof for production; local needs none")
     .option("--recipe <file>", "With --live and one finding: attach this JSON replay recipe to the finding first")
     .option("--dry-run", "List what would be checked and skipped; change nothing")
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"])))
-    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
+    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. A target may declare proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }; before any replay the harness fetches /.well-known/0security-live-verify.txt from the origin and requires its body to equal that token, otherwise every finding is blocked. A public preview or staging host needs a proof (or --skip-ownership-proof for this run) and production always does; local never. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
     .action(async (findings: string[], options: VerifyOptions, command: Command) => {
       const json = options.format === "json";
       const err = (text: string) => process.stderr.write(`${text}\n`);

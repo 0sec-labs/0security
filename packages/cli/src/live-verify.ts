@@ -10,6 +10,7 @@ import { parse as parseYaml } from "yaml";
 import { assertScopedTarget, createScopedFetch, ProbeScopeError, ScopedTargetError, type ResolveHost } from "@0/engine";
 import { redactEvidence } from "@0/engine/shared";
 import { expandHeaderValue, headerEnvNames } from "@0/engine/storage";
+import { checkOwnershipProof, proofRequired, type NetworkClass, type OwnershipProof } from "./live-proof.js";
 import type { FindingLiveVerification, LiveVerdict, LiveVerification, ReplayMatcher, ReplayRecipe, ReplayRequest } from "@0/engine/storage";
 
 export const TARGET_KINDS = ["preview", "staging", "local", "production"] as const;
@@ -36,6 +37,8 @@ export interface LiveTarget {
   rateLimit: number;
   /** Requests this run may send to the origin. */
   requestBudget: number;
+  /** Ownership proof the origin must serve before any replay. Required for a public preview or staging host and for production. */
+  proof?: OwnershipProof;
 }
 
 /** The parsed targets file: the origins, and the environment variables a recipe's `$NAME` headers may read. */
@@ -70,7 +73,7 @@ export function parseTargetsFile(text: string): LiveTargets {
     const at = `targets[${index}]`;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new LiveUsageError(`${at} must be a mapping.`);
     const item = entry as Record<string, unknown>;
-    for (const key of Object.keys(item)) if (!["origin", "kind", "rateLimit", "requestBudget"].includes(key)) throw new LiveUsageError(`${at} has an unknown key '${key}'.`);
+    for (const key of Object.keys(item)) if (!["origin", "kind", "rateLimit", "requestBudget", "proof"].includes(key)) throw new LiveUsageError(`${at} has an unknown key '${key}'.`);
     if (typeof item.origin !== "string") throw new LiveUsageError(`${at}.origin must be a string.`);
     let url: URL;
     try { url = new URL(item.origin); } catch { throw new LiveUsageError(`${at}.origin '${item.origin}' is not a URL.`); }
@@ -83,9 +86,21 @@ export function parseTargetsFile(text: string): LiveTargets {
     if (!Number.isInteger(requestBudget) || requestBudget < 1 || requestBudget > MAX_REQUEST_BUDGET) throw new LiveUsageError(`${at}.requestBudget must be a whole number from 1 to ${MAX_REQUEST_BUDGET}.`);
     if (seen.has(url.origin)) throw new LiveUsageError(`${at}.origin ${url.origin} is listed twice.`);
     seen.add(url.origin);
-    return { origin: url.origin, kind: item.kind as TargetKind, rateLimit, requestBudget };
+    const proof = parseProof(item.proof, at, allowEnv);
+    return { origin: url.origin, kind: item.kind as TargetKind, rateLimit, requestBudget, ...(proof ? { proof } : {}) };
   });
   return { targets, allowEnv };
+}
+
+function parseProof(raw: unknown, at: string, allowEnv: readonly string[]): OwnershipProof | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new LiveUsageError(`${at}.proof must be a mapping: { kind: well-known, tokenEnv: ${SAFE_ENV_PREFIX}NAME }.`);
+  const proof = raw as Record<string, unknown>;
+  for (const key of Object.keys(proof)) if (!["kind", "tokenEnv"].includes(key)) throw new LiveUsageError(`${at}.proof has an unknown key '${key}'.`);
+  if (proof.kind !== "well-known") throw new LiveUsageError(`${at}.proof.kind must be well-known.`);
+  if (typeof proof.tokenEnv !== "string" || !ENV_NAME.test(proof.tokenEnv)) throw new LiveUsageError(`${at}.proof.tokenEnv must be an environment variable name.`);
+  if (!envAllowed(proof.tokenEnv, allowEnv)) throw new LiveUsageError(`${at}.proof.tokenEnv ${proof.tokenEnv} is not allowed: use a ${SAFE_ENV_PREFIX}* variable or list it in allowEnv.`);
+  return { kind: "well-known", tokenEnv: proof.tokenEnv };
 }
 
 /**
@@ -127,6 +142,10 @@ export interface LiveRunOptions {
   acknowledgeHost?: string;
   /** Variables beyond ZERO_LIVE_* that `$NAME` headers may read: the `allowEnv` of the targets file. */
   allowEnv?: readonly string[];
+  /** `--skip-ownership-proof`: waive the proof for a public preview or staging host. Never waives it for production. */
+  skipOwnershipProof?: boolean;
+  /** Builds the transport from the vetted address. Tests only: the default is the scoped fetch. */
+  transport?(scoped: Parameters<typeof createScopedFetch>[0]): typeof fetch;
   env?: NodeJS.ProcessEnv;
   resolve?: ResolveHost;
   sleep(ms: number): Promise<void>;
@@ -197,11 +216,14 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
 
   let fetcher: typeof fetch | undefined;
   let refusal: string | undefined;
+  let network: NetworkClass = "public";
   try {
     // The targets file names this origin exactly, which authorises a local or private one. A public host also needs the
     // host typed on the command line for this run, so a committed file alone never sends traffic to the internet.
     const scoped = await assertScopedTarget(url, { scopeHosts: [url.host.toLowerCase()], ...(options.acknowledgeHost !== undefined ? { acknowledge: options.acknowledgeHost } : {}), ...(options.resolve ? { resolve: options.resolve } : {}), ...(options.env ? { env: options.env } : {}) });
-    fetcher = createScopedFetch({ target: scoped.url, host: scoped.host, addresses: scoped.addresses, network: scoped.network });
+    const scope = { target: scoped.url, host: scoped.host, addresses: scoped.addresses, network: scoped.network };
+    fetcher = options.transport ? options.transport(scope) : createScopedFetch(scope);
+    network = scoped.network;
   } catch (error) {
     if (!(error instanceof ScopedTargetError)) throw error;
     refusal = `scope guard refused: ${error.message.replace("add --acknowledge-host", "pass --acknowledge-host")}`;
@@ -209,6 +231,23 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
 
   const delay = Math.ceil(1000 / target.rateLimit);
   let aborted: string | undefined = refusal;
+  // Ownership proof: before any replay, and a failure blocks every finding for the origin. The token is also kept out
+  // of every stored excerpt, in case a response echoes it.
+  const proofSecrets: string[] = [];
+  if (!aborted) {
+    const required = proofRequired(target.kind, network, options.skipOwnershipProof === true);
+    if (target.proof) {
+      const token = (options.env ?? process.env)[target.proof.tokenEnv];
+      if (token) proofSecrets.push(token, token.trim());
+      const result = await checkOwnershipProof(target.origin, target.proof, fetcher!, options.env ?? process.env);
+      sent += result.ok ? 1 : result.requests;
+      if (!result.ok) aborted = result.reason;
+    } else if (required) {
+      aborted = target.kind === "production"
+        ? "ownership proof required: a production target needs a proof (proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }) in the targets file; --skip-ownership-proof does not waive it"
+        : `ownership proof required: ${target.origin} is a public ${target.kind} host. Add proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> } to its targets entry, or pass --skip-ownership-proof for this run (weaker: nothing shows you control the host)`;
+    }
+  }
   for (const candidate of candidates) {
     if (aborted) { finish(candidate, "blocked", aborted, 0); continue; }
     const steps: Array<{ name: "baseline" | "attack" | "control"; request: ReplayRequest }> = [
@@ -218,7 +257,7 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
     ];
     if (sent + steps.length > target.requestBudget) { finish(candidate, "blocked", `request budget exhausted (${sent} of ${target.requestBudget} used, this recipe needs ${steps.length})`, 0); continue; }
     const evidence: NonNullable<LiveVerification["evidence"]> = {};
-    const secrets = new Set<string>();
+    const secrets = new Set<string>(proofSecrets);
     const held: Partial<Record<"baseline" | "attack" | "control", boolean>> = {};
     let requests = 0;
     try {

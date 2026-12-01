@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { runInSmolvmSandbox } from "./fix-sandbox-smolvm.js";
 
 export interface SandboxSpec {
   image: string;
@@ -19,6 +20,8 @@ export interface SandboxSpec {
   cache?: string;
   /** Explicit short-lived Maven settings, mounted for setup only. Never included in labels or reports. */
   mavenSettingsFile?: string;
+  /** `smolvm`: an offline KVM guest on Linux, with the operator-approved image. Default: Docker. */
+  backend?: "smolvm";
 }
 /** Official Docker Library Maven OCI index, verified from registry-1.docker.io on 2026-11-25.
  * Tag: 3.9.11-eclipse-temurin-21. The index includes Linux amd64 and arm64; no mutable tag is executed.
@@ -130,6 +133,7 @@ function run(tool: "docker", args: string[], env: NodeJS.ProcessEnv, timeout: nu
  */
 export async function runInSandbox(cwd: string, command: string, spec: SandboxSpec, options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<SandboxResult> {
   const sandbox = sandboxLabel(spec);
+  if (spec.backend === "smolvm") return runInSmolvmSandbox(cwd, command, sandbox, options);
   const fail = (code: number, output: string): SandboxResult => ({ command, code, output: spec.mavenSettingsFile ? `Credentialed setup output withheld (exit ${code}); rerun without credentials for diagnostic output.` : output, sandbox });
   // Docker on macOS and Windows runs in a VM that shares the home folder, not the system temp folder. ZERO_SANDBOX_DIR names another shared folder.
   const chosen = process.env["ZERO_SANDBOX_DIR"]?.trim();

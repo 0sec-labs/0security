@@ -2423,7 +2423,7 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
 | `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
 | `--ready` | — | Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft |
-| `--sandbox <mode>` | — | Run the --test commands in a container instead of on this machine (docker) Choices: docker. |
+| `--sandbox <mode>` | — | Run the --test commands in a container (docker) or an offline microVM on a Linux KVM host (smolvm) instead of on this machine Choices: docker, smolvm. |
 | `--sandbox-profile <profile>` | — | Use the pinned Maven/JDK 21 verifier: online dependency setup then offline verify (java) |
 | `--sandbox-maven-settings <file>` | — | Owner-only short-lived Maven credentials outside the repository; read-only mount for online setup only; setup output withheld |
 | `--sandbox-image <image>` | — | Image for --sandbox docker, for example maven:3-eclipse-temurin-21. It must hold the tools and dependencies the tests need |
@@ -2982,6 +2982,7 @@ Exit codes:
 | `--targets <file>` | — | With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production |
 | `--allow-production <host>` | — | With --live: name a production target for this run by typing its exact host; production is refused otherwise |
 | `--acknowledge-host <host>` | — | With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag |
+| `--skip-ownership-proof` | — | With --live: run against a public preview or staging host that has no proof entry in the targets file (weaker: nothing shows you control the host). Never waives the proof for production; local needs none |
 | `--recipe <file>` | — | With --live and one finding: attach this JSON replay recipe to the finding first |
 | `--dry-run` | — | List what would be checked and skipped; change nothing |
 | `--format <format>` | — | Output: text or json Choices: text, json. |

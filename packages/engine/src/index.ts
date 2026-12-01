@@ -50,6 +50,10 @@ export type { ProviderSelectionNote } from "./runtime/llm-api/provider-selection
 export { DEFAULT_OPENAI_MODEL } from "./runtime/llm-api/provider-config.js";
 export { modelTransportStats } from "./runtime/llm-api/transport.js";
 export type { ModelTransportStats } from "./runtime/llm-api/transport.js";
+export { SmolvmRunner } from "./runtime/smolvm-runner.js";
+export { defaultContainerRunner } from "./runtime/default-runner.js";
+export { SMOLVM_LINUX_VERSION, preflightSmolvmLinux, assertSmolvmLinuxReady, smolvmLinuxConfigFromEnv, smolvmLinuxRefusal, SmolvmLinuxUnavailableError } from "./runtime/smolvm-linux-profile.js";
+export type { SmolvmLinuxConfig, SmolvmLinuxPreflight, SmolvmLinuxProbes } from "./runtime/smolvm-linux-profile.js";
 export { snapshotSmolvmWorkspace } from "./runtime/smolvm-workspace.js";
 export * from "./hosted-sandbox/index.js";
 export { runSmolvmWorkbench } from "./runtime/smolvm-workbench.js";

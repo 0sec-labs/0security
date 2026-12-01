@@ -5,6 +5,7 @@ import { decideRoute, hasFeature, requireFeature } from "../enterprise-bridge.js
 import { CollaborationService, type CollaborationResourceKind } from "./collaboration.js";
 import type { ConsoleGateway } from "./console-gateway.js";
 import { audit, auditActor } from "./audit.js";
+import { throttleKey } from "./client-key.js";
 
 type Reply = { status: number; data?: unknown; headers?: Record<string, string | string[]>; redirect?: string; xml?: string };
 const readOnly = (method: string) => method === "GET" || method === "HEAD";
@@ -51,7 +52,7 @@ export async function handleTeamRequest(req: IncomingMessage, url: URL, auth: Te
   if (!auth.enabled) throw new TeamAuthError("Team mode is not configured.", 404);
   if (path === "auth/login" && method === "POST") {
     const client = req.socket.remoteAddress ?? "loopback";
-    const login = await auth.login(await readBody(), client);
+    const login = await auth.login(await readBody(), throttleKey(client));
     auditSignIn(login.user, "password", client);
     return { status: 200, data: { user: login.user }, headers: { "Set-Cookie": login.setCookie } };
   }

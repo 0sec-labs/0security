@@ -12,6 +12,7 @@ import { remoteBackendClientId } from "./backend-client-mode.js";
 import { PROVIDERS } from "./state/provider-status.js";
 import { loadGlobalSettings, normalizeSettings, saveSettings } from "./state/settings.js";
 import type { TuiSettings } from "./state/settings.js";
+import { enforceLinuxProfile } from "./linux-profile.js";
 import { FEEDBACK_OPT_OUT_ENV, submissionBlockedReason } from "./state/feedback.js";
 
 // Windows has no POSIX permission bits (Node reports 0666), so the private-mode check only applies elsewhere.
@@ -160,6 +161,8 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (remoteBackendClientId(args)) return undefined;
   const hostSettings = loadGlobalSettings(home, { requireExecutionProfile: existsSync(workbenchConfigPath(home)) });
   if (hostSettings.executionProfile !== "smolvm") return undefined;
+  // Linux KVM profile: the preflight, the guest for every verification lane, and the refusal of what it cannot cover.
+  if (process.platform === "linux") { await enforceLinuxProfile(command); return undefined; }
   const config = loadWorkbenchConfig(home);
   if (!config) throw new Error("SmolVM profile is selected but no workbench is configured. Run 0security config doctor workbench setup --image <approved-archive>.");
   const workspaceRoot = realpathSync(config.workspaceRoot ?? process.cwd());

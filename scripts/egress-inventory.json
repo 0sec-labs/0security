@@ -360,6 +360,7 @@
         "packages/engine/src/http.ts",
         "packages/engine/src/probe/runner.ts",
         "packages/engine/src/probe/scope.ts",
+        "packages/cli/src/live-proof.ts",
         "packages/cli/src/commands/scan.ts"
       ],
       "when": "0 scan with a git URL, 0 probe, and PoC steps against a target the operator authorized.",
