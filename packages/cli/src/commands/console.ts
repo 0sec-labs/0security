@@ -122,7 +122,7 @@ Examples:
     .addOption(new Option("--json").hideHelp())
     .option("--folder <path>", "Folder to work in (default: the current folder)")
     .option("--finding <id>", "Focus the chat on one persisted finding")
-    .option("--finding-intent <intent>", "Finding mode: investigate, verify, or draft_fix")
+    .option("--finding-intent <intent>", "Finding mode: investigate, verify, draft_fix or impact")
     .option("--db-path <path>", "Persistent findings database (defaults to ZERO_DB_PATH or the local store)")
     .option("-m, --model <id>", "Override the LLM model id (else provider default)")
     .option("--role <role>", "Tool set to expose: audit|review|discovery|attack|verify (default audit = every tool)")

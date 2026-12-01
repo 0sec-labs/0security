@@ -82,7 +82,12 @@ export function syncReference(text, program) {
   const parts = text.split(/(?=^#{2,6} )/m);
   const output = parts.map((part) => {
     const heading = /^#{3,4} ([a-z][\w-]*(?: [a-z][\w-]*)*)\n/.exec(part)?.[1];
-    if (!heading) return part;
+    if (!heading) {
+      // A generated table under a prose heading is never refreshed, so it goes stale beside the real one.
+      const stale = /^\| (?:Option \| Registered default|Argument \| Required) \|/m.exec(part);
+      if (stale) errors.push(`Generated ${stale[0].split("|")[1].trim().toLowerCase()} table under a heading that is not a command: ${part.split("\n", 1)[0]}`);
+      return part;
+    }
     const command = byHeading.get(heading);
     if (!command) {
       if (/^```text\n0security /m.test(part)) errors.push(`Removed or renamed command section: ${heading}`);
