@@ -14,21 +14,22 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 
 | Task | Commands | Guide |
 | --- | --- | --- |
-| Scan code | [scan](#scan) · [threat-model](#threat-model) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
+| Scan code | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
 | Audit dependencies | [sbom](#sbom) · [sbom check](#sbom-check) · [sbom licenses](#sbom-licenses) | [Dependency audit](/dependency-audit/) |
 | Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI security](/ai-security/) |
 | Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Threads](/threads/) |
 | Automate | [sentinels](#sentinels) · [api](#api) | [Sentinels](/sentinels/) |
 | Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/) |
 
-## The fourteen commands
+## The fifteen commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of fourteen commands.
+`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of fifteen commands.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
 | `0security scan` | Scan a folder or git repository for security bugs; prints the findings as a report. | none |
 | `0security threat-model` | Draft the repository's threat model as a file for people to review (optionally as a pull request). | none |
+| `0security ci` | Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests. | `init` |
 | `0security probe` | Send adversarial messages to a live model or agent endpoint and report the ones it obeys. | none |
 | `0security redteam` | Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording. | `honeypot`, `config`, `judge`, `scenarios`, `run`, `generate`, `list`, `attack` |
 | `0security eval` | Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot. | `run`, `validate`, `example` |
@@ -54,7 +55,7 @@ Option tables show the default each flag is registered with. A dash means no def
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
-- `0security --help` lists the fourteen commands.
+- `0security --help` lists the fifteen commands.
 - Use explicit commands in automation. 0 routes a recognizable bare target to a command and refuses ambiguous input.
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
@@ -529,6 +530,52 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
 | `--db-path <path>` | — | Control database of the local engine to attach to |
+
+### ci
+
+Set up 0security in CI.
+
+```text
+0security ci
+```
+
+Subcommands: [init](#ci-init).
+
+### ci init
+
+Write a GitHub Actions workflow that scans pull requests.
+
+```text
+0security ci init [options] [folder]
+```
+
+Free, and it sends nothing to any 0security service. It prints the workflow for `.github/workflows` (named 0security.yml) and writes nothing unless you pass `--write` or `--pr`. It refuses to replace an existing file without `--force`, and it needs a git repository whose `origin` is on github.com.
+
+```bash
+0security ci init
+0security ci init --write --fail-on high
+0security ci init --pr --key-env ANTHROPIC_API_KEY
+0security ci init --format json
+```
+
+With `--pr`, the file is committed alone on the branch `0/ci-init` in a separate git work tree, and `gh` opens or updates a pull request. Nothing is merged. The workflow reads the model key from a repository secret; the command never reads or sets it and prints the `gh secret set` line for you to run. Pull requests from forks get no secrets, so the workflow skips them. See [Set up CI in one command](/ci/#set-up-ci-in-one-command).
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `folder` | No |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--write` | — | Write .github/workflows/0security.yml in the working tree (default: print only) |
+| `--pr` | — | Commit the file alone on the branch 0/ci-init in a separate git work tree and open or update a pull request through gh |
+| `--dry-run` | — | Print the workflow and write nothing (the default) |
+| `--force` | — | Replace the workflow if it already exists |
+| `--base <branch>` | — | With --pr: the branch to start from and open the pull request against (default: the remote's default branch) |
+| `--fail-on <severity>` | `high` | Fail the check at or above this severity: critical, high, medium, low, info |
+| `--model <id>` | — | Model for the scan (default: the Action's default) |
+| `--key-env <name>` | — | Environment variable your model provider reads (default: OPENAI_API_KEY; for example ANTHROPIC_API_KEY) |
+| `--secret <name>` | — | Repository secret that holds the key (default: the same as --key-env) |
+| `--format <format>` | — | json prints one object: {path, content, written, pullRequest?} |
 
 ### web
 

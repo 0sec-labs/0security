@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `0security ci init [folder]` sets a GitHub repository up for pull request scanning with no configuration. It prints the workflow `.github/workflows/0security.yml`, writes it with `--write`, or opens a setup pull request with `--pr` (a separate work tree on the branch `0/ci-init`, through `gh`). The workflow runs on `pull_request`, has least-privilege permissions, pins the action by commit SHA, scans only the pull request's diff, uploads to code scanning and reads the model key from a repository secret you name. The command is free, sends nothing to 0security and never reads or sets a secret; it prints the `gh secret set` line instead.
 ### Changed
 
 - The paid enterprise features (shared findings server, SAML, SCIM, evidence signing, audit chain export and retention, high availability) are no longer in this repository. They are built into a separate enterprise edition image that customers receive with their license. In this build those features say they are part of the enterprise edition, even with a valid license key. The license check, the free roles and the feature registry stay here under MIT OR Apache-2.0. The Helm chart refuses `highAvailability.enabled` with the public image, and `docker-compose.ha.yml` now takes the enterprise image from `ZERO_ENTERPRISE_IMAGE`. Code published earlier stays in the git history and in older releases.

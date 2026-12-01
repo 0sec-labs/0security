@@ -400,11 +400,12 @@
       "files": [
         "packages/cli/src/commands/fix.ts",
         "packages/cli/src/commands/threat-model.ts",
+        "packages/cli/src/commands/pull-request-file.ts",
         "packages/cli/src/commands/findings-import.ts",
         "packages/cli/src/host/github.ts",
         "packages/cli/src/web/sentinel-runner.ts"
       ],
-      "when": "Explicit findings fix, threat-model publish, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
+      "when": "Explicit findings fix, threat-model publish, ci init --pr, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
       "sent": "A branch push, PR comment, commit status or code scanning SARIF upload (share-safe finding fields only) the operator asked for. Sentinel polling reads releases, tags, check runs and open pull requests through gh. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses every gh call.",
       "disable": "Do not run those commands; use --no-pr."
     },

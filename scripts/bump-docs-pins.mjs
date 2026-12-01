@@ -107,6 +107,39 @@ export function findStaleDigests(root, current = cliVersion(root)) {
   return stale;
 }
 
+// `ci init` writes the Action pinned by the full commit SHA of a release tag (packages/cli/src/commands/ci-init-pin.ts).
+// A release cannot name its own commit, so that pin may trail the CLI version; it must still be the commit its tag points to.
+const ACTION_PIN_FILE = "packages/cli/src/commands/ci-init-pin.ts";
+const tagCommit = (root, version) => {
+  const lookup = () => execFileSync("git", ["rev-parse", `v${version}^{}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  try { return lookup(); } catch { /* CI checkouts carry no tags: fetch just this one */ }
+  try {
+    execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/v${version}:refs/tags/v${version}`], { cwd: root, stdio: "ignore" });
+    return lookup();
+  } catch { return null; }
+};
+
+export function findStaleActionPin(root) {
+  const file = join(root, ACTION_PIN_FILE);
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8");
+  const version = text.match(/version:\s*"(\d+\.\d+\.\d+)"/)?.[1], sha = text.match(/\bsha:\s*"([0-9a-f]{40})"/)?.[1];
+  if (!version || !sha) return [`${ACTION_PIN_FILE}: no version and 40-character sha found`];
+  const actual = tagCommit(root, version);
+  if (!actual) return [`${ACTION_PIN_FILE}: tag v${version} not available locally (git fetch --tags)`];
+  return actual === sha ? [] : [`${ACTION_PIN_FILE}: sha ${sha.slice(0, 12)} is not the commit of v${version} (${actual.slice(0, 12)})`];
+}
+
+/** Point the `ci init` pin at release `version`'s tag commit. Run after tagging the release. */
+export function pinAction(root, version) {
+  const sha = tagCommit(root, version);
+  if (!sha) throw new Error(`tag v${version} not found; create or fetch it first`);
+  const file = join(root, ACTION_PIN_FILE), text = readFileSync(file, "utf8");
+  const next = text.replace(/(version:\s*")\d+\.\d+\.\d+(")/, `$1${version}$2`).replace(/(\bsha:\s*")[0-9a-f]{40}(")/, `$1${sha}$2`);
+  if (next !== text) writeFileSync(file, next);
+  return sha;
+}
+
 export function bump(root, version) {
   const changed = [];
   const digest = (path) => digestOf(readFileSync(join(root, path)));
@@ -121,7 +154,12 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
   const root = join(import.meta.dirname, "..");
   const args = process.argv.slice(2);
   if (args.includes("--check")) {
-    const version = cliVersion(root), stale = findStale(root, version), badDigests = findStaleDigests(root, version);
+    const version = cliVersion(root), stale = findStale(root, version), badDigests = findStaleDigests(root, version), badPin = findStaleActionPin(root);
+    if (badPin.length) {
+      console.error("the Action pin that `0security ci init` writes must be the commit of its release tag; after tagging a release run: node scripts/bump-docs-pins.mjs --pin-action " + version);
+      for (const line of badPin) console.error(`  ${line}`);
+      process.exit(1);
+    }
     if (badDigests.length) {
       console.error("pinned script digests in the CI templates and docs must equal the file at the pinned tag; after a release run: node scripts/bump-docs-pins.mjs " + version);
       for (const line of badDigests) console.error(`  ${line}`);
@@ -133,9 +171,13 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
       process.exit(1);
     }
     console.log(`bump-docs-pins: ok (${version})`);
+  } else if (args[0] === "--pin-action") {
+    const version = args[1]?.replace(/^v/, "");
+    if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) { console.error("usage: node scripts/bump-docs-pins.mjs --pin-action <x.y.z>"); process.exit(2); }
+    console.log(`ci init now pins 0sec-labs/0security@${pinAction(root, version)} (v${version})`);
   } else {
     const version = args[0]?.replace(/^v/, "");
-    if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) { console.error("usage: node scripts/bump-docs-pins.mjs <x.y.z> | --check"); process.exit(2); }
+    if (!/^\d+\.\d+\.\d+$/.test(version ?? "")) { console.error("usage: node scripts/bump-docs-pins.mjs <x.y.z> | --check | --pin-action <x.y.z>"); process.exit(2); }
     const changed = bump(root, version);
     console.log(changed.length ? `updated ${version} pins in:\n${changed.map((f) => `  ${f}`).join("\n")}` : `pins already at ${version}`);
   }

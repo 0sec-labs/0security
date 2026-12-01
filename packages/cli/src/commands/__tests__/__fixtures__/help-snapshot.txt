@@ -14,6 +14,8 @@ Work:
                                    findings as a report
   threat-model [options] [folder]  Draft the repository's threat model as a file for people to
                                    review (optionally as a pull request)
+  ci                               Set up 0security in CI: init writes a GitHub Actions workflow
+                                   that scans pull requests
   probe [options] <url>            Send adversarial messages to a live model or agent endpoint and
                                    report the ones it obeys
   redteam                          Test whether an agent obeys poisoned text: a fake MCP server that
@@ -176,6 +178,43 @@ Options:
   --json            Print machine-readable JSON
   --db-path <path>  Control database (default: the user database)
   -h, --help        display help for command
+
+### 0security ci
+Usage: 0security ci [options] [command]
+
+Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests
+
+Options:
+  -h, --help               display help for command
+
+Commands:
+  init [options] [folder]  Write a GitHub Actions workflow that scans pull requests (print it, write
+                           it, or open a setup pull request)
+  help [command]           display help for command
+
+### 0security ci init
+Usage: 0security ci init [options] [folder]
+
+Write a GitHub Actions workflow that scans pull requests (print it, write it, or open a setup pull
+request)
+
+Options:
+  --write               Write .github/workflows/0security.yml in the working tree (default: print
+                        only)
+  --pr                  Commit the file alone on the branch 0/ci-init in a separate git work tree
+                        and open or update a pull request through gh
+  --dry-run             Print the workflow and write nothing (the default)
+  --force               Replace the workflow if it already exists
+  --base <branch>       With --pr: the branch to start from and open the pull request against
+                        (default: the remote's default branch)
+  --fail-on <severity>  Fail the check at or above this severity: critical, high, medium, low, info
+                        (default: "high")
+  --model <id>          Model for the scan (default: the Action's default)
+  --key-env <name>      Environment variable your model provider reads (default: OPENAI_API_KEY; for
+                        example ANTHROPIC_API_KEY)
+  --secret <name>       Repository secret that holds the key (default: the same as --key-env)
+  --format <format>     json prints one object: {path, content, written, pullRequest?}
+  -h, --help            display help for command
 
 ### 0security computers
 Usage: 0security computers [options] [command]

@@ -22,6 +22,7 @@ export interface TopLevelCommand {
 export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   scan: "Scan a folder or git repository for security bugs; prints the findings as a report",
   "threat-model": "Draft the repository's threat model as a file for people to review (optionally as a pull request)",
+  ci: "Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests",
   probe: "Send adversarial messages to a live model or agent endpoint and report the ones it obeys",
   redteam: "Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording",
   eval: "Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot",
@@ -38,6 +39,7 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
 
 /** The only subcommands `--help` shows for each visible command. Everything else stays registered but hidden (see command-grammar.ts). */
 export const VISIBLE_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = {
+  ci: ["init"],
   sbom: ["generate", "check", "licenses", "scan-models", "agent-config", "java-usage", "reachability"],
   evidence: ["verify"],
   findings: ["list", "show", "update", "import", "fix", "burndown", "verify", "metrics", "rollup", "evidence", "export-fixes", "report-draft", "reproduce", "context"],
@@ -55,6 +57,7 @@ export const VISIBLE_NESTED_GROUPS: readonly string[] = ["sentinels bitbucket"];
 export const TOP_LEVEL_COMMANDS: readonly TopLevelCommand[] = [
   { name: "scan", aliases: [], description: GROUP_DESCRIPTIONS["scan"]!, options: true, arguments: "[target]" },
   { name: "threat-model", aliases: [], description: GROUP_DESCRIPTIONS["threat-model"]!, options: true, arguments: "[folder]" },
+  { name: "ci", aliases: [], description: GROUP_DESCRIPTIONS["ci"]! },
   { name: "probe", aliases: [], description: GROUP_DESCRIPTIONS["probe"]!, options: true, arguments: "<url>" },
   { name: "redteam", aliases: [], description: GROUP_DESCRIPTIONS["redteam"]! },
   { name: "eval", aliases: [], description: GROUP_DESCRIPTIONS["eval"]! },

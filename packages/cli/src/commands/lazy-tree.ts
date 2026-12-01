@@ -25,6 +25,10 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     (await import("./threat-model.js")).registerThreatModelCommand(root);
   },
 
+  async ci(root) {
+    (await import("./ci-init.js")).registerCiCommand(root);
+  },
+
   async probe(root) {
     (await import("./probe.js")).registerProbeCommand(root);
   },
