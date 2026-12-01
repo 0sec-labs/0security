@@ -4,8 +4,8 @@
  * entering the netns first, then sharing that already-restricted network (`--share-net`). Not available on macOS;
  * Seatbelt cannot enforce a host list.
  *
- * Requires `ip` (iproute2), iptables, sysctl, and permission to create network namespaces (root, or passwordless `sudo -n`;
- * with sudo, `setpriv` too, so the program drops back to the invoking user). It refuses to run the program as uid 0.
+ * Requires `ip` (iproute2), iptables, sysctl, and permission to create network namespaces (root, or passwordless `sudo -n`)
+ * and `setpriv`, so the program runs as the invoking user with no inheritable or ambient capabilities. It refuses to run the program as uid 0.
  * Every entry names a TCP port; the rules allow TCP to that port at that address and nothing else (no UDP, no ICMP).
  * Hostnames in the allowlist are resolved once at setup to every IPv4 address they have then; enforcement is by
  * destination IP and port. Loopback, private, CGNAT and link-local/metadata addresses are refused unless the operator
@@ -352,7 +352,7 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
   const setpriv = bin("setpriv");
   if (uid === 0) return { ok: false, error: "egress netns unavailable: 0 is running as root (uid 0), so the sandboxed program would too and could change the namespace's firewall; run 0 as an unprivileged user" };
   if (uid === undefined || gid === undefined) return { ok: false, error: "egress netns unavailable: cannot determine the user id to run the program as" };
-  if (probe.runner === "sudo" && !setpriv) return { ok: false, error: "egress netns unavailable: setpriv (util-linux) not found in PATH; without it the program would run as root through sudo" };
+  if (!setpriv) return { ok: false, error: "egress netns unavailable: setpriv (util-linux) not found in PATH; without it the program would keep root (under sudo) or the ambient network-admin capabilities of the process that entered the namespace" };
 
   if (options.sweep !== false && !swept) {
     swept = true;
@@ -519,10 +519,11 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
   // When we entered the netns as root via sudo, drop back to the invoking user before starting the program so
   // bubblewrap's user-namespace binds still see the caller's files.
   const wrap = (file: string, args: readonly string[]): { file: string; args: string[] } => {
-    if (probe.runner === "sudo" && sudo && setpriv) {
-      return { file: sudo, args: ["-n", ipBin, "netns", "exec", name, setpriv, `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--", file, ...args] };
-    }
-    return { file: ipBin, args: ["netns", "exec", name, file, ...args] };
+    // Always through setpriv: set the invoking user and group, and clear inheritable and ambient capabilities so the program
+    // cannot keep CAP_NET_ADMIN (and could not rewrite the namespace's firewall) whichever runner entered the namespace.
+    const drop = [setpriv, `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--", file, ...args];
+    if (probe.runner === "sudo" && sudo) return { file: sudo, args: ["-n", ipBin, "netns", "exec", name, ...drop] };
+    return { file: ipBin, args: ["netns", "exec", name, ...drop] };
   };
 
   return { ok: true, value: { name, gateway, peer, allowed, wrap, destroy: teardown } };

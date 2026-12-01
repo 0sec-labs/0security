@@ -156,15 +156,25 @@ describe("egress netns command plan", () => {
     if (!r.ok) return;
     const w = r.value.wrap("/usr/bin/bwrap", ["--x"]);
     expect(w.file).toBe("/usr/bin/sudo");
-    expect(w.args).toEqual(["-n", "/sbin/ip", "netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--", "/usr/bin/bwrap", "--x"]);
+    expect(w.args).toEqual(["-n", "/sbin/ip", "netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--", "/usr/bin/bwrap", "--x"]);
   });
 
-  it("refuses without setpriv under sudo, before changing anything on the host", () => {
-    const f = fake();
-    const r = create(f, { probe: { ok: true, runner: "sudo", detail: "" }, bins: { ...BINS, setpriv: null } });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/setpriv.*root through sudo/);
-    expect(f.calls).toEqual([]);
+  it("with the direct runner the program also starts through setpriv, with capabilities cleared", () => {
+    const r = create(fake());
+    if (!r.ok) throw new Error(r.error);
+    const w = r.value.wrap("/usr/bin/bwrap", ["--x"]);
+    expect(w.file).toBe("/sbin/ip");
+    expect(w.args).toEqual(["netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--", "/usr/bin/bwrap", "--x"]);
+  });
+
+  it("refuses without setpriv, with either runner, before changing anything on the host", () => {
+    for (const runner of ["ip", "sudo"] as const) {
+      const f = fake();
+      const r = create(f, { probe: { ok: true, runner, detail: "" }, bins: { ...BINS, setpriv: null } });
+      expect(r.ok, runner).toBe(false);
+      if (!r.ok) expect(r.error).toMatch(/setpriv.*not found/);
+      expect(f.calls).toEqual([]);
+    }
   });
 
   it("refuses when the program would run as uid 0, with either runner", () => {
