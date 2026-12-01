@@ -3,9 +3,10 @@
  * `.0/overview.md`, `SECURITY.md`). A repository controls that folder, so any path component can be a link that leads somewhere
  * else on this machine. The check looks at every component below the folder root with lstat; the read and the write then open the
  * file without following a link and confirm that the opened file is the one the path names, so a swap after the check cannot
- * redirect them. A path the operator names with an option (`--output`) has its own checks and does not use this.
+ * redirect them. A path the operator names with an option (`--output`) is written by writeOutputFile at the end of this file.
  */
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, writeSync, ftruncateSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeSync, ftruncateSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
 const code = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -100,4 +101,30 @@ export function writeFolderFile(folder: string, rel: string, text: string, mode 
     let done = 0;
     while (done < buffer.length) done += writeSync(fd, buffer, done, buffer.length - done, done);
   } finally { closeSync(fd); }
+}
+
+/**
+ * Writes a file the operator named with an option (`--output`). A link at the path is refused rather than followed, a new file is
+ * created with `mode` (owner-only by default) and replaces any existing file by rename, so an old file's wider permissions do
+ * not carry over. The text goes to a fresh sibling opened with O_EXCL and O_NOFOLLOW first, so a half-written report is never
+ * visible at the path.
+ */
+export function writeOutputFile(path: string, text: string, mode = 0o600): void {
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new Error(`Refusing to write ${path}: it is a symbolic link.`);
+  } catch (error) { if (code(error) !== "ENOENT") throw error; }
+  const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+  try {
+    const buffer = Buffer.from(text, "utf8");
+    let done = 0;
+    while (done < buffer.length) done += writeSync(fd, buffer, done, buffer.length - done);
+    fsyncSync(fd);
+    closeSync(fd);
+    renameSync(temporary, path);
+  } catch (error) {
+    try { closeSync(fd); } catch { /* already closed */ }
+    try { unlinkSync(temporary); } catch { /* not created or renamed */ }
+    throw error;
+  }
 }
