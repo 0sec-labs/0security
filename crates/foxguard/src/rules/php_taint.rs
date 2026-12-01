@@ -1526,7 +1526,7 @@ fn expression_taint(
     // Int/bool casts are sanitizers; string/array casts propagate taint.
     if expr.kind() == "cast_expression" && !is_sanitizer_cast(expr, ctx.source) {
         // The expression being cast is the last named child.
-        if let Some(inner) = expr.named_child(expr.named_child_count().saturating_sub(1)) {
+        if let Some(inner) = expr.named_child(expr.named_child_count().saturating_sub(1) as u32) {
             return expression_taint(inner, ctx, state);
         }
     }
