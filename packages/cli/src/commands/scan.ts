@@ -6,7 +6,7 @@
  * (docs/design/scan-as-a-thread.md). The thread shows up in `0 threads` like any other.
  */
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
-import { analyticsPipeline } from "@0/engine";
+import { analyticsPipeline } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
 import { execFile } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -45,6 +45,8 @@ import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
+import { waitForThread } from "./scan-wait.js";
+export { waitForThread };
 import { asJson, finishedThread, lastAssistantText, usageLine, type FinishedThread, type Json } from "./thread-output.js";
 
 const exec = promisify(execFile);
@@ -87,10 +89,6 @@ const ROUND_BUDGET_SHARE = 0.15;
 const ROUND_BUDGET_FLOOR_USD = 0.03;
 /** ...and with this much time left before the thread's limit. */
 const ROUND_MIN_SECONDS = 20;
-/** Messages and events a status poll asks for. A long thread's full snapshot can pass the transport limit; the status needs only the end. */
-const POLL_WINDOW = 20;
-/** Consecutive failed status requests before the scan gives up on the console (about a minute with the backoff). */
-const MAX_FAILED_POLLS = 12;
 /** Passes (`--passes`) that run at the same time: each pass reads all of the code, so more only repeats the load. Batches have their own limit, see `maxBatchConcurrency`. */
 const MAX_PARALLEL_PASSES = 3;
 const MAX_PASSES = 5;
@@ -413,43 +411,6 @@ interface PassResult { threadId: string; done: FinishedThread; stored: ScanRepor
 
 const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES);
 export const coverageRounds = (options: Pick<ScanOptions, "coverageRounds">): number => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
-
-/** Poll a thread until it finishes, the deadline passes (it is then cancelled) or the console is lost for too long. */
-export async function waitForThread(client: ConsoleClient, deps: Pick<ScanDeps, "sleep">, id: string, deadline: number, windowed = false): Promise<{ snapshot: Json; timedOut: boolean }> {
-  const path = `/api/console/sessions/${encodeURIComponent(id)}`;
-  // A scan's thread can be long: ask for the end of it only (windowed), which holds the status, usage and last reply.
-  const poll = windowed ? `${path}?window=${POLL_WINDOW}&workers=summary` : path;
-  let snapshot: Json = {};
-  let timedOut = false;
-  let failedPolls = 0;
-  for (;;) {
-    await deps.sleep(1000);
-    try {
-      snapshot = asJson(asJson(await client.request("GET", poll)).snapshot);
-      failedPolls = 0;
-    } catch (error) {
-      // A console busy with several scans, or a provider timing out, can miss a status request while the thread keeps working.
-      // Give up only after a run of failures, and say where the thread is.
-      if (++failedPolls > MAX_FAILED_POLLS) {
-        throw new Error(`Lost contact with the console while scanning: ${error instanceof Error ? error.message : String(error)}. The scan may still be running as thread ${id}; its findings are kept (\`0security findings export --scan ${id}\`).`);
-      }
-      await deps.sleep(Math.min(5000, 1000 * failedPolls));
-      continue;
-    }
-    const session = asJson(snapshot.session);
-    const finished = ["failed", "closed", "waiting"].includes(String(session.status)) || (session.status === "ready" && (lastAssistantText(snapshot) !== undefined || snapshot.lastOutcome != null));
-    if (finished) break;
-    if (Date.now() > deadline) {
-      // Stop the thread and report what it stored so far; a scan that ran out of time still has findings.
-      timedOut = true;
-      await client.request("POST", `${path}/cancel`, {}).catch(() => undefined);
-      await deps.sleep(2000);
-      snapshot = await client.request("GET", poll).then(value => asJson(asJson(value).snapshot), () => snapshot);
-      break;
-    }
-  }
-  return { snapshot, timedOut };
-}
 
 const RESUME_TEXT = "The connection to the model failed part way. Continue the scan from where you stopped. Do not record findings again that you already recorded.";
 
@@ -1053,7 +1014,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       : undefined;
     if (unbatched) deps.err(unbatched);
     ({ client, stop: stopConsole } = await connect(options, deps));
-    scanTelemetry.started = true;
+    scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     let prePass = options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
     if (prePass) extras.prepassTools = prePass.tools;

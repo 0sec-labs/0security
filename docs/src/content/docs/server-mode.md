@@ -69,9 +69,12 @@ For AWS or Azure with persistent disks, secret stores, backups and TLS ingress, 
 
 ```bash
 git clone --depth 1 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
-cp .env.example .env            # set ZERO_ACCESS_TOKEN (openssl rand -base64 32) and your provider key
+cp .env.example .env            # set ZERO_ACCESS_TOKEN (openssl rand -base64 32) and uncomment one provider block
 docker compose up -d
+docker compose exec zero 0security -p "Reply with the single word ready"   # smoke test: proves the provider works
 ```
+
+The `.env.example` file has a ready block for an OpenAI-compatible endpoint and one for Amazon Bedrock. Uncomment one; without a provider no scan can run. The image is published for `linux/amd64` and `linux/arm64`. If a pull fails with `no matching manifest for linux/arm64/v8`, the tag predates that: run `docker pull --platform linux/amd64 ghcr.io/0sec-labs/0security:latest` (or set `DOCKER_DEFAULT_PLATFORM=linux/amd64`) and it runs under emulation.
 
 The console answers on `http://127.0.0.1:48123` on that machine. To reach it from elsewhere, use the proxy profile, which adds Caddy with automatic HTTPS. Point a DNS name at the server, open ports 80 and 443, and set these in `.env`:
 
