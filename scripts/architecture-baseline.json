@@ -39,7 +39,7 @@
     "packages/cli/src/web/console-gateway.ts": 1685,
     "packages/engine/src/agent/native-loop/run.ts": 1986,
     "packages/engine/src/agent/playbooks.ts": 1471,
-    "packages/engine/src/agent/tools.ts": 3135,
+    "packages/engine/src/agent/tools.ts": 2244,
     "packages/engine/src/console/turn-engine/session.ts": 1343,
     "packages/engine/src/runtime/llm-api/runtime.ts": 2823,
     "packages/engine/src/telemetry/analytics-pipeline.ts": 1209,
