@@ -362,13 +362,14 @@ The published image embeds the project's telemetry keys, like the release binari
 
 ## Teams
 
-Local use needs no account. Use team mode when several people share one computer and its Threads.
+Local use needs no account. Use team mode to sign in with an account and keep one owner's Threads behind a password. Sharing a workspace between several people needs more than one account, which needs a license key with the `rbac` feature (see [Accounts](#accounts)).
 
-In the browser app, choose **Team**, then enter a workspace name, your display name, account ID and password. You are signed in as owner. Owners add editors and viewers from **Team settings** in the account menu.
+In the browser app, choose **Team**, then enter a workspace name, your display name, account ID and password. You are signed in as owner. With a license key that includes `rbac`, owners add editors and viewers from **Team settings** in the account menu. The free server holds only the owner.
 
 From a terminal:
 
 ```bash
+# add-user needs a license key with the rbac feature; the free server holds one account
 0security config set team init --config ./team.json --name "Security" --owner alex --display-name "Alex"
 0security config set team add-user --config ./team.json --user morgan --display-name "Morgan" --role editor
 0security config get team --config ./team.json
