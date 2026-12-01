@@ -238,7 +238,7 @@ describe("mergePasses", () => {
     expect(mergePasses([[f("a", "src/x.ts", 10, same)], [f("b", "src/x.ts", 10, { ...same, status: "false-positive" })]])).toHaveLength(2);
   });
   it("is fast on thousands of findings in one file and across files", () => {
-    const many = (n: number, files: number) => Array.from({ length: n }, (_, i) => f(`id${i}`, `src/file${i % files}.ts`, 1 + Math.floor(i / files) * 3, { title: `Distinct problem number ${i} in handler ${i}`, category: ["xss", "sql-injection", "ssrf", "crypto-misuse"][i % 4]! }));
+    const many = (n: number, files: number) => Array.from({ length: n }, (_, i) => f(`id${i}`, `src/file${i % files}.ts`, 1 + Math.floor(i / files) * 3, { title: `Distinct problem number ${i} in handler ${i}`, category: (["xss", "sql-injection", "ssrf", "crypto-misuse"] as const)[i % 4] }));
     let started = performance.now();
     expect(mergePasses([many(3000, 1)])).toHaveLength(3000);
     expect(performance.now() - started).toBeLessThan(1000);
