@@ -3,13 +3,13 @@
 // entry and enterprise/tools/issue-license.mjs stands in for another working copy; nothing here is a real key.
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { ToolError, assertOutsideRepo, readPrivateKey, resolveThroughLinks } from "../tools/license-lib.mjs";
+import { ToolError, assertOutsideRepo, openGuarded, readPrivateKey, resolveThroughLinks } from "../tools/license-lib.mjs";
 import { appendLedger, readLedger } from "../tools/trial-lib.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -97,6 +97,30 @@ describe("assertOutsideRepo", () => {
     symlinkSync(join(out, "k.pem"), join(out, "k-link.pem"));
     expect(() => readPrivateKey(join(out, "k-link.pem"))).toThrow(/symbolic link/);
     expect(readPrivateKey(join(out, "k.pem")).asymmetricKeyType).toBe("ed25519");
+  });
+});
+
+describe("Windows path spellings", () => {
+  it.each(["C:foo", "C:\\foo", "c:/foo", "\\\\server\\share\\ledger", "foo\\bar"])("refuses %s on every platform", (p) => {
+    expect(() => assertOutsideRepo(p, "the trial ledger")).toThrow(/absolute POSIX path/);
+    expect(() => readPrivateKey(p)).toThrow(/absolute POSIX path/);
+  });
+
+  it("refuses them through the CLI too", () => {
+    const r = spawnSync(process.execPath, [tool, "--key", "C:foo", "--trial", "--org", "X"], { encoding: "utf8", timeout: 15_000 });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("absolute POSIX path");
+  });
+});
+
+describe("opening for write", () => {
+  it("aborts when the opened file is not the one the path names", () => {
+    const f = join(out, "swap-target.jsonl");
+    const fd = openGuarded(f, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND, 0o600, "the trial ledger");
+    closeSync(fd);
+    expect(statSync(f).mode & 0o777).toBe(0o600);
+    // A path that names a directory is not a regular file.
+    expect(() => openGuarded(out, constants.O_RDONLY, 0o600, "the trial ledger")).toThrow();
   });
 });
 

@@ -3,11 +3,11 @@
 // The ledger is an append-only JSON Lines file kept outside the repository, next to the private key.
 // One line per issued trial token. It is the only record that makes "one trial per organisation" and
 // "one extension per trial" enforceable, so a line that cannot be read stops issuing instead of being skipped.
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, lstatSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { FEATURE_REGISTRY } from "./feature-registry.mjs";
-import { AUDIENCES, ISO, NOFOLLOW, ToolError, addDays, assertOutsideRepo, readFileNoFollow } from "./license-lib.mjs";
+import { AUDIENCES, ISO, ToolError, addDays, assertOutsideRepo, openGuarded, readFileNoFollow } from "./license-lib.mjs";
 
 export const TRIAL_DAYS = 30;
 export const TRIAL_SEATS = 10;
@@ -79,10 +79,8 @@ export function readLedger(path) {
  * symlink swapped in after the first check cannot redirect the write. Created with mode 0600.
  */
 export function appendLedger(path, entry) {
-  assertOutsideRepo(path, "the trial ledger");
-  const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | NOFOLLOW, 0o600);
+  const fd = openGuarded(path, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT, 0o600, "the trial ledger");
   try {
-    if (!fstatSync(fd).isFile()) throw new ToolError("the trial ledger must be a regular file");
     writeSync(fd, `${JSON.stringify(entry)}\n`);
   } finally {
     closeSync(fd);
@@ -91,6 +89,7 @@ export function appendLedger(path, entry) {
 
 export function resolveLedgerPath({ flag, env = process.env, keyFile }) {
   if (!flag && !env?.[LEDGER_ENV] && !keyFile) throw new ToolError("--key <private-key-file> is required");
+  if (keyFile) assertOutsideRepo(keyFile, "the --key file");
   const path = flag || env?.[LEDGER_ENV] || defaultLedgerPath(keyFile);
   assertOutsideRepo(path, "the trial ledger");
   return resolve(path);

@@ -2,7 +2,7 @@
 // Shared by issue-license.mjs and sign-revocations.mjs. The private key is read from a file path
 // that the caller passes in. Nothing here reads the environment.
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { closeSync, constants as fsConstants, existsSync, lstatSync, openSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, parse, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -80,6 +80,9 @@ const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
  */
 export function assertOutsideRepo(path, what) {
   const refuse = () => new ToolError(`${what} must be outside the repository and any Git working copy of it; choose a path under the vendor key directory`);
+  // Windows spellings (drive, drive-relative, UNC, backslash) are refused on every platform: the tools run on
+  // POSIX vendor machines, and refusing them removes a whole class of path-parsing differences.
+  if (typeof path !== "string" || /^[A-Za-z]:/.test(path) || path.includes("\\")) throw new ToolError(`${what}: use an absolute POSIX path outside any working copy (no drive letters, UNC paths or backslashes)`);
   try {
     if (lstatSync(path).isSymbolicLink()) throw new ToolError(`${what} must not be a symbolic link; give the real path`);
   } catch (e) {
@@ -101,6 +104,28 @@ export function assertOutsideRepo(path, what) {
     }
     if (dirname(dir) === dir) break;
   }
+}
+
+/**
+ * Open a key or ledger file for writing: check the path, open it without following a final symlink, then
+ * check again and require that the opened file is the one the path names now (same device and inode).
+ * That narrows the check-then-open window to nothing the opened descriptor does not confirm; it does not
+ * stop a process of the same user that keeps swapping parent directories (see enterprise/tools/README.md).
+ */
+export function openGuarded(path, flags, mode, what) {
+  assertOutsideRepo(path, what);
+  const fd = openSync(path, flags | NOFOLLOW, mode);
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) throw new ToolError(`${what} must be a regular file`);
+    assertOutsideRepo(path, what);
+    const named = lstatSync(path);
+    if (named.isSymbolicLink() || !sameFile(opened, named)) throw new ToolError(`${what} changed while it was being opened; nothing was written`);
+  } catch (e) {
+    closeSync(fd);
+    throw e;
+  }
+  return fd;
 }
 
 /** Read a file without following a symlink in the final component. */

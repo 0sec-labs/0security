@@ -6,10 +6,10 @@
 // <private-key-file>.pub.b64 (base64 of the SPKI DER, the format of PRODUCTION_PUBLIC_KEYS).
 // The private key is never printed. Keep it out of the repository; store it in a secret manager.
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, writeFileSync, writeSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { ToolError, assertOutsideRepo } from "./license-lib.mjs";
+import { ToolError, assertOutsideRepo, openGuarded } from "./license-lib.mjs";
 
 const target = process.argv[2];
 if (!target) {
@@ -30,7 +30,15 @@ if (existsSync(privatePath) || existsSync(publicPath)) {
 }
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-writeFileSync(privatePath, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
+let fd;
+try {
+  fd = openGuarded(privatePath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600, "the private key file");
+} catch (e) {
+  console.error(e instanceof ToolError ? `error: ${e.message}` : "error: could not create the private key file");
+  process.exit(2);
+}
+writeSync(fd, privateKey.export({ type: "pkcs8", format: "pem" }));
+closeSync(fd);
 const publicB64 = publicKey.export({ type: "spki", format: "der" }).toString("base64");
 writeFileSync(publicPath, `${publicB64}\n`, { mode: 0o644, flag: "wx" });
 console.log(`private key written to ${privatePath} (mode 0600, not shown)`);
