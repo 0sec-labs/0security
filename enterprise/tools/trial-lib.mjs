@@ -3,11 +3,11 @@
 // The ledger is an append-only JSON Lines file kept outside the repository, next to the private key.
 // One line per issued trial token. It is the only record that makes "one trial per organisation" and
 // "one extension per trial" enforceable, so a line that cannot be read stops issuing instead of being skipped.
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { FEATURE_REGISTRY } from "./feature-registry.mjs";
-import { AUDIENCES, ISO, ToolError, addDays, assertOutsideRepo } from "./license-lib.mjs";
+import { AUDIENCES, ISO, NOFOLLOW, ToolError, addDays, assertOutsideRepo, readFileNoFollow } from "./license-lib.mjs";
 
 export const TRIAL_DAYS = 30;
 export const TRIAL_SEATS = 10;
@@ -47,10 +47,14 @@ const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 
 /** Read the ledger. A missing file is an empty ledger. Any unreadable line is a hard error, never skipped. */
 export function readLedger(path) {
-  if (!existsSync(path)) return [];
+  try {
+    lstatSync(path);
+  } catch {
+    return [];
+  }
   let text;
   try {
-    text = readFileSync(path, "utf8");
+    text = readFileNoFollow(path).toString("utf8");
   } catch {
     throw new ToolError(`could not read the trial ledger at ${path}`);
   }
@@ -70,9 +74,19 @@ export function readLedger(path) {
   return entries;
 }
 
-/** Append one entry. The file is created with mode 0600. */
+/**
+ * Append one entry. The path is checked again here, right before use, and opened with O_NOFOLLOW so a
+ * symlink swapped in after the first check cannot redirect the write. Created with mode 0600.
+ */
 export function appendLedger(path, entry) {
-  appendFileSync(path, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  assertOutsideRepo(path, "the trial ledger");
+  const fd = openSync(path, fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT | NOFOLLOW, 0o600);
+  try {
+    if (!fstatSync(fd).isFile()) throw new ToolError("the trial ledger must be a regular file");
+    writeSync(fd, `${JSON.stringify(entry)}\n`);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function resolveLedgerPath({ flag, env = process.env, keyFile }) {

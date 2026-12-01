@@ -9,6 +9,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { ToolError, assertOutsideRepo } from "./license-lib.mjs";
+
 const target = process.argv[2];
 if (!target) {
   console.error("usage: node enterprise/tools/generate-keypair.mjs <private-key-file>");
@@ -16,6 +18,12 @@ if (!target) {
 }
 const privatePath = resolve(target);
 const publicPath = `${privatePath}.pub.b64`;
+try {
+  assertOutsideRepo(privatePath, "the private key file");
+} catch (e) {
+  console.error(e instanceof ToolError ? `error: ${e.message}` : "error: could not check the key path");
+  process.exit(2);
+}
 if (existsSync(privatePath) || existsSync(publicPath)) {
   console.error("refusing to overwrite an existing key file");
   process.exit(1);

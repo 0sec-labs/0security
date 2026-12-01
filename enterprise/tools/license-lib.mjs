@@ -2,8 +2,8 @@
 // Shared by issue-license.mjs and sign-revocations.mjs. The private key is read from a file path
 // that the caller passes in. Nothing here reads the environment.
 import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, isAbsolute, basename } from "node:path";
+import { closeSync, constants as fsConstants, existsSync, lstatSync, openSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { FEATURE_REGISTRY } from "./feature-registry.mjs";
@@ -21,33 +21,88 @@ export const isoNow = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
 export const addDays = (iso, days) => new Date(Date.parse(iso) + days * DAY_MS).toISOString().replace(/\.\d+Z$/, "Z");
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+/** Open without following a symlink in the final component, where the platform has the flag. */
+export const NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 
-/** Resolve a path through symlinks even when it does not exist yet (the nearest existing ancestor is resolved). */
-function realish(path) {
-  const abs = resolve(path);
-  let head = abs;
-  const rest = [];
-  while (!existsSync(head) && dirname(head) !== head) {
-    rest.unshift(basename(head));
-    head = dirname(head);
+/**
+ * Resolve a path the way the kernel would, but without requiring it to exist: every component is looked
+ * at with lstat, symlinks are followed by hand (so a dangling link or a chain of links is followed to
+ * where it would point), `..` is applied after the link before it is resolved, and the components that
+ * do not exist yet are appended as they are.
+ */
+export function resolveThroughLinks(path) {
+  // Not path.resolve(): it folds `..` away lexically, which is wrong after a symlink.
+  let pending = (isAbsolute(path) ? path : `${process.cwd()}${sep}${path}`).split(sep).filter(Boolean);
+  let cur = sep;
+  let hops = 0;
+  while (pending.length > 0) {
+    const part = pending.shift();
+    if (part === ".") continue;
+    if (part === "..") {
+      cur = dirname(cur);
+      continue;
+    }
+    const next = join(cur, part);
+    let st;
+    try {
+      st = lstatSync(next);
+    } catch {
+      cur = next;
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      if (++hops > 40) throw new ToolError("too many levels of symbolic links in a path");
+      const target = resolve(cur, readlinkSync(next));
+      pending = [...target.split(sep).filter(Boolean), ...pending];
+      cur = sep;
+    } else {
+      cur = next;
+    }
   }
-  return join(realpathSync(head), ...rest);
+  return cur;
 }
+
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
 
 /**
  * Refuse a key or ledger path that sits inside this repository, or inside any Git working copy of it
- * (a task worktree, another clone). Secrets and issuing records must never be one `git add` away from a push.
+ * (a task worktree, another clone), or whose final component is a symbolic link. Secrets and issuing
+ * records must never be one `git add` away from a push, and a link must not point them there.
+ * Containment is decided by file identity (device and inode) of the existing ancestors, so case
+ * differences on a case-insensitive disk, `..` and linked parents cannot hide a location.
  */
 export function assertOutsideRepo(path, what) {
-  const real = realish(path);
-  const rel = relative(realpathSync(REPO_ROOT), real);
   const refuse = () => new ToolError(`${what} must be outside the repository and any Git working copy of it; choose a path under the vendor key directory`);
-  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) throw refuse();
-  // Any other working copy of this repository (a task worktree, another clone): the nearest ancestor with a
-  // .git entry that also holds enterprise/tools. No git process is spawned.
-  for (let dir = dirname(real); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git")) && existsSync(join(dir, "enterprise", "tools", "issue-license.mjs"))) throw refuse();
+  try {
+    if (lstatSync(path).isSymbolicLink()) throw new ToolError(`${what} must not be a symbolic link; give the real path`);
+  } catch (e) {
+    if (e instanceof ToolError) throw e;
+  }
+  const real = resolveThroughLinks(path);
+  const root = statSync(REPO_ROOT);
+  for (let dir = real; ; dir = dirname(dir)) {
+    let st = null;
+    try {
+      st = statSync(dir);
+    } catch {
+      // Does not exist yet: judge by the nearest ancestor that does.
+    }
+    if (st) {
+      if (sameFile(st, root)) throw refuse();
+      // Any other working copy of this repository (a task worktree, another clone).
+      if (existsSync(join(dir, ".git")) && existsSync(join(dir, "enterprise", "tools", "issue-license.mjs"))) throw refuse();
+    }
     if (dirname(dir) === dir) break;
+  }
+}
+
+/** Read a file without following a symlink in the final component. */
+export function readFileNoFollow(file) {
+  const fd = openSync(file, fsConstants.O_RDONLY | NOFOLLOW);
+  try {
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -58,7 +113,7 @@ export function readPrivateKey(file, warn = (m) => console.error(m)) {
   let key;
   try {
     if ((statSync(file).mode & 0o077) !== 0) warn(`warning: ${file} is readable by other users; chmod 600 it`);
-    key = createPrivateKey(readFileSync(file));
+    key = createPrivateKey(readFileNoFollow(file));
   } catch {
     throw new ToolError("could not read an Ed25519 private key from the --key file");
   }
