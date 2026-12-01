@@ -12,7 +12,7 @@ const decode = (body: Uint8Array) => new TextDecoder().decode(body);
 describe("report export", () => {
   it("preserves complete report evidence and unsuccessful execution in JSON and SARIF", async () => {
     const json = await exportReport(report, "json", "../unsafe\r\nfilename");
-    expect(JSON.parse(decode(json.body))).toEqual(report);
+    expect(JSON.parse(decode(json.body))).toEqual({ ...report, totals: { total: 1, bySeverity: { critical: 0, high: 1, medium: 0, low: 0, info: 0 }, dismissed: 0, merged: 0, unlocated: 1 } });
     expect(json.filename).not.toMatch(/[\/\r\n]/);
     expect(json.contentType).toBe("application/json");
     const sarif = JSON.parse(decode((await exportReport(report, "sarif")).body));
