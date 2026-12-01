@@ -304,6 +304,16 @@ impl Val {
         )
     }
 
+    /// A value of a number or boolean type: constants stay known, anything else
+    /// is merely safe.
+    fn degrade_to_safe(self) -> Val {
+        if self.is_const() {
+            self
+        } else {
+            Val::Safe
+        }
+    }
+
     fn degrade(&self) -> Val {
         if self.is_safe() {
             Val::Safe
@@ -438,7 +448,16 @@ pub fn sink_args_safe_with(
                 found
             });
             if let Some(n) = name {
-                env.insert(it.text(n).to_string(), Val::Maybe);
+                let non_html = html
+                    && p.child_by_field_name("type")
+                        .is_some_and(|t| is_non_html_type(it.text(t)));
+                let name = it.text(n).to_string();
+                if non_html {
+                    env.insert(non_html_marker(&name), Val::Safe);
+                    env.insert(name, Val::Safe);
+                } else {
+                    env.insert(name, Val::Maybe);
+                }
             }
         }
     }
@@ -516,10 +535,17 @@ impl<'a> Interp<'a> {
                     let Some(name) = d.child_by_field_name("name") else {
                         continue;
                     };
+                    let non_html = self.html
+                        && node
+                            .child_by_field_name("type")
+                            .is_some_and(|t| is_non_html_type(self.text(t)));
                     let v = match d.child_by_field_name("value") {
                         Some(value) => {
                             let v = self.eval(value, env);
-                            if matches!(v, Val::List(_) | Val::Map(_)) {
+                            if non_html {
+                                // Keep a folded constant: branch conditions need it.
+                                v.degrade_to_safe()
+                            } else if matches!(v, Val::List(_) | Val::Map(_)) {
                                 // Aliasing a tracked collection: give up on both.
                                 self.escape(value, env);
                                 if value.kind() == "identifier" {
@@ -533,7 +559,49 @@ impl<'a> Interp<'a> {
                         }
                         None => Val::Safe,
                     };
-                    env.insert(self.text(name).to_string(), v);
+                    let name = self.text(name).to_string();
+                    // The declared type is a compile-time fact about every later
+                    // assignment to the name too; a redeclaration clears it.
+                    if non_html {
+                        env.insert(non_html_marker(&name), Val::Safe);
+                    } else {
+                        env.remove(&non_html_marker(&name));
+                    }
+                    // `Cookie c = new Cookie(a, b)` with constant-safe parts: remember it
+                    // for the `getName`/`getValue` rule (the object itself stays unproven,
+                    // so no other method of it is trusted).
+                    let own_cookie = self.html
+                        && d.child_by_field_name("value").is_some_and(|value| {
+                            value.kind() == "object_creation_expression"
+                                && value.child_by_field_name("body").is_none()
+                                && value.child_by_field_name("type").is_some_and(|t| {
+                                    self.text(t).rsplit('.').next() == Some("Cookie")
+                                })
+                                && value.child_by_field_name("arguments").is_some_and(|args| {
+                                    let mut c = args.walk();
+                                    let nodes: Vec<Node<'a>> =
+                                        args.named_children(&mut c).collect();
+                                    nodes.into_iter().all(|a| self.eval(a, env).is_safe())
+                                })
+                        });
+                    if own_cookie {
+                        env.insert(cookie_marker(&name), Val::Safe);
+                    } else {
+                        env.remove(&cookie_marker(&name));
+                    }
+                    // A fresh array without an initialiser is empty (safe) until a
+                    // call or an element write fills it.
+                    let is_array = self.html
+                        && node
+                            .child_by_field_name("type")
+                            .is_some_and(|t| self.text(t).contains('['))
+                        && !matches!(v, Val::List(_));
+                    if is_array {
+                        env.insert(array_marker(&name), Val::Safe);
+                    } else {
+                        env.remove(&array_marker(&name));
+                    }
+                    env.insert(name, v);
                 }
                 Flow::Next
             }
@@ -1108,7 +1176,12 @@ impl<'a> Interp<'a> {
         } else if matches!(
             op,
             "==" | "!=" | "<" | ">" | "<=" | ">=" | "&&" | "||" | "instanceof"
-        ) {
+        ) || (self.html
+            && matches!(
+                op,
+                "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" | ">>>"
+            ))
+        {
             // A comparison yields a boolean, never the tainted operand.
             Val::Safe
         } else {
@@ -1133,9 +1206,27 @@ impl<'a> Interp<'a> {
             rv = Val::Maybe;
         }
         if left.kind() != "identifier" {
+            // `buf[i] = value` puts the value into the array.
+            if self.html && left.kind() == "array_access" && !rv.is_safe() {
+                if let Some(arr) = left.child_by_field_name("array") {
+                    if arr.kind() == "identifier" {
+                        env.insert(self.text(arr).to_string(), Val::Maybe);
+                    }
+                }
+            }
             return rv;
         }
         let name = self.text(left).to_string();
+        env.remove(&cookie_marker(&name));
+        if env.contains_key(&non_html_marker(&name)) {
+            let nv = if op == "=" {
+                rv.degrade_to_safe()
+            } else {
+                Val::Safe
+            };
+            env.insert(name, nv.clone());
+            return nv;
+        }
         // Only locals are tracked: a field can be changed by any call, so what
         // was assigned to it here proves nothing about what a later read sees.
         if let std::collections::hash_map::Entry::Vacant(slot) = env.entry(name.clone()) {
@@ -1175,8 +1266,13 @@ impl<'a> Interp<'a> {
     fn escape(&mut self, node: Node<'a>, env: &mut Env) {
         if node.kind() == "identifier" {
             let name = self.text(node);
-            if matches!(env.get(name), Some(Val::List(_) | Val::Map(_))) {
-                env.insert(name.to_string(), Val::Maybe);
+            let name = name.to_string();
+            if matches!(env.get(&name), Some(Val::List(_) | Val::Map(_)))
+                // An empty array handed to a call (`reader.read(buffer)`) is
+                // filled there.
+                || (self.html && env.contains_key(&array_marker(&name)))
+            {
+                env.insert(name, Val::Maybe);
             }
         }
     }
@@ -1254,6 +1350,9 @@ impl<'a> Interp<'a> {
         let all_safe = args.iter().all(Val::is_safe);
 
         if self.html && HTML_ENCODERS.contains(&name) {
+            return Val::Safe;
+        }
+        if self.html && self.returns_non_html(node, name, obj_node, &args, env) {
             return Val::Safe;
         }
 
@@ -1633,6 +1732,115 @@ impl<'a> Interp<'a> {
     /// unknown). A type whose body is not available is trusted only if it is a
     /// JDK or well-known library type, unless
     /// [`TRUST_UNRESOLVED_PROJECT_HELPERS`] is set.
+    /// HTML mode: whether this call yields a value that cannot carry markup
+    /// whatever its inputs are (a number, a boolean, a class name), or a
+    /// getter of a locally built cookie whose parts are all constants.
+    fn returns_non_html(
+        &self,
+        node: Node<'a>,
+        name: &str,
+        obj: Option<Node<'a>>,
+        args: &[Val],
+        env: &Env,
+    ) -> bool {
+        let Some(o) = obj else {
+            return false;
+        };
+        // `Integer.parseInt(..)`, `Float.toString(..)`, `Boolean.valueOf(..)`: every
+        // static method of a numeric wrapper returns a number or its text.
+        if self.is_static_type_ref(o, env)
+            && NON_HTML_STATIC_TYPES.contains(&self.text(o).rsplit('.').next().unwrap_or(""))
+        {
+            return true;
+        }
+        // `x.getClass().getName()`: a class name is an identifier, not markup.
+        if CLASS_NAME_METHODS.contains(&name)
+            && (o.kind() == "class_literal"
+                || (o.kind() == "method_invocation"
+                    && o.child_by_field_name("name")
+                        .is_some_and(|n| self.text(n) == "getClass")))
+        {
+            return true;
+        }
+        // JDK methods that return a primitive. A method of that name declared in
+        // the scanned file may return text, so it keeps its own analysis.
+        if NON_HTML_RETURNING_METHODS.contains(&name) && !self.method_declared_in_file(name) {
+            return true;
+        }
+        // A cookie built here from constants: its name and value are those
+        // constants, provided nothing else can reach the object.
+        if COOKIE_GETTERS.contains(&name)
+            && args.is_empty()
+            && o.kind() == "identifier"
+            && env.contains_key(&cookie_marker(self.text(o)))
+            && self.only_cookie_calls_on(node, self.text(o))
+        {
+            return true;
+        }
+        false
+    }
+
+    fn method_declared_in_file(&self, name: &str) -> bool {
+        let mut found = false;
+        walk(self.root, &mut |n| {
+            if !found
+                && n.kind() == "method_declaration"
+                && n.child_by_field_name("name")
+                    .is_some_and(|x| self.text(x) == name)
+            {
+                found = true;
+            }
+        });
+        found
+    }
+
+    /// Every mention of `var` in the method around `at` is a constant-safe
+    /// cookie accessor or `addCookie(var)`, so no helper, alias or `setValue`
+    /// can have changed what the cookie holds.
+    fn only_cookie_calls_on(&self, at: Node<'a>, var: &str) -> bool {
+        let mut cur = at;
+        let method = loop {
+            match cur.kind() {
+                "method_declaration" | "constructor_declaration" => break cur,
+                _ => match cur.parent() {
+                    Some(p) => cur = p,
+                    None => return false,
+                },
+            }
+        };
+        let mut ok = true;
+        walk(method, &mut |n| {
+            if !ok || n.kind() != "identifier" || self.text(n) != var {
+                return;
+            }
+            let Some(p) = n.parent() else {
+                return;
+            };
+            let fine = match p.kind() {
+                "variable_declarator" => p.child_by_field_name("name") == Some(n),
+                "method_invocation" => {
+                    if p.child_by_field_name("object") == Some(n) {
+                        p.child_by_field_name("name")
+                            .is_some_and(|m| COOKIE_SAFE_CALLS.contains(&self.text(m)))
+                    } else {
+                        p.child_by_field_name("name")
+                            .is_some_and(|m| self.text(m) == "addCookie")
+                    }
+                }
+                "argument_list" => p
+                    .parent()
+                    .filter(|c| c.kind() == "method_invocation")
+                    .and_then(|c| c.child_by_field_name("name"))
+                    .is_some_and(|m| self.text(m) == "addCookie"),
+                _ => false,
+            };
+            if !fine {
+                ok = false;
+            }
+        });
+        ok
+    }
+
     fn static_call_trusted(&self, receiver: Node<'a>) -> bool {
         let text = self.text(receiver);
         let last = text.rsplit('.').next().unwrap_or("");
@@ -1888,7 +2096,14 @@ impl<'a> Interp<'a> {
             let mut c = ps.walk();
             for (p, a) in ps.named_children(&mut c).zip(args) {
                 if let Some(n) = p.child_by_field_name("name") {
-                    callee.insert(self.text(n).to_string(), a);
+                    let name = self.text(n).to_string();
+                    let ty = p.child_by_field_name("type").map(|t| self.text(t));
+                    if self.html && ty.is_some_and(is_non_html_type) {
+                        callee.insert(non_html_marker(&name), Val::Safe);
+                        callee.insert(name, Val::Safe);
+                    } else {
+                        callee.insert(name, a);
+                    }
                 }
             }
         }
@@ -1933,6 +2148,127 @@ fn is_constant_name(name: &str) -> bool {
 fn idx_ok(i: &Val, len: usize) -> bool {
     matches!(i, Val::Int(n) if *n >= 0 && (*n as usize) < len)
 }
+
+/// Key under which the environment remembers that a local is a cookie built in
+/// this method from constant-safe arguments (HTML mode only).
+fn cookie_marker(name: &str) -> String {
+    format!("\u{0}cookie:{name}")
+}
+
+/// Key under which the environment remembers that a local is an array that
+/// was created empty (HTML mode only).
+fn array_marker(name: &str) -> String {
+    format!("\u{0}array:{name}")
+}
+
+/// Key under which the environment remembers that a local or parameter was
+/// declared with a type that cannot hold markup (HTML mode only).
+fn non_html_marker(name: &str) -> String {
+    format!("\u{0}non-html:{name}")
+}
+
+/// Declared types whose values are numbers or booleans: whatever is assigned,
+/// the compiler has converted it, so writing it to a response cannot inject
+/// markup. `char`, `String` and arrays are not in the list.
+fn is_non_html_type(ty: &str) -> bool {
+    matches!(
+        ty.trim(),
+        "int"
+            | "long"
+            | "short"
+            | "byte"
+            | "float"
+            | "double"
+            | "boolean"
+            | "Integer"
+            | "Long"
+            | "Short"
+            | "Byte"
+            | "Float"
+            | "Double"
+            | "Boolean"
+            | "BigInteger"
+            | "BigDecimal"
+    )
+}
+
+/// Types whose static methods return a number, a boolean or their text.
+const NON_HTML_STATIC_TYPES: &[&str] = &[
+    "Integer",
+    "Long",
+    "Short",
+    "Byte",
+    "Float",
+    "Double",
+    "Boolean",
+    "BigInteger",
+    "BigDecimal",
+];
+
+const CLASS_NAME_METHODS: &[&str] = &[
+    "getName",
+    "getSimpleName",
+    "getCanonicalName",
+    "getTypeName",
+    "getPackageName",
+];
+
+/// JDK methods that return a primitive whatever the receiver or arguments.
+const NON_HTML_RETURNING_METHODS: &[&str] = &[
+    "length",
+    "size",
+    "hashCode",
+    "indexOf",
+    "lastIndexOf",
+    "compareTo",
+    "compareToIgnoreCase",
+    "ordinal",
+    "intValue",
+    "longValue",
+    "doubleValue",
+    "floatValue",
+    "shortValue",
+    "byteValue",
+    "booleanValue",
+    "equals",
+    "equalsIgnoreCase",
+    "isEmpty",
+    "startsWith",
+    "endsWith",
+    "contains",
+    "matches",
+    "nextInt",
+    "nextLong",
+    "nextDouble",
+    "nextFloat",
+    "nextBoolean",
+    "nextGaussian",
+    "currentTimeMillis",
+    "nanoTime",
+];
+
+/// Only the name and value: the path and domain can be set from request data.
+const COOKIE_GETTERS: &[&str] = &["getName", "getValue"];
+
+/// Cookie calls that neither change the name or value nor let the object
+/// escape.
+const COOKIE_SAFE_CALLS: &[&str] = &[
+    "getName",
+    "getValue",
+    "getPath",
+    "getDomain",
+    "getComment",
+    "getMaxAge",
+    "getSecure",
+    "isHttpOnly",
+    "setSecure",
+    "setHttpOnly",
+    "setMaxAge",
+    "setPath",
+    "setDomain",
+    "setComment",
+    "setVersion",
+];
 
 fn is_value_type(base: &str) -> bool {
     matches!(
