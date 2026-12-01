@@ -1,12 +1,13 @@
 /**
  * Reads the files that steer a scan: context files (a threat model) and policies (Markdown rules). Only paths the
- * user names are read, plus `.0/threat-model.md` of the scanned folder when `--repo-context` asks for it. Nothing in
+ * user names are read, plus `.0/threat-model.md` and `.0/overview.md` of the scanned folder when `--repo-context` asks for it. Nothing in
  * the scanned repository is read on its own: a file there is written by whoever can change the code under review.
  */
 import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { mergePolicies, parsePolicyFile, parseScope, type PolicyEntry, type PolicySource, type ScopeEntry, type SteeringFile } from "@0/engine/shared";
 import { UsageError } from "./commands/output.js";
+import { OVERVIEW_PATH, overviewFreshness, overviewFront, overviewSteering, readRepoOverview } from "./repo-overview.js";
 
 export const REPO_CONTEXT_PATH = join(".0", "threat-model.md");
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -14,7 +15,7 @@ const MAX_POLICY_FILES = 200;
 const MAX_DEPTH = 5;
 
 export interface Steering { context: SteeringFile[]; policies: PolicyEntry[] }
-export interface SteeringOptions { context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean }
+export interface SteeringOptions { context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; /** false (--no-overview) skips .0/overview.md */ overview?: boolean }
 
 function readText(path: string, what: string): string {
   const size = statSync(path).size;
@@ -71,10 +72,18 @@ export function loadSteering(folder: string, options: SteeringOptions, err: (tex
     if (!isFile) throw new UsageError(`--context ${raw} is not a file.`);
     return { name: path, text: readText(path, "The context file") };
   });
+  // An overview passed with --context (for example the base branch's copy in CI) gets the same freshness check. It uses the
+  // text already read under the size limit above, never a second read of the path.
+  if (options.overview !== false) for (const file of context) {
+    if (overviewFront(file.text).title === "Repository overview") { const stale = overviewFreshness(folder, file.text); if (stale) err(stale); }
+  }
   if (options.repoContext) {
-    err(`warning: --repo-context reads ${REPO_CONTEXT_PATH} from the folder being scanned. Whoever can change that folder (a pull request under review) can edit this file to steer the scan away from a flaw. In CI read it from the base branch instead: git show origin/main:${REPO_CONTEXT_PATH} > threat-model.md, then --context threat-model.md.`);
+    err(`warning: --repo-context reads ${REPO_CONTEXT_PATH} (and ${OVERVIEW_PATH}, unless --no-overview) from the folder being scanned. Whoever can change that folder (a pull request under review) can edit this file to steer the scan away from a flaw. In CI read it from the base branch instead: git show origin/main:${REPO_CONTEXT_PATH} > threat-model.md, then --context threat-model.md.`);
     const file = readRepoContext(folder);
     if (file) context.push(file); else err(`warning: --repo-context: ${REPO_CONTEXT_PATH} was not found in the scanned folder (or is not a regular file inside it); continuing without it`);
+    // The overview is read under the same opt-in and with the same trust as the threat model; --no-overview leaves it out.
+    const overview = options.overview === false ? undefined : readRepoOverview(folder);
+    if (overview !== undefined) { context.push(overviewSteering(overview)); const stale = overviewFreshness(folder, overview); if (stale) err(stale); }
   }
   const org = loadPolicies(options.orgPolicy ?? [], "org");
   const rest = loadPolicies(options.policy ?? [], "policy");

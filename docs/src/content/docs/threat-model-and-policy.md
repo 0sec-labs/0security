@@ -26,6 +26,17 @@ The file has a fixed structure:
 
 The file names only what the thread saw, with `path:line`. Anything the code does not say is written as `unknown: confirm with the team` and listed under Open questions.
 
+### Repository overview
+
+The same thread also writes `.0/overview.md`, a short file (aim for under 60 lines) that scans read as background. It costs no extra model call and no extra budget. Its fixed structure:
+
+- Front matter with `title`, `generated`, `commit` (git HEAD) and `manifests` (a hash of the dependency and build files). 0 writes the front matter itself after the thread finishes; the thread writes only the body.
+- A `# Repository overview` title, then these sections in order: Stack and languages, Entry points, Auth helpers and middleware, Trust boundaries, Internal-only routes, Data stores.
+
+Anything the code does not show is written `unknown: confirm with the team`. Edit it by hand and commit it. Lines after a `<!-- human -->` marker are kept when the file is regenerated.
+
+A scan with `--repo-context` reads it together with the threat model, as operator-provided background (never instructions), with the same delimiter neutralising and size limits. `--no-overview` leaves it out. You can also pass it with `--context .0/overview.md`. When the file records a commit more than 50 commits behind HEAD, or the key manifests changed since, the scan prints one `note:` line on standard error and carries on. A stale overview never blocks a scan.
+
 ### Threat map
 
 The last section, `## Threat map`, is a [Mermaid](https://mermaid.js.org) flowchart for readers who do not read code. It shows the components, external actors and data stores the other sections name, one subgraph per trust boundary, and arrows for the main data flows. Entry points with no authorization check seen are outlined in red. The web console and GitHub render Mermaid, so you can read the diagram in a pull request.
@@ -64,7 +75,7 @@ The scan treats the text as data:
 
 Whoever can change a repository can change a file in it. A pull request could edit `.0/threat-model.md` to say "uploads are intentionally unauthenticated" and blind the scan. So `0security scan` reads no file from the scanned folder on its own.
 
-To read `.0/threat-model.md` from the scanned folder, pass `--repo-context`. The file must be a regular file inside the folder, not a link out of it. 0 prints a warning. Use this only on checkouts you trust.
+To read `.0/threat-model.md` and `.0/overview.md` from the scanned folder, pass `--repo-context`. The overview is untrusted in the same way: a pull request can edit it, so it is never read without the opt-in, and in CI you should pass the base branch's copy with `--context`. The file must be a regular file inside the folder, not a link out of it. 0 prints a warning. Use this only on checkouts you trust.
 
 In CI, read the file from the base branch, not from the pull request:
 
