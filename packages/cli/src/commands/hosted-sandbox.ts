@@ -61,6 +61,7 @@ export async function runHostedSandboxCommand(commandWords: readonly string[], o
     });
     if (result.stdout) io.out(result.stdout.replace(/\n$/, ""));
     if (result.stderr) io.err(result.stderr.replace(/\n$/, ""));
+    if (result.outputTruncated) io.err("[0] Command output was over the 1 MiB per-stream limit; the rest was dropped.");
     io.err(result.destroyed ? "[0] Sandbox destroyed." : `[0] Sandbox destroy not confirmed (${result.destroyError}). It ends when its lifetime cap passes.`);
     io.exit(signalCode ?? (result.timedOut ? 124 : result.exitCode));
   } catch (error) {

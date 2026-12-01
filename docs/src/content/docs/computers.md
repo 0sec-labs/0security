@@ -146,7 +146,7 @@ export E2B_API_KEY=...                                      # the key stays in y
 ### What leaves this machine
 
 - The workspace files in the manifest, the command, and the vendor API key. The key goes to the vendor's control plane only and is never written into the sandbox.
-- 0 prints the manifest before the first upload. The upload skips `.gitignore`d files, Git data, dependency folders, `.0`, likely secret files (`.env*`, keys, certificates, `.npmrc` and similar), symbolic links and files over 2 MiB. More than 2,000 files or 32 MiB refuses the whole run; nothing is truncated silently.
+- 0 prints the manifest before the first upload. The upload skips `.gitignore`d files, Git data, dependency folders, `.0`, likely secret files (`.env*`, keys, certificates, `.npmrc` and similar), symbolic links and files over 2 MiB. More than 2,000 files or 32 MiB refuses the whole run; nothing is truncated silently. The scan itself is bounded too (50,000 entries, 5,000 folders, 40 levels deep, 2 GiB of files examined, 64 KiB per `.gitignore`); a larger tree is refused before anything is sent. Only the first 200 skipped entries are listed. Command output is capped at 1 MiB per stream while it is read.
 - Command output comes back to this machine and also passes through the vendor.
 - The model and its credentials stay on this machine. 0 passes no environment variables into the sandbox.
 

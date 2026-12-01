@@ -12,6 +12,8 @@ export interface FakeE2b {
   failUploadAt?: number;
   /** Never answer the command, to exercise the lifetime cap. */
   hangCommand: boolean;
+  /** Stream this many bytes of stdout before the exit event. */
+  outputBytes?: number;
   commandLog: string[];
   close(): Promise<void>;
 }
@@ -54,7 +56,10 @@ export async function startFakeE2b(): Promise<FakeE2b> {
         if (state.hangCommand) return; // never answer
         res.writeHead(200, { "content-type": "application/connect+json" });
         res.write(frame(0, { event: { start: { pid: 7 } } }));
-        res.write(frame(0, { event: { data: { stdout: Buffer.from("hello from the sandbox\n").toString("base64") } } }));
+        if (state.outputBytes) {
+          const piece = Buffer.alloc(512 * 1024, 98).toString("base64");
+          for (let sent = 0; sent < state.outputBytes; sent += 512 * 1024) res.write(frame(0, { event: { data: { stdout: piece } } }));
+        } else res.write(frame(0, { event: { data: { stdout: Buffer.from("hello from the sandbox\n").toString("base64") } } }));
         res.write(frame(0, { event: { end: { exitCode: 3, exited: true, status: "exit status 3" } } }));
         res.end(frame(2, {}));
       } else res.writeHead(404).end();

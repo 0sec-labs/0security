@@ -1,3 +1,4 @@
+import { Writable } from "node:stream";
 import { HOSTED_SANDBOX_NETWORK_NOTES } from "./types.js";
 import type { HostedSandbox, HostedSandboxCreateOptions, HostedSandboxExecRequest, HostedSandboxExecResult, HostedSandboxProvider } from "./types.js";
 
@@ -9,9 +10,9 @@ import type { HostedSandbox, HostedSandboxCreateOptions, HostedSandboxExecReques
  * (https://vercel.com/docs/vercel-sandbox/concepts/firewall). `persistent: false` stops Vercel from snapshotting the
  * filesystem (and so the uploaded workspace) when the sandbox stops.
  */
-interface VercelCommandFinished { exitCode: number | null; stdout(): Promise<string>; stderr(): Promise<string> }
+interface VercelCommandFinished { exitCode: number | null; stdout?(): Promise<string>; stderr?(): Promise<string> }
 interface VercelSandbox {
-  runCommand(params: { cmd: string; args?: string[]; signal?: AbortSignal; timeoutMs?: number }): Promise<VercelCommandFinished>;
+  runCommand(params: { cmd: string; args?: string[]; signal?: AbortSignal; timeoutMs?: number; stdout?: Writable; stderr?: Writable }): Promise<VercelCommandFinished>;
   writeFiles(files: { path: string; content: Uint8Array }[], opts?: { signal?: AbortSignal }): Promise<void>;
   readFileToBuffer(file: { path: string }, opts?: { signal?: AbortSignal }): Promise<Uint8Array | null>;
   stop(opts?: { signal?: AbortSignal }): Promise<unknown>;
@@ -32,6 +33,22 @@ export interface VercelOptions {
 }
 
 const OUTPUT_CAP = 1024 * 1024;
+
+/** A sink that keeps at most `cap` bytes and drops the rest as it arrives, so a flood is never buffered by 0. */
+class CappedSink extends Writable {
+  readonly #chunks: Buffer[] = [];
+  #kept = 0;
+  truncated = false;
+  constructor(readonly cap: number) { super(); }
+  override _write(chunk: Buffer | string, encoding: BufferEncoding, done: (error?: Error | null) => void): void {
+    const buffer = typeof chunk === "string" ? Buffer.from(chunk, encoding) : chunk;
+    const room = this.cap - this.#kept;
+    if (room > 0) { const part = buffer.subarray(0, room); this.#chunks.push(Buffer.from(part)); this.#kept += part.length; }
+    if (buffer.length > room) this.truncated = true;
+    done();
+  }
+  text(): string { return Buffer.concat(this.#chunks).toString("utf8"); }
+}
 const SDK_MODULE = "@vercel/sandbox";
 
 async function defaultLoadSdk(): Promise<VercelSdk> {
@@ -75,8 +92,11 @@ export function createVercelProvider(options: VercelOptions): HostedSandboxProvi
           request.signal?.addEventListener("abort", relay, { once: true });
           if (request.signal?.aborted) controller.abort();
           try {
-            const finished = await vercel.runCommand({ cmd: "bash", args: ["-c", `cd workspace || exit 1\n${request.command}`], signal: controller.signal, timeoutMs: request.timeoutMs });
-            return { exitCode: finished.exitCode ?? -1, stdout: (await finished.stdout()).slice(0, OUTPUT_CAP), stderr: (await finished.stderr()).slice(0, OUTPUT_CAP), timedOut };
+            // The documented stdout/stderr writables bound output while it streams; stdout() would return it all.
+            const out = new CappedSink(OUTPUT_CAP);
+            const err = new CappedSink(OUTPUT_CAP);
+            const finished = await vercel.runCommand({ cmd: "bash", args: ["-c", `cd workspace || exit 1\n${request.command}`], signal: controller.signal, timeoutMs: request.timeoutMs, stdout: out, stderr: err });
+            return { exitCode: finished.exitCode ?? -1, stdout: out.text(), stderr: err.text(), timedOut, ...(out.truncated || err.truncated ? { outputTruncated: true } : {}) };
           } catch (error) {
             if (timedOut) return { exitCode: 124, stdout: "", stderr: "", timedOut: true };
             throw error;

@@ -18,6 +18,8 @@ export interface HostedSandboxExecResult {
   stderr: string;
   /** True when the wallclock limit ended the command. */
   timedOut: boolean;
+  /** Output past the per-stream cap was dropped while reading. */
+  outputTruncated?: boolean;
 }
 
 export interface HostedSandbox {

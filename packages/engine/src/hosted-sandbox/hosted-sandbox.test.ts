@@ -6,7 +6,7 @@ import { admitHostedSandbox, hostedSandboxConfigPath, loadHostedSandboxConfig, s
 import { createE2bProvider } from "./e2b.js";
 import { createVercelProvider, type VercelSdk } from "./vercel.js";
 import { runInHostedSandbox } from "./session.js";
-import { collectHostedWorkspace } from "./workspace.js";
+import { collectHostedWorkspace, renderHostedManifest } from "./workspace.js";
 import { startFakeE2b, type FakeE2b } from "./__tests__/fake-e2b-server.js";
 
 const API_KEY = "e2b_SECRET_API_KEY_0123456789";
@@ -205,5 +205,83 @@ describe("Vercel adapter against a fake SDK", () => {
     const provider = createVercelProvider({ token: "t", teamId: "a", projectId: "b", loadSdk: async () => failing });
     await expect(runInHostedSandbox({ provider, workspace: workspaceFixture(), command: "ls", lifetimeMs: 60_000, caps: { maxFileBytes: 1024 } })).rejects.toThrow(/write failed/);
     expect(calls.stopped).toBe(1);
+  });
+});
+
+describe("bounded work on an untrusted workspace", () => {
+  it("refuses a tree with huge numbers of excluded, ignored and skipped entries, and does not enter excluded folders", async () => {
+    const dir = temp();
+    mkdirSync(join(dir, "node_modules"));
+    for (let i = 0; i < 300; i++) writeFileSync(join(dir, "node_modules", `f${i}`), "x");
+    for (let i = 0; i < 300; i++) symlinkSync("/etc/hosts", join(dir, `l${i}`));
+    await expect(collectHostedWorkspace(dir, { maxEntries: 200 })).rejects.toThrow(/too large to scan safely.*entries/);
+    // Entries inside an excluded folder are never examined: 300 links plus the folder itself, and not the 300 inside.
+    const ok = await collectHostedWorkspace(dir, { maxEntries: 400 });
+    expect(ok.skippedTotal).toBe(301);
+  });
+
+  it("refuses deep nesting and too many folders", async () => {
+    const dir = temp();
+    let path = dir;
+    for (let i = 0; i < 12; i++) { path = join(path, `d${i}`); mkdirSync(path); }
+    await expect(collectHostedWorkspace(dir, { maxDepth: 5 })).rejects.toThrow(/deeper than 5/);
+    const wide = temp();
+    for (let i = 0; i < 30; i++) mkdirSync(join(wide, `w${i}`));
+    await expect(collectHostedWorkspace(wide, { maxDirectories: 10 })).rejects.toThrow(/more than 10 folders/);
+  });
+
+  it("refuses when the bytes examined, including files that are skipped, pass the scan cap", async () => {
+    const dir = temp();
+    for (let i = 0; i < 5; i++) writeFileSync(join(dir, `big${i}.bin`), Buffer.alloc(3000));
+    await expect(collectHostedWorkspace(dir, { maxFileBytes: 1000, maxScanBytes: 7000 })).rejects.toThrow(/bytes of files examined/);
+  });
+
+  it("caps the skipped list in memory, keeps the total, and says so in the manifest text", async () => {
+    const dir = temp();
+    for (let i = 0; i < 500; i++) symlinkSync("/etc/hosts", join(dir, `l${i}`));
+    const manifest = await collectHostedWorkspace(dir, { maxSkippedListed: 10 });
+    expect(manifest.skipped).toHaveLength(10);
+    expect(manifest.skippedTotal).toBe(500);
+    expect(renderHostedManifest(manifest, "e2b")).toMatch(/490 more skipped entries/);
+  });
+
+  it("refuses an oversized or rule-flooded .gitignore instead of compiling it", async () => {
+    const huge = temp();
+    writeFileSync(join(huge, ".gitignore"), "a\n".repeat(40_000));
+    await expect(collectHostedWorkspace(huge)).rejects.toThrow(/\.gitignore is over/);
+    const many = temp();
+    writeFileSync(join(many, ".gitignore"), Array.from({ length: 3000 }, (_, i) => `r${i}`).join("\n"));
+    await expect(collectHostedWorkspace(many)).rejects.toThrow(/\.gitignore rules/);
+  });
+
+  it("keeps E2B output bounded while a large stream is read, and still returns the exit code", async () => {
+    const s = await server();
+    s.outputBytes = 40 * 1024 * 1024;
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const started = Date.now();
+    const result = await runInHostedSandbox({ provider: e2b(s), workspace: dir, command: "yes", lifetimeMs: 60_000 });
+    expect(result.stdout.length).toBeLessThanOrEqual(1024 * 1024);
+    expect(result.outputTruncated).toBe(true);
+    expect(result.exitCode).toBe(3);
+    expect(Date.now() - started).toBeLessThan(30_000);
+  });
+
+  it("keeps Vercel output bounded: the adapter reads through capped writables and never asks for the whole output", async () => {
+    let asked = false;
+    const sdk: VercelSdk = { Sandbox: { async create() { return {
+      name: "v",
+      async runCommand(p) {
+        if (p.cmd === "bash") { const chunk = Buffer.alloc(1024 * 1024, 97); for (let i = 0; i < 64; i++) p.stdout?.write(chunk); }
+        return { exitCode: 0, stdout: async () => { asked = true; return ""; }, stderr: async () => { asked = true; return ""; } };
+      },
+      async writeFiles() {}, async readFileToBuffer() { return null; }, async stop() {},
+    }; } } };
+    const dir = temp();
+    writeFileSync(join(dir, "a.txt"), "a");
+    const result = await runInHostedSandbox({ provider: createVercelProvider({ token: "t", teamId: "a", projectId: "b", loadSdk: async () => sdk }), workspace: dir, command: "yes", lifetimeMs: 60_000 });
+    expect(result.stdout.length).toBe(1024 * 1024);
+    expect(result.outputTruncated).toBe(true);
+    expect(asked).toBe(false);
   });
 });

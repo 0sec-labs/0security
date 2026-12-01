@@ -44,7 +44,7 @@ async function* envelopes(body: ReadableStream<Uint8Array>): AsyncGenerator<{ fl
     if (value) { const next = new Uint8Array(buffer.length + value.length); next.set(buffer); next.set(value, buffer.length); buffer = next; }
     while (buffer.length >= 5) {
       const length = new DataView(buffer.buffer, buffer.byteOffset).getUint32(1);
-      if (length > 16 * 1024 * 1024) throw new Error("E2B sent an oversized stream frame.");
+      if (length > 4 * 1024 * 1024) throw new Error("E2B sent an oversized stream frame.");
       if (buffer.length < 5 + length) break;
       yield { flags: buffer[0]!, payload: buffer.slice(5, 5 + length) };
       buffer = buffer.slice(5 + length);
@@ -96,7 +96,7 @@ export function createE2bProvider(options: E2bOptions): HostedSandboxProvider {
           const relay = () => controller.abort();
           request.signal?.addEventListener("abort", relay, { once: true });
           if (request.signal?.aborted) controller.abort();
-          let stdout = "", stderr = "", exitCode = -1;
+          let stdout = "", stderr = "", exitCode = -1, truncated = false;
           try {
             const start = { process: { cmd: "/bin/bash", args: ["-c", `cd "$HOME/workspace" || exit 1\n${request.command}`] }, stdin: false };
             const response = await doFetch(`${envdUrl}/process.Process/Start`, {
@@ -110,8 +110,9 @@ export function createE2bProvider(options: E2bOptions): HostedSandboxProvider {
               const message = JSON.parse(new TextDecoder().decode(frame.payload)) as { event?: { data?: { stdout?: string; stderr?: string }; end?: { exitCode?: number } }; error?: { message?: string } };
               if (frame.flags & 2) { if (message.error) throw new Error(`E2B command stream failed: ${String(message.error.message ?? "unknown").slice(0, 200)}`); continue; }
               const event = message.event;
-              if (event?.data?.stdout) stdout = (stdout + Buffer.from(event.data.stdout, "base64").toString("utf8")).slice(0, OUTPUT_CAP);
-              if (event?.data?.stderr) stderr = (stderr + Buffer.from(event.data.stderr, "base64").toString("utf8")).slice(0, OUTPUT_CAP);
+              // Past the cap the rest of the output is read off the wire and dropped, never decoded or kept.
+              if (event?.data?.stdout) { if (stdout.length < OUTPUT_CAP) stdout = (stdout + Buffer.from(event.data.stdout, "base64").toString("utf8")).slice(0, OUTPUT_CAP); else truncated = true; }
+              if (event?.data?.stderr) { if (stderr.length < OUTPUT_CAP) stderr = (stderr + Buffer.from(event.data.stderr, "base64").toString("utf8")).slice(0, OUTPUT_CAP); else truncated = true; }
               if (event?.end) exitCode = event.end.exitCode ?? 0;
             }
           } catch (error) {
@@ -120,7 +121,7 @@ export function createE2bProvider(options: E2bOptions): HostedSandboxProvider {
             clearTimeout(timer);
             request.signal?.removeEventListener("abort", relay);
           }
-          return { exitCode: timedOut ? 124 : exitCode, stdout, stderr, timedOut };
+          return { exitCode: timedOut ? 124 : exitCode, stdout, stderr, timedOut, ...(truncated || stdout.length >= OUTPUT_CAP || stderr.length >= OUTPUT_CAP ? { outputTruncated: true } : {}) };
         },
         async writeFile(relativePath, content, signal) {
           const response = await doFetch(filesUrl(relativePath), { method: "POST", headers: envdHeaders({ "content-type": "application/octet-stream" }), body: new Blob([content as BlobPart]), ...(signal ? { signal } : {}) });
