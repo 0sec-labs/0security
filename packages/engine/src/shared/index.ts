@@ -10,6 +10,7 @@ export * from "./finding-similarity.js";
 export * from "./reportable-finding.js";
 export * from "./sarif-import.js";
 export * from "./known-findings.js";
+export * from "./committed-suppressions.js";
 export * from "./attacker-impact.js";
 export * from "./business-context.js";
 export * from "./fix-prompt.js";

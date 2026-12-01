@@ -198,6 +198,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--policy <file-or-folder>` | — | Check the code against these Markdown policies (a file or a folder of .md files) and report pass or fail for each; repeat for several. Runs the policy-check skill |
 | `--org-policy <folder>` | — | An organisation's policy folder: evaluated first, and wins when a --policy says otherwise or uses the same id; repeat for several |
 | `--scope <file>` | — | Read the declared scope from the '## Scope' section of this Markdown file (usually SECURITY.md). Findings that match a vector it lists as out of scope are labelled, listed apart and left out of the counts, --fail-on and the exit code; none are removed. In CI pass the base branch's copy |
+| `--suppressions <file>` | — | Read committed suppressions (accepted risks with a reason, approver and expiry of at most 90 days) from this YAML file. Covered findings stay in the report with their reason and are left out of the counts, --fail-on and the exit code. In CI pass the base branch's copy |
+| `--suppressions-ref <ref>` | — | Read .0security/suppressions.yaml at this git ref of the scanned folder instead, for example origin/main. Never read from the working tree: a change under review could edit it |
 | `--repo-scope` | — | Read SECURITY.md from the scanned folder as the declared scope. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --scope instead |
 | `--scope-sarif <mode>` | `label` | With --scope: label (default) writes the scope as result properties; suppress also marks out-of-scope results suppressed, which GitHub code scanning then dismisses |
 | `--repo-context` | — | Also read .0/threat-model.md from the scanned folder as context. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --context instead |
@@ -2378,6 +2380,10 @@ Suppress a finding family across duplicate occurrences
 | `--db-path <path>` | — | Path to SQLite database |
 | `--note <text>` | — | Suppression reason |
 | `--approver <name>` | — | Who approved it: a label you type, not a login |
+| `--write [file]` | — | Instead of the local database, append a committed suppression to this YAML file (default .0security/suppressions.yaml). Needs --reason, --approver and --expires (at most 90 days). Scans read it with --suppressions or --suppressions-ref |
+| `--expires <date\|days>` | — | With --write: when the suppression ends, at most 90 days out |
+| `--path <file>` | — | With --write: the repo-relative file, when the finding stores an absolute path |
+| `--line <n>` | — | With --write: the line, when the finding stores none |
 
 #### findings reopen
 
