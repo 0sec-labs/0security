@@ -4,6 +4,7 @@ import { deployWorker, repairWorker, stopWorker, validateWorkerOptions } from ".
 import { discoverSshHosts } from "../worker-hosts.js";
 import { BackendConnectionRegistry, loadBackendConnectionConfig } from "../web/backend-connections.js";
 import { loadManagedWorker } from "../worker-deploy.js";
+import { registerHostedSandboxCommands } from "./hosted-sandbox.js";
 import { printJson, renderTable, sinks, type ConsoleCommandDeps, type JsonOption } from "./console-support.js";
 
 /** Registered computers (the web Computers page): id, name, host and whether 0 deployed and can reconnect it. */
@@ -108,4 +109,6 @@ export function registerWorkerCommand(program: Command): void {
         deploy: `0security computers add --ssh ${entry.alias}`,
       })), null, 2) + "\n");
     });
+
+  registerHostedSandboxCommands(worker);
 }

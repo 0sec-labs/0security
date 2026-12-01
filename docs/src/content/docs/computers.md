@@ -132,6 +132,47 @@ To call a computer's API directly, use `0security api`:
 
 Sending attaches to a live Thread. It does not restore an archived one. The Thread keeps its model and permissions, and 0 rejects local overrides. A pending decision returns exit status 2 and stays pending in the browser.
 
+## Hosted sandboxes (opt-in)
+
+A hosted sandbox is a machine run by a third party (E2B or Vercel Sandbox) that executes one command against a copy of your workspace. It is off unless an operator turns it on, and it sends your code to that vendor. Use it only when you accept that.
+
+```bash
+0security computers sandbox setup --provider e2b          # operator choice, stored in ~/.0/hosted-sandbox.json
+export E2B_API_KEY=...                                      # the key stays in your environment
+0security computers sandbox manifest                        # lists what would be uploaded; sends nothing
+0security computers sandbox run --allow-hosted-sandbox e2b -- npm test
+```
+
+### What leaves this machine
+
+- The workspace files in the manifest, the command, and the vendor API key. The key goes to the vendor's control plane only and is never written into the sandbox.
+- 0 prints the manifest before the first upload. The upload skips `.gitignore`d files, Git data, dependency folders, `.0`, likely secret files (`.env*`, keys, certificates, `.npmrc` and similar), symbolic links and files over 2 MiB. More than 2,000 files or 32 MiB refuses the whole run; nothing is truncated silently.
+- Command output comes back to this machine and also passes through the vendor.
+- The model and its credentials stay on this machine. 0 passes no environment variables into the sandbox.
+
+### Who can turn it on
+
+Both are required for every run. An operator configures a provider with `computers sandbox setup` (a private file in your home folder, mode 0600), and the run passes `--allow-hosted-sandbox <provider>` naming that same provider. A repository, workspace file or settings file inside a repository cannot enable or choose a provider. Without either, nothing is sent.
+
+### Lifetime
+
+The sandbox is destroyed when the command finishes, when it fails, and on Ctrl-C, SIGTERM or SIGHUP. The vendor is also given a lifetime cap (15 minutes by default, 60 at most, `--lifetime-minutes` on setup) and 0 enforces the same cap locally. If a destroy call cannot be confirmed, 0 says so and the cap is the backstop.
+
+### What each vendor lets you restrict
+
+0 requests the most restrictive network setting each vendor offers.
+
+| | E2B | Vercel Sandbox |
+| --- | --- | --- |
+| Requested | `allow_internet_access: false`, documented as equal to denying `0.0.0.0/0` | `networkPolicy: "deny-all"`, documented as denying all outbound access including DNS |
+| Not restricted | Traffic into the sandbox through E2B's proxy, which is how files and commands arrive. | Traffic into the sandbox through the vendor's service. Snapshots are turned off (`persistent: false`) |
+| Gateway-only egress | Not offered. A domain allowlist exists (ports 80 and 443 only, plus an open DNS server), which is weaker | Not offered as a gateway-only mode. Domain allowlists match TLS SNI and Vercel documents domain fronting and open DNS with IP allows |
+| Credential injection | Beta header rules exist; 0 does not use them | Credentials brokering exists; 0 does not use it |
+
+Because the sandbox has no network, a command that needs to download dependencies fails. Both vendors can see everything you upload. Neither adapter has been run against a live vendor service by the 0 project's tests; they run against a fake server and a fake SDK. The Vercel provider needs the official `@vercel/sandbox` package installed where 0 runs, and the `VERCEL_TOKEN`, `VERCEL_TEAM_ID` and `VERCEL_PROJECT_ID` environment variables.
+
+Hosted sandboxes run a command you give. The 0 agent loop does not route its own tools there yet.
+
 ## Work lifecycle
 
 - The computer owns Thread state and results. Closing a browser tab or the tunnel disconnects the client but does not complete or cancel anything. Reconnect and read the snapshot.
