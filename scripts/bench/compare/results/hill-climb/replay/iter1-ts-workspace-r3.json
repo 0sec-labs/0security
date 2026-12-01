@@ -1,5 +1,5 @@
 {
-  "source": "/Users/peak/coding/0sec-labs/0/.claude/worktrees/agent-a7e4ae20a44e78232/scripts/bench/compare/results/hill-climb/iter1/zero-model__hard__ts-workspace-r3.json",
+  "source": "scripts/bench/compare/results/hill-climb/iter1/zero-model__hard__ts-workspace-r3.json",
   "unit": "ts-workspace",
   "verifyReportCounts": {
     "true-positive": 4,
