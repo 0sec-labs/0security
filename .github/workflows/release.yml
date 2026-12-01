@@ -311,7 +311,7 @@ jobs:
       # binary's SHA-256, and the SBOM. Each .sigstore.json bundle holds the
       # signature, the short-lived certificate and the transparency-log proof.
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign checksums and SBOM (keyless)
         run: |
           set -euo pipefail
@@ -391,7 +391,7 @@ jobs:
       # Sigstore signature with the same identity and issuer install.sh pins: only this
       # repository's release workflow on a v* tag or main can have signed it. A missing bundle fails.
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Verify the checksums signature
         env:
           REPO: ${{ github.repository }}
