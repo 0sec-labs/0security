@@ -2122,6 +2122,11 @@ Options:
                                partial
   --plan                       List the entry points, the batches and a rough cost range for the
                                folder, then exit; calls no model and writes nothing
+  --min-coverage <percent>     Refuse to start (exit 1, before any model call or spend) when fewer
+                               than this share (0 to 100) of the source files are covered by units:
+                               files too large, past the unit limit or unreadable do not count.
+                               Default: off. Narrow with --scope or raise the limits. --plan shows
+                               the same facts and the verdict
   --tiers <file>               An operator's tier map (YAML or JSON) that sets the budget, batches
                                and skill for this repository, or skips it. Default:
                                scan-tiers.yaml|yml|json in the 0 state folder. Never read from the

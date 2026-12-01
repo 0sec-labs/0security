@@ -28,6 +28,7 @@ import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-fa
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { planScan, planText } from "../scan-plan.js";
+import { coverageFacts, coverageGateFailure, coverageLine, parseMinCoverage } from "../scan-coverage-gate.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
 import { resumeHint, type ResumeHint } from "../scan-resume.js";
 import { businessContextSteering } from "../business-context.js";
@@ -247,7 +248,7 @@ interface ScanOptions extends ConsoleTransportOptions {
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; repoIgnores?: boolean;
   scope?: string; repoScope?: boolean; scopeSarif?: string;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
-  batches?: string; batchSize?: string; concurrency?: string; resume?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean;
+  batches?: string; batchSize?: string; concurrency?: string; resume?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
@@ -321,6 +322,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
     if (options.format !== "md" && options.format !== "json") throw new UsageError("--plan prints text, or JSON with --format json.");
     if (options.output) throw new UsageError("--plan prints to the terminal; drop -o.");
   }
+  try { parseMinCoverage(options.minCoverage); } catch (error) { throw new UsageError((error as Error).message); }
   if (!target?.trim() && !options.plan) throw new UsageError("Supply a folder or a git URL to scan.");
   if (options.overwriteSheet && !options.evaluationSheet) throw new UsageError("--overwrite-sheet needs --evaluation-sheet <folder>.");
   if (options.evaluationSheet !== undefined) {
@@ -678,7 +680,7 @@ async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: S
     catch { throw new UsageError(`'${options.diff}' is not a git ref in ${resolved.label}, or the folder is not a git work tree.`); }
   }
   const inventory = buildInventory(resolved.folder, scope ? { only: new Set(scope) } : {});
-  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(tier ? { tier: tierInfo(tier) } : {}) });
+  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
   deps.out(options.format === "json" ? `${JSON.stringify(plan, null, 2)}\n` : `${planText(plan)}\n`);
 }
 
@@ -894,7 +896,7 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
 }
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
-const FOLDER_ONLY = ["codeowners", "diff", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "coverage", "plan"] as const;
+const FOLDER_ONLY = ["codeowners", "diff", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "coverage", "plan", "minCoverage"] as const;
 
 function validateTargetScan(target: string | undefined, options: ScanOptions): void {
   if (options.targetUrl === undefined) throw new UsageError("--scanner nuclei tests a running app: add --target-url <url>.");
@@ -1043,6 +1045,16 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       }
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
+    // The coverage gate: only with --min-coverage, measure what the inventory left out before any model call and refuse below the minimum. --plan prints the facts without it.
+    {
+      const min = parseMinCoverage(options.minCoverage);
+      if (min !== undefined) {
+        const facts = coverageFacts(buildInventory(resolved.folder, scope ? { only: new Set(scope) } : {}));
+        deps.err(coverageLine(facts));
+        const refusal = coverageGateFailure(facts, min);
+        if (refusal) { deps.err(refusal); process.exitCode = 1; return; }
+      }
+    }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     batched = await planBatchedScan({
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}),
@@ -1185,6 +1197,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--coverage [scan]", "Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON")
     .option("--allow-partial", "Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial")
     .option("--plan", "List the entry points, the batches and a rough cost range for the folder, then exit; calls no model and writes nothing")
+    .option("--min-coverage <percent>", "Refuse to start (exit 1, before any model call or spend) when fewer than this share (0 to 100) of the source files are covered by units: files too large, past the unit limit or unreadable do not count. Default: off. Narrow with --scope or raise the limits. --plan shows the same facts and the verdict")
     .option("--tiers <file>", "An operator's tier map (YAML or JSON) that sets the budget, batches and skill for this repository, or skips it. Default: scan-tiers.yaml|yml|json in the 0 state folder. Never read from the scanned folder on its own; in CI read it from the base branch")
     .option("--fail-on-skip", "Exit 1 when the tier map skips this scan (default: exit 0, with the skip stated in the report)")
     .option("--known <sarif>", "SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several", (value: string, previous: string[] = []) => [...previous, value])
