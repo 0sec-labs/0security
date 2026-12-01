@@ -15,7 +15,7 @@ export function usageOf(results: readonly ThreadUsage[], model: string, spentUsd
     inputTokens: usages.reduce((sum, usage) => sum + (measured(usage.inputTokens) ? usage.inputTokens : 0), 0),
     outputTokens: usages.reduce((sum, usage) => sum + (measured(usage.outputTokens) ? usage.outputTokens : 0), 0),
     tokensComplete: allAttemptsReported && results.length > 0 && usages.every(usage => measured(usage.inputTokens) && measured(usage.outputTokens)),
-    model, spentUsd: spentUsd ?? costUsd,
+    model, spentUsd: spentUsd ?? (allAttemptsReported && costs.every(cost => cost !== undefined) && results.length > 0 ? costUsd : null),
     threads: { total: results.length, unmeasured: results.filter(result => result.costUsd === undefined).length },
     batches,
   };

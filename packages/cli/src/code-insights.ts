@@ -78,8 +78,8 @@ export function readInsightFindings(text: string): InsightFinding[] {
   let document: unknown;
   try { document = JSON.parse(text); } catch { throw new Error("The file is not valid JSON."); }
   if (!isObject(document) || !Array.isArray(document.findings)) throw new Error("Expected `0security scan --format json` output or a SARIF 2.1.0 file.");
-  // A record that says nothing was found is not a finding (the one check every report uses).
-  return document.findings.filter(isObject).filter(raw => isReportableFinding({ title: str(raw.title), status: str(raw.status), reviewAnnotation: isObject(raw.location) && str(raw.location.path) ? raw.location : undefined })).map(raw => {
+  // A dismissed record (false positive, accepted risk, suppressed) is not annotated or counted (the one check every report uses).
+  return document.findings.filter(isObject).filter(raw => raw.dismissed !== true && isReportableFinding({ status: str(raw.status), triageStatus: str(raw.triageStatus) })).map(raw => {
     const location = isObject(raw.location) ? raw.location : {};
     const evidence = isObject(raw.evidence) ? raw.evidence : {};
     const impact = isObject(raw.impact) ? raw.impact : {};
@@ -139,11 +139,11 @@ function detailText(finding: InsightFinding): string {
 
 function annotation(platform: CodeInsightsPlatform, finding: InsightFinding): Json {
   const head = `[${finding.ruleId}${finding.cwe ? `, ${finding.cwe}` : ""}] ${finding.title}`;
-  const location = { path: finding.path!, line: Math.max(1, finding.line) };
+  const location = { path: finding.path!, line: finding.line };
   if (platform === "bitbucket-cloud") {
     return {
       external_id: externalId(finding), annotation_type: "VULNERABILITY", severity: mapSeverity(platform, finding.severity),
-      ...(finding.path ? { path: finding.path, line: Math.max(1, finding.line) } : {}),
+      path: finding.path, line: finding.line,
       title: truncate(finding.title, 450), summary: truncate(head, CLOUD_SUMMARY_MAX), details: truncate(detailText(finding), TEXT_MAX),
     };
   }
@@ -165,12 +165,12 @@ export interface CodeInsightsPayload {
 }
 
 export function buildCodeInsights(findings: readonly InsightFinding[], platform: CodeInsightsPlatform, options: { reportId?: string } = {}): CodeInsightsPayload {
-  const unique = dedupeFindings(findings.filter(finding => isReportableFinding({ title: finding.title, status: finding.verdict?.split(",")[0], reviewAnnotation: finding.path ? {} : undefined })));
+  const unique = dedupeFindings(findings.filter(finding => isReportableFinding({ status: finding.verdict?.split(",")[0] })));
   // Stable sort: most severe first, so the cap drops the least severe.
   const ranked = unique.map((finding, index) => ({ finding, index })).sort((a, b) => SEVERITY_RANK[b.finding.severity]! - SEVERITY_RANK[a.finding.severity]! || a.index - b.index).map(entry => entry.finding);
   const total = ranked.length;
-  // Bitbucket needs a file and a line for an annotation: a finding with no place stays in the report's counts only.
-  const located = ranked.filter(finding => finding.path);
+  // Bitbucket needs a file and a line for an annotation: a finding without both stays in the report's counts only (no made-up line).
+  const located = ranked.filter(finding => finding.path && finding.line >= 1);
   const unplaced = total - located.length;
   const kept = located.slice(0, MAX_ANNOTATIONS);
   const dropped = located.length - kept.length;

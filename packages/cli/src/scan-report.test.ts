@@ -48,34 +48,42 @@ describe("scanJson", () => {
   });
 });
 
-describe("records that are not findings", () => {
+describe("dismissed records and records that look like null results", () => {
   const nothing = stored({ id: "none", title: "No confirmed security issue in scoped chatbot UI units", severity: "medium", status: "false-positive", category: "broken-access-control", reviewAnnotation: undefined });
-  it("are not counted, listed or exported in the JSON, the report, the exit code or the merge", async () => {
-    const json = scanJson(outcome, [stored(), nothing]) as Record<string, any>;
+  const dismissedHere = stored({ id: "fp", status: "false-positive", severity: "critical", title: "Dismissed with a location" });
+  it("are listed with their status but not counted, not in the exit code, and carry a suppression in SARIF", async () => {
+    const json = scanJson(outcome, [stored(), nothing, dismissedHere]) as Record<string, any>;
     expect(json.counts).toEqual({ total: 1, critical: 0, high: 1, medium: 0, low: 0, info: 0 });
-    expect(json.findings.map((finding: { id: string }) => finding.id)).toEqual(["f1"]);
-    const report = toScanReport(outcome, base([stored(), nothing]));
-    expect(report.findings.map(finding => finding.id)).toEqual(["f1"]);
-    expect(report.summary).toMatchObject({ totalFindings: 1, medium: 0 });
-    expect(scanExitCode(outcome, [nothing], "medium")).toBe(0);
-    expect(mergePasses([[stored(), nothing]]).map(finding => finding.id)).toEqual(["f1"]);
+    expect(json.findings.map((finding: { id: string }) => finding.id).sort()).toEqual(["f1", "fp", "none"]);
+    expect(json.findings.find((finding: { id: string }) => finding.id === "none")).toMatchObject({ status: "false-positive", dismissed: true });
+    const report = toScanReport(outcome, base([stored(), nothing, dismissedHere]));
+    expect(report.summary).toMatchObject({ totalFindings: 1, medium: 0, critical: 0 });
+    expect(scanExitCode(outcome, [nothing, dismissedHere], "medium")).toBe(0);
     const sarif = JSON.parse(new TextDecoder().decode((await exportReport(report, "sarif")).body));
-    expect(sarif.runs[0].results).toHaveLength(1);
+    expect(sarif.runs[0].results.filter((result: { suppressions?: unknown[] }) => result.suppressions?.length)).toHaveLength(2);
   });
-  it("is also true of a record with no place whose title only says nothing was found", () => {
-    const json = scanJson(outcome, [stored({ id: "n2", title: "No issues found", status: "discovered", reviewAnnotation: undefined })]) as Record<string, any>;
-    expect(json.counts.total).toBe(0);
+  it("includes accepted and suppressed findings only as listed, never counted", () => {
+    const json = scanJson(outcome, [stored({ id: "s", triageStatus: "suppressed" }), stored({ id: "x", triageStatus: "accepted" }), stored({ id: "e", triageStatus: "accepted", triageExpiresAt: "2020-01-01T00:00:00Z" })]) as Record<string, any>;
+    expect(json.counts.total).toBe(1);
+    expect(scanExitCode(outcome, [stored({ triageStatus: "suppressed" })], "high")).toBe(0);
+  });
+  it("keeps a real finding whose title only starts like a null result", () => {
+    const json = scanJson(outcome, [stored({ id: "n1", title: "No vulnerability disclosure policy", status: "discovered", reviewAnnotation: undefined }), stored({ id: "n2", title: "No issue templates configured", reviewAnnotation: undefined })]) as Record<string, any>;
+    expect(json.counts.total).toBe(2);
+    expect(json.unlocatedFindings).toBe(2);
+    expect(scanExitCode(outcome, [stored({ title: "No vulnerability disclosure policy", reviewAnnotation: undefined })], "high")).toBe(1);
   });
 });
 
 describe("the cost members of the JSON", () => {
   const usage = { costUsd: 1.25, costComplete: false, inputTokens: 1000, outputTokens: 200, tokensComplete: false, model: "m-1", spentUsd: 2.5, threads: { total: 3, unmeasured: 1 }, batches: { reviewed: 2, total: 4 } };
   it("is the same shape for a batched scan, an unbatched scan and a scan with unknown costs (golden)", () => {
-    const pick = (json: Record<string, any>) => ({ costUsd: json.costUsd, model: json.model, partial: json.partial, batches: json.batches, budgetUsd: json.budgetUsd, spentUsd: json.spentUsd, usage: json.usage });
+    const pick = (json: Record<string, any>) => ({ costUsd: json.costUsd, costKnown: json.costKnown, costLowerBoundUsd: json.costLowerBoundUsd, model: json.model, partial: json.partial, batches: json.batches, budgetUsd: json.budgetUsd, spentUsd: json.spentUsd, usage: json.usage });
     const batched = pick(scanJson({ ...outcome, costUsd: undefined as never, usage, coverage: { complete: false } as never }, []) as Record<string, any>);
-    expect(batched).toEqual({ costUsd: null, model: "m-1", partial: true, batches: { reviewed: 2, total: 4 }, budgetUsd: 5, spentUsd: 2.5, usage: { costUsd: 1.25, costComplete: false, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, tokensComplete: false, threads: { total: 3, unmeasured: 1 } } });
+    expect(batched).toMatchObject({ costKnown: false, costLowerBoundUsd: 1.25 });
+    expect(batched).toEqual({ costUsd: null, costKnown: false, costLowerBoundUsd: 1.25, model: "m-1", partial: true, batches: { reviewed: 2, total: 4 }, budgetUsd: 5, spentUsd: 2.5, usage: { costUsd: 1.25, costComplete: false, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, tokensComplete: false, threads: { total: 3, unmeasured: 1 } } });
     const single = pick(scanJson({ ...outcome, usage: { ...usage, costUsd: 0.4, costComplete: true, tokensComplete: true, spentUsd: 0.4, threads: { total: 1, unmeasured: 0 }, batches: { reviewed: 1, total: 1 } } }, []) as Record<string, any>);
-    expect(single).toEqual({ costUsd: 0.4, model: "m-1", partial: false, batches: { reviewed: 1, total: 1 }, budgetUsd: 5, spentUsd: 0.4, usage: { costUsd: 0.4, costComplete: true, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, tokensComplete: true, threads: { total: 1, unmeasured: 0 } } });
+    expect(single).toEqual({ costUsd: 0.4, costKnown: true, costLowerBoundUsd: 0.4, model: "m-1", partial: false, batches: { reviewed: 1, total: 1 }, budgetUsd: 5, spentUsd: 0.4, usage: { costUsd: 0.4, costComplete: true, inputTokens: 1000, outputTokens: 200, totalTokens: 1200, tokensComplete: true, threads: { total: 1, unmeasured: 0 } } });
     expect(Object.keys(single)).toEqual(Object.keys(batched));
   });
 });
@@ -187,13 +195,15 @@ describe("mergePasses", () => {
   const f = (id: string, path: string, line: number, over: Partial<Finding> = {}) => stored({ id, title: `title ${id}`, reviewAnnotation: { path, startLine: line }, ...over });
 
   it("merges findings that cite the same place in different passes, and counts the passes", () => {
-    const merged = mergePasses([[f("a", "src/x.ts", 10)], [f("b", "src/x.ts", 12)], [f("c", "src/x.ts", 40)]]);
+    const same = { title: "SQL injection in user lookup" };
+    const merged = mergePasses([[f("a", "src/x.ts", 10, { ...same, reviewAnnotation: { path: "src/x.ts", startLine: 10, endLine: 12 } })], [f("b", "src/x.ts", 11, same)], [f("c", "src/x.ts", 40, same)]]);
     expect(merged).toHaveLength(2);
     expect(merged.find(m => m.reviewAnnotation?.startLine === 40)!.foundInPasses).toBe(1);
     expect(merged.find(m => m.reviewAnnotation?.startLine !== 40)!.foundInPasses).toBe(2);
   });
   it("keeps the most severe version, then the most detailed", () => {
-    const merged = mergePasses([[f("a", "src/x.ts", 10, { severity: "medium", description: "short" })], [f("b", "src/x.ts", 10, { severity: "critical", description: "x" })], [f("c", "src/x.ts", 10, { severity: "critical", description: "a much longer description" })]]);
+    const same = { title: "SQL injection in user lookup" };
+    const merged = mergePasses([[f("a", "src/x.ts", 10, { ...same, severity: "medium", description: "short" })], [f("b", "src/x.ts", 10, { ...same, severity: "critical", description: "x" })], [f("c", "src/x.ts", 10, { ...same, severity: "critical", description: "a much longer description" })]]);
     expect(merged).toHaveLength(1);
     expect(merged[0]!.id).toBe("c");
   });
@@ -203,20 +213,38 @@ describe("mergePasses", () => {
   });
   it("does not merge different files, and compares paths after making them relative", () => {
     expect(mergePasses([[f("a", "src/x.ts", 10)], [f("b", "src/y.ts", 10)]])).toHaveLength(2);
-    expect(mergePasses([[f("a", "/work/repo/src/x.ts", 10)], [f("b", "src/x.ts", 10)]], ["/work/repo"])).toHaveLength(1);
+    expect(mergePasses([[f("a", "/work/repo/src/x.ts", 10, { title: "SQL injection in user lookup" })], [f("b", "src/x.ts", 10, { title: "SQL injection in user lookup" })]], ["/work/repo"])).toHaveLength(1);
   });
   it("merges findings with no location only when the title matches", () => {
     const bare = (id: string, title: string) => stored({ id, title, reviewAnnotation: undefined });
     expect(mergePasses([[bare("a", "Weak crypto")], [bare("b", "weak crypto")]])).toHaveLength(1);
     expect(mergePasses([[bare("a", "Weak crypto")], [bare("b", "Other")]])).toHaveLength(2);
   });
-  it("merges one flaw that two batches of a pass filed under different labels, keeping the highest severity", () => {
-    // From a real batched scan of a vulnerable API: one missing ownership check, three titles and two labels.
+  it("keeps one flaw filed under two titles and two labels as two findings: the place alone never merges", () => {
+    // A missing ownership check reported with different titles: a person decides, a hidden finding cannot be recovered.
     const one = f("a", "api_views/books.py", 50, { title: "Book lookup omits ownership authorization", category: "information-disclosure", severity: "medium", reviewAnnotation: { path: "api_views/books.py", startLine: 50, endLine: 51 } });
     const two = f("b", "api_views/books.py", 50, { title: "Authenticated users can read other users' book secrets", category: "missing-validation", severity: "high", reviewAnnotation: { path: "api_views/books.py", startLine: 50, endLine: 56 } });
-    const merged = mergePasses([[one, two]]);
+    expect(mergePasses([[one, two]])).toHaveLength(2);
+  });
+  it("names what it absorbed and merges nothing with dedupe off", () => {
+    const same = { title: "SQL injection in user lookup", reviewAnnotation: { path: "src/x.ts", startLine: 10 } };
+    const merged = mergePasses([[f("a", "src/x.ts", 10, { ...same, description: "short" })], [f("b", "src/x.ts", 10, { ...same, description: "a much longer description" })]]);
     expect(merged).toHaveLength(1);
-    expect(merged[0]).toMatchObject({ id: "b", severity: "high", category: "broken-access-control", mergedFindingIds: ["a"] });
+    expect(merged[0]).toMatchObject({ id: "b", mergedFindingIds: ["a"], mergedFrom: [{ id: "a", title: "SQL injection in user lookup" }] });
+    expect(mergePasses([[f("a", "src/x.ts", 10, same)], [f("b", "src/x.ts", 10, same)]], [], { dedupe: false })).toHaveLength(2);
+  });
+  it("never merges a dismissed finding with another", () => {
+    const same = { title: "SQL injection in user lookup" };
+    expect(mergePasses([[f("a", "src/x.ts", 10, same)], [f("b", "src/x.ts", 10, { ...same, status: "false-positive" })]])).toHaveLength(2);
+  });
+  it("is fast on thousands of findings in one file and across files", () => {
+    const many = (n: number, files: number) => Array.from({ length: n }, (_, i) => f(`id${i}`, `src/file${i % files}.ts`, 1 + Math.floor(i / files) * 3, { title: `Distinct problem number ${i} in handler ${i}`, category: ["xss", "sql-injection", "ssrf", "crypto-misuse"][i % 4]! }));
+    let started = performance.now();
+    expect(mergePasses([many(3000, 1)])).toHaveLength(3000);
+    expect(performance.now() - started).toBeLessThan(1000);
+    started = performance.now();
+    expect(mergePasses([many(1000, 10)])).toHaveLength(1000);
+    expect(performance.now() - started).toBeLessThan(400);
   });
   it("keeps two different flaws on nearby lines of one file apart, and never merges two categories", () => {
     const sql = f("a", "models/user_model.py", 72, { title: "SQL injection in username lookup", reviewAnnotation: { path: "models/user_model.py", startLine: 72, endLine: 73 } });

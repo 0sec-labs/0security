@@ -219,6 +219,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--force` | — | With --resume: continue even though the folder's git HEAD changed |
 | `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON |
 | `--allow-partial` | — | Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial |
+| `--no-dedupe` | — | Keep every finding: do not merge findings that look like the same flaw reported twice |
+| `--sarif-unlocated <mode>` | `skip` | SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic) |
 | `--plan` | — | List the entry points, the batches and a rough cost range for the folder, then exit; calls no model and writes nothing |
 | `--tiers <file>` | — | An operator's tier map (YAML or JSON) that sets the budget, batches and skill for this repository, or skips it. Default: scan-tiers.yaml\|yml\|json in the 0 state folder. Never read from the scanned folder on its own; in CI read it from the base branch |
 | `--fail-on-skip` | — | Exit 1 when the tier map skips this scan (default: exit 0, with the skip stated in the report) |
@@ -3060,6 +3062,8 @@ Dependency-Track takes SBOMs, not findings. Make a CycloneDX file with [sbom gen
 | `--category <category>` | — | With no IDs: only this category |
 | `--status <status>` | — | With no IDs: only this status |
 | `--triage <triage>` | — | With no IDs: only this triage state |
+| `--no-dedupe` | — | With --scan: keep every finding of a batched scan, do not merge findings that look like the same flaw |
+| `--sarif-unlocated <mode>` | `skip` | SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic) |
 | `--db-path <path>` | — | Path to SQLite database |
 | `--context <file>` | — | Business context file (JSON): order findings by what matters to you, with the reason shown. Defaults to the file set with `0security config set findingsContext` |
 | `--repository <name>` | — | Repository name the context rules are matched against (default: the git remote of the current folder) |

@@ -13,27 +13,31 @@ describe("Code Insights for records that are not findings and findings without a
     { category: "injection", severity: "high", title: "SQL injection", description: "d", status: "discovered", location: { path: "a.py", startLine: 3 } },
     { category: "broken-access-control", severity: "medium", title: "No confirmed security issue in scoped chatbot UI units", description: "Review found nothing.", status: "false-positive" },
     { category: "misconfiguration", severity: "low", title: "Debug mode is on in the deployment", description: "d", status: "discovered" },
+    { category: "xss", severity: "high", title: "Dismissed with a place", description: "d", status: "false-positive", location: { path: "b.py", startLine: 9 } },
+    { category: "ssrf", severity: "high", title: "No vulnerability disclosure policy", description: "d", status: "discovered" },
+    { category: "xss", severity: "low", title: "Whole file, no line", description: "d", status: "discovered", location: { path: "c.py" } },
   ] });
-  it("never counts or annotates a record that says nothing was found", () => {
+  it("never counts or annotates a dismissed record, and keeps a real finding titled like a null result", () => {
     const items = readInsightFindings(document);
-    expect(items.map(item => item.title)).toEqual(["SQL injection", "Debug mode is on in the deployment"]);
-    expect(buildCodeInsights(items, "bitbucket-dc").total).toBe(2);
+    expect(items.map(item => item.title)).toEqual(["SQL injection", "Debug mode is on in the deployment", "No vulnerability disclosure policy", "Whole file, no line"]);
+    expect(buildCodeInsights(items, "bitbucket-dc").total).toBe(4);
     // Also when the record reaches the builder directly.
-    const direct = buildCodeInsights([finding({ title: "Nothing here", path: undefined as never, verdict: "false-positive, confidence 90%" }), finding({ title: "Real", path: "b.py" })], "bitbucket-cloud");
+    const direct = buildCodeInsights([finding({ title: "Nothing here", verdict: "false-positive, confidence 90%" }), finding({ title: "Real", path: "b.py" })], "bitbucket-cloud");
     expect(direct.total).toBe(1);
   });
-  it("keeps a finding without a file and line in the summary but out of the annotations, on both platforms", () => {
+  it("keeps a finding without a file or without a line in the summary but out of the annotations, on both platforms", () => {
     const items = readInsightFindings(document);
     for (const platform of ["bitbucket-cloud", "bitbucket-dc"] as const) {
       const payload = buildCodeInsights(items, platform);
-      expect(payload).toMatchObject({ total: 2, emitted: 1, dropped: 0 });
+      expect(payload).toMatchObject({ total: 4, emitted: 1, dropped: 0 });
       const annotations = payload.batches.flatMap(batch => (Array.isArray(batch) ? batch : (batch as { annotations: unknown[] }).annotations)) as Array<Record<string, unknown>>;
       expect(annotations).toHaveLength(1);
       expect(annotations.every(annotation => typeof annotation["path"] === "string" && Number(annotation["line"]) >= 1)).toBe(true);
       const data = (payload.report["data"] as Array<{ title: string; value: number }>);
-      expect(data.find(item => item.title === "Findings")!.value).toBe(2);
-      expect(data.find(item => item.title === "Without a location")!.value).toBe(1);
+      expect(data.find(item => item.title === "Findings")!.value).toBe(4);
+      expect(data.find(item => item.title === "Without a location")!.value).toBe(3);
       expect(String(payload.report["details"])).toContain("no file and line");
+      expect(annotations.some(annotation => annotation["path"] === "c.py")).toBe(false);
     }
   });
 });

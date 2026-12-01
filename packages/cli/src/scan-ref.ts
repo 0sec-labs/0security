@@ -22,7 +22,7 @@ function ledgersIn(paths: readonly string[]): Array<{ path: string; scans: Ledge
   for (const path of paths) {
     if (!existsSync(path)) continue;
     let ledger: CoverageLedger | undefined;
-    try { ledger = new CoverageLedger(path); out.push({ path, scans: ledger.recentScans(500) }); } catch { /* a database without a readable ledger holds no batched scan */ } finally { ledger?.close(); }
+    try { ledger = new CoverageLedger(path); out.push({ path, scans: ledger.recentScans(20000) }); } catch { /* a database without a readable ledger holds no batched scan */ } finally { ledger?.close(); }
   }
   return out;
 }
@@ -37,7 +37,7 @@ function threadsIn(paths: readonly string[], limit: number): Array<{ id: string;
   return out;
 }
 
-/** Resolve a scan id or a thread id (an exact id, or a unique prefix of a batched scan id) to the threads that hold its findings. */
+/** Resolve a scan id, a thread id (of a batched scan: the whole scan) or a unique prefix of a scan id to the threads that hold its findings. */
 export function resolveScan(ref: string, dbPath?: string): ResolvedScan {
   const wanted = ref.trim();
   const paths = findingDatabasePaths(dbPath);
@@ -46,8 +46,9 @@ export function resolveScan(ref: string, dbPath?: string): ResolvedScan {
   const exact = all.find(scan => scan.id === wanted);
   const prefixed = all.filter(scan => wanted.length >= 6 && scan.id.startsWith(wanted));
   if (!exact && prefixed.length > 1) throw new UnknownScanError(`Scan prefix '${wanted}' is ambiguous: ${prefixed.map(scan => scan.id).join(", ")}.`);
-  const threads = threadsIn(paths, 5000);
-  const ledger = exact ?? prefixed[0];
+  const threads = threadsIn(paths, 100000);
+  // A thread id of a batched scan names that scan, as in `scan --resume` and `scan --coverage`.
+  const ledger = exact ?? prefixed[0] ?? all.find(scan => scan.threadIds.includes(wanted));
   if (ledger) {
     const held = ledger.threadIds.flatMap(id => { const thread = threads.find(item => item.id === id); return thread ? [{ id, dbPath: thread.dbPath }] : []; });
     return { scanId: ledger.id, ledger, threads: held };

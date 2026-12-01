@@ -9,6 +9,7 @@ import { findingDatabasePaths } from "../finding-focus.js";
 import { batchedScanSnapshot, emptyFindingSnapshot, mergeFindingSnapshots, retainedFindingSnapshot, retainedScanSnapshot } from "../web/report-artifacts.js";
 import { finishWithError, UsageError } from "./output.js";
 import { mergePasses } from "../scan-report.js";
+import { sarifOptions } from "../sarif-options.js";
 import { resolveScan, UnknownScanError } from "../scan-ref.js";
 import { buildSheet, checkSheetFolder, commandLineOf, writeSheet } from "../evaluation-sheet.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
@@ -36,7 +37,7 @@ const defaults: FindingsExportDeps = {
     try { return execFileSync("git", ["-C", folder, ...UNTRUSTED_GIT_BASE_CONFIG, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15000 }).trim() || undefined; } catch { return undefined; }
   },
 };
-interface ExportOptions { severity?: string; category?: string; status?: string; triage?: string; limit?: string; scan?: string; format: string; output?: string; dbPath?: string; json?: boolean; context?: string; repository?: string; source?: string; overwriteSheet?: boolean }
+interface ExportOptions { severity?: string; category?: string; status?: string; triage?: string; limit?: string; scan?: string; format: string; output?: string; dbPath?: string; json?: boolean; context?: string; repository?: string; source?: string; overwriteSheet?: boolean; dedupe?: boolean; sarifUnlocated?: string }
 
 export async function runFindingsExport(ids: string[], options: ExportOptions, deps: FindingsExportDeps = defaults): Promise<void> {
   try {
@@ -60,7 +61,7 @@ export async function runFindingsExport(ids: string[], options: ExportOptions, d
       else {
         // The same flaw found from two batches is one finding, as in the scan's own report.
         const roots = [resolved.ledger.folder];
-        const merged = mergePasses(snapshots.map(snapshot => snapshot.findings), roots).map(({ foundInPasses: _ignored, ...finding }) => finding);
+        const merged = mergePasses(snapshots.map(snapshot => snapshot.findings), roots, { dedupe: options.dedupe !== false }).map(({ foundInPasses: _ignored, ...finding }) => finding);
         report = batchedScanSnapshot(snapshots, merged, resolved.ledger.label);
         if (resolved.ledger.threadIds.length > snapshots.length) report = { ...report, warnings: [...report.warnings, { stage: "report" as const, message: `${resolved.ledger.threadIds.length - snapshots.length} of the scan's ${resolved.ledger.threadIds.length} batch threads are not in the databases searched; their findings are not in this export.` }] };
       }
@@ -111,7 +112,7 @@ export async function runFindingsExport(ids: string[], options: ExportOptions, d
       return;
     }
     if (!isReportExportFormat(format)) throw new UsageError("--format must be one of: json, md, sarif, html, pdf, defectdojo, sheet.");
-    const artifact = await exportReport(report, format, options.scan ? `0-scan-${options.scan}` : "0-findings");
+    const artifact = await exportReport(report, format, options.scan ? `0-scan-${options.scan}` : "0-findings", sarifOptions(options.sarifUnlocated));
     if (options.output) {
       deps.writeBytes(options.output, artifact.body);
       deps.err(options.json ? JSON.stringify({ ok: true, path: options.output, bytes: artifact.body.byteLength, format }) : `Wrote ${options.output} (${artifact.body.byteLength} bytes)`);
@@ -131,6 +132,8 @@ export function registerFindingsExportCommand(parent: Command, deps: FindingsExp
     .option("--category <category>", "With no IDs: only this category")
     .option("--status <status>", "With no IDs: only this status")
     .option("--triage <triage>", "With no IDs: only this triage state")
+    .option("--no-dedupe", "With --scan: keep every finding of a batched scan, do not merge findings that look like the same flaw")
+    .option("--sarif-unlocated <mode>", "SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic)", "skip")
     .option("--db-path <path>", "Path to SQLite database")
     .option("--context <file>", CONTEXT_FLAG_HELP)
     .option("--repository <name>", REPOSITORY_FLAG_HELP)

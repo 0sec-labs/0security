@@ -21,7 +21,7 @@ import { runPrePass, scannerVersion } from "../prepass.js";
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
-import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, toScanReport, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js";
+import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, toScanReport, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
 import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, maxBatchConcurrency, runBatches, type BatchOutcome, type RunBatchesResult } from "../scan-batches.js";
 import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
@@ -247,7 +247,7 @@ interface ScanOptions extends ConsoleTransportOptions {
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; repoIgnores?: boolean;
   scope?: string; repoScope?: boolean; scopeSarif?: string;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
-  batches?: string; batchSize?: string; concurrency?: string; resume?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean;
+  batches?: string; batchSize?: string; concurrency?: string; resume?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; dedupe?: boolean; sarifUnlocated?: string;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
@@ -355,7 +355,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
     if (GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--resume works on a folder on this machine, not a git URL.");
   }
   if (options.coverage !== undefined && GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--coverage reads the ledger of a folder on this machine, not a git URL.");
-  if (options.force && options.resume === undefined) throw new UsageError("--force only applies to --resume.");
+  if (options.force && options.resume === undefined) throw new UsageError("--force only applies to --resume."); sarifOptions(options.sarifUnlocated);
   const seconds = Number(options.timeout);
   if (!Number.isFinite(seconds) || seconds <= 0) throw new UsageError("--timeout must be a positive number of seconds.");
   const batchSeconds = Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS);
@@ -629,7 +629,7 @@ async function writeReport(outcome: ScanOutcome, merged: ReturnType<typeof merge
   else {
     const format = options.format === "md" ? "markdown" : options.format;
     if (!isReportExportFormat(format) || format === "defectdojo") throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
-    body = (await exportReport(toScanReport(outcome, stored), format, name)).body;
+    body = (await exportReport(toScanReport(outcome, stored), format, name, sarifOptions(options.sarifUnlocated))).body;
   }
   if (options.output) {
     const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
@@ -800,7 +800,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     catch (error) { deps.err(`could not read the findings of thread ${id} from an earlier run: ${error instanceof Error ? error.message : String(error)}`); }
   }
   // Batches are not passes: the same flaw found from two batches is one finding, with no "found in N passes" note.
-  const merged = mergePasses(stored.map(report => report.findings), resolved.roots).map(({ foundInPasses: _ignored, ...finding }) => finding);
+  const merged = mergePasses(stored.map(report => report.findings), resolved.roots, { dedupe: options.dedupe !== false }).map(({ foundInPasses: _ignored, ...finding }) => finding);
   const changedError = await unexpectedChanges(deps, resolved.folder, before);
   if (changedError) deps.err(changedError);
 
@@ -1086,7 +1086,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     for (const message of passErrors) deps.err(message);
 
     const failedPasses = total - results.length;
-    const merged = mergePasses(results.map(result => result.stored.findings), resolved.roots);
+    const merged = mergePasses(results.map(result => result.stored.findings), resolved.roots, { dedupe: options.dedupe !== false });
     // The thread has the same tools as any thread, so it could edit the code it reads. Say so if it did.
     const changedError = await unexpectedChanges(deps, resolved.folder, before);
     if (changedError) deps.err(changedError);
@@ -1183,7 +1183,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--resume <scan>", "Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force")
     .option("--force", "With --resume: continue even though the folder's git HEAD changed")
     .option("--coverage [scan]", "Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON")
-    .option("--allow-partial", "Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial")
+    .option("--allow-partial", "Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial") .option("--no-dedupe", "Keep every finding: do not merge findings that look like the same flaw reported twice") .option("--sarif-unlocated <mode>", "SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic)", "skip")
     .option("--plan", "List the entry points, the batches and a rough cost range for the folder, then exit; calls no model and writes nothing")
     .option("--tiers <file>", "An operator's tier map (YAML or JSON) that sets the budget, batches and skill for this repository, or skips it. Default: scan-tiers.yaml|yml|json in the 0 state folder. Never read from the scanned folder on its own; in CI read it from the base branch")
     .option("--fail-on-skip", "Exit 1 when the tier map skips this scan (default: exit 0, with the skip stated in the report)")

@@ -1,11 +1,13 @@
 /**
  * When two findings are the same flaw reported twice (by two passes, two batches or two runs).
  *
- * Deliberately conservative: two findings are one flaw only when they cite the same file, their categories agree
- * (or they share a CWE), and their cited lines overlap. Lines that are close but do not overlap merge only when the
- * titles also read alike (`nearWithoutTitle` drops that condition, for two passes citing neighbouring lines of one file).
- * Findings in different files or different categories are never merged. A merge hides no finding: the merged one keeps
- * the highest severity and lists the ids it absorbed.
+ * Deliberately conservative. Two findings are one flaw only when ALL of these hold:
+ * - the same file, and cited lines that overlap (or are identical);
+ * - the same category (after the shared normalizer), and, when both carry a CWE, a shared CWE;
+ * - titles that read alike: similarity of at least 0.5 when both carry a CWE, 0.6 when either lacks one;
+ * - no differing "via / in / through ..." tail: "command injection via filename" and "via branch argument" are two flaws.
+ * Different categories or CWEs never merge, close but not overlapping lines never merge, and the place alone never merges.
+ * A merge hides no finding: the survivor lists the ids and titles it absorbed and every report shows them.
  */
 import { classifyFinding } from "./finding-category.js";
 
@@ -18,16 +20,6 @@ export interface SimilarityInput {
   evidenceAnalysis?: string;
   location?: { path: string; startLine: number; endLine?: number };
 }
-
-/** A cited range longer than this many lines is too broad to prove two findings are the same flaw by itself. */
-export const WIDE_RANGE = 40;
-const WIDE_RANGE_TITLE_SIMILARITY = 0.25;
-const span = (l: NonNullable<SimilarityInput["location"]>): number => (l.endLine !== undefined && l.endLine >= l.startLine ? l.endLine : l.startLine) - l.startLine + 1;
-
-/** Lines apart that still count as one place when the titles read alike. */
-export const NEAR_LINE_GAP = 3;
-/** Title similarity (0 to 1) two findings need to merge when their lines are near but do not overlap. */
-export const NEAR_TITLE_SIMILARITY = 0.4;
 
 const STOP = new Set(["a", "an", "the", "in", "on", "of", "to", "via", "by", "for", "and", "or", "is", "are", "can", "may", "that", "with", "from", "into", "at", "as", "be", "any", "all", "allows", "allow", "permits", "permit", "enables", "enable", "leads", "lead", "lets", "let", "unauthenticated", "authenticated", "public", "user", "users"]);
 
@@ -70,34 +62,44 @@ export function linesWithin(a: NonNullable<SimilarityInput["location"]>, b: NonN
   return a.startLine <= bEnd + gap && b.startLine <= aEnd + gap;
 }
 
-/** The same cited lines, start and end. */
-const sameRange = (a: NonNullable<SimilarityInput["location"]>, b: NonNullable<SimilarityInput["location"]>): boolean => a.startLine === b.startLine && (a.endLine ?? a.startLine) === (b.endLine ?? b.startLine);
-/** Meaningful title words two titles share. */
-const sharedTitleWords = (a: string, b: string): number => { const y = titleTokens(b); let n = 0; for (const word of titleTokens(a)) if (y.has(word)) n++; return n; };
-/** Two reports of one sink under different labels need this many title words in common on the very same lines. */
-export const SAME_SINK_SHARED_WORDS = 3;
-export const SAME_SINK_TITLE_SIMILARITY = 0.2;
+/** Title similarity two findings with a shared CWE need. */
+export const SAME_CWE_TITLE_SIMILARITY = 0.5;
+/** Title similarity two findings need when either has no CWE to compare. */
+export const NO_CWE_TITLE_SIMILARITY = 0.6;
 
-/** Same flaw: same file, same category (or a shared CWE), overlapping lines, or near lines with alike titles. */
-export function sameFlaw(a: SimilarityInput, b: SimilarityInput, options: { minOverlapTitle?: number; nearWithoutTitle?: boolean } = {}): boolean {
-  if (!a.location || !b.location || a.location.path !== b.location.path) return false;
-  const sameCategory = comparableCategory(a) === comparableCategory(b);
-  if (!sameCategory) {
-    const cb = cwesOf(b);
-    if (![...cwesOf(a)].some(n => cb.has(n))) {
-      // One sink filed under two categories and two different CWEs ("hard-coded token" and "predictable token" on the same
-      // line). Only the very same lines, narrow enough to be one statement or handler, and titles that name the same
-      // things: anything less stays two findings.
-      return sameRange(a.location, b.location) && span(a.location) <= WIDE_RANGE
-        && sharedTitleWords(a.title, b.title) >= SAME_SINK_SHARED_WORDS && titleSimilarity(a.title, b.title) >= SAME_SINK_TITLE_SIMILARITY;
-    }
-  }
-  const similarity = titleSimilarity(a.title, b.title);
-  if (linesWithin(a.location, b.location, 0)) {
-    // Overlapping lines in one category are one flaw, however the two reports word it. A cited range wider than a
-    // handler (a whole file, a long block) overlaps many flaws, so then the titles must agree too.
-    const wide = span(a.location) > WIDE_RANGE || span(b.location) > WIDE_RANGE;
-    return similarity >= Math.max(options.minOverlapTitle ?? 0, wide ? WIDE_RANGE_TITLE_SIMILARITY : 0);
-  }
-  return linesWithin(a.location, b.location, NEAR_LINE_GAP) && (options.nearWithoutTitle === true || similarity >= NEAR_TITLE_SIMILARITY);
+const PREPOSITION = /\b(?:via|through|using|in|from|at|by|on|with)\b/gi;
+/** The meaningful words after the last "via / in / through ..." of a title: what it names as the parameter or place. */
+function tailTokens(title: string): Set<string> {
+  const parts = title.split(PREPOSITION);
+  return parts.length > 1 ? titleTokens(parts[parts.length - 1]!) : new Set();
+}
+
+/** What is compared about one finding, worked out once. */
+export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string> }
+export function prepareFlaw(input: SimilarityInput): PreparedFlaw {
+  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title) };
+}
+const jaccard = <T,>(x: ReadonlySet<T>, y: ReadonlySet<T>): number => {
+  if (!x.size || !y.size) return 0;
+  let shared = 0;
+  for (const word of x) if (y.has(word)) shared++;
+  return shared / (x.size + y.size - shared);
+};
+const disjoint = <T,>(x: ReadonlySet<T>, y: ReadonlySet<T>): boolean => { for (const word of x) if (y.has(word)) return false; return true; };
+
+/** The same flaw, from findings prepared once (the form a big merge uses). */
+export function sameFlawPrepared(a: PreparedFlaw, b: PreparedFlaw): boolean {
+  const left = a.input.location, right = b.input.location;
+  if (!left || !right || left.path !== right.path || !linesWithin(left, right, 0)) return false;
+  if (a.category !== b.category) return false;
+  const bothCwe = a.cwes.size > 0 && b.cwes.size > 0;
+  if (bothCwe && disjoint(a.cwes, b.cwes)) return false;
+  if (a.tail.size > 0 && b.tail.size > 0 && disjoint(a.tail, b.tail)) return false;
+  const similarity = jaccard(a.tokens, b.tokens);
+  return similarity >= (bothCwe ? SAME_CWE_TITLE_SIMILARITY : NO_CWE_TITLE_SIMILARITY);
+}
+
+/** Same flaw: see the rules at the top of this file. */
+export function sameFlaw(a: SimilarityInput, b: SimilarityInput, _options: { minOverlapTitle?: number; nearWithoutTitle?: boolean } = {}): boolean {
+  return sameFlawPrepared(prepareFlaw(a), prepareFlaw(b));
 }

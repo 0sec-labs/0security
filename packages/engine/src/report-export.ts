@@ -1,13 +1,14 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { withoutNonFindings, type ScanReport } from "./shared/index.js";
+import { withCountsOfReportable, type ScanReport } from "./shared/index.js";
 import { formatMarkdown } from "./report-formatters/markdown.js";
 import { formatHtml } from "./report-formatters/html.js";
-import { formatSarif } from "./report-formatters/sarif.js";
+import { formatSarif, type SarifOptions } from "./report-formatters/sarif.js";
 import { formatDefectDojo } from "./report-formatters/defectdojo.js";
 import { generatePdfReport } from "./report-formatters/pdf.js";
 
+export type { SarifOptions };
 export const REPORT_EXPORT_FORMATS = ["json", "markdown", "html", "sarif", "pdf", "defectdojo"] as const;
 export type ReportExportFormat = typeof REPORT_EXPORT_FORMATS[number];
 export interface ReportExport { body: Uint8Array; contentType: string; filename: string }
@@ -20,10 +21,10 @@ export function isReportExportFormat(value: unknown): value is ReportExportForma
   return typeof value === "string" && REPORT_EXPORT_FORMATS.includes(value as ReportExportFormat);
 }
 /** Transport-independent bytes using the same serializers as CLI report output. */
-export async function exportReport(input: ScanReport, format: ReportExportFormat, name = "0-report"): Promise<ReportExport> {
+export async function exportReport(input: ScanReport, format: ReportExportFormat, name = "0-report", options: SarifOptions = {}): Promise<ReportExport> {
   if (!isReportExportFormat(format)) throw new Error("Unsupported report export format.");
-  // A record that says nothing was found is not a finding; no format lists or counts it.
-  const report = withoutNonFindings(input);
+  // A dismissed record (false positive, accepted risk, suppressed) is listed with its status but not counted.
+  const report = withCountsOfReportable(input);
   const [contentType, extension] = metadata[format];
   const filename = `${name.replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^\.+/, "").slice(0, 120) || "0-report"}.${extension}`;
   if (format === "pdf") {
@@ -35,6 +36,6 @@ export async function exportReport(input: ScanReport, format: ReportExportFormat
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
   const text = format === "json" ? JSON.stringify(report, null, 2)
-    : format === "markdown" ? formatMarkdown(report) : format === "html" ? formatHtml(report) : format === "defectdojo" ? formatDefectDojo(report) : formatSarif(report);
+    : format === "markdown" ? formatMarkdown(report) : format === "html" ? formatHtml(report) : format === "defectdojo" ? formatDefectDojo(report) : formatSarif(report, options);
   return { body: new TextEncoder().encode(text), contentType, filename };
 }

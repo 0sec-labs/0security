@@ -48,10 +48,22 @@ describe("findings export --scan with a batched scan", () => {
     expect(result.json.findings.map((item: { title: string }) => item.title).sort()).toEqual(["Open redirect", "Stored XSS in the page"]);
     expect(result.json.summary.totalFindings).toBe(2);
   });
-  it("also accepts the id of one batch's thread", async () => {
-    const result = await run({ scan: "thread-2" });
-    expect(process.exitCode).toBe(0);
-    expect(result.json.findings).toHaveLength(2);
+  it("maps the id of one batch's thread to its whole scan, as scan --coverage and --resume do", async () => {
+    for (const thread of ["thread-1", "thread-2"]) {
+      const result = await run({ scan: thread });
+      expect(process.exitCode).toBe(0);
+      expect(result.json.findings.map((item: { title: string }) => item.title).sort()).toEqual(["Open redirect", "Stored XSS in the page"]);
+    }
+  });
+  it("keeps every finding with --no-dedupe", async () => {
+    const result = await run({ scan: scanId, dedupe: false });
+    expect(result.json.findings).toHaveLength(3);
+  });
+  it("names what a merge absorbed instead of hiding it", async () => {
+    const result = await run({ scan: scanId, format: "sarif" });
+    const merged = result.json.runs[0].results.find((item: { properties: { mergedFindingIds?: string[] } }) => item.properties.mergedFindingIds);
+    expect(merged.message.text).toContain("Also reported as: Stored XSS in the page");
+    expect(merged.properties.mergedFindingIds).toHaveLength(1);
   });
   it("names the valid ids when the id is unknown", async () => {
     const result = await run({ scan: "scan-nope" });
