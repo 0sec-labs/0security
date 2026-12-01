@@ -114,7 +114,7 @@ describe("owner-managed teammate accounts", () => {
     const path = defaultTeamConfigPath(workspace, stateRoot);
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600); expect(readFileSync(path, "utf8")).not.toContain("disposable teammate secret");
     const list = await handleTeamSetupRequest({ method: "GET", ...req }, new URL("/api/team/users", origin), service, async () => null);
-    expect(list!.data).toEqual({ users: [{ userId: "alex", displayName: "Alex", role: "owner" }, { userId: "morgan", displayName: "Morgan", role: "editor" }], seats: { used: 2, allowed: 5, source: "free", state: "none", atLimit: false } });
+    expect(list!.data).toEqual({ users: [{ userId: "alex", displayName: "Alex", role: "owner" }, { userId: "morgan", displayName: "Morgan", role: "editor" }], seats: { used: 2, allowed: 10, source: "license", state: "valid", atLimit: false } });
     expect(JSON.stringify(list!.data)).not.toContain("Hash");
     const reloaded = new TeamAuth({ configPath: path, origin }); expect((await reloaded.login({ userId: "morgan", password: "disposable teammate secret" })).user.role).toBe("editor");
   });
