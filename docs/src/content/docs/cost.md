@@ -105,20 +105,25 @@ A budget below the full cost is useful: entry points are reviewed first, so a sm
 - `--batch-ceiling <usd>` is the most one batch may spend, so a runaway batch cannot drain the pool. The default is half of `--budget`, less with higher `--concurrency`. A batch that stops at its ceiling is reported as such, and the report says to add `--batch-ceiling` to let it spend more. In the WebGoat rehearsal, the resumed command stopped at a $1 ceiling with $0.02 of the $3 budget unspent.
 - A scan that did not review everything exits with code 3 and keeps its findings. The last line says so, for example `Exit 3 = partial: ... 9 of 58 batches are not reviewed`, and prints the command that continues it, such as `0security scan . --resume scan-f9e631c5`. Exit code 0 means every batch was reviewed. Any other code is a failure.
 - `--resume latest` (or a scan id) runs only the batches that were not reviewed. Batches already reviewed are not paid for again. Give `--budget` again: it applies to the resumed run.
-- `--timeout` limits the whole run in seconds. `--batch-timeout` limits one batch, default 900 seconds.
+- `--timeout` limits the whole run in seconds and is used exactly as given. Without it, the limit is the larger of 3600 seconds and the number of batches times 120 seconds divided by `--concurrency`, and the scan prints it at the start. `--batch-timeout` limits one batch, default 900 seconds.
+- The last line of a partial batched scan is the exact command that continues it. A single-thread scan that stops partway has no such command.
 - A budget is a soft limit: a request already running can pass it. Set a hard cap at your model provider.
 - If the model has no known price, the usage line says cost unknown and the budget cannot bound spend. Use `--timeout` and a provider limit instead.
 
 ### When a run stops
 
-Read the line that starts with `N of M batches reviewed. Stopped by`.
+Read the line that starts with `N of M batches reviewed. Stopped by`. One status drives that line, the JSON report (`coverage.stopStatus`) and the summary of every format. There are six:
 
-- Stopped by the time limit: no money is the problem. Run the resume command again. Without `--timeout`, the limit grows with the number of batches, so a first run of 35,000 to 40,000 lines should not need a resume for time; an explicit `--timeout 1800` can still cut it short.
-- Stopped by the budget (`Add --budget <usd> to allow more spend`): raise `--budget` on the resume if you want the rest, or accept the partial result. Entry points were reviewed first.
-- Stopped by a batch ceiling (`Add --batch-ceiling <usd>`): the pool still has money. Raise `--batch-ceiling` on the resume.
-- Stopped by a provider error such as a dropped connection: resume. Failed batches are retried.
+- `completed`: every batch was reviewed. Exit code 0.
+- `budget_exhausted` (`Add --budget <usd> to allow more spend`): raise `--budget` on the resume if you want the rest, or accept the partial result. Entry points were reviewed first. A budget too small for one batch also reports this.
+- `ceiling_stop` (`Add --batch-ceiling <usd>`): a batch reached its own ceiling while the pool still had money. Raise `--batch-ceiling` on the resume.
+- `timed_out`: the clock stopped it, not the money. The line names the limit, the batches reviewed and remaining, and the resume command. Without `--timeout` the limit grows with the number of batches, so a first run of 35,000 to 40,000 lines should not need a resume for time; an explicit `--timeout 1800` can still cut it short.
+- `failed`: batches failed, for example on a dropped connection. Resume; failed batches are retried.
+- `interrupted`: you sent SIGINT or SIGTERM. The scan cancels its threads, writes the partial report, stops its console, prints one `resume with:` line and exits 130 (SIGINT) or 143 (SIGTERM). Batches that were running stay pending. A second signal takes the older, faster shutdown path.
 
-Concurrency changes the time more than the cost. See [Running batches in parallel](/findings/#running-batches-in-parallel) for earlier runs at concurrency 3, 6 and 8. They were single runs on a machine whose load changed, so they do not prove a speed-up.
+A partial scan exits 3. An interrupted one exits 130 or 143, not 3.
+
+Concurrency changes the time more than the cost. With `--concurrency` above 1 the scan adapts: after 3 transient failures among the last 6 attempts it runs one batch fewer at a time, and after 4 reviewed batches in a row it adds one back. A rate-limit hint from the provider (`Retry-After`) lengthens the wait. The default concurrency stays 1. See [Running batches in parallel](/findings/#running-batches-in-parallel) for earlier runs at concurrency 3, 6 and 8. They were single runs on a machine whose load changed, so they do not prove a speed-up.
 
 ## What the numbers do not tell you
 
@@ -126,5 +131,8 @@ Concurrency changes the time more than the cost. See [Running batches in paralle
 - No audit of a large project has been measured. Scaling these rates to 60 million lines gives roughly $3,000 and 40 days at concurrency 3. That is arithmetic, not a measurement. It shows that time limits a full audit before money does, so audit only the repositories that need it.
 - Precision was sampled, recall was not measured. On random samples of findings from deliberately vulnerable repositories, 76 to 96 percent held up when read by hand. Those repositories are full of planted bugs, so expect lower on real code. On spring-petclinic and gson, none of the model findings read by hand was a misread, and none was confirmed as a true positive. Of 20 scanner leads read by hand, none was real.
 - A budget is a soft limit. A request already running can push the cost past it. Use a limit at your model provider for a hard cap.
+- The adaptive concurrency thresholds (3 failures in 6 attempts, 4 successes) are not tuned.
+- The new default time limit and the interrupt handling are tested with stand-ins. A real interrupt against a live console and a real 40,000-line scan from end to end have not been verified.
+- A single-thread scan that stops partway has no resume command, and `findings export` of a single-thread scan does not deduplicate stored rows. Bitbucket output has not been verified against a live instance.
 
 Set `--budget` on every scan, and review the first audit of each repository before you plan the rest.

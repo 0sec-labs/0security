@@ -153,15 +153,15 @@ Step 1: check the size of the work. `--plan` lists the entry points, the batches
 0security scan . --plan
 ```
 
-Step 2: the first command.
+Step 2: the first command. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 120 seconds divided by `--concurrency`, so a first run of this size is not cut off while it makes progress. With `--concurrency` above 1, the scan lowers the concurrency by one after 3 transient failures among the last 6 attempts, and raises it again after 4 reviewed batches in a row.
 
 ```bash
 0security scan . --batches on --concurrency 3 --budget 6 --format json -o first.json
 ```
 
-Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 and a last line that starts `Spent ... Exit 3 = partial` mean the scan did not fail but covers only the batches it reviewed. Any other exit code is a failure. The line before it says why it stopped (time limit, budget or batch ceiling). See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
+Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 means the scan did not fail but covers only the batches it reviewed. The last line of a partial batched scan is the exact command that continues it; copy it. Exit code 130 (SIGINT) or 143 (SIGTERM) means you interrupted the scan: it wrote a partial report and printed one `scan interrupted ... resume with: <command>` line. Any other non-zero exit code is a failure. The line before says why it stopped: the time limit, the budget, a batch ceiling, a failed batch or an interrupt. See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
 
-Step 4: the resume command. A first run of 35,000 to 40,000 lines often needs one or two:
+Step 4: the resume command, if the last line gave you one. A first run of 35,000 to 40,000 lines may need none or one:
 
 ```bash
 0security scan . --resume latest --batches on --concurrency 3 --budget 6 --format json -o second.json
@@ -196,10 +196,12 @@ On random samples from deliberately vulnerable repositories we measured 76 to 96
 
 ### What 0 does not do yet
 
-- Totals can differ between outputs (the console line, the JSON and the SARIF file) until the change that unifies the counts lands. Compare findings, not the totals.
-- Duplicates can survive deduplication, so the same issue may appear twice with different wording.
 - Bitbucket support has not been verified against a live Bitbucket instance.
-- A run on a large repository is usually partial on the first command. That is normal, but check it as in step 3.
+- A single-thread scan (without `--batches on`) that stops partway has no resume command. Use `--batches on` for a large repository.
+- `findings export` of a single-thread scan reads stored rows and does not deduplicate them.
+- Adaptive concurrency uses fixed thresholds that have not been tuned.
+- Real interrupt signals against a live console, and a full 40,000-line scan from end to end, have not been verified. The tests call no model.
+- A run on a large repository can still be partial on the first command, for example at the budget. That is normal, but check it as in step 3.
 
 ## Limits
 
