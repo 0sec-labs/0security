@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
+import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import { renderDoctor, runDoctor } from "../bitbucket/doctor.js";
 import { reviewPullRequest } from "../bitbucket/review.js";
 import { fileState } from "../bitbucket/runner.js";
@@ -26,6 +27,9 @@ function positive(name: string, value: string | undefined, fallback: number): nu
 }
 
 function setup(options: CommonOptions) {
+  // `review` and `watch` are the paid native Bitbucket integration. `doctor` only reads, so it stays open.
+  const refusal = bitbucketNativeRefusal();
+  if (refusal) throw new UsageError(refusal);
   const name = options.platform ?? "";
   if (!Object.hasOwn(PLATFORMS, name)) throw new UsageError("--platform must be cloud or dc.");
   const platform = PLATFORMS[name as PlatformName];
@@ -55,7 +59,7 @@ interface DoctorFlags { platform?: string; repo?: string; url?: string; checkout
 
 /** `0 sentinels bitbucket review` and `watch`: review Bitbucket pull requests from your own machine, no hosted service. */
 export function registerSentinelsBitbucketCommands(group: Command): void {
-  const bitbucket = group.command("bitbucket").description("Review Bitbucket pull requests from this machine (Cloud and Data Center)");
+  const bitbucket = group.command("bitbucket").description("Review Bitbucket pull requests from this machine (Cloud and Data Center; paid, needs the bitbucket-native license)");
   const common = (command: Command): Command => command
     .requiredOption("--platform <platform>", "cloud or dc (Data Center)")
     .requiredOption("--repo <repo>", "workspace/repo on Cloud, PROJECT/repo on Data Center")

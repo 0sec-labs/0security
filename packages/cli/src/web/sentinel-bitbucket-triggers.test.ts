@@ -6,7 +6,7 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSecurityWorkflowTemplate } from "@0/engine/shared";
 import { SecurityWorkflowStore, SentinelStore } from "@0/engine/storage";
 import { BitbucketClient, type PullRequest } from "../bitbucket/client.js";
@@ -14,6 +14,7 @@ import { cloudPr, dcPr, startFakeBitbucket, type FakeBitbucket } from "../bitbuc
 import type { ReviewRunner } from "../bitbucket/review.js";
 import type { Reviewer, ReviewerSettings } from "../bitbucket/service.js";
 import { configureAudit } from "./audit.js";
+import { applyTestLicense, makeTestLicense } from "./__fixtures__/test-license.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets } from "./signed-webhook.js";
 import { WebSentinelService } from "./sentinels.js";
 
@@ -29,7 +30,12 @@ const fixture = (name: string) => readFileSync(new URL(`../__fixtures__/bitbucke
 const hex = (body: string, secret: string) => createHmac("sha256", secret).update(body).digest("hex");
 const DIFF = ["diff --git a/app/db.py b/app/db.py", "--- a/app/db.py", "+++ b/app/db.py", "@@ -1,2 +1,3 @@", " import os", "+run(name)", " end", ""].join("\n");
 
+// The Bitbucket trigger is the paid native integration (bitbucket-native). Every test runs licensed unless it changes that itself.
+let restoreLicense: () => void = () => undefined;
+beforeEach(() => { restoreLicense = applyTestLicense(["bitbucket-native"]); });
+
 afterEach(async () => {
+  restoreLicense();
   configureAudit(null);
   clock = Date.parse("2026-03-02T10:00:00Z");
   for (const service of services.splice(0)) await service.dispose();
@@ -385,5 +391,65 @@ describe("signed webhook deliveries", () => {
     const id = (await h.create({ ...cloudSettings, repo: "workspace/repo" }, false)).data.trigger.id as string;
     expect(await h.service.deliverSignedWebhook(id, { key: "id-1", fields: {}, eventKey: "pullrequest:created", payload: JSON.parse(fixture("cloud-pullrequest-created.json")) })).toBe(false);
     expect(h.scans).toHaveLength(0);
+  });
+});
+
+describe("bitbucket-native licensing of the trigger", () => {
+  const dayMs = 86_400_000;
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const setKey = (features: string[] | null, expiresInDays = 30) => {
+    restoreLicense();
+    if (features === null) { delete process.env.ZERO_LICENSE; restoreLicense = () => undefined; return; }
+    restoreLicense = applyTestLicense(features, { expires: iso(Date.now() + expiresInDays * dayMs), issuedAt: iso(Date.now() - 400 * dayMs) });
+  };
+  async function open() {
+    const { fake, h } = await withFake("bitbucket-cloud");
+    fake.pullRequests.push(cloudPr(1));
+    const trigger = (await h.create(cloudSettings)).data.trigger.id as string;
+    await h.tick(0);
+    fake.pullRequests.push(cloudPr(2));
+    return { fake, h, trigger };
+  }
+
+  it("without a key, blocks the trigger with a message that names the feature and the enterprise page, reviews nothing and posts nothing", async () => {
+    const { fake, h, trigger } = await open();
+    setKey(null);
+    await h.tick(1);
+    expect(h.scans).toEqual([]);
+    expect(h.trigger(trigger)).toMatchObject({ lastStatus: "blocked", lastError: expect.stringMatching(/bitbucket-native: The native Bitbucket integration needs an enterprise license[\s\S]*https:\/\/0\.security\/enterprise\//) });
+    expect(fake.requests.filter(r => r.method !== "GET")).toEqual([]);
+  });
+  it("a key that lacks the name or is forged blocks the same way", async () => {
+    const { h, trigger } = await open();
+    setKey(["rbac"]);
+    await h.tick(1);
+    expect(h.trigger(trigger)).toMatchObject({ lastStatus: "blocked", lastError: expect.stringContaining("does not include") });
+    restoreLicense();
+    restoreLicense = () => undefined;
+    process.env.ZERO_LICENSE = makeTestLicense(["bitbucket-native"]).token.replace(/.$/, c => (c === "A" ? "B" : "A"));
+    await h.tick(1);
+    expect(h.trigger(trigger)).toMatchObject({ lastStatus: "blocked", lastError: expect.stringContaining("not valid") });
+    expect(h.scans).toEqual([]);
+  });
+  it("a licensed key reviews; one in its grace still reviews; one past grace blocks naming the expiry", async () => {
+    const { h, trigger } = await open();
+    await h.tick(1);
+    expect(h.scans.map(pr => pr.id)).toEqual([2]);
+    setKey(["bitbucket-native"], -5);
+    await h.tick(1);
+    expect(h.trigger(trigger).lastStatus).not.toBe("blocked");
+    setKey(["bitbucket-native"], -40);
+    await h.tick(1);
+    expect(h.trigger(trigger)).toMatchObject({ lastStatus: "blocked", lastError: expect.stringMatching(/expired on \d{4}-\d{2}-\d{2}/) });
+  });
+  it("a trigger that was blocked reviews once a key is installed, without re-recording old pull requests", async () => {
+    const { h, trigger } = await open();
+    setKey(null);
+    await h.tick(1);
+    expect(h.scans).toEqual([]);
+    setKey(["bitbucket-native"]);
+    await h.tick(1);
+    expect(h.scans.map(pr => pr.id)).toEqual([2]);
+    expect(h.trigger(trigger).lastStatus).toBe("reviewed");
   });
 });

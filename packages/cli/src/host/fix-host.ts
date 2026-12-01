@@ -1,4 +1,5 @@
 import { UsageError } from "../commands/output.js";
+import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import { GitHubHost } from "./github.js";
 import { BitbucketHost } from "./bitbucket.js";
 import { type Host, type HostOptions } from "./index.js";
@@ -59,5 +60,8 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
   }
   const parts = repository.replace(/\.git$/, "").split("/");
   if (parts.length !== 2 || !parts.every(part => /^(?!\.{1,2}$)[A-Za-z0-9._~-]{1,200}$/.test(part))) throw new UsageError("Invalid Bitbucket origin repository.");
+  // Opening and updating fix pull requests on Bitbucket is the paid native integration (bitbucket-native). GitHub fix pull requests stay free.
+  const refusal = bitbucketNativeRefusal();
+  if (refusal) throw new UsageError(refusal);
   return new BitbucketHost({ platform: wanted, owner: parts[0]!, repo: parts[1]!, token: env.BITBUCKET_TOKEN ?? "", ...(wanted === "bitbucket-dc" ? { baseUrl: base } : {}), git: safeGit, ...(options.fetch ? { fetch: options.fetch } : {}) });
 }

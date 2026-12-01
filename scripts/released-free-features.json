@@ -1,5 +1,5 @@
 {
-  "description": "Features that shipped free in a release and stay free. No file listed under a feature may call a license gate. The promise is stated in the README of the folder that holds the license gates. Adding an entry is cheap; removing or narrowing one is a public change to that promise and needs a changelog entry and an edit to that README in the same commit.",
+  "description": "Features that shipped free in a release and stay free. No file listed under a feature may call a license gate. The promise is stated in the README of the folder that holds the license gates. Adding an entry is cheap; removing or narrowing one is a public change to that promise and needs a changelog entry and an edit to that README in the same commit. Removed so far: bitbucket-review (free v0.45.0 to v0.47.0; now behind the bitbucket-native license feature, see the changelog).",
   "asOf": "v0.46.0",
   "features": [
     { "id": "scan", "since": "v0.42.0", "summary": "Scans and the CLI scan command", "paths": ["packages/cli/src/commands/scan.ts"] },
@@ -13,7 +13,6 @@
     { "id": "code-insights", "since": "v0.42.0", "summary": "Bitbucket Code Insights reports", "paths": ["packages/cli/src/code-insights.ts"] },
     { "id": "evidence-verify", "since": "v0.45.0", "summary": "Evidence bundle and signature verification", "paths": ["packages/cli/src/commands/evidence.ts", "packages/cli/src/commands/evidence-signature.ts"] },
     { "id": "audit-verify", "since": "v0.45.0", "summary": "Audit log chain verification. The same file holds the proof export and retention flags and the audit export command, whose gates are the only ones allowed in it.", "paths": ["packages/cli/src/commands/audit-log.ts"], "allowedGates": ["auditProofRefusal", "auditPruneRefusal", "auditExportRefusal"] },
-    { "id": "bitbucket-review", "since": "v0.45.0", "summary": "Bitbucket pull request review and webhook listener", "paths": ["packages/cli/src/bitbucket", "packages/cli/src/commands/sentinels-bitbucket.ts"] },
     { "id": "jira-export", "since": "v0.46.0", "summary": "Jira export", "paths": ["packages/cli/src/jira"] },
     { "id": "bitbucket-pipe", "since": "v0.46.0", "summary": "Bitbucket Pipelines pipe", "paths": ["ci/bitbucket-pipe/pipe.sh"] }
   ]

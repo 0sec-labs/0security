@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
+import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
@@ -69,6 +69,16 @@ export type { DsseEnvelope };
 export function policyDistributionRefusal(): string | null {
   if (hasFeature("policy-distribution")) return null;
   return requireFeature("policy-distribution") ?? "Central policy distribution needs an enterprise license with the policy-distribution entitlement.";
+}
+
+/**
+ * The native Bitbucket integration (bitbucket-native entitlement, honoured by the CLI): the pull request review trigger and
+ * fix pull requests on Bitbucket. Null when allowed, else the message to show. Memoised like hasFeature; request handlers and
+ * poll loops call it often. The free Bitbucket Pipe, 0 scan and Code Insights upload never call it.
+ */
+export function bitbucketNativeRefusal(): string | null {
+  if (hasFeature("bitbucket-native")) return null;
+  return licenseBitbucketNativeRefusal(process.env, new Date());
 }
 
 /** True when the license in the process environment unlocks SAML sign-in. */

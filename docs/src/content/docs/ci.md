@@ -847,6 +847,8 @@ This has been tested only against a stand-in server on this machine that answers
 
 ## Review Bitbucket pull requests on your own machine
 
+The pull request review in this section is part of the paid native Bitbucket integration (the `bitbucket-native` feature of an enterprise license; see [Free and paid](/server-mode/#free-and-paid)). It was free through v0.47.0. Without a key, `review` and `watch` refuse with a message that names the feature and https://0.security/enterprise/; `doctor` stays free. Everything above this section stays free and needs no key: the Bitbucket Pipe, the Pipelines and Jenkins templates, `0 scan` in your own pipeline and the Code Insights upload.
+
 `0security sentinels bitbucket` reviews Bitbucket pull requests from a machine you run, on Bitbucket Cloud and Data Center. It needs no hosted service and no pipeline. Run `watch` to review pull requests as they open or change, or `review` for one. Run `doctor` first to check your setup.
 
 Each review scans only the files the pull request changes. It then publishes a Code Insights report for the head commit, keeps one summary comment up to date, and adds up to ten inline comments on changed lines.

@@ -4765,7 +4765,7 @@ Review Bitbucket pull requests from this machine (Cloud and Data Center).
 
 Subcommands: [review](#sentinels-bitbucket-review) · [watch](#sentinels-bitbucket-watch) · [doctor](#sentinels-bitbucket-doctor).
 
-Both commands scan what a pull request changes, publish a Code Insights report and keep one summary comment up to date. See [Review Bitbucket pull requests on your own machine](/ci/#review-bitbucket-pull-requests-on-your-own-machine).
+The review commands are part of the paid native Bitbucket integration (the `bitbucket-native` license feature); `doctor` is free. Both review commands scan what a pull request changes, publish a Code Insights report and keep one summary comment up to date. See [Review Bitbucket pull requests on your own machine](/ci/#review-bitbucket-pull-requests-on-your-own-machine).
 
 #### sentinels bitbucket doctor
 

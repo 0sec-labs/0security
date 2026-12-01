@@ -173,6 +173,8 @@ The old secret works for 5 minutes, so you can update GitHub without losing deli
 
 ### Bitbucket pull request trigger
 
+The `bitbucket-pr` trigger is part of the paid native Bitbucket integration (`bitbucket-native`; see [Free and paid](/server-mode/#free-and-paid)). Without a license key the trigger stays on the Sentinel but does not run: its status reads `blocked` with a message that names the feature and https://0.security/enterprise/. The console and server still start.
+
 A `bitbucket-pr` trigger reviews Bitbucket pull requests on Bitbucket Cloud and Data Center. It runs the same review as [`0security sentinels bitbucket`](/ci/#review-bitbucket-pull-requests-on-your-own-machine). It scans only the files the pull request changes, publishes a Code Insights report, keeps one summary comment up to date and adds inline comments on changed lines. Each review is recorded in the Sentinel's activity as one run. The scan has its own spend limit and starts no model turn in the Sentinel's thread.
 
 Set the token in an environment variable on the machine that runs 0, and name that variable in the trigger. The trigger stores the name, never the token. The name must start with `BITBUCKET_`. The default is `BITBUCKET_TOKEN`. The scan does not see that variable.

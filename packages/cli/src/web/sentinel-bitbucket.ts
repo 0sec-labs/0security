@@ -9,6 +9,7 @@
  */
 import type { SentinelStore } from "@0/engine/storage";
 import type { Sentinel, SentinelActivation, SentinelBitbucketPrConfig, SentinelTrigger } from "@0/engine/shared";
+import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import type { PullRequest } from "../bitbucket/client.js";
 import { reviewPullRequest, type ReviewOutcome } from "../bitbucket/review.js";
 import { createReviewer, type Reviewer, type ReviewerSettings } from "../bitbucket/service.js";
@@ -51,6 +52,9 @@ export function reviewerSettings(config: SentinelBitbucketPrConfig, token: strin
 export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: DeliveredPullRequest): Promise<BitbucketRunResult> {
   const config = deps.trigger.bitbucket;
   if (!config) return { lastStatus: "blocked", lastError: "The trigger has no Bitbucket settings." };
+  // The review trigger is the paid native integration. Unlicensed, it stays visible on the Sentinel with this message and the server keeps running.
+  const refusal = bitbucketNativeRefusal();
+  if (refusal) return { lastStatus: "blocked", lastError: refusal };
   const token = ((deps.env ?? process.env)[config.tokenEnv] ?? "").trim();
   if (!token) return { lastStatus: "blocked", lastError: `Set ${config.tokenEnv} on the machine that runs 0 to a token that can read pull requests, write comments and write Code Insights.` };
   let reviewer: Reviewer;

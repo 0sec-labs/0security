@@ -40,6 +40,7 @@ export type { HistoryAction, IngestFormat, IngestLabels, OrgRow, OrgSummary, Par
 export { AUDIT_FEATURES, auditExportRefusal, auditProofRefusal, auditPruneRefusal, siemPushRefusal } from "./audit/index.js";
 export { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive } from "./audit/chain.js";
 export type { AuditChainSource, ProofExport, ProofExportRequest, PruneOutcome, PruneRequest } from "./audit/chain.js";
+export { BITBUCKET_FREE_NOTE, BITBUCKET_NATIVE_FEATURE, bitbucketNativeRefusal } from "./bitbucket/index.js";
 export * from "./rbac/index.js";
 export * from "./scim/index.js";
 export type {
