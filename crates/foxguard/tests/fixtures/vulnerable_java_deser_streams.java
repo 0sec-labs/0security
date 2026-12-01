@@ -119,6 +119,32 @@ class Streams {
         return ois.readObject(); // FLAG
     }
 
+    Object catchAllFirst(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("*;!*"));
+        return ois.readObject(); // FLAG
+    }
+
+    Object doubleStarFirst(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("**;!*"));
+        return ois.readObject(); // FLAG
+    }
+
+    Object filterOnReplacedStream(InputStream first, InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(first);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
+        ois = new ObjectInputStream(in);
+        return ois.readObject(); // FLAG
+    }
+
+    Object filterOnDiscardedStream(InputStream in) throws Exception {
+        new ObjectInputStream(in)
+                .setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
+        ObjectInputStream ois = new ObjectInputStream(in);
+        return ois.readObject(); // FLAG
+    }
+
     Object opaqueFilter(InputStream in, ObjectInputFilter custom) throws Exception {
         ObjectInputStream ois = new ObjectInputStream(in);
         ois.setObjectInputFilter(custom);

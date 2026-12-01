@@ -1131,12 +1131,12 @@ impl_rule! {
                                     let dynamic_arg = if is_format {
                                         let mut cursor = args.walk();
                                         let found = args.named_children(&mut cursor).find(|a| {
-                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src)
+                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src, &declared_types)
                                         });
                                         found
                                     } else {
                                         args.named_child(0).filter(|a| {
-                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src)
+                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src, &declared_types)
                                         })
                                     };
                                     if let Some(_first_arg) = dynamic_arg {
@@ -1194,20 +1194,24 @@ const HTML_ENCODER_METHODS: &[&str] = &[
 
 /// True when every operand of `node` is a literal or a call to a known
 /// output encoder, so the written value cannot carry markup.
-fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
+fn is_encoded_or_constant_output(
+    node: tree_sitter::Node,
+    src: &str,
+    types: &std::collections::HashMap<String, String>,
+) -> bool {
     match node.kind() {
         "parenthesized_expression" => node
             .named_child(0)
-            .is_some_and(|inner| is_encoded_or_constant_output(inner, src)),
+            .is_some_and(|inner| is_encoded_or_constant_output(inner, src, types)),
         "binary_expression" => {
             node.child_by_field_name("operator")
                 .is_some_and(|op| &src[op.byte_range()] == "+")
                 && node
                     .child_by_field_name("left")
-                    .is_some_and(|n| is_encoded_or_constant_output(n, src))
+                    .is_some_and(|n| is_encoded_or_constant_output(n, src, types))
                 && node
                     .child_by_field_name("right")
-                    .is_some_and(|n| is_encoded_or_constant_output(n, src))
+                    .is_some_and(|n| is_encoded_or_constant_output(n, src, types))
         }
         "method_invocation" => {
             let name = node
@@ -1215,7 +1219,7 @@ fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
                 .map(|n| &src[n.byte_range()])
                 .unwrap_or("");
             HTML_ENCODER_METHODS.contains(&name)
-                || crate::rules::java_sink_args::is_digits_only_call(node, src)
+                || crate::rules::java_sink_args::is_digits_only_call(node, src, types)
         }
         _ => is_literal(node),
     }

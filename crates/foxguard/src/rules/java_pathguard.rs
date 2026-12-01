@@ -8,9 +8,9 @@
 //! * the path variable `v` is assigned exactly once (its creation) and never
 //!   reassigned;
 //! * a containment test `X.startsWith(Y)` exists where `X` is `v` made
-//!   canonical or normalised (`v.getCanonicalPath()`, `v.toPath().normalize()`,
-//!   `v.toPath().toRealPath()`, ... or a local assigned once from such an
-//!   expression) and `Y` is itself a canonical or normalised path; when the
+//!   canonical (`v.getCanonicalPath()`, `v.toPath().toRealPath()`, ... or a
+//!   local assigned once from such an expression; lexical `normalize()` alone
+//!   does not count) and `Y` is itself a canonical path; when the
 //!   test is on strings, `Y` must also end in a separator (`+ File.separator`),
 //!   or `/srv/data-evil` would pass for `/srv/data`; `Path.startsWith` compares
 //!   components and needs no separator;
@@ -31,13 +31,10 @@ use tree_sitter::Node;
 
 use crate::rules::java_primitives::{args_of, enclosing_scope, text, walk};
 
-/// Methods that resolve `..` and symlinks (or, for `normalize`, `..` lexically).
-const CANONICAL: &[&str] = &[
-    "getCanonicalPath",
-    "getCanonicalFile",
-    "normalize",
-    "toRealPath",
-];
+/// Methods that resolve `..` and symlinks against the file system. `normalize`
+/// is deliberately absent: it is lexical, so a symlink inside the destination
+/// still escapes a `normalize()` check.
+const CANONICAL: &[&str] = &["getCanonicalPath", "getCanonicalFile", "toRealPath"];
 /// Conversions that keep the path a path.
 const PASSTHROUGH: &[&str] = &[
     "toPath",

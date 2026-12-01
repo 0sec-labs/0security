@@ -130,6 +130,21 @@ class WeakGuards {
         }
     }
 
+    // normalize() is lexical: a symlink inside the destination still escapes.
+    void lexicalNormalizeOnly(File dir, String name) throws IOException {
+        File dest = new File(dir, name); // FLAG
+        if (!dest.toPath().normalize().startsWith(dir.toPath().toAbsolutePath().normalize())) {
+            throw new IOException("outside");
+        }
+    }
+
+    void pathsGetNormalizeOnly(String base, String name, Path root) throws IOException {
+        Path p = Paths.get(base, name); // FLAG
+        if (!p.normalize().startsWith(root.normalize())) {
+            throw new IOException("outside");
+        }
+    }
+
     void guardAfterTheUse(File dest, File dir) throws IOException {
         String base = dir.getCanonicalPath();
         new FileInputStream(dest).close(); // FLAG

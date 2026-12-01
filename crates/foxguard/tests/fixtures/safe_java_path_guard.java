@@ -61,8 +61,8 @@ class StrongGuards {
 
     void pathNormalized(File dir, String name) throws IOException {
         File dest = new File(dir, name);
-        Path target = dest.toPath().normalize();
-        Path root = dir.toPath().toAbsolutePath().normalize();
+        Path target = dest.toPath().toRealPath();
+        Path root = dir.toPath().toRealPath();
         if (!target.startsWith(root)) {
             throw new IOException("outside the target directory");
         }
@@ -70,7 +70,7 @@ class StrongGuards {
 
     void pathsGet(String base, String name, Path root) throws IOException {
         Path p = Paths.get(base, name);
-        if (!p.normalize().startsWith(root.normalize())) {
+        if (!p.toRealPath().startsWith(root.toRealPath())) {
             throw new IOException("outside the target directory");
         }
     }

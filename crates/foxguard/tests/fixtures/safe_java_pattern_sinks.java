@@ -40,7 +40,9 @@ class SafePatternSinks {
         writer.print(x);
     }
 
-    void numbers(HttpServletResponse response, int n, List<String> items) throws IOException {
+    void numbers(HttpServletResponse response, int n, List<String> items, String text)
+            throws IOException {
+        response.getWriter().println("length=" + text.length());
         response.getWriter().write(Integer.toString(n));
         response.getWriter().println("count=" + items.size());
         response.getWriter().println("<p>" + Long.toHexString(n) + "</p>");
