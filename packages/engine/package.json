@@ -35,7 +35,8 @@
   },
   "scripts": {
     "generate-skills": "node scripts/generate-skills-manifest.mjs",
-    "build": "node scripts/generate-skills-manifest.mjs && tsc && node scripts/copy-build-assets.mjs",
+    "generate-matchers": "node scripts/generate-matchers-manifest.mjs",
+    "build": "node scripts/generate-skills-manifest.mjs && node scripts/generate-matchers-manifest.mjs && tsc && node scripts/copy-build-assets.mjs",
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",

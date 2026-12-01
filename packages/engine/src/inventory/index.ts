@@ -11,10 +11,12 @@ import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readSync } f
 import { extname, join } from "node:path";
 import { isIgnored, parseGitignore, type IgnoreRule } from "./gitignore.js";
 import { isEntryPointKind, LINE_MATCHERS, PATH_MATCHERS, SOURCE_EXTENSIONS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
+import { loadMatcherFile, loadRepoMatchers } from "./schema.js";
 
 export { isEntryPointKind, UNIT_KINDS, type UnitKind } from "./matchers.js";
 export { parseGitignore, isIgnored } from "./gitignore.js";
 export { javaModuleResolver, javaPackageOf, type BuildModule, type ModuleKind } from "./modules.js";
+export { compileSafeRegex, formatProposedMatchersYaml, loadMatcherFile, loadRepoMatchers, parseMatcherConfig, type CompiledMatchers, type MatcherConfigSpec } from "./schema.js";
 
 export interface InventoryUnit {
   /** A hash of the kind, path, line and name: the same code gives the same id. */
@@ -41,6 +43,10 @@ export interface InventoryOptions {
   only?: ReadonlySet<string>;
   /** Total bytes read for matching; the rest of the files are not read (default 96 MiB). */
   maxTotalBytes?: number;
+  /** Explicit operator-owned matcher file (YAML or JSON) merged after built-in matchers. */
+  matchersFile?: string;
+  /** Opt in to loading `.0/matchers.{yaml,yml,json}` from the scanned repository. Off by default for untrusted checkouts. */
+  includeRepoMatchers?: boolean;
 }
 
 export interface InventorySummary {
@@ -126,6 +132,15 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   const files = walk(root, { maxFiles, maxFileBytes, ...(options.only ? { only: options.only } : {}) }, summary);
   summary.sourceFiles = files.length;
 
+  const extra = options.matchersFile
+    ? loadMatcherFile(options.matchersFile)
+    : options.includeRepoMatchers
+      ? loadRepoMatchers(root)
+      : undefined;
+  const lineMatchers = extra ? [...LINE_MATCHERS, ...extra.lineMatchers] : LINE_MATCHERS;
+  const pathMatchers = extra ? [...PATH_MATCHERS, ...extra.pathMatchers] : PATH_MATCHERS;
+  const webhookNameRe = extra?.webhookNameRe ?? WEBHOOK_NAME;
+
   const entries: InventoryUnit[] = [];
   const unmatched: string[] = [];
   const dirStats = new Map<string, { files: number; entryPoints: number }>();
@@ -147,14 +162,14 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
       unmatched.push(file.path);
       continue;
     }
-    for (const matcher of PATH_MATCHERS) {
+    for (const matcher of pathMatchers) {
       if (matcher.pathRe.test(file.path)) found.push({ id: unitId(matcher.kind, file.path, undefined, matcher.name), kind: matcher.kind, path: file.path, name: matcher.name });
     }
     const text = readText(join(root, file.path), maxFileBytes);
     bytesLeft -= file.size;
     if (text === undefined) { summary.skipped.unreadable++; unmatched.push(file.path); continue; }
     const lines = text.split(/\r?\n/);
-    const applicable = LINE_MATCHERS.filter(matcher => (!matcher.exts || matcher.exts.includes(ext)) && (!matcher.pathRe || matcher.pathRe.test(file.path)));
+    const applicable = lineMatchers.filter(matcher => (!matcher.exts || matcher.exts.includes(ext)) && (!matcher.pathRe || matcher.pathRe.test(file.path)));
     const counts = new Map<(typeof applicable)[number], number>();
     const stopped = new Set<(typeof applicable)[number]>();
     const seen = new Set<string>();
@@ -169,7 +184,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
         if (!match) continue;
         let kind = matcher.kind;
         const name = matcher.name ? matcher.name(match) : match.slice(1).filter(Boolean).join(" ") || undefined;
-        if (kind === "http-route" && name && WEBHOOK_NAME.test(name)) kind = "webhook";
+        if (kind === "http-route" && name && webhookNameRe.test(name)) kind = "webhook";
         const key = `${kind}:${index + 1}`;
         if (seen.has(key)) continue;
         seen.add(key);
