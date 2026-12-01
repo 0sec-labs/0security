@@ -84,7 +84,7 @@
         "api.keenable.ai"
       ],
       "files": [
-        "packages/engine/src/agent/tools.ts",
+        "packages/engine/src/agent/tools/web-search-exec.ts",
         "packages/engine/src/agent/tools/web-search-parallel.ts",
         "packages/engine/src/agent/tools/web-search-keenable.ts"
       ],
