@@ -21,22 +21,6 @@ fn java_sql_methods_re() -> &'static Regex {
     })
 }
 
-fn java_xxe_factory_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory)\.newInstance\(\)")
-            .expect("static Java XXE factory regex should compile")
-    })
-}
-
-fn java_xxe_secure_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"setFeature\s*\(|setProperty\s*\(|setAttribute\s*\(")
-            .expect("static Java XXE hardening regex should compile")
-    })
-}
-
 fn java_cors_wildcard_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -956,29 +940,59 @@ impl_rule! {
     cwe = Some("CWE-611"),
     description = "XML parser created without disabling external entities (XXE)",
     language = Language::Java,
-    fn check(_self, source, _tree) {
+    fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let factory_pattern = java_xxe_factory_re();
-        let secure_pattern = java_xxe_secure_re();
-
-        // Simple heuristic: if a factory is created but no setFeature is called
-        // in the same file, flag it.
-        if factory_pattern.is_match(source) && !secure_pattern.is_match(source) {
-            for matched in factory_pattern.find_iter(source) {
-                findings.push(make_finding_from_offsets(
-                    _self.id(),
-                    _self.severity(),
-                    _self.cwe(),
-                    "XML parser factory created without disabling external entities — set feature to prevent XXE attacks",
-                    source,
-                    matched.start(),
-                    matched.end(),
-                ));
+        walk_tree(tree.root_node(), source, &mut |node, source| {
+            let Some(kind) = xxe_creation_kind(node, source) else { return };
+            if !java_taint::xxe_creation_unhardened(node, source) {
+                return;
             }
-        }
+            findings.push(make_finding(
+                _self.id(),
+                _self.severity(),
+                _self.cwe(),
+                &format!("{kind} created without a complete XXE fix — disable DOCTYPE (disallow-doctype-decl), set SUPPORT_DTD=false or ACCESS_EXTERNAL_DTD=\"\" on this same object"),
+                node,
+                source,
+            ));
+        });
         findings
 
+    }
+}
+
+/// The XML parser object a node creates, when it is one `java/no-xxe` judges:
+/// a JAXP/StAX factory `newInstance()`, `XMLReaderFactory.createXMLReader()`
+/// or `new SAXReader()` / `new SAXBuilder()`.
+fn xxe_creation_kind(node: tree_sitter::Node<'_>, source: &str) -> Option<&'static str> {
+    const FACTORIES: &[&str] = &[
+        "DocumentBuilderFactory",
+        "SAXParserFactory",
+        "XMLInputFactory",
+        "TransformerFactory",
+        "SchemaFactory",
+    ];
+    let text = |n: tree_sitter::Node<'_>| source.get(n.byte_range()).unwrap_or("");
+    match node.kind() {
+        "method_invocation" => {
+            let name = text(node.child_by_field_name("name")?);
+            let receiver = text(node.child_by_field_name("object")?);
+            let last = receiver.rsplit('.').next().unwrap_or("");
+            if matches!(name, "newInstance" | "newFactory") {
+                FACTORIES.iter().find(|f| **f == last).copied()
+            } else if name == "createXMLReader" && last == "XMLReaderFactory" {
+                Some("XMLReader")
+            } else {
+                None
+            }
+        }
+        "object_creation_expression" => {
+            let ty = text(node.child_by_field_name("type")?);
+            let ty = ty.rsplit('.').next().unwrap_or("");
+            matches!(ty, "SAXReader" | "SAXBuilder").then_some("XML reader")
+        }
+        _ => None,
     }
 }
 
@@ -1949,6 +1963,106 @@ mod precision_tests {
     fn run(rule: &dyn Rule, src: &str) -> Vec<Finding> {
         let tree = parse_file(src, Language::Java).expect("Java fixture should parse");
         rule.check_with_context(src, &tree, &FileContext::default())
+    }
+
+    fn xxe_lines(src: &str) -> Vec<usize> {
+        run(&NoXxe, src).iter().map(|f| f.line).collect()
+    }
+
+    #[test]
+    fn xxe_hardening_before_creation_does_not_count_for_a_local() {
+        let src = r#"class C { void f(DocumentBuilderFactory dbf) throws Exception {
+            dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            dbf = DocumentBuilderFactory.newInstance();
+        } }"#;
+        assert_eq!(xxe_lines(src), vec![3]);
+    }
+
+    #[test]
+    fn xxe_flags_each_unhardened_factory_even_when_another_is_hardened() {
+        let src = r#"class C { void f() throws Exception {
+            DocumentBuilderFactory safe = DocumentBuilderFactory.newInstance();
+            safe.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+            dbf.setProperty("unrelated", "x");
+        } }"#;
+        assert_eq!(xxe_lines(src), vec![4]);
+    }
+
+    #[test]
+    fn xxe_partial_hardening_still_flags() {
+        // batik/OpenRefine style: only one entity feature, or only the StAX
+        // external-entity switch, or secure-processing alone.
+        let src = r#"class C { void f() throws Exception {
+            SAXParserFactory a = SAXParserFactory.newInstance();
+            a.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            XMLInputFactory b = XMLInputFactory.newInstance();
+            b.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+            DocumentBuilderFactory c = DocumentBuilderFactory.newInstance();
+            c.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            XMLInputFactory d = XMLInputFactory.newFactory();
+        } }"#;
+        assert_eq!(xxe_lines(src), vec![2, 4, 6, 8]);
+    }
+
+    #[test]
+    fn xxe_fully_hardened_factories_are_quiet() {
+        let src = r#"class C { void f() throws Exception {
+            DocumentBuilderFactory a = DocumentBuilderFactory.newInstance();
+            a.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            XMLInputFactory b = XMLInputFactory.newInstance();
+            b.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+            TransformerFactory c = TransformerFactory.newInstance();
+            c.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            SAXParserFactory d = SAXParserFactory.newInstance();
+            d.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            d.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            SAXReader r = new SAXReader();
+            r.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        } }"#;
+        assert!(xxe_lines(src).is_empty(), "{:?}", xxe_lines(src));
+    }
+
+    #[test]
+    fn xxe_hardening_in_a_branch_or_helper_does_not_count() {
+        let src = r#"class C {
+            void a(boolean strict) throws Exception {
+                DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+                if (strict) { f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); }
+            }
+            void b() throws Exception {
+                DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+                configure(f);
+            }
+            Object c() throws Exception {
+                return DocumentBuilderFactory.newInstance().newDocumentBuilder();
+            }
+        }"#;
+        assert_eq!(xxe_lines(src), vec![3, 7, 11]);
+    }
+
+    #[test]
+    fn xxe_flags_reader_and_transform_spellings() {
+        let src = r#"class C { void f() throws Exception {
+            XMLReader r = XMLReaderFactory.createXMLReader();
+            SAXReader s = new SAXReader();
+            SchemaFactory sf = SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI);
+            TransformerFactory tf = TransformerFactory.newInstance();
+            tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            SAXBuilder b = new SAXBuilder();
+            b.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        } }"#;
+        assert_eq!(xxe_lines(src), vec![2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn xxe_field_hardened_in_constructor_is_quiet() {
+        let src = r#"class C {
+            private final XMLInputFactory ok = XMLInputFactory.newInstance();
+            private final XMLInputFactory bad = XMLInputFactory.newInstance();
+            C() { ok.setProperty(XMLInputFactory.SUPPORT_DTD, false); }
+        }"#;
+        assert_eq!(xxe_lines(src), vec![3]);
     }
 
     #[test]

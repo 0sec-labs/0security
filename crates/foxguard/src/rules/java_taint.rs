@@ -2616,6 +2616,10 @@ fn is_sanitizer_call(node: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
 /// `super.execute(...)` delegation in a framework subclass, none of which run
 /// SQL. JDBC's `execute` takes one argument (the SQL) or two (SQL plus
 /// auto-generated-keys flag / column indexes / column names).
+pub(crate) fn xxe_creation_unhardened(creation: Node<'_>, source: &str) -> bool {
+    guards::xxe_creation_unhardened(creation, source)
+}
+
 pub(crate) fn is_plausible_jdbc_execute(node: Node<'_>, source: &str) -> bool {
     let arity = call_arguments(node).map_or(0, |args| args.named_child_count());
     if !(1..=2).contains(&arity) {
