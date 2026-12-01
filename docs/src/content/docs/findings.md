@@ -418,7 +418,8 @@ The JSON report has `schemaVersion: 1` and these fields:
 - `status`: `complete`, `partial`, `budget_exhausted`, `timed_out` or `failed`. `partial` means entry points were not reached for a reason other than the budget or time limit. With `--allow-partial`, every early stop is `partial`; `coverage.stoppedBy` says why.
 - With batches: `coverage` (`complete`, `statement`, `entryPoints` and `otherGroups` with `total`, `reviewed`, `pending` and `skipped`, `byKind`, `notReached`, `pendingUnits`) and every batch's `threadIds`.
 - When the scan failed or stopped early: `failure` with a `cause` and a plain `message`, and `error` with the thread's own text. With batches, `coverage.retries` (retries allowed and used, and the cause of each) and `coverage.failures` (the batches that stayed pending, with the cause).
-- `counts` by severity, and the model's closing `summary`.
+- `counts` by severity, and the model's closing `summary`. A finding marked false positive (including the record a scan makes when it looked and found nothing), and a finding accepted or suppressed, stays in `findings` with its `status` and `dismissed: true`, and carries a suppression in SARIF. It is not counted in `counts`, does not fail `--fail-on` and is not annotated by Code Insights. The decision reads the stored status, never the wording of a title: a finding called "No vulnerability disclosure policy" is a finding. `unlocatedFindings` counts findings that cite no file and line.
+- Cost, the same for a scan in batches and a scan in one thread. **`costUsd` is `null` when any thread did not report its cost: `null` is not zero.** Use `costKnown` (a boolean) and `costLowerBoundUsd` (what the threads that did report add up to) instead of treating a missing total as free. The other members: `model`, `partial` (the scan stopped before it reviewed everything), `batches` (`reviewed` of `total`; a scan in one thread is one batch), `budgetUsd` (what the scan could spend) and `spentUsd` (what it has spent in all its runs, `null` when that is not known). `usage` has `costUsd` (the lower bound, exact when `costComplete` is `true`), `inputTokens`, `outputTokens`, `totalTokens` (`tokensComplete` is `false` when a thread reported none) and `threads` (`total`, and how many reported nothing).
 - `warnings`: present when a scan found nothing and its tool calls never named some source files. It lists the files that were not opened. The status stays `complete`: the check reads the commands the model ran, so it can miss a file read by a method it does not recognise. Run the scan again, or use `--passes 2`.
 - `target`: the folder's name, or the git URL without credentials. It is the same on every machine.
 - With `--passes`: `passes` (asked for, finished, failed) and every pass's `threadIds`.
@@ -429,8 +430,16 @@ A finding's `fingerprint` is a hash of its file and first line, so the same plac
 Get the same report later, in any format:
 
 ```bash
-0security findings export --scan <thread id>
+0security findings export --scan <scan id or thread id>
 ```
+
+A scan in batches prints a scan id such as `scan-1a2b3c4d`; `findings export --scan`, `scan --resume` and `scan --coverage` take it, or the id of one of its batch threads, which names the whole scan. Exporting a scan merges the findings of every batch. An id that matches nothing is refused with the scan and thread ids that exist.
+
+SARIF locations are paths relative to the repository, with forward slashes and never an absolute path or the scan's working folder. Every result has a rule id, a level, a message (the description, else the title) and fingerprints. GitHub code scanning needs a location, so a finding that cites no file is left out of the SARIF of `scan` and `findings export` and counted in `runs[0].properties.unlocatedFindings` (and in the JSON and markdown reports). `--sarif-unlocated repo-root` writes it instead at `README.md` line 1, with the result property `syntheticLocation: true`. Line numbers above ten million are dropped.
+
+#### Findings that look like the same flaw
+
+A scan merges two findings only when all of these hold: the same file, overlapping or identical lines, the same category and (when both have one) a shared CWE, alike titles (at least 0.5 similarity with a shared CWE, 0.6 without), and no different parameter or place named after "via", "in" or "through". The place alone never merges two findings, and a different category or CWE never does. The finding that is kept lists the ones it absorbed: `alsoReportedAs` and `mergedFindingIds` in JSON, "Also reported as" in the SARIF message and markdown, and `mergedFindingIds` in the SARIF result properties. `scan --no-dedupe` and `findings export --no-dedupe` keep every finding.
 
 ### Label findings by declared scope
 
