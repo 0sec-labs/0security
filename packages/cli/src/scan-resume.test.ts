@@ -23,7 +23,22 @@ describe("resumeHint", () => {
     expect(hint.left).toBe("16 of 57 entry points not reached");
     expect(hint.stoppedBy).toBe("the $0.1 budget");
     expect(hint.command).toBe("0security scan /code/app --resume scan-abc123");
-    expect(hint.text).toBe("Stopped by the $0.1 budget; 16 of 57 entry points not reached.\nContinue with: 0security scan /code/app --resume scan-abc123\nAdd --budget <usd> to allow more spend.");
+    expect(hint.text).toBe("Stopped by the $0.1 budget; 16 of 57 entry points not reached.\nContinue with: 0security scan /code/app --resume scan-abc123  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)\nAdd --budget <usd> to allow more spend.");
+  });
+
+  it("states the spend and never claims the budget was used when it was not", () => {
+    const used = resumeHint("/a", summary(), { ...stop, budgetHit: true, budgetUsd: 3, spentUsd: 2.99, batches: { reviewed: 12, total: 22 } })!;
+    expect(used.stoppedBy).toBe("the $3 budget ($2.99 spent; the $0.01 left is too little for another batch)");
+    expect(used.text).toMatch(/^12 of 22 batches reviewed\. Stopped by the \$3 budget/);
+    const ceiling = resumeHint("/a", summary({ notReached: { "batch ceiling": 3 } }), { ...stop, budgetUsd: 3, spentUsd: 1.2, ceilingBatches: [4, 9], batchCeilingUsd: 1.5 })!;
+    expect(ceiling.stoppedBy).toBe("batches 4, 9 reaching the per-batch ceiling of $1.5; the budget was not used up ($1.2 of $3 spent)");
+    expect(ceiling.stoppedBy).not.toMatch(/Stopped by the \$3 budget/);
+    expect(ceiling.text).toContain("--batch-ceiling <usd>");
+  });
+
+  it("names a budget or ceiling too small for a batch, with the numbers and both flags", () => {
+    const hint = resumeHint("/a", summary({ notReached: { "budget too small for a batch": 16 } }), { ...stop, budgetUsd: 0.5, tooSmall: { batches: [1, 2], capUsd: 0.2, floorUsd: 0.4 } })!;
+    expect(hint.stoppedBy).toBe("a budget too small for a batch: each batch may spend at most $0.2 (--budget $0.5) but needs at least $0.4; raise --budget or --batch-ceiling");
   });
 
   it("names the time limit", () => expect(resumeHint("/a", summary(), { ...stop, timedOut: true, timeoutSeconds: 600 })!.stoppedBy).toBe("the 600s time limit"));

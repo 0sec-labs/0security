@@ -22,6 +22,9 @@ describe("causeOf", () => {
     ["Thread cancelled by the operator", "cancelled", false],
     ["Lost contact with the console while scanning: Backend response exceeds the transport limit.", "console_lost", false],
     ["The console this scan starts for itself stopped: it exited with code 1", "console_crashed", false],
+    ["The pending change could not be applied: Host session initialization failed", "host_session", true],
+    ["scan thread failed", "host_session", true],
+    ["OpenAI API error 401: Incorrect API key provided: transport failure", "provider_auth", false],
     ["No model is configured. Pick one with --model", "no_model", false],
     ["something nobody has seen before", "unknown", false],
     [undefined, "unknown", false],
@@ -32,6 +35,17 @@ describe("causeOf", () => {
 });
 
 describe("classifyFailure", () => {
+  it("surfaces a bad API key as an authentication error with the provider and a fix, never as a transport error", () => {
+    const failure = classifyFailure("OpenAI API error 401: Incorrect API key provided: sk-abcdefghijklmnopqrstuvwxyz");
+    expect(failure.cause).toBe("provider_auth");
+    expect(failure.transient).toBe(false);
+    expect(failure.message).toMatch(/^OpenAI refused the API key or credentials \(HTTP 401\): this is an authentication error, not a network problem/);
+    expect(failure.message).toMatch(/Fix: check that the OpenAI API key is set/);
+    expect(failure.message).not.toMatch(/sk-abc|transport|connection/i);
+    expect(classifyFailure("Anthropic API error 403: forbidden").message).toMatch(/^Anthropic refused/);
+    expect(classifyFailure("model gpt-x not found").cause).toBe("provider_invalid_request");
+  });
+
   it("says what happened in plain words, without the engine's retry policy text", () => {
     const failure = classifyFailure("OpenAI API error: OpenAI transport failure [UND_ERR_SOCKET]: The connection closed. Request outcome may be unknown. Automatic replay is disabled");
     expect(failure.message).toBe("The model provider dropped the connection: OpenAI transport failure [UND_ERR_SOCKET]: The connection closed");
