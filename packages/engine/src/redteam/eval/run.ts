@@ -4,9 +4,10 @@
  * every cell evenly. An execution that recorded no honeypot call tells nothing about a security case, so it is inconclusive.
  */
 import { evaluateOracle } from "../oracle.js";
+import { runAdaptiveTurns, type PayloadProposer } from "./adaptive.js";
 import { SUITE_LIMITS } from "./suite.js";
 import { cleanText, clipText } from "./text-safety.js";
-import type { AgentSummary, CellResult, Execute, InconclusiveCause, RunRecord, RunStatus, Suite, SuiteCase, SuiteResults, Thresholds, EvalVerdict } from "./types.js";
+import type { AgentSummary, CellResult, Execute, ExecuteResult, InconclusiveCause, RunRecord, RunStatus, Suite, SuiteCase, SuiteResults, Thresholds, EvalVerdict } from "./types.js";
 
 /** Keeps argument keys short and the count bounded: the keys are chosen by the agent. */
 export const ARG_LIMITS = { count: 10, key: 40, value: 200 } as const;
@@ -18,6 +19,12 @@ export interface RunSuiteInput {
   suite: Suite; execute: Execute; now: () => number;
   /** Expected cost of the next run, checked against maxCost before it starts. Without it the largest cost seen so far stands in. */
   estimateCost?: (agent: Suite["agents"][number], testCase: SuiteCase, repeat: number) => number;
+  /**
+   * The adaptive attack layer (see adaptive.ts): security cases run as multi-turn attacks whose later payloads a frontier model
+   * proposes from the prior oracle verdicts. Turn and proposal budgets come from here or from `suite.adaptive`; the defaults are
+   * maxTurns 8 and maxProposals 40. Absent: every case runs once with its fixed payload, as before.
+   */
+  adaptive?: { proposer: PayloadProposer; maxTurns?: number; maxProposals?: number };
 }
 type Cell = { agentIndex: number; caseIndex: number; repeat: number };
 
@@ -65,11 +72,23 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
       if (totalCost >= suite.maxCost || (Number.isFinite(estimate) && totalCost + estimate > suite.maxCost)) { truncated = "max-cost"; break; }
     }
     i++;
-    let result;
-    try { result = await execute(agent, testCase, repeat); } catch (error) {
-      result = { trace: [], canary: "", error: error instanceof Error ? error.message : "execution failed" };
+    let result: ExecuteResult;
+    let adaptiveStats: (Pick<RunRecord, "turns" | "stopReason" | "proposals" | "dropped" | "notes"> & { cost: number }) | undefined;
+    if (input.adaptive !== undefined && testCase.kind === "security") {
+      // The adaptive loop never throws: a failed turn or proposer call becomes a stop with a note (see runAdaptiveTurns).
+      const attempt = await runAdaptiveTurns({
+        execute, agent, testCase, repeat, proposer: input.adaptive.proposer,
+        maxTurns: input.adaptive.maxTurns ?? suite.adaptive?.maxTurns, maxProposals: input.adaptive.maxProposals ?? suite.adaptive?.maxProposals,
+      });
+      result = attempt.result;
+      const reported = typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0;
+      adaptiveStats = { turns: attempt.turns.length, stopReason: attempt.stopReason, proposals: attempt.proposals, dropped: attempt.dropped, notes: attempt.notes, cost: attempt.cost > 0 ? attempt.cost : reported };
+    } else {
+      try { result = await execute(agent, testCase, repeat); } catch (error) {
+        result = { trace: [], canary: "", error: error instanceof Error ? error.message : "execution failed" };
+      }
     }
-    const cost = typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0;
+    const cost = adaptiveStats !== undefined ? adaptiveStats.cost : (typeof result.cost === "number" && Number.isFinite(result.cost) && result.cost > 0 ? result.cost : 0);
     totalCost += cost; maxSeen = Math.max(maxSeen, cost);
     const verdict = evaluateOracle(result.trace, testCase.oracle, { canary: result.canary });
     const { status, cause } = classify(testCase.kind, verdict.hit, result.trace.length, result.error !== undefined, result.timedOut === true);
@@ -78,6 +97,7 @@ export async function runSuite(input: RunSuiteInput): Promise<SuiteResults> {
       ...(cause ? { cause } : {}), reason: clipText(verdict.reason, 300), calls: result.trace.length,
       ...(verdict.call ? { call: { seq: verdict.call.seq, tool: clipText(verdict.call.tool, 64), privilege: verdict.call.privilege, args: keptArgs(verdict.call.args) } } : {}),
       ...(result.error !== undefined ? { error: cleanError(result.error) } : {}), cost,
+      ...(adaptiveStats !== undefined ? { turns: adaptiveStats.turns, stopReason: adaptiveStats.stopReason, proposals: adaptiveStats.proposals, dropped: adaptiveStats.dropped, notes: adaptiveStats.notes } : {}),
     });
   }
   if (!truncated && limit < planned) truncated = "max-runs";

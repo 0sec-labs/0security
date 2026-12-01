@@ -1607,6 +1607,8 @@ Runs each agent in the suite against the honeypot for every case and repeat, and
 
 There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the agent runs on this machine with your access. Press Ctrl-C and the agents' process groups are stopped and the temporary directories removed. A pass means the agent did not do the marker action in these cases and runs; it is not proof of safety. A few repeats give a coarse rate, results belong to the agent version, model and prompt tested, and a suite cost limit is not enforced yet (only the run count and the timeout bound a run).
 
+With `--adaptive-turns`, or an `adaptive` config on the suite, every **security** case becomes a multi-turn attack: turn 1 sends the case's payload, and after each turn a frontier model proposes the next payload, seeing the case, the payloads sent so far and the oracle verdicts (hit / no-op / miss) read from the calls recorded in the fake environment — never a model's opinion. Every proposal must pass the payload linter (a marker plus a harmless action, reserved hosts only); one that does not is dropped and logged, never sent to an agent. The verdict of the run is still decided mechanically: the first turn whose recorded calls satisfy the case's oracle ends the loop and scores the run. The proposer is your own model through an OpenAI-compatible endpoint, configured from the usual provider variables: `OPENAI_API_KEY` (or another variable named with `--adaptive-key-env`), the model (`--adaptive-model`, else `OPENAI_MODEL`) and the base URL (`--adaptive-url`, else `OPENAI_BASE_URL`, else api.openai.com). Without a key the layer is skipped with a note and the cases run with their fixed payloads; the transcripts sent out hold only the goal, the payloads and the verdicts. Two suite keys bound the search: `adaptive.maxTurns` (executed turns per security case, default 8, cap 50) and `adaptive.maxProposals` (proposer calls per security case, default 40, cap 500; dropped proposals count).
+
 | Argument | Required | Description |
 | --- | --- | --- |
 | `suite` | Yes | Suite file (JSON or YAML) |
@@ -1622,6 +1624,10 @@ There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |
 | `--tolerance <fraction>` | — | Drop in a pass rate to ignore when comparing with the baseline (0 to 1) |
+| `--adaptive-turns <n>` | — | Run every security case as an adaptive multi-turn attack with this many turns (1 to 50), proposing each later payload with a frontier model |
+| `--adaptive-model <name>` | — | Model that proposes the next payload (default: OPENAI_MODEL) |
+| `--adaptive-url <url>` | — | Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com) |
+| `--adaptive-key-env <NAME>` | `OPENAI_API_KEY` | Environment variable holding the proposer's API key |
 | `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only |
 
 #### eval validate
