@@ -77,6 +77,7 @@ export function policyDistributionRefusal(): string | null {
  * running review, so a key that lapses or arrives is seen at once. The free Bitbucket Pipe, 0 scan and Code Insights upload never call it.
  */
 export function bitbucketNativeRefusal(): string | null {
+  if (featureMode("bitbucket-native") === "full") return null;
   return licenseBitbucketNativeRefusal(process.env, new Date());
 }
 
