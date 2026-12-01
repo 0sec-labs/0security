@@ -298,10 +298,16 @@ Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace fi
 machine
 
 Options:
-  -h, --help      display help for command
+  -h, --help                  display help for command
 
 Commands:
-  help [command]  display help for command
+  setup [options]             Choose the hosted sandbox provider for this machine (operator setting;
+                              a repository cannot set it)
+  manifest [options]          List the workspace files a hosted sandbox run would upload. Sends
+                              nothing
+  run [options] <command...>  Upload the scoped workspace to the hosted sandbox, run one command
+                              there, then destroy the sandbox
+  help [command]              display help for command
 
 ### 0security computers sandbox manifest (hidden)
 Usage: 0security computers sandbox manifest [options]
