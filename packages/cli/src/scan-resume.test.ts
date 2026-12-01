@@ -62,7 +62,7 @@ describe("resumeHint", () => {
 
   it("suggests switching models when units were refused by the model provider", () => {
     const hint = resumeHint("/code/app", summary({ notReached: { "refused by the model provider": 4 } }), stop)!;
-    expect(hint.text).toContain("Add --model <provider/model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run refused batches.");
+    expect(hint.text).toContain("resume with --model <provider/model>, or add --fallback-model <model> (or --rerun-refused with ZERO_LLM_FALLBACK)");
   });
 });
 

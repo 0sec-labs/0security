@@ -138,19 +138,27 @@ export function mergeRefusedRerunOutcomes(
   };
 }
 
+/** The refusal sentence of the coverage statement. A refusal that is still not reviewed keeps the "not clean" warning, also after a partial re-run. */
 export function refusalStatementTail(
   refusedBatchesInitial: number,
   refusedBatches: number,
   refusedRerun: RefusedRerunSummary | undefined,
 ): string {
+  const plural = (count: number): string => `${count} batch${count === 1 ? "" : "es"}`;
+  const notClean = "No findings from a refused batch means it did not run, not that the code is clean";
   if (refusedRerun) {
     const label = refusedRerun.provider ? `${refusedRerun.provider}:${refusedRerun.model}` : refusedRerun.model;
-    return `; ${refusedBatchesInitial} batch${refusedBatchesInitial === 1 ? "" : "es"} refused, re-ran on ${label} (${refusedRerun.reviewedUnits} reviewed, ${refusedRerun.remainingRefusedUnits} still refused)`;
+    const partial = refusedRerun.remainingRefusedUnits > 0;
+    return `; ${plural(refusedBatchesInitial)} refused, re-ran on ${label} (${refusedRerun.reviewedUnits} reviewed, ${refusedRerun.remainingRefusedUnits} still refused)${partial ? `. ${notClean}` : ""}`;
   }
-  if (refusedBatches) {
-    return `; ${refusedBatches} batch${refusedBatches === 1 ? "" : "es"} refused by the model provider and not reviewed. No findings from a refused batch means it did not run, not that the code is clean`;
-  }
+  if (refusedBatches) return `; ${plural(refusedBatches)} refused by the model provider and not reviewed. ${notClean}`;
   return "";
+}
+
+/** Model output is untrusted text: control and line-break characters out, whitespace collapsed, cut to `max` characters. */
+export function sanitizeModelText(text: string, max = 160): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
 export function detectOutputRefusalFailure(
@@ -161,7 +169,7 @@ export function detectOutputRefusalFailure(
 ): ScanFailure | undefined {
   const refusal = classifyBatchOutputRefusal(text, openedFiles, findingsCount);
   if (!refusal) return undefined;
-  return classifyFailure(providerRefusalMessage(who, refusal, text?.slice(0, 160) ?? ""), "provider_refusal");
+  return classifyFailure(providerRefusalMessage(who, refusal, sanitizeModelText(text ?? "")), "provider_refusal");
 }
 
 export function batchOutcomeFromPass(

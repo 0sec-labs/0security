@@ -31,12 +31,27 @@ describe("detectOutputRefusalFailure", () => {
   });
 });
 
+describe("detectOutputRefusalFailure: untrusted model text", () => {
+  it("collapses control and line-break characters out of the failure message", () => {
+    const failure = detectOutputRefusalFailure("I cannot assist with this.\n\u001b[31mfake line\u202e\r\nnext", 0, 0, { provider: "openai", model: "m" });
+    expect(failure?.message).toBeDefined();
+    expect(failure?.message).not.toMatch(/[\u0000-\u001f\u202e]/);
+    expect(failure?.message).toContain("I cannot assist with this. fake line next".slice(0, 20));
+  });
+});
+
 describe("refusalStatementTail", () => {
   it("reports re-run counts when fallback ran, or unreviewed refusal note otherwise", () => {
     expect(refusalStatementTail(2, 0, { provider: "anthropic", model: "claude-sonnet-4", batches: 2, recoveredBatches: 2, reviewedUnits: 8, remainingRefusedUnits: 0 }))
       .toBe("; 2 batches refused, re-ran on anthropic:claude-sonnet-4 (8 reviewed, 0 still refused)");
     expect(refusalStatementTail(1, 1, undefined)).toContain("1 batch refused by the model provider and not reviewed");
     expect(refusalStatementTail(0, 0, undefined)).toBe("");
+  });
+
+  it("keeps the not-clean warning when a re-run left refused units, and drops it when all were recovered", () => {
+    const partial = refusalStatementTail(2, 1, { provider: "anthropic", model: "claude-sonnet-4", batches: 2, recoveredBatches: 1, reviewedUnits: 4, remainingRefusedUnits: 4 });
+    expect(partial).toContain("4 still refused). No findings from a refused batch means it did not run, not that the code is clean");
+    expect(refusalStatementTail(1, 0, { model: "m", batches: 1, recoveredBatches: 1, reviewedUnits: 4, remainingRefusedUnits: 0 })).not.toContain("not that the code is clean");
   });
 });
 
