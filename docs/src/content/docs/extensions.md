@@ -125,13 +125,13 @@ Declare the block in `extension.json`, next to `connector` (or under `"0"` when 
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `network` | `false` | Allow network connections. |
+| `network` | `false` | `true` allows all network connections. `{ "hosts": ["gateway.example:443"] }` allows only those destinations. See [Network host allowlist (Linux)](#network-host-allowlist-linux). |
 | `process` | `false` | Allow starting programs from the system folders. By default only interpreters (`sh`, `bash`, `zsh`, `python`, `python3`, `node`, `bun`) and the extension's own files can start. |
 | `programs` | `[]` | Names of programs that may start in addition to the interpreters, such as `["jq", "curl"]`. 0 finds each in `PATH` when the run starts and refuses the run if one is missing. Use it instead of `process` when you know which programs are needed. |
 | `readPaths` | `[]` | Extra read-only paths, relative to the extension folder. `$WORKSPACE` adds the folder you run the extension in. |
 | `writePaths` | `[]` | Extra writable paths, in the same form. |
 
-An unknown key, an absolute path, `~` or `..` makes the manifest invalid. A program name must be a bare name, not a path. A host list for `network` (for example `"network": ["example.com"]`) is refused, because the operating system layers cannot enforce it. A path must exist inside the extension folder. A symlink that leaves the folder is refused.
+An unknown key, an absolute path, `~` or `..` makes the manifest invalid. A program name must be a bare name, not a path. A bare list for `network` (for example `"network": ["example.com"]`) is refused. Use `{ "hosts": [...] }`. A path must exist inside the extension folder. A symlink that leaves the folder is refused.
 
 Inside the sandbox a process can read the system, its own folder and the extension's declared paths. It can write only to a scratch folder (its `TMPDIR`) and to declared `writePaths`. It cannot read your home folder, `~/.0`, `~/.ssh`, `~/.aws`, other repositories or the scanned folder, and it has no network. The scratch folder is deleted when the run ends. Its working folder is the extension folder, or the workspace when `$WORKSPACE` is declared.
 
@@ -200,6 +200,18 @@ Servers you configure in `ZERO_MCP` run as before. Add `"sandbox": true` to one 
 
 A sandboxed entry needs `cwd`, which becomes its read-only folder. Paths in a declaration are relative to `cwd`. This setting applies whatever `ZERO_SANDBOX` says, and the server does not start if no sandbox works. A server that downloads packages at start, such as one run with `npx`, needs `network` and cannot write its package cache, so it does not fit.
 
+### Network host allowlist (Linux)
+
+`"network": { "hosts": ["gateway.example:443", "10.0.0.5"] }` runs the process in its own network namespace where everything is dropped except loopback, replies, and the listed hosts (optionally with a TCP port). `ZERO_EGRESS_ALLOW=host[:port],...` narrows a `network: true` extension to a list in the same way. It never widens a list the manifest declared.
+
+This is a first slice of issue #819, and it has limits:
+
+- Linux only. It needs bubblewrap, `ip` (iproute2), `iptables` and `sysctl`, and permission to create namespaces: root or passwordless `sudo -n`. Without them 0 refuses to start the run. It does not fall back to full network. On macOS, and where only node's permission layer is available, a host list is refused.
+- It covers extension scripts and MCP servers only. There is no default "model endpoint only" policy for agent runs, no log of blocked attempts, and no Docker or VM path.
+- Names are resolved once, when the run starts, and every IPv4 address found is allowed. There is no DNS inside the namespace, so a process that connects by name cannot resolve it: connect by IP address. If a name's addresses rotate (a CDN), a long run can lose access. IPv6 destinations cannot be allowed. IPv6 is switched off inside the namespace.
+- The run changes the host: a veth pair, two `FORWARD` rules and one NAT rule in a `10.76.x.y/30` subnet, and `net.ipv4.ip_forward=1`. All are tagged with the namespace name `0sec-egr-<pid>-<id>` and removed when the run ends. `ip_forward` goes back to its earlier value; a value that was already on is left alone. Concurrent runs in one process share that change. A separate process that changes `ip_forward` at the same moment is not coordinated. After a crash, the next run sweeps leftovers of processes that no longer exist. That check assumes one PID namespace.
+- Tested by command-plan unit tests with a fake `ip`/`iptables`/`sysctl`. A live check runs only where the test machine can create namespaces.
+
 ### What the sandbox does not do
 
 - It is not a container or a virtual machine. It does not hide the system, other users' public files or the kernel.
@@ -207,7 +219,7 @@ A sandboxed entry needs `cwd`, which becomes its read-only folder. Paths in a de
 - On Linux it uses `bwrap` (bubblewrap) and needs user namespaces. Without `process`, only the allowed program files are mounted, so nothing else can start. With `process`, the system program folders are mounted read-only, so any program there can start.
 - On macOS, `process` allows programs from `/bin`, `/usr/bin`, `/usr/local` and `/opt/homebrew`. The macOS profile always lets a process read `/opt/homebrew` and `/usr/local`, because interpreters from Homebrew load libraries from there.
 - Windows has no sandbox backend. `ZERO_SANDBOX=require` refuses to run extensions there.
-- Network is all or nothing. 0 does not filter by host.
+- Filtering the network by host exists only on Linux, only for extension scripts and MCP servers, and only as the first slice of issue #819. See [Network host allowlist (Linux)](#network-host-allowlist-linux). Everywhere else the network is all or nothing.
 - `programs` is enforced by the macOS and Linux sandboxes only. Where node's own permission layer is the only layer, such as on Windows, a run that declares `programs` is refused. Tested on macOS: a named program starts and another one is denied. Not tested on Linux.
 - The sandbox does not stop a script from misusing what you declared: a script with network access can send out anything it can read.
 - The sandbox covers the scripts an extension ships and the MCP servers it declares. It does not cover commands the model writes itself.

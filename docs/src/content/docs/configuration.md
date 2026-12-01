@@ -189,6 +189,7 @@ Set them inline, for example `env ZERO_LOG_FORMAT=json 0`.
 | `ZERO_SANDBOX_NODE_PERMISSION` | on | Set to `off` to start sandboxed `node` programs without `--permission`. See [Node scripts and servers](/extensions/#node-scripts-and-servers). |
 | `ZERO_SANDBOX_CPU_SECONDS` | unset | CPU time limit for a sandboxed run. |
 | `ZERO_SANDBOX_MEMORY_MB` | unset | Memory limit for a sandboxed run. Linux only. |
+| `ZERO_EGRESS_ALLOW` | unset | Comma-separated `host[:port]` list. Narrows a sandboxed `network: true` extension to those destinations (Linux only; needs root or passwordless sudo). See [Network host allowlist](/extensions/#network-host-allowlist-linux). |
 
 ### Retries and timeouts
 

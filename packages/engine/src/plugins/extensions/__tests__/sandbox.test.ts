@@ -20,7 +20,7 @@ const ext = path.join(tmp, "ext"); const scratch = path.join(tmp, "scratch"); co
 beforeAll(() => { for (const d of [ext, scratch, outside, path.join(ext, "data"), path.join(ext, "scripts")]) fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(outside, "secret.txt"), "top-secret"); fs.writeFileSync(path.join(ext, "data", "in.txt"), "own-data"); });
 afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
 
-const policy = (over: Partial<ResolvedSandbox> = {}): ResolvedSandbox => ({ extensionDir: ext, scratchDir: scratch, workspace: null, network: false, process: false, programs: [], readPaths: [], writePaths: [], execAllow: ["/bin/sh", "/usr/bin/env"], limits: {}, ...over });
+const policy = (over: Partial<ResolvedSandbox> = {}): ResolvedSandbox => ({ extensionDir: ext, scratchDir: scratch, workspace: null, network: false, allowHosts: null, process: false, programs: [], readPaths: [], writePaths: [], execAllow: ["/bin/sh", "/usr/bin/env"], limits: {}, ...over });
 const decl = (over: Partial<SandboxDecl> = {}): SandboxDecl => ({ network: false, process: false, programs: [], readPaths: [], writePaths: [], ...over });
 
 describe("sandbox declaration", () => {
@@ -28,6 +28,10 @@ describe("sandbox declaration", () => {
     expect(parseSandboxDecl({})).toEqual({ ok: true, value: { network: false, process: false, programs: [], readPaths: [], writePaths: [] } });
     expect(parseSandboxDecl({ network: true, hosts: ["x"] }).ok).toBe(false);
     expect(parseSandboxDecl({ network: "yes" }).ok).toBe(false);
+  });
+  it("accepts a network host allowlist under network.hosts", () => {
+    const r = parseSandboxDecl({ network: { hosts: ["Gateway.Example:443", "10.0.0.1:8080", "gateway.example:443"] } });
+    expect(r).toEqual({ ok: true, value: { network: { hosts: ["10.0.0.1:8080", "gateway.example:443"] }, process: false, programs: [], readPaths: [], writePaths: [] } });
   });
   it("normalises, de-duplicates and sorts paths", () => {
     const r = parseSandboxDecl({ readPaths: ["./data/", "data", "c//d", WORKSPACE_TOKEN] });
@@ -313,12 +317,23 @@ describe("per-binary program allowlist and host filtering", () => {
     const key = (programs: string[]) => { const r = parseManifest([{ path: "extension.json", size: 1, executable: false, bytes: Buffer.from(JSON.stringify({ name: "demo", version: "1.0.0", sandbox: { programs } })) }]); if (!r.ok) throw new Error(r.error.message); return capabilityKey(capabilitiesOf(r.value)); };
     expect(key(["curl"])).not.toBe(key([])); expect(key(["curl"])).not.toBe(key(["curl", "jq"])); expect(key(["jq", "curl"])).toBe(key(["curl", "jq"]));
   });
-  it("refuses to filter the network by host, in every spelling, and says why", () => {
-    for (const bad of [{ network: ["example.com"] }, { network: { hosts: ["example.com"] } }, { hosts: ["example.com"] }, { allowedHosts: ["example.com"] }, { network: true, domains: ["example.com"] }]) {
+  it("refuses top-level host-filter keys and network arrays; allowlists belong under network.hosts", () => {
+    for (const bad of [{ network: ["example.com"] }, { hosts: ["example.com"] }, { allowedHosts: ["example.com"] }, { network: true, domains: ["example.com"] }, { network: { hosts: ["*"] } }, { network: { hosts: ["https://x"] } }]) {
       const r = parseSandboxDecl(bad); expect(r.ok, JSON.stringify(bad)).toBe(false);
-      if (!r.ok) expect(r.error).toMatch(/by host is not supported.*true or false/);
     }
     expect(parseSandboxDecl({ network: true }).ok).toBe(true);
+    expect(parseSandboxDecl({ network: { hosts: ["model.example:443"] } }).ok).toBe(true);
+  });
+  it("puts an allowlist in the approval key so widening hosts asks again", () => {
+    const key = (network: unknown) => { const r = parseManifest([{ path: "extension.json", size: 1, executable: false, bytes: Buffer.from(JSON.stringify({ name: "demo", version: "1.0.0", sandbox: { network } })) }]); if (!r.ok) throw new Error(r.error.message); return capabilityKey(capabilitiesOf(r.value)); };
+    expect(key({ hosts: ["a.example"] })).not.toBe(key(true));
+    expect(key({ hosts: ["a.example"] })).not.toBe(key({ hosts: ["a.example", "b.example"] }));
+  });
+  it("refuses a host allowlist when only Seatbelt is available", () => {
+    const mac: SandboxStatus = { platform: "darwin", seatbelt: { present: true, path: "/usr/bin/sandbox-exec", usable: true, detail: "works" }, bwrap: { present: false, detail: "Linux only" }, docker: { present: false, detail: "" }, backend: "seatbelt", reason: "" };
+    const p = planSandbox(req(decl({ network: { hosts: ["127.0.0.1:9"] } })), { env: {}, status: mac });
+    expect(p.kind).toBe("refused");
+    if (p.kind === "refused") expect(p.error).toMatch(/Linux network namespace|Seatbelt only supports network on or off/);
   });
   it("mounts only the named program besides interpreters (bubblewrap)", () => {
     const jq = fake("jq"); const p = planSandbox(req(decl({ programs: ["jq"] })), { env: {}, status: ok });
