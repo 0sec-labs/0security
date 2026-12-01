@@ -19,11 +19,12 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI security](/ai-security/) |
 | Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Threads](/threads/) |
 | Automate | [sentinels](#sentinels) · [api](#api) | [Sentinels](/sentinels/) |
+| Count licensed developers | [license usage](#license-usage) | [Count active developers](/server-mode/#count-active-developers) |
 | Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/) |
 
-## The fifteen commands
+## The sixteen commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of fifteen commands.
+`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of sixteen commands.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
@@ -42,6 +43,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security models` | Models and provider connections. | `list`, `set`, `connect` |
 | `0security computers` | Remote computers that run 0. | `list`, `add` (alias `deploy`), `stop` |
 | `0security config` | Settings, API keys, team setup and `config doctor`. | `get`, `set`, `doctor` |
+| `0security license` | License meter: count the active developers for the yearly true-up. | `usage` |
 
 ## Invocation and safety
 
@@ -55,7 +57,7 @@ Option tables show the default each flag is registered with. A dash means no def
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
-- `0security --help` lists the fifteen commands.
+- `0security --help` lists the sixteen commands.
 - Use explicit commands in automation. 0 routes a recognizable bare target to a command and refuses ambiguous input.
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
@@ -1067,6 +1069,44 @@ Check that the audit log was not edited, reordered or cut. Each event stores a h
 | `--file <file>` | — | Check an export made with --with-proof, or a retention archive, instead of the live log |
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
+
+### license
+
+License meter: count the active developers for the yearly true-up.
+
+```text
+0security license
+```
+
+Subcommands: [usage](#license-usage).
+
+### license usage
+
+Count the distinct commit authors of the last 90 days across repositories, de-duplicated, from local git history. It runs offline, needs no license key and sends nothing anywhere. Authors are matched by normalized email with `.mailmap` applied; merge commits and bots are left out. The JSON export carries salted sha256 ids instead of emails unless you pass `--show-emails`. See [Count active developers](/server-mode/#count-active-developers).
+
+```text
+0security license usage [options] [repos...]
+```
+
+```bash
+0security license usage ~/code/api ~/code/web
+0security license usage --repos-file repos.txt --json -o usage.json
+0security license usage . --show-emails
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `repos` | No |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--repos-file <file>` | — | Text file with one repository path per line (# starts a comment; relative paths are relative to the file) |
+| `--days <n>` | — | Window in days (default: 90) |
+| `--exclude <glob>` | — | Also leave out authors whose name or email matches (* wildcard); repeat for several |
+| `--show-emails` | — | Include author emails in the output. By default the export carries salted sha256 ids only |
+| `--json` | — | Print JSON |
+| `--format <format>` | — | text or json |
+| `-o, --output <file>` | — | Write the report to a file (mode 600) instead of stdout |
 
 ### config audit-prune
 

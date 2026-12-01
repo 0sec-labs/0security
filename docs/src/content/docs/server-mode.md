@@ -608,6 +608,28 @@ See what your key unlocks:
 
 When a key expires, paid features keep working for 30 days with a warning. After that, paid writes stop. You can still read, export and verify your data, and the server still starts.
 
+### Count active developers
+
+The yearly true-up counts active developers: people who committed to a connected repository in the last 90 days. `0security license usage` computes that number from git history on your machine. It makes no network call and needs no key.
+
+```bash
+0security license usage ~/code/api ~/code/web          # a table and a de-duplicated total
+0security license usage --repos-file repos.txt --json -o usage.json
+```
+
+Name the repositories as paths, or list them in a file with `--repos-file` (one path per line, `#` starts a comment, relative paths are relative to the file). 0 does not keep a list of local checkouts, so you name the repositories that are connected to your findings server, Sentinels or integration. The rules:
+
+- **Who counts.** A distinct commit author in the window, by normalized author email: lower-cased, and GitHub's `12345+name@users.noreply.github.com` is the same person as `name@users.noreply.github.com`. `.mailmap` is applied, so map a person's several addresses to one. Merge commits are not counted. Every branch the clone has is read (`git log --all`), and the window is on commit date.
+- **Bots.** Authors whose name or email user part is `dependabot`, `dependabot-preview`, `renovate`, `renovate-bot`, `github-actions`, `github-action`, `greenkeeper`, `snyk-bot`, `pre-commit-ci`, `mergify`, `imgbot`, `allcontributors`, `semantic-release-bot`, `release-please`, `web-flow`, `copilot`, `copilot-swe-agent`, `azure-pipelines` or `gitlab-ci`, and anything ending in `[bot]`, are left out and shown per repository as "bots left out". Add your own with `--exclude <glob>` (repeatable, `*` wildcard, matched against the email and the name).
+- **Totals.** Each repository gets its own count. The total is de-duplicated across repositories, so someone who commits to three repositories counts once.
+- **Window.** `--days <n>` changes the 90 days (1 to 3650).
+- **Large repositories.** It runs one `git log` limited by date and streams the result, so it never checks files out and memory grows with the number of authors, not commits.
+- **Shallow clones** work but can undercount, because history before the shallow boundary is missing. The report says so; deepen the clone (`git fetch --shallow-since=<date>`, which needs the network) or use a full clone. An empty repository counts as zero.
+
+Privacy: the JSON export lists each developer as `sha256("0security-license-usage-v1:" + normalized email)`, never the address. The salt is public, so the hashes are not secret: anyone who already knows an address can compute its hash and check it. They give a stable per-person id for the count, not protection against someone who holds the list of addresses. `--show-emails` adds the addresses (and the same ids) for your own review; do not send that output outside your company.
+
+Exit codes: 0 done, 1 failed (for example a path that is not a git repository), 2 usage error.
+
 ### Collect findings from many repositories
 
 The shared findings server collects findings from CI jobs and other machines into one console. It needs the `findings-server` feature in your license. Without it, the Findings page works as before on the findings stored on this server.

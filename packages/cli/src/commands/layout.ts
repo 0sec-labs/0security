@@ -40,7 +40,7 @@ export function adoptCommands(program: Command, only?: string): void {
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
   ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "threads", "sentinels"]],
-  ["Setup", ["skills", "models", "computers", "config"]],
+  ["Setup", ["skills", "models", "computers", "config", "license"]],
 ];
 
 /** Root `--help`: the visible commands grouped by purpose instead of one flat list. */
@@ -89,6 +89,8 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   eval: ["0security eval example > suite.json", "0security eval validate suite.json", "0security eval run suite.json --repeats 3 --baseline baseline.json --unsafe-no-isolation"],
   redteam: ["0security redteam config --trace /tmp/redteam.jsonl", "0security redteam honeypot --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c", "0security redteam judge --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c"],
   ci: ["0security ci init", "0security ci init --pr"],
+  license: ["0security license usage ~/code/api ~/code/web", "0security license usage --repos-file repos.txt --json -o usage.json"],
+  "license usage": ["0security license usage .", "0security license usage ~/code/api ~/code/web --json", "0security license usage --repos-file repos.txt --json -o usage.json", "0security license usage . --show-emails"],
   "ci init": ["0security ci init", "0security ci init --write --fail-on high", "0security ci init --pr --key-env ANTHROPIC_API_KEY --model claude-sonnet-4-5", "0security ci init --format json"],
   "threat-model": ["0security threat-model", "0security threat-model ~/code/app --pr", "0security threat-model --interview", "0security threat-model --output THREAT_MODEL.md", "0security scan ~/code/app --context ~/code/app/.0/threat-model.md"],
   sbom: ["0security sbom generate . -o sbom.cdx.json", "0security sbom check sbom.cdx.json", "0security sbom check sbom.cdx.json --format json", "0security sbom scan-models ./models", "0security sbom agent-config ."],

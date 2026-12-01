@@ -35,6 +35,7 @@ export const GROUP_DESCRIPTIONS: Readonly<Record<string, string>> = {
   models: "Models and provider connections",
   computers: "Remote computers that run 0",
   config: "Settings, API keys, team and setup checks (config doctor)",
+  license: "License meter: count the active developers for the yearly true-up",
 };
 
 /** The only subcommands `--help` shows for each visible command. Everything else stays registered but hidden (see command-grammar.ts). */
@@ -49,6 +50,7 @@ export const VISIBLE_SUBCOMMANDS: Readonly<Record<string, readonly string[]>> = 
   models: ["list", "set", "connect"],
   computers: ["list", "add", "stop"],
   config: ["get", "set", "doctor"],
+  license: ["usage"],
 };
 
 /** Visible subcommands that are groups of their own: their subcommands stay visible too. Every other subcommand's children are hidden. */
@@ -70,6 +72,7 @@ export const TOP_LEVEL_COMMANDS: readonly TopLevelCommand[] = [
   { name: "models", aliases: [], description: GROUP_DESCRIPTIONS["models"]! },
   { name: "computers", aliases: [], description: GROUP_DESCRIPTIONS["computers"]! },
   { name: "config", aliases: [], description: GROUP_DESCRIPTIONS["config"]! },
+  { name: "license", aliases: [], description: GROUP_DESCRIPTIONS["license"]! },
   // Implementation commands behind the grammar in command-grammar.ts: hidden.
   { name: "automation", aliases: [], description: "Discover templates, inspect saved automations, and run an automation", hidden: true },
   { name: "doctor", aliases: [], description: "Check local runtime prerequisites and suggest the next command", hidden: true, options: true },
