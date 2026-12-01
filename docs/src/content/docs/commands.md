@@ -2422,7 +2422,7 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
 | `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
 | `--ready` | — | Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft |
-| `--sandbox <mode>` | — | Run the --test commands in a container instead of on this machine (docker) Choices: docker. |
+| `--sandbox <mode>` | — | Run the --test commands in a container (docker) or an offline microVM on a Linux KVM host (smolvm) instead of on this machine Choices: docker, smolvm. |
 | `--sandbox-profile <profile>` | — | Use the pinned Maven/JDK 21 verifier: online dependency setup then offline verify (java) |
 | `--sandbox-maven-settings <file>` | — | Owner-only short-lived Maven credentials outside the repository; read-only mount for online setup only; setup output withheld |
 | `--sandbox-image <image>` | — | Image for --sandbox docker, for example maven:3-eclipse-temurin-21. It must hold the tools and dependencies the tests need |

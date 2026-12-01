@@ -284,6 +284,7 @@ export const UNREAD_ENV_ALLOWLIST = new Map([
   ["ZERO_FINDINGS_API_TOKEN", "operator shell variable in a curl example"],
   ["ZERO_DATA_DIR", "read only by deploy/compose/docker-compose.data-disk.yml, not by the program"],
   ["ZERO_TEST_BROWSER_ORACLES", "read only by the engine's opt-in test suite"],
+  ["ZERO_SMOLVM_KVM_TEST", "read only by the opt-in real-KVM integration test"],
   ["ZERO_FEATURE_EGATS", "docs state it is not a current toggle"],
   ["ZERO_FEATURE_TRIAGE_MEMORIES", "docs state it is not a current toggle"],
   ["ZERO_FEATURE_DEBATE", "docs state the debate layer is planned, not implemented"],

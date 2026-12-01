@@ -147,6 +147,7 @@ The pull request is untrusted content and a run has shell access, so these limit
 - The run works in the repository's checked-out folder.
 - The shell starts with an allowlisted environment: `PATH`, home and temporary directory basics, locale, `TERM` and CI variables. Provider keys and other tokens are removed.
 - When the container sandbox (SmolVM or Docker) is available and enabled, the run uses it. Otherwise it runs on the host, and the Sentinel detail shows a one-line note.
+- On a Linux KVM host, `ZERO_SANDBOX_BACKEND=smolvm` moves the run's verification steps into an offline microVM guest, or fails them. The agent itself still runs on the host. See [Linux microVM profile](/linux-microvm/).
 
 To pass more variables through, set `ZERO_BASH_ENV_ALLOW` to a comma-separated list of names. `ZERO_BASH_ENV_PASSTHROUGH_ALL=1` turns the allowlist off.
 

@@ -25,6 +25,8 @@ description: Settings, environment variables, telemetry, updates and the securit
 | `local` | Default. Helpers, browser and shell run on your computer. |
 | `smolvm` | Everything runs inside a local Kali VM (the workbench). |
 
+On Linux, `smolvm` means the [Linux microVM profile](/linux-microvm/): offline verification in a KVM guest. It does not move the agent into the guest, so it refuses sessions and scans instead of running them on the host.
+
 Set up the workbench, then start the app:
 
 ```bash
