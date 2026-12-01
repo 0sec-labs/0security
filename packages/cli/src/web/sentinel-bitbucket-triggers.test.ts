@@ -354,7 +354,12 @@ describe("signed webhook deliveries", () => {
     await web.receiver.settled(); await h.service.settled();
     expect(h.scans).toHaveLength(0);
     expect(await h.activations()).toHaveLength(0);
+    // X-Event-Key and the delivery id are not signed: the same signed body relabelled as a created pull request is a replay.
     expect((await web.signed(body, "pullrequest:created", { "x-request-uuid": "cloud-delivery-4" })).status).toBe(202);
+    await web.receiver.settled(); await h.service.settled();
+    expect(h.scans).toHaveLength(0);
+    expect((await web.signed(`${body}
+`, "pullrequest:created", { "x-request-uuid": "cloud-delivery-5" })).status).toBe(202);
     await web.receiver.settled(); await h.service.settled();
     expect(h.scans).toHaveLength(1);
   });

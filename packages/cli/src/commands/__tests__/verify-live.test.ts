@@ -109,10 +109,11 @@ describe("findings verify --live", () => {
     const production = harness([cand("a", { recipe: recipe() })], { targets: `targets:\n  - origin: ${origin}\n    kind: production\n` });
     await expect(runVerifyLive([], options(), production.deps)).rejects.toThrow(/tagged production/);
     await expect(runVerifyLive([], options({ allowProduction: "wrong.example" }), production.deps)).rejects.toThrow(/exactly the host/);
-    expect((await runVerifyLive([], options({ allowProduction: new URL(origin).host }), production.deps)).counts.confirmed).toBe(1);
+    // Production also needs an ownership proof, so without one nothing is sent.
+    expect((await runVerifyLive([], options({ allowProduction: new URL(origin).host }), production.deps)).counts.blocked).toBe(1);
     await expect(runVerifyLive([], options({ live: "http://127.0.0.1:1" }), harness([]).deps)).rejects.toThrow(/not listed/);
     await expect(runVerifyLive([], options({ allowProduction: new URL(origin).host }), harness([]).deps)).rejects.toThrow(/only for a target tagged production/);
-    expect(hits.length).toBe(2);
+    expect(hits.length).toBe(0);
   });
 
   it("attaches a valid recipe with --recipe and rejects an invalid one before any request", async () => {
