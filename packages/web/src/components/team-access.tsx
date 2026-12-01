@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { useNavigate } from "react-router-dom";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { CapyApiKeyIcon as KeyRound, CapyAppearanceIcon as Palette, CapyBuildingIcon as Users, CapyCheckIcon as Check, CapyChevronRightIcon as ChevronRight, CapyChevronUpIcon as ChevronUp, CapyKeyboardIcon as Keyboard, CapyLogOutIcon as LogOut, CapySettingsIcon as Settings } from "@/ui/icons/capy";
+import { CapyApiKeyIcon as KeyRound, CapyAppearanceIcon as Palette, CapyBuildingIcon as Users, CapyChevronUpIcon as ChevronUp, CapyKeyboardIcon as Keyboard, CapyLogOutIcon as LogOut, CapySettingsIcon as Settings } from "@/ui/icons/capy";
 import { cn } from "@/lib/utils";
 import { Kbd } from "@/ui/components/kbd";
 import { useOpenWhatsNew } from "@/lib/use-open-whats-new";

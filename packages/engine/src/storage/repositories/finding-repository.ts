@@ -1,7 +1,7 @@
 // FindingRepository: persistence for findings.
 import { parseFindingBusinessContext, type FindingBusinessContext } from "../../shared/business-context.js";
 import { ImpactAssessmentSchema, type ImpactAssessment } from "../../shared/index.js";
-import { eq, desc, and, or, isNotNull } from "drizzle-orm";
+import { eq, desc, and, isNotNull } from "drizzle-orm";
 import type { Finding, FindingTriageStatus } from "../../shared/index.js";
 import * as schema from "../schema.js";
 import { findingStatuses, type FindingStatusDB } from "../schema.js";

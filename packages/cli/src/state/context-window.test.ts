@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  reduceWorkerTelemetry,
   resolveContextLimit,
-  selectConversationContext,
-  type WorkerTelemetry,
 } from "./context-window.js";
 import type { SubagentMessagePayload } from "@0/engine";
 

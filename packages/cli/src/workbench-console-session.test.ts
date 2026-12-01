@@ -1,5 +1,4 @@
-import { mkdtemp, mkdir, rm, readdir, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

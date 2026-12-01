@@ -11,7 +11,7 @@
  * base64, `printf` into a variable, `eval`), symlinks created and used inside the same command, and anything read
  * from a file the command itself writes. See docs/design/command-hook-architecture.md.
  */
-import { isAbsolute, join, resolve, sep } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 
 /** First segments under `<home>/.0` that must not be touched by an agent. `0.db*` is matched by prefix. */
 export const PROTECTED_STATE_NAMES: readonly string[] = [
