@@ -233,7 +233,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--timeout <seconds>` | `3600` | Maximum seconds for the whole scan; what it reviewed so far is reported as partial |
 | `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
 | `--triage-min <n>` | `1` | With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model |
-| `--triage-budget <usd>` | — | With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). If it runs out, units not yet scored are kept |
+| `--triage-budget <usd>` | — | With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). A call is only started when its estimate fits what is left; units not yet scored are kept |
 | `--triage-skip-high-risk` | — | With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
