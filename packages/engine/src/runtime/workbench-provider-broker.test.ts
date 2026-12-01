@@ -256,7 +256,7 @@ describe("brokered credentials stay outside the sandboxed process", () => {
   /** Every spelling of the secret an upstream could echo. */
   function echoes(secret: string): string[] {
     const b64 = Buffer.from(secret).toString("base64");
-    return [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret), b64, b64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
+    return [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret), encodeURIComponent(secret).replace(/%[0-9A-F]{2}/g, e => e.toLowerCase()), b64, b64.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, ""),
       Buffer.from(`x${secret}`).toString("base64").slice(2), Buffer.from(`xy${secret}`).toString("base64").slice(3)];
   }
 
@@ -413,6 +413,18 @@ describe("upstream host policy", () => {
     const broker = make("https://gateway.example.com/v1", { resolveHost: async () => ["93.184.216.34", address], fetchImpl: fetchImpl as typeof fetch });
     await expect(broker.request({ provider: "openai", model: "gpt-4o", body })).rejects.toThrow("Host provider request failed");
     expect(fetchImpl).not.toHaveBeenCalled();
+    await broker.close();
+  });
+
+  it("connects to the validated address instead of resolving the name again", async () => {
+    // Real default transport with no injected fetch: the name is resolved once and the connection goes to that
+    // address (nothing listens on 127.0.0.1:443, so it fails there) rather than to a second lookup of the name.
+    const resolveHost = vi.fn(async () => ["127.0.0.1"]);
+    const broker = createWorkbenchProviderBroker({ provider: "openai", models: ["gpt-4o"], baseUrl: "https://rebind.example.com/v1", allowLocalUpstream: true,
+      resolveCredentials: async () => ({ accessToken: "wire-secret-token-value" }), resolveHost });
+    // Nothing listens on 127.0.0.1:443; the attempt must fail at the pinned address, having resolved once.
+    await expect(broker.request({ provider: "openai", model: "gpt-4o", body })).rejects.toThrow("Host provider request failed");
+    expect(resolveHost).toHaveBeenCalledOnce();
     await broker.close();
   });
 

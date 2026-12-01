@@ -1,5 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { VERSION } from "../shared/index.js";
 import { classifyAddress } from "../policy/scoped-target.js";
 import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./llm-api/provider-config.js";
@@ -161,12 +163,43 @@ function assertPublicLiteralHost(url: URL, allowLocal: boolean): void {
   }
 }
 
-async function assertResolvedUpstream(url: URL, allowLocal: boolean, resolve: (hostname: string) => Promise<string[]>): Promise<void> {
+/** Every resolved address must pass; returns the first one so the connection can be pinned to it. */
+async function assertResolvedUpstream(url: URL, allowLocal: boolean, resolve: (hostname: string) => Promise<string[]>): Promise<string> {
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-  if (isIP(host)) return; // already judged at grant time
+  if (isIP(host)) return host; // already judged at grant time
   const addresses = await resolve(host);
   if (!addresses.length) throw new Error("Provider upstream did not resolve");
   for (const address of addresses) checkAddress(address, allowLocal);
+  return addresses[0]!;
+}
+
+/**
+ * Default transport: connects to the address that was just validated, never re-resolving the
+ * name, while keeping the Host header and TLS server name of the configured host. Redirects are errors.
+ */
+function pinnedFetch(address: string): typeof fetch {
+  return (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const hostname = url.hostname.replace(/^\[|\]$/g, "");
+    const body = typeof init.body === "string" ? Buffer.from(init.body) : undefined;
+    const headers = Object.fromEntries(new Headers(init.headers)); delete headers["host"];
+    return new Promise<Response>((resolve, reject) => {
+      const outgoing = httpsRequest({
+        hostname: address, port: url.port || 443, path: url.pathname + url.search, method: init.method ?? "POST", agent: false, family: isIP(address),
+        servername: isIP(hostname) ? undefined : hostname,
+        headers: { ...headers, host: url.host, ...(body ? { "content-length": String(body.length) } : {}) },
+        ...(init.signal ? { signal: init.signal } : {}),
+      }, message => {
+        const status = message.statusCode ?? 0;
+        if (status >= 300 && status < 400) { message.destroy(); reject(new Error("redirect refused")); return; }
+        const responseHeaders = new Headers();
+        for (const [name, value] of Object.entries(message.headers)) if (value !== undefined) responseHeaders.set(name, Array.isArray(value) ? value.join(", ") : value);
+        resolve(new Response([101, 204, 205, 304].includes(status) ? null : Readable.toWeb(message) as unknown as ReadableStream, { status, headers: responseHeaders }));
+      });
+      outgoing.once("error", reject);
+      outgoing.end(body);
+    });
+  }) as typeof fetch;
 }
 
 const SUFFIX: Record<BrokerWire, string> = { responses: "/responses", chat_completions: "/chat/completions", anthropic_messages: "/v1/messages" };
@@ -363,8 +396,10 @@ export function secretVariants(secret: string): string[] {
   const out = new Set<string>([secret]);
   if (secret.length < 8) return [...out];
   out.add(JSON.stringify(secret).slice(1, -1));
-  out.add(encodeURIComponent(secret));
-  out.add(encodeURI(secret));
+  for (const encoded of [encodeURIComponent(secret), encodeURI(secret)]) {
+    out.add(encoded);
+    out.add(encoded.replace(/%[0-9A-F]{2}/g, escape => escape.toLowerCase()));
+  }
   const bytes = Buffer.from(secret, "utf8");
   // Base64 of the secret at each of the three byte alignments it can have inside a longer string.
   for (let pad = 0; pad < 3; pad++) {
@@ -466,11 +501,12 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
       try {
         // Judge the destination before any credential is resolved.
         const upstreamUrl = resolveUpstreamUrl(options.provider, options.baseUrl, wire, allowLocal);
-        if (options.provider !== "chatgpt-codex" && resolveHost) await abortable(assertResolvedUpstream(upstreamUrl, allowLocal, resolveHost), signal);
+        let pinned: string | undefined;
+        if (options.provider !== "chatgpt-codex" && resolveHost) pinned = await abortable(assertResolvedUpstream(upstreamUrl, allowLocal, resolveHost), signal);
         const credentials = await abortable(options.resolveCredentials(), signal);
         assertCredentialShape(credentials);
         signal.throwIfAborted();
-        const upstream = await abortable((options.fetchImpl ?? fetch)(upstreamUrl.href, {
+        const upstream = await abortable((options.fetchImpl ?? (pinned ? pinnedFetch(pinned) : fetch))(upstreamUrl.href, {
           method: "POST", redirect: "error", signal, body: request.body,
           headers: buildUpstreamHeaders(options.provider, credentials, request.model, wire),
         }), signal);
