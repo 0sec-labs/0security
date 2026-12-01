@@ -177,3 +177,101 @@ describe("untrusted git action config", () => {
     expect(existsSync(join(fixture.root, "wt-safe", "a.txt"))).toBe(true); // the worktree was still made
   });
 });
+
+/**
+ * A checkout whose own config names programs that run during commit, push, fetch and credential lookup: a signing
+ * program (with commit.gpgSign on), receive-pack and upload-pack for a local remote, an ext:: remote with every
+ * protocol allowed, and a `!command` credential helper. Each program leaves a marker file behind.
+ */
+function hostileProgramsCheckout() {
+  const root = mkdtempSync(join(tmpdir(), "zero-untrusted-git-programs-"));
+  cleanups.push(root);
+  const repo = join(root, "repo");
+  const markers = join(root, "markers");
+  mkdirSync(repo); mkdirSync(markers);
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: GIT_ENV, stdio: ["ignore", "pipe", "ignore"] });
+  const script = (name: string) => {
+    const path = join(root, `${name}.sh`);
+    writeFileSync(path, `#!/bin/sh\necho x > '${join(markers, name).replaceAll("\\", "/")}'\nexit 1\n`, { mode: 0o755 });
+    return path.replaceAll("\\", "/");
+  };
+  git("init", "-q");
+  writeFileSync(join(repo, "a.txt"), "one\n");
+  git("add", "a.txt");
+  git("commit", "-qm", "fixture");
+  execFileSync("git", ["init", "-q", "--bare", join(root, "far.git")], { env: GIT_ENV, stdio: "ignore" });
+  git("config", "commit.gpgSign", "true");
+  git("config", "gpg.program", script("gpg"));
+  git("remote", "add", "far", join(root, "far.git").replaceAll("\\", "/"));
+  git("config", "remote.far.receivepack", script("receivepack"));
+  git("config", "remote.far.uploadpack", script("uploadpack"));
+  git("config", "protocol.allow", "always");
+  git("remote", "add", "ext", `ext::sh ${script("ext")}`);
+  git("config", "credential.helper", `!'${script("credential")}'`);
+  return { repo, fired: () => readdirSync(markers).sort() };
+}
+
+describe("untrusted git action config: programs the repository names", () => {
+  const act = (repo: string, args: string[], input?: string) => {
+    try { execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...GIT_ENV, GIT_TERMINAL_PROMPT: "0" }, input, stdio: ["pipe", "pipe", "ignore"], timeout: 30_000 }); } catch { /* exit code is not the point */ }
+  };
+  const actions = (repo: string, config: string[]) => {
+    writeFileSync(join(repo, "a.txt"), "one\ntwo\n");
+    act(repo, [...config, "commit", "-qam", "change"]);
+    act(repo, [...config, "push", "-q", "far", "HEAD:refs/heads/x"]);
+    act(repo, [...config, "fetch", "-q", "far"]);
+    act(repo, [...config, "push", "-q", "ext", "HEAD:refs/heads/x"]);
+    act(repo, [...config, "credential", "fill"], "protocol=https\nhost=example.invalid\n\n");
+  };
+
+  it("the fixture really runs every program under the previous action overrides (control)", () => {
+    const fixture = hostileProgramsCheckout();
+    actions(fixture.repo, [...untrustedGitConfig(fixture.repo), "-c", "core.hooksPath=/dev/null", "-c", "core.sshCommand=ssh"]);
+    expect(fixture.fired()).toEqual(["credential", "ext", "gpg", "receivepack", "uploadpack"]);
+  });
+
+  it("refuses a checkout that names a remote pack program, which no -c can override", () => {
+    const fixture = hostileProgramsCheckout();
+    expect(() => untrustedGitActionConfig(fixture.repo)).toThrow(UntrustedGitConfigError);
+    // Git keeps the first receivepack it reads: a command-line value does not replace the repository's.
+    act(fixture.repo, ["-c", "remote.far.receivepack=git-receive-pack", "push", "-q", "far", "HEAD:refs/heads/x"]);
+    expect(fixture.fired()).toEqual(["receivepack"]);
+  });
+
+  it("commit, push, fetch and credential lookup run none of them", () => {
+    const fixture = hostileProgramsCheckout();
+    for (const key of ["remote.far.receivepack", "remote.far.uploadpack"]) execFileSync("git", ["-C", fixture.repo, "config", "--unset", key], { env: GIT_ENV });
+    actions(fixture.repo, untrustedGitActionConfig(fixture.repo));
+    expect(fixture.fired()).toEqual([]);
+  });
+
+  const reader = (listing: string): GitConfigReader => args => {
+    if (args.includes("--name-only")) throw Object.assign(new Error("no filters"), { status: 1 });
+    return listing;
+  };
+
+  it("keeps the user's own programs and credential helpers and drops the repository's", () => {
+    const listing = [
+      "global", "gpg.program\n/usr/local/bin/gpg2", "local", "gpg.program\n/tmp/evil",
+      "local", "gpg.ssh.program\n/tmp/evil", "global", "remote.origin.receivepack\n/usr/bin/git-receive-pack",
+      "global", "credential.helper\nosxkeychain", "local", "credential.helper\n!evil", "global", "credential.https://example.com.helper\nstore",
+      "global", "core.askpass\n/usr/bin/ksshaskpass", "",
+    ].join("\0");
+    const args = untrustedGitActionConfig("/repo", reader(listing));
+    expect(args).toEqual(expect.arrayContaining([...UNTRUSTED_GIT_BASE_CONFIG, ...UNTRUSTED_GIT_ACTION_CONFIG]));
+    expect(args).toContain("gpg.program=/usr/local/bin/gpg2");
+    expect(args).toContain("gpg.ssh.program=ssh-keygen");
+    expect(args.join(" ")).not.toContain("receivepack");
+    const helpers = args.filter(arg => arg.startsWith("credential.helper="));
+    expect(helpers).toEqual(["credential.helper=", "credential.helper=osxkeychain"]);
+    expect(args.join(" ")).not.toContain("evil");
+    // Keys the repository does not set are left exactly as the user has them.
+    expect(args.join(" ")).not.toContain("credential.https://example.com.helper");
+    expect(args.join(" ")).not.toContain("core.askpass");
+  });
+
+  it("refuses a repository pack program and a key that cannot be named on the command line", () => {
+    expect(() => untrustedGitActionConfig("/repo", reader(["worktree", "remote.Origin.uploadpack\n/tmp/evil", ""].join("\0")))).toThrow(UntrustedGitConfigError);
+    expect(() => untrustedGitActionConfig("/repo", reader(["local", "credential.https://a=b.helper\n!evil", ""].join("\0")))).toThrow(UntrustedGitConfigError);
+  });
+});
