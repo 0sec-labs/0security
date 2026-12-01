@@ -59,6 +59,11 @@ describe("findings export --scan with a batched scan", () => {
     const result = await run({ scan: scanId, dedupe: false });
     expect(result.json.findings).toHaveLength(3);
   });
+  it("refuses an unknown --sarif-unlocated mode", async () => {
+    const result = await run({ scan: scanId, format: "sarif", sarifUnlocated: "bogus" });
+    expect(process.exitCode).not.toBe(0);
+    expect(result.err).toContain("--sarif-unlocated must be skip or repo-root");
+  });
   it("names what a merge absorbed instead of hiding it", async () => {
     const result = await run({ scan: scanId, format: "sarif" });
     const merged = result.json.runs[0].results.find((item: { properties: { mergedFindingIds?: string[] } }) => item.properties.mergedFindingIds);
