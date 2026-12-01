@@ -33,6 +33,8 @@ const MAX_LEADS_PER_UNIT = 3;
 const MAX_READ_BYTES = 16 * 1024;
 /** A call is not started with less than this left of the triage budget. */
 const MIN_CALL_USD = 0.0005;
+/** A call is started only when its estimate times this fits in the triage budget that is left. */
+const CALL_MARGIN = 1.2;
 
 /** Entry-point kinds that an operator must name (`--triage-skip-high-risk`) before triage may skip them. */
 export const HIGH_RISK_KINDS: ReadonlySet<string> = new Set(["http-route", "webhook", "deserialization", "file-upload", "exec"]);
@@ -46,7 +48,7 @@ const PROMPT_OVERHEAD_TOKENS = 300;
 export const TRIAGE_FLAG_HELP = {
   triage: "Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet",
   min: "With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model",
-  budget: "With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). If it runs out, units not yet scored are kept",
+  budget: "With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). A call is only started when its estimate fits what is left; units not yet scored are kept",
   skipHighRisk: "With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped",
 } as const;
 
@@ -207,9 +209,13 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
   let calls = 0;
   let budgetStopped = false;
   for (let from = 0; from < input.units.length; from += size) {
-    const group = input.units.slice(from, from + size);
     const remaining = input.budgetUsd - spent;
-    if (remaining < MIN_CALL_USD) { budgetStopped = true; break; }
+    // A call's input is capped per unit, so its cost is bounded before it starts: take only as many units as the estimate (with margin) fits in what is left.
+    let fit = Math.min(size, input.units.length - from);
+    while (fit > 0 && callEstimateUsd(fit) * CALL_MARGIN > remaining) fit--;
+    if (remaining < MIN_CALL_USD || fit < 1) { budgetStopped = true; break; }
+    const group = input.units.slice(from, from + fit);
+    from += fit - size;
     calls++;
     let reply: TriageReply;
     try { reply = await input.model(triagePrompt(group, input.folder, input.leads), remaining); }

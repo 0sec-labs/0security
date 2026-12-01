@@ -140,6 +140,18 @@ describe("budget", () => {
     expect(result.budgetStopped).toBe(true);
     expect(result.decisions.map(item => [item.skipped, item.kept])).toEqual([[true, undefined], [true, undefined], [true, undefined], [true, undefined], [false, "not scored"], [false, "not scored"]]);
   });
+  it("never starts a call whose estimate does not fit the triage budget, and sizes the call to what is left", async () => {
+    const units = Array.from({ length: 10 }, (_, index) => unit(`u${index}`));
+    const none = fake(() => 2);
+    const tiny = await triageUnits(base(units, none, { budgetUsd: 0.0001 }));
+    expect(none.prompts).toHaveLength(0);
+    expect(tiny.ok && tiny.budgetStopped && tiny.decisions.every(item => !item.skipped && item.kept === "not scored")).toBe(true);
+    const some = fake(() => 2, 0);
+    await triageUnits(base(units, some, { budgetUsd: 0.0016 }));
+    const sizes = some.prompts.map(prompt => (prompt.match(/^u\d+ kind=/gm) ?? []).length);
+    expect(sizes[0]).toBeLessThan(10);
+    expect(sizes[0]).toBeGreaterThan(0);
+  });
   it("passes each call only what is left of the triage budget as its ceiling", async () => {
     const ceilings: number[] = [];
     await triageUnits(base([unit("a"), unit("b")], async (_p, ceiling) => { ceilings.push(ceiling); return { text: '[{"id":"u1","score":1}]', costUsd: 0.1 }; }, { batchUnits: 1, budgetUsd: 0.25 }));
