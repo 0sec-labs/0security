@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Batch, InventoryUnit } from "@0/engine";
-import { estimateTriage, HIGH_RISK_KINDS, orderBatches, parseTriageScores, recordSkips, triageBudget, triagePlanLines, triagePrompt, triageUnits, TRIAGE_UNIT_CHAR_CAP, unitText, validateTriageFlags, type TriageModel } from "./scan-triage.js";
+import { completionTokenLimit } from "@0/engine";
+import { getRates } from "@0/engine/shared";
+import { estimateTriage, HIGH_RISK_KINDS, maxOutputTokens, OUT_TOKENS_OVERHEAD, OUT_TOKENS_PER_UNIT, orderBatches, parseTriageScores, recordSkips, triageBudget, triagePlanLines, triagePrompt, triageUnits, TRIAGE_UNIT_CHAR_CAP, unitText, validateTriageFlags, type TriageModel } from "./scan-triage.js";
 import { directTriageModel, runTriageStage } from "./scan-triage-stage.js";
 import { planScan } from "./scan-plan.js";
 import type { BatchedSetup } from "./scan-batched.js";
@@ -221,7 +223,7 @@ describe("the model call", () => {
     const calls: unknown[][] = [];
     const created: unknown[] = [];
     const model = directTriageModel({ model: "tiny" }, "tiny", async selection => { created.push(selection); return { executeNative: async (...args: unknown[]) => { calls.push(args); return ok; } } as never; });
-    const reply = await model("PROMPT <triage-units>x</triage-units>", 1);
+    const reply = await model("PROMPT <triage-units>x</triage-units>", 1, 64);
     expect(created).toEqual([{ model: "tiny" }]);
     expect(calls).toHaveLength(1);
     const [system, messages, tools] = calls[0] as [string, Array<{ role: string; content: Array<{ text: string }> }>, unknown[]];
@@ -233,9 +235,67 @@ describe("the model call", () => {
     expect(reply.costUsd).toBeGreaterThanOrEqual(0);
   });
   it("returns a refusal, an error or a failed connection as a failure, never throws", async () => {
-    const run = (result: unknown) => directTriageModel({}, "m", async () => ({ executeNative: async () => result }) as never)("p", 1);
+    const run = (result: unknown) => directTriageModel({}, "m", async () => ({ executeNative: async () => result }) as never)("p", 1, 64);
     expect((await run({ ...ok, refusal: { provider: "p" } })).refused).toBe(true);
     expect((await run({ content: [], stopReason: "error", error: "boom" })).error).toBe("boom");
-    expect((await directTriageModel({}, "m", async () => { throw new Error("no credentials"); })("p", 1)).error).toBe("no credentials");
+    expect((await directTriageModel({}, "m", async () => { throw new Error("no credentials"); })("p", 1, 64)).error).toBe("no credentials");
+  });
+});
+
+describe("the triage budget is enforced, not estimated", () => {
+  const ok = { content: [{ type: "text", text: '[{"id":"u1","score":2}]' }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
+  const runtime = (extra: object = {}) => ({ executeNative: async () => ok, outputTokenLimit: 8192, resolvedModel: () => "gpt-6-luna", ...extra }) as never;
+
+  it("passes a hard output limit to the runtime on every call", async () => {
+    const seen: number[] = [];
+    const model = directTriageModel({}, "m", async () => runtime(), async (cap, fn) => { seen.push(cap); return fn(); });
+    await model("p", 1, 64);
+    expect(seen).toEqual([64]);
+    expect(maxOutputTokens(20)).toBe(20 * OUT_TOKENS_PER_UNIT + OUT_TOKENS_OVERHEAD);
+  });
+  it("limits an over-long reply on the wire: the cap in force inside the call is the one asked for", async () => {
+    let inside: number | undefined;
+    const model = directTriageModel({}, "m", async () => runtime({ executeNative: async () => { inside = completionTokenLimit({}); return ok; } }));
+    await model("p", 1, 64);
+    expect(inside).toBe(64);
+    expect(completionTokenLimit({})).toBeGreaterThan(64);
+  });
+  it("prices the worst case as input at the input price plus the output limit at the output price", async () => {
+    const model = directTriageModel({}, "m", async () => runtime());
+    const rates = getRates("gpt-6-luna");
+    const usd = await model.worstCaseUsd!("x".repeat(1000), 100);
+    expect(usd).toBeGreaterThanOrEqual((500 * rates.input + 100 * rates.output) / 1e6);
+    expect(usd).toBeLessThan(1);
+  });
+  it("refuses to run triage for a model with no known price, and for a route with no output limit", async () => {
+    const unknown = directTriageModel({}, "m", async () => runtime({ resolvedModel: () => "some-unpriced-model-xyz" }));
+    await expect(unknown.worstCaseUsd!("p", 10)).rejects.toThrow(/no known price/);
+    const unbounded = directTriageModel({}, "m", async () => runtime({ outputTokenLimit: undefined }));
+    await expect(unbounded.worstCaseUsd!("p", 10)).rejects.toThrow(/cannot enforce an output limit/);
+    const result = await triageUnits(base([unit("a")], unknown));
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.reason).toMatch(/no known price/);
+  });
+  it("does not start a call whose worst case does not fit, and keeps the unit", async () => {
+    const calls: string[] = [];
+    const model = Object.assign(async (prompt: string) => { calls.push(prompt); return { text: '[{"id":"u1","score":0}]', costUsd: 0 }; }, { worstCaseUsd: () => 0.5 }) as TriageModel;
+    const result = await triageUnits(base([unit("a")], model, { budgetUsd: 0.4 }));
+    expect(calls).toHaveLength(0);
+    expect(result.ok && result.budgetStopped && result.decisions[0]).toMatchObject({ skipped: false, kept: "not scored" });
+  });
+  it("never exceeds the budget across a multi-call run, even when a reply reports no usage", async () => {
+    const units = Array.from({ length: 8 }, (_, index) => unit(`u${index}`));
+    const prompts: string[] = [];
+    // Worst case $0.04 a unit; a reply reports no cost, so it is charged the worst case.
+    const model = Object.assign(async (prompt: string) => {
+      prompts.push(prompt);
+      const n = (prompt.match(/^u\d+ kind=/gm) ?? []).length;
+      return { text: JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: `u${i + 1}`, score: 2 }))) };
+    }, { worstCaseUsd: (prompt: string) => (prompt.match(/^u\d+ kind=/gm) ?? []).length * 0.04 }) as TriageModel;
+    const result = await triageUnits(base(units, model, { batchUnits: 3, budgetUsd: 0.2 }));
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.spentUsd).toBeLessThanOrEqual(0.2);
+    expect(result.budgetStopped).toBe(true);
+    expect(result.decisions.filter(item => item.kept === "not scored").length).toBeGreaterThan(0);
   });
 });
