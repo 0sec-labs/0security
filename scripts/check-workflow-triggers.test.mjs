@@ -53,3 +53,10 @@ test("a workflow cannot push another image name or an unpinned action", () => {
   const refusal = real["docker-publish.yml"].replace("Refuse any tag outside", "Allow any tag outside");
   assert.ok(checkWorkflows({ ...real, "docker-publish.yml": refusal }).some((e) => /refusal guard/.test(e)));
 });
+
+test("the image must stay multi-platform, with the post-publish manifest check", () => {
+  const amd64Only = real["docker-publish.yml"].replaceAll("linux/arm64", "linux/other");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": amd64Only }).some((e) => /linux\/amd64 and linux\/arm64/.test(e)));
+  const unchecked = real["docker-publish.yml"].replace("Verify every tag lists", "Skipped");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": unchecked }).some((e) => /lists both platforms is missing/.test(e)));
+});

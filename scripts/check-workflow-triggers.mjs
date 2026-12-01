@@ -109,6 +109,8 @@ export function checkWorkflows(files) {
   if (publish !== undefined) {
     if (!/RUN_CONCLUSION" = success/.test(publish)) errors.push("docker-publish.yml: must require the Main run to have concluded success");
     if (!/TAG_SHA" = "\$RUN_SHA"/.test(publish)) errors.push("docker-publish.yml: must require the tag to point at the commit Main verified");
+    if (!/linux\/amd64/.test(publish) || !/linux\/arm64/.test(publish)) errors.push("docker-publish.yml: must build linux/amd64 and linux/arm64");
+    if (!/Verify every tag lists linux\/amd64 and linux\/arm64/.test(publish) || !/imagetools inspect/.test(publish)) errors.push("docker-publish.yml: the post-publish check that the manifest lists both platforms is missing");
     if (!/Refuse any tag outside/.test(publish) || !/ghcr\.io\/\*\/0security:\*\) ;;/.test(publish)) errors.push("docker-publish.yml: the image-name refusal guard is missing");
   }
   for (const [name, text] of Object.entries(files)) {

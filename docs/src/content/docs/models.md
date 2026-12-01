@@ -280,9 +280,11 @@ OpenAI, OpenRouter, xAI and Azure accept `OPENAI_WIRE_API`, `OPENROUTER_WIRE_API
 
 With several keys set, 0 resolves the provider in this order:
 
-1. A pin. `ZERO_SELECTED_PROVIDER` selects the provider outright. Set `ZERO_MODEL` with it.
+1. A pin. `--provider`, `ZERO_FORCE_PROVIDER` or `ZERO_SELECTED_PROVIDER` selects the provider outright, and it always wins over the other keys you have set. Set `ZERO_MODEL` with it (for `openai`, `OPENAI_MODEL` also works). Without a model the run stops with `ZERO_SELECTED_PROVIDER=<provider> requires an explicit model. Set ZERO_MODEL, for example ZERO_MODEL=...`.
 2. The model name. `--model` or `ZERO_MODEL` routes by prefix when that provider has a key.
-3. Ambient priority. Otherwise the first configured key in the [priority list](#ambient-priority) wins.
+3. Ambient priority. Otherwise the first configured key in the [priority list](#ambient-priority) wins. A `DEEPSEEK_API_KEY` therefore beats an `OPENAI_API_KEY` when both are set and nothing is pinned.
+
+Every `scan` prints one line at the start that names the result, for example `model provider: deepseek, model deepseek-flash (no explicit selection; first key in the precedence order (also set but not used: OPENAI_API_KEY). Set ZERO_SELECTED_PROVIDER to choose)`. Read it before a long run. To check the connection first, run `0security -p "Reply with the single word ready"`.
 
 ### Pin a provider
 

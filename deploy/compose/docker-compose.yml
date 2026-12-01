@@ -1,8 +1,12 @@
 # The 0 web console on one server. EXPERIMENTAL, single node.
 #
-#   cp .env.example .env        # set ZERO_ACCESS_TOKEN (openssl rand -base64 32) and your host name
+#   cp .env.example .env        # set ZERO_ACCESS_TOKEN (openssl rand -base64 32), your host name, and
+#                               # UNCOMMENT one model provider block (OpenAI-compatible or Bedrock)
 #   docker compose up -d                       # console on http://127.0.0.1:48123 (this machine only)
 #   docker compose --profile proxy up -d       # + Caddy with automatic HTTPS on ports 80/443
+#
+# Apple Silicon / arm64: images are published for linux/amd64 and linux/arm64. If your tag predates that,
+# run `export DOCKER_DEFAULT_PLATFORM=linux/amd64` before `docker compose pull` (runs under emulation).
 #
 # One replica, one volume: a single process owns the SQLite database in /data.
 # Never scale this service above 1 and never mount the volume into a second container.
