@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -250,6 +250,25 @@ describe("findings push against a fake ingest server", () => {
     const result = await runPush(write("scan.json", scanJson(1)), {}, depsFor({}, { fetch: async () => ({ ok: false, status: 422, text: async () => JSON.stringify({ error: "invalid document" }) }) }));
     expect(result).toMatchObject({ delivered: false, batches: { rejected: 1 } });
     expect(spoolFiles()).toHaveLength(0);
+  });
+
+  it("never follows a link planted in the spool folder, and refuses a spool folder others can write to", async () => {
+    fake.mode = "down";
+    const victim = join(dir, "victim.txt");
+    writeFileSync(victim, "keep me");
+    mkdirSync(join(dir, "spool"), { mode: 0o700 });
+    // The old predictable temporary name, planted as a link to a file the user can write.
+    symlinkSync(victim, join(dir, "spool", `x.${process.pid}.tmp`));
+    const result = await runPush(write("scan.json", scanJson(1)), {}, depsFor());
+    expect(result.batches.spooled).toBe(1);
+    expect(readFileSync(victim, "utf8")).toBe("keep me");
+    // A link where an entry should be is skipped, not read.
+    symlinkSync(victim, join(dir, "spool", `${"a".repeat(64)}.json`));
+    await expect(runPush(write("again.json", scanJson(2)), {}, depsFor())).resolves.toMatchObject({ batches: { spooled: 1 } });
+    expect(readFileSync(victim, "utf8")).toBe("keep me");
+    chmodSync(join(dir, "spool"), 0o777);
+    await expect(runPush(write("third.json", scanJson(3)), {}, depsFor())).rejects.toThrow(/spool folder must be/);
+    chmodSync(join(dir, "spool"), 0o700);
   });
 
   it("does nothing when the server or key is not configured", async () => {

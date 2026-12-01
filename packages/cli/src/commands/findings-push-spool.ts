@@ -3,9 +3,10 @@
  * ledger of the digests it did confirm, so an identical body is not sent twice. Files are private to the user (0600 in a 0700 folder),
  * hold labels and the body only, and never the key.
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { validLabels, type PushLabels } from "./findings-push-core.js";
+import { PushConfigError, validLabels, type PushLabels } from "./findings-push-core.js";
 
 export interface SpoolEntry { v: 1; digest: string; labels: PushLabels; createdAt: string; attempts: number; body: string }
 
@@ -15,23 +16,35 @@ const DIGEST = /^[0-9a-f]{64}$/;
 export class Spool {
   constructor(readonly dir: string) {}
 
-  private ensure(): void { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); }
+  /** Make the folder if needed, and refuse one another user could write to or a link: files in it are read back and sent to the server. */
+  private ensure(): void {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const info = lstatSync(this.dir);
+    const owner = typeof process.getuid === "function" ? process.getuid() : undefined;
+    if (!info.isDirectory() || (owner !== undefined && info.uid !== owner) || (info.mode & 0o022) !== 0) {
+      throw new PushConfigError("The spool folder must be a real folder that only you can write to (not a link, not owned by someone else, not group- or world-writable).");
+    }
+  }
   private file(digest: string): string { return join(this.dir, `${digest}.json`); }
   private write(path: string, text: string): void {
     this.ensure();
-    const temporary = `${path}.${process.pid}.tmp`;
-    writeFileSync(temporary, text, { mode: 0o600 });
+    // A name nobody can guess, created exclusively, so a planted file or link at that name is an error and never followed.
+    const temporary = `${path}.${randomBytes(8).toString("hex")}.tmp`;
+    const fd = openSync(temporary, "wx", 0o600);
+    try { writeSync(fd, text); } finally { closeSync(fd); }
     renameSync(temporary, path);
   }
 
   /** Spooled entries, oldest first. A file that is not a valid entry is moved to `rejected/` and skipped. */
   list(): SpoolEntry[] {
     if (!existsSync(this.dir)) return [];
+    this.ensure();
     const entries: SpoolEntry[] = [];
     for (const name of readdirSync(this.dir)) {
       const digest = name.slice(0, -5);
       if (!name.endsWith(".json") || !DIGEST.test(digest)) continue;
       try {
+        if (!lstatSync(this.file(digest)).isFile()) throw new Error("not a file");
         const parsed = JSON.parse(readFileSync(this.file(digest), "utf8")) as Partial<SpoolEntry>;
         if (parsed.v !== 1 || parsed.digest !== digest || typeof parsed.body !== "string" || typeof parsed.createdAt !== "string" || !validLabels(parsed.labels)) throw new Error("invalid");
         entries.push({ v: 1, digest, labels: parsed.labels, createdAt: parsed.createdAt, attempts: Number(parsed.attempts) || 0, body: parsed.body });
@@ -66,6 +79,7 @@ export class Spool {
 
   private ledger(): string[] {
     try {
+      if (!lstatSync(join(this.dir, "ledger.json")).isFile()) return [];
       const parsed = JSON.parse(readFileSync(join(this.dir, "ledger.json"), "utf8")) as unknown;
       return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string" && DIGEST.test(value)) : [];
     } catch { return []; }
