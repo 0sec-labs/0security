@@ -3307,7 +3307,7 @@ Add and manage remote computers. A computer is a remote 0 engine that runs threa
 0security computers
 ```
 
-Subcommands: [list](#computers-list) · [add](#computers-add) · [stop](#computers-stop) · [repair](#computers-repair) · [remove](#computers-remove) · [hosts](#computers-hosts).
+Subcommands: [list](#computers-list) · [add](#computers-add) · [stop](#computers-stop) · [repair](#computers-repair) · [remove](#computers-remove) · [hosts](#computers-hosts) · [sandbox](#computers-sandbox).
 
 
 #### computers list
@@ -3417,6 +3417,65 @@ List SSH host aliases from `~/.ssh/config`, with their resolved host and user. I
 ```text
 0security computers hosts
 ```
+
+#### computers sandbox
+
+Run a command in an opt-in hosted sandbox (E2B or Vercel). Code and workspace files leave this machine.
+
+```text
+0security computers sandbox
+```
+
+Subcommands: [setup](#computers-sandbox-setup) · [manifest](#computers-sandbox-manifest) · [run](#computers-sandbox-run).
+
+#### computers sandbox setup
+
+Choose the hosted sandbox provider (E2B or Vercel Sandbox) for this machine. This is an operator setting stored in a private file in your home folder. A repository cannot set it. Nothing is sent until a run passes `--allow-hosted-sandbox`. See [Hosted sandboxes](/computers/#hosted-sandboxes-opt-in).
+
+```text
+0security computers sandbox setup [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--provider <name>` **required** | — | Provider: e2b or vercel |
+| `--api-key-env <name>` | — | Environment variable that holds the provider API key (default E2B_API_KEY or VERCEL_TOKEN) |
+| `--lifetime-minutes <n>` | — | Vendor-side lifetime cap in minutes (default 15, at most 60) |
+| `--image <name>` | — | Vendor template (E2B) or image (Vercel); default is the vendor's own |
+
+#### computers sandbox manifest
+
+List the workspace files a hosted sandbox run would upload and the files it would skip. It sends nothing.
+
+```text
+0security computers sandbox manifest [options]
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--workspace <path>` | — | Folder to scope (default: the current folder) |
+
+#### computers sandbox run
+
+Upload the scoped workspace to the configured hosted sandbox, run one command there, print its output and destroy the sandbox. Code and workspace files leave this machine for the provider you name. The model and its credentials do not.
+
+```text
+0security computers sandbox run [options] <command...>
+```
+
+```bash
+0security computers sandbox run --allow-hosted-sandbox e2b -- npm test
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `command` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--allow-hosted-sandbox <provider>` | — | Acknowledge that code and workspace files leave this machine for this provider, for this run |
+| `--workspace <path>` | — | Folder to scope (default: the current folder) |
+| `--timeout-seconds <n>` | — | Wallclock limit for the command |
 
 ### skills
 
