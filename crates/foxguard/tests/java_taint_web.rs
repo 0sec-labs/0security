@@ -45,11 +45,10 @@ fn xxe_ignores_hardened_untrusted_and_unresolvable_factories() {
 }
 
 #[test]
-fn xxe_taint_rule_is_stricter_than_the_file_level_rule() {
-    // `otherFactoryHardened` calls setFeature on a different factory, which
-    // silences java/no-xxe for the whole file but not the taint rule.
-    let coarse = lines("vulnerable_java_taint_xxe.java", "java/no-xxe");
-    assert!(coarse.is_empty(), "{coarse:?}");
+fn xxe_taint_and_creation_rules_both_flag_the_unhardened_twin() {
+    // `otherFactoryHardened` hardens a different factory: neither rule is
+    // silenced by it any more.
+    assert!(!lines("vulnerable_java_taint_xxe.java", "java/no-xxe").is_empty());
     assert!(!lines("vulnerable_java_taint_xxe.java", "java/taint-xxe").is_empty());
 }
 
