@@ -27,4 +27,6 @@ export const FEATURE_REGISTRY = [
   { name: "ticket-sync", label: "ticket sync", gates: "Syncing findings to the customer ticket tracker.", honouredBy: ["hub"], limits: ["ticketSyncsPerMonth"] },
   { name: "evidence-countersign", label: "evidence countersigning", gates: "Hosted countersignature on evidence bundles.", honouredBy: ["hub"], limits: [] },
   { name: "brain", label: "hosted attack generation", gates: "Calls to the hosted attack-generation service.", honouredBy: ["brain"], limits: ["callsPerDay", "callsPerWindow", "brainCallsPerMonth", "maxBodyBytes", "nextMoveMaxBodyBytes"] },
+  { name: "audit-export", label: "audit log export", gates: "Audit log export as NDJSON, CEF or syslog (the audit export command). Verifying a log or an export stays free.", honouredBy: ["cli"], limits: [] },
+  { name: "siem-push", label: "the SIEM push", gates: "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.", honouredBy: ["cli"], limits: [] },
 ];

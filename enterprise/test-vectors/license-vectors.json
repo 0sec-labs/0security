@@ -24,7 +24,9 @@
     "policy-distribution",
     "ticket-sync",
     "evidence-countersign",
-    "brain"
+    "brain",
+    "audit-export",
+    "siem-push"
   ],
   "registry": [
     {
@@ -238,6 +240,24 @@
         "maxBodyBytes",
         "nextMoveMaxBodyBytes"
       ]
+    },
+    {
+      "name": "audit-export",
+      "label": "audit log export",
+      "gates": "Audit log export as NDJSON, CEF or syslog (the audit export command). Verifying a log or an export stays free.",
+      "honouredBy": [
+        "cli"
+      ],
+      "limits": []
+    },
+    {
+      "name": "siem-push",
+      "label": "the SIEM push",
+      "gates": "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.",
+      "honouredBy": [
+        "cli"
+      ],
+      "limits": []
     }
   ],
   "cases": [
@@ -497,7 +517,7 @@
     {
       "name": "v2 every registry name is granted",
       "audience": "hub",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJicmFpbiIsInJ1bm5lciJdLCJlbnRpdGxlbWVudHMiOnsiZmluZGluZ3Mtc2VydmVyIjp7fSwicmJhYyI6e30sInNjaW0iOnt9LCJzYW1sIjp7fSwiZXZpZGVuY2Utc2lnbmluZyI6e30sImF1ZGl0LWNoYWluIjp7fSwicmV0ZW50aW9uIjp7fSwiaGEiOnt9LCJiYi1tYW5hZ2VkIjp7fSwiYmItcnVubmVyIjp7fSwib3JnLXNjYW5zIjp7fSwibWFuYWdlZC1ydW5zIjp7fSwiZmxlZXQiOnt9LCJzc28iOnt9LCJvcmctcm9sZXMiOnt9LCJvcmctYXVkaXQiOnt9LCJwb2xpY3ktZGlzdHJpYnV0aW9uIjp7fSwidGlja2V0LXN5bmMiOnt9LCJldmlkZW5jZS1jb3VudGVyc2lnbiI6e30sImJyYWluIjp7fX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX3YyIn0.aFT-IVnHWzg0yzCZbL5HoETbTsVcbNtAPqmEBM9cZW2ihxkHc6qkagbtPhHNtc_hHcSMgZe08o84P7f74zU4BA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJicmFpbiIsInJ1bm5lciJdLCJlbnRpdGxlbWVudHMiOnsiZmluZGluZ3Mtc2VydmVyIjp7fSwicmJhYyI6e30sInNjaW0iOnt9LCJzYW1sIjp7fSwiZXZpZGVuY2Utc2lnbmluZyI6e30sImF1ZGl0LWNoYWluIjp7fSwicmV0ZW50aW9uIjp7fSwiaGEiOnt9LCJiYi1tYW5hZ2VkIjp7fSwiYmItcnVubmVyIjp7fSwib3JnLXNjYW5zIjp7fSwibWFuYWdlZC1ydW5zIjp7fSwiZmxlZXQiOnt9LCJzc28iOnt9LCJvcmctcm9sZXMiOnt9LCJvcmctYXVkaXQiOnt9LCJwb2xpY3ktZGlzdHJpYnV0aW9uIjp7fSwidGlja2V0LXN5bmMiOnt9LCJldmlkZW5jZS1jb3VudGVyc2lnbiI6e30sImJyYWluIjp7fSwiYXVkaXQtZXhwb3J0Ijp7fSwic2llbS1wdXNoIjp7fX0sImlzc3VlZEF0IjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJuYmYiOiIyMDI2LTEyLTAxVDAwOjAwOjAwWiIsImV4cGlyZXMiOiIyMDI3LTEyLTAxVDAwOjAwOjAwWiIsImtpZCI6InQxIiwicmlkIjoicmlkX3YyIn0.dkYPd-BKF6Yvk06vQxtOko3oE4MAVEMDd6jskVNr9dxOhuTEA7buTjsyiiphtJYf-5PkfgMwhKqcFuHFuOQ_CA",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -521,7 +541,9 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ],
         "unknownFeatures": []
       },
@@ -569,7 +591,7 @@
     {
       "name": "trial valid with every feature",
       "audience": "hub",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.xcXyv8s5cLUHecdIdTJHvtijJ3nLBX1EWdrc6GIsrn5RnMA_QcsQvlA2SiG2t-nNMG9LhMiFzOBgDjlEbcxHBA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.hKG7MI6G4MGrTndXyxLNBRSRG0p_VkTM8MfXAUFlLfAIECXd1uhpMaRxLNeqrmz5UJcpwfXzKVjVbr5MALw7BA",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -594,7 +616,9 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ],
         "unknownFeatures": [],
         "expires": "2027-02-14T12:00:00Z",
@@ -606,7 +630,7 @@
     {
       "name": "trial on the last day",
       "now": "2027-02-13T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.xcXyv8s5cLUHecdIdTJHvtijJ3nLBX1EWdrc6GIsrn5RnMA_QcsQvlA2SiG2t-nNMG9LhMiFzOBgDjlEbcxHBA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.hKG7MI6G4MGrTndXyxLNBRSRG0p_VkTM8MfXAUFlLfAIECXd1uhpMaRxLNeqrmz5UJcpwfXzKVjVbr5MALw7BA",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -630,14 +654,16 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ]
       }
     },
     {
       "name": "trial expired within grace keeps working",
       "now": "2027-02-24T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.xcXyv8s5cLUHecdIdTJHvtijJ3nLBX1EWdrc6GIsrn5RnMA_QcsQvlA2SiG2t-nNMG9LhMiFzOBgDjlEbcxHBA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.hKG7MI6G4MGrTndXyxLNBRSRG0p_VkTM8MfXAUFlLfAIECXd1uhpMaRxLNeqrmz5UJcpwfXzKVjVbr5MALw7BA",
       "expect": {
         "ok": true,
         "state": "grace",
@@ -661,7 +687,9 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ],
         "graceEndsAt": "2027-03-16T12:00:00.000Z"
       }
@@ -669,7 +697,7 @@
     {
       "name": "trial expired past grace",
       "now": "2027-03-17T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.xcXyv8s5cLUHecdIdTJHvtijJ3nLBX1EWdrc6GIsrn5RnMA_QcsQvlA2SiG2t-nNMG9LhMiFzOBgDjlEbcxHBA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIn0.hKG7MI6G4MGrTndXyxLNBRSRG0p_VkTM8MfXAUFlLfAIECXd1uhpMaRxLNeqrmz5UJcpwfXzKVjVbr5MALw7BA",
       "expect": {
         "ok": false,
         "state": "expired",
@@ -693,14 +721,16 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ]
       }
     },
     {
       "name": "trial extended once is valid for 60 days in all",
       "now": "2027-03-01T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMy0xNlQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIiwidHJpYWxFeHRlbnNpb24iOnsicmVhc29uIjoic2VjdXJpdHkgcmV2aWV3IHNsaXBwZWQiLCJhdCI6IjIwMjctMDItMDlUMTI6MDA6MDBaIn19.sAZq3QXDzOaTefLey6u7aP0067JgVMgeQcYiyGHtuJzQM4LYwNOSTpvOw0MsgiUz6Ue--K_UeXM_8_r_6NJNBQ",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMy0xNlQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOiJ2ZWN0b3Itb3JnIiwidHJpYWxFeHRlbnNpb24iOnsicmVhc29uIjoic2VjdXJpdHkgcmV2aWV3IHNsaXBwZWQiLCJhdCI6IjIwMjctMDItMDlUMTI6MDA6MDBaIn19.YQQtMyN2e537qvry2w-384zfq_MGDNnn9Txjp740HGnA2kFX5Ntc2Rkl2jaURh-BzbbLsxS9AD5xuiR7deCzCg",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -724,14 +754,16 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ],
         "expires": "2027-03-16T12:00:00Z"
       }
     },
     {
       "name": "trial fields this build does not know are ignored",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOjQyLCJ0cmlhbENvaG9ydCI6InNwcmluZyIsInRyaWFsRXh0ZW5zaW9uIjoibm90IGFuIG9iamVjdCIsImZ1dHVyZVRyaWFsRmllbGQiOnsiYSI6MX19.WxO4KEAnk5UfyzG1IASYADrwERpneDCPEY793ac72DcS-npI5MjG73QWNZH7U6BAXEDqzNYELsO9G8EUbnwADw",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwibmJmIjoiMjAyNy0wMS0xNVQxMjowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0wMi0xNFQxMjowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF90cmlhbCIsInRyaWFsIjp0cnVlLCJvcmciOjQyLCJ0cmlhbENvaG9ydCI6InNwcmluZyIsInRyaWFsRXh0ZW5zaW9uIjoibm90IGFuIG9iamVjdCIsImZ1dHVyZVRyaWFsRmllbGQiOnsiYSI6MX19.5GCwF_gsA_mpIV2J8xGsoUkSvsX9689YCrq_yMQi39UCWR4j7ue_XCZD8S9xrdjSuXtXtEf2diVrYuh5xCx1AA",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -755,7 +787,9 @@
           "policy-distribution",
           "ticket-sync",
           "evidence-countersign",
-          "brain"
+          "brain",
+          "audit-export",
+          "siem-push"
         ],
         "unknownFeatures": []
       },

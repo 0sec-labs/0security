@@ -369,7 +369,7 @@ Commands:
 ### 0security config audit-export (hidden)
 Usage: 0security config audit-export [options]
 
-Write the audit log as NDJSON, CEF or syslog lines for a SIEM
+Write the audit log as NDJSON, CEF or syslog lines for a SIEM (needs an enterprise license)
 
 Options:
   --format <format>    ndjson (default), cef or syslog

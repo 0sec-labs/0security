@@ -12,7 +12,7 @@
     { "id": "threat-model", "since": "v0.42.0", "summary": "Threat model command", "paths": ["packages/cli/src/commands/threat-model.ts"] },
     { "id": "code-insights", "since": "v0.42.0", "summary": "Bitbucket Code Insights reports", "paths": ["packages/cli/src/code-insights.ts"] },
     { "id": "evidence-verify", "since": "v0.45.0", "summary": "Evidence bundle and signature verification", "paths": ["packages/cli/src/commands/evidence.ts", "packages/cli/src/commands/evidence-signature.ts"] },
-    { "id": "audit-verify", "since": "v0.45.0", "summary": "Audit log chain verification. The same file holds the proof export and retention flags, which are the only gates allowed in it.", "paths": ["packages/cli/src/commands/audit-log.ts"], "allowedGates": ["auditProofRefusal", "auditPruneRefusal"] },
+    { "id": "audit-verify", "since": "v0.45.0", "summary": "Audit log chain verification. The same file holds the proof export and retention flags and the audit export command, whose gates are the only ones allowed in it.", "paths": ["packages/cli/src/commands/audit-log.ts"], "allowedGates": ["auditProofRefusal", "auditPruneRefusal", "auditExportRefusal"] },
     { "id": "bitbucket-review", "since": "v0.45.0", "summary": "Bitbucket pull request review and webhook listener", "paths": ["packages/cli/src/bitbucket", "packages/cli/src/commands/sentinels-bitbucket.ts"] },
     { "id": "jira-export", "since": "v0.46.0", "summary": "Jira export", "paths": ["packages/cli/src/jira"] },
     { "id": "bitbucket-pipe", "since": "v0.46.0", "summary": "Bitbucket Pipelines pipe", "paths": ["ci/bitbucket-pipe/pipe.sh"] }

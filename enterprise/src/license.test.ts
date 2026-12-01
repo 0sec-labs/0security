@@ -412,7 +412,7 @@ describe("feature registry", () => {
       for (const a of f.honouredBy) expect(LICENSE_AUDIENCES as readonly string[]).toContain(a);
       for (const k of f.limits) expect(k).toMatch(/^[a-zA-Z][a-zA-Z0-9_-]{0,62}$/);
     }
-    for (const must of ["findings-server", "saml", "scim", "rbac", "ha", "evidence-signing", "audit-chain", "retention", "bb-managed", "bb-runner", "org-scans", "managed-runs", "fleet", "sso", "org-roles", "org-audit", "policy-distribution", "ticket-sync", "evidence-countersign", "brain"]) expect(names).toContain(must);
+    for (const must of ["findings-server", "saml", "scim", "rbac", "ha", "evidence-signing", "audit-chain", "retention", "audit-export", "siem-push", "bb-managed", "bb-runner", "org-scans", "managed-runs", "fleet", "sso", "org-roles", "org-audit", "policy-distribution", "ticket-sync", "evidence-countersign", "brain"]) expect(names).toContain(must);
   });
 
   it("keeps the original names first and in order", () => {

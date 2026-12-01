@@ -33,6 +33,8 @@ Rules that do not change with the registry:
 | `ticket-sync` | Syncing findings to the customer ticket tracker. | hub | `ticketSyncsPerMonth` |
 | `evidence-countersign` | Hosted countersignature on evidence bundles. | hub | none |
 | `brain` | Calls to the hosted attack-generation service. | brain | `callsPerDay`, `callsPerWindow`, `brainCallsPerMonth`, `maxBodyBytes`, `nextMoveMaxBodyBytes` |
+| `audit-export` | Audit log export as NDJSON, CEF or syslog (`0security config audit-export`). Unlicensed it is refused with a message; after expiry and grace it keeps working (an export is a read). Chain verification stays free. | cli | none |
+| `siem-push` | Native push of the audit log to a collector (`ZERO_AUDIT_SINK_URL`) by the findings server. Unlicensed or past grace the server still starts and the local log keeps working; the push does not run. | cli | none |
 
 Limit keys: `repos` repositories covered; `runsPerMonth` scan runs per calendar month; `brainCallsPerMonth`, `callsPerDay` and `callsPerWindow` calls to the hosted service per month, day and rate window; `maxBodyBytes` and `nextMoveMaxBodyBytes` request size caps; `ticketSyncsPerMonth` ticket syncs per month; `seats` named users; `nodes` server replicas.
 

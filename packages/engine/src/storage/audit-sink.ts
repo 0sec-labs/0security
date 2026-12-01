@@ -99,6 +99,12 @@ export interface AuditSinkOptions {
   onStatus?: (line: string) => void;
   /** Replaces the network send (tests). */
   send?: AuditSinkSend;
+  /**
+   * Asked before every poll. Returns null to push, or the reason the push is paused (it is reported once through onStatus
+   * and again when pushing resumes). A paused sink reads and sends nothing and keeps its place, so a later resume sends
+   * what was written in the meantime. The engine takes no license decision itself: the server supplies this.
+   */
+  pausedReason?: () => string | null;
 }
 
 export interface AuditSink {
@@ -184,9 +190,11 @@ export function createAuditSink(options: AuditSinkOptions): AuditSink {
   const state: AuditSinkStatus = { label: config.label, sent: 0, dropped: 0 };
   let reportedDropped = 0;
   let lastReportAt = 0;
+  let pausedFor: string | null = null;
 
   const statusLine = (): string => {
     const parts = [`audit sink ${state.label}: sent ${state.sent}`, `dropped ${state.dropped}`];
+    if (pausedFor) parts.push("paused: license");
     if (state.dropped && state.lastError) parts.push(`last error: ${state.lastError}`);
     return parts.join(", ");
   };
@@ -213,6 +221,13 @@ export function createAuditSink(options: AuditSinkOptions): AuditSink {
   }
 
   async function drain(attempts: number): Promise<void> {
+    const reason = options.pausedReason?.() ?? null;
+    if (reason !== pausedFor) {
+      const resumed = pausedFor !== null && reason === null;
+      pausedFor = reason;
+      try { onStatus(reason ?? (resumed ? `audit sink ${state.label}: push resumed` : "")); } catch { /* reporting must not throw */ }
+    }
+    if (reason) return;
     const path = options.getDbPath();
     if (!path) return;
     const target = { dbPath: path };

@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
+import { AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
@@ -112,4 +112,14 @@ export function auditProofExport<Row extends { id: number }, Target>(source: Aud
 
 export function auditPrune<Row extends { id: number }, Target>(source: AuditChainSource<Row, Target>, target: Target, request: PruneRequest): PruneOutcome {
   return pruneAuditWithArchive(source, target, request);
+}
+
+/** Plain audit export as NDJSON, CEF or syslog (audit-export entitlement). Null when allowed, else the message to show. Keeps working after expiry: an export is a read. */
+export function auditExportRefusal(): string | null {
+  return enterpriseAuditExportRefusal(process.env, new Date());
+}
+
+/** The SIEM push (siem-push entitlement). Null when it may run, else the message to show. Asked again on every poll, so an expiry stops a running push. Never throws; the caller must not fail on it. */
+export function siemPushRefusal(): string | null {
+  return enterpriseSiemPushRefusal(process.env, new Date());
 }
