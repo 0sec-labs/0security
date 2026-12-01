@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ATTACK_CATEGORIES } from "./finding-category.js";
 import { contextBlock, MAX_CONTEXT_FILE_CHARS, MAX_CONTEXT_TOTAL_CHARS, MAX_POLICY_CHARS, mergePolicies, parsePolicyFile, policyBlock, scanPrompt, batchBlock } from "./scan-prompt.js";
 
 describe("scanPrompt", () => {
@@ -8,6 +9,11 @@ describe("scanPrompt", () => {
     expect(text).toContain("`scan` skill");
     expect(text).toMatch(/source_path, source_start_line and source_end_line/);
     expect(text).toMatch(/summary of what you covered/);
+  });
+  it("lists every canonical category id and the other-<slug> form", () => {
+    const text = scanPrompt("/work/app");
+    for (const id of ATTACK_CATEGORIES) expect(text).toContain(id);
+    expect(text).toContain("other-<short-slug>");
   });
   it("uses the skill it is given", () => expect(scanPrompt("x", "other")).toContain("`other` skill"));
   it("has no steering block unless it is given context or policies", () => {

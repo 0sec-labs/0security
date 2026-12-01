@@ -108,13 +108,13 @@ describe("ToolExecutor", () => {
     const save = (arguments_: Record<string, unknown>) => executor.execute({ name: "finding", arguments: { severity: "high", evidence_request: "GET /x", evidence_response: "200", ...arguments_ } });
     expect((await save({ title: "Authenticated users can read other users' book secrets", category: "missing-validation" })).success).toBe(true);
     expect((await save({ title: "Weird behaviour", category: "other", cwe: "CWE-352" })).success).toBe(true);
-    expect((await save({ title: "Reset flow", category: "predictable password-reset token" })).success).toBe(true);
+    expect((await save({ title: "Reset flow", category: "other-predictable-reset-token" })).success).toBe(true);
     expect(ctx.findings.map(f => [f.category, f.categoryLabel])).toEqual([
       ["broken-access-control", "missing-validation"],
       ["csrf", "other"],
-      ["insecure-randomness", "predictable password-reset token"],
+      ["insecure-randomness", "other-predictable-reset-token"],
     ]);
-    expect(ctx.findings[2]!.description).toContain("Category as given: predictable password-reset token.");
+    expect(ctx.findings[2]!.description).toContain("Category as given: other-predictable-reset-token.");
   });
 
   it("finding evaluates only code predicates in the scoped source workspace", async () => {
@@ -890,7 +890,7 @@ describe("ToolExecutor", () => {
       arguments: {
         title: "Auth gap on /admin/users",
         severity: "high",
-        category: "auth",
+        category: "broken-authentication",
         evidence_request: "GET /admin/users HTTP/1.1\nHost: target.example",
         evidence_response: "HTTP/1.1 200 OK\nContent-Type: application/json",
         evidence_analysis: "Endpoint exposes admin data without authentication.",
@@ -916,7 +916,7 @@ describe("ToolExecutor", () => {
       arguments: {
         title: "Vague bug",
         severity: "low",
-        category: "info",
+        category: "information-disclosure",
         evidence_request: "We poked around the page.",
         evidence_response: "Some interesting output appeared.",
         evidence_analysis: "Unclear if exploitable.",
@@ -940,7 +940,7 @@ describe("ToolExecutor", () => {
       arguments: {
         title: "Custom finding",
         severity: "high",
-        category: "auth",
+        category: "broken-authentication",
         // Prose that would otherwise trigger the heuristic.
         evidence_request: "GET /admin",
         evidence_response: "HTTP/1.1 200 OK",
@@ -1010,7 +1010,7 @@ describe("ToolExecutor", () => {
       arguments: {
         title: "Auth gap on /admin/users",
         severity: "high",
-        category: "auth",
+        category: "broken-authentication",
         evidence_request: "GET /admin/users HTTP/1.1\nHost: target.example",
         evidence_response: "HTTP/1.1 200 OK\nContent-Type: application/json",
         evidence_analysis: "Endpoint exposes admin data without authentication.",
@@ -1031,7 +1031,7 @@ describe("ToolExecutor", () => {
       arguments: {
         title: "Vague bug",
         severity: "low",
-        category: "info",
+        category: "information-disclosure",
         evidence_request: "We poked around the page.",
         evidence_response: "Some interesting output appeared.",
         evidence_analysis: "Unclear if exploitable.",
@@ -1278,7 +1278,7 @@ describe("ToolExecutor", () => {
       arguments: {
         title: "Steps-only finding",
         severity: "high",
-        category: "auth",
+        category: "broken-authentication",
         poc_steps: JSON.stringify(agentSteps),
       },
     });

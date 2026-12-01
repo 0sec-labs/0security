@@ -29,6 +29,7 @@
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { ImpactAssessment } from "../shared/index.js";
+import { agentCategoryError, isAcceptedAgentCategory } from "../shared/finding-category.js";
 
 // ────────────────────────────────────────────────────────────────────
 // Public types
@@ -46,6 +47,11 @@ export interface FindingDraft {
   cve?: string | null;
   /** Optional CWE identifier the agent claims this finding maps to. */
   cwe?: string | null;
+  /**
+   * The category the agent filed the finding under. When set it must be a canonical category id or `other-<slug>`
+   * (see isAcceptedAgentCategory). Only new agent-created findings are checked; imports and saved findings are not.
+   */
+  category?: string | null;
   /** Optional CVSS v3.1 vector string. */
   cvss?: string | null;
   /**
@@ -226,18 +232,29 @@ export function pathEscapeReason(
  *   2. `cwe`  — must match `/^CWE-\d+$/` when set.
  *   3. `cvss` — must be a CVSS v3.1 vector string when set.
  *   4. `cvssScore` — must be in [0.0, 10.0] when set.
- *   5. `evidence[].path` — each path must resolve inside
+ *   5. `category` — a canonical category id or `other-<slug>` when set
+ *      (shared/finding-category.ts); never silently mapped.
+ *   6. `evidence[].path` — each path must resolve inside
  *      `ctx.scanWorkspaceRoot` (no `..`, no absolute escapes, no
  *      symlink-escapes).
  *
  * Empty / unset optional fields are NOT errors — callers may legitimately
  * file a finding with no CVE assigned yet.
  */
+export function validateFindingCategory(category: unknown): ValidationError[] {
+  if (!isPresent(category) || isAcceptedAgentCategory(category)) return [];
+  const { reason, hint } = agentCategoryError(category);
+  return [{ field: "category", reason, hint }];
+}
+
 export function validateFindingDraft(
   draft: FindingDraft,
   ctx: ValidateFindingDraftContext,
 ): ValidationResult {
   const errors: ValidationError[] = [];
+
+  // ── Category (new agent findings only; never auto-mapped) ──
+  errors.push(...validateFindingCategory(draft.category));
 
   // ── CVE ──
   if (isPresent(draft.cve)) {

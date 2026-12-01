@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ATTACK_CATEGORIES, CATEGORY_ALIASES, CWE_CATEGORY, classifyFinding, isAttackCategory } from "./finding-category.js";
+import { AGENT_CATEGORY_SCHEMA_PATTERN, ATTACK_CATEGORIES, categoryIdList, categoryPromptRule, isAcceptedAgentCategory, CATEGORY_ALIASES, CWE_CATEGORY, classifyFinding, isAttackCategory } from "./finding-category.js";
 import { findingSchema } from "./finding-schemas.js";
 
 // Titles from real scans of three public vulnerable applications. Each row is the category the model gave, the title,
@@ -218,5 +218,31 @@ describe("the category tables", () => {
   });
   it("are accepted by the finding schema", () => {
     for (const category of ATTACK_CATEGORIES) expect(findingSchema.shape.category.safeParse(category).success).toBe(true);
+  });
+});
+
+describe("agent category rule", () => {
+  it("accepts exactly the canonical ids and other-<slug>", () => {
+    for (const id of ATTACK_CATEGORIES) expect(isAcceptedAgentCategory(id)).toBe(true);
+    expect(isAcceptedAgentCategory("other-clickjacking")).toBe(true);
+    for (const bad of ["idor", "Other-x", "other-", "other-x-", "other-x y", "", 3, undefined, "other-" + "a".repeat(61)]) expect(isAcceptedAgentCategory(bad)).toBe(false);
+    expect(isAcceptedAgentCategory("other-" + "a".repeat(60))).toBe(true);
+  });
+  it("keeps the schema pattern in step with the rule", () => {
+    const re = new RegExp(AGENT_CATEGORY_SCHEMA_PATTERN);
+    for (const id of ATTACK_CATEGORIES) expect(re.test(id)).toBe(true);
+    expect(re.test("other-clickjacking")).toBe(true);
+    expect(re.test("idor")).toBe(false);
+    expect(re.test("xss-extra")).toBe(false);
+  });
+  it("generates the prompt list from ATTACK_CATEGORIES", () => {
+    const rule = categoryPromptRule();
+    for (const id of ATTACK_CATEGORIES) expect(categoryIdList().split(", ")).toContain(id);
+    expect(rule).toContain(categoryIdList());
+    expect(rule).toContain("other-<short-slug>");
+  });
+  it("still classifies saved and imported free-text labels leniently", () => {
+    expect(classifyFinding({ category: "idor" }).category).toBe("broken-access-control");
+    expect(classifyFinding({ category: "something-unheard-of" }).category).toBe("other");
   });
 });
