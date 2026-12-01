@@ -504,3 +504,49 @@ export function formatLicenseStatus(status: LicenseStatus): string[] {
   if (status.state === "expired") lines.push(`Expired: paid writes are stopped. Reads, export and verification still work. Renew at ${ENTERPRISE_URL}`);
   return lines;
 }
+
+/**
+ * Accounts the free edition holds in a team workspace, whatever the sign-in method. One constant: the free
+ * tier size is an operator decision and changes here only (the docs say "one account" in prose).
+ */
+export const FREE_TEAM_SEATS = 1;
+
+export interface TeamSeats {
+  /** Accounts that may be active at once. */
+  allowed: number;
+  /** `license`: a genuine key with the `rbac` feature, in `valid` or `grace`, sets the number. `free`: anything else. */
+  source: "license" | "free";
+  /** License state behind the number. */
+  state: LicenseState;
+  /** ISO end of the grace period when the key is past expiry but still counted, else null. */
+  graceEndsAt: string | null;
+}
+
+/**
+ * How many team accounts the workspace may hold. With no key, an unreadable key, a key without `rbac`, or a key
+ * past its grace period the free number applies. A genuine key for the CLI that grants `rbac` and is valid or in
+ * grace allows its `seats` (the `seats` limit of the `rbac` entitlement when a v2 token sets one, else the token's
+ * `seats`; never fewer than the free number). The token's `seats` is mandatory: a key without it does not verify, so
+ * it grants nothing. This only limits creating or re-enabling accounts: nobody who already has an account is locked
+ * out when the number goes down. The gate is open code, like `rbac`.
+ */
+export function teamSeats(env: Env = process.env, now: Date = new Date(), keys: PublicKeys = PRODUCTION_PUBLIC_KEYS): TeamSeats {
+  const lic = loadLicense(env, now, keys, { audience: "cli" });
+  if (lic.ok && lic.payload && lic.features.includes("rbac")) {
+    const limit = entitlementLimit(lic, "rbac", "seats");
+    return { allowed: Math.max(FREE_TEAM_SEATS, limit ?? lic.payload.seats), source: "license", state: lic.state, graceEndsAt: lic.state === "grace" ? lic.graceEndsAt : null };
+  }
+  return { allowed: FREE_TEAM_SEATS, source: "free", state: lic.state, graceEndsAt: null };
+}
+
+/** User-facing refusal for adding an account when `used` accounts already hold the seats, or null when there is room. */
+export function seatDenial(used: number, seats: TeamSeats): string | null {
+  if (used < seats.allowed) return null;
+  if (seats.source === "license") {
+    const grace = seats.state === "grace" ? ` Your license is in its grace period until ${seats.graceEndsAt?.slice(0, 10)}; renew it so the seats stay.` : "";
+    return `This workspace has used all ${seats.allowed} ${seats.allowed === 1 ? "seat" : "seats"} of your 0security enterprise license. Ask for more seats at ${ENTERPRISE_URL}.${grace} Existing accounts keep working.`;
+  }
+  const cap = FREE_TEAM_SEATS === 1 ? "one account" : `${FREE_TEAM_SEATS} accounts`;
+  const lapsed = seats.state === "expired" ? " Your license has expired, so the free number applies; renew it to get your seats back." : seats.state === "invalid" ? " The license key set for this server is not valid, so the free number applies." : "";
+  return `The free team server has ${cap}. More accounts need an enterprise license that includes the \`rbac\` feature. See https://docs.0.security/server-mode/#free-and-paid for how to get a trial key, or ${ENTERPRISE_URL}.${lapsed} Existing accounts keep working.`;
+}

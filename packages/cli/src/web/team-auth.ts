@@ -7,7 +7,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { TeamAuthError } from "./team-auth-error.js";
 import { TeamSaml, samlConfigSchema, validateSamlConfig } from "./team-saml.js";
 import { ScimTable, TeamUserConflictError, type TeamUserRow, type TeamUserTable } from "@0/engine/storage";
-import { BUILT_IN_ROLES, hasFeature, nearestBuiltInRole, parseScope, resolveRoles, roleFromGroups, scopePatterns, targetFilter, type Permission, type RoleDefinition, type RoleScope } from "../enterprise-bridge.js";
+import { BUILT_IN_ROLES, hasFeature, teamSeatDenial, teamSeatLimit, nearestBuiltInRole, parseScope, resolveRoles, roleFromGroups, scopePatterns, targetFilter, type Permission, type RoleDefinition, type RoleScope } from "../enterprise-bridge.js";
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = "zero_team_session";
@@ -45,13 +45,6 @@ const configSchema = z.object({
   businessUnits: z.record(z.string().min(1).max(64), z.array(z.string().min(1).max(200)).max(200)).optional(),
 }).strict();
 export type TeamConfig = z.infer<typeof configSchema>;
-/**
- * Accounts the free tier can hold: one, the owner. A server with the rbac license feature has no limit.
- * The limit only refuses a NEW account. Accounts that already exist keep signing in with their roles.
- */
-export const FREE_MEMBER_LIMIT = 1;
-/** The refusal for a second account. Names the license feature and the page that says how to get a key. */
-export const ACCOUNT_LIMIT_MESSAGE = "The free team server has one account. More accounts need an enterprise license that includes the `rbac` feature. See https://docs.0.security/server-mode/#free-and-paid for how to get a trial key.";
 const NEEDS_LICENSE = "This needs an enterprise license that includes role-based access control.";
 export function parseTeamConfig(input: unknown): TeamConfig { return configSchema.parse(input); }
 /** The roles that need no license. Accounts that already hold editor or viewer keep them. New accounts beyond the first need a license anyway. */
@@ -261,8 +254,18 @@ export class TeamAuth {
     return { before, after: { role: next.role, scope: next.scopeJson ? parseScope(JSON.parse(next.scopeJson)) ?? null : null } };
   }
   memberCount(): number { return [...this.users.values()].filter(user => !user.deleted).length; }
-  /** The free tier holds FREE_MEMBER_LIMIT accounts; the rbac license feature lifts that. Only creating an account checks this. */
-  atMemberLimit(): boolean { return this.memberCount() >= FREE_MEMBER_LIMIT && !hasFeature("rbac"); }
+  /** Accounts that hold a seat: not deleted and not disabled. Disabling an account frees its seat. */
+  seatsUsed(): number { return [...this.users.values()].filter(user => !user.deleted && user.active).length; }
+  /** Seats used and allowed. The free edition allows 5; a genuine license key allows its `seats`. */
+  seatUsage(): { used: number; allowed: number; source: "free" | "license"; state: string; atLimit: boolean } {
+    const seats = teamSeatLimit();
+    const used = this.seatsUsed();
+    return { used, allowed: seats.allowed, source: seats.source, state: seats.state, atLimit: used >= seats.allowed };
+  }
+  /** Why one more account cannot be added or switched on now (it names the cap and the enterprise page), or null. Never affects existing accounts. */
+  seatDenial(): string | null { return teamSeatDenial(this.seatsUsed()); }
+  atMemberLimit(): boolean { return this.seatDenial() !== null; }
+  private assertSeat(): void { const denial = this.seatDenial(); if (denial) throw new TeamAuthError(denial, 403, "seat_limit"); }
   private store(input: TeamUserRow): TeamUserRow {
     const stamp = new Date(this.now()).toISOString();
     const row = { ...input, createdAt: input.createdAt || stamp, updatedAt: input.updatedAt || stamp };
@@ -281,7 +284,7 @@ export class TeamAuth {
   scimAccount(id: string): TeamUserRow | undefined { const user = this.users.get(id); return user && user.source === "scim" && !user.deleted ? user : undefined; }
   /** Create an account for a person the identity provider assigned. It has no password. */
   scimCreate(input: { userName: string; name: string; externalId: string | null; email: string | null; active: boolean }): TeamUserRow {
-    if (this.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
+    if (input.active) this.assertSeat();
     const taken = [...this.users.values()].some(user => !user.deleted && user.source === "scim" && user.userName?.toLowerCase() === input.userName.toLowerCase());
     if (taken) throw new TeamAuthError("userName is already in use", 409);
     return this.store({ id: `scim-${randomBytes(10).toString("hex")}`, name: input.name, role: this.config?.scim?.defaultRole ?? "viewer", roleSource: "group", scopeJson: null, active: input.active, deleted: false, userName: input.userName, externalId: input.externalId, email: input.email, oidcIssuer: null, passwordHash: null, oidcSub: null, source: "scim", createdAt: "", updatedAt: "" });
@@ -290,6 +293,8 @@ export class TeamAuth {
   scimUpdate(id: string, change: { name?: string; active?: boolean; deleted?: boolean; userName?: string; externalId?: string | null; email?: string | null }): TeamUserRow {
     const user = this.users.get(id);
     if (!user) throw new TeamAuthError("No such account", 404);
+    // Switching a disabled account back on takes a seat, so it is held to the same number as a new account.
+    if (change.active === true && !user.active && !user.deleted) this.assertSeat();
     if (change.userName !== undefined && [...this.users.values()].some(row => row.id !== id && !row.deleted && row.source === "scim" && row.userName?.toLowerCase() === change.userName!.toLowerCase())) throw new TeamAuthError("userName is already in use", 409);
     const next = this.table?.updateProfile(id, change) ?? { ...user, ...change, name: change.name ?? user.name, active: change.active ?? user.active, deleted: change.deleted ?? user.deleted, userName: change.userName ?? user.userName, externalId: change.externalId === undefined ? user.externalId : change.externalId, email: change.email === undefined ? user.email : change.email };
     this.users.set(id, next);
@@ -340,7 +345,7 @@ export class TeamAuth {
     this.assertAssignableRole(member.role);
     if (!validHash(member.passwordHash)) throw new TeamAuthError("Invalid password hash", 400);
     if (this.users.has(member.id)) throw new TeamAuthError("That account ID already exists", 409);
-    if (this.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
+    this.assertSeat();
     // The file snapshot follows the file (it backs the compare-and-swap digest); the database holds the account.
     this.store({ ...fileRow(member), source: "local" });
     this.config.users.push(member);
@@ -460,7 +465,7 @@ export class TeamAuth {
     if (!user && oidc.jit) {
       // Account creation on first sign-in is a paid feature. Without the license the sign-in stays "not a member".
       if (!hasFeature("rbac")) throw new TeamAuthError(`This SSO account is not a workspace member. Automatic account creation is set up, but ${NEEDS_LICENSE}`, 403);
-      if (this.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
+      this.assertSeat();
       user = this.provisionOidcUser(oidc.issuer, payload, mappedRole ?? oidc.jit.role, groupRoles ? "group" : "admin"); provisioned = true;
     }
     // An account whose role came from the groups follows the groups at every sign-in. An account an administrator set stays as set.

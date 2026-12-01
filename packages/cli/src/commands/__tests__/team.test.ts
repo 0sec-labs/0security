@@ -41,6 +41,17 @@ describe("team account provisioning", () => {
     expect(add.error.mock.calls[0]![0]).toContain("`rbac`"); expect(add.error.mock.calls[0]![0]).toContain("https://docs.0.security/server-mode/#free-and-paid");
     expect(readFileSync(config, "utf8")).toBe(original);
   });
+  it("stops at the seats of a license: the account over the number is refused", async () => {
+    restoreLicense = applyTestLicense(["rbac"], { seats: 2 });
+    await initialize();
+    const second = command("viewer test secret");
+    await second.run("add-user", "--config", config, "--user", "morgan", "--display-name", "Morgan", "--role", "viewer");
+    expect(second.error).not.toHaveBeenCalled();
+    const original = readFileSync(config, "utf8"); const third = command("viewer test secret");
+    await third.run("add-user", "--config", config, "--user", "casey", "--display-name", "Casey", "--role", "viewer");
+    expect(process.exitCode).toBe(1); expect(third.error.mock.calls[0]![0]).toContain("all 2 seats");
+    expect(readFileSync(config, "utf8")).toBe(original);
+  });
   it("adds a role explicitly, lists without hashes, and rejects duplicate accounts", async () => {
     restoreLicense = applyTestLicense(["rbac"]);
     await initialize(); const add = command("viewer test secret");

@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type SamlIdentity } from "@0/enterprise";
+import { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 /** False in the open build: the paid code (SAML, SCIM, shared findings server, HA, evidence signing, audit export and retention) is in the enterprise edition. */
@@ -37,6 +37,16 @@ export function featureMode(name: EnterpriseFeature): FeatureMode {
 /** License status read from the process environment. Contains no secret. */
 export function readLicenseStatus(): LicenseStatus {
   return licenseStatus();
+}
+
+/** Seats of the team workspace under the license in the process environment. Free: 5. Not memoised; it runs when an account is added. */
+export function teamSeatLimit(): TeamSeats {
+  return teamSeats();
+}
+
+/** Why one more account cannot be added when `used` hold a seat, or null. Names the cap and the enterprise page. */
+export function teamSeatDenial(used: number): string | null {
+  return seatDenial(used, teamSeats());
 }
 
 export function licenseStatusLines(status: LicenseStatus = readLicenseStatus()): string[] {
