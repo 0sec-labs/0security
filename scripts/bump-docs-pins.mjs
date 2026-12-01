@@ -86,9 +86,13 @@ function rewriteDigests(text, digest) {
 
 /** The bytes of `path` at tag v<version>; falls back to the working tree only for the version being released. */
 function fileAtTag(root, path, version, current) {
+  const show = () => execFileSync("git", ["show", `v${version}:${path}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
+  try { return show(); } catch { /* a checkout without tags: fetch just this one before trusting the working tree */ }
   try {
-    return execFileSync("git", ["show", `v${version}:${path}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
+    execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/v${version}:refs/tags/v${version}`], { cwd: root, stdio: "ignore" });
+    return show();
   } catch {
+    // Only a version that is not tagged yet (being released) may fall back to the working tree.
     if (version === current) return readFileSync(join(root, path));
     return null;
   }
