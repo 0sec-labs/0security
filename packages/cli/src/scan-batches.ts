@@ -337,3 +337,32 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
     pendingUnits: pending.slice(0, 100).map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(unit.reason ? { reason: unit.reason } : {}) })),
   };
 }
+
+export function fileCoverageOf(passes: ReadonlyArray<{ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number } }>, allowed: number): ScanFileCoverage | undefined {
+  const expected = new Set(passes.flatMap(pass => pass.files.expected));
+  if (!expected.size) return undefined;
+  const missed = [...expected].filter(file => passes.filter(pass => pass.files.expected.includes(file)).every(pass => pass.files.unopened.includes(file))).sort();
+  return { inScope: expected.size, opened: expected.size - missed.length, unopened: missed.slice(0, 100), unopenedCount: missed.length, rounds: { allowed, used: passes.reduce((sum, pass) => sum + pass.files.rounds, 0) } };
+}
+
+export function summarizeBatchRuns(
+  batches: readonly Batch[],
+  batchRuns: ReadonlyMap<number, { attempts: number; durationMs: number; costUsd: number | null; threadIds: string[] }>,
+  units: readonly LedgerUnit[],
+  childrenCount: (threadId: string) => number | undefined,
+  includeChildren: boolean,
+) {
+  return batches.map(batch => {
+    const stats = batchRuns.get(batch.index) ?? { attempts: 0, durationMs: 0, costUsd: 0, threadIds: [] };
+    const ids = new Set(batch.units.map(unit => unit.id));
+    return {
+      batch: batch.index + 1,
+      ...(batch.module ? { module: batch.module } : {}),
+      ...(batch.owners ? { owners: batch.owners } : {}),
+      ...stats,
+      reviewedUnits: units.filter(unit => ids.has(unit.unitId) && unit.status === "reviewed").length,
+      totalUnits: ids.size,
+      ...(includeChildren ? { children: stats.threadIds.reduce((sum, id) => sum + (childrenCount(id) ?? 0), 0) } : {}),
+    };
+  });
+}

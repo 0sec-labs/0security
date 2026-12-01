@@ -333,6 +333,7 @@ export {
 export type { ConsoleRuntime, RuntimeKind } from "./runtime/index.js";
 export { RECOMMENDED_MODEL_ROLES, recommendModels } from "./runtime/llm-api/recommended-models.js";
 export type { RecommendedPick, RecommendedRole, RecommendedRoleSpec } from "./runtime/llm-api/recommended-models.js";
+export { parseLlmFallbackChain } from "./runtime/llm-api.js";
 
 export * from "./sbom/index.js";
 export * from "./agentconfig/index.js";

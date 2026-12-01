@@ -56,4 +56,9 @@ describe("resumeHint", () => {
     expect(leftText(summary({ entryPoints: tally(5, 5, 0), otherGroups: tally(3, 1, 2) }))).toBe("2 of 3 groups of other files not reached");
     expect(leftText(summary({ entryPoints: tally(1, 0, 1) }))).toBe("1 of 1 entry point not reached");
   });
+
+  it("suggests switching models when units were refused by the model provider", () => {
+    const hint = resumeHint("/code/app", summary({ notReached: { "refused by the model provider": 4 } }), stop)!;
+    expect(hint.text).toContain("Add --model <provider/model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run refused batches.");
+  });
 });

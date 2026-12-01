@@ -84,7 +84,13 @@ export function resumeHint(folder: string, summary: CoverageSummary, stop: StopF
   const command = resumeCommand(folder, summary.scanId);
   const left = leftText(summary);
   const by = stoppedBy(stop, summary);
-  const more = stop.budgetHit ? "\nAdd --budget <usd> to allow more spend." : stop.ceilingBatches?.length ? "\nAdd --batch-ceiling <usd> to let one batch spend more." : "";
+  const more = stop.budgetHit
+    ? "\nAdd --budget <usd> to allow more spend."
+    : stop.ceilingBatches?.length
+      ? "\nAdd --batch-ceiling <usd> to let one batch spend more."
+      : summary.notReached["refused by the model provider"]
+        ? "\nAdd --model <provider/model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run refused batches."
+        : "";
   const progress = stop.batches ? `${stop.batches.reviewed} of ${stop.batches.total} batches reviewed. ` : "";
   return { command, left, stoppedBy: by, text: `${progress}Stopped by ${by}; ${left}.\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)${more}` };
 }

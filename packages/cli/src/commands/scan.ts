@@ -23,9 +23,10 @@ import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
-import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, maxBatchConcurrency, runBatches, type BatchOutcome } from "../scan-batches.js";
+import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { ensureChildCleanup, spawnOwned, stopTree } from "../child-lifecycle.js";
 import { scanFailure } from "../scan-failure.js";
+import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
 import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
@@ -252,6 +253,7 @@ export interface ScanOptions extends ConsoleTransportOptions {
   scope?: string; repoScope?: boolean; scopeSarif?: string;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
   batches?: string; batchSize?: string; concurrency?: string; resume?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
+  fallbackModel?: string; rerunRefused?: boolean;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
   evaluationSheet?: string; overwriteSheet?: boolean;
@@ -506,11 +508,15 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   }
   const { snapshot, timedOut } = waited;
   const done = finishedThread(snapshot);
+  const stored = await deps.loadReport(client, id);
   const costUsd = typeof done.usage.costUsd === "number" ? done.usage.costUsd : undefined;
   const budgetExhausted = asJson(done.session).costCeilingExceeded === true;
   const batchTimedOut = timedOut && limit < deadline;
-  const failure = threadFailure(done, budgetExhausted, timedOut);
-  return { threadId: id, done, stored: await deps.loadReport(client, id), budgetExhausted, timedOut: timedOut && !batchTimedOut, batchTimedOut, toolCalls: calls || toolCallText(snapshot), files: { expected, unopened, rounds }, ...(failure ? { failure } : {}), ...(resumed ? { resumed } : {}), ...(costUsd !== undefined ? { costUsd } : {}), children: childrenOf(snapshot) };
+  let failure = threadFailure(done, budgetExhausted, timedOut);
+  if (!failure && extra.batch && !done.failed && !budgetExhausted && !timedOut && !batchTimedOut) {
+    failure = detectOutputRefusalFailure(lastAssistantText(snapshot), expected.length - unopened.length, stored.findings.length, { provider: scanProviderOf(options), model: scanModelLabel(options) });
+  }
+  return { threadId: id, done, stored, budgetExhausted, timedOut: timedOut && !batchTimedOut, batchTimedOut, toolCalls: calls || toolCallText(snapshot), files: { expected, unopened, rounds }, ...(failure ? { failure } : {}), ...(resumed ? { resumed } : {}), ...(costUsd !== undefined ? { costUsd } : {}), children: childrenOf(snapshot) };
 }
 
 /** The usage line's tail when the scan started helper threads: their share of the total, which is already counted in it. */
@@ -669,15 +675,6 @@ async function printCoverage(resolved: ResolvedTarget, options: ScanOptions, dep
 
 const emptyStoredReport = (startedAt: string): ScanReport => ({ target: "", scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], warnings: [] } as unknown as ScanReport);
 
-/** Which of the files the threads were to open they opened, over all of them; undefined when no file was expected. */
-function fileCoverageOf(passes: readonly PassResult[], allowed: number): ScanFileCoverage | undefined {
-  // A file belongs to one batch, but two passes (several --passes) may both be asked about it: it counts as opened when any pass opened it.
-  const expected = new Set(passes.flatMap(pass => pass.files.expected));
-  if (!expected.size) return undefined;
-  const missed = [...expected].filter(file => passes.filter(pass => pass.files.expected.includes(file)).every(pass => pass.files.unopened.includes(file))).sort();
-  return { inScope: expected.size, opened: expected.size - missed.length, unopened: missed.slice(0, 100), unopenedCount: missed.length, rounds: { allowed, used: passes.reduce((sum, pass) => sum + pass.files.rounds, 0) } };
-}
-
 /**
  * The batched flow: one thread per batch of units, a ledger row per unit, and a report that says how much was reviewed.
  * A unit is reviewed only when its batch's thread finished normally; everything else stays pending with the reason.
@@ -690,66 +687,66 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const batchRuns = new Map<number, { attempts: number; durationMs: number; costUsd: number | null; threadIds: string[] }>();
   deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run` : "nothing is pending"}`);
 
+  const runOneBatch = async (passCtx: PassContext, batch: Batch, totalBatches: number, batchBudget: number): Promise<BatchOutcome> => {
+    // Hits of the pattern scanners that sit in this batch's files are its leads; the others belong to other batches.
+    const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
+    const leads = passCtx.prePass?.leads.filter(lead => lead.path !== undefined && files.has(lead.path)) ?? [];
+    const prePass = passCtx.prePass && leads.length ? { ...passCtx.prePass, leads, total: leads.length } : undefined;
+    const info: BatchPromptInfo = { index: batch.index, total: totalBatches, units: batch.units, summary: setup.summaryText, ...(batch.module ? { module: batch.module } : {}), ...(batch.owners ? { owners: batch.owners } : {}) };
+    const inScope = new Set(passCtx.scopeFiles);
+    const stats = batchRuns.get(batch.index) ?? { attempts: 0, durationMs: 0, costUsd: 0, threadIds: [] };
+    batchRuns.set(batch.index, stats);
+    stats.attempts++;
+    const attemptStarted = deps.now().getTime();
+    let pass: PassResult;
+    try {
+      pass = await runPass(passCtx, batch.index, { batch: info, budget: batchBudget, prePass, files: [...files].filter(file => inScope.has(file)).sort(), ...(passCtx.known ? { known: knownIn(passCtx.known, files) } : {}) });
+    } catch (error) { stats.costUsd = null; throw error; }
+    finally { stats.durationMs += Math.max(0, deps.now().getTime() - attemptStarted); }
+    stats.threadIds.push(pass.threadId);
+    stats.costUsd = stats.costUsd === null || pass.costUsd === undefined ? null : stats.costUsd + pass.costUsd;
+    ran.set(pass.threadId, pass);
+    return batchOutcomeFromPass(pass, batch, coverageRounds(options) > 0);
+  };
+
   const run = await runBatches({
     batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep,
-    run: async (batch: Batch, batchBudget: number): Promise<BatchOutcome> => {
-      // Hits of the pattern scanners that sit in this batch's files are its leads; the others belong to other batches.
-      const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
-      const leads = ctx.prePass?.leads.filter(lead => lead.path !== undefined && files.has(lead.path)) ?? [];
-      const prePass = ctx.prePass && leads.length ? { ...ctx.prePass, leads, total: leads.length } : undefined;
-      const info: BatchPromptInfo = { index: batch.index, total: count, units: batch.units, summary: setup.summaryText, ...(batch.module ? { module: batch.module } : {}), ...(batch.owners ? { owners: batch.owners } : {}) };
-      const inScope = new Set(ctx.scopeFiles);
-      const stats = batchRuns.get(batch.index) ?? { attempts: 0, durationMs: 0, costUsd: 0, threadIds: [] };
-      batchRuns.set(batch.index, stats);
-      stats.attempts++;
-      const attemptStarted = deps.now().getTime();
-      let pass: PassResult;
-      try {
-        pass = await runPass(ctx, batch.index, { batch: info, budget: batchBudget, prePass, files: [...files].filter(file => inScope.has(file)).sort(), ...(ctx.known ? { known: knownIn(ctx.known, files) } : {}) });
-      } catch (error) { stats.costUsd = null; throw error; }
-      finally { stats.durationMs += Math.max(0, deps.now().getTime() - attemptStarted); }
-      stats.threadIds.push(pass.threadId);
-      stats.costUsd = stats.costUsd === null || pass.costUsd === undefined ? null : stats.costUsd + pass.costUsd;
-      ran.set(pass.threadId, pass);
-      const hardFailure = pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut;
-      const reviewed = !pass.done.failed && !pass.done.claimBlocked && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut;
-      // A batch that hit its own time limit was cancelled by the scan: that is a timeout, not a provider failure.
-      const failure = pass.batchTimedOut ? classifyFailure(undefined, "batch_timeout") : pass.failure;
-      return {
-        threadId: pass.threadId, reviewed,
-        ...(pass.costUsd !== undefined ? { costUsd: pass.costUsd } : {}), budgetExhausted: pass.budgetExhausted, timedOut: pass.timedOut, failed: hardFailure || pass.done.claimBlocked,
-        ...(pass.batchTimedOut ? { batchTimedOut: true } : {}),
-        ...(pass.done.error ? { error: pass.done.error } : {}), ...(failure && !reviewed ? { failure } : {}),
-        // A unit counts as reviewed only when the thread opened its files (with --coverage-rounds 0 the check is off).
-        ...(reviewed && coverageRounds(options) > 0 && pass.files.unopened.length ? { notOpenedUnitIds: batch.units.filter(unit => (unit.files ?? [unit.path]).some(file => pass.files.unopened.includes(file))).map(unit => unit.id) } : {}),
-      };
-    },
+    run: (batch, batchBudget) => runOneBatch(ctx, batch, count, batchBudget),
   });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
   if (count && !ran.size && run.outcomes.length) throw new Error(`No batch could run${firstError ? `: ${firstError}` : "."}`);
   for (const item of run.outcomes) if (!item.outcome.reviewed && item.outcome.error && item.outcome.threadId === undefined) deps.err(`batch ${item.batch.index + 1}: ${item.outcome.error}`);
+
+  const refusedBatchesInitial = run.failures.filter(item => item.cause === "provider_refusal").length;
+  let refusedBatches = refusedBatchesInitial;
+  let refusedRerun: RefusedRerunSummary | undefined;
+  let allFailures = [...run.failures];
+  let allRetried = [...run.retried];
+  let budgetHit = run.budgetHit;
+  let timedOut = run.timedOut;
+  const fallback = refusedBatchesInitial > 0 ? resolveRefusalFallback(options) : undefined;
+  const remainingBudget = Math.max(0, budget - run.spentUsd);
+  if (fallback && remainingBudget >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
+    const ownersOf = ownersOfFile(options.codeowners);
+    const fallbackCtx: PassContext = { ...ctx, options: { ...options, model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) } };
+    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), retries: retryCount(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, runBatch: (batch, totalBatches, batchBudget) => runOneBatch(fallbackCtx, batch, totalBatches, batchBudget) });
+    if (result) { refusedRerun = result.refusedRerun; refusedBatches = result.refusedBatches; ({ failures: allFailures, retried: allRetried, budgetHit, timedOut } = mergeRefusedRerunOutcomes(run, result.rerun)); }
+  }
 
   const units = ledger.units(scan.id);
   const summary = summarizeCoverage(scan.id, units);
   const fileCoverage = fileCoverageOf([...ran.values()], coverageRounds(options));
   const children = summarizeChildren([...ran.values()].map(pass => pass.children));
   // Files of a thread that finished and were never opened: their units are pending ("not opened"), and the sentence says so.
-  const neverOpened = coverageRounds(options) > 0 ? new Set([...ran.values()].filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut).flatMap(pass => pass.files.unopened)).size : 0;
-  const refusedBatches = run.failures.filter(item => item.cause === "provider_refusal").length;
-  const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusedBatches ? `; ${refusedBatches} batch${refusedBatches === 1 ? "" : "es"} refused by the model provider and not reviewed. No findings from a refused batch means it did not run, not that the code is clean` : ""}`;
-  const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed).map(item => item.outcome.error ?? "no reason given");
+  const neverOpened = coverageRounds(options) > 0 ? new Set([...ran.values()].filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut && !pass.failure).flatMap(pass => pass.files.unopened)).size : 0;
+  const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
+  const failures = allFailures.length ? allFailures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));
   const summaryBatches = { total: batchIds.size, reviewed: batchIds.size - new Set(units.filter(unit => unit.status === "pending").map(unit => unit.batch)).size };
-  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: Number(options.timeout), failures });
-  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: retryCount(options), budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy } : {}),
+  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut, timeoutSeconds: Number(options.timeout), failures });
+  const coverage = { ...coverageReport(summary, statement, units, { retried: allRetried, failures: allFailures, retriesAllowed: retryCount(options), budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy } : {}),
     ...(children ? { children: childTotals(children) } : {}),
-    batchRuns: setup.batches.map(batch => {
-      const stats = batchRuns.get(batch.index) ?? { attempts: 0, durationMs: 0, costUsd: 0, threadIds: [] };
-      const ids = new Set(batch.units.map(unit => unit.id));
-      return { batch: batch.index + 1, ...(batch.module ? { module: batch.module } : {}), ...(batch.owners ? { owners: batch.owners } : {}), ...stats,
-        reviewedUnits: units.filter(unit => ids.has(unit.unitId) && unit.status === "reviewed").length, totalUnits: ids.size,
-        ...(children ? { children: stats.threadIds.reduce((sum, id) => sum + (ran.get(id)?.children.length ?? 0), 0) } : {}) };
-    }),
+    batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),
   };
   // Findings of every thread of this scan, including the threads an earlier run started and partial batches.
   const threadIds = ledger.getScan(scan.id)?.threadIds ?? [...ran.keys()];
@@ -770,7 +767,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const cost = results.reduce((sum, result) => sum + (result.costUsd ?? 0), 0);
   const attemptsComplete = [...batchRuns.values()].every(stats => stats.attempts === stats.threadIds.length);
   const costKnown = attemptsComplete && results.length > 0 && results.every(result => result.costUsd !== undefined);
-  const failed = (results.length > 0 && results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut) || result.done.claimBlocked)) || changedError !== undefined;
+  const isHardFailure = (pass: PassResult): boolean => (pass.done.failed && !pass.budgetExhausted && !pass.timedOut) || pass.done.claimBlocked;
+  const failed = (results.length > 0 && results.every(isHardFailure)) || changedError !== undefined;
   const lead = results.reduce<PassResult | undefined>((best, result) => (!best || result.stored.findings.length > best.stored.findings.length ? result : best), undefined);
   const hardError = results.map(result => (!result.budgetExhausted && !result.timedOut ? result.done.error : undefined)).find(Boolean);
   const failure = scanFailure({ failed, changedError, budgetExhausted: run.budgetHit, timedOut: run.timedOut, batchFailures: run.failures, hardError, ceilingHits: run.ceilingHits });
@@ -1130,6 +1128,8 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--skill <id>", "Skill that holds the scan method", "scan")
     .option("--model <model>", `Model for the scan thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
     .option("--provider <id>", "Explicit model provider for this scan (use with --model)")
+    .option("--fallback-model <model>", "Fallback model (or provider:model) to re-run refused batches within the remaining --budget")
+    .option("--rerun-refused", "Re-run refused batches on the first entry of ZERO_LLM_FALLBACK within the remaining --budget")
     .option("--reasoning <effort>", "Reasoning effort for a model that supports it")
     .option("--batches <mode>", "auto reviews a large folder in batches, one thread per group of entry points, and records what each batch covered; on always does; off keeps one thread", "auto")
     .option("--codeowners <file>", "Group batches by an operator-provided CODEOWNERS file as well as build module; reads no ownership file automatically and never skips unowned code")
