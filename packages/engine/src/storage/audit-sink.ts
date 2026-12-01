@@ -7,7 +7,7 @@
  * It never blocks or fails the code that writes the log: it runs on its own timer, swallows its errors, and counts
  * what it had to drop.
  *
- * ZERO_ENTERPRISE does not block it. The destination is one the operator named, like the team sign-in issuer. See
+ * The destination is one the operator named, like the team sign-in issuer. See
  * data-flow.md and scripts/egress-inventory.json (`audit-siem-sink`).
  */
 import net from "node:net";

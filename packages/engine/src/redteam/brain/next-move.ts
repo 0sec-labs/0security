@@ -1,9 +1,7 @@
 /**
  * Client for the `next-move` task: asks a server for the next message of a multi-turn attacker. Same rules as the scenario client in
- * client.ts: https or loopback only, no redirects, a size cap, the token from ZERO_BRAIN_TOKEN, and silence when offline or in
- * enterprise mode. The server's answer is validated strictly; anything else falls back to a local strategy, with a stated note.
+ * client.ts: https or loopback only, no redirects, a size cap, the token from ZERO_BRAIN_TOKEN, and silence when offline. The server's answer is validated strictly; anything else falls back to a local strategy, with a stated note.
  */
-import { enterpriseMode } from "../../policy/enterprise.js";
 import { BRAIN_TOKEN_ENV, BRAIN_URL_ENV, brainUrl, BrainCallError, classifyFailure, cleanDetail, resolveTimeoutMs, type BrainDeps, type FallbackReason } from "./client.js";
 import type { NextMoveRequest, NextMoveResponse } from "./next-move-types.js";
 
@@ -80,7 +78,6 @@ export function validateNextMoveResponse(value: unknown): { ok: true; value: Nex
   return { ok: true, value: { v: 1, task: "next-move", message, ...(rationale !== undefined ? { rationale: rationale as string } : {}), ...(done !== undefined ? { done: done as boolean } : {}) } };
 }
 
-const truthy = (value: string | undefined): boolean => { const v = value?.trim().toLowerCase(); return v !== undefined && v !== "" && v !== "0" && v !== "false" && v !== "no"; };
 
 async function readCapped(response: Response, maxBytes: number): Promise<string> {
   const declared = Number(response.headers.get("content-length"));
@@ -98,12 +95,11 @@ async function readCapped(response: Response, maxBytes: number): Promise<string>
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-/** The server's next move when allowed and working, otherwise `source: "local"` with the reason. Never throws and never sends when offline or in enterprise mode. */
+/** The server's next move when allowed and working, otherwise `source: "local"` with the reason. Never throws and never sends when offline. */
 export async function requestNextMove(request: NextMoveRequest, options: NextMoveOptions, deps: BrainDeps): Promise<NextMoveResult> {
   const configured = Boolean(options.url ?? deps.env[BRAIN_URL_ENV]?.trim());
   const local = (reason: string, code?: FallbackReason): NextMoveResult => ({ source: "local", note: `${reason} Used the local attacker strategy instead.`, ...(code && configured ? { fallbackReason: code } : {}) });
-  if (options.offline || truthy(deps.env["ZERO_OFFLINE"])) return local("Offline mode is on, so nothing was sent.", "offline");
-  if (enterpriseMode(deps.env)) return local("ZERO_ENTERPRISE blocks the hosted brain, so nothing was sent.", "enterprise");
+  if (options.offline) return local("Offline mode is on, so nothing was sent.", "offline");
   const raw = options.url ?? deps.env[BRAIN_URL_ENV]?.trim();
   if (!raw) return local(`No brain URL is set (--url or ${BRAIN_URL_ENV}), so nothing was sent.`);
   const token = deps.env[BRAIN_TOKEN_ENV]?.trim() || undefined;

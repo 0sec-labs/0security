@@ -28,8 +28,7 @@ describe("readUpdateStatus", () => {
   it("reports nothing when the policy is off or the environment disables checks", () => {
     const stateDir = stateWith(cache("v9.0.0"));
     expect(readUpdateStatus({ current: "0.4.0", policy: "off", env: {}, stateDir })).toMatchObject({ latest: null, available: false });
-    expect(readUpdateStatus({ current: "0.4.0", policy: "automatic", env: { ZERO_OFFLINE: "1" }, stateDir }).available).toBe(false);
-    expect(readUpdateStatus({ current: "0.4.0", policy: "automatic", env: { ZERO_NO_UPDATE_CHECK: "true" }, stateDir }).available).toBe(false);
+    expect(readUpdateStatus({ current: "0.4.0", policy: "automatic", env: { DO_NOT_TRACK: "1" }, stateDir }).available).toBe(false);
   });
   it("offers the in-console update only for a managed binary with a restart path", () => {
     const stateDir = stateWith(cache("v0.5.1"));

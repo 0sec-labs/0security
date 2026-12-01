@@ -12,9 +12,9 @@ import { mkdtempSync, readFileSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { UNTRUSTED_GIT_BASE_CONFIG, assertEgressAllowed, enterpriseMode, untrustedGitActionConfig } from "@0/engine";
+import { untrustedGitActionConfig } from "@0/engine";
 import { isSafeGitRef } from "@0/engine/shared";
-import { assertBitbucketDestination, type PullRequest } from "./client.js";
+import type { PullRequest } from "./client.js";
 import type { ReviewRunner, ScanResult } from "./review.js";
 
 const run = promisify(execFile);
@@ -72,20 +72,7 @@ export function gitScanRunner(options: RunnerOptions): ReviewRunner {
   return {
     async scan(pr: PullRequest): Promise<ScanResult> {
       if (!isSafeGitRef(pr.baseBranch, { maxLength: 200 }) || !isSafeGitRef(pr.headBranch, { maxLength: 200 })) throw new Error("The pull request's branch name is not one 0 will pass to git.");
-      if (enterpriseMode()) {
-        // get-url expands insteadOf, but fetch would expand it again. Reject rewrites rather than trusting a
-        // second expansion, helper transport, remote helper or a checkout-controlled alternate destination.
-        const rewrites = await exec("git", ["-C", options.checkout, ...UNTRUSTED_GIT_BASE_CONFIG, "config", "--get-regexp", "^url\\..*\\.(insteadof|pushinsteadof)$"], { env: cleanEnv(), timeoutMs: 10_000 });
-        if (rewrites.code !== 1 || rewrites.stdout.trim()) throw new Error("Restricted-egress Bitbucket refuses git URL rewrites; use the approved HTTPS origin directly.");
-        const remote = (await git(["remote", "get-url", "origin"])).trim();
-        assertBitbucketDestination(remote);
-        const url = new URL(remote);
-        const base = new URL(process.env["ZERO_BITBUCKET_URL"]!);
-        const prefix = base.pathname.replace(/\/+$/, "");
-        const expected = pr.platform === "bitbucket-dc" ? `${prefix}/scm/${pr.owner}/${pr.repo}` : `${prefix}/${pr.owner}/${pr.repo}`;
-        if (url.pathname.replace(/\.git$/, "").toLowerCase() !== expected.toLowerCase()) throw new Error("The git origin does not match the Bitbucket pull request repository.");
-      } else assertEgressAllowed("Bitbucket (git remote)");
-      await git([...(enterpriseMode() ? ["-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.http.allow=always"] : []), "fetch", "--no-tags", "origin", `+refs/heads/${pr.baseBranch}:refs/remotes/origin/${pr.baseBranch}`, headRefspec(pr)], 300_000);
+      await git(["fetch", "--no-tags", "origin", `+refs/heads/${pr.baseBranch}:refs/remotes/origin/${pr.baseBranch}`, headRefspec(pr)], 300_000);
       const sha = (await git(["rev-parse", "--verify", `refs/0/pr/${pr.id}^{commit}`])).trim();
       if (!SHA.test(sha)) throw new Error("git did not return a commit.");
       if (!sha.startsWith(pr.headSha)) {

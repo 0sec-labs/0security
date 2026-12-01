@@ -66,4 +66,4 @@ if [ "$LOAD_IMAGE" = 1 ] && [ -f "$HERE/image.tar.gz" ]; then
   fi
 fi
 
-printf '%s\n' "Next: export ZERO_NO_EGRESS=1 DO_NOT_TRACK=1 and point 0 at your in-network model endpoint." >&2
+printf '%s\n' "Next: point 0 at your in-network model endpoint. Set DO_NOT_TRACK=1 to turn off telemetry and update checks, and firewall the network for a true air gap." >&2

@@ -55,10 +55,10 @@ describe("the opt-outs", () => {
     expect(resolveAnalyticsLevel({ "ZERO_ANALYTICS_LEVEL": "usage", DO_NOT_TRACK: "false" })).toBe("usage");
   });
 
-  it("the no-egress mode, its alias, offline and the old telemetry name do not affect analytics", () => {
-    for (const name of ["ZERO_NO_EGRESS", "ZERO_ENTERPRISE", "ZERO_NO_TELEMETRY", "ZERO_OFFLINE"]) {
-      expect(analyticsOptedOut({ [name]: "1" })).toBe(false);
-      expect(resolveAnalyticsLevel({ [name]: "1" })).toBe("usage");
-    }
+  it("DO_NOT_TRACK is the only environment switch that turns analytics off", () => {
+    expect(analyticsOptedOut({})).toBe(false);
+    expect(resolveAnalyticsLevel({})).toBe("usage");
+    expect(analyticsOptedOut({ DO_NOT_TRACK: "1" })).toBe(true);
+    expect(resolveAnalyticsLevel({ DO_NOT_TRACK: "1" })).toBe("off");
   });
 });

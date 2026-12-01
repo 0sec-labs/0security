@@ -232,8 +232,7 @@ function resolveFeedbackTarget(
 
 /**
  * The env var that hard-disables submission. `DO_NOT_TRACK` is the one telemetry
- * switch (the cross-tool standard). It also stops analytics and crash reports. The no-egress
- * mode (`ZERO_NO_EGRESS`, alias `ZERO_ENTERPRISE`) and `ZERO_OFFLINE` do not.
+ * switch (the cross-tool standard). It also stops analytics and crash reports.
  */
 export const FEEDBACK_OPT_OUT_ENV = ["DO_NOT_TRACK"] as const;
 

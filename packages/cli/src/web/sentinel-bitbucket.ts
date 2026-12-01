@@ -7,7 +7,6 @@
  * Both go through `runBitbucketTrigger`, so draft, fork, size and replay rules are the same.
  * The token is read from the environment variable the trigger names. It is never stored and never logged.
  */
-import { assertEgressAllowed } from "@0/engine";
 import type { SentinelStore } from "@0/engine/storage";
 import type { Sentinel, SentinelActivation, SentinelBitbucketPrConfig, SentinelTrigger } from "@0/engine/shared";
 import type { PullRequest } from "../bitbucket/client.js";
@@ -56,7 +55,6 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
   if (!token) return { lastStatus: "blocked", lastError: `Set ${config.tokenEnv} on the machine that runs 0 to a token that can read pull requests, write comments and write Code Insights.` };
   let reviewer: Reviewer;
   try {
-    assertEgressAllowed("Bitbucket");
     reviewer = (deps.reviewer ?? createReviewer)(reviewerSettings(config, token));
   } catch (error) { return { lastStatus: "blocked", lastError: message(error) }; }
 

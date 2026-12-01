@@ -3,7 +3,7 @@ import { usageTokens, type MetricSink } from "../run-metrics.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { SentinelStore, type SecurityWorkflowStore } from "@0/engine/storage";
-import { UNTRUSTED_GIT_BASE_CONFIG, assertEgressAllowed } from "@0/engine";
+import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { audit } from "./audit.js";
 import {
   CHECKS_JQ, RELEASES_JQ, TAGS_JQ, checksFromPoll, isCommitSha, isSafeRef, matchesCheck, matchesRelease, releasesFromPoll, statusContext, statusFor, tagsFromPoll,
@@ -86,7 +86,6 @@ export const agentsPersistentThreadFromEnv = (): boolean => !/^(0|false|off|no)$
 export interface SentinelGhClient { run(args: string[], input?: string): Promise<{ stdout: string }> }
 /** `input` is a request body for standard input (a SARIF upload). */
 const defaultSentinelGh = (): SentinelGhClient => ({ run: async (args, input) => {
-  assertEgressAllowed("GitHub (gh)");
   if (input !== undefined) return { stdout: await runGh(args, input) };
   const { stdout } = await execute("gh", args, { timeout: 30_000, maxBuffer: 4_000_000 });
   return { stdout };

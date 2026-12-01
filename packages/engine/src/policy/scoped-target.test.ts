@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { EnterpriseEgressError } from "./enterprise.js";
 import { assertScopedTarget, classifyAddress, describeScopedTarget, parseScopeFile, ScopedTargetError } from "./scoped-target.js";
 
 const dns = (...addresses: string[]) => async () => addresses;
@@ -74,12 +73,6 @@ describe("assertScopedTarget", () => {
     await expect(assertScopedTarget("ftp://127.0.0.1", { acknowledge: "127.0.0.1" })).rejects.toThrow("http or https");
     await expect(assertScopedTarget("not a url")).rejects.toThrow("not a URL");
     await expect(assertScopedTarget("http://gone.test", { acknowledge: "gone.test", resolve: async () => { throw new Error("ENOTFOUND"); } })).rejects.toThrow("Could not resolve");
-  });
-  it("under ZERO_ENTERPRISE allows loopback only", async () => {
-    const env = { ZERO_ENTERPRISE: "1" };
-    expect(await assertScopedTarget("http://127.0.0.1:8080", { acknowledge: "127.0.0.1", resolve: never, env })).toMatchObject({ network: "loopback" });
-    await expect(assertScopedTarget("http://192.168.1.20", { acknowledge: "192.168.1.20", resolve: never, env })).rejects.toBeInstanceOf(EnterpriseEgressError);
-    await expect(assertScopedTarget("https://app.example.com", { acknowledge: "app.example.com", resolve: dns("203.0.113.9"), env })).rejects.toBeInstanceOf(EnterpriseEgressError);
   });
   it("describes what authorised the run", async () => {
     expect(describeScopedTarget(await assertScopedTarget("http://127.0.0.1:8080", { scopeHosts: ["127.0.0.1:8080"], acknowledge: "127.0.0.1:8080", resolve: never }))).toBe("127.0.0.1:8080 (loopback network, 127.0.0.1), authorised by the scope file and the typed host 127.0.0.1:8080");

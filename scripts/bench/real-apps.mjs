@@ -22,6 +22,8 @@ export const DEFAULT_ROOT = "/tmp/realbench";
 export const CONFIGS = ["default", "prepass-off", "foxguard-semgrep", "batched", "single", "lean"];
 const SEVERITY = ["critical", "high", "medium", "low", "info"];
 const MAX_FILE_BYTES = 1_000_000;
+// Where an answer item came from: a project's own docs, our reading, or the diff of the release that fixed it (advisory keys).
+export const ITEM_SOURCES = ["doc-file-function", "located-by-us", "advisory-fix-diff"];
 
 export function loadKeys(only) {
   const files = readdirSync(KEYS_DIR).filter((f) => f.endsWith(".answer.json")).sort();
@@ -69,47 +71,70 @@ export function parseArgs(argv) {
 const TRAILING_HINT = /vuln|insecure|fix|attack|inject|bypass|exploit|enumerat|dos\b|unauthori|exposure|mass assign|\bbola\b|\ba\d{1,2}\b|owasp|safe|secure|xss|csrf|redos|ssrf|hash|weak|todo/i;
 const balanced = (code) => ["\"", "'", "`"].every((q) => (code.split(q).length - 1) % 2 === 0);
 
-/** Returns the text with comments blanked and the number of lines changed. Same number of lines in and out. */
+// One line of markup: HTML comments, whole or across lines, are cut and what is around them on the line is kept.
+function scrubHtmlLine(line, st) {
+  let next = line;
+  if (st.html) { const end = next.indexOf("-->"); if (end === -1) next = ""; else { next = next.slice(end + 3); st.html = false; } }
+  for (let start = next.indexOf("<!--"); start !== -1; start = next.indexOf("<!--")) {
+    const end = next.indexOf("-->", start + 4);
+    if (end === -1) { next = next.slice(0, start); st.html = true; } else next = next.slice(0, start) + next.slice(end + 3);
+  }
+  return next;
+}
+
+// One line of JavaScript or TypeScript: whole-line comments and block comments go, trailing ones only when they name the flaw.
+function scrubJsLine(line, st) {
+  const t = line.trim();
+  if (st.block) { if (t.includes("*/")) st.block = false; return ""; }
+  if (t.startsWith("/*")) { if (!t.includes("*/")) st.block = true; return ""; }
+  if (t.startsWith("//")) return "";
+  const at = line.search(/\s\/\/\s/);
+  if (at > 0 && balanced(line.slice(0, at)) && TRAILING_HINT.test(line.slice(at))) return line.slice(0, at).replace(/\s+$/, "");
+  return line;
+}
+
+// Python: whole-line comments go, trailing ones only when they name the flaw.
+function scrubPyLine(line) {
+  if (line.trim().startsWith("#")) return "";
+  const at = line.search(/\s#\s?/);
+  if (at > 0 && balanced(line.slice(0, at)) && TRAILING_HINT.test(line.slice(at))) return line.slice(0, at).replace(/\s+$/, "");
+  return line;
+}
+
+/**
+ * Returns the text with comments blanked and the number of lines changed. Same number of lines in and out.
+ * `svelte` reads a component by region: `<script>` as JavaScript or TypeScript, `<style>` as CSS block comments, the rest
+ * as markup with HTML comments. A tag and the code on its own line are treated as markup.
+ */
 export function scrubComments(text, language) {
-  const lines = text.split("\n");
-  let inBlock = false;
+  const st = { html: false, block: false };
+  let region = "markup";
   let changed = 0;
-  const out = lines.map((line) => {
-    if (language === "html") {
-      // HTML comments, whole or across lines: cut the comment, keep what is around it on the same line.
-      let next = line;
-      if (inBlock) { const end = next.indexOf("-->"); if (end === -1) next = ""; else { next = next.slice(end + 3); inBlock = false; } }
-      for (let start = next.indexOf("<!--"); start !== -1; start = next.indexOf("<!--")) {
-        const end = next.indexOf("-->", start + 4);
-        if (end === -1) { next = next.slice(0, start); inBlock = true; } else next = next.slice(0, start) + next.slice(end + 3);
+  const out = text.split("\n").map((line) => {
+    let next;
+    if (language === "html") next = scrubHtmlLine(line, st);
+    else if (language === "js") next = scrubJsLine(line, st);
+    else if (language === "py") next = scrubPyLine(line);
+    else if (language === "svelte") {
+      if (region === "script") {
+        if (/<\/script\s*>/i.test(line)) { region = "markup"; st.block = false; next = scrubHtmlLine(line, st); } else next = scrubJsLine(line, st);
+      } else if (region === "style") {
+        if (/<\/style\s*>/i.test(line)) { region = "markup"; st.block = false; next = scrubHtmlLine(line, st); } else next = scrubJsLine(line, st);
+      } else {
+        next = scrubHtmlLine(line, st);
+        if (!st.html) {
+          const open = /<(script|style)\b[^>]*>(?!.*<\/\1\s*>)/i.exec(line);
+          if (open) { region = open[1].toLowerCase(); st.block = false; }
+        }
       }
-      if (next !== line) changed++;
-      return next;
-    }
-    const t = line.trim();
-    let next = line;
-    if (language === "js") {
-      if (inBlock) { if (t.includes("*/")) inBlock = false; next = ""; }
-      else if (t.startsWith("/*")) { if (!t.includes("*/")) inBlock = true; next = ""; }
-      else if (t.startsWith("//")) next = "";
-      else {
-        const at = line.search(/\s\/\/\s/);
-        if (at > 0 && balanced(line.slice(0, at)) && TRAILING_HINT.test(line.slice(at))) next = line.slice(0, at).replace(/\s+$/, "");
-      }
-    } else if (language === "py") {
-      if (t.startsWith("#")) next = "";
-      else {
-        const at = line.search(/\s#\s?/);
-        if (at > 0 && balanced(line.slice(0, at)) && TRAILING_HINT.test(line.slice(at))) next = line.slice(0, at).replace(/\s+$/, "");
-      }
-    }
+    } else next = line;
     if (next !== line) changed++;
     return next;
   });
   return { text: out.join("\n"), changed };
 }
 
-const languageOf = (name) => (/\.(c|m)?js$/.test(name) ? "js" : name.endsWith(".py") ? "py" : /\.(html|ejs)$/.test(name) ? "html" : null);
+const languageOf = (name) => (/\.(c|m)?[jt]sx?$/.test(name) ? "js" : name.endsWith(".py") ? "py" : name.endsWith(".svelte") ? "svelte" : /\.(html|ejs)$/.test(name) ? "html" : null);
 
 /** Files of a clone that belong in the scanned copy: not .git, not excluded, not huge. Paths are relative with forward slashes. */
 export function listScanFiles(dir, exclude = [], prefix = "") {
@@ -162,6 +187,12 @@ function cloneApp(key, root) {
 // ---- dry run -------------------------------------------------------------------------------------------------------
 const lineCounts = (dir, files) => Object.fromEntries(files.map((rel) => { const t = readFileSync(join(dir, rel), "utf8"); return [rel, t.split("\n").length - (t.endsWith("\n") ? 1 : 0)]; }));
 
+/** Paths of a key's scope list (one per line), [] when the key has none or the file is missing. */
+export function readScope(key) {
+  const file = join(KEYS_DIR, key.scope ?? "");
+  return key.scope && existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+}
+
 /** Problems with one key against its clone: wrong commit, missing files, lines past the end, anchors not in range. */
 export function checkKey(key, dir) {
   const problems = [];
@@ -172,10 +203,17 @@ export function checkKey(key, dir) {
   const inCopy = new Set(listScanFiles(dir, key.exclude));
   const counts = lineCounts(dir, all);
   problems.push(...validateAnswer({ ...key, items: key.items }, { fileLines: counts }).map((p) => `${key.fixture}: ${p}`));
+  // A scope list (select-<fixture>.mjs output) names files that exist in the clone and stay in the scanned copy.
+  if (key.scope) {
+    const scope = readScope(key);
+    if (!scope.length) problems.push(`${key.fixture}: scope list ${key.scope} is missing or empty`);
+    for (const p of scope) if (!inCopy.has(p)) problems.push(`${key.fixture}: scope file ${p} is not in the scanned copy`);
+    if (scope.some((p, i) => i && scope[i - 1] >= p)) problems.push(`${key.fixture}: scope list ${key.scope} is not sorted and unique`);
+  }
   for (const entry of [...key.items, ...key.decoys]) {
     if (!inCopy.has(entry.path)) problems.push(`${key.fixture}/${entry.id}: ${entry.path} is excluded from the scanned copy`);
     if (!entry.docRef && key.items.includes(entry)) problems.push(`${key.fixture}/${entry.id}: no docRef`);
-    if (!["doc-file-function", "located-by-us"].includes(entry.source) && key.items.includes(entry)) problems.push(`${key.fixture}/${entry.id}: source must be doc-file-function or located-by-us`);
+    if (!ITEM_SOURCES.includes(entry.source) && key.items.includes(entry)) problems.push(`${key.fixture}/${entry.id}: source must be one of ${ITEM_SOURCES.join(", ")}`);
     if (entry.anchor && counts[entry.path] !== undefined) {
       const body = readFileSync(join(dir, entry.path), "utf8").split("\n").slice(entry.startLine - 1, entry.endLine).join("\n");
       if (!body.includes(entry.anchor)) problems.push(`${key.fixture}/${entry.id}: anchor ${JSON.stringify(entry.anchor)} not found in ${entry.path}:${entry.startLine}-${entry.endLine}`);
@@ -192,7 +230,7 @@ function dryRun(o) {
     const dir = cloneDir(o.root, key);
     const problems = existsSync(dir) ? checkKey(key, dir) : [`${key.fixture}: no clone at ${dir} (run --clone)`];
     const docs = key.items.filter((i) => i.source === "doc-file-function").length;
-    console.log(`${problems.length ? "FAIL" : "ok  "} ${key.fixture}: ${key.items.length} items (${docs} located by the docs, ${key.items.length - docs} located by us), ${key.decoys.length} decoys, sha ${key.sha.slice(0, 12)}`);
+    console.log(`${problems.length ? "FAIL" : "ok  "} ${key.fixture}: ${key.draft ? "DRAFT, " : ""}${key.items.length} items (${docs} located by the docs, ${key.items.length - docs} located by us), ${key.decoys.length} decoys${key.scope ? `, scope ${readScope(key).length} files` : ""}, sha ${key.sha.slice(0, 12)}`);
     for (const p of problems) console.log(`     ${p}`);
     bad += problems.length;
     if (!problems.length) {
@@ -328,7 +366,10 @@ export function renderMarkdown(rows, meta) {
 
 function realRun(o) {
   if (!existsSync(o.cli)) throw new Error(`${o.cli} not found: build it with pnpm --filter @0/engine build && pnpm --filter @0/cli build`);
-  const keys = loadKeys(o.apps);
+  // Draft keys (no labels yet) are left out of a default run and refused when named.
+  const keys = loadKeys(o.apps).filter((k) => o.apps || !k.draft);
+  const drafts = keys.filter((k) => k.draft).map((k) => k.fixture);
+  if (drafts.length) throw new Error(`${drafts.join(", ")}: the answer key is a draft with no labels, so there is nothing to score against. Choose other --apps.`);
   for (const key of keys) { const p = checkKey(key, cloneDir(o.root, key)); if (p.length) throw new Error(`keys are invalid, run --dry-run:\n${p.join("\n")}`); }
   const foxguard = findFoxguard();
   if (!foxguard && o.configs.some((c) => c !== "prepass-off")) console.log("note: foxguard is not installed, the pre-pass will not run for the default configs");

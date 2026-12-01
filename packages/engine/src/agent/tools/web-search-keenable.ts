@@ -1,4 +1,3 @@
-import { assertEgressAllowed } from "../../policy/enterprise.js";
 import { readWebSearchResponse, type WebSearchResult } from "./web-search-response.js";
 
 // Opt-in web_search backend. Selected only with ZERO_WEB_SEARCH_PROVIDER=keenable.
@@ -51,7 +50,6 @@ function normalize(payload: unknown): SearchResult {
 export async function searchKeenable(query: string, options: { signal: AbortSignal; fetchImpl: typeof fetch; env?: NodeJS.ProcessEnv }): Promise<SearchResult> {
   const { signal, fetchImpl } = options;
   const env = options.env ?? process.env;
-  assertEgressAllowed(`${KEENABLE_HOST} (web search)`, env);
   const apiKey = env["KEENABLE_API_KEY"]?.trim();
   try {
     signal.throwIfAborted();

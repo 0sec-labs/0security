@@ -105,6 +105,10 @@ const SECTIONS: Readonly<Record<string, Build>> = {
     adoptCommands(root, "config");
   },
 
+  async license(root) {
+    (await import("./license.js")).registerLicenseCommand(root);
+  },
+
   async models(root) {
     const [connections, models, usage] = await Promise.all([import("./connections.js"), import("./models.js"), import("./usage.js")]);
     connections.registerConnectionsCommand(root);

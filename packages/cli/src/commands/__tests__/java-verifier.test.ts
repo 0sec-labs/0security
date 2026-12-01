@@ -11,7 +11,6 @@ describe("Java verification profile", () => {
     expect(applySandboxProfile({ sandboxProfile: "java" })).toMatchObject({ sandbox: "docker", sandboxImage: JAVA_VERIFIER_IMAGE, sandboxSetup: [expect.stringContaining("dependency:go-offline")], test: [expect.stringContaining("mvn -o")] });
     expect(JAVA_VERIFIER_IMAGE).toMatch(/^docker.io\/library\/maven@sha256:[a-f0-9]{64}$/);
     expect(applySandboxProfile({ sandboxProfile: "java", test: ["mvn -o -pl api verify"] }).test).toEqual(["mvn -o -pl api verify"]);
-    expect(() => sandboxSpec({ budget: "1", timeout: "60", pr: true, sandboxProfile: "java" }, { ZERO_ENTERPRISE: "1" })).toThrow(/Blocked/);
     for (const extra of [{ sandboxImage: "untrusted:latest" }, { sandboxNetwork: true }, { sandboxProfile: "other" }]) expect(() => applySandboxProfile({ sandboxProfile: "java", ...extra })).toThrow();
   });
 
