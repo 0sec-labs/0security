@@ -4,7 +4,7 @@
     "reportId": "0-security",
     "report": {
       "title": "0 security scan",
-      "details": "4 triaged findings after deduplicating by file, line and CWE. 1 finding has no file and line, so it is counted here but not annotated.",
+      "details": "4 findings (1 critical, 1 high, 1 low, 1 info); 1 merged, 1 without a location. 1 finding has no file and line, so it is counted here but not annotated.",
       "reporter": "0",
       "data": [
         {
@@ -34,6 +34,11 @@
         },
         {
           "title": "Without a location",
+          "type": "NUMBER",
+          "value": 1
+        },
+        {
+          "title": "Merged",
           "type": "NUMBER",
           "value": 1
         }
@@ -75,7 +80,21 @@
         }
       ]
     ],
+    "totals": {
+      "total": 4,
+      "bySeverity": {
+        "critical": 1,
+        "high": 1,
+        "medium": 0,
+        "low": 1,
+        "info": 1
+      },
+      "dismissed": 0,
+      "merged": 1,
+      "unlocated": 1
+    },
     "total": 4,
+    "unlocatedFindings": 1,
     "emitted": 3,
     "dropped": 0
   },
@@ -85,7 +104,7 @@
       "url": "https://api.bitbucket.org/2.0/repositories/acme/app/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security",
       "body": {
         "title": "0 security scan",
-        "details": "4 triaged findings after deduplicating by file, line and CWE. 1 finding has no file and line, so it is counted here but not annotated.",
+        "details": "4 findings (1 critical, 1 high, 1 low, 1 info); 1 merged, 1 without a location. 1 finding has no file and line, so it is counted here but not annotated.",
         "reporter": "0",
         "data": [
           {
@@ -115,6 +134,11 @@
           },
           {
             "title": "Without a location",
+            "type": "NUMBER",
+            "value": 1
+          },
+          {
+            "title": "Merged",
             "type": "NUMBER",
             "value": 1
           }

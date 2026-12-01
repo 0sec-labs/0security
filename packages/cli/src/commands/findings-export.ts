@@ -6,11 +6,11 @@ import { UNTRUSTED_GIT_BASE_CONFIG, exportReport, isReportExportFormat } from "@
 import { VERSION } from "@0/engine/shared";
 import { osecDB } from "@0/engine/storage";
 import { findingDatabasePaths } from "../finding-focus.js";
-import { batchedScanSnapshot, emptyFindingSnapshot, mergeFindingSnapshots, retainedFindingSnapshot, retainedScanSnapshot } from "../web/report-artifacts.js";
+import { emptyFindingSnapshot, mergeFindingSnapshots, retainedFindingSnapshot } from "../web/report-artifacts.js";
 import { finishWithError, UsageError } from "./output.js";
-import { mergePasses } from "../scan-report.js";
+import { loadScanSnapshot } from "../scan-snapshot.js";
 import { sarifOptions } from "../sarif-options.js";
-import { resolveScan, UnknownScanError } from "../scan-ref.js";
+import { UnknownScanError } from "../scan-ref.js";
 import { buildSheet, checkSheetFolder, commandLineOf, writeSheet } from "../evaluation-sheet.js";
 import { compareFindingsByBusinessContext } from "@0/engine/shared";
 import { CONTEXT_FLAG_HELP, contextOptionsOf, loadContextFor, REPOSITORY_FLAG_HELP, withBusinessContext, type LoadDeps } from "../business-context-load.js";
@@ -54,18 +54,10 @@ export async function runFindingsExport(ids: string[], options: ExportOptions, d
     let report;
     if (options.scan) {
       // A scan id (scan-1a2b3c4d, printed by a batched scan) or a thread id; a batched scan merges all its batches.
-      let resolved;
-      try { resolved = resolveScan(options.scan, options.dbPath); } catch (error) { if (error instanceof UnknownScanError) throw new UsageError(error.message); throw error; }
-      const snapshots = resolved.threads.map(thread => retainedScanSnapshot(thread.id, thread.dbPath));
-      if (!resolved.ledger) report = snapshots[0] ?? emptyFindingSnapshot();
-      else {
-        // The same flaw found from two batches is one finding, as in the scan's own report.
-        const roots = [resolved.ledger.folder];
-        const merged = mergePasses(snapshots.map(snapshot => snapshot.findings), roots, { dedupe: options.dedupe !== false }).map(({ foundInPasses: _ignored, ...finding }) => finding);
-        report = batchedScanSnapshot(snapshots, merged, resolved.ledger.label);
-        if (resolved.ledger.threadIds.length > snapshots.length) report = { ...report, warnings: [...report.warnings, { stage: "report" as const, message: `${resolved.ledger.threadIds.length - snapshots.length} of the scan's ${resolved.ledger.threadIds.length} batch threads are not in the databases searched; their findings are not in this export.` }] };
-      }
-      options = { ...options, scan: resolved.scanId ?? options.scan };
+      let snapshot;
+      try { snapshot = loadScanSnapshot(options.scan, { ...(options.dbPath ? { dbPath: options.dbPath } : {}), dedupe: options.dedupe !== false }); } catch (error) { if (error instanceof UnknownScanError) throw new UsageError(error.message); throw error; }
+      report = snapshot.report;
+      options = { ...options, scan: snapshot.scanId ?? options.scan };
     } else {
       const dbPath = options.dbPath;
       // Accept full IDs or unambiguous prefixes, like the other findings commands. Scans keep one

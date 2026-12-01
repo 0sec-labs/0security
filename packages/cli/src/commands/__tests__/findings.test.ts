@@ -29,7 +29,7 @@
  *     • Default (grouped) rendering — one log block per fingerprint family.
  *     • `--all` switches to raw-row rendering.
  *     • `--severity high` is threaded into listFindings filter.
- *     • `--scan <id>` is threaded as `scanId`.
+ *     • `--scan <id>` lists the scan's own findings (findings-list-scan.test.ts).
  *     • `--category`, `--status`, `--triage` are threaded.
  *     • `--db-path` is threaded into the constructor.
  *
@@ -391,14 +391,13 @@ describe("findings list — read surface", () => {
     expect(allOutput.match(/row-limit-[12]/g)).toHaveLength(1);
   });
 
-  it("--severity / --scan / --category / --status / --triage are threaded into listFindings", async () => {
+  // `--scan` is resolved to the scan's threads and merged like the export: see findings-list-scan.test.ts.
+  it("--severity / --category / --status / --triage are threaded into listFindings", async () => {
     const err = await runCli([
       "findings",
       "list",
       "--severity",
       "high",
-      "--scan",
-      "scan-xyz",
       "--category",
       "sqli",
       "--status",
@@ -412,7 +411,6 @@ describe("findings list — read surface", () => {
     expect(listCalls).toHaveLength(1);
     const opts = listCalls[0]!.args[0] as Record<string, unknown>;
     expect(opts.severity).toBe("high");
-    expect(opts.scanId).toBe("scan-xyz");
     expect(opts.category).toBe("sqli");
     expect(opts.status).toBe("verified");
     expect(opts.triageStatus).toBe("accepted");

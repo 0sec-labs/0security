@@ -7,6 +7,12 @@
  * - titles that read alike: similarity of at least 0.5 when both carry a CWE, 0.6 when either lacks one;
  * - no differing "via / in / through ..." tail: "command injection via filename" and "via branch argument" are two flaws.
  * Different categories or CWEs never merge, close but not overlapping lines never merge, and the place alone never merges.
+ *
+ * Two further rules find the same root cause worded differently. Both still need the same file, overlapping lines
+ * and no differing "via / in ..." tail; neither lets the place alone decide:
+ * - one site: the very same cited lines (a range of at most 60 lines), the same category and a shared CWE;
+ * - one sink: the same category (or two categories of one family, such as a hardcoded secret filed as weak randomness),
+ *   at least two title words in common and at least three code identifiers in common (see `codeTokens`).
  * A merge hides no finding: the survivor lists the ids and titles it absorbed and every report shows them.
  */
 import { classifyFinding } from "./finding-category.js";
@@ -18,6 +24,8 @@ export interface SimilarityInput {
   /** CWE ids the finding carries, if any ("CWE-89"). Also read from a "CWE: ..." tag in `evidenceAnalysis`. */
   cwe?: readonly string[];
   evidenceAnalysis?: string;
+  /** The request and response of the evidence: where a model names the code it read. */
+  evidenceText?: string;
   location?: { path: string; startLine: number; endLine?: number };
 }
 
@@ -74,10 +82,35 @@ function tailTokens(title: string): Set<string> {
   return parts.length > 1 ? titleTokens(parts[parts.length - 1]!) : new Set();
 }
 
+/** Categories one root cause is filed under by different runs: a hardcoded key is also reported as weak randomness or crypto misuse. */
+const CATEGORY_FAMILIES: readonly (readonly string[])[] = [["hardcoded-secret", "insecure-randomness", "crypto-misuse"]];
+const sameFamily = (a: string, b: string): boolean => CATEGORY_FAMILIES.some(family => family.includes(a) && family.includes(b));
+/** What findings are bucketed by before they are compared: the category, or the first category of its family. */
+export const categoryFamily = (category: string): string => CATEGORY_FAMILIES.find(family => family.includes(category))?.[0] ?? category;
+/** The longest range two findings may both cite for "the very same lines" to say anything about one site. */
+const SITE_MAX_LINES = 60;
+const CODE_TOKEN = /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|\b[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b[A-Z]{6,}\b/g;
+/** File names and host names look like dotted code and say nothing about a sink. */
+const NOT_CODE = /\.(?:java|kt|ts|tsx|js|jsx|mjs|py|go|rb|php|cs|md|html|yml|yaml|json|xml|com|org|io|net)$/i;
+
+/**
+ * Identifiers a model quotes from the code a finding is about: calls and members (`path.resolve`), camelCase and
+ * snake_case names, UPPER_SNAKE constants and long upper-case names. Two findings that quote the same handful of them are about the same sink.
+ * Lowercased; words of a title and plain prose never count.
+ */
+export function codeTokens(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const match of text.matchAll(CODE_TOKEN)) {
+    const token = match[0].replace(/^\.|\.$/g, "");
+    if (token.length >= 6 && !NOT_CODE.test(token)) out.add(token.toLowerCase());
+  }
+  return out;
+}
+
 /** What is compared about one finding, worked out once. */
-export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string> }
+export interface PreparedFlaw { input: SimilarityInput; category: string; cwes: Set<number>; tokens: Set<string>; tail: Set<string>; code: Set<string> }
 export function prepareFlaw(input: SimilarityInput): PreparedFlaw {
-  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title) };
+  return { input, category: comparableCategory(input), cwes: cwesOf(input), tokens: titleTokens(input.title), tail: tailTokens(input.title), code: codeTokens([input.description, input.evidenceText, input.evidenceAnalysis].filter(Boolean).join("\n")) };
 }
 const jaccard = <T,>(x: ReadonlySet<T>, y: ReadonlySet<T>): number => {
   if (!x.size || !y.size) return 0;
@@ -91,12 +124,30 @@ const disjoint = <T,>(x: ReadonlySet<T>, y: ReadonlySet<T>): boolean => { for (c
 export function sameFlawPrepared(a: PreparedFlaw, b: PreparedFlaw): boolean {
   const left = a.input.location, right = b.input.location;
   if (!left || !right || left.path !== right.path || !linesWithin(left, right, 0)) return false;
-  if (a.category !== b.category) return false;
   const bothCwe = a.cwes.size > 0 && b.cwes.size > 0;
-  if (bothCwe && disjoint(a.cwes, b.cwes)) return false;
+  const sameCategory = a.category === b.category;
+  if (!sameCategory && !sameFamily(a.category, b.category)) return false;
+  if (sameCategory && bothCwe && disjoint(a.cwes, b.cwes)) return false;
   if (a.tail.size > 0 && b.tail.size > 0 && disjoint(a.tail, b.tail)) return false;
-  const similarity = jaccard(a.tokens, b.tokens);
-  return similarity >= (bothCwe ? SAME_CWE_TITLE_SIMILARITY : NO_CWE_TITLE_SIMILARITY);
+  if (sameCategory && jaccard(a.tokens, b.tokens) >= (bothCwe ? SAME_CWE_TITLE_SIMILARITY : NO_CWE_TITLE_SIMILARITY)) return true;
+  return sameSite(a, b, sameCategory, bothCwe) || sameSink(a, b);
+}
+
+const rangeOf = (flaw: PreparedFlaw): [number, number] => { const l = flaw.input.location!; return [l.startLine, l.endLine !== undefined && l.endLine >= l.startLine ? l.endLine : l.startLine]; };
+/** The very same short range, the same category and a CWE both carry: one site, however the titles are worded. */
+function sameSite(a: PreparedFlaw, b: PreparedFlaw, sameCategory: boolean, bothCwe: boolean): boolean {
+  if (!sameCategory || !bothCwe || disjoint(a.cwes, b.cwes)) return false;
+  const [as, ae] = rangeOf(a), [bs, be] = rangeOf(b);
+  return as === bs && ae === be && ae - as < SITE_MAX_LINES;
+}
+/** Overlapping lines, two shared title words and three shared code identifiers: one sink described twice. */
+function sameSink(a: PreparedFlaw, b: PreparedFlaw): boolean {
+  let titleShared = 0;
+  for (const word of a.tokens) if (b.tokens.has(word)) titleShared++;
+  if (titleShared < 2) return false;
+  let shared = 0;
+  for (const word of a.code) if (b.code.has(word)) shared++;
+  return shared >= 3 && jaccard(a.code, b.code) >= 0.25;
 }
 
 /** Same flaw: see the rules at the top of this file. */

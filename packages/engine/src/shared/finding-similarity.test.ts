@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { sameFlaw, titleSimilarity, type SimilarityInput } from "./finding-similarity.js";
+import observed from "./__fixtures__/observed-duplicates.json" with { type: "json" };
+import { codeTokens, sameFlaw, titleSimilarity, type SimilarityInput } from "./finding-similarity.js";
+
+interface Observed { title: string; category: string; description: string; evidence: { request: string; response: string; analysis: string }; reviewAnnotation: { path: string; startLine: number; endLine: number } }
+const fromScan = (finding: Observed): SimilarityInput => ({ title: finding.title, category: finding.category, description: finding.description, evidenceAnalysis: finding.evidence.analysis, evidenceText: `${finding.evidence.request}\n${finding.evidence.response}`, location: finding.reviewAnnotation });
 
 const at = (title: string, category: string, path: string, start: number, end?: number, extra: Partial<SimilarityInput> = {}): SimilarityInput => ({ title, category, location: { path, startLine: start, ...(end ? { endLine: end } : {}) }, ...extra });
 
@@ -38,6 +42,36 @@ describe("sameFlaw is conservative", () => {
   it.each(duplicates)("merges: %s", (_name, a, b) => {
     expect(sameFlaw(a, b)).toBe(true);
     expect(sameFlaw(b, a)).toBe(true);
+  });
+
+  // Trimmed copies of the pairs a WebGoat and a Juice Shop scan reported twice, which the title rule alone missed.
+  it.each([
+    ["a hardcoded JWT key filed once as a secret and once as weak randomness", observed.jwt],
+    ["CSRF disabled for the whole filter chain, reported for two different routes", observed.csrf],
+    ["a ZIP extraction path check, cited on lines 33-34 and 31-35", observed.zip],
+  ])("merges the observed pair: %s", (_name, [a, b]) => {
+    expect(sameFlaw(fromScan(a as Observed), fromScan(b as Observed))).toBe(true);
+    expect(sameFlaw(fromScan(b as Observed), fromScan(a as Observed))).toBe(true);
+  });
+
+  const F = "src/main/java/app/JWTSecretKeyEndpoint.java";
+  const jwt = (extra: Partial<SimilarityInput>): SimilarityInput => ({ title: "JWT secret is selected from a five-word candidate pool", category: "hardcoded-secret", location: { path: F, startLine: 34, endLine: 38 }, description: "The key comes from SECRETS through new Random().nextInt(SECRETS.length) and signs the token.", ...extra });
+  // Constructed near the observed pairs: the same place, a shared word or a shared category, but another flaw.
+  const apart: Array<[string, SimilarityInput, SimilarityInput]> = [
+    ["the same JWT lines, but a missing expiry is another flaw", jwt({}), jwt({ title: "JWT secret token never expires", category: "broken-authentication", description: "The token carries no exp claim, so a stolen token works forever." })],
+    ["a hardcoded secret and weak randomness that quote no common code", jwt({ description: "A fixed list of words is the signing key." }), jwt({ title: "JWT secret choice is predictable", category: "insecure-randomness", description: "The pick uses a pseudo random generator." })],
+    ["CSRF on one line, but the next line is another route", { title: "CSRF is disabled for registration", category: "csrf", cwe: ["CWE-352"], location: { path: "Web.java", startLine: 71, endLine: 71 } }, { title: "CSRF is disabled for registration", category: "csrf", cwe: ["CWE-352"], location: { path: "Web.java", startLine: 72, endLine: 72 } }],
+    ["CSRF on one line that names two different routes", { title: "CSRF in password change via oldPassword field", category: "csrf", cwe: ["CWE-352"], location: { path: "Web.java", startLine: 71, endLine: 71 } }, { title: "CSRF in account deletion", category: "csrf", cwe: ["CWE-352"], location: { path: "Web.java", startLine: 71, endLine: 71 } }],
+    ["ZIP extraction traversal and an upload filename traversal in one file", { title: "ZIP extraction path check permits overwriting files", category: "path-traversal", cwe: ["CWE-22"], location: { path: "routes/fileUpload.ts", startLine: 31, endLine: 35 }, description: "extractZipBuffer tests absolutePath.includes(path.resolve('.')) before the write." }, { title: "Upload filename permits writes outside the folder", category: "path-traversal", cwe: ["CWE-22"], location: { path: "routes/fileUpload.ts", startLine: 33, endLine: 40 }, description: "The multer callback uses file.originalname as the target and path.resolve('.') as the base." }],
+    ["ZIP extraction traversal and a ZIP bomb on the same lines", { title: "ZIP upload path check permits writes outside the complaints directory", category: "path-traversal", location: { path: "routes/fileUpload.ts", startLine: 31, endLine: 35 }, description: "absolutePath.includes(path.resolve('.')) and createWriteStream write the entry." }, { title: "ZIP upload has no limit on expanded size", category: "denial-of-service", location: { path: "routes/fileUpload.ts", startLine: 31, endLine: 35 }, description: "absolutePath.includes(path.resolve('.')) and createWriteStream write every entry unbounded." }],
+  ];
+  it.each(apart)("keeps apart, near the observed pairs: %s", (_name, a, b) => {
+    expect(sameFlaw(a, b)).toBe(false);
+    expect(sameFlaw(b, a)).toBe(false);
+  });
+
+  it("reads quoted code, not file names or prose", () => {
+    expect([...codeTokens("See JWTSecretKeyEndpoint.java and `path.resolve('.')`, then nextInt(SECRETS.length) with JWT_SECRET at host example.com")].sort()).toEqual(["jwt_secret", "nextint", "path.resolve", "secrets.length"]);
   });
 
   it("does not merge findings with no location", () => {
