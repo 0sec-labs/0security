@@ -22,6 +22,8 @@ export ZERO_LICENSE="<your key>"
 0security config get license
 ```
 
+A trial key reads `License: trial, N days left`. It carries every feature for 30 days and follows the same expiry rules as any other key.
+
 ## When a key expires
 
 Paid features keep working for 30 days with a warning. After that, paid writes stop. Reading, exporting and verifying your data keeps working, and the server always starts.
