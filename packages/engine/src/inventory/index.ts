@@ -168,6 +168,15 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   };
 
   let longLines = 0;
+  let longPaths = 0;
+  // A path pattern of an added matcher runs on paths the scanned tree controls: same length bound, same time budget.
+  const testPath = (matcher: { extra?: { label: string; maxTotal: number } }, re: RegExp, path: string): boolean => {
+    if (!matcher.extra) return re.test(path);
+    if (path.length > EXTRA_MAX_LINE) { longPaths++; return false; }
+    if (!extraAllowed(matcher)) return false;
+    const began = performance.now();
+    try { return re.test(path); } finally { extraMs += performance.now() - began; }
+  };
   const entries: InventoryUnit[] = [];
   const unmatched: string[] = [];
   const dirStats = new Map<string, { files: number; entryPoints: number }>();
@@ -190,8 +199,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
       continue;
     }
     for (const matcher of pathMatchers) {
-      if (!extraAllowed(matcher)) continue;
-      if (matcher.pathRe.test(file.path)) {
+      if (testPath(matcher, matcher.pathRe, file.path)) {
         if (matcher.extra) totals.set(matcher, (totals.get(matcher) ?? 0) + 1);
         found.push({ id: unitId(matcher.kind, file.path, undefined, matcher.name), kind: matcher.kind, path: file.path, name: matcher.name });
       }
@@ -200,7 +208,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
     bytesLeft -= file.size;
     if (text === undefined) { summary.skipped.unreadable++; unmatched.push(file.path); continue; }
     const lines = text.split(/\r?\n/);
-    const applicable = lineMatchers.filter(matcher => (!matcher.exts || matcher.exts.includes(ext)) && (!matcher.pathRe || matcher.pathRe.test(file.path)));
+    const applicable = lineMatchers.filter(matcher => (!matcher.exts || matcher.exts.includes(ext)) && (!matcher.pathRe || testPath(matcher, matcher.pathRe, file.path)));
     const counts = new Map<(typeof applicable)[number], number>();
     const stopped = new Set<(typeof applicable)[number]>();
     const seen = new Set<string>();
@@ -260,6 +268,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   summary.directories = [...dirStats.entries()].map(([path, stat]) => ({ path, files: stat.files, entryPoints: stat.entryPoints })).sort((a, b) => b.files - a.files || (a.path < b.path ? -1 : 1)).slice(0, 20);
   summary.skipped.tooLarge = summary.skipped.tooLarge.slice(0, 50);
   if (longLines) limits.add(`${longLines} line${longLines === 1 ? "" : "s"} over ${EXTRA_MAX_LINE} characters skipped by added matchers`);
+  if (longPaths) limits.add(`${longPaths} path${longPaths === 1 ? "" : "s"} over ${EXTRA_MAX_LINE} characters skipped by added matchers`);
   if (limits.size) summary.skipped.extraMatcherLimits = [...limits].sort();
   return { units: [...entries, ...others], summary };
 }

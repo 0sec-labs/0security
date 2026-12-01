@@ -280,8 +280,11 @@ export const MAX_QUANTIFIERS = 8;
 export const MAX_UNBOUNDED_QUANTIFIERS = 2;
 /** The longest line an added matcher sees (index.ts), so an unbounded quantifier can take at most this many different lengths. */
 const LINE_BOUND = 500;
-/** Most ways the quantifiers of one pattern can split a line between them: the product of their ranges. Two unbounded ones fit. */
-export const MAX_SPLIT_WORK = (LINE_BOUND + 1) ** 2;
+/**
+ * Most ways a pattern can split a line between its quantifiers and the branches of its alternations: the product of their ranges
+ * and branch counts. Two unbounded quantifiers and one alternation of up to four branches fit.
+ */
+export const MAX_SPLIT_WORK = (LINE_BOUND + 1) ** 2 * 4;
 
 /**
  * The one rule that rules out catastrophic backtracking by construction: a repeated group holds only plain literals, classes,
@@ -304,6 +307,7 @@ function check(root: Node): void {
         if (!plain) reject("a repeated group may hold only literals, classes, '.' and escapes: no quantifier, alternation or group inside it");
       }
     }
+    if (node.t === "alt") work *= node.branches.length;
     if (node.t === "seq") {
       for (let i = 0; i < node.items.length; i++) {
         const a = node.items[i]!;
@@ -320,7 +324,7 @@ function check(root: Node): void {
   visit(root);
   if (quantifiers > MAX_QUANTIFIERS) reject(`more than ${MAX_QUANTIFIERS} quantifiers`);
   if (unbounded > MAX_UNBOUNDED_QUANTIFIERS) reject(`more than ${MAX_UNBOUNDED_QUANTIFIERS} unbounded quantifiers (*, + or {n,})`);
-  if (work > MAX_SPLIT_WORK) reject("the quantifier ranges multiply to too many ways to split a line (for example several {0,100} in a row)");
+  if (work > MAX_SPLIT_WORK) reject("the quantifier ranges and alternation branches multiply to too many ways to match a line (for example several {0,100} or (?:a|aa) in a row)");
 }
 
 /** Why the pattern must not be used as an operator matcher, or undefined when it passes every check. Invalid syntax is reported too. */

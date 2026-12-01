@@ -152,7 +152,7 @@ describe("executable examples", () => {
 
 describe("regular expression analysis", () => {
   const accepted = [
-    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:ab)?c", "(?:ab){3}c", "a{0,100}b{0,100}c", "x?y?z?w?v?u?t?s?r", "\\w*x\\w*y", "a+b{1,5}c", "(ab)+c", "(?:get|post)\\(", "@app\\.route\\(", "foo\\(", "route\\(\\s*['\"]([^'\"]+)", "(?:\\.\\w+)?x", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
+    "defineEndpoint\\(\"([^\"]+)\"", "foo[+*]bar", "a[+*]+b", "\\\\1", "\\bhandler\\s*\\(", "[A-Z]{1,100}x", "^\\s*@(Get|Post)\\(", "(?:ab)+c", "(?:ab)?c", "(?:ab){3}c", "(?:a|aa)(?:b|bb)(?:c|cc)d", "a{0,100}b{0,100}c", "x?y?z?w?v?u?t?s?r", "\\w*x\\w*y", "a+b{1,5}c", "(ab)+c", "(?:get|post)\\(", "@app\\.route\\(", "foo\\(", "route\\(\\s*['\"]([^'\"]+)", "(?:\\.\\w+)?x", "\\w+\\.\\w+", "\\s*=\\s*require", "[\\1]x",
   ];
   const rejected: Array<[string, string, RegExp]> = [
     ["backreference", "(a)\\1", /backreference/],
@@ -179,8 +179,10 @@ describe("regular expression analysis", () => {
     ["lazy quantifier", "a+?b", /lazy/],
     ["too many quantifiers", "a?b?c?d?e?f?g?h?i?x", /more than 8 quantifiers/],
     ["too many unbounded quantifiers", "a+b+c+x", /unbounded/],
-    ["eight adjacent bounded ranges", "a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}b", /split a line/],
-    ["bounded ranges that multiply past the limit", "a{0,100}x?a{0,100}y?a{0,100}b", /split a line/],
+    ["eight adjacent bounded ranges", "a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}a{0,100}b", /ways to match a line/],
+    ["bounded ranges that multiply past the limit", "a{0,100}x?a{0,100}y?a{0,100}b", /ways to match a line/],
+    ["sequential ambiguous alternations", `${"(?:a|aa)".repeat(21)}b`, /ways to match a line/],
+    ["sequential alternations of many branches", "(?:a|b|c|d|e|f|g|h)(?:a|b|c|d|e|f|g|h)(?:a|b|c|d|e|f|g|h)(?:a|b|c|d|e|f|g|h)(?:a|b|c|d|e|f|g|h)(?:a|b|c|d|e|f|g|h)(?:a|b|c|d|e|f|g|h)x", /ways to match a line/],
     ["separated unbounded quantifiers", "\\w*x\\w*x\\w*x", /unbounded/],
     ["separated unbounded quantifiers, four", "\\w*x\\w*x\\w*x\\w*x", /unbounded/],
     ["adjacent quantifiers", "\\w+\\w+x", /adjacent/],
@@ -378,6 +380,19 @@ describe("bounds on operator matchers", () => {
     const started = performance.now();
     buildInventory(root, { matchersFile: join(file, "m.json") });
     expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  it("applies the same length bound and time budget to added path patterns", () => {
+    const deep = `${"a/".repeat(300)}x.ts`;
+    const config = asJson({ pathMatchers: [{ kind: "webhook", pathPattern: "x\\.ts$", name: "p", examples: ex(["x.ts"], ["y.ts"]) }] });
+    const file = tree({ "m.json": config });
+    const root = tree({ [deep]: "x();\n", "x.ts": "x();\n" });
+    const found = buildInventory(root, { matchersFile: join(file, "m.json") });
+    expect(found.units.filter(unit => unit.kind === "webhook").map(unit => unit.path)).toEqual(["x.ts"]);
+    expect(found.summary.skipped.extraMatcherLimits).toEqual(["1 path over 500 characters skipped by added matchers"]);
+    const spent = buildInventory(root, { matchersFile: join(file, "m.json"), extraMatcherBudgetMs: 0 });
+    expect(spent.units.some(unit => unit.kind === "webhook")).toBe(false);
+    expect(spent.summary.skipped.extraMatcherLimits).toContain("time budget");
   });
 
   it("stops operator matchers when their time budget is spent, and says so, while built-ins keep running", () => {
