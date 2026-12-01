@@ -180,11 +180,11 @@ describe("resolveCentralPolicy", () => {
     writeFileSync(file, bundle(b.privateKey, { version: 9 }));
     await expect(run(cfg, server([]).get)).rejects.toMatchObject({ kind: "integrity" });
   });
-  it("keeps its version floor apart from the fix-policy bundles", async () => {
+  it("keeps one version floor for every key, apart from the fix-policy bundles", async () => {
     const { acceptedPolicyVersion } = await import("../policy-bundle/index.js");
     await run(config(), server([reply({ status: 200, text: bundle(a.privateKey, { version: 8 }) })]).get);
     const id = parseTrustedKey(pem(a.publicKey)).id;
-    expect(acceptedPolicyVersion(`central:${id}`, home)).toBe(8);
+    expect(acceptedPolicyVersion("central", home)).toBe(8);
     expect(acceptedPolicyVersion(id, home)).toBeUndefined();
   });
 });

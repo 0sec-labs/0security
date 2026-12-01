@@ -1701,6 +1701,8 @@ Usage: 0security policy refresh [options]
 Fetch the policy now, verify it against the pinned key, and refresh the cache
 
 Options:
+  --min-version <n>  Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor
+                     that does not depend on local state
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
 
@@ -1711,6 +1713,8 @@ Show where the policy comes from, its version, signature state, and what the las
 refused
 
 Options:
+  --min-version <n>  Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor
+                     that does not depend on local state
   --format <format>  Output: text or json (choices: "text", "json")
   -h, --help         display help for command
 

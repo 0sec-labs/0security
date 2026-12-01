@@ -9,7 +9,10 @@ import { policyDistributionRefusal } from "../enterprise-bridge.js";
 import { finishWithError, UsageError } from "./output.js";
 
 export interface PolicyDeps { out(text: string): void; err(text: string): void; env?: NodeJS.ProcessEnv; home?: string; now?: () => Date; get?: HttpGet }
-export interface PolicyOptions { json?: boolean }
+export interface PolicyOptions { json?: boolean; minVersion?: string }
+
+/** `--min-version` is the same as ZERO_POLICY_MIN_VERSION for this command. */
+const withMin = (deps: PolicyDeps, options: PolicyOptions): PolicyDeps => (options.minVersion === undefined ? deps : { ...deps, env: { ...(deps.env ?? process.env), ZERO_POLICY_MIN_VERSION: options.minVersion } });
 
 const defaults: PolicyDeps = { out: text => process.stdout.write(`${text}\n`), err: text => process.stderr.write(`${text}\n`) };
 
@@ -53,11 +56,13 @@ export function registerPolicyCommand(program: Command, deps: PolicyDeps = defau
   policy.command("status")
     .description("Show where the policy comes from, its version, signature state, and what the last run applied or refused")
     .option("--json", "Print the status as JSON")
+    .option("--min-version <n>", "Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor that does not depend on local state")
     .addHelpText("after", "\nOffline: reads the configuration, the cached bundle and the last run. A central policy binds only runs that fetch it with credentials (CI runners, managed machines); the free CLI without ZERO_POLICY_URL is not bound. Exit 1 when a configured policy cannot be used.")
-    .action((options: PolicyOptions) => { runPolicyStatus(options, deps); });
+    .action((options: PolicyOptions) => { runPolicyStatus(options, withMin(deps, options)); });
   policy.command("refresh")
     .description("Fetch the policy now, verify it against the pinned key, and refresh the cache")
     .option("--json", "Print the status as JSON")
+    .option("--min-version <n>", "Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor that does not depend on local state")
     .addHelpText("after", "\nSets: ZERO_POLICY_URL or ZERO_POLICY_FILE, ZERO_POLICY_KEY or ZERO_POLICY_KEY_FILE, ZERO_POLICY_TOKEN, ZERO_POLICY_OFFLINE (fail-closed or last-known-good), ZERO_POLICY_PIN_VERSION, ZERO_POLICY_REPOSITORY, ZERO_POLICY_BUSINESS_UNIT. See docs/design/central-policy.md.")
-    .action(async (options: PolicyOptions) => { await runPolicyFetch(options, deps); });
+    .action(async (options: PolicyOptions) => { await runPolicyFetch(options, withMin(deps, options)); });
 }

@@ -11,7 +11,7 @@ A central policy binds runs that fetch it with credentials: CI runners and manag
 Two more limits follow from the design:
 
 - A run that is bound enforces the policy in the CLI process. A user who controls that process and its environment could unset the variables. Put the variables where the user cannot (CI secrets, a managed machine profile, a runner image) and add a CI-side check that the policy was applied (`policy.applied` in the audit log, or `0security policy status --json`).
-- Scoping by repository trusts the repository name the runner is given. Set `ZERO_POLICY_REPOSITORY` from the CI system's own variable. When the name is not configured, it is read from the git remote of the scanned folder, which the repository's own `.git/config` can influence. A run whose repository is unknown gets the `defaults` section only, so keep the safe floor in `defaults`.
+- Scoping by repository is only as trustworthy as the runner's environment. The repository is taken from `ZERO_POLICY_REPOSITORY` (set by you), then from the CI platform's own variables (`GITHUB_REPOSITORY`, `CI_PROJECT_PATH`, `BITBUCKET_REPO_FULL_NAME`, `SYSTEM_TEAMPROJECT` with `BUILD_REPOSITORY_NAME`, `CIRCLE_PROJECT_USERNAME` with `CIRCLE_PROJECT_REPONAME`, `GIT_URL`), and only then from the git remote of the scanned folder, which the repository's own `.git/config` controls (a repository could fake a remote to reach a looser scope). Outside CI, set `ZERO_POLICY_REPOSITORY`. A run whose repository is unknown gets the `defaults` section only, so keep the safe floor in `defaults`, or set `unknownRepository: "deny"` (recommended for regulated setups) to stop such runs.
 
 ## Runner configuration
 
@@ -26,7 +26,8 @@ All of it comes from the operator's environment, never from the repository.
 | `ZERO_POLICY_OFFLINE` | `fail-closed` (default) or `last-known-good`. |
 | `ZERO_POLICY_MAX_STALE_HOURS` | With `last-known-good`: also stop using the cached policy this many hours after the endpoint last confirmed it. |
 | `ZERO_POLICY_PIN_VERSION` | Accept exactly this bundle version. The client asks for `?version=N` and refuses any other version. A pin below the version already applied is still refused as a rollback. |
-| `ZERO_POLICY_REPOSITORY` | `owner/name` of the run's repository, for scoping. |
+| `ZERO_POLICY_MIN_VERSION` | Refuse any bundle below this version (also `--min-version` on `policy status` and `policy refresh`). It is a floor you hold yourself, so it still works on a runner that keeps no state. Applied in addition to the recorded floor. |
+| `ZERO_POLICY_REPOSITORY` | `owner/name` of the run's repository (the full path on GitLab, such as `group/sub/name`), for scoping. Default: the CI platform's variables, then the git remote. |
 | `ZERO_POLICY_BUSINESS_UNIT` | Business unit of the runner, for scoping. |
 
 The pinned key is supplied by the operator. It is a different key from the license keys, and a repository or a policy cannot add one.
@@ -72,7 +73,7 @@ Rules (every key optional; a key that is absent restricts nothing):
 | `models` | `allowed` (patterns), `default` | A model outside `allowed` is replaced by `default`, or stops the run when there is none. A run that names no model uses `default`. |
 | `keySources` | `providers`, `storedCredentials` | The provider must be listed. `storedCredentials: false` accepts provider keys from the environment only. |
 | `skills` | `allowed` (ids and `pack/*`) | The skill a run uses must match. |
-| `budgets` | `maxScanUsd`, `defaultScanUsd`, `maxFixUsd`, `maxTimeoutSeconds` | A larger value is capped. A run that sets no budget gets `defaultScanUsd`. `maxFixUsd` also caps the fix variant budget. |
+| `budgets` | `maxScanUsd`, `defaultScanUsd`, `maxFixUsd`, `maxTimeoutSeconds` | A larger value is capped (`maxTimeoutSeconds` caps the time limit of `scan` and `findings fix`, and the per-fix limit of `burndown`). A run that sets no budget gets `defaultScanUsd`. `maxFixUsd` also caps the fix variant budget. |
 | `agent` | `network` (`none`, `allowlist`, `any`), `networkHosts`, `exploitationAllowed`, `approvalRequired`, `killSwitch`, `killSwitchMessage` | See below. |
 | `severity` | `failOn` | The least strict `--fail-on` a run may use. |
 | `suppression` | `allowRepoIgnores`, `allowScopeSuppress` | `false` drops `--repo-ignores` and `--scope-sarif suppress`. |
@@ -81,15 +82,15 @@ Rules (every key optional; a key that is absent restricts nothing):
 Agent limits in this client:
 
 - `killSwitch: true` stops every run before it does anything, with `killSwitchMessage`.
-- `exploitationAllowed: false` stops a run that would execute a proof of concept (`--poc-image`, `ZERO_POC_IMAGE`, the `executedPocImage` setting) or run a Nuclei scan of a running app. Remove those settings to run.
+- `exploitationAllowed: false` stops a run that would execute a proof of concept (`--poc-image`, `ZERO_POC_IMAGE`, the `executedPocImage` setting) or run a Nuclei scan of a running app. Remove those settings to run. It checks those flags and settings only; it does not limit what a command a model runs may do.
 - `approvalRequired: true` makes those actions ask a person at a terminal (`Approve? [y/N]`). Without a terminal, such as CI, the answer is no and the run stops. The client cannot verify an approval made elsewhere.
-- `network: "none"` refuses `--target-url` and `--sandbox-network`. `"allowlist"` allows `--target-url` only for hosts in `networkHosts` and refuses `--sandbox-network`, because a sandbox with network access cannot be limited to a host list. This covers what the CLI itself starts. It does not limit what a model-run command may reach on a machine with no network sandbox.
+- `network: "none"` refuses `--target-url` and `--sandbox-network`. `"allowlist"` allows `--target-url` only for hosts in `networkHosts` and refuses `--sandbox-network`, because a sandbox with network access cannot be limited to a host list. This checks the listed flags only (what the CLI itself starts). It does not limit what a command that a model runs may reach, on a machine with no network sandbox.
 
 Patterns use `*` and `?` inside one path segment (`claude-*`, `example/pay-*`, `*.example.test`) and compare case-insensitively.
 
 ## Scoping
 
-A run belongs to a repository (`owner/name`, lower case) and a business unit. `defaults` apply to every run. Then each scope whose `match` fits is applied in file order: a scope with `businessUnits` needs the run's business unit to be one of them, a scope with `repos` needs the repository to match a pattern, and a scope with both needs both. For the same key a later scope replaces an earlier value, inside each section; keys a later scope leaves out are kept. The client receives the whole document and selects locally, so the server does not learn which repository a run is for.
+A run belongs to a repository (`owner/name`, lower case; the full path on GitLab, where subgroups are kept, so `group/**` matches `group/sub/name`) and a business unit. `defaults` apply to every run. Then each scope whose `match` fits is applied in file order: a scope with `businessUnits` needs the run's business unit to be one of them, a scope with `repos` needs the repository to match a pattern, and a scope with both needs both. For the same key a later scope replaces an earlier value, inside each section; keys a later scope leaves out are kept. The client receives the whole document and selects locally, so the server does not learn which repository a run is for. `unknownRepository` (top level, `defaults` or `deny`, default `defaults`) says what happens when the run has no repository: `defaults` skips every scope that names a repository, `deny` stops the run.
 
 ## Precedence
 
@@ -108,7 +109,7 @@ Fix policy: rules and forbidden patterns from the central and the local policy b
 
 ## Which commands apply it
 
-`0security scan` (so the CI recipes, the Bitbucket pipe and the Jenkins library, which run it, apply it before anything starts, including `--plan`), `0security findings fix` and each fix of `0security findings burndown`. It runs before the command validates its options or contacts a model. Other commands are not bound.
+`0security scan` (so the CI recipes, the Bitbucket pipe and the Jenkins library, which run it, apply it before anything starts, including `--plan`), `0security findings fix` and each fix of `0security findings burndown`. It runs before the command validates its options or contacts a model. Everything else is not bound: `redteam`, `probe`, `eval`, `threads`, `sentinels`, `sbom`, `threat-model` and the interactive agent run without the policy, even on a configured runner. A bound run also needs a current license: an expired license past its grace period (read-only), or none, makes a bound run stop (fail closed) with the license message.
 
 ## HTTP contract
 
@@ -130,7 +131,7 @@ If-None-Match: "<etag>"                        (when a verified bundle is cached
 
 Server duties: return the bundle that applies to the credential's organisation; only ever issue increasing versions; sign with the key the operator pinned; set `expiresAt` far enough ahead that a runner on `last-known-good` survives an outage you accept, and short enough to bound how long a withdrawn policy keeps applying. Serve `?version=N` for pinned runners. Count repositories against the `repos` limit from the credential, not from anything the client sends. The client sends no repository name, finding or code. A request carries a 15 second timeout, follows no redirects and accepts at most 512 KiB.
 
-Rotating the signing key: add the new public key to `ZERO_POLICY_KEY` (several are allowed, comma separated) before the server starts signing with it. The rollback floor is kept per key, so the new key starts its own version counter.
+Rotating the signing key: add the new public key to `ZERO_POLICY_KEY` (several are allowed, comma separated) before the server starts signing with it, and keep the version counter going: the first bundle the new key signs must have a higher version than the last one the old key signed. The rollback floor is one number across all keys, so a bundle signed by the old key cannot be replayed once a newer bundle from the new key was applied, even while both keys are pinned. When every runner has the new bundle, remove the old key from `ZERO_POLICY_KEY`.
 
 ## Unreachable endpoint
 
@@ -143,7 +144,14 @@ Never worked around with the cache: a bad signature, a different key, a malforme
 
 ## Rollback floor
 
-The last accepted version is kept per signing key in `~/.0/policy-bundle-state.json` (key `central:<key id>`, apart from the fix-policy bundle floors that share the file), under a lock and written atomically. A lower version is refused, and so is the same version with different content. The floor never goes down. If the state file is damaged the run stops.
+The last accepted version is kept in `~/.0/policy-bundle-state.json` as one entry, `central`, for every signing key (apart from the fix-policy bundle floors that share the file), under a lock and written atomically. A lower version is refused, and so is the same version with different content. The floor never goes down. If the state file is damaged the run stops.
+
+The floor is local state and is only as durable as that file:
+
+- A process running as the same user can delete the file. The next run then has no floor. When a policy was applied here before (a cache or a last-run record exists) the run says so: a `policy.floor_missing` audit event, a warning, and `policy status` shows `Rollback floor: MISSING`.
+- On an ephemeral runner the file never survives, so each run starts with no floor. A replayed bundle is then bounded only by its own `expiresAt`. Set `ZERO_POLICY_MIN_VERSION` (or `--min-version`) in the runner configuration to the version you require; it is checked in addition to the recorded floor and does not depend on any local state. Raise it when you publish a version that must never be rolled back past.
+
+The cache metadata (ETag and last contact time) is not signed. A last-contact time in the future makes the cache unusable, the contact time used for `ZERO_POLICY_MAX_STALE_HOURS` is the earlier of the recorded time and the file modification time, and an ETag with control characters is dropped. The bundle itself is always verified again.
 
 ## Status and audit
 
@@ -157,6 +165,7 @@ Audit events (local audit log, `0security config get audit`; the token is never 
 | `policy.override_refused` | denied | A local value looser than the central one was refused (key, central value, local value). |
 | `policy.run_blocked` | denied | A kill switch, an allow list or a forbidden action stopped the run. |
 | `policy.fetch_failed` | error | The policy could not be fetched or verified, or the license is missing. |
+| `policy.floor_missing` | error | A policy was applied here before, but the version floor file is missing. |
 
 ## Code
 

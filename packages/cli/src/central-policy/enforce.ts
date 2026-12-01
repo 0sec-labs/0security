@@ -9,6 +9,7 @@ import { recordAudit } from "@0/engine/storage";
 import { UsageError } from "../commands/output.js";
 import { policyDistributionRefusal } from "../enterprise-bridge.js";
 import { CentralPolicyError } from "./bundle.js";
+import { ciRepository } from "./identity.js";
 import { centralPolicyRequested, readCentralConfig, type CentralConfig } from "./config.js";
 import { applyPrecedence, type Decision, type PolicyOutcome, type RunRequest } from "./precedence.js";
 import { resolveCentralPolicy, type ResolveDeps, type Resolution } from "./resolve.js";
@@ -75,7 +76,17 @@ export async function enforceCentralPolicy(input: EnforceInput, env: NodeJS.Proc
   try { resolution = await resolveCentralPolicy(config, { ...deps, env }); }
   catch (error) { return fail(error instanceof CentralPolicyError ? error.kind : "error", error instanceof Error ? error.message : "The policy could not be fetched."); }
 
-  const repo = config.repo ?? (await input.detectRepo().catch(() => undefined));
+  const repo = config.repo ?? ciRepository(env) ?? (await input.detectRepo().catch(() => undefined));
+  if (repo === undefined && resolution.bundle.document.unknownRepository === "deny") {
+    const reason = "The repository of this run cannot be determined and the central policy denies unknown repositories. Set ZERO_POLICY_REPOSITORY, or run in CI where the platform names the repository.";
+    audit(input, "policy.run_blocked", "denied", "unknownRepository", { version: resolution.bundle.version, source: resolution.source, key: "unknownRepository", reason: first(reason) });
+    writeLastRun({ at, command: input.command, result: "blocked", source: resolution.source, origin: resolution.origin, version: resolution.bundle.version, keyId: resolution.bundle.keyId, expiresAt: resolution.bundle.expiresAt, error: reason }, deps.home);
+    throw new UsageError(`Central policy: ${reason}`);
+  }
+  if (resolution.floorMissing) {
+    audit(input, "policy.floor_missing", "error", "version floor", { version: resolution.bundle.version, source: resolution.source, reason: "A policy was applied here before but the version floor file is missing; replay is bounded only by ZERO_POLICY_MIN_VERSION and the bundle expiry." });
+    input.err("central policy: warning: the version floor file was missing although a policy was applied here before. Set ZERO_POLICY_MIN_VERSION to hold a floor that does not depend on local state.");
+  }
   const scoped = scopeRules(resolution.bundle.document, { repo, businessUnit: config.businessUnit });
   const outcome = decide(scoped.rules, input);
   const { version, keyId, expiresAt } = resolution.bundle;

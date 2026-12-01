@@ -1285,6 +1285,7 @@ Show where the policy comes from, its version, the signature check, the rollback
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--json` | — | Print the status as JSON |
+| `--min-version <n>` | — | Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor that does not depend on local state |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
 #### policy refresh
@@ -1302,6 +1303,7 @@ Fetch the policy now with the checks a run makes (license, signature against the
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--json` | — | Print the status as JSON |
+| `--min-version <n>` | — | Refuse a policy below this version (same as ZERO_POLICY_MIN_VERSION): a floor that does not depend on local state |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
 ## Findings & evidence

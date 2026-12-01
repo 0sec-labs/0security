@@ -1,6 +1,6 @@
 /** The cached bundle and its HTTP validators, kept per endpoint in ~/.0/central-policy/. The cache is never trusted by itself: it is verified again on every read. */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homeStateDir, writeFileAtomic } from "@0/engine/shared";
 import { verifyCentralBundle, type TrustedKey, type VerifiedCentralBundle } from "./bundle.js";
@@ -13,16 +13,27 @@ export const centralPolicyDir = (home?: string): string => join(homeStateDir(hom
 export const cacheKey = (endpoint: string): string => createHash("sha256").update(endpoint).digest("hex").slice(0, 16);
 const paths = (endpoint: string, home?: string) => { const base = join(centralPolicyDir(home), cacheKey(endpoint)); return { bundle: `${base}.bundle.json`, meta: `${base}.meta.json` }; };
 
-/** The cached bundle, or undefined when there is none or it no longer verifies against the pinned keys (a bad cache is the same as no cache). */
+/** An ETag the HTTP layer can send: printable ASCII in quotes, no control characters. Anything else is dropped, never thrown on. */
+export const sanitizeEtag = (etag: unknown): string | undefined => (typeof etag === "string" && etag.length <= 200 && /^(?:W\/)?"[\x21\x23-\x7e]*"$/.test(etag) ? etag : undefined);
+const FUTURE_SKEW_MS = 5 * 60_000;
+
+/**
+ * The cached bundle, or undefined when there is none or it no longer verifies against the pinned keys (a bad cache is the same as none).
+ * The metadata file is not signed, so it is not believed blindly: a `checkedAt` in the future makes the cache unusable, the contact time
+ * used for staleness is the earlier of `checkedAt` and the file's modification time, and an ETag with control characters is dropped.
+ */
 export function readCache(endpoint: string, keys: readonly TrustedKey[], now: Date, home?: string): Cached | undefined {
   const p = paths(endpoint, home);
   if (!existsSync(p.bundle) || !existsSync(p.meta)) return undefined;
   try {
     const raw = readFileSync(p.bundle, "utf8");
     const meta = JSON.parse(readFileSync(p.meta, "utf8")) as CacheMeta;
-    if (typeof meta.checkedAt !== "string" || Number.isNaN(Date.parse(meta.checkedAt))) return undefined;
+    const claimed = typeof meta.checkedAt === "string" ? Date.parse(meta.checkedAt) : Number.NaN;
+    if (Number.isNaN(claimed) || claimed - now.getTime() > FUTURE_SKEW_MS) return undefined;
+    const checkedAt = new Date(Math.min(claimed, statSync(p.meta).mtimeMs)).toISOString();
     const bundle = verifyCentralBundle(raw, keys, now);
-    return { raw, meta: { ...meta, version: bundle.version }, bundle };
+    const etag = sanitizeEtag(meta.etag);
+    return { raw, meta: { ...(etag ? { etag } : {}), checkedAt, version: bundle.version }, bundle };
   } catch { return undefined; }
 }
 

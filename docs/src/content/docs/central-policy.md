@@ -17,7 +17,7 @@ It is enforced for runs that fetch the policy with credentials: CI runners and m
 export ZERO_POLICY_URL=https://policy.example.com/v1/policy
 export ZERO_POLICY_TOKEN=...                          # from your CI secrets
 export ZERO_POLICY_KEY_FILE=/etc/0/policy-signer.pub  # absolute path, outside every repository
-export ZERO_POLICY_REPOSITORY=example/api             # from the CI system, for per-repository rules
+export ZERO_POLICY_REPOSITORY=example/api             # for per-repository rules; optional in CI, see below
 export ZERO_POLICY_BUSINESS_UNIT=payments
 0security policy refresh
 0security scan . --diff origin/main --fail-on high    # the policy is applied first
@@ -26,6 +26,14 @@ export ZERO_POLICY_BUSINESS_UNIT=payments
 `ZERO_POLICY_KEY` takes the key itself (PEM, or 32 raw bytes in base64 or hex); `ZERO_POLICY_KEY_FILE` takes a file. They follow the same rules as the [fix policy bundle keys](/policy-bundles/#keys): a key file inside a repository is refused. With no key, nothing is applied and the run stops. For a machine with no network, `ZERO_POLICY_FILE` points at a bundle file instead of a URL.
 
 The Bitbucket pipe, the Jenkins library and the CI recipes run `0security scan`, so setting these variables on the runner is all they need.
+
+## Which commands are bound
+
+`0security scan`, `0security findings fix` and each fix of `0security findings burndown`. Nothing else is: `redteam`, `probe`, `eval`, `threads`, `sentinels`, `sbom`, `threat-model` and the interactive agent run without the policy, even on a configured runner. A bound run also needs a current license. If the license is missing, or expired past its grace period (read-only), the run stops with the license message (fail closed); unset the variables to run without a central policy.
+
+## Which repository a run belongs to
+
+Per-repository rules use the repository name. It comes from `ZERO_POLICY_REPOSITORY`, then from the CI platform's own variables (GitHub, GitLab, Bitbucket, Azure Pipelines, CircleCI, Jenkins), and only last from the git remote of the scanned folder, which the repository's own git configuration controls. The identity is only as trustworthy as the runner's environment: outside CI, set `ZERO_POLICY_REPOSITORY`. On GitLab the full path is used, so `group/**` matches `group/sub/name`. A run whose repository is unknown gets the policy's `defaults` only; a policy can set `unknownRepository: "deny"` to stop such runs instead, which is the setting to use when scoped rules must always apply.
 
 ## What the policy can set
 
@@ -43,13 +51,15 @@ For every key the policy sets, a run may ask for something stricter and keeps it
 | `--model gpt-6` | `allowed: ["claude-*"]`, default set | Refused, the default is used |
 | `--poc-image ...` | `exploitationAllowed: false` | Run stops |
 
-A scan tier map cannot raise a restricted value either. For the fix policy, central rules and forbidden patterns apply in addition to your own, and a central list of approved libraries replaces a local one.
+A scan tier map cannot raise a restricted value either. `exploitationAllowed: false` and `network: "none"` check the flags and settings listed above (`--poc-image`, `--target-url`, `--sandbox-network` and the like); they do not limit what a command that a model runs may do. The time limit cap applies to `scan` and `findings fix`. For the fix policy, central rules and forbidden patterns apply in addition to your own, and a central list of approved libraries replaces a local one.
 
 ## When the endpoint is unreachable
 
 `ZERO_POLICY_OFFLINE=fail-closed` (the default) stops the run. `last-known-good` uses the cached bundle until the bundle's own expiry, and optionally until `ZERO_POLICY_MAX_STALE_HOURS` after the last contact. The cache is verified again every time. A bad signature, a different key, an expired bundle, a version older than one already applied, or a refusal from the server (401, 403, 404) always stops the run and never uses the cache. `ZERO_POLICY_PIN_VERSION=N` accepts only that exact version.
 
-The version floor (the last version applied) is kept in `~/.0/policy-bundle-state.json`, so a replayed older bundle is refused even offline.
+The version floor (the last version applied, one number across all signing keys) is kept in `~/.0/policy-bundle-state.json`, so a replayed older bundle is refused even offline. It is local state: a process running as the same user can delete the file, and an ephemeral CI runner starts without it. A run that finds the file missing after a policy was applied says so (audit event `policy.floor_missing`, a warning, and `policy status` shows the floor as missing). Without more, a replayed bundle is then bounded only by its own expiry. Set `ZERO_POLICY_MIN_VERSION` (or `--min-version`) in the runner configuration to hold a floor that does not depend on local state.
+
+To rotate the signing key, pin both keys, have the server continue the version numbers with the new key, and remove the old key once every runner has the new bundle. Because the floor is shared, a bundle from the old key cannot be replayed afterwards.
 
 ## Status
 

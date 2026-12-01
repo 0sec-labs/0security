@@ -72,14 +72,14 @@ export async function applyCentralPolicyToScan(target: string | undefined, optio
   return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard };
 }
 
-/** Called by the fix command before it does anything. `typed` tells whether the person typed --budget. */
-export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedBudget: boolean; git(cwd: string, args: string[]): Promise<string>; err(text: string): void }, env: NodeJS.ProcessEnv = process.env, deps: EnforceDeps = {}): Promise<FixOptions> {
+/** Called by the fix command before it does anything. `typedBudget` and `typedTimeout` tell whether the person typed the flag. */
+export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedBudget: boolean; typedTimeout?: boolean; git(cwd: string, args: string[]): Promise<string>; err(text: string): void }, env: NodeJS.ProcessEnv = process.env, deps: EnforceDeps = {}): Promise<FixOptions> {
   const repoDir = resolve(options.repo ?? process.cwd());
   const request = (model?: string): RunRequest => {
     const label = scanModelLabel({ ...options, ...(model !== undefined ? { model } : {}) }, env);
     const effectiveModel = model ?? (label === "provider default" ? undefined : label);
     const provider = scanProviderOf({ ...(effectiveModel ? { model: effectiveModel } : {}) }, env);
-    return { command: "fix", model: effectiveModel, modelTyped: options.model !== undefined, provider, providerKeyInEnv: isProviderConfigured(provider, env), budgetUsd: Number(options.budget), budgetTyped: ctx.typedBudget, timeoutSeconds: 0, timeoutTyped: false, exploit: [], sandboxNetwork: options.sandboxNetwork === true, repoIgnores: false, scopeSuppress: false };
+    return { command: "fix", model: effectiveModel, modelTyped: options.model !== undefined, provider, providerKeyInEnv: isProviderConfigured(provider, env), budgetUsd: Number(options.budget), budgetTyped: ctx.typedBudget, timeoutSeconds: Number(options.timeout), timeoutTyped: ctx.typedTimeout ?? true, exploit: [], sandboxNetwork: options.sandboxNetwork === true, repoIgnores: false, scopeSuppress: false };
   };
   const enforced: Enforced | undefined = await enforceCentralPolicy({
     command: "fix", scanRoots: [process.cwd(), repoDir], detectRepo: async () => repoIdentifier(await ctx.git(repoDir, ["remote", "get-url", "origin"])),
@@ -88,7 +88,7 @@ export async function applyCentralPolicyToFix(options: FixOptions, ctx: { typedB
   if (!enforced) return options;
   const { effective } = enforced.outcome;
   const cap = enforced.scoped.rules.budgets?.maxFixUsd;
-  const next: FixOptions = { ...options, ...(effective.model !== undefined ? { model: effective.model } : {}), ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}) };
+  const next: FixOptions = { ...options, ...(effective.model !== undefined ? { model: effective.model } : {}), ...(effective.budgetUsd !== undefined ? { budget: String(effective.budgetUsd) } : {}), ...(effective.timeoutSeconds !== undefined ? { timeout: String(effective.timeoutSeconds) } : {}) };
   // A variant thread has its own cap; it may not exceed the fix cap either.
   if (cap !== undefined && options.variantBudget !== undefined && Number(options.variantBudget) > cap) next.variantBudget = String(cap);
   const central = enforced.fixPolicy;

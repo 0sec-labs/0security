@@ -7,11 +7,15 @@
  *   ZERO_POLICY_OFFLINE          fail-closed (default) or last-known-good, for when the endpoint does not answer
  *   ZERO_POLICY_MAX_STALE_HOURS  with last-known-good: also stop using the cached bundle this long after the last contact
  *   ZERO_POLICY_PIN_VERSION      only this exact bundle version is accepted (a rollback below the applied floor is still refused)
- *   ZERO_POLICY_REPOSITORY       `owner/name` this run belongs to; default: the git remote of the scanned folder
+ *   ZERO_POLICY_MIN_VERSION      refuse any bundle below this version; kept by you, so it holds on a runner that keeps no state
+ *   ZERO_POLICY_REPOSITORY       `owner/name` (the full path on GitLab) this run belongs to; default: the CI system's own variable, then the git remote of the scanned folder
  *   ZERO_POLICY_BUSINESS_UNIT    the business unit this runner belongs to
  */
 import { configuredKeys } from "../policy-bundle/index.js";
 import { CentralPolicyError, type TrustedKey } from "./bundle.js";
+
+/** One version floor for every signing key: versions are one lineage, so a bundle from an older key cannot be replayed after a newer one was applied. Key in ~/.0/policy-bundle-state.json. */
+export const FLOOR_KEY = "central";
 
 export type OfflineMode = "fail-closed" | "last-known-good";
 export interface CentralConfig {
@@ -22,6 +26,7 @@ export interface CentralConfig {
   offline: OfflineMode;
   maxStaleHours?: number;
   pinVersion?: number;
+  minVersion?: number;
   repo?: string;
   businessUnit?: string;
 }
@@ -59,9 +64,10 @@ export function readCentralConfig(env: NodeJS.ProcessEnv = process.env, scanRoot
   catch (error) { throw new CentralPolicyError("config", (error instanceof Error ? error.message : "The policy key could not be read.").replace(/Policy bundle key/g, "Policy key").replace(/--policy-bundle-key(-file)?/g, "ZERO_POLICY_KEY")); }
   const maxStaleHours = positiveInt("ZERO_POLICY_MAX_STALE_HOURS", env.ZERO_POLICY_MAX_STALE_HOURS, 24 * 365);
   const pinVersion = positiveInt("ZERO_POLICY_PIN_VERSION", env.ZERO_POLICY_PIN_VERSION, Number.MAX_SAFE_INTEGER);
+  const minVersion = positiveInt("ZERO_POLICY_MIN_VERSION", env.ZERO_POLICY_MIN_VERSION, Number.MAX_SAFE_INTEGER);
   const repo = clean(env.ZERO_POLICY_REPOSITORY)?.toLowerCase();
-  if (repo && !/^[a-z0-9._-]+\/[a-z0-9._-]+$/.test(repo)) throw new CentralPolicyError("config", "ZERO_POLICY_REPOSITORY must look like owner/name.");
+  if (repo && !/^[a-z0-9._-]+(?:\/[a-z0-9._-]+)+$/.test(repo)) throw new CentralPolicyError("config", "ZERO_POLICY_REPOSITORY must look like owner/name.");
   const businessUnit = clean(env.ZERO_POLICY_BUSINESS_UNIT);
   const token = clean(env.ZERO_POLICY_TOKEN);
-  return { ...(url ? { url } : {}), ...(file ? { file } : {}), ...(token ? { token } : {}), keys, offline, ...(maxStaleHours !== undefined ? { maxStaleHours } : {}), ...(pinVersion !== undefined ? { pinVersion } : {}), ...(repo ? { repo } : {}), ...(businessUnit ? { businessUnit } : {}) };
+  return { ...(url ? { url } : {}), ...(file ? { file } : {}), ...(token ? { token } : {}), keys, offline, ...(maxStaleHours !== undefined ? { maxStaleHours } : {}), ...(pinVersion !== undefined ? { pinVersion } : {}), ...(minVersion !== undefined ? { minVersion } : {}), ...(repo ? { repo } : {}), ...(businessUnit ? { businessUnit } : {}) };
 }

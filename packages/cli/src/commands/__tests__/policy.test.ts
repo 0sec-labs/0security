@@ -113,6 +113,16 @@ describe("0security policy", () => {
       await expect(applyCentralPolicyToScan(".", scanOptions(), { ...apply, license: () => licenseRefusal }, env())).rejects.toThrow(/needs an enterprise license[\s\S]*unset them/);
     });
 
+    it("fix: caps --timeout at budgets.maxTimeoutSeconds", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: { budgets: { maxTimeoutSeconds: 60 } } }));
+      const options = { budget: "1", timeout: "99999", model: "claude-sonnet-4-6", dbPath: db } as Parameters<typeof applyCentralPolicyToFix>[0];
+      const next = await applyCentralPolicyToFix(options, { typedBudget: true, typedTimeout: true, git: async () => "https://github.com/acme/api", err: t => err.push(t) }, env(), { home, now: () => NOW, license: () => null });
+      expect(Number(next.timeout)).toBe(60);
+      expect(events()).toContain("policy.override_refused");
+      const lower = await applyCentralPolicyToFix({ ...options, timeout: "30" }, { typedBudget: true, typedTimeout: true, git: async () => "https://github.com/acme/api", err: () => {} }, env(), { home, now: () => NOW, license: () => null });
+      expect(lower.timeout).toBe("30");
+    });
+
     it("fix: applies the budget cap and merges the central fix policy with the local one", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1, defaults: { budgets: { maxFixUsd: 2 }, fixPolicy: { approvedLibraries: ["zod"], rules: ["no new deps"] } } }));
       const options = { budget: "10", model: "claude-sonnet-4-6", variantBudget: "4", dbPath: db } as Parameters<typeof applyCentralPolicyToFix>[0];

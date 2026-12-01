@@ -56,6 +56,8 @@ export type PolicyScope = z.infer<typeof ScopeSchema>;
 export const PolicyDocumentSchema = z.object({
   schemaVersion: z.literal(POLICY_SCHEMA_VERSION),
   org: text(100).optional(),
+  /** What a run does when its repository cannot be determined (no CI variable, no recognisable git remote): `defaults` applies only `defaults` (scoped restrictions are skipped), `deny` stops the run. Recommended: `deny` for regulated setups. */
+  unknownRepository: z.enum(["defaults", "deny"]).default("defaults"),
   /** Applies to every run covered by the policy. */
   defaults: RulesSchema.default({}),
   /** Applied in order after `defaults`; for the same key a later scope replaces an earlier value. */

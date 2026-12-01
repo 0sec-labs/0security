@@ -5,7 +5,7 @@ import { writeFileAtomic } from "@0/engine/shared";
 import { acceptedPolicyVersion } from "../policy-bundle/index.js";
 import { CentralPolicyError, verifyCentralBundle } from "./bundle.js";
 import { readCache, centralPolicyDir } from "./cache.js";
-import { centralPolicyRequested, readCentralConfig, type CentralConfig } from "./config.js";
+import { centralPolicyRequested, FLOOR_KEY, readCentralConfig, type CentralConfig } from "./config.js";
 import type { Decision } from "./precedence.js";
 
 export interface LastRun {
@@ -52,6 +52,9 @@ export interface PolicyStatus {
   cached?: { version: number; issuedAt: string; expiresAt: string; expired: boolean; checkedAt: string; keyId: string; signature: SignatureState };
   /** The lowest version a run will still accept (the last one applied on this machine). */
   versionFloor?: number;
+  /** A policy was applied here before (or is cached) but the version floor file is missing: only `minVersion` and the expiry bound a replay. */
+  floorMissing?: boolean;
+  minVersion?: number;
   lastRun?: LastRun;
   note: string;
 }
@@ -69,14 +72,16 @@ export function policyStatus(env: NodeJS.ProcessEnv, licensed: { ok: boolean; me
   status.origin = config.url ?? config.file!;
   status.offlineMode = config.offline;
   if (config.pinVersion !== undefined) status.pinVersion = config.pinVersion;
+  if (config.minVersion !== undefined) status.minVersion = config.minVersion;
   status.keysPinned = config.keys.length;
   if (!config.keys.length) status.signature = "no-key";
   if (!licensed.ok) status.problem = licensed.message ?? "Central policy needs the policy-distribution entitlement.";
   const describe = (bundle: { version: number; issuedAt: string; expiresAt: string; expired: boolean; keyId: string }, checkedAt: string): void => {
     status.signature = "valid";
     status.cached = { version: bundle.version, issuedAt: bundle.issuedAt, expiresAt: bundle.expiresAt, expired: bundle.expired, checkedAt, keyId: bundle.keyId, signature: "valid" };
-    const floor = acceptedPolicyVersion(`central:${bundle.keyId}`, home);
+    const floor = acceptedPolicyVersion(FLOOR_KEY, home);
     if (floor !== undefined) status.versionFloor = floor;
+    else status.floorMissing = true;
     if (bundle.expired) status.problem ??= `The policy (version ${bundle.version}) expired on ${bundle.expiresAt}; runs are refused until the policy server issues a new one.`;
   };
   if (!config.keys.length) status.problem ??= "No policy key is pinned (ZERO_POLICY_KEY or ZERO_POLICY_KEY_FILE).";
@@ -103,7 +108,8 @@ export function statusLines(status: PolicyStatus): string[] {
       const c = status.cached;
       out.push(`Source: ${status.source === "url" ? "cache of the last fetch" : "file"}   Version: ${c.version}   Signature: ${status.signature} (key ${c.keyId})`);
       out.push(`Issued: ${c.issuedAt}   Expires: ${c.expiresAt}${c.expired ? "   EXPIRED" : ""}   Last confirmed: ${c.checkedAt}`);
-      if (status.versionFloor !== undefined) out.push(`Rollback floor: ${status.versionFloor} (an older version is refused)`);
+      if (status.versionFloor !== undefined) out.push(`Rollback floor: ${status.versionFloor} (an older version is refused)${status.minVersion !== undefined ? `   ZERO_POLICY_MIN_VERSION: ${status.minVersion}` : ""}`);
+      else out.push(`Rollback floor: MISSING. A policy is cached but no version floor is recorded (state file deleted, or a runner that keeps none). Replay is bounded only by the expiry${status.minVersion !== undefined ? ` and ZERO_POLICY_MIN_VERSION=${status.minVersion}` : "; set ZERO_POLICY_MIN_VERSION"}.`);
     } else out.push(`Cached policy: none that verifies yet${status.source === "url" ? "; the next run fetches one" : ""} (signature: ${status.signature})`);
     if (status.problem) out.push(`Problem: ${status.problem}`);
   }
