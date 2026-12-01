@@ -1,0 +1,269 @@
+//! Argument-level reasoning shared by the Java pattern rules
+//! `java/no-path-traversal`, `java/no-ssrf` and `java/no-xss`: which argument
+//! of a file or URL constructor can carry an attack, and whether a writer can
+//! be the HTTP response. Kept out of `java.rs` so the rule file stays small.
+
+use crate::rules::java::is_literal;
+
+/// True for an UPPER_SNAKE_CASE constant name (`MAP_FILE`, `Config.ROOT_DIR`'s
+/// last segment): a value fixed in source, not read from the request.
+fn is_upper_snake(name: &str) -> bool {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    name.chars().any(|c| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A value fixed in source: a literal, an UPPER_SNAKE constant, or a `+`
+/// concatenation of those.
+fn is_constant_like(node: tree_sitter::Node, src: &str) -> bool {
+    match node.kind() {
+        "parenthesized_expression" => node
+            .named_child(0)
+            .is_some_and(|inner| is_constant_like(inner, src)),
+        "binary_expression" => {
+            node.child_by_field_name("operator")
+                .is_some_and(|op| &src[op.byte_range()] == "+")
+                && node
+                    .child_by_field_name("left")
+                    .is_some_and(|n| is_constant_like(n, src))
+                && node
+                    .child_by_field_name("right")
+                    .is_some_and(|n| is_constant_like(n, src))
+        }
+        "identifier" => {
+            let name = &src[node.byte_range()];
+            is_upper_snake(name) && !declared_as_variable(node, src, name)
+        }
+        "field_access" => node
+            .child_by_field_name("field")
+            .is_some_and(|f| is_upper_snake(&src[f.byte_range()])),
+        _ => is_literal(node),
+    }
+}
+
+/// A parameter or local variable of this name exists in the file, so an
+/// UPPER_SNAKE spelling is not a constant (`void f(String USER_PATH)`).
+fn declared_as_variable(node: tree_sitter::Node, src: &str, name: &str) -> bool {
+    let mut root = node;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let mut found = false;
+    crate::rules::java_primitives::walk(root, &mut |n| {
+        let declares = match n.kind() {
+            "formal_parameter" | "spread_parameter" | "catch_formal_parameter" => true,
+            "variable_declarator" => n
+                .parent()
+                .is_some_and(|p| p.kind() == "local_variable_declaration"),
+            _ => false,
+        };
+        if declares
+            && n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name)
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+/// `System.getProperty(..)` / `System.getenv(..)` (possibly joined to
+/// constants): configuration of the process, not request data.
+fn is_system_config(node: tree_sitter::Node, src: &str) -> bool {
+    match node.kind() {
+        "parenthesized_expression" => node
+            .named_child(0)
+            .is_some_and(|inner| is_system_config(inner, src)),
+        "binary_expression" => {
+            let l = node.child_by_field_name("left");
+            let r = node.child_by_field_name("right");
+            match (l, r) {
+                (Some(l), Some(r)) => {
+                    (is_system_config(l, src) || is_constant_like(l, src))
+                        && (is_system_config(r, src) || is_constant_like(r, src))
+                }
+                _ => false,
+            }
+        }
+        "method_invocation" => {
+            let name = node
+                .child_by_field_name("name")
+                .map(|n| &src[n.byte_range()])
+                .unwrap_or("");
+            node.child_by_field_name("object")
+                .is_some_and(|o| &src[o.byte_range()] == "System")
+                && matches!(name, "getProperty" | "getenv")
+        }
+        _ => false,
+    }
+}
+
+/// The argument of `new File(..)` / `new FileInputStream(..)` that can carry a
+/// traversal, or `None` when the path is fixed. For `new File(parent, child)`
+/// the child is the argument that escapes `parent`, so a constant child with
+/// any parent is not reported (an attacker-chosen parent is the taint rules'
+/// business) and a dynamic child under a literal parent is.
+pub(crate) fn file_path_arg<'t>(
+    args: tree_sitter::Node<'t>,
+    src: &str,
+) -> Option<tree_sitter::Node<'t>> {
+    let count = args.named_child_count();
+    let arg = if count >= 2 {
+        args.named_child((count - 1) as u32)?
+    } else {
+        args.named_child(0)?
+    };
+    if is_constant_like(arg, src) || (count == 1 && is_system_config(arg, src)) {
+        return None;
+    }
+    Some(arg)
+}
+
+/// Types whose values are already-constructed locations: a `new URL(..)`
+/// built from one of them inherits its (already reviewed) host.
+fn is_location_type(ty: &str) -> bool {
+    matches!(ty, "URL" | "URI" | "File" | "Path")
+}
+
+/// Leftmost operand of a `+` chain or method chain: the value the string is
+/// derived from (`url.toString() + "&x"` -> `url`).
+fn leftmost_root<'t>(mut node: tree_sitter::Node<'t>) -> tree_sitter::Node<'t> {
+    loop {
+        let next = match node.kind() {
+            "parenthesized_expression" => node.named_child(0),
+            "binary_expression" => node.child_by_field_name("left"),
+            "method_invocation" => node.child_by_field_name("object"),
+            "field_access" => node.child_by_field_name("object"),
+            _ => None,
+        };
+        match next {
+            Some(n) => node = n,
+            None => return node,
+        }
+    }
+}
+
+/// The argument of `new URL(..)` that can redirect the request, if any. A URL
+/// resolved against a context (`new URL(context, spec)`) is decided by `spec`
+/// alone (an absolute spec replaces the context); a string derived from an
+/// existing URL, URI, File or Path keeps that value's host.
+pub(crate) fn url_target_arg<'t>(
+    args: tree_sitter::Node<'t>,
+    src: &str,
+    types: &std::collections::HashMap<String, String>,
+) -> Option<tree_sitter::Node<'t>> {
+    let count = args.named_child_count();
+    let arg = match count {
+        2 => args.named_child(1)?,
+        // `new URL(protocol, host, port, file)`: any of them can be dynamic.
+        3.. => (0..count)
+            .filter_map(|i| args.named_child(i as u32))
+            .find(|a| !is_constant_like(*a, src))?,
+        _ => args.named_child(0)?,
+    };
+    if is_constant_like(arg, src) {
+        return None;
+    }
+    let root = leftmost_root(arg);
+    if root.kind() == "identifier"
+        && types
+            .get(&src[root.byte_range()])
+            .is_some_and(|t| is_location_type(t))
+    {
+        return None;
+    }
+    Some(arg)
+}
+
+/// True when a writer named like `out`, `writer` or `pw` (or built from a
+/// `PrintWriter`) can be the HTTP response: it was taken from a response or
+/// page context, is a `JspWriter`, or is a writer parameter or field in a file
+/// that deals with servlet responses. Writers that go to files, strings or
+/// the console (the usual case for such names) are not an XSS sink.
+pub(crate) fn writer_reaches_response(
+    receiver: tree_sitter::Node,
+    src: &str,
+    root: tree_sitter::Node,
+    types: &std::collections::HashMap<String, String>,
+) -> bool {
+    let text = &src[receiver.byte_range()];
+    if text.contains("response")
+        || text.contains("Response")
+        || text.contains("getOutputStream")
+        || text.contains("getOut()")
+    {
+        return true;
+    }
+    if receiver.kind() != "identifier" {
+        return false;
+    }
+    let ty = types.get(text).map(String::as_str);
+    if ty == Some("JspWriter") {
+        return true;
+    }
+    // An initialiser that reads the response or page context.
+    let mut from_response = false;
+    let mut inits = 0;
+    crate::rules::java_primitives::walk(root, &mut |n| {
+        let (name, value) = match n.kind() {
+            "variable_declarator" => (
+                n.child_by_field_name("name"),
+                n.child_by_field_name("value"),
+            ),
+            "assignment_expression" => (
+                n.child_by_field_name("left"),
+                n.child_by_field_name("right"),
+            ),
+            _ => return,
+        };
+        if name.is_some_and(|x| &src[x.byte_range()] == text) {
+            if let Some(v) = value {
+                inits += 1;
+                let vt = &src[v.byte_range()];
+                if vt.contains("getWriter")
+                    || vt.contains("getOut()")
+                    || vt.contains("getOutputStream")
+                    || vt.contains("esponse")
+                {
+                    from_response = true;
+                }
+            }
+        }
+    });
+    if from_response {
+        return true;
+    }
+    // A writer handed in as a parameter or field, in code that handles
+    // servlet responses.
+    inits == 0
+        && matches!(ty, Some("PrintWriter" | "Writer" | "JspWriter"))
+        && (src.contains("ServletResponse") || src.contains("JspWriter"))
+}
+
+/// `Integer.toString(n)`, `Long.toHexString(n)`, `list.size()`, `text.length()`:
+/// a value made of digits only cannot carry markup.
+pub(crate) fn is_digits_only_call(node: tree_sitter::Node, src: &str) -> bool {
+    let name = node
+        .child_by_field_name("name")
+        .map(|n| &src[n.byte_range()])
+        .unwrap_or("");
+    let on_number_class = node.child_by_field_name("object").is_some_and(|o| {
+        matches!(
+            &src[o.byte_range()],
+            "Integer" | "Long" | "Short" | "Byte" | "Double" | "Float" | "Boolean"
+        )
+    });
+    if on_number_class
+        && matches!(
+            name,
+            "toString" | "toHexString" | "toBinaryString" | "toOctalString"
+        )
+    {
+        return true;
+    }
+    node.child_by_field_name("arguments")
+        .is_some_and(|a| a.named_child_count() == 0)
+        && matches!(name, "size" | "length" | "ordinal")
+}

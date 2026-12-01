@@ -217,7 +217,7 @@ context. In exchange, you get zero false negatives on the primitive itself.
 - `rb/no-eval` — `eval` and `instance_eval` calls. `class_eval`/`module_eval`
   are deliberately excluded (see Section 3).
 - `java/no-unsafe-deserialization` — `ObjectInputStream.readObject` on any
-  stream.
+  stream that has no recognised class check (see the hardening audit below).
 - `cs/no-unsafe-deserialization` — `BinaryFormatter` / `NetDataContractSerializer`.
 - `swift/no-eval-js` — `WKWebView.evaluateJavaScript`.
 
@@ -534,6 +534,34 @@ files, `c:set` and `jsp:useBean`; sources other than request parameters,
 headers, cookies and URL parts (session, database, model attributes);
 non-request dynamic include targets; FreeMarker `?api`, `<#attempt>`, and
 Velocity/Thymeleaf/JSF templates. `?eval_json` is not reported (JSON only).
+
+### Java hardening and guard rules: suppression audit
+
+`java/insecure-deserializer-config`, `java/xxe-jaxb-unmarshal` and the
+containment-check recognition in `java/no-path-traversal`
+(`src/rules/java_deser.rs`, `src/rules/java_hardening.rs`,
+`src/rules/java_pathguard.rs`) are "absence of a protection" rules. A finding
+means a protection was not seen on that object in that method (or file, for a
+field). Every suppression below has an unsafe twin in
+`tests/fixtures/vulnerable_java_{jaxb,deser_config,deser_streams,path_guard,pattern_sinks}.java`
+(each flagged line is marked `// FLAG`; `FLAG low` means confidence below 0.5)
+and a safe counterpart in the matching `safe_java_*.java`; `tests/java_hardening.rs`
+compares the reported lines with the markers exactly. Recall comes first:
+whatever the source does not show is reported, at lower confidence when it
+is only unknown.
+
+| Suppression | Sound? | Assumption kept / what is missed |
+|---|---|---|
+| `java/xxe-jaxb-unmarshal` reports only raw sources (stream, reader, file, URL, `StreamSource`, `InputSource`) | Assumption | The source type is read from the declaration or constructor. Missed: a source of unknown type; `XMLStreamReader`, `Node` and `SAXSource` are not reported even if built unsafely elsewhere. JAXB cannot be configured, so the only fix is a hardened reader. Request-derived input is reported High. |
+| `ObjectInputStream` is allowlisted by a same-file subclass whose `resolveClass`/`resolveProxyClass` contains a `throw`, a `setObjectInputFilter(ObjectInputFilter.Config.createFilter("<pattern>"))` before the read (not under a branch) whose literal pattern ends in `!*`, or a `ValidatingObjectInputStream` with `accept(..)` | Assumption | The subclass check is not verified to be an allowlist (any `throw` counts). A filter that is a lambda, a variable or a pattern without the trailing `!*` is not trusted (twins `lambdaFilterAllowsAll`, `opaqueFilter`, `filterAllowsEverything`). A JVM-wide `ObjectInputFilter.Config.setSerialFilter` is not recognised. Subclasses declared in other files are not recognised (reported). |
+| `new Yaml(new SafeConstructor(..))` (inline or a local assigned once) | Yes | `new Yaml(new Constructor(X.class))` and `new Yaml(options)` stay reported: the root type is restricted but explicit tags still instantiate classes in SnakeYAML 1.x. |
+| `XStream` with `allowTypes*`, `addPermission` or `setupDefaultSecurity` on that instance (not under a branch) | Assumption | Any allow call counts; a denylist alone is reported at 0.45. XStream 1.4.18 and later allow only basic types by default, so a plain `new XStream()` is reported at 0.6, not higher. A subclass of `XStream` that sets its own security is not analysed. |
+| Jackson `activateDefaultTyping` | Yes | Reported only for `LaissezFaireSubTypeValidator` or an `allowIfBaseType`/`allowIfSubType` of `Object` or an empty prefix; a validator in a parameter or field is not read. `enableDefaultTyping` is always reported. Not covered: `@JsonTypeInfo(use = Id.CLASS)` on `Object`-typed fields. |
+| Kryo | Yes | Only an explicit `setRegistrationRequired(false)` is reported; Kryo 4's default of not requiring registration is version-dependent and not reported. |
+| Path sink guarded by a canonical or normalised `startsWith` check that fails closed (`java_pathguard.rs`) | Assumption | The path variable is assigned once; the test is `X.startsWith(Y)` with `X` the same variable made canonical or normalised and `Y` canonical or normalised; the failing branch ends in `throw`, `return`, `continue` or `break` that skips the sink (a `catch` that does not also surround the sink, or a `break` that leaves only a `switch`, does not count); creation and check share a block and the variable is only asked for its name or path in between, or the sink runs inside the branch where the test holds. A string comparison must compare against a base that ends in a separator (`+ File.separator`); without one a sibling directory with the same prefix passes (`/a/b` and `/a/bc`), so it stays reported (twin `siblingDirectoryPrefix`). `Path.startsWith` compares components and needs no separator. Not recognised: guards in a helper, `FilenameUtils.normalize`, a guard that is hoisted into a method the extraction loop calls. The taint rules do not treat the check as a sanitizer, so a tainted flow stays reported by `java/taint-path-traversal`. |
+| `new File(parent, CONSTANT)` and `System.getProperty(..)` paths not reported | Yes | A fixed child (a literal, or an UPPER_SNAKE name that no parameter or local of the file declares) cannot escape its parent; an attacker-chosen parent is the taint rule's case. Missed: a parent that is itself request data with a fixed child, in code the taint rule does not follow. |
+| `new URL(..)` not reported when derived from a `URL`, `URI`, `File` or `Path` value, or resolved against a context with a literal or constant spec | Assumption | The earlier value was created (and reported) where it came from. Missed: a derived string whose receiver type is not declared in the file. |
+| Writers named `out`, `writer`, `pw` reported only when they reach a response | Assumption | An initialiser that reads a response, output stream or page context, a `JspWriter`, or a writer parameter or field in a file that mentions `ServletResponse`/`JspWriter`. Missed: a writer parameter in a file that never names the response type. Digits-only values (`Integer.toString`, `size()`, `length()`) are not markup. |
 
 ## Section 4: How to report a false positive
 
