@@ -63,5 +63,5 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
   // Opening and updating fix pull requests on Bitbucket is the paid native integration (bitbucket-native). GitHub fix pull requests stay free.
   const refusal = bitbucketNativeRefusal();
   if (refusal) throw new UsageError(refusal);
-  return new BitbucketHost({ platform: wanted, owner: parts[0]!, repo: parts[1]!, token: env.BITBUCKET_TOKEN ?? "", ...(wanted === "bitbucket-dc" ? { baseUrl: base } : {}), git: safeGit, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  return new BitbucketHost({ platform: wanted, owner: parts[0]!, repo: parts[1]!, token: env.BITBUCKET_TOKEN ?? "", ...(wanted === "bitbucket-dc" ? { baseUrl: base } : {}), git: safeGit, pausedReason: bitbucketNativeRefusal, ...(options.fetch ? { fetch: options.fetch } : {}) });
 }

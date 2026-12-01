@@ -13,13 +13,16 @@ import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import type { PullRequest } from "../bitbucket/client.js";
 import { reviewPullRequest, type ReviewOutcome } from "../bitbucket/review.js";
 import { createReviewer, type Reviewer, type ReviewerSettings } from "../bitbucket/service.js";
-import { describeOutcome } from "../bitbucket/watch.js";
+import { ReviewPausedError, describeOutcome } from "../bitbucket/watch.js";
 import { oneLine } from "./pr-review.js";
 
 /** Reviews one poll starts. The rest wait for the next poll. */
 export const MAX_BITBUCKET_REVIEWS_PER_POLL = 3;
 /** The trigger cursor keeps 200 entries; a poll with more open pull requests could not be remembered. */
 const MAX_POLLED = 190;
+
+/** Starts the error of an activation that was stopped by a lapsed license before anything was posted. Such a turn does not count as handled, so the review runs again once a key is installed. */
+const PAUSED_PREFIX = "Paused: ";
 
 export interface DeliveredPullRequest { pr: PullRequest; event: "opened" | "updated" }
 
@@ -32,6 +35,11 @@ export interface BitbucketRunDeps {
   now: () => number;
   isEnabled: () => boolean;
   env?: NodeJS.ProcessEnv;
+  /**
+   * Evaluated at the start of every poll or delivery, before every review, and after a scan before anything is published.
+   * A string stops reviewing and says why; null lets it go on. Defaults to the bitbucket-native license check, read again each time.
+   */
+  pausedReason?: () => string | null;
   /** Test seam; the default builds the real client and scan runner. */
   reviewer?: (settings: ReviewerSettings) => Reviewer;
 }
@@ -53,7 +61,8 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
   const config = deps.trigger.bitbucket;
   if (!config) return { lastStatus: "blocked", lastError: "The trigger has no Bitbucket settings." };
   // The review trigger is the paid native integration. Unlicensed, it stays visible on the Sentinel with this message and the server keeps running.
-  const refusal = bitbucketNativeRefusal();
+  const pausedReason = deps.pausedReason ?? bitbucketNativeRefusal;
+  const refusal = pausedReason();
   if (refusal) return { lastStatus: "blocked", lastError: refusal };
   const token = ((deps.env ?? process.env)[config.tokenEnv] ?? "").trim();
   if (!token) return { lastStatus: "blocked", lastError: `Set ${config.tokenEnv} on the machine that runs 0 to a token that can read pull requests, write comments and write Code Insights.` };
@@ -97,6 +106,9 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
   let lastStatus = "idle"; let lastError: string | undefined; let reviews = 0;
   for (const { pr, event } of candidates) {
     if (!deps.isEnabled()) break;
+    // The license can lapse between two reviews of one poll; nothing after the lapse is reviewed or posted, and it is not remembered, so it resumes with a key.
+    const lapsed = pausedReason();
+    if (lapsed) { lastStatus = "blocked"; lastError = lapsed; break; }
     const id = String(pr.id);
     const handled = () => { if (remember) seen[id] = pr.headSha; };
     if (!config.events.includes(event)) { handled(); continue; }
@@ -115,7 +127,8 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
       if (skip !== "closed" && !store.getTurnByKey(sentinel.id, `${key}:${skip}`)) record("skipped", { error: `Skipped: ${skip} pull request.` }, `${key}:${skip}`);
       continue;
     }
-    if (store.getTurnByKey(sentinel.id, key)) { handled(); continue; }
+    const prior = store.getTurnByKey(sentinel.id, key);
+    if (prior && !(prior.status === "skipped" && prior.error?.startsWith(PAUSED_PREFIX))) { handled(); continue; }
     // A spend limit that is reached refuses the review. It is recorded once per pull request commit and tried again after the limit resets.
     const refusal = store.budgetRefusal(sentinel.id, trigger.id, deps.now());
     if (refusal) {
@@ -134,11 +147,18 @@ export async function runBitbucketTrigger(deps: BitbucketRunDeps, delivered?: De
       runSettings.model = runModel.model; runSettings.providerId = runModel.providerId;
       if (runModel.reasoning) runSettings.reasoning = runModel.reasoning;
     }
-    const runReviewer = (deps.reviewer ?? createReviewer)(runSettings);
+    const built = (deps.reviewer ?? createReviewer)(runSettings);
+    const runReviewer = { ...built, runner: { scan: async (item: PullRequest) => { const result = await built.runner.scan(item); const reason = pausedReason(); if (reason) throw new ReviewPausedError(reason); return result; } } };
     let outcome: ReviewOutcome;
     try {
       outcome = await reviewPullRequest(pr, { client: reviewer.client, runner: runReviewer.runner, state }, reviewer.review);
     } catch (error) {
+      if (error instanceof ReviewPausedError) {
+        // The license lapsed during the scan. Nothing was posted. The pull request is not remembered, so it is reviewed once a key is installed.
+        lastStatus = "blocked"; lastError = error.reason;
+        store.updateActivation(started.id, { status: "skipped", error: `${PAUSED_PREFIX}${error.reason}`, finishedAt: isoAt(deps.now()) });
+        break;
+      }
       // A failed review is not retried until the pull request changes: a retry on every poll would spend the budget again each time.
       lastStatus = "error"; lastError = `Pull request ${pr.id}: ${message(error)}`;
       store.updateActivation(started.id, { status: "failed", error: lastError, finishedAt: isoAt(deps.now()) });

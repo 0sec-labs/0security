@@ -5,9 +5,11 @@ import type { Command } from "commander";
 import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import { renderDoctor, runDoctor } from "../bitbucket/doctor.js";
 import { reviewPullRequest } from "../bitbucket/review.js";
+import type { PullRequest } from "../bitbucket/client.js";
+import type { ScanResult } from "../bitbucket/review.js";
 import { fileState } from "../bitbucket/runner.js";
 import { PLATFORMS, createReviewer, splitRepo, type PlatformName } from "../bitbucket/service.js";
-import { createWebhookServer, pollOnce, ReviewQueue } from "../bitbucket/watch.js";
+import { createWebhookServer, pollOnce, ReviewPausedError, ReviewQueue } from "../bitbucket/watch.js";
 import { finishWithError, UsageError } from "./output.js";
 
 interface CommonOptions {
@@ -53,6 +55,22 @@ function setup(options: CommonOptions) {
   return { platform, owner: reviewer.owner, repo: reviewer.repo, client: reviewer.client, runner: reviewer.runner, state, review: reviewer.review };
 }
 
+/**
+ * The license is read again at every check, not once at start: a key that lapses past its grace stops reviewing, and a key
+ * installed later (environment or file) lets it go on. `watch` stays alive while paused and says so once; `review` exits 2.
+ */
+const licensePause = (): string | null => bitbucketNativeRefusal();
+/** A runner that re-checks the license after the scan and before anything is published, so a lapse during a long scan posts nothing. */
+const licensedRunner = (runner: { scan(pr: PullRequest): Promise<ScanResult> }, scanStarted: () => void = () => undefined) => ({
+  scan: async (pr: PullRequest): Promise<ScanResult> => {
+    scanStarted();
+    const result = await runner.scan(pr);
+    const reason = licensePause();
+    if (reason) throw new ReviewPausedError(reason);
+    return result;
+  },
+});
+
 const log = (line: string) => process.stderr.write(`${line}\n`);
 
 interface DoctorFlags { platform?: string; repo?: string; url?: string; checkout?: string; pr?: string; readOnly?: boolean; listen?: string; allowInsecureHttp?: boolean; json?: boolean }
@@ -81,7 +99,7 @@ export function registerSentinelsBitbucketCommands(group: Command): void {
         const { owner, repo, client, runner, state, review } = setup(options);
         const pr = await client.getPullRequest(owner, repo, positive("--pr", options.pr, 0));
         if (!pr) throw new UsageError("Bitbucket returned a pull request this command cannot read.");
-        const outcome = await reviewPullRequest(pr, { client, runner, state }, review);
+        const outcome = await reviewPullRequest(pr, { client, runner: licensedRunner(runner), state }, review);
         process.stdout.write(`${JSON.stringify(outcome)}\n`);
       } catch (error) { finishWithError(error, { err: log }, false); }
     });
@@ -97,7 +115,7 @@ export function registerSentinelsBitbucketCommands(group: Command): void {
         const interval = positive("--interval", options.interval, 120);
         if (interval < 30) throw new UsageError("--interval must be at least 30 seconds.");
         const limit = positive("--max-reviews", options.maxReviews, 5);
-        const queue = new ReviewQueue({ review: (pr, scanStarted) => reviewPullRequest(pr, { client, runner: { scan: item => { scanStarted(); return runner.scan(item); } }, state }, review), state, log });
+        const queue = new ReviewQueue({ review: (pr, scanStarted) => reviewPullRequest(pr, { client, runner: licensedRunner(runner, scanStarted), state }, review), state, log, pausedReason: licensePause });
         const poll = async () => { try { const queued = await pollOnce(client, { owner, repo }, queue, state, limit); log(`poll: ${queued} pull request(s) queued`); } catch (error) { log(`poll failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 300)}`); } };
         if (options.once) { await poll(); await queue.idle(); return; }
         if (options.listen) {

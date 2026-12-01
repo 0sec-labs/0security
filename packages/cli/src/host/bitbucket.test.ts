@@ -186,3 +186,25 @@ describe("bitbucket-native licensing of Bitbucket fix pull requests", () => {
     expect(host.name).toBe("github");
   });
 });
+
+describe("bitbucket-native is re-checked before every write of a fix pull request", () => {
+  it("refuses a push, a create and an update once the license lapses after the host was built, and sends no write", async () => {
+    let reason: string | null = null;
+    const calls: string[] = [];
+    const host = new BitbucketHost({
+      platform: "bitbucket-cloud", owner: "P", repo: "r", token: "secret-token", pausedReason: () => reason,
+      git: async args => { calls.push(`git ${args.join(" ")}`); return ""; },
+      fetch: async (_input, init) => { calls.push(String(init?.method)); return Response.json({ values: [], links: { html: { href: "https://bitbucket.org/P/r/pull-requests/1" } }, id: 1 }); },
+    });
+    await host.findOpenPullRequest("fix/x", "main");
+    expect(calls).toEqual(["GET"]);
+    reason = "bitbucket-native: license expired on 2027-12-01";
+    await expect(host.pushBranch("fix/x")).rejects.toThrow("expired on 2027-12-01");
+    await expect(host.createPullRequest({ base: "main", head: "fix/x", title: "t", bodyFile: "/dev/null", draft: true })).rejects.toThrow("expired on 2027-12-01");
+    await expect(host.updatePullRequestBody(1, "/dev/null")).rejects.toThrow("expired on 2027-12-01");
+    expect(calls).toEqual(["GET"]);
+    reason = null;
+    await host.updatePullRequestBody(1, "/dev/null").catch(() => undefined);
+    expect(calls.length).toBeGreaterThan(1);
+  });
+});
