@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ShieldCheck, TriangleAlert } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import {
   CapySubagentsIcon as Bot,
   CapyChevronDownIcon as ChevronDown,

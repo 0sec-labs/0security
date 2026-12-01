@@ -69,10 +69,7 @@ test("Entra ID, a team config and an existing secret reach the pod without a key
   assert.doesNotMatch(out.stdout, /kind: Secret/);
 });
 
-// The shared-database code is in the enterprise edition image only; the chart refuses HA with the public image.
-const enterpriseImage = ["--set", "image.repository=ghcr.io/0sec-labs/0security-enterprise"];
 const haValues = [
-  ...enterpriseImage,
   "--set", "highAvailability.enabled=true",
   "--set", "highAvailability.databaseSecret.name=zero-db",
   "--set", "highAvailability.licenseSecret.name=zero-license",
@@ -102,19 +99,12 @@ test("without high availability the chart still renders one replica and no budge
 
 test("high availability refuses settings that would start replicas that cannot work together", { skip }, () => {
   const only = (drop) => haValues.filter((_, i, all) => !(all[i - 1] === "--set" && all[i].startsWith(drop)) && !(all[i] === "--set" && all[i + 1]?.startsWith(drop)));
-  assert.match(template(...enterpriseImage, "--set", "highAvailability.enabled=true").stderr, /databaseSecret\.name/);
+  assert.match(template("--set", "highAvailability.enabled=true").stderr, /databaseSecret\.name/);
   assert.match(template(...only("highAvailability.licenseSecret")).stderr, /licenseSecret\.name/);
   assert.match(template(...only("secrets.existingSecret")).stderr, /shared sign-in/);
   assert.match(template(...only("highAvailability.databaseCIDRs")).stderr, /databaseCIDRs/);
   assert.match(template(...haValues, "--set", "terminationGracePeriodSeconds=35").stderr, /terminationGracePeriodSeconds/);
   assert.match(template(...haValues, "--set", "highAvailability.replicas=1").stderr, /replicas/);
-});
-
-test("high availability is refused with the public image, which has no code for a shared database", { skip }, () => {
-  const publicImage = haValues.slice(2);
-  const out = template(...publicImage);
-  assert.notEqual(out.status, 0);
-  assert.match(out.stderr, /enterprise edition image/);
 });
 
 test("replicaCount stays refused when high availability is on", { skip }, () => {

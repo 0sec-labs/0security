@@ -2,7 +2,6 @@
 // Extracted verbatim from ../tools.ts; the public API is re-exported there.
 import { WORKFLOW_HTTP_METHODS, type WorkflowHttpMethod } from "../../workflow-execution-policy.js";
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { Finding } from "../../shared/index.js";
 import type { ToolDefinition, ToolCall, ToolResult, ToolContext } from "../types.js";
@@ -13,8 +12,6 @@ import { isValidPeerId } from "../../hub/mailbox.js";
 import type { McpToolHost } from "../mcp-host.js";
 import { DeferredToolRegistry } from "../deferred-tools.js";
 import { decideAddressing, type MessagingRuntime } from "../agent-messaging.js";
-import { TOOL_DEFINITIONS } from "./index.js";
-import { TOOL_DISPATCH } from "./dispatch.js";
 import { z } from "zod";
 
 // ── Concurrent subagent fan-out (spawn_agents) ──

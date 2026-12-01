@@ -10,7 +10,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, listKits, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { applyChecked, CATALOG_BY_ID, hostedServiceMessage, strategyHostedNote, defaultPayload, evaluateOracle, exportReport, judge, kitsForTools, materializePayload, newCanary, parseTrace, redteamFindings, secretFor, strategyById, TEMPLATES_BY_ID, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import { CANARY_ENV, parseKits, readScenario, reportFor } from "./redteam.js";
 import { UsageError } from "./output.js";
 

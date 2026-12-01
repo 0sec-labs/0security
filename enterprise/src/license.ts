@@ -1,4 +1,4 @@
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 //
 // Offline license check. A license is a signed token, `payload.signature`, both base64url.
 // The payload is JSON; the signature is Ed25519 over the exact payload bytes. Verification is
@@ -8,7 +8,6 @@
 // a database cannot supply it.
 import { createPublicKey, verify, type KeyObject } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { EDITION_FEATURES, EDITION_INCLUDED, EDITION_REQUIRED_MESSAGE } from "./edition.js";
 
 /**
  * The feature registry: every entitlement name a token may carry, what it gates, which component
@@ -367,7 +366,6 @@ export type FeatureMode = "full" | "read-only" | "none";
 
 export function featureMode(name: EnterpriseFeature, env: Env = process.env, now: Date = new Date(), keys: PublicKeys = PRODUCTION_PUBLIC_KEYS): FeatureMode {
   if (!(ENTERPRISE_FEATURES as readonly string[]).includes(name)) return "none";
-  if (!EDITION_INCLUDED && EDITION_FEATURES.includes(name)) return "none";
   const lic = loadLicense(env, now, keys);
   if (!lic.features.includes(name)) return "none";
   return lic.ok ? "full" : "read-only";
@@ -392,7 +390,6 @@ const FEATURE_LABELS: Record<string, string> = Object.fromEntries(FEATURE_REGIST
 /** User-facing message for a feature that is not available, or null when it is. */
 export function requireFeature(name: EnterpriseFeature, env: Env = process.env, now: Date = new Date(), keys: PublicKeys = PRODUCTION_PUBLIC_KEYS): string | null {
   const label = FEATURE_LABELS[name] ?? name;
-  if (!EDITION_INCLUDED && EDITION_FEATURES.includes(name)) return `${label[0].toUpperCase()}${label.slice(1)} is part of the enterprise edition. ${EDITION_REQUIRED_MESSAGE}`;
   const lic = loadLicense(env, now, keys);
   const mode = featureMode(name, env, now, keys);
   if (mode === "full") return null;

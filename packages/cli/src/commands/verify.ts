@@ -8,7 +8,7 @@
  * the code.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
 import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";

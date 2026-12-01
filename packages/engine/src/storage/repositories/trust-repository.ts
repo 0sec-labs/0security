@@ -1,5 +1,4 @@
 // TrustRepository: persistence for trust.
-import { and } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { type PersistentCredentialRow, type PersistentCredentialUpsert, type PersistentCredentialQuery, type TrustGraphEdgeRow, type TrustGraphEdgeInput } from "../types.js";
 import { Repository } from "./base.js";

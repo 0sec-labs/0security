@@ -11,7 +11,6 @@ import { enforceCentralPolicy, type EnforceDeps, type Enforced } from "./enforce
 import { mergeFixPolicy } from "./fix-policy.js";
 import { applyPrecedence, type Decision, type Effective, type RunRequest } from "./precedence.js";
 import { SEVERITIES, type Severity } from "./schema.js";
-import type { FixPolicy } from "@0/engine/shared";
 
 const DEFAULT_TIMEOUT = "3600";
 const severity = (value: string | undefined): Severity | undefined => (SEVERITIES as readonly string[]).includes(value ?? "") ? value as Severity : undefined;

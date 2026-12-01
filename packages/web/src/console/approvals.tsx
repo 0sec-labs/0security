@@ -1,4 +1,3 @@
-import { v } from "@/lib/vocabulary";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import type {
   DesktopConsoleDecision,

@@ -1,7 +1,7 @@
 import { chatOption, engineOptions } from "./shared-options.js";
 import { readableError } from "./error-text.js";
 import { renderTable } from "./console-support.js";
-import { asJson, finishedThread, printWaited, sessionLine, threadText, waitUntilSettled, type Json } from "./thread-output.js";
+import { asJson, finishedThread, printWaited, sessionLine, threadText, waitUntilSettled } from "./thread-output.js";
 import type { Command } from "commander";
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";

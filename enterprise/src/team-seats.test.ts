@@ -1,4 +1,4 @@
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). Offline: the signing key is generated in memory.
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE. Offline: the signing key is generated in memory.
 import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { describe, expect, it } from "vitest";
 

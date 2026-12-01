@@ -14,7 +14,6 @@ import {
 import { homeStateDir } from "../../shared/index.js";
 import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import {
   DEFAULT_JOURNAL_SIDECAR_THRESHOLD_BYTES,
