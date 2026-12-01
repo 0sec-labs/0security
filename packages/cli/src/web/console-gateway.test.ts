@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createConsoleSession, eventBus, type ConsoleSession, type ConsoleTurnOutcome, type NativeMessage, type ToolCall } from "@0/engine";
-import { LearningStore, SecurityWorkflowStore } from "@0/engine/storage";
+import { createConsoleSession, eventBus, type ConsoleSession, type ConsoleTurnOutcome, type NativeMessage } from "@0/engine";
+import { SecurityWorkflowStore } from "@0/engine/storage";
 import { estimateCost } from "@0/engine/shared";
 import { ConsoleGateway, ConsoleGatewayError, CONSOLE_CANCELLATION_TIMEOUT_MS, type ConsoleGatewaySessionFactoryInput } from "./console-gateway.js";
 import { SkillsStore } from "./skills.js";

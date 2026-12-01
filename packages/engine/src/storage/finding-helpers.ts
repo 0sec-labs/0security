@@ -1,5 +1,4 @@
 // Finding fingerprinting, review-field (de)serialization and workflow-status helpers.
-import { and, or } from "drizzle-orm";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import type { Finding, SourceVerificationSummary, VerificationResult } from "../shared/index.js";

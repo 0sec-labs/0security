@@ -12,7 +12,7 @@ import { findingDatabasePaths } from "../finding-focus.js";
 import { finishWithError, UsageError } from "./output.js";
 import { findingPath } from "../business-context.js";
 import { contextOptionsOf, labelFor, loadContextFor, type LoadedContext } from "../business-context-load.js";
-import { applyLabels, applyOwners, buildExport, priorityOf, parseExport, renderHtml, renderText, type LabelRule, type RollupExport, type RollupRow, type WorkRow } from "./findings-rollup-core.js";
+import { applyLabels, applyOwners, buildExport, priorityOf, parseExport, renderHtml, renderText, type LabelRule, type RollupExport, type WorkRow } from "./findings-rollup-core.js";
 
 import { HISTORY_SCHEMA, buildRollupReport, latestSnapshotRows, parseHistory, rollupCsv, trendText, type RollupSnapshot } from "./findings-rollup-history.js";
 

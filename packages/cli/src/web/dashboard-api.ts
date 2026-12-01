@@ -5,14 +5,13 @@ import { URL } from "node:url";
 import { z } from "zod";
 import { type PresentationEvent } from "@0/engine/shared";
 import { presentationEventBus } from "../presentation/event-bus.js";
-import { buildFindingConsoleCommand } from "../finding-handoff.js";
 import { workbenchStatus } from "../commands/workbench.js";
 import { ConsoleGateway, ConsoleGatewayError } from "./console-gateway.js";
 import { WebOperatorServices } from "./operator-services.js";
 import { handleInstructionsRequest } from "./operator-instructions.js";
 import { handleWorkspaceHostRequest } from "./workspace-host-routes.js";
 import { scopeDashboardBody, type TargetFilter } from "./findings-scope.js";
-import { audit, auditActor, auditConsoleRequest, type AuditCaller, auditDatabaseReset, handleAuditLogRequest } from "./audit.js";
+import { auditConsoleRequest, type AuditCaller, auditDatabaseReset, handleAuditLogRequest } from "./audit.js";
 import { WebWorkflowService } from "./workflows.js";
 import type { WebSentinelService } from "./sentinels.js";
 import { GitHubPublicationAuth, parseAuthMode } from "./github-auth.js";
@@ -35,8 +34,8 @@ import { SkillsCatalogService, handleSkillsCatalogRequest } from "./skills-catal
 import { createExtensionService } from "@0/engine";
 import { handleExtensionRequest } from "./extension-routes.js";
 import type { SkillsStore } from "./skills.js";
-import { WebRequestError, json, text, readJson, readJsonObject, requireControlToken } from "./dashboard-http.js";
-import { type DBFindingRow, type DBScanRow, type DBEventRow, type DashboardRecentEventRow, type DBVerdictRow, type DBSessionRow, type DBWorkerRow, type DBWorkItemRow, normalizeTriageStatus, normalizeWorkflowStatus, parsePayload, presentationEventFromDashboardRow, summarizeRecentEvent, summarizeScan, summarizeWorker, summarizeQueue, normalizeFinding, buildWorkflowSummary, groupFindings, buildCases, buildWorkItems, buildArtifacts, groupByKey } from "./dashboard-summaries.js";
+import { WebRequestError, json, readJson, readJsonObject, requireControlToken } from "./dashboard-http.js";
+import { type DBFindingRow, type DBScanRow, type DBEventRow, type DashboardRecentEventRow, type DBVerdictRow, type DBSessionRow, type DBWorkerRow, type DBWorkItemRow, parsePayload, presentationEventFromDashboardRow, summarizeRecentEvent, summarizeScan, summarizeWorker, summarizeQueue, normalizeFinding, buildWorkflowSummary, groupFindings, buildCases, groupByKey } from "./dashboard-summaries.js";
 
 export function parseScanPath(pathname: string): { scanId: string; suffix?: "events" | "findings" } | null {
   const match = pathname.match(/^\/api\/scans\/([^/]+)(?:\/(events|findings))?$/);

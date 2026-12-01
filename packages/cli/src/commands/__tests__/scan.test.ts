@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyticsPipeline } from "@0/engine";
 import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";

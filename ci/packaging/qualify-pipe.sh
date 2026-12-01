@@ -28,17 +28,26 @@ git push -q origin main
 git checkout -q -b security-qualification
 printf '%s\n' "const http = require('http');" "http.createServer((req,res) => { const expression = new URL(req.url, 'http://localhost').searchParams.get('expression'); res.end(String(eval(expression))); }).listen(3000);" > server.js
 git add server.js && git -c commit.gpgsign=false commit -q -m 'synthetic unsafe expression evaluation'
+# Mount the clone where Bitbucket Pipelines puts it. Ancestor folders named "build" once made a scanner skip every file.
+clone=/opt/atlassian/pipelines/agent/build
+mounts="-v $temp/work:$clone -v $temp/origin:/opt/atlassian/pipelines/agent/origin:ro -w $clone -e BITBUCKET_CLONE_DIR=$clone"
 if [ "$prepass" -eq 1 ]; then
-  docker run --rm -v "$temp:/workspace" -e BITBUCKET_CLONE_DIR=/workspace/work \
-    -e ZEROCI_PREPASS_ONLY=1 -e ZEROCI_BASE_BRANCH=main "$image"
+  # shellcheck disable=SC2086
+  docker run --rm $mounts -e ZEROCI_PREPASS_ONLY=1 -e ZEROCI_BASE_BRANCH=main "$image"
 else
-  docker run --rm -v "$temp:/workspace" -e BITBUCKET_CLONE_DIR=/workspace/work \
-    -e OPENAI_API_KEY -e ZEROCI_BASE_BRANCH=main -e ZEROCI_BUDGET=1 "$image"
+  # shellcheck disable=SC2086
+  docker run --rm $mounts -e OPENAI_API_KEY -e ZEROCI_BASE_BRANCH=main -e ZEROCI_BUDGET=1 "$image"
 fi
 [ -s .zero-ci/scan.json ] && [ -s .zero-ci/scan.commit ] && [ -s .zero-ci/scan.exit ]
+# A scan that could not run (for example a scanner that does not start in the image) also writes these files, so read the result.
+if [ "$prepass" -eq 1 ]; then
+  grep -q '"status": "prepass_only"' .zero-ci/scan.json || { echo 'the scanner-only scan did not complete; see .zero-ci/scan.json' >&2; exit 1; }
+  grep -Eq '"total": [1-9]' .zero-ci/scan.json || { echo 'the scanner found nothing in the synthetic unsafe file' >&2; exit 1; }
+fi
 # Publish mode without a token exercises isolation and recorded exit propagation, without contacting Bitbucket.
 code=0
-docker run --rm -v "$temp:/workspace" -e BITBUCKET_CLONE_DIR=/workspace/work -e MODE=publish "$image" || code=$?
+# shellcheck disable=SC2086
+docker run --rm $mounts -e MODE=publish "$image" || code=$?
 case "$code" in 0|1) ;; *) echo "publisher exited $code" >&2; exit "$code" ;; esac
 if [ -n "${QUALIFICATION_ARTIFACTS:-}" ]; then
   mkdir -p "$QUALIFICATION_ARTIFACTS"

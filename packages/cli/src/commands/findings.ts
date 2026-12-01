@@ -1,8 +1,7 @@
 import type { Command } from "commander";
 import chalk from "chalk";
 import { executedPocLine, acceptanceExpiresWithin, describeAttackerImpact, compareFindingsBySeverity, effectiveTriageStatus } from "@0/engine/shared";
-import type { Finding, FindingTriageStatus, LayerVerdict } from "@0/engine/shared";
-import { writePresentationLine, writePresentationErrorLine } from "../presentation/process-output.js";
+import type { FindingTriageStatus, LayerVerdict } from "@0/engine/shared";
 import {
   FindingsService,
   listOsecRunDatabasePaths,

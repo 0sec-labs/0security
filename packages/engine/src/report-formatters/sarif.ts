@@ -1,5 +1,4 @@
 import { businessContextLabel } from "../shared/business-context.js";
-import { posix, win32 } from "node:path";
 import { executedPocFor, executedPocLine, attackerImpactSentence, describeAttackerImpact, compareFindingsByBusinessContext, reproductionFor, reproductionLine, proofLine } from "../shared/index.js";
 import type { PocStep, ScanReport, Finding, Severity } from "../shared/index.js";
 import { VERSION } from "../shared/index.js";

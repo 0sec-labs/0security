@@ -6,7 +6,7 @@
 import type { Command } from "commander";
 import { effectiveTriageStatus } from "@0/engine/shared";
 import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, resolveOsecRunStorage } from "@0/engine/storage";
-import { applicableEntries, entryMatches, findingPath, repositoryRulesApply, type BusinessContext, type ContextEntry } from "../business-context.js";
+import { applicableEntries, entryMatches, findingPath, type BusinessContext, type ContextEntry } from "../business-context.js";
 import { loadContextFor, REPOSITORY_FLAG_HELP, type LoadDeps } from "../business-context-load.js";
 import { finishWithError, UsageError } from "./output.js";
 

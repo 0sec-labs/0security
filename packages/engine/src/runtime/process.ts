@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import type { Runtime, RuntimeConfig, RuntimeContext, RuntimeResult, RuntimeType } from "./types.js";
 import { validateCyberAccessProgram } from "./cyber-access-program.js";
 import { readCacheUsage } from "./prompt-cache.js";
-import type { ModelTokenUsage, TokenUsageForPricing } from "../shared/index.js";
+import type { ModelTokenUsage } from "../shared/index.js";
 
 // Dim the subprocess output so it's visually distinct from 0's own output
 const dim = (text: string) => `\x1b[2m${text}\x1b[0m`;

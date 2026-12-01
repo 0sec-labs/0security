@@ -7,7 +7,7 @@ import type { ConsoleSession, ConsoleSessionConfig } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { findingFromRow } from "./state/findings-data.js";
 import { normalizeSettings } from "./state/settings.js";
-import { VERSION, parseApprovals } from "@0/engine/shared";
+import { parseApprovals } from "@0/engine/shared";
 import { createLocalConsoleSession } from "./console-session.js";
 import { encodeWorkbenchFrame, WorkbenchFrameReader, WORKBENCH_MAX_PENDING, WORKBENCH_FRAME_BYTES } from "./workbench-console-protocol.js";
 import type { WorkbenchFrame } from "./workbench-console-protocol.js";
