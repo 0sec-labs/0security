@@ -372,6 +372,15 @@ describe("per-binary program allowlist and host filtering", () => {
       expectRefused(planSandbox(req(decl({ network: true })), { env: { ZERO_EGRESS_ALLOW: "gw.example:443" }, status: mac }), /Seatbelt/);
     });
   });
+  it("bubblewrap drops every capability, unshares the user namespace and mounts no namespace files, so the child cannot re-enter or edit the egress netns", () => {
+    const p = planSandbox(req(decl({ network: { hosts: ["gw.example:443"] } })), { env: {}, status: ok });
+    // On a host without a working netns this is refused; the arguments are checked directly either way.
+    const args = bwrapArgs(policy({ network: true, allowHosts: ["gw.example:443"] }), { cwd: ext });
+    expect(args).toContain("--unshare-all");
+    expect(args.join(" ")).toMatch(/--cap-drop ALL/);
+    expect(args.join(" ")).not.toMatch(/\/var\/run\/netns|\/run\/netns/);
+    if (p.kind === "sandboxed") p.cleanup();
+  });
   it("mounts only the named program besides interpreters (bubblewrap)", () => {
     const jq = fake("jq"); const p = planSandbox(req(decl({ programs: ["jq"] })), { env: {}, status: ok });
     expect(p.kind).toBe("sandboxed");

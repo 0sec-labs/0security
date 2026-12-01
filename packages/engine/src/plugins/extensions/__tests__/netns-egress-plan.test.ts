@@ -156,7 +156,7 @@ describe("egress netns command plan", () => {
     if (!r.ok) return;
     const w = r.value.wrap("/usr/bin/bwrap", ["--x"]);
     expect(w.file).toBe("/usr/bin/sudo");
-    expect(w.args).toEqual(["-n", "/sbin/ip", "netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--", "/usr/bin/bwrap", "--x"]);
+    expect(w.args).toEqual(["-n", "/sbin/ip", "netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all", "--no-new-privs", "--", "/usr/bin/bwrap", "--x"]);
   });
 
   it("with the direct runner the program also starts through setpriv, with capabilities cleared", () => {
@@ -164,7 +164,7 @@ describe("egress netns command plan", () => {
     if (!r.ok) throw new Error(r.error);
     const w = r.value.wrap("/usr/bin/bwrap", ["--x"]);
     expect(w.file).toBe("/sbin/ip");
-    expect(w.args).toEqual(["netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--", "/usr/bin/bwrap", "--x"]);
+    expect(w.args).toEqual(["netns", "exec", r.value.name, "/usr/bin/setpriv", "--reuid=1000", "--regid=1000", "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all", "--no-new-privs", "--", "/usr/bin/bwrap", "--x"]);
   });
 
   it("refuses without setpriv, with either runner, before changing anything on the host", () => {

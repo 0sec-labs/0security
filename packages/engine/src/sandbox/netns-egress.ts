@@ -519,9 +519,9 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
   // When we entered the netns as root via sudo, drop back to the invoking user before starting the program so
   // bubblewrap's user-namespace binds still see the caller's files.
   const wrap = (file: string, args: readonly string[]): { file: string; args: string[] } => {
-    // Always through setpriv: set the invoking user and group, and clear inheritable and ambient capabilities so the program
+    // Always through setpriv: set the invoking user and group, and clear inheritable, ambient and bounding capabilities and set no-new-privs so the program
     // cannot keep CAP_NET_ADMIN (and could not rewrite the namespace's firewall) whichever runner entered the namespace.
-    const drop = [setpriv, `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--", file, ...args];
+    const drop = [setpriv, `--reuid=${uid}`, `--regid=${gid}`, "--clear-groups", "--inh-caps=-all", "--ambient-caps=-all", "--bounding-set=-all", "--no-new-privs", "--", file, ...args];
     if (probe.runner === "sudo" && sudo) return { file: sudo, args: ["-n", ipBin, "netns", "exec", name, ...drop] };
     return { file: ipBin, args: ["netns", "exec", name, ...drop] };
   };
