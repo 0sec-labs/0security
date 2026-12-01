@@ -14,6 +14,8 @@ export interface BitbucketHostOptions {
   baseUrl?: string;
   git: (args: string[]) => Promise<string>;
   fetch?: typeof fetch;
+  /** Checked before every write (push, create or update a pull request). A string refuses the write with that text; license-agnostic. */
+  pausedReason?: () => string | null;
 }
 type Json = Record<string, any>;
 const slug = /^(?!\.{1,2}$)[A-Za-z0-9._~-]{1,200}$/;
@@ -58,7 +60,12 @@ export class BitbucketHost implements Host {
   isValidRepo(value: string): boolean { const parts = value.split("/"); return parts.length === 2 && parts.every(part => slug.test(part)); }
   async currentRepo(): Promise<string> { return `${this.options.owner}/${this.options.repo}`; }
   private prPath(number?: number): string { return `${this.options.platform === "bitbucket-cloud" ? "pullrequests" : "pull-requests"}${number === undefined ? "" : `/${id(number)}`}`; }
+  private refuseWrite(): void {
+    const reason = this.options.pausedReason?.();
+    if (reason) throw new Error(reason);
+  }
   private async json(method: string, path: string, body?: Json): Promise<Json> {
+    if (method !== "GET") this.refuseWrite();
     const url = new URL(path, `${this.root}/`);
     if (url.origin !== new URL(this.root).origin || !url.pathname.startsWith(`${new URL(this.root).pathname}/`)) throw new Error("Refusing a Bitbucket request outside this repository.");
     try {
@@ -174,6 +181,7 @@ export class BitbucketHost implements Host {
   }
   async pushBranch(value: string): Promise<void> {
     branch(value);
+    this.refuseWrite();
     await this.options.git(["-c", "http.followRedirects=false", "-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null", "push", "--force-with-lease", "--set-upstream", "origin", `refs/heads/${value}:refs/heads/${value}`]);
   }
   issues(): IssueTracker { return unsupported(); }
