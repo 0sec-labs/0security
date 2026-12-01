@@ -99,7 +99,7 @@ describe("egress netns command plan", () => {
     for (const a of adds) expect(a).toContain(`--comment ${name}`);
     f.calls.length = 0;
     r.value.destroy();
-    expect(f.calls.map(c => c.replace(/ --comment \S+/, "").replace(/0e[hp]\w+/, "VETH"))).toEqual([
+    expect(f.calls.slice(0, 6).map(c => c.replace(/ --comment \S+/, "").replace(/0e[hp]\w+/, "VETH"))).toEqual([
       "/sbin/iptables -t nat -D POSTROUTING -s 10.76.128.0/30 ! -d 10.76.128.0/30 -m comment -j MASQUERADE",
       "/sbin/iptables -D FORWARD -o VETH -m comment -j ACCEPT",
       "/sbin/iptables -D FORWARD -i VETH -m comment -j ACCEPT",
@@ -270,6 +270,25 @@ describe("ip_forward after a crash", () => {
     const f = fake({ netnsList: "0sec-egr-4242-aa11bb-f0\n0sec-egr-4343-cc22dd-f1\n" });
     sweep(f, pid => pid === 4343);
     expect(f.calls.some(c => c.includes("ip_forward"))).toBe(false);
+  });
+
+  it("keeps the dead run's namespace as the record while another run lives, and the last run out restores ip_forward", () => {
+    const f = fake({ netnsList: "0sec-egr-4242-aa11bb-f0\n0sec-egr-4343-cc22dd-f1\n" });
+    expect(sweep(f, pid => pid === 4343)).toEqual([]);
+    expect(f.calls.some(c => c === "/sbin/ip netns delete 0sec-egr-4242-aa11bb-f0")).toBe(false);
+    // the other run (alive in the first sweep) finishes; its teardown sweeps once nothing else holds the value
+    const g = fake({ netnsList: "0sec-egr-4242-aa11bb-f0\n" });
+    expect(sweep(g)).toEqual(["0sec-egr-4242-aa11bb-f0"]);
+    expect(g.calls.some(c => c === "/sbin/sysctl -w net.ipv4.ip_forward=0")).toBe(true);
+  });
+
+  it("a run's teardown sweeps once it is the last holder in the process", () => {
+    const f = fake({ forward: "1" });
+    const r = create(f);
+    if (!r.ok) throw new Error(r.error);
+    f.calls.length = 0;
+    r.value.destroy();
+    expect(f.calls.filter(c => c === "/sbin/ip netns list")).toHaveLength(1);
   });
 
   it("leaves ip_forward alone while this process holds it", () => {

@@ -317,16 +317,20 @@ export function sweepStaleEgressNetns(options: Pick<CreateEgressNetnsOptions, "p
     }
   }
   for (const r of rules) priv(iptables!, [...r.table, "-D", ...r.spec.slice(1)]);
+  // A killed run never restored ip_forward. Put it back to what the run recorded once no other run holds it. While one
+  // does, the dead run's (now empty) namespace stays as the record of the original value, and the last run to finish
+  // sweeps again (see teardown), so the value is not lost.
+  const hold = live.size > 0 || forward.holders > 0;
+  const kept = new Set<string>();
   for (const name of names) {
     priv(ipBin, ["link", "delete", vethNames(name).host]);
+    if (hold && NAME_RE.exec(name)?.[2] === "0") { kept.add(name); continue; }
     priv(ipBin, ["netns", "delete", name]);
   }
-  // A killed run never restored ip_forward. Put it back to what the run recorded, unless another run (here or in another
-  // process) still holds it; that run's own teardown cannot know the original value, so it is left as is and documented.
   const sysctl = bin("sysctl");
   const foundOff = [...names].some(n => NAME_RE.exec(n)?.[2] === "0");
-  if (sysctl && foundOff && live.size === 0 && forward.holders === 0) priv(sysctl, ["-w", "net.ipv4.ip_forward=0"]);
-  return [...names].sort();
+  if (sysctl && foundOff && !hold) priv(sysctl, ["-w", "net.ipv4.ip_forward=0"]);
+  return [...names].filter(n => !kept.has(n)).sort();
 }
 
 /** Build a netns whose OUTPUT chain allows only the given endpoints (plus loopback and established replies). */
@@ -416,6 +420,11 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
     if (--forward.holders === 0 && forward.prev === "0") priv(sysctlBin, ["-w", "net.ipv4.ip_forward=0"]);
     if (forward.holders === 0) forward.prev = null;
   };
+  // Last run out of this process: pick up a record a sweep had to keep because this run was still alive.
+  const sweepAfterLast = (): void => {
+    if (forward.holders !== 0) return;
+    try { sweepStaleEgressNetns({ probe, env: options.env, exec: options.exec, bins: options.bins }); } catch { /* best effort */ }
+  };
 
   const blocks: number[] = [];
   let gateway = ""; let peer = "";
@@ -430,12 +439,14 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
   const teardown = (): void => {
     if (torn) return;
     torn = true;
+    const forwardWasHeld = forwardHeld;
     liveNetns.delete(teardown);
     deleteHostRules();
     releaseForward();
     priv(ipBin, ["link", "delete", vethHost]);
     priv(ipBin, ["netns", "delete", name]);
     for (const b of blocks) reservedBlocks.delete(b);
+    if (forwardWasHeld) sweepAfterLast();
   };
   const fail = (e: { ok: false; error: string }): { ok: false; error: string } => { teardown(); return e; };
 
