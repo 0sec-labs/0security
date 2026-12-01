@@ -24,8 +24,10 @@ import { getSkillById, isAgentSkillAllowed } from "../skills/index.js";
 import { estimateCost } from "../cost.js";
 import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
 import { eventBus } from "../../events/bus.js";
+import { FindingHookRegistry, findingPersistence } from "../finding-hooks.js";
+import { loopFindingHooks } from "../finding-hooks/loop-ingest.js";
 import { diag } from "../../diagnostics/channel.js";
-import { reduceCoordinatorState, superviseCoordinator, formatFindingTailLine, type CoordinatorState, type CoordinatorIntervention } from "../coordinator-rails.js";
+import { reduceCoordinatorState, superviseCoordinator, type CoordinatorState, type CoordinatorIntervention } from "../coordinator-rails.js";
 import { sendOperatorMessage, type MessagingRuntime } from "../agent-messaging.js";
 import { toolCallPreview } from "../tool-preview.js";
 import { newCorrelationId, buildToolCallLogEntry, buildToolCallsPayload, type ToolCallLogEntry } from "../action-log.js";
@@ -728,111 +730,33 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     return pending.length > 0;
   } : undefined;
 
+  // Loop-level finding hooks (bus event, shadow journal, caller sink, findings tail) run on their own registry
+  // right after the `finding` tool result; the executor owns the in-tool hooks (executed PoC, loot).
+  const loopFindingHookRegistry = new FindingHookRegistry();
+  loopFindingHookRegistry.registerAll(loopFindingHooks({
+    suppressFindingEvents: config.suppressFindingEvents, shadowJournal, onFindingSaved, onEvent,
+    coordinatorRailsEnabled, turn: () => state.turnCount,
+  }));
+
   async function publishSavedFinding(
     call: ToolCall, toolResult: ToolResult,
   ): Promise<void> {
       if (call.name === "finding" && !call.arguments?.id && toolResult.success) {
         const f = toolResult.output as Record<string, unknown> | undefined;
         const input = call.arguments ?? {};
-        const confidence =
-          typeof input.confidence === "number" && Number.isFinite(input.confidence)
-            ? input.confidence
-            : undefined;
-        if (!config.suppressFindingEvents && f?.message === "Finding saved") eventBus.emit("finding_ingested", {
-          finding_id: typeof f?.id === "string" ? f.id : typeof f?.findingId === "string" ? f.findingId : undefined,
-          severity: typeof input.severity === "string" ? input.severity : undefined,
-          title: typeof input.title === "string" ? input.title : undefined,
-          description: typeof input.description === "string" ? input.description : undefined,
-          category: typeof input.category === "string" ? input.category : undefined,
-          confidence,
-          evidence_request:
-            typeof input.evidence_request === "string" && input.evidence_request.trim()
-              ? input.evidence_request
-              : undefined,
-          evidence_response:
-            typeof input.evidence_response === "string" && input.evidence_response.trim()
-              ? input.evidence_response
-              : undefined,
-          evidence_analysis:
-            typeof input.evidence_analysis === "string" && input.evidence_analysis.trim()
-              ? input.evidence_analysis
-              : undefined,
-          source_path:
-            typeof input.source_path === "string" && input.source_path.trim()
-              ? input.source_path
-              : undefined,
-          source_start_line:
-            typeof input.source_start_line === "number" && Number.isInteger(input.source_start_line)
-              ? input.source_start_line
-              : undefined,
-          source_end_line:
-            typeof input.source_end_line === "number" && Number.isInteger(input.source_end_line)
-              ? input.source_end_line
-              : undefined,
-          poc_steps:
-            typeof input.poc_steps === "string" && input.poc_steps.trim()
-              ? input.poc_steps
-              : undefined,
-          verification_spec:
-            typeof input.verification_spec === "string" && input.verification_spec.trim()
-              ? input.verification_spec
-              : undefined,
-        });
-        // Shadow journal: record the finding (#494) as a first-class entry so
-        // a rehydrated context sees confirmed findings without replaying the
-        // whole tool stream.
-        shadowJournal.append({
-          kind: "finding",
-          finding: { ...(f ?? {}), ...input },
-        });
-
-        // 0#771/#773 — cross-target `credential_shared` emit is now wired
-        // (opt-in) at the loot-harvest site: when `config.trustGraph` is set, a
-        // newly-harvested value whose hash matches a prior scan's credential
-        // from a DIFFERENT source target emits a `credential_shared` entry via
-        // `trustGraph.noteHarvest` (see the harvest block below). It hangs off
-        // the durable store rather than finding because the reuse signal is
-        // the recovered VALUE, not the finding shape. No-op when trustGraph is
-        // not opted in, so this single-target finding path is unchanged.
-
-        // ── Accepted finding callback + inline validation (#554) ──
-        // First expose the actual persisted finding (not the agent's proposed
-        // tool arguments) to optional sinks. Then, for high/critical findings,
-        // run the cheap deterministic oracle and feed the verdict back so the
-        // agent stops piling on a confirmed lead — or knows not to assume
-        // success on an unconfirmed one. The callback fires only for a new
-        // saved record; a dedup merge is skipped. Inline errors remain
-        // inconclusive, never false-positive.
-        const saveMsg = typeof f?.message === "string" ? f.message : "";
+        // The hooks fire only for a new saved record (a dedup merge is skipped); a merge is still journaled.
         const findingId = typeof f?.findingId === "string" ? f.findingId : undefined;
         const saved =
-          saveMsg === "Finding saved" && findingId
+          f?.message === "Finding saved" && findingId
             ? toolCtx.findings.find((x) => x.id === findingId)
             : undefined;
         if (saved) {
-          try {
-            await onFindingSaved?.(saved);
-          } catch {
-            // External sinks must not make a successfully-saved local finding fail.
-          }
-          // Live findings tail (data path for a `tail -f findings.md`-style
-          // view). Additive + non-blocking: gated on the coordinator-rails flag,
-          // emits one sanitized single-line summary through `onEvent` as each
-          // finding lands. Best-effort — a formatter error never fails the save.
-          if (coordinatorRailsEnabled) {
-            try {
-              const tailLine = formatFindingTailLine(saved);
-              if (tailLine) {
-                onEvent?.("findings_tail", {
-                  turn: state.turnCount,
-                  findingId: saved.id,
-                  line: tailLine,
-                });
-              }
-            } catch {
-              /* findings tail is best-effort, never blocks the loop */
-            }
-          }
+          await loopFindingHookRegistry.run("saved", {
+            finding: saved, args: input, toolOutput: f ?? {},
+            persisted: findingPersistence(toolCtx, db ?? null), ctx: toolCtx, db: db ?? null,
+          });
+        } else {
+          shadowJournal.append({ kind: "finding", finding: { ...(f ?? {}), ...input } });
         }
       }
   }

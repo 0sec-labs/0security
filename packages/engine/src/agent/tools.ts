@@ -27,7 +27,8 @@ import { readFileSync, statSync, existsSync, writeFileSync, realpathSync, mkdirS
 import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import type { Finding } from "../shared/index.js";
-import { executePocForFinding } from "../executed-poc/run.js";
+import { FindingHookRegistry, findingPersistence, type FindingHook } from "./finding-hooks.js";
+import { builtinFindingHooks } from "./finding-hooks/index.js";
 import type { ToolDefinition, ToolCall, ToolResult, ToolResultMeta, ToolContext } from "./types.js";
 import type { NativeRuntime } from "../runtime/types.js";
 import { runBeforeCommand } from "./before-command.js";
@@ -113,6 +114,16 @@ export class ToolExecutor {
    */
   private _cloudSkillBundle: Map<string, SkillDefinition> | null | undefined;
 
+  /** Post-persist finding hooks (executed PoC, loot, ...). A hook failure is recorded and never fails the save. */
+  private readonly findingHooks = new FindingHookRegistry((hook, error) => this.recordToolHealth({
+    tool: "finding", category: "error", message: `finding hook ${hook.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+  }));
+
+  /** Register an extra post-persist finding hook on this executor (feature wiring and tests). */
+  registerFindingHook(hook: FindingHook): void {
+    this.findingHooks.register(hook);
+  }
+
   private readonly _executionContext = new AsyncLocalStorage<{ correlationId?: string; signal?: AbortSignal; assertAuthority?: () => void }>();
   private get _correlationId(): string | null {
     return this._executionContext.getStore()?.correlationId ?? null;
@@ -181,6 +192,7 @@ export class ToolExecutor {
       this._msgDrainTurn = initialCheckpoint.msgDrainTurn;
       this._msgDrainCount = initialCheckpoint.msgDrainCount;
     }
+    this.findingHooks.registerAll(builtinFindingHooks);
     this._workerTree = ctx.workerTree ?? new AuditWorkerTree(ctx.scanId);
     this._ownsWorkerTree = ctx.workerTree === undefined;
     this._workerFindings = ctx.workerTree ? (ctx.workerFindings ?? ctx.findings) : ctx.findings;
@@ -1085,38 +1097,12 @@ export class ToolExecutor {
     }
     this.ctx.findings.push(finding);
 
-    await this.attemptExecutedPoc(finding);
-
-    // 0#567 — harvest reusable footholds (credentials/tokens/cookies/…)
-    // out of this finding's evidence into the loot ledger so the agent can
-    // chain them into follow-up requests. No-op when the loot
-    // feature is off (ctx.loot undefined). Best-effort: a harvest failure must
-    // never block a finding from being saved.
-    try {
-      this.ctx.loot?.harvestFromFinding(finding);
-    } catch {
-      /* harvesting is best-effort and must not abort finding */
-    }
+    await this.findingHooks.run("saved", {
+      finding, args, persisted: findingPersistence(this.ctx, this.db), ctx: this.ctx, db: this.db,
+      ...(this._executionContext.getStore()?.signal ? { signal: this._executionContext.getStore()!.signal } : {}),
+    });
 
     return { success: true, output: { findingId: finding.id, message: "Finding saved" } };
-  }
-
-  /**
-   * After a high or critical finding is saved, try its PoC in the sandbox and store the outcome next to it. Harness
-   * code only: the model cannot call this or set the result. Best-effort: a failure here never blocks the save.
-   */
-  private async attemptExecutedPoc(finding: Finding): Promise<void> {
-    const runtime = this.ctx.executedPoc;
-    const signal = this._executionContext.getStore()?.signal;
-    if (!runtime || !this.db || this.ctx.persistFindings === false) return;
-    try {
-      const record = await executePocForFinding({ finding, folder: this.ctx.scopePath, runtime, ...(signal ? { signal } : {}) });
-      if (!record) return;
-      this.db.setFindingExecutedPoc(finding.id, record);
-      finding.executedPoc = record;
-    } catch {
-      /* the finding stays as saved, with no executed-PoC record */
-    }
   }
 
   private updateFinding(args: Record<string, unknown>): ToolResult {
