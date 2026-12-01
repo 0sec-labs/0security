@@ -33,6 +33,7 @@ function setup(extra: Partial<ConsoleSessionConfig> = {}) {
     resolvedProvider: () => "chatgpt-codex", resolvedModel: () => "primary",
     modelSelection: () => ({ agentModels: { audit: "auto", review: "review" }, singleModel: false, autoRoute: true }),
     workbenchCredentialResolver: () => credentialResolver,
+    workbenchBrokerRoute: () => ({ baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses" as const }),
   } as unknown as LlmApiRuntime;
   const dbPath = join(root, "results.sqlite");
   createIsolatedConsoleSession({ runtime, scanId: "import-fixture", target: "https://target.test", workspaceRoot: root, ...extra } as ConsoleSessionConfig,
@@ -46,7 +47,10 @@ describe("isolated console result import", () => {
     expect(existsSync(dbPath)).toBe(false);
     expect(() => input.onFindings!([{ id: "invalid" } as Finding])).toThrow();
     expect(existsSync(dbPath)).toBe(false);
-    expect(fixture.broker).toHaveBeenCalledWith({ provider: "chatgpt-codex", models: ["primary", "review"], resolveCredentials: credentialResolver });
+    expect(fixture.broker).toHaveBeenCalledWith({
+      provider: "chatgpt-codex", models: ["primary", "review"], resolveCredentials: credentialResolver,
+      baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses",
+    });
     expect(credentialResolver).not.toHaveBeenCalled();
     expect(input.config).not.toHaveProperty("runtime");
     expect(JSON.stringify(input)).not.toContain("host-only-fixture-token");

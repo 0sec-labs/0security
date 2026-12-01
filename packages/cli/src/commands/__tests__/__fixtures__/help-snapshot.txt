@@ -722,8 +722,8 @@ Options:
   --state <directory>                  Private VM state directory (defaults to ~/.0/workbench)
   --workspace <directory>              Explicit workspace mount; otherwise each invocation mounts
                                        its current directory
-  --provider <id>                      Grant chatgpt-codex requests through the host provider
-                                       broker; credentials stay on the host
+  --provider <id>                      Grant a host-brokered provider; credentials stay on the host
+                                       (see doctor workbench providers)
   --github                             Unsupported: GitHub credential forwarding is refused
   --no-github                          Revoke the GitHub token grant
   --cpus <count>                       Guest virtual CPUs

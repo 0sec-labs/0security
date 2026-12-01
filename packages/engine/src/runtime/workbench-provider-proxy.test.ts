@@ -54,7 +54,7 @@ describe("admitted guest provider adapter", () => {
       const runtime = new LlmApiRuntime({ type: "api", timeout: 5000, env: environment(url) });
       expect(await runtime.isAvailable()).toBe(true);
       expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
-      expect(() => runtime.workbenchCredentialResolver()).toThrow("captured chatgpt-codex account");
+      expect(() => runtime.workbenchCredentialResolver()).toThrow("captured provider credential");
       expect(runtime.accessibleProviders()).toEqual(["chatgpt-codex"]);
       const result = await runtime.executeNative("Reply briefly.", [{ role: "user", content: [{ type: "text", text: "Hello" }] }], []);
       expect(result.stopReason).toBe("end_turn");
@@ -79,6 +79,6 @@ describe("admitted guest provider adapter", () => {
     for (const url of ["http://attacker.invalid/provider/request", "http://127.0.0.1:43210/arbitrary", "http://user:pass@127.0.0.1:43210/provider/request"]) {
       expect(() => new LlmApiRuntime({ type: "api", timeout: 5000, env: environment(url) })).toThrow("fixed guest loopback");
     }
-    expect(() => new LlmApiRuntime({ type: "api", timeout: 5000, provider: "openai", env: environment() })).toThrow("no fallback");
+    expect(() => new LlmApiRuntime({ type: "api", timeout: 5000, provider: "openai", env: environment() })).toThrow("must match the host grant");
   });
 });

@@ -192,7 +192,7 @@ export async function postWithRetry(
       // provider config / ZERO_* env), never user/attacker input; same
       // trusted endpoint the client already POSTed to, now wrapped in retry.
       // foxguard: ignore[js/no-ssrf]
-      res = this.grantedProviderTransport ? await this.grantedProviderTransport.request({ provider: "chatgpt-codex", model: this.model, body }, signal) : this.workbenchProviderProxy ? await fetch(this.workbenchProviderProxy.url, {
+      res = this.grantedProviderTransport ? await this.grantedProviderTransport.request({ provider: this.provider, model: this.model, body }, signal) : this.workbenchProviderProxy ? await fetch(this.workbenchProviderProxy.url, {
         method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ provider: this.provider, model: this.model, body }), signal,
       }) : await modelFetch(this.buildUrl(), {
