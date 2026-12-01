@@ -74,8 +74,12 @@ describe("helpers", () => {
     expect(isSignedWebhookExemption(`/api/webhooks/trigger/${ID}`)).toBe(true);
     expect(isSignedWebhookExemption("/api/console/sentinels")).toBe(false);
   });
-  it("keys deliveries by the sender's id, else by the exact body", () => {
+  it("keys signed deliveries by the signed bytes and GitLab ones by the sender's id, else by the exact body", () => {
     expect(deliveryKey({ "x-gitlab-event-uuid": "abcdefgh-1234" }, Buffer.from("a"))).toBe("id-abcdefgh-1234");
+    // The id headers are not signed: an HMAC delivery is keyed on what the signature covers, whatever id it carries.
+    for (const scheme of ["github", "bitbucket"] as const) expect(deliveryKey({ "x-github-delivery": "aaaaaaaa-1", "x-request-uuid": "bbbbbbbb-1" }, Buffer.from("a"), scheme)).toBe(deliveryKey({ "x-github-delivery": "cccccccc-2" }, Buffer.from("a"), scheme));
+    expect(deliveryKey({ "x-0-delivery": "dddddddd-1", "x-0-timestamp": "1700000000" }, Buffer.from("a"), "own")).toBe(deliveryKey({ "x-0-delivery": "eeeeeeee-2", "x-0-timestamp": "1700000000" }, Buffer.from("a"), "own"));
+    expect(deliveryKey({ "x-0-timestamp": "1700000000" }, Buffer.from("a"), "own")).not.toBe(deliveryKey({ "x-0-timestamp": "1700000001" }, Buffer.from("a"), "own"));
     expect(deliveryKey({}, Buffer.from("a"))).toBe(deliveryKey({}, Buffer.from("a")));
     expect(deliveryKey({}, Buffer.from("a"))).not.toBe(deliveryKey({}, Buffer.from("b")));
     expect(deliveryKey({ "x-0-delivery": "no spaces allowed here" }, Buffer.from("a"))).toMatch(/^body-/);
@@ -119,7 +123,7 @@ describe("receiver", () => {
     const body = JSON.stringify({ message: "deploy done", ref: "main" });
     expect((await f.own(body, { "x-0-delivery": "delivery-0001" })).status).toBe(202);
     await f.receiver.settled();
-    expect(f.delivered).toEqual([{ id: ID, key: "id-delivery-0001", fields: { event: "webhook called", sender: "own", message: "deploy done", ref: "main" }, payload: { message: "deploy done", ref: "main" } }]);
+    expect(f.delivered).toEqual([{ id: ID, key: expect.stringMatching(/^signed-[0-9a-f]{64}$/), fields: { event: "webhook called", sender: "own", message: "deploy done", ref: "main" }, payload: { message: "deploy done", ref: "main" } }]);
     // The same delivery id again is acknowledged and ignored.
     expect((await f.own(body, { "x-0-delivery": "delivery-0001" })).status).toBe(202);
     await f.receiver.settled();
@@ -128,11 +132,23 @@ describe("receiver", () => {
   it("accepts GitHub, Bitbucket and GitLab style calls with the same secret", async () => {
     const f = await fixture();
     const body = '{"message":"hi"}';
+    const other = '{"message":"hi again"}';
     expect((await f.post(body, { "x-hub-signature-256": `sha256=${hex(body, f.secret)}`, "x-github-delivery": "gh-delivery-1" })).status).toBe(202);
-    expect((await f.post(body, { "x-hub-signature": `sha256=${hex(body, f.secret)}`, "x-request-uuid": "bb-delivery-1" })).status).toBe(202);
+    expect((await f.post(other, { "x-hub-signature": `sha256=${hex(other, f.secret)}`, "x-request-uuid": "bb-delivery-1" })).status).toBe(202);
     expect((await f.post(body, { "x-gitlab-token": f.secret, "x-gitlab-event-uuid": "gl-delivery-1" })).status).toBe(202);
     await f.receiver.settled();
     expect(f.delivered.map(item => item.fields["sender"])).toEqual(["github", "bitbucket", "gitlab"]);
+  });
+  it("a captured signed delivery sent again under a new delivery id does not start the trigger again", async () => {
+    const f = await fixture();
+    const body = '{"message":"once"}';
+    const hub = `sha256=${hex(body, f.secret)}`;
+    expect((await f.post(body, { "x-hub-signature-256": hub, "x-github-delivery": "gh-delivery-1" })).status).toBe(202);
+    expect((await f.post(body, { "x-hub-signature-256": hub, "x-github-delivery": "gh-delivery-2" })).status).toBe(202);
+    expect((await f.post(body, { "x-hub-signature": hub, "x-request-uuid": "bb-delivery-9" })).status).toBe(202);
+    expect((await f.own(body, { "x-0-delivery": "own-delivery-1" })).status).toBe(202);
+    await f.receiver.settled();
+    expect(f.delivered.map(item => item.fields["sender"])).toEqual(["github", "own"]);
   });
   it("replays of a signed body without a delivery id are dropped, a different body is not", async () => {
     const f = await fixture();
