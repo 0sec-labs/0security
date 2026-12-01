@@ -2609,6 +2609,10 @@ fn is_sanitizer_call(node: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
     })
 }
 
+pub(crate) fn xxe_creation_unhardened(creation: Node<'_>, source: &str) -> bool {
+    guards::xxe_creation_unhardened(creation, source)
+}
+
 /// True when an `execute(...)` call can plausibly be `Statement.execute`.
 ///
 /// `execute` is also the name of `Executor.execute(Runnable)`, Struts

@@ -100,6 +100,22 @@ test("scan reports the pull request's own commit when the checkout is a merge co
   assert.equal(readFileSync(join(out, "scan.commit"), "utf8").trim(), explicit);
 });
 
+test("scan warns when the checkout lacks the base branch's tip, and stays quiet on a merge checkout", () => {
+  const env = (c) => ({ PATH: `${c.bin}:${process.env.PATH}`, FAKE_LOG: c.log, ZEROCI_BASE_BRANCH: "main", ZEROCI_OUT_DIR: join(c.root, "out") });
+  const merged = checkout({ merge: true });
+  assert.ok(!run(scan, env(merged), merged.work).stderr.includes("does not contain origin/main"));
+  const plain = checkout();
+  assert.ok(!run(scan, env(plain), plain.work).stderr.includes("does not contain origin/main"));
+  // The base branch moves on after the branch point.
+  const origin = join(plain.root, "origin");
+  writeFileSync(join(origin, "c.txt"), "c\n");
+  git(origin, "add", ".");
+  git(origin, "commit", "-q", "-m", "main moved on");
+  const moved = run(scan, env(plain), plain.work);
+  assert.equal(moved.status, 0, moved.stderr);
+  assert.match(moved.stderr, /does not contain origin\/main/);
+});
+
 test("scan refuses unsafe settings before it runs anything", () => {
   const c = checkout();
   const env = { PATH: `${c.bin}:${process.env.PATH}`, FAKE_LOG: c.log, ZEROCI_OUT_DIR: join(c.root, "out") };
@@ -141,6 +157,17 @@ test("publish sends the report for the recorded commit", () => {
   const dc = published(good, { BITBUCKET_TOKEN: "t".repeat(20), ZEROCI_UPLOAD_TO: "bitbucket-dc", ZEROCI_REPO: "PROJ/repo", BITBUCKET_URL: "https://bitbucket.example.com" });
   assert.match(dc.log, /--to bitbucket-dc .* --repo PROJ\/repo --url https:\/\/bitbucket.example.com/);
   assert.ok(!cloud.result.stdout.includes("t".repeat(20)) && !cloud.result.stderr.includes("t".repeat(20)));
+});
+
+test("publish passes a report id, and refuses one with unsafe characters", () => {
+  const named = published(good, { BITBUCKET_TOKEN: "t".repeat(20), ZEROCI_REPO: "ws/repo", ZEROCI_REPORT_ID: "my-pipeline_1.0" });
+  assert.match(named.log, /--repo ws\/repo --report-id my-pipeline_1\.0/);
+  assert.ok(!published(good, { BITBUCKET_TOKEN: "t".repeat(20) }).log.includes("--report-id"));
+  for (const bad of ["a b", "x;y", "-x/..", "a".repeat(101)]) {
+    const result = published(good, { BITBUCKET_TOKEN: "t".repeat(20), ZEROCI_REPORT_ID: bad });
+    assert.equal(result.result.status, 2, bad);
+    assert.equal(result.log, "");
+  }
 });
 
 test("publish exits with the scan's result, and 3 (partial) passes", () => {

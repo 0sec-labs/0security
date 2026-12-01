@@ -62,14 +62,22 @@ describe("runVerify confidence and claim match", () => {
 });
 
 describe("runVerify", () => {
-  it("stops new verification and variant threads when the base receipt is unavailable", async () => {
-    const h = harness([cand("a"), cand("b")], m => block({ finding: idIn(m), verdict: "true-positive", reasoning: "src/a.ts:3" }), { costs: [undefined] });
-    h.deps.variants = { variantsOf: () => [], saveRootCause: () => {}, saveVariant: () => "new", markFixedPendingMerge: () => {} };
-    const report = await runVerify([], options({ budget: "0.5" }), h.deps);
-    expect(h.caps).toHaveLength(1);
-    expect(report.costUsd).toBeNull();
-    expect(report.stoppedReason).toMatch(/receipt unavailable/);
-    expect(report.items[1]!.result).toBe("skipped");
+  it("keeps going when a receipt is missing, counting that thread at its ceiling", async () => {
+    const h = harness([cand("a"), cand("b"), cand("c")], m => block({ finding: idIn(m), verdict: "uncertain", reasoning: "r" }), { costs: [undefined, 0.1, 0.1] });
+    const report = await runVerify([], options({ budget: "1", perFinding: "0.3" }), h.deps);
+    expect(h.caps).toHaveLength(3);
+    expect(report.stoppedReason).toBeUndefined();
+    expect(report.unpricedThreads).toBe(1);
+    expect(report.costUsd).toBeCloseTo(0.5);
+    expect(renderVerifyReport(report)).toMatch(/upper bound: 1 thread returned no cost receipt/);
+  });
+
+  it("still enforces the budget when every receipt is missing", async () => {
+    const h = harness([cand("a"), cand("b"), cand("c"), cand("d")], m => block({ finding: idIn(m), verdict: "uncertain", reasoning: "r" }), { costs: [undefined, undefined, undefined, undefined] });
+    const report = await runVerify([], options({ budget: "0.6", perFinding: "0.3" }), h.deps);
+    expect(h.caps).toHaveLength(2);
+    expect(report.costUsd).toBeCloseTo(0.6);
+    expect(report.stoppedReason).toBeDefined();
   });
 
   it.each([false, true])("bounds variant hunts by the global remaining receipt budget (unknown=%s)", async unknown => {
@@ -78,9 +86,17 @@ describe("runVerify", () => {
     const report = await runVerify([], options({ budget: "0.5" }), h.deps);
     expect(h.caps).toHaveLength(3);
     expect(h.caps[2]).toBeCloseTo(0.3);
-    expect(report.costUsd).toBe(unknown ? null : 0.5);
+    expect(report.costUsd).toBeCloseTo(0.5);
     expect(report.tokens).toBe(45);
-    expect(report.items[1]!.variants!.error).toMatch(unknown ? /receipt unavailable/ : /budget exhausted/);
+    expect(report.items[1]!.variants!.error).toMatch(/budget exhausted/);
+  });
+
+  it("finds findings by the scan id the report prints, not only by the thread id", async () => {
+    const h = harness([cand("a", { scanId: "thread-1", ledgerScan: "scan-ac0ea6f6" }), cand("b", { scanId: "thread-2", ledgerScan: "scan-ffffffff" })], m => block({ finding: idIn(m), verdict: "uncertain", reasoning: "r" }));
+    const byLedger = await runVerify([], options({ scan: "scan-ac0e", dryRun: true }), h.deps);
+    expect(byLedger.items.map(i => i.finding)).toEqual(["a"]);
+    const byThread = await runVerify([], options({ scan: "thread-2", dryRun: true }), h.deps);
+    expect(byThread.items.map(i => i.finding)).toEqual(["b"]);
   });
 
   it("stores a verdict per finding by id and leaves severity and status alone", async () => {
