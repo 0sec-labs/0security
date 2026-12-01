@@ -5,6 +5,7 @@
 import { isEntryPointKind, planBatches, UNIT_KINDS, type Inventory, type InventoryUnit } from "@0/engine";
 import type { ScanTierInfo } from "@0/engine/shared";
 import { shouldBatch } from "./scan-batched.js";
+import { estimateTriage, triagePlanLines, type TriageEstimate } from "./scan-triage.js";
 import { coverageFacts, coverageLines, coverageVerdict, type CoverageFacts } from "./scan-coverage-gate.js";
 
 /** About $0.28 for 8 batches of one fixture (docs/design/benchmark.md, batched scans on medium-app): $0.035 a batch. */
@@ -67,9 +68,11 @@ export interface ScanPlan {
   ownership?: Array<{ owners: string[]; batches: number }>;
   /** The tier map's decision, when a tier map applies; a skipped or pre-pass-only tier means no model would run. */
   tier?: ScanTierInfo;
+  /** With `--triage`: the cost of the scoring pass, its own line apart from the scan estimate and its own cap. */
+  triage?: TriageEstimate;
 }
 
-export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo; minCoverage?: number }
+export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo; minCoverage?: number; triageBudgetUsd?: number }
 
 /** The module map of a plan: files, entry points and batches per module. Empty when the plan was not split by module. */
 export function moduleRows(batches: ReadonlyArray<{ module?: string; units: readonly InventoryUnit[] }>): ModuleRow[] {
@@ -122,6 +125,7 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
     ...(modules.length > 1 ? { modules } : {}),
     ...(options.ownersOf ? { ownership: [...ownership.values()] } : {}),
     ...(options.tier ? { tier: options.tier } : {}),
+    ...(options.triageBudgetUsd !== undefined && wouldBatch ? { triage: estimateTriage(inventory.units.length, options.triageBudgetUsd) } : {}),
   };
 }
 
@@ -150,6 +154,7 @@ export function planText(plan: ScanPlan): string {
       plan.estimate.basis,
     );
   }
+  if (plan.triage) lines.push(...triagePlanLines(plan.triage));
   if (plan.modules) {
     lines.push("", `Modules: ${plan.modules.length}. A batch never mixes two modules.`, ...plan.modules.slice(0, 40).map(row => `  ${row.module}: ${row.files} files, ${row.entryPoints} entry points, ${row.batches} batch${row.batches === 1 ? "" : "es"}`));
     if (plan.modules.length > 40) lines.push(`  ... and ${plan.modules.length - 40} more (the JSON plan lists all)`);

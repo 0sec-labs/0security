@@ -229,6 +229,10 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--known <sarif>` | — | SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several |
 | `--only-new` | — | With --known: leave findings that match a known item out of the report |
 | `--timeout <seconds>` | `3600` | Maximum seconds for the whole scan; what it reviewed so far is reported as partial |
+| `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
+| `--triage-min <n>` | `1` | With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model |
+| `--triage-budget <usd>` | — | With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). If it runs out, units not yet scored are kept |
+| `--triage-skip-high-risk` | — | With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
 | `--computer <id>` | — | Use a registered remote computer |
@@ -272,6 +276,24 @@ To see what a scan involves before you run it, use `--plan`. It lists the entry 
 ```bash
 0security scan ~/code/app --plan
 ```
+
+#### Triage: rank units with a cheap model (opt in)
+
+On a large repository, `--triage [model]` adds a scoring pass before the full scan. A small model reads, for each unit, its kind, path, size, a few lines of its head and the pre-pass leads that sit in its files (cut to 250 tokens a unit, with delimiters neutralised: unit text is untrusted input) and scores it 0 to 3 for how likely it holds security-relevant code. Units scoring below `--triage-min` (default 1) are skipped; the others are scanned highest score first. It is off by default and only applies to batched scans of a new scan (not `--resume`).
+
+```bash
+0security scan ~/code/app --triage --plan                    # the triage cost is its own line
+0security scan ~/code/app --triage gpt-6-luna --triage-min 2
+0security scan ~/code/app --triage --triage-min 0            # score and reorder only, skip nothing
+```
+
+- The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the model the scan itself would use.
+- Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. If the cap runs out, units not yet scored are kept and scanned.
+- A unit with a pre-pass lead, or of kind `http-route`, `webhook`, `deserialization`, `file-upload` or `exec`, is never skipped, whatever it scores, unless you pass `--triage-skip-high-risk`.
+- If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.
+- Skipped units are written to the coverage ledger as `skipped` with their score and the model (`scan <folder> --coverage` lists them), and the scan prints every decision. `--triage-min 0` undoes the skipping.
+
+**Not benchmarked.** How much triage saves, and how many real findings it costs, has not been measured. Issue #822 will measure it; until then treat skipped units as unreviewed. The `--plan` figure uses assumed small-model prices, not a measurement.
 
 To review a change instead of the whole folder, pass `--diff <ref>`, for example in a pull request job:
 
