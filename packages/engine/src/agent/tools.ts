@@ -1102,17 +1102,6 @@ export class ToolExecutor {
       ...(this._executionContext.getStore()?.signal ? { signal: this._executionContext.getStore()!.signal } : {}),
     });
 
-    // 0#567 — harvest reusable footholds (credentials/tokens/cookies/…)
-    // out of this finding's evidence into the loot ledger so the agent can
-    // chain them into follow-up requests. No-op when the loot
-    // feature is off (ctx.loot undefined). Best-effort: a harvest failure must
-    // never block a finding from being saved.
-    try {
-      this.ctx.loot?.harvestFromFinding(finding);
-    } catch {
-      /* harvesting is best-effort and must not abort finding */
-    }
-
     return { success: true, output: { findingId: finding.id, message: "Finding saved" } };
   }
 
