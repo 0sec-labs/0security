@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { BitbucketClient, type Platform, type PullRequest } from "../client.js";
-import { reviewPullRequest, type ReviewRunner, type ScanResult } from "../review.js";
+import { ReviewPausedError, reviewPullRequest, type ReviewRunner, type ScanResult } from "../review.js";
 import { cloudPr, dcPr, startFakeBitbucket, type FakeBitbucket } from "./fake-bitbucket.js";
 
 const DIFF = [
@@ -183,4 +183,49 @@ describe("client safety", () => {
     expect(() => new BitbucketClient({ platform: "bitbucket-dc", token: "t" })).toThrow("base URL");
   });
 
+});
+
+describe("a review that is paused while it runs writes nothing after the pause", () => {
+  const writes = () => fake!.requests.filter(request => request.method !== "GET");
+  const LAPSED = "bitbucket-native: license expired on 2027-12-01";
+
+  it("pausing during the diff read, before the scan, stops the review before the first write and does not remember the commit", async () => {
+    const { client, pr } = await setup("bitbucket-cloud");
+    const state = memory();
+    let reason: string | null = null;
+    const original = client.diff.bind(client);
+    client.diff = async target => { const result = await original(target); reason = LAPSED; return result; };
+    const runner = runnerOf(() => scan([finding()]));
+    await expect(reviewPullRequest(pr, { client, runner, state, pausedReason: () => reason })).rejects.toBeInstanceOf(ReviewPausedError);
+    expect(writes()).toEqual([]);
+    expect(state.get(`bitbucket-cloud:ws/app#7`)).toBeUndefined();
+  });
+
+  it("pausing during the scan posts no report and no comment", async () => {
+    const { client, pr } = await setup("bitbucket-cloud");
+    let reason: string | null = null;
+    const runner: ReviewRunner = { async scan(target) { reason = LAPSED; return { ...scan([finding()]), sha: target.headSha.padEnd(40, "0") }; } };
+    await expect(reviewPullRequest(pr, { client, runner, state: memory(), pausedReason: () => reason })).rejects.toThrow("expired on 2027-12-01");
+    expect(writes()).toEqual([]);
+    expect(fake!.comments).toEqual([]);
+    expect(fake!.report).toBeUndefined();
+  });
+
+  it("a pause that starts after the report was published stops the comments", async () => {
+    const { client, pr } = await setup("bitbucket-cloud");
+    let reason: string | null = null;
+    const publish = client.publishInsights.bind(client);
+    client.publishInsights = async (...args) => { await publish(...args); reason = LAPSED; };
+    await expect(reviewPullRequest(pr, { client, runner: runnerOf(() => scan([finding()])), state: memory(), pausedReason: () => reason })).rejects.toBeInstanceOf(ReviewPausedError);
+    expect(fake!.comments).toEqual([]);
+  });
+
+  it("without a pause the review is unchanged, and a pause that ends lets the same pull request be reviewed", async () => {
+    const { client, pr } = await setup("bitbucket-cloud");
+    const state = memory();
+    await expect(reviewPullRequest(pr, { client, runner: runnerOf(() => scan([finding()])), state, pausedReason: () => LAPSED })).rejects.toBeInstanceOf(ReviewPausedError);
+    const outcome = await reviewPullRequest(pr, { client, runner: runnerOf(() => scan([finding()])), state, pausedReason: () => null });
+    expect(outcome.status).toBe("reviewed");
+    expect(fake!.comments.length).toBeGreaterThan(0);
+  });
 });

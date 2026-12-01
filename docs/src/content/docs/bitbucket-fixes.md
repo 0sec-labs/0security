@@ -3,6 +3,8 @@ title: Fix findings on Bitbucket
 description: Create and update fix pull requests on Bitbucket Cloud or Data Center with your own git credentials and access token.
 ---
 
+Opening and updating fix pull requests on Bitbucket is part of the paid native Bitbucket integration (the `bitbucket-native` feature of an enterprise license; see [Free and paid](/server-mode/#free-and-paid)). It was free through v0.47.0. Without a key, the command stops before it changes anything and prints a message that names the feature and https://0.security/enterprise/. A key in its 30-day grace keeps working with a warning; past grace the command stops again. The key is checked again before the branch is pushed and before each pull request is created or updated, so a key that lapses during a long fix run opens nothing. Fix pull requests on GitHub, and fixes that stay local, are free. Scanning in Bitbucket Pipelines and uploading Code Insights reports are free too ([Pull request checks](/ci/)).
+
 `0security findings fix` uses the repository's `origin` to select GitHub, Bitbucket Cloud or Bitbucket Data Center. Bitbucket fixes use the REST API directly; they do not need `gh`.
 
 For Bitbucket Cloud, configure your own git credentials with write access and set a repository/workspace access token or OAuth access token that can read and write pull requests:
