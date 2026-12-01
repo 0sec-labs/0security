@@ -16,6 +16,7 @@ import { ScimTokens } from "@/components/scim-tokens";
 
 type WorkspaceMember = { userId: string; displayName: string; role: string; scope?: { repos?: string[]; businessUnits?: string[] } };
 type NewMember = { userId: string; displayName: string; password: string; role: string };
+type Seats = { used: number; allowed: number; source: "free" | "license"; atLimit: boolean };
 type RoleList = { licensed: boolean; roles: Array<{ name: string; assignable: boolean; permissions: string[] }> };
 const roleLabel = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
 const scopeText = (scope: WorkspaceMember["scope"]) => [...(scope?.repos ?? []), ...(scope?.businessUnits ?? []).map(unit => `unit ${unit}`)].join(", ");
@@ -29,10 +30,10 @@ export function TeamSettingsPage() {
   const members = useQuery({
     queryKey,
     enabled: team.enabled && Boolean(team.user),
-    queryFn: async ({ signal }): Promise<{ users: WorkspaceMember[] }> => {
+    queryFn: async ({ signal }): Promise<{ users: WorkspaceMember[]; seats?: Seats }> => {
       const response = await localControlFetch("/api/team/users", { signal });
       if (!response.ok) throw new Error("Could not load team members.");
-      return response.json() as Promise<{ users: WorkspaceMember[] }>;
+      return response.json() as Promise<{ users: WorkspaceMember[]; seats?: Seats }>;
     },
   });
   const roles = useQuery({
@@ -71,7 +72,11 @@ export function TeamSettingsPage() {
       if (!response.ok) {
         // Do not reflect submitted account fields or password into an error.
         if (response.status === 409) throw new Error("Could not save this account. Refresh the member list and try again.");
-        if (response.status === 403) throw new Error("Only the team owner can add teammates.");
+        if (response.status === 403) {
+          // A refusal for the seat cap names the cap and the enterprise page. Its text holds no submitted field.
+          const body = await response.json().catch(() => ({})) as { error?: unknown };
+          throw new Error(typeof body.error === "string" && /seats|users in a team workspace/.test(body.error) ? body.error : "Only the team owner can add teammates.");
+        }
         throw new Error("Could not add this teammate. Check the fields and try again.");
       }
       setPassword(""); setUserId(""); setDisplayName(""); setRole("editor"); setAdding(false);
@@ -101,6 +106,7 @@ export function TeamSettingsPage() {
       </li>)}
       {members.data.users.length === 0 && <li className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><Users className="size-4" />No members found.</li>}
     </ul>}
+    {members.data?.seats && <p className="text-sm text-muted-foreground" data-testid="team-seats">{members.data.seats.used} of {members.data.seats.allowed} seats used{members.data.seats.source === "free" ? " (free edition)" : ""}{members.data.seats.atLimit ? ". Adding more people needs an enterprise license." : ""}</p>}
     {!owner && <p className="text-sm text-muted-foreground">Your team owner manages teammates.</p>}
     {owner && adding && <form className="space-y-4 rounded-[var(--radius-panel,16px)] border-[0.5px] border-[var(--card-hairline)] bg-card p-5" onSubmit={event => { event.preventDefault(); void addMember(); }}>
       <h2 className="text-base font-medium">Add teammate</h2>

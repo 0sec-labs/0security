@@ -12,6 +12,7 @@ vi.mock("@0/enterprise", async (importOriginal) => {
     featureMode: (name: Parameters<typeof real.featureMode>[0], env?: Parameters<typeof real.featureMode>[1], now?: Date, keys?: Parameters<typeof real.featureMode>[3]) => real.featureMode(name, env, now, keys ?? merged()),
     requireFeature: (name: Parameters<typeof real.requireFeature>[0], env?: Parameters<typeof real.requireFeature>[1], now?: Date, keys?: Parameters<typeof real.requireFeature>[3]) => real.requireFeature(name, env, now, keys ?? merged()),
     licenseStatus: (env?: Parameters<typeof real.licenseStatus>[0], now?: Date, keys?: Parameters<typeof real.licenseStatus>[2]) => real.licenseStatus(env, now, keys ?? merged()),
+    teamSeats: (env?: Parameters<typeof real.teamSeats>[0], now?: Date, keys?: Parameters<typeof real.teamSeats>[2]) => real.teamSeats(env, now, keys ?? merged()),
     loadLicense: (env?: Parameters<typeof real.loadLicense>[0], now?: Date, keys?: Parameters<typeof real.loadLicense>[2]) => real.loadLicense(env, now, keys ?? merged()),
   };
 });

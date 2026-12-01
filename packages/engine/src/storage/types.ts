@@ -1,7 +1,4 @@
 // Shared row and option types for the database facade and repositories.
-import { and, or } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
-import * as schema from "./schema.js";
 
 
 // Drizzle infers UUID-shaped text from Node's randomUUID default, while SQLite

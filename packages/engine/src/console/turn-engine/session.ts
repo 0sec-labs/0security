@@ -7,7 +7,7 @@ import { contextOverflow, estimatePromptTokens, maintainContext, outputHeadroom 
 import { diag } from "../../diagnostics/channel.js";
 import { buildOperatorInstructionsBlock, parseSecurityWorkflowInput, type SecurityWorkflow, type TokenUsageForPricing } from "../../shared/index.js";
 import type { NativeContentBlock, NativeMessage, NativeRuntime, NativeRuntimeResult, NativeStreamCallbacks, NativeToolDef } from "../../runtime/types.js";
-import { ToolExecutor, getToolsForRole, getPackToolDefinitions, TOOL_DEFINITIONS } from "../../agent/tools.js";
+import { ToolExecutor, getToolsForRole, getPackToolDefinitions } from "../../agent/tools.js";
 import type { McpToolHost } from "../../agent/mcp-host.js";
 import { toNativeToolDef } from "../../agent/native-tooldef.js";
 import { partitionForToolset, resolveToolset } from "../../agent/toolset.js";

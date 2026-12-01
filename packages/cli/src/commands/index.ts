@@ -14,6 +14,7 @@ export { registerAuditLogCommand } from "./audit-log.js";
 export { registerWorkbenchCommand } from "./workbench.js";
 export { registerWorkflowCommand } from "./workflow.js";
 export { registerTeamCommand } from "./team.js";
+export { registerLicenseCommand } from "./license.js";
 export { registerApiCommand } from "./api.js";
 export { registerSentinelsCommand } from "./sentinels.js";
 export { registerAutomationManageCommands } from "./automation-manage.js";

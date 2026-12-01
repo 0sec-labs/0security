@@ -16,6 +16,7 @@ import { registerFindingsCommand } from "./findings.js";
 import { registerDoctorCommand } from "./doctor.js";
 import { registerDashboardCommand } from "./dashboard.js";
 import { registerTeamCommand } from "./team.js";
+import { registerLicenseCommand } from "./license.js";
 import { registerDbCommand } from "./db.js";
 import { registerWorkflowCommand } from "./workflow.js";
 import { registerApiCommand } from "./api.js";
@@ -50,7 +51,6 @@ import { registerModelsCommand } from "./models.js";
 import { registerGithubCommand } from "./github.js";
 import { registerUsageCommand } from "./usage.js";
 import { registerAuditLogCommand } from "./audit-log.js";
-import { registerLicenseCommand } from "./license.js";
 import { registerScanCommand } from "./scan.js";
 import { registerThreatModelCommand } from "./threat-model.js";
 import { registerCiCommand } from "./ci-init.js";
@@ -88,13 +88,13 @@ export function registerCommandTree(program: Command): void {
   registerUpgradeCommand(program);
   registerDbCommand(program);
   registerConfigCommand(program);
+  registerLicenseCommand(program);
   registerConnectionsCommand(program);
   registerModelsCommand(program);
   registerPolicyCommand(program);
   registerGithubCommand(program);
   registerUsageCommand(program);
   registerAuditLogCommand(program);
-  registerLicenseCommand(program);
   registerWorkbenchCommand(program);
 
   // Skills are a first-class page in the web UI, so they are a first-class group here.

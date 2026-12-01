@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { applySandboxProfile, makeSandboxCache, NETWORK_CANARY, dockerRunArgs, JAVA_VERIFIER_IMAGE, runInSandbox, validateMavenSettingsFile } from "../fix-sandbox.js";
-import { sandboxSpec } from "../fix.js";
 
 describe("Java verification profile", () => {
   it("opts in to a pinned image, online setup and offline verify; preserves explicit tests", () => {

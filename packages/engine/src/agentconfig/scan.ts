@@ -3,7 +3,7 @@
  * Nothing is executed, imported or downloaded, there is no model call and no network use, and the walk stays inside the folder.
  */
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, opendirSync, openSync, readSync, realpathSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { scanInjection } from "./injection.js";
 import { extractMcpServers, scanMcp } from "./mcp.js";
 import type { AgentConfigFinding } from "./rules.js";

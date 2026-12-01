@@ -13,7 +13,7 @@
  *   POST extensions/enable|disable   { name, approve? | confirm? }
  *   POST extensions/remove           { name, confirm }
  */
-import { approvalFor, createExtensionService, McpDraftSource, type ExtensionService, type ExtensionErrorCode, type PreparedInstall, type ExtensionResult as Result } from "@0/engine";
+import { approvalFor, McpDraftSource, type ExtensionService, type ExtensionErrorCode, type PreparedInstall, type ExtensionResult as Result } from "@0/engine";
 import { z } from "zod";
 
 export interface ExtensionReply { status: number; data: unknown }

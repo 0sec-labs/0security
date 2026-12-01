@@ -1,4 +1,4 @@
-import { CapyAttachIcon, CapyDocumentIcon, CapyEyeIcon, CapyGlobeIcon, CapyIssueDashedIcon, CapyPresentationIcon, CapySubagentsIcon, CapyTerminalSparkleIcon, CapyThreadListIcon, type IconComponent } from "@/ui/icons/capy";
+import { CapyAttachIcon, CapyDocumentIcon, CapyEyeIcon, CapyGlobeIcon, CapyIssueDashedIcon, CapySubagentsIcon, CapyTerminalSparkleIcon, CapyThreadListIcon, type IconComponent } from "@/ui/icons/capy";
 import { agentViewId, panelViewKind, panelViewEntity, STATIC_VIEW_IDS, type PanelAgentSummary, type PanelViewId, type PanelViewKind, type StaticViewId } from "./types";
 
 /** `mod` is Cmd on macOS and Ctrl elsewhere; `shift` is always Shift. Keys are lowercase `KeyboardEvent.key` values. */

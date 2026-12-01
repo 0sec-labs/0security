@@ -6,7 +6,7 @@ import { ToolHealthRecordInput } from "./tool-health.js";
 import { drainInbox, newMessageId, sendMessage, type HubMessage } from "../hub/mailbox.js";
 import { BackgroundAgentQueue } from "./background-agent-queue.js";
 import { MAX_DRAINS_PER_TURN, clampOutboundBody, decideAddressing, renderInboundBatch, type MessagingRuntime } from "./agent-messaging.js";
-import { SUBAGENT_PEER_PAGE_SIZE, sanitizeSubagentNote, REPORT_STATUS_TOOL, messagingRuntimeOf, buildSendMessageTool, buildSiblingMessagingBatch, CHECK_MESSAGES_TOOL, type SubagentLifecycleBase, buildSubagentProgress, buildSubagentMessage, type SubagentDeps } from "./tools/subagents.js";
+import { SUBAGENT_PEER_PAGE_SIZE, sanitizeSubagentNote, REPORT_STATUS_TOOL, messagingRuntimeOf, buildSendMessageTool, CHECK_MESSAGES_TOOL, type SubagentLifecycleBase, type SubagentDeps } from "./tools/subagents.js";
 import { CHILD_LOCAL_DISPATCH } from "./tools/subagents.js";
 import { PRIMARY_AGENT_NAME } from "../hub/name-generator.js";
 import { captureWorkspaceIdentity } from "./workspace-identity.js";

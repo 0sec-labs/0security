@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { writeFileAtomic } from "@0/engine/shared";
 import { dirname, join } from "node:path";
 import { homeStateDir } from "@0/engine/shared";

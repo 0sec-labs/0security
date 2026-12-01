@@ -1,4 +1,4 @@
-// Licensed under MIT OR Apache-2.0 (see LICENSING.md). The paid edition replaces the stub files in this folder; see README.md.
+// Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 //
 // Roles are named sets of permissions. The five built-in roles are fixed. A server can add custom roles
 // in its team configuration. Pure functions: no I/O, no network, no license check (the call site checks).

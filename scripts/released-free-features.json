@@ -1,5 +1,5 @@
 {
-  "description": "Features that shipped free in a release and stay free. No file listed under a feature may call a license gate. See LICENSING.md. Adding an entry is cheap; removing or narrowing one is a public change to that promise and needs a changelog entry and a LICENSING.md edit in the same commit.",
+  "description": "Features that shipped free in a release and stay free. No file listed under a feature may call a license gate. The promise is stated in the README of the folder that holds the license gates. Adding an entry is cheap; removing or narrowing one is a public change to that promise and needs a changelog entry and an edit to that README in the same commit.",
   "asOf": "v0.46.0",
   "features": [
     { "id": "scan", "since": "v0.42.0", "summary": "Scans and the CLI scan command", "paths": ["packages/cli/src/commands/scan.ts"] },

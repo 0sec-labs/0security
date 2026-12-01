@@ -10,9 +10,8 @@ Thanks for helping improve 0.
 - Do not submit customer data, credentials, raw target traces, embargoed
   vulnerabilities, or undisclosed exploit material.
 - Discuss broad changes in an issue before writing a large patch.
-- The paid enterprise features are in a separate closed repository. `enterprise/`
-  here holds only the open license check, the free roles and stubs, so changes to
-  it are reviewed like any other code.
+- Do not open pull requests that change `enterprise/`. That directory has its
+  own license (`enterprise/LICENSE`) and takes no outside contributions.
 
 ## Setup
 

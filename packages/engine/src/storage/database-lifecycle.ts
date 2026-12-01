@@ -2,7 +2,6 @@
 import { isBunRuntime, type ShimmedDatabase } from "./wasm-shim.js";
 import { homeStateDir } from "../shared/index.js";
 import { ensureDatabaseDirectory } from "./db-directory.js";
-import { and, or } from "drizzle-orm";
 import { join } from "node:path";
 import { closeSync, existsSync, lstatSync, openSync, readSync, renameSync, rmSync, type Stats } from "node:fs";
 import { acquireDatabaseMaintenance, type DatabaseOwnershipDeps } from "./database-ownership.js";
