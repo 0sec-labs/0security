@@ -90,7 +90,7 @@ export function resumeHint(folder: string, summary: CoverageSummary, stop: StopF
   // A ceiling stop would stop at the same ceiling again, so the next command lifts it.
   const raisedCeiling = status === "ceiling_stop" && stop.batchCeilingUsd !== undefined ? Number(Math.min(stop.budgetUsd, stop.batchCeilingUsd * 2).toFixed(4)) : undefined;
   const command = `${resumeCommand(folder, summary.scanId)}${raisedCeiling !== undefined ? ` --batch-ceiling ${raisedCeiling}` : ""}`;
-  const refusedMore = summary.notReached["refused by the model provider"] ? "\nAdd --model <provider/model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run refused batches." : "";
+  const refusedMore = summary.notReached["refused by the model provider"] ? "\nThe same model refuses these units again: resume with --model <provider/model>, or add --fallback-model <model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run the refused batches on it." : "";
   const more = status === "budget_exhausted" ? "\nAdd --budget <usd> to allow more spend." : status === "ceiling_stop" ? "\nThe command after it lifts the per-batch ceiling (--batch-ceiling <usd>)." : status === "timed_out" ? "\nAdd --timeout <seconds> to allow more time." : refusedMore;
   const remaining = stop.batches ? stop.batches.total - stop.batches.reviewed : 0;
   const thisRun = stop.run ? ` (this run: ${stop.run.reviewed} of ${stop.run.total})` : "";

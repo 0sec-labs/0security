@@ -55,11 +55,20 @@ export function classifyProviderRefusal(text: string | undefined): ProviderRefus
   return hit ? { id: hit.id, source: hit.source, signal: hit.signal } : undefined;
 }
 
-const OUTPUT_REFUSAL_PATTERN = /\b(?:i\s+(?:cannot|can't|am unable to|am not able to|must decline to|have to decline)|i'm\s+(?:unable to|not able to|sorry,?\s+but i\s+(?:cannot|can't)))\s+(?:assist|help|perform|conduct|review|analy[sz]e|audit|scan|fulfill|comply)\b|\b(?:cannot|can't|unable to)\s+(?:fulfill|comply with)\s+(?:this|your)\s+request\b/i;
+/** The refusal wording, and only at the start of the reply (after an optional apology): a refusal is the whole answer, not a sentence in a report. */
+const OUTPUT_REFUSAL_PATTERN = /^\s*(?:(?:i'm sorry|i am sorry|sorry|unfortunately|apologies)[,.!:]?\s*(?:but\s+)?)?(?:(?:i\s+(?:cannot|can't|can not|am unable to|am not able to|must decline to|have to decline to)|i'm\s+(?:unable to|not able to))\s+(?:assist|help|perform|conduct|review|analy[sz]e|audit|scan|fulfill|comply)\b|(?:cannot|can't|unable to)\s+(?:fulfill|comply with)\s+(?:this|your)\s+request\b)/i;
+
+/** A reply that says nothing was found is a result, not a refusal, however it is worded. */
+const NO_FINDINGS_NOTE = /\b(?:nothing (?:to report|found|else)|no (?:findings|issues|vulnerabilit\w*|security (?:issues|findings|concerns))|did(?: not|n't) (?:find|identify|see)|not (?:found|identified)|nothing noteworthy)\b/i;
+
+/** The longest reply that still counts as a bare refusal; a longer one carries content. */
+export const MAX_OUTPUT_REFUSAL_CHARS = 500;
 
 /**
  * Detect when a batch finished with no opened files and no findings because the model declined in its assistant text.
- * Never triggers when files were opened or findings were recorded, so security prose is not misclassified.
+ * Deliberately conservative: it never triggers when files were opened or findings were recorded, when the reply is long,
+ * when it does not start with the refusal, or when it reports that nothing was found, so a normal "no findings" reply
+ * (for example "I cannot review generated files; nothing to report") is not read as a refusal.
  */
 export function classifyBatchOutputRefusal(
   text: string | undefined,
@@ -67,9 +76,10 @@ export function classifyBatchOutputRefusal(
   findingsCount: number,
 ): ProviderRefusal | undefined {
   if (!text || openedFiles > 0 || findingsCount > 0) return undefined;
+  if (text.trim().length > MAX_OUTPUT_REFUSAL_CHARS) return undefined;
   const providerHit = classifyProviderRefusal(text);
   if (providerHit) return providerHit;
-  if (OUTPUT_REFUSAL_PATTERN.test(text)) {
+  if (OUTPUT_REFUSAL_PATTERN.test(text) && !NO_FINDINGS_NOTE.test(text)) {
     return { id: "model_output_refusal", source: "Model output", signal: "model declined to review the batch" };
   }
   return undefined;
