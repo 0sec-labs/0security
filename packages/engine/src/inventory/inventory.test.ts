@@ -204,10 +204,10 @@ describe("planBatches", () => {
 describe("planBatches by module", () => {
   const route = (path: string, i: number) => ({ id: `${path}:${i}`, kind: "http-route" as const, path, startLine: i });
   const moduleOf = (unit: { path: string }) => unit.path.split("/")[0];
-  it("never puts two modules in one batch, in module order, and labels each batch", () => {
+  it("never puts two modules in one batch, entry points before other files across modules, and labels each batch", () => {
     const units = [...[0, 1, 2].map(i => route(`web/A${i}.java`, 1)), ...[0, 1].map(i => route(`core/B${i}.java`, 1)), { id: "o", kind: "other" as const, path: "core/util", files: ["core/util/X.java"] }];
     const batches = planBatches(units, 8, { shardOf: moduleOf });
-    expect(batches.map(batch => [batch.module, batch.units.length])).toEqual([["core", 2], ["core", 1], ["web", 3]]);
+    expect(batches.map(batch => [batch.module, batch.units.length])).toEqual([["core", 2], ["web", 3], ["core", 1]]);
     expect(batches.map(batch => batch.index)).toEqual([0, 1, 2]);
   });
   it("splits a big module at the batch size and keeps every unit exactly once", () => {
@@ -240,5 +240,28 @@ describe("javaModuleResolver", () => {
     expect(javaPackageOf("core/src/main/java/org/example/web/Ctl.java")).toBe("org.example.web");
     expect(javaPackageOf("src/test/java/T.java")).toBe("(default package)");
     expect(javaPackageOf("app.py")).toBeUndefined();
+  });
+});
+
+describe("planBatches priority", () => {
+  const route = (path: string, i: number, kind: "http-route" | "webhook" | "cron" = "http-route") => ({ id: `${path}:${i}`, kind, path, startLine: i });
+  it("puts security-relevant and high-risk batches first so a small budget covers them", () => {
+    const units = [
+      ...Array.from({ length: 4 }, (_, i) => route(`jobs/J${i}.js`, 1, "cron")),
+      ...Array.from({ length: 4 }, (_, i) => route(`api/auth/A${i}.js`, 1)),
+      ...Array.from({ length: 4 }, (_, i) => route(`hooks/H${i}.js`, 1, "webhook")),
+      { id: "o-util", kind: "other" as const, path: "lib/util", files: ["lib/util/x.js"] },
+      { id: "o-auth", kind: "other" as const, path: "lib/session", files: ["lib/session/store.js"] },
+    ];
+    const batches = planBatches(units, 4, { shardOf: unit => unit.path.split("/")[0] });
+    expect(batches.map(batch => batch.index)).toEqual(batches.map((_, i) => i));
+    const order = batches.map(batch => batch.units[0]!.path.split("/")[0]);
+    expect(order.indexOf("jobs")).toBeGreaterThan(order.indexOf("api"));
+    expect(order.indexOf("jobs")).toBeGreaterThan(order.indexOf("hooks"));
+    expect(batches[batches.length - 1]!.units[0]!.id).toBe("o-util");
+  });
+  it("keeps the planned order for batches of equal priority", () => {
+    const units = Array.from({ length: 19 }, (_, i) => route(`f${i}.js`, 1));
+    expect(planBatches(units, 8).flatMap(batch => batch.units.map(unit => unit.id))).toEqual(units.map(unit => unit.id));
   });
 });
