@@ -770,6 +770,6 @@ describe("scan start provider line", () => {
     const { deps, err } = fakes(finishedSnapshot());
     await runScan(folder(), options(), deps);
     const lines = err.filter(line => line.startsWith("model provider:"));
-    expect(lines).toEqual(["model provider: openai, model gpt-6-luna (selected explicitly with ZERO_SELECTED_PROVIDER)"]);
+    expect(lines).toEqual(["model provider: openai, model gpt-6-luna (selected explicitly with ZERO_SELECTED_PROVIDER); resolved from this shell, a console that was already running uses its own settings"]);
   });
 });

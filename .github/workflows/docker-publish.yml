@@ -33,15 +33,17 @@ permissions:
   contents: read
   packages: write
 
-# Queue builds per ref; never cancel an in-progress build. Two failure
-# shapes this avoids (both measured 2026-07-17):
-#   - a condition-SKIPPED workflow_run publish (CI conclusion != success)
-#     occupied the group and CANCELLED a real in-progress build — skips
-#     must never kill builds;
-#   - out-of-order CI completions raced each other to GHCR. Queued
-#     builds complete in order instead of cancelling mid-flight.
+# GitHub keeps at most ONE running and ONE pending run per concurrency group, and a
+# newer pending run cancels the older pending one even with cancel-in-progress false.
+# So the group decides which publishes can be lost:
+#   - one group per release tag: a release publish is never cancelled by the nightly
+#     or by another release, and a re-run of the same tag queues behind it;
+#   - one group for edge (schedule and dispatch): a newer nightly may replace an older
+#     pending one, which is fine because :edge only needs the newest green main commit.
+# cancel-in-progress stays false so a running build is never killed. A publish that is
+# skipped by a failed CI conclusion lands in its own tag group and cannot occupy another.
 concurrency:
-  group: 0-docker-publish-${{ github.ref }}
+  group: 0-docker-publish-${{ github.event_name == 'workflow_run' && format('release-{0}', github.event.workflow_run.head_branch) || 'edge' }}
   cancel-in-progress: false
 
 jobs:
@@ -345,6 +347,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
 
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -435,41 +438,64 @@ jobs:
             esac
           done <<< "${{ steps.meta.outputs.tags }}"
 
-      - name: Create the multi-platform manifest
+      # Nothing mutable moves until the manifest is verified. The manifest is first created
+      # under the :<sha> tag only; :edge, :latest and the version tags are promoted from the
+      # verified digest in the step after the check.
+      - name: Stage the multi-platform manifest under the sha tag
         id: manifest
         working-directory: ${{ runner.temp }}/digests
         env:
           IMAGE: ${{ steps.image.outputs.name }}
+          SHA_TAG: ${{ steps.source.outputs.short_sha }}
         run: |
           set -euo pipefail
           count="$(find . -maxdepth 1 -type f | wc -l)"
           [ "$count" = 2 ] || { echo "::error::Expected one digest per platform (amd64, arm64); found $count"; exit 1; }
-          tag_args=()
-          while IFS= read -r tag; do
-            [ -n "$tag" ] && tag_args+=(-t "$tag")
-          done <<< "${{ steps.meta.outputs.tags }}"
-          # shellcheck disable=SC2046
-          docker buildx imagetools create "${tag_args[@]}" $(printf "$IMAGE@sha256:%s " *)
-          first_tag="$(head -n1 <<< "${{ steps.meta.outputs.tags }}")"
-          digest="$(docker buildx imagetools inspect "$first_tag" --format '{{json .Manifest}}' | jq -r .digest)"
+          refs=()
+          for f in *; do
+            printf '%s' "$f" | grep -Eq '^[0-9a-f]{64}$' || { echo "::error::Unexpected digest file name: $f"; exit 1; }
+            refs+=("$IMAGE@sha256:$f")
+          done
+          docker buildx imagetools create -t "$IMAGE:$SHA_TAG" "${refs[@]}"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$SHA_TAG" --format '{{json .Manifest}}' | jq -r .digest)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-      # The check that was missing when the image shipped amd64-only: every pushed tag must
-      # list BOTH platforms, so an Apple Silicon pull cannot fail with "no matching manifest".
-      - name: Verify every tag lists linux/amd64 and linux/arm64
+      # The check that was missing when the image shipped amd64-only: the staged manifest must
+      # list exactly one linux/amd64 and one linux/arm64 image, so an Apple Silicon pull cannot
+      # fail with "no matching manifest". It runs BEFORE any moving tag is pushed.
+      - name: Verify the staged manifest lists linux/amd64 and linux/arm64
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           set -euo pipefail
+          platforms="$(docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{json .Manifest}}' \
+            | jq -r '[.manifests[]? | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')"
+          echo "$IMAGE@$DIGEST -> $platforms"
+          [ "$platforms" = "linux/amd64,linux/arm64" ] || { echo "::error::manifest lists [$platforms], expected linux/amd64 and linux/arm64"; exit 1; }
+
+      - name: Promote moving and version tags from the verified digest
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
+          SHA_TAG: ${{ steps.source.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          tag_args=()
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
-            platforms="$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' \
-              | jq -r '[.manifests[]? | select(.platform.os != "unknown") | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')"
-            echo "$tag -> $platforms"
-            [ "$platforms" = "linux/amd64,linux/arm64" ] || { echo "::error::$tag lists [$platforms], expected linux/amd64 and linux/arm64"; exit 1; }
+            [ "$tag" = "$IMAGE:$SHA_TAG" ] && continue
+            tag_args+=(-t "$tag")
           done <<< "${{ steps.meta.outputs.tags }}"
+          if [ "${#tag_args[@]}" -gt 0 ]; then
+            docker buildx imagetools create "${tag_args[@]}" "$IMAGE@$DIGEST"
+          fi
 
-      # Sign the pushed manifest digest and attach a CycloneDX SBOM as a signed
+      # Sign the verified manifest digest and attach a CycloneDX SBOM as a signed
       # attestation. Both are keyless (Sigstore, OIDC) and are stored next to
-      # the image in GHCR.
+      # the image in GHCR. Each per-architecture image is signed too. Limit: the SBOM is
+      # generated once, from the index, and syft scans the runner platform (linux/amd64), so
+      # the attested SBOM describes the amd64 image; there is no per-platform SBOM yet.
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -482,9 +508,14 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
 
-      - name: Sign image and attest SBOM (keyless)
+      - name: Sign images and attest SBOM (keyless)
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           set -euo pipefail
-          IMAGE="${{ steps.image.outputs.name }}@${{ steps.manifest.outputs.digest }}"
-          cosign sign --yes "$IMAGE"
-          cosign attest --yes --type cyclonedx --predicate image-sbom.cdx.json "$IMAGE"
+          cosign sign --yes "$IMAGE@$DIGEST"
+          cosign attest --yes --type cyclonedx --predicate image-sbom.cdx.json "$IMAGE@$DIGEST"
+          for f in "$RUNNER_TEMP"/digests/*; do
+            cosign sign --yes "$IMAGE@sha256:$(basename "$f")"
+          done

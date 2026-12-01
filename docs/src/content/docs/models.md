@@ -284,7 +284,7 @@ With several keys set, 0 resolves the provider in this order:
 2. The model name. `--model` or `ZERO_MODEL` routes by prefix when that provider has a key.
 3. Ambient priority. Otherwise the first configured key in the [priority list](#ambient-priority) wins. A `DEEPSEEK_API_KEY` therefore beats an `OPENAI_API_KEY` when both are set and nothing is pinned.
 
-Every `scan` prints one line at the start that names the result, for example `model provider: deepseek, model deepseek-flash (no explicit selection; first key in the precedence order (also set but not used: OPENAI_API_KEY). Set ZERO_SELECTED_PROVIDER to choose)`. Read it before a long run. To check the connection first, run `0security -p "Reply with the single word ready"`.
+Every `scan` prints a line near its start that names what the shell running it resolves (a console that was already running keeps its own settings, and the line says so), for example `model provider: deepseek, model deepseek-flash (no explicit selection; first key in the precedence order (also set but not used: OPENAI_API_KEY). Set ZERO_SELECTED_PROVIDER to choose); resolved from this shell, a console that was already running uses its own settings`. Read it before a long run. To check the connection first, run `0security -p "Reply with the single word ready"`.
 
 ### Pin a provider
 

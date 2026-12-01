@@ -108,7 +108,7 @@ In Docker, the one-command version is:
 docker compose exec zero 0security -p "Reply with the single word ready"
 ```
 
-A scan prints one line when it starts, such as `model provider: openai, model gpt-6-luna (selected explicitly with ZERO_SELECTED_PROVIDER)`. It names the provider, the model and why. To see which provider and model the prompt used, add `ZERO_RUNTIME_TRACE=1`. It prints them on stderr. If it names another provider than the one you set up, fix that before you go on. Pass `--model` with an exact model ID on `scan`, `findings verify` and `findings fix` when you pin Bedrock, and see [Amazon Bedrock](/models/#amazon-bedrock) for how 0 picks the model.
+A scan prints a line near its start, such as `model provider: openai, model gpt-6-luna (selected explicitly with ZERO_SELECTED_PROVIDER); resolved from this shell, a console that was already running uses its own settings`. It names the provider and model the shell running `scan` resolves, and why. A console that was already running keeps its own settings, so the smoke test below is the proof for that console. To see which provider and model the prompt used, add `ZERO_RUNTIME_TRACE=1`. It prints them on stderr. If it names another provider than the one you set up, fix that before you go on. Pass `--model` with an exact model ID on `scan`, `findings verify` and `findings fix` when you pin Bedrock, and see [Amazon Bedrock](/models/#amazon-bedrock) for how 0 picks the model.
 
 Amazon Bedrock prices are unknown to 0 for models other than Anthropic Claude and Amazon Nova. The cost limit works from known prices, so do not rely on `--budget` alone to bound Bedrock spend. Also set `--timeout` and `--concurrency`, and an AWS budget alarm.
 
