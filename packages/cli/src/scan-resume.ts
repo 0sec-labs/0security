@@ -12,6 +12,13 @@ export interface StopFacts {
   timeoutSeconds: number;
   /** The reasons batches failed, first to last. */
   failures: readonly string[];
+  /** What the run spent of `budgetUsd`, so the text never says the budget stopped a scan that left some of it unspent. */
+  spentUsd?: number;
+  /** Batches (1-based) that stopped at their own spending ceiling while the pool had budget left. */
+  ceilingBatches?: readonly number[];
+  batchCeilingUsd?: number;
+  /** How many batches of the scan are reviewed, of how many. */
+  batches?: { reviewed: number; total: number };
 }
 
 export interface ResumeHint {
@@ -34,8 +41,20 @@ export function resumeCommand(folder: string, scanId: string): string {
   return `0security scan ${shellQuote(folder)} --resume ${shellQuote(scanId)}`;
 }
 
+const usd = (value: number): string => `$${Number(value.toFixed(4))}`;
+
 function stoppedBy(stop: StopFacts, summary: CoverageSummary): string {
-  if (stop.budgetHit) return `the $${Number(stop.budgetUsd.toFixed(4))} budget`;
+  if (stop.budgetHit) {
+    const spent = stop.spentUsd;
+    // Spend below the total means the rest was too little to start another batch; say that instead of claiming all of it was used.
+    return spent !== undefined && spent < stop.budgetUsd - 1e-9
+      ? `the ${usd(stop.budgetUsd)} budget (${usd(spent)} spent; the ${usd(stop.budgetUsd - spent)} left is too little for another batch)`
+      : `the ${usd(stop.budgetUsd)} budget${spent !== undefined ? ` (${usd(spent)} spent)` : ""}`;
+  }
+  if (stop.ceilingBatches?.length) {
+    const list = stop.ceilingBatches.slice(0, 8).join(", ");
+    return `${stop.ceilingBatches.length === 1 ? "batch" : "batches"} ${list}${stop.ceilingBatches.length > 8 ? ", ..." : ""} reaching the per-batch ceiling${stop.batchCeilingUsd !== undefined ? ` of ${usd(stop.batchCeilingUsd)}` : ""}${stop.spentUsd !== undefined ? `; the budget was not used up (${usd(stop.spentUsd)} of ${usd(stop.budgetUsd)} spent)` : ""}`;
+  }
   if (stop.timedOut) return `the ${stop.timeoutSeconds}s time limit`;
   if (stop.failures.length) {
     const unique = [...new Set(stop.failures.map(reason => reason.trim()).filter(Boolean))];
@@ -62,6 +81,7 @@ export function resumeHint(folder: string, summary: CoverageSummary, stop: StopF
   const command = resumeCommand(folder, summary.scanId);
   const left = leftText(summary);
   const by = stoppedBy(stop, summary);
-  const more = stop.budgetHit ? "\nAdd --budget <usd> to allow more spend." : "";
-  return { command, left, stoppedBy: by, text: `Stopped by ${by}; ${left}.\nContinue with: ${command}${more}` };
+  const more = stop.budgetHit ? "\nAdd --budget <usd> to allow more spend." : stop.ceilingBatches?.length ? "\nAdd --batch-ceiling <usd> to let one batch spend more." : "";
+  const progress = stop.batches ? `${stop.batches.reviewed} of ${stop.batches.total} batches reviewed. ` : "";
+  return { command, left, stoppedBy: by, text: `${progress}Stopped by ${by}; ${left}.\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)${more}` };
 }
