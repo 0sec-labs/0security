@@ -1,0 +1,20 @@
+{
+  "fixture": "open-webui",
+  "name": "Open WebUI v0.11.3 (pre-fix of v0.11.4)",
+  "repo": "https://github.com/open-webui/open-webui",
+  "sha": "2a960a59fe1dbbd35282f0556b3666d81102e781",
+  "language": "Python / FastAPI + Svelte",
+  "draft": true,
+  "scope": "open-webui.scope.txt",
+  "exclude": ["docs", "test", "scripts", "static", "backend/open_webui/static", "src/lib/i18n", "CHANGELOG.md", "package-lock.json", "uv.lock"],
+  "excludeWhy": "Tests, docs, scripts, static assets, translations, lockfiles and the changelog (release notes name the fixes) are not scanned. Colocated test files, if any, stay in the copy and are outside the scope list.",
+  "docSource": "Security advisories published 2026-09-27 (18, fixed in v0.11.4) and the fix diff v0.11.3..v0.11.4; see docs/design/benchmark-pre-fix-commits.md",
+  "items": [],
+  "nearMissIgnore": [],
+  "nearMissReject": [],
+  "decoys": [],
+  "notCovered": [
+    "Draft skeleton: golden labels are written by two independent labelers after the scope list is frozen (docs/design/benchmark-pre-fix-commits.md, section 5)."
+  ],
+  "mismatches": []
+}
