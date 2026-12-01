@@ -72,7 +72,7 @@ Set the key of the provider for your model (see [Models](/models/)). The default
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | required | Release of 0 to install, for example `0.41.0`. |
+| `version` | required | Release of 0 to install, for example `0.47.0`. |
 | `mode` | `scan` | `scan` reviews the code with a model. `sbom` checks dependencies (see [SBOM mode](#sbom-mode)). `agent-config` checks agent files (see [Check agent files](#check-agent-files)). `redteam` tests an agent (see [Red team an agent](#red-team-an-agent)). |
 | `target` | `.` | Folder to scan, relative to the workspace. It must stay inside the workspace. |
 | `diff-base` | the pull request's base branch | Git ref to compare with. Outside a pull request, empty scans the whole folder. |
@@ -559,7 +559,7 @@ The scan runs a model agent over the pull request's code, and the text in that c
 0security findings upload scan.json --to bitbucket-cloud --repo workspace/repo
 ```
 
-- With `BITBUCKET_TOKEN` set, the command sends the report and its annotations. Without it, it prints the payload (the report body and the annotation batches) so a CI step can send it. `--print` prints even when the token is set. The token is sent only in the `Authorization` header and is never written to a log.
+- With `BITBUCKET_TOKEN` set, the command sends the report and its annotations. Without it, it prints the payload (the report body and the annotation batches) so a CI step can send it. `--print` prints even when the token is set. This is how you preview an upload: Bitbucket has no `--dry-run` (that option belongs to the Jira upload), so run it without a token or with `--print` and read what would be sent. The token is sent only in the `Authorization` header and is never written to a log.
 - Cloud sends `PUT /2.0/repositories/{workspace}/{repo}/commit/{commit}/reports/{reportId}`, then `POST .../annotations` with at most 100 annotations per request. Data Center sends `PUT {url}/rest/insights/latest/projects/{project}/repos/{repo}/commits/{commit}/reports/{key}`, then `POST .../annotations`.
 - Pass the Data Center server with `--url` or `BITBUCKET_URL`, and the repository as `PROJECT/repo`. The command refuses to send the token to a plain `http://` URL unless the host is this machine; pass `--allow-insecure-http` only on a network you trust. Cloud reads `BITBUCKET_WORKSPACE`, `BITBUCKET_REPO_SLUG` and `BITBUCKET_COMMIT` in Pipelines.
 - The report states the scan's own totals (total, by severity, dismissed, merged and without a location: see [How findings are counted](/findings/#how-findings-are-counted)) and does not deduplicate again; a finding without a file and line is counted but not annotated. A report holds at most 1000 annotations; the most severe are kept and the count of the rest is printed and written into the report details.
