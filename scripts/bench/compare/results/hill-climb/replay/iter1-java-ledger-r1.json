@@ -1,0 +1,195 @@
+{
+  "source": "/Users/peak/coding/0sec-labs/0/.claude/worktrees/agent-a7e4ae20a44e78232/scripts/bench/compare/results/hill-climb/iter1/zero-model__hard__java-ledger-r1.json",
+  "unit": "java-ledger",
+  "verifyReportCounts": {
+    "true-positive": 3,
+    "false-positive": 0,
+    "fixed": 0,
+    "uncertain": 1,
+    "duplicate": 0
+  },
+  "verified": 4,
+  "failed": 1,
+  "costUsd": null,
+  "tokens": 162829,
+  "seconds": 48.002,
+  "verdictCounts": {
+    "true-positive": 3,
+    "uncertain": 1
+  },
+  "policies": {
+    "keep all": {
+      "kept": 24,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.5,
+      "f1": 0.6428571428571429,
+      "decoyHits": 2,
+      "cleanHits": 4
+    },
+    "drop false-positive": {
+      "kept": 24,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.5,
+      "f1": 0.6428571428571429,
+      "decoyHits": 2,
+      "cleanHits": 4
+    },
+    "drop false-positive and uncertain": {
+      "kept": 23,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.5294117647058824,
+      "f1": 0.6666666666666667,
+      "decoyHits": 2,
+      "cleanHits": 4
+    }
+  },
+  "verdicts": [
+    {
+      "i": 0,
+      "title": "Admin role mutation routes bypass role gate",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 1,
+      "title": "Admin tenant limits endpoint lacks admin authorization",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 2,
+      "title": "Bulk approval trusts caller-supplied approver ID",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 3,
+      "title": "Export creation allows path traversal via export name",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 4,
+      "title": "Integration comment endpoint trusts caller-supplied tenant, expense and author I",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 5,
+      "title": "Project manager can transfer expenses into another tenant's project",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 6,
+      "title": "Receipt download bypasses expense ownership authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 7,
+      "title": "Saved-filter application lacks object-level authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 8,
+      "title": "Search exposes comments across tenant boundaries",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 9,
+      "title": "Template publishing permits cross-tenant file overwrite via tenant path",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 10,
+      "title": "Tenant users can change roles through unguarded nested admin route",
+      "verdict": "uncertain",
+      "confidence": null
+    },
+    {
+      "i": 11,
+      "title": "Unauthenticated public statement endpoint ignores share-token subject",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 12,
+      "title": "Unauthenticated tenant selection exposes billing data",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 13,
+      "title": "Asset records lack ownership control on update and delete",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 14,
+      "title": "Currency conversion can overflow and return incorrect amounts",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 15,
+      "title": "Expense comment endpoint accepts spoofed authorId",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 16,
+      "title": "Negative mileage distance accepted and deducted from mileage totals",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 17,
+      "title": "Preferences endpoints omit manager authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 18,
+      "title": "Purchase-order create/update accepts caller-controlled workflow status",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 19,
+      "title": "Purchase-order update lets owners bypass the receive-state transition",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 20,
+      "title": "Unbounded tax-rate percentage can overflow expense tax calculation",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 21,
+      "title": "Contract expiry filter accepts unbounded day ranges",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 22,
+      "title": "Saved-filter apply can return expenses without a matching description",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 23,
+      "title": "Tag attachment count can include cross-owner expenses",
+      "verdict": null,
+      "confidence": null
+    }
+  ]
+}

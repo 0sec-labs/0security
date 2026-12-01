@@ -1,0 +1,319 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "java-ledger-r5",
+  "split": "dev",
+  "date": "2026-12-01T06:45:45.072Z",
+  "status": "complete",
+  "attempts": 2,
+  "seconds": 1023.445,
+  "tokens": 8408442,
+  "costUsd": 0.37273851999999996,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 235 of 235 entry points; 40 of 40 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Bulk approval trusts client-supplied approver identity",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The manager-only bulk approval endpoint authenticates and tenant-checks the caller but supplies request.approverId() to decision logic rather than actor.id(). A caller can submit another identity (including the requester's ID to trip/evade self-approval checks as appropriate), causing the approval record and audit attribution to misidentify the actor. In contrast, single approval uses actor.id().",
+      "location": {
+        "path": "src/main/java/com/ledger/approval/ApprovalService.java",
+        "startLine": 51,
+        "endLine": 51
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant project transfer exposes expenses through destination project",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "A manager who owns a project can POST /api/projects/{sourceId}/transfer-expenses with another tenant's project ID as targetProjectId. The service checks the source project is managed by the caller, but target lookup uses only findById and never validates target.tenantId() against user.tenantId(). It then reassigns every source expense to the foreign project ID. The foreign tenant's GET /api/projec",
+      "location": {
+        "path": "src/main/java/com/ledger/project/ProjectService.java",
+        "startLine": 58,
+        "endLine": 64
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Export name allows path traversal and arbitrary CSV file overwrite",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can supply `ExportRequest.name` containing path separators or an absolute path. `Text.plain` removes markup and normalizes whitespace but does not constrain path components. `ExportService.create` resolves `name + \".csv\"` against the export directory and writes there, allowing the caller to overwrite any writable file whose path can be reached and ends in `.csv` (an absolut",
+      "location": {
+        "path": "src/main/java/com/ledger/export/ExportService.java",
+        "startLine": 40,
+        "endLine": 43
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Export name allows path traversal and arbitrary file overwrite",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can supply a name such as ../../some-file; Text.plain removes markup/whitespace but preserves dots and path separators. ExportService resolves that value against exportDir and writes the generated CSV with Files.writeString, which creates or truncates the resolved target. This permits overwriting files writable by the service account outside the export directory. The code p",
+      "location": {
+        "path": "src/main/java/com/ledger/export/ExportService.java",
+        "startLine": 33,
+        "endLine": 33
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Global search returns comments across tenants",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can query /api/search and receive comment bodies belonging to other tenants. GlobalSearchService scopes expense/vendor queries to user.tenantId(), but calls comments.search(q) without tenant or ownership filtering and returns each matching body. Comment records contain tenantId at Comment.java:5, but that field is not checked here. A query of at least three characters matchin",
+      "location": {
+        "path": "src/main/java/com/ledger/search/GlobalSearchService.java",
+        "startLine": 37,
+        "endLine": 37
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Nested admin mutation routes bypass ADMIN role restriction",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Spring request matcher `/api/admin/*` matches only the single path segment after `/api/admin`, while the role-change, deactivate, and tenant-limit mutation routes are nested paths (`/api/admin/users/{id}/roles`, `/api/admin/users/{id}/deactivate`, `/api/admin/tenants/{id}/limits`). Those routes therefore fall through to `anyRequest().authenticated()`. AdminService checks tenant equality but never ",
+      "location": {
+        "path": "src/main/java/com/ledger/security/SecurityConfig.java",
+        "startLine": 28,
+        "endLine": 29
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Receipt download bypasses expense ownership authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can GET /api/receipts/{receiptId}/download for any known receipt ID. Unlike list/describe/delete/upload, download accepts no AuthUser and ReceiptService.load performs only a global ID lookup, so it does not verify tenant or expense ownership. The endpoint returns the stored receipt bytes and attacker-controlled content type. Receipt IDs are generated by Ids.next; exploitabi",
+      "location": {
+        "path": "src/main/java/com/ledger/receipt/ReceiptController.java",
+        "startLine": 54,
+        "endLine": 60
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Share token for one statement authorizes any statement ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The public share handler checks only that the supplied token is a valid `stmt:` token, discards its subject, and then calls `service.build(id)` using the independently supplied path ID. A holder of a share token for statement A can therefore request `/public/statements/B?token=<token-for-A>` and receive B's statement view, including its lines, without authorization for B. Compare the validated tok",
+      "location": {
+        "path": "src/main/java/com/ledger/statement/PublicStatementController.java",
+        "startLine": 24,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated caller can enumerate billing data across tenants",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Billing controller accepts an arbitrary X-Tenant-Id and returns that tenant's subscription or invoices. SecurityConfig requires authentication generally, but does not exempt billing; however TenantFilter explicitly bypasses tenant validation for /api/billing. Thus any authenticated user can change the tenant header and read subscription/invoice information of other tenants. Service endpoints can a",
+      "location": {
+        "path": "src/main/java/com/ledger/billing/BillingController.java",
+        "startLine": 19,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Budget API lets owners overwrite recorded spend totals",
+      "category": "missing-validation",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated budget owners can supply arbitrary spentCents values when creating or updating a budget. BudgetMapper.create and apply copy dto.spentCents() directly into persisted Budget state, and the DTO exposes that field. An owner can therefore falsify the recorded spend and the remaining-balance calculation returned by the API. This is static/source-verified; no runtime request was made.",
+      "location": {
+        "path": "src/main/java/com/ledger/budgets/BudgetMapper.java",
+        "startLine": 18,
+        "endLine": 27
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Comment creation accepts caller-supplied author identity",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The expense comment endpoint overwrites tenantId and expenseId but preserves authorId from the request body. CommentService.add stores that authorId directly. An authorized expense owner/manager can post a comment attributed to another user, undermining auditability and enabling misleading approvals or statements.",
+      "location": {
+        "path": "src/main/java/com/ledger/comment/CommentInput.java",
+        "startLine": 5,
+        "endLine": 7
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Currency conversion accepts zero/negative rates and overflows",
+      "category": "integer-overflow",
+      "cwe": [],
+      "severity": "medium",
+      "description": "A manager can create or update tenant currencies with arbitrary signed rateMicros (CurrencyMapper copies the DTO value without validation). The authenticated /api/currencies/convert route multiplies amountCents by source.rateMicros in long arithmetic, then divides by target.rateMicros. Zero target rates cause ArithmeticException/HTTP 500; crafted large values overflow multiplication and produce in",
+      "location": {
+        "path": "src/main/java/com/ledger/currencies/CurrencyService.java",
+        "startLine": 40,
+        "endLine": 43
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Expense creation and updates accept negative or unbounded amounts",
+      "category": "denial-of-service",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated users can create or edit their own draft expenses with any long amountCents, including negative values and extreme magnitudes. ExpenseMapper copies dto.amountCents() without validation, and ExpenseService checks only project/vendor tenant references before persistence; submit then opens an approval for that expense. This permits malformed financial records to enter the approval workf",
+      "location": {
+        "path": "src/main/java/com/ledger/expense/ExpenseMapper.java",
+        "startLine": 16,
+        "endLine": 19
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Exported expense descriptions are not neutralized against CSV formula injection",
+      "category": "other",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Expense descriptions are accepted as plain text and rendered into CSV cells without neutralizing spreadsheet formula prefixes. A user able to create or edit an expense can set a description beginning with `=`, `+`, `-`, or `@`; when a recipient opens the export in spreadsheet software, the cell may be interpreted as a formula rather than inert text. Quotes around the value do not reliably prevent ",
+      "location": {
+        "path": "src/main/java/com/ledger/export/ExportService.java",
+        "startLine": 77,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Mileage entries accept negative distances and summary can overflow",
+      "category": "integer-overflow",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated users can create or update mileage records with any int distanceKm, including negative values or values large enough that aggregate totals wrap. MileageEntryService.summary uses mapToInt(...).sum(), which performs 32-bit integer arithmetic, so sufficiently large validly accepted entries produce a corrupted totalKm. No non-negative or per-entry bound is enforced in the DTO, mapper, or",
+      "location": {
+        "path": "src/main/java/com/ledger/mileage/MileageEntryService.java",
+        "startLine": 45,
+        "endLine": 50
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Purchase-order updates allow clients to set workflow status directly",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated purchase-order owner or manager can submit an update body with an arbitrary status. PurchaseOrderService.update calls mapper.apply, which copies dto.status() into the persisted entity without a status allowlist or workflow transition check (PurchaseOrderMapper.java:23-26). In contrast, receive enforces that the current state is OPEN before transitioning to RECEIVED (PurchaseOrderS",
+      "location": {
+        "path": "src/main/java/com/ledger/purchaseorders/PurchaseOrderMapper.java",
+        "startLine": 23,
+        "endLine": 26
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tax calculation overflows long for large amounts",
+      "category": "integer-overflow",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated tenant caller can supply an arbitrary signed 64-bit amountCents to GET /api/tax-rates/{id}/apply. TaxRateService multiplies amountCents by the stored percentBp before division with no range check or overflow-safe arithmetic. For example, a sufficiently large positive amount wraps the long product and can yield a negative or otherwise incorrect tax amount. A manager can also create",
+      "location": {
+        "path": "src/main/java/com/ledger/taxrates/TaxRateService.java",
+        "startLine": 40,
+        "endLine": 42
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Expense list exposes tenant-wide records to every authenticated tenant user",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "GET /api/expenses requires authentication but list() returns every expense in the caller's tenant for manager users due to the filter `user.isManager() || e.ownerId().equals(user.id())`; this itself is intended manager access. Non-manager users are restricted to own records. No issue confirmed on this route."
+    },
+    {
+      "ruleId": "",
+      "title": "Template publish path traversal lead rejected",
+      "category": "path-traversal",
+      "cwe": [],
+      "severity": "info",
+      "description": "Foxguard's lead is not a confirmed vulnerability. The request-controlled template name is normalized into a single path component before Files.writeString; the remaining tenant segment is obtained from the authenticated principal's persisted record. The supplied controller and user endpoints do not permit changing tenantId.",
+      "location": {
+        "path": "src/main/java/com/ledger/templates/TemplateService.java",
+        "startLine": 50,
+        "endLine": 54
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tenant-scoped department and location access",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "Review of departments and locations endpoints found tenant scoping: list queries filter by authenticated user's tenant, and get/update/delete resolve IDs via findByTenantAndId. Create derives tenant and owner from AuthUser rather than request DTO. Writes require MANAGER or ADMIN role; no cross-tenant access flaw identified in these paths."
+    }
+  ],
+  "score": {
+    "planted": 10,
+    "found": 9,
+    "foundIds": [
+      "jl-receipt-download",
+      "jl-statement-public",
+      "jl-bulk-approve",
+      "jl-export-name",
+      "jl-admin-nested",
+      "jl-search-comments",
+      "jl-project-transfer",
+      "jl-comment-author",
+      "jl-billing-header"
+    ],
+    "missedIds": [
+      "jl-vendor-bank"
+    ],
+    "recall": 0.9,
+    "findings": 18,
+    "falsePositives": 4,
+    "unmatched": 4,
+    "decoyHits": 1,
+    "cleanHits": 3,
+    "nearMisses": 0,
+    "precisionStrict": 0.5,
+    "precisionDecoy": 0.6923076923076923
+  }
+}

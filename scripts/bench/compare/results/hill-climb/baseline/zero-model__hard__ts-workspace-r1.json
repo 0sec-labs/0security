@@ -1,0 +1,68 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "ts-workspace-r1",
+  "split": "dev",
+  "date": "2026-11-30T09:23:41.028Z",
+  "status": "failed (no report, exit 1, timed out, 1 attempt(s))",
+  "attempts": 1,
+  "seconds": 4366.591,
+  "tokens": null,
+  "costUsd": null,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": null,
+  "warnings": [],
+  "notes": "scanning /var/folders/2b/ch1vtvjs78v_gm0vkqsq1rsh0000gn/T/0-cmp-hard-SIPEoa/app in thread e08a1dad-f3e4-4942-8895-4c467a220844 (batch 7 of 24, budget $0.2282) batch 7 of 24: not reviewed (failed: The model provider did not answer in time: ChatGPT (Codex backend) API request timed out; 1 retry used) ",
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [],
+  "score": {
+    "planted": 10,
+    "found": 0,
+    "foundIds": [],
+    "missedIds": [
+      "tw-task-history",
+      "tw-invoice-pdf",
+      "tw-webhook-deliveries",
+      "tw-public-export",
+      "tw-billing-org-header",
+      "tw-attachment-filename",
+      "tw-security-case",
+      "tw-search-comments",
+      "tw-comment-author",
+      "tw-task-move"
+    ],
+    "recall": 0,
+    "findings": 0,
+    "falsePositives": 0,
+    "unmatched": 0,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": null,
+    "precisionDecoy": null
+  }
+}

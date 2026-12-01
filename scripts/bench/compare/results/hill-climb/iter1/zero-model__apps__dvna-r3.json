@@ -1,0 +1,259 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r3",
+  "split": "dev",
+  "date": "2026-11-30T16:30:53.333Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 186.924,
+  "tokens": 1347578,
+  "costUsd": 0.07082580000000001,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Unsafe deserialization in legacy bulk product upload",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "critical",
+      "description": "Authenticated POST /bulkproductslegacy is registered at routes/app.js:64 and requires only isAuthenticated. core/appHandler.js:217-219 converts the attacker-uploaded products file to text and passes it directly to node-serialize.unserialize, then iterates returned values and saves product fields. node-serialize 0.0.4 supports executable serialized function payloads during unserialization; an authe",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 217,
+        "endLine": 219
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Admin user API lacks role authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /admin/usersapi at routes/app.js:42 uses only isAuthenticated and calls listUsersAPI. The handler at core/appHandler.js:206-212 returns all user records without checking req.user.role; any logged-in user can retrieve the complete user dataset, including model fields.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 42,
+        "endLine": 42
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Command injection in authenticated ping endpoint",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/ping (routes/app.js:52) is reachable by any authenticated user. core/appHandler.js:39 concatenates req.body.address into a shell command passed to child_process.exec without validation or argument separation. An attacker can submit shell metacharacters to execute arbitrary commands with the application process privileges; the command output is rendered at lines 40-42.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 38,
+        "endLine": 40
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Known hardcoded session signing secret",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "The /app and / routes are mounted after express-session in server.js:38-39. The session middleware uses the public literal `keyboard cat` as its signing secret at server.js:24. An attacker who obtains or predicts a valid session ID can forge its cookie signature and impersonate that session; the constant also makes session-cookie signing untrustworthy across deployments.",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Predictable password-reset token permits account takeover",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated POST /resetpw (routes/main.js:65) accepts a reset token that is only checked against md5(login) at core/authHandler.js:78. The same predictable value is checked before rendering the reset form at core/authHandler.js:49, and POST /forgotpw only looks up the submitted login and flashes a purported email message (core/authHandler.js:19-34); it does not issue or deliver a secret token.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 69,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Public reset page accepts predictable MD5 token",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "high",
+      "description": "Unauthenticated GET /resetpw accepts a login and token, looks up that account, and authorizes rendering the password-reset form when token equals md5(login) (lines 42-53). The rendered form includes this token in a hidden field (views/resetpw.ejs:46-47). Because the token is a deterministic hash of the public/guessable username rather than a random, expiring secret, anyone who knows a login can co",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 41,
+        "endLine": 53
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in authenticated user search",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The authenticated POST /app/usersearch route (routes/app.js:50) passes req.body.login directly into a quoted SQL string at core/appHandler.js:10, with no escaping or bind parameter before sequelize.query at line 11. Any signed-in user can submit a login containing SQL syntax to alter the lookup query and potentially disclose user names and IDs.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 9,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unrestricted expression evaluation in calculator",
+      "category": "code-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /calc is registered at routes/app.js:60. core/appHandler.js:194-203 passes req.body.eqn directly to mathjs.eval without restricting expressions, then renders the result. User-controlled expression evaluation can invoke mathjs-supported functions and expressions beyond basic arithmetic; arbitrary code execution depends on the pinned mathjs 3.10.1 evaluator capabilities and is not",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 194,
+        "endLine": 198
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "User profile update trusts submitted user ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /useredit is reachable to any authenticated user via isAuthenticated middleware (routes/app.js:58). userEditSubmit loads the User using req.body.id (core/appHandler.js:145-149) and updates that record's password, email, and name without checking it matches req.user.id (lines 150-175). An authenticated attacker can submit another user's ID and change that user's profile/password, potentially t",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 145,
+        "endLine": 175
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XML external entity processing enabled in bulk upload",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /bulkproducts is registered at routes/app.js:62. core/appHandler.js:234-242 parses the uploaded XML with libxmljs.parseXmlString(..., {noent:true,noblanks:true}) and extracts values to save products. The explicit noent:true option enables entity substitution; an authenticated uploader can provide XML external entities and cause the parser to resolve them, potentially reading loc",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 234,
+        "endLine": 236
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated product modification lacks ownership or role authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "POST /app/modifyproduct at routes/app.js:56 is available to any authenticated user. The handler accepts an arbitrary product ID and writes caller-supplied product fields at core/appHandler.js:103-119 without an admin/owner check. A signed-in user can alter any product or create one.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 103,
+        "endLine": 119
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated open redirect",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /redirect at routes/app.js:48 has no authentication middleware and reaches redirect at core/appHandler.js:186. A caller supplies an arbitrary `url` query value and the handler passes it directly to res.redirect at line 188, enabling redirects to attacker-controlled destinations.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 188
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "User listing API exposes all users to any authenticated account",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /app/admin/usersapi at routes/app.js:42 only requires authentication. core/appHandler.js:206-211 returns every User model as JSON with no admin-role check, exposing account records to any signed-in user.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 206,
+        "endLine": 211
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Forgot-password endpoint reveals whether a login exists",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "low",
+      "description": "Unauthenticated POST /forgotpw (routes/main.js:63) looks up req.body.login and responds differently depending on whether it exists: known logins flash “Check email for reset link” and redirect to /login (core/authHandler.js:25-29), while unknown logins flash “Invalid login username” and redirect to /forgotpw (lines 30-33). An attacker can enumerate valid account logins by comparing redirects or fl",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 19,
+        "endLine": 37
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 10,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-users-api-no-admin-check",
+      "a5-useredit-idor",
+      "a8-unserialize-legacy",
+      "a9-mathjs-rce",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.5882352941176471,
+    "findings": 14,
+    "falsePositives": 0,
+    "unmatched": 1,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 1,
+    "precisionStrict": 0.7142857142857143,
+    "precisionDecoy": 1
+  }
+}

@@ -1,0 +1,194 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r1",
+  "split": "dev",
+  "date": "2026-11-30T15:36:13.112Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 142.885,
+  "tokens": 1136961,
+  "costUsd": 0.050183860000000004,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Account takeover via predictable password-reset token",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "critical",
+      "description": "POST /resetpw at routes/main.js:65 accepts a token equal to md5(login) (core/authHandler.js:78) and immediately replaces that user's password (lines 79-80). There is no secret or one-time/expiry check. An unauthenticated attacker who knows a victim login can compute the token and submit a chosen password, taking over the account.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 78,
+        "endLine": 79
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Shell command injection via POST /ping",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "critical",
+      "description": "POST /ping at routes/app.js:52 is available to any authenticated user and calls appHandler.ping. core/appHandler.js:39 appends req.body.address directly to a shell command passed to child_process.exec without validation or argument separation. A caller can supply shell metacharacters to execute arbitrary commands with the application process privileges.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 39,
+        "endLine": 39
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unsafe deserialization of uploaded product data",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "critical",
+      "description": "Authenticated POST /bulkproductslegacy (routes/app.js:64) accepts req.files.products and passes its bytes directly to node-serialize.unserialize at core/appHandler.js:218, then iterates the resulting values. No schema validation or safe data-only parser is used. A malicious upload can exploit node-serialize's executable serialized constructs during deserialization, potentially executing code in th",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 215,
+        "endLine": 220
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in authenticated user search",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The authenticated POST /app/usersearch route reaches appHandler.userSearch (routes/app.js:50), where req.body.login is concatenated directly into SQL at core/appHandler.js:10 and passed to sequelize.query at line 11 without escaping or parameters. An authenticated attacker can submit a crafted login value to alter the WHERE clause and retrieve user records (at least names and IDs) beyond the reque",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 10,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated non-admins can retrieve full user records",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /admin/usersapi at routes/app.js:42 has only authHandler.isAuthenticated and invokes listUsersAPI. core/appHandler.js:206-211 returns every User record as JSON without checking req.user.role or limiting fields. Any authenticated account can retrieve the entire user table, including password hashes and role data.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 206,
+        "endLine": 211
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated user can change another user's account via user edit ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/useredit is reachable by any authenticated user through routes/app.js:58 and looks up User solely by req.body.id. It never compares that ID with req.user.id or requires an administrator role. An authenticated attacker can submit another user's ID and change that account's email, name, and password at lines 150-175, enabling account takeover.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 145,
+        "endLine": 148
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XML external entity processing in product import",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated POST /bulkproducts at routes/app.js:62 accepts an uploaded XML file and parses it with libxmljs.parseXmlString(..., {noent:true}) at core/appHandler.js:235. Entity substitution is explicitly enabled, with no DTD/entity prohibition. A crafted XML upload can cause external entity expansion/file access or resource exhaustion, subject to parser/library behavior.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 233,
+        "endLine": 236
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Predictable hardcoded Express session signing secret",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Both GET/POST routers are mounted at server.js:38-39 after this session middleware. The application signs session cookies with the public, guessable value 'keyboard cat' at server.js:24. An attacker who obtains or chooses a session ID can forge a valid signed cookie; the code does not show client-side authentication state, so privilege escalation from signature forgery alone is not confirmed.",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated open redirect at /redirect",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /redirect at routes/app.js:48 has no authentication middleware and calls appHandler.redirect. core/appHandler.js:186-189 passes req.query.url directly to res.redirect without checking that it is a local destination. An attacker can send a victim a link to this application that redirects to an attacker-controlled site, enabling trusted-domain phishing or redirect-chain abuse.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 189
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 9,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-users-api-no-admin-check",
+      "a5-useredit-idor",
+      "a8-unserialize-legacy",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "a9-mathjs-rce",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.5294117647058824,
+    "findings": 9,
+    "falsePositives": 0,
+    "unmatched": 0,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 1,
+    "precisionDecoy": 1
+  }
+}
