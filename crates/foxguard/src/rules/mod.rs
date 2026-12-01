@@ -18,6 +18,8 @@ pub mod java_flow;
 pub mod java_index;
 pub mod java_primitives;
 pub mod java_taint;
+#[cfg(test)]
+mod java_xxe_tests;
 pub mod javascript;
 pub mod javascript_taint;
 pub mod kotlin;

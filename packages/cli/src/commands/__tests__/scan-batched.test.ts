@@ -98,32 +98,43 @@ describe("batched scan", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
-  it("splits the budget over the batches, so no thread gets all of it", async () => {
+  it("pools the budget: a batch may use what is left up to a ceiling, not an even slice", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
     const h = harness(db);
     await runScan(dir, opts(db, { budget: "2" }), h.deps);
-    expect(h.err.some(line => /batch 1 of 4, budget \$0\.5\)/.test(line))).toBe(true);
+    expect(h.err.some(line => /batch 1 of 4, budget \$1\)/.test(line))).toBe(true);
+    expect(h.err.some(line => /batch 4 of 4, budget \$1\)/.test(line))).toBe(true);
   });
 
-  it("leaves units pending when a batch stops at its budget, says so everywhere and exits 3", async () => {
+  it("leaves units pending when a batch stops at its ceiling, says that and not the budget, and exits 3", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
     const h = harness(db, n => (n === 2 ? "ceiling" : "ok"));
     await runScan(dir, opts(db), h.deps);
     const json = report(h);
-    expect(json.status).toBe("budget_exhausted");
+    expect(json.status).toBe("partial");
     expect(json.coverage.complete).toBe(false);
-    expect(json.coverage.statement).toBe("reviewed 12 of 20 entry points; 8 not reached (budget); 1 of 1 groups of other files reviewed");
+    expect(json.coverage.statement).toBe("reviewed 12 of 20 entry points; 8 not reached (batch ceiling); 1 of 1 groups of other files reviewed");
+    expect(json.coverage.batches).toMatchObject({ total: 4, reviewed: 3, pending: 1 });
+    expect(json.coverage.notReviewed).toEqual([{ batch: 2, units: 8, reason: "batch ceiling" }]);
+    expect(json.coverage.budget).toMatchObject({ batchCeilingUsd: 2.5 });
+    expect(json.budgetUsd).toBe(5);
+    expect(json.coverage.budget.runSpentUsd).toBeCloseTo(0.4, 5);
+    expect(json.coverage.budget.perBatch).toHaveLength(4);
+    expect(json.coverage.budget.perBatch[1]).toMatchObject({ batch: 2, ceilingHit: true });
     expect(json.coverage.entryPoints).toMatchObject({ reviewed: 12, pending: 8 });
     expect(json.coverage.pendingUnits).toHaveLength(8);
     expect(json.summary).toMatch(/^Coverage: reviewed 12 of 20 entry points; 8 not reached/);
     expect(process.exitCode).toBe(3);
     const stderr = h.err.join("\n");
-    expect(stderr).toMatch(/Stopped by the \$5 budget; 8 of 20 entry points not reached\./);
+    expect(stderr).toMatch(/3 of 4 batches reviewed\. Stopped by batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
+    expect(stderr).not.toMatch(/Stopped by the \$5 budget/);
+    expect(stderr.trim().split("\n").at(-1)).toMatch(/^Spent \$0\.4000 of the \$5 budget; 3 of 4 batches reviewed\. Exit 3 = partial: the scan did not fail, but 1 of 4 batches are not reviewed.*Continue with: 0security scan \S+ --resume scan-/);
     expect(stderr).toMatch(/Continue with: 0security scan \S+ --resume scan-\S+/);
     expect(stderr).toContain(`Continue with: ${json.coverage.resume}`);
-    expect(json.coverage.stoppedBy).toBe("the $5 budget");
+    expect(json.coverage.stoppedBy).toMatch(/^batch 2 reaching the per-batch ceiling/);
+    expect(json.failure.cause).toBe("batch_ceiling");
   });
 
   it("says the review is partial in markdown and sarif, never that the target passed", async () => {
@@ -136,7 +147,7 @@ describe("batched scan", () => {
       const text = h.out.join("");
       if (format === "md") {
         expect(text).toContain("## Coverage");
-        expect(text).toContain("reviewed 12 of 20 entry points; 8 not reached (budget)");
+        expect(text).toContain("reviewed 12 of 20 entry points; 8 not reached (batch ceiling)");
         expect(text).not.toContain("The target passed all tests");
         expect(text).not.toContain("No Findings");
       } else expect(JSON.parse(text).runs[0].properties.coverage).toMatchObject({ complete: false, entryPoints: { pending: 8 } });
@@ -166,6 +177,30 @@ describe("batched scan", () => {
     expect(second.loaded).toEqual(expect.arrayContaining(["t1", "t3", "t4", "t11"]));
     expect(json.counts.total).toBe(5);
     expect(process.exitCode).toBeUndefined();
+  });
+
+  it("resume reviews only the unreviewed batches, charges only the new work, and says N of M batches reviewed", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const first = harness(db, n => (n === 2 ? "ceiling" : "ok"));
+    await runScan(dir, opts(db), first.deps);
+    const scanId = report(first).coverage.scanId as string;
+    expect(report(first).coverage.budget.runSpentUsd).toBeCloseTo(0.4, 5);
+    process.exitCode = undefined;
+    const second = harness(db, () => "ok", () => "abc1234567", 10);
+    await runScan(dir, opts(db, { resume: scanId }), second.deps);
+    const json = report(second);
+    // One thread for the one pending batch; the three reviewed batches are not run again.
+    expect(second.created).toEqual(["t11"]);
+    expect(second.messages).toHaveLength(1);
+    expect(json.coverage.budget.runSpentUsd).toBeCloseTo(0.1, 5);
+    expect(json.coverage.batches).toMatchObject({ total: 4, reviewed: 4, pending: 0 });
+    expect(json.coverage.notReviewed).toBeUndefined();
+    expect(second.err.join("\n")).toMatch(/Spent \$0\.1000 of the \$5 budget; 4 of 4 batches reviewed\.$/m);
+    expect(process.exitCode).toBeUndefined();
+    // The ledger's total over both runs is the sum of what each thread cost, not a second charge for the reviewed ones.
+    const ledger = new (await import("@0/engine/storage")).CoverageLedger(db);
+    try { expect(ledger.getScan(scanId)!.spentUsd).toBeCloseTo(0.5, 5); } finally { ledger.close(); }
   });
 
   it("resumes from the id of a batch thread as well as from the scan id, and an unknown id lists the valid ones", async () => {
@@ -227,6 +262,21 @@ describe("batched scan", () => {
     expect(json.coverage.complete).toBe(false);
     expect(json.status).toBe("budget_exhausted");
     expect(json.coverage.notReached).toMatchObject({ budget: expect.any(Number) });
+    expect(process.exitCode).toBe(3);
+  });
+
+  it("when the pool runs dry, says the budget stopped it with what was spent, and the first batches are the high-priority ones", async () => {
+    const dir = app(20);
+    mkdirSync(join(dir, "auth"));
+    writeFileSync(join(dir, "auth", "login.js"), "app.post('/login', (req, res) => res.send('ok'));\n");
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(dir, opts(db, { budget: "0.25" }), h.deps);
+    const json = report(h);
+    expect(json.coverage.stoppedBy).toMatch(/^the \$0\.25 budget \(\$0\.\d+ spent/);
+    expect(json.coverage.budget.runSpentUsd).toBeGreaterThan(0.1);
+    expect(h.messages[0]).toContain("auth/login.js");
+    expect(h.err.join("\n")).toMatch(/batches reviewed\. Stopped by the \$0\.25 budget/);
     expect(process.exitCode).toBe(3);
   });
 
@@ -368,8 +418,8 @@ describe("batched scan", () => {
     const text = harness(db);
     await runScan(dir, opts(db, { coverage: true, format: "md" }), text.deps);
     const body = text.out.join("");
-    expect(body).toContain("reviewed 12 of 20 entry points; 8 not reached (budget)");
-    expect(body).toMatch(/pending\s+http-route\s+routes\/r08\.js:1 GET \/r8\s+\(budget\)/);
+    expect(body).toContain("reviewed 12 of 20 entry points; 8 not reached (batch ceiling)");
+    expect(body).toMatch(/pending\s+http-route\s+routes\/r08\.js:1 GET \/r8\s+\(batch ceiling\)/);
     expect(body).toMatch(/reviewed\s+http-route\s+routes\/r00\.js:1/);
     expect(text.created).toHaveLength(0);
     const json = harness(db);
@@ -462,6 +512,33 @@ describe("helper threads in the report", () => {
 });
 
 describe("batched scan failures", () => {
+  it("retries a failed console session start and a failed scan thread, and reports the attempts", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const init = "error:The pending change could not be applied: Host session initialization failed" as const;
+    const h = harness(db, n => (n === 2 ? init : n === 4 ? "error:scan thread failed" : "ok"));
+    await runScan(dir, opts(db), h.deps);
+    const json = report(h);
+    expect(json.status).toBe("complete");
+    expect(json.coverage.retries).toMatchObject({ total: 2, batches: [{ attempts: 2, causes: ["host_session"], recovered: true }, { attempts: 2, causes: ["host_session"], recovered: true }] });
+    expect(json.coverage.budget.perBatch.map((item: { attempts: number }) => item.attempts).sort()).toEqual([1, 1, 2, 2]);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("reports a bad API key as an authentication error naming the provider with a fix, and does not retry it", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db, n => (n === 2 ? "error:OpenAI API error 401: Incorrect API key provided: sk-abcdefghijklmnopqrstuvwxyz" : "ok"));
+    await runScan(dir, opts(db), h.deps);
+    const json = report(h);
+    expect(h.created).toHaveLength(4);
+    expect(json.failure.cause).toBe("provider_auth");
+    expect(json.failure.message).toMatch(/^OpenAI refused the API key or credentials \(HTTP 401\).*authentication error.*Fix: check that the OpenAI API key/);
+    expect(JSON.stringify(json)).not.toContain("sk-abcdefghijkl");
+    expect(h.err.join("\n")).not.toMatch(/transport/i);
+    expect(json.coverage.retries.total).toBe(0);
+  });
+
   const dropped = "error:OpenAI API error: OpenAI transport failure [UND_ERR_SOCKET]: The connection closed before a complete response was received. Request outcome may be unknown. Automatic replay is disabled" as const;
 
   it("runs a batch again after a dropped connection, keeps the findings of the failed attempt and counts its cost", async () => {
@@ -518,7 +595,7 @@ describe("batched scan failures", () => {
     process.exitCode = undefined;
     const ceiling = harness("x", n => (n === 2 ? "ceiling" : "ok"));
     await runScan(dir, opts(join(temp(), "db.sqlite")), ceiling.deps);
-    expect(report(ceiling).failure.cause).toBe("budget");
+    expect(report(ceiling).failure.cause).toBe("batch_ceiling");
     expect(report(ceiling).coverage.retries.total).toBe(0);
   });
 
