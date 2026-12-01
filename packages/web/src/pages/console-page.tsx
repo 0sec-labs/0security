@@ -24,7 +24,6 @@ import { useSidebarHistory } from "@/components/sidebar-history";
 import { openAppSearch } from "@/components/search-events";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Link,
   useNavigate,
   useParams,
   useSearchParams

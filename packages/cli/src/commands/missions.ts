@@ -2,8 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { Option, type Command } from "commander";
 import { givenAccessOption, noteIgnoredAccessFlags } from "../ignored-access-flags.js";
 import { consoleTransportOptions, openConsole, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
-import { finishWithError, renderTable, UsageError } from "./output.js";
-import { asJson, finishedThread, lastAssistantText, printWaited, sessionLine, type Json } from "./thread-output.js";
+import { finishWithError, UsageError } from "./output.js";
+import { asJson, finishedThread, lastAssistantText, printWaited, sessionLine } from "./thread-output.js";
 
 export interface MissionsDeps {
   open(options: ConsoleTransportOptions): Promise<ConsoleClient>;
