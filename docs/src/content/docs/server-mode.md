@@ -443,7 +443,9 @@ Team accounts live in the server database, next to the audit log. A teammate you
 
 When 0 starts, it adds the accounts from the team file that the database does not have yet. It never changes an account that is already in the database. To change the role of an existing account, change it in the database through the app, not in the file. Removing a user from the file does not remove the account.
 
-The free tier holds up to 1,000 accounts. With an enterprise license that includes `rbac`, there is no limit. A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
+The free tier holds one account: the owner. Creating a second one is refused until the server has an enterprise license that includes `rbac`. That covers adding a teammate in the browser, adding an account from the command line, an OIDC sign-in that would create an account, and SCIM provisioning. The refusal names the `rbac` feature and points to [Free and paid](#free-and-paid).
+
+The limit only stops new accounts. An install that already has several accounts keeps all of them. Every account still signs in with the role it has, none is removed, disabled, downgraded or promoted, and only the next new account is refused. With an enterprise license that includes `rbac` there is no limit. A test with 3,000 accounts starts in well under a second and looks accounts up from memory.
 
 ### Create accounts at first sign-in
 
@@ -574,15 +576,17 @@ The core is open source under MIT OR Apache-2.0: the CLI, engine, browser app, G
 
 ### Free and paid
 
-Everything you use today is free: scans, fixes, findings, SBOMs, the web console, the team workspace and audit log export. Verifying a compliance bundle or an audit log is always free.
+Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and audit log export. Self-hosting is free. The free team server holds a single account, the owner. Verifying a compliance bundle or an audit log is always free.
 
 The enterprise edition holds the paid features:
 
 - A shared findings server for many repositories and teams.
-- Finer roles, SCIM provisioning and SAML sign-in.
+- More than one account, finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
 
 The enterprise edition is a separate build with closed-source code and a commercial license; it is not in this repository. The open build verifies your key but cannot run these features, and says so when you try. Features already in the open core will not move into the enterprise edition. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See [LICENSING.md](https://github.com/0sec-labs/0security/blob/main/LICENSING.md).
+
+To evaluate the paid features with a team, ask for a trial key through the enterprise page: [0.security/enterprise](https://0.security/enterprise/). No self-serve trial or signing service is documented or built into 0, so a key comes from us by hand. Nothing in this repository requests one, and the open build never contacts a server about a key.
 
 A key is a signed string. 0 checks it on your machine and never contacts a server. Set it in the environment of the process that runs 0:
 

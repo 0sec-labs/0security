@@ -2,13 +2,17 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyTestLicense } from "./__fixtures__/test-license.js";
 import { TeamAuth, getSessionId } from "./team-auth.js";
 import { TeamSetupService, defaultTeamConfigPath, findTeamConfigPath, handleTeamSetupRequest, isolatedTeamPaths, type PreparedTeamWorkspace } from "./team-setup.js";
 let directory: string; let workspace: string; let stateRoot: string;
 const origin = "http://127.0.0.1:48123";
 const input = { workspaceName: "Security", displayName: "Alex", userId: "alex", password: "disposable setup password" };
 beforeEach(() => { directory = mkdtempSync(join(tmpdir(), "zero-team-setup-")); workspace = join(directory, "source"); stateRoot = join(directory, "state"); mkdirSync(workspace); mkdirSync(stateRoot); });
-afterEach(() => rmSync(directory, { recursive: true, force: true }));
+let restoreLicense: (() => void) | undefined;
+/** A second account is a paid feature. Tests that add teammates run with a throwaway rbac license. */
+const licensed = () => { restoreLicense = applyTestLicense(["rbac"]); };
+afterEach(() => { restoreLicense?.(); restoreLicense = undefined; rmSync(directory, { recursive: true, force: true }); });
 function fixture(activateOverride?: () => Promise<void>) {
   let auth = new TeamAuth({ origin });
   // Keep the independently staged auth inside this mock active service bundle.
@@ -93,6 +97,7 @@ describe("owner-managed teammate accounts", () => {
     return { ...result, signedIn, req };
   }
   it("persists private accounts and permits immediate login while retaining the owner's session", async () => {
+    licensed();
     const { service, auth, req, signedIn } = await ownerFixture();
     const reply = await handleTeamSetupRequest({ method: "POST", ...req }, new URL("/api/team/users", origin), service, async () => ({ userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" }));
     expect(reply!.status).toBe(201); expect(reply!.headers).toBeUndefined();
@@ -105,7 +110,15 @@ describe("owner-managed teammate accounts", () => {
     expect(JSON.stringify(list!.data)).not.toContain("Hash");
     const reloaded = new TeamAuth({ configPath: path, origin }); expect((await reloaded.login({ userId: "morgan", password: "disposable teammate secret" })).user.role).toBe("editor");
   });
+  it("refuses a second account without a license, naming the feature and the docs page, and keeps the owner", async () => {
+    const { service, req, auth } = await ownerFixture();
+    const refusal = service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" });
+    await expect(refusal).rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("`rbac`") });
+    await expect(service.addMember(req, { userId: "morgan", displayName: "Morgan", password: "disposable teammate secret", role: "editor" })).rejects.toThrow("https://docs.0.security/server-mode/#free-and-paid");
+    expect(auth().members().map(user => user.userId)).toEqual(["alex"]);
+  });
   it("allows member listing but refuses non-owner creation and forged owner role", async () => {
+    licensed();
     const { service, auth, req } = await ownerFixture();
     await expect(service.addMember(req, { userId: "other", displayName: "Other", password: "secret", role: "owner" })).rejects.toMatchObject({ statusCode: 400 });
     for (const role of ["editor", "viewer"] as const) {
@@ -119,6 +132,7 @@ describe("owner-managed teammate accounts", () => {
     await expect(service.addMember({ headers: {} }, {})).rejects.toMatchObject({ statusCode: 401 });
   });
   it("rejects duplicate IDs and externally modified config without overwriting it", async () => {
+    licensed();
     const { service, req } = await ownerFixture(); const path = defaultTeamConfigPath(workspace, stateRoot);
     await expect(service.addMember(req, { userId: "alex", displayName: "Other", password: "secret", role: "editor" })).rejects.toMatchObject({ statusCode: 409 });
     const config = JSON.parse(readFileSync(path, "utf8")); config.workspace.name = "External edit";
@@ -127,6 +141,7 @@ describe("owner-managed teammate accounts", () => {
     expect(readFileSync(path, "utf8")).toBe(external); expect(existsSync(`${path}.lock`)).toBe(false);
   });
   it("shares the CLI lock and preserves explicit configuration paths", async () => {
+    licensed();
     const path = join(directory, "explicit.json");
     let auth = new TeamAuth({ origin }); const service = new TeamSetupService({ workspacePath: workspace, stateRoot, configPath: path, origin: () => origin, currentAuth: () => auth, activate: async prepared => { auth = prepared.auth; } });
     const owner = await service.setup(input); const req = { headers: { cookie: owner.setCookie.split(";")[0]! } };

@@ -13,7 +13,7 @@ Rules that do not change with the registry:
 | Name | Gates | Honoured by | Limit keys |
 |---|---|---|---|
 | `findings-server` | Shared findings server with a team workspace. | cli | none |
-| `rbac` | Roles and permissions in the findings server. | cli | none |
+| `rbac` | More than one team account, and roles and permissions in the findings server. The free team server holds one account (the owner); accounts that already exist are never removed or changed when a key is absent. | cli | none |
 | `scim` | SCIM user and group provisioning for the findings server. | cli | none |
 | `saml` | SAML 2.0 sign-in for the findings server. | cli | none |
 | `evidence-signing` | Signing of evidence bundles with the customer key. | cli | none |

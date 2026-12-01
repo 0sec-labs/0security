@@ -12,6 +12,9 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING:** the free team server now holds one account, the owner. It used to hold 1,000. Creating a second account (adding a teammate in the browser, the command-line account add, OIDC account creation, SCIM) is refused without an enterprise license that includes the `rbac` feature, and the message names the feature and the [Free and paid](https://docs.0.security/server-mode/#free-and-paid) page. Installs that already have more than one account are not affected: every existing account keeps working with its current role and none is removed, disabled, downgraded or elevated; only new accounts beyond the first are refused. Scans, fixes, findings, self-hosting and verification stay free. Custom roles and group mapping stay gated on `rbac` as before.
 ### Added
 
 - `0security ci init [folder]` sets a GitHub repository up for pull request scanning with no configuration. It prints the workflow `.github/workflows/0security.yml`, writes it with `--write`, or opens a setup pull request with `--pr` (a separate work tree on the branch `0/ci-init`, through `gh`). The workflow runs on `pull_request`, has least-privilege permissions, pins the action by commit SHA, scans only the pull request's diff, uploads to code scanning and reads the model key from a repository secret you name. The command is free, sends nothing to 0security and never reads or sets a secret; it prints the `gh secret set` line instead.

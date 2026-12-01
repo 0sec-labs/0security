@@ -54,7 +54,7 @@ description: Every command family in 0security with one line each and a link to 
 
 ## Enterprise features
 
-A license key unlocks a shared findings server, SAML sign-in, SCIM provisioning, custom roles, signed evidence and an audit log with a hash chain and retention. Verifying evidence and the audit log is free. See [Teams and enterprise](/server-mode/#teams-and-enterprise).
+The free team server holds one account. A license key unlocks more accounts, a shared findings server, SAML sign-in, SCIM provisioning, custom roles, signed evidence and an audit log with a hash chain and retention. Verifying evidence and the audit log is free. See [Teams and enterprise](/server-mode/#teams-and-enterprise).
 
 ## Not tested live
 
