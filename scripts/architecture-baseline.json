@@ -36,7 +36,6 @@
     "crates/foxguard/src/tui/views.rs": 1339,
     "crates/foxguard/vendor/tree-sitter-c/grammar.js": 1496,
     "crates/foxguard/vendor/tree-sitter-javascript/grammar.js": 1249,
-    "packages/cli/src/web/console-gateway.ts": 1685,
     "packages/engine/src/agent/native-loop/run.ts": 1986,
     "packages/engine/src/agent/playbooks.ts": 1471,
     "packages/engine/src/agent/tools.ts": 2244,
