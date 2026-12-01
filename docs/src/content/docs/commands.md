@@ -1183,7 +1183,7 @@ Write audit events older than a time to a new archive file, then remove them fro
 
 ### config audit-export
 
-Write the audit log as NDJSON, CEF or syslog lines for a SIEM, oldest first. Each event has a stable `eventId`. Secret-looking values are redacted again on the way out. See [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
+Write the audit log as NDJSON, CEF or syslog lines for a SIEM, oldest first. Needs an enterprise license with the `audit-export` feature; without one the command stops with a message that names the feature and https://0.security/enterprise/ and exits 2. It keeps working after a license expires, and `audit-verify` and `audit-log` stay free. Each event has a stable `eventId`. Secret-looking values are redacted again on the way out. See [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
 
 ```text
 0security config audit-export [options]

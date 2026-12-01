@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import type { Command } from "commander";
 import { VERSION } from "@0/engine/shared";
 import { AUDIT_EXPORT_FORMATS, auditCheckpointHashAt, checkAuditChainFile, formatAuditChainFile, formatAuditEvent, listAudit, parseAuditTime, planAuditPrune, pruneAuditLog, queryAuditChainRows, queryAuditEvents, resolveOsecDbPath, verifyAuditLog, type AuditChainRow, type AuditEvent, type AuditExportFormat, type AuditRangeQuery } from "@0/engine/storage";
-import { AuditRequestError, auditProofExport, auditPrune, type AuditChainSource } from "../enterprise-bridge.js";
+import { AuditRequestError, auditExportRefusal, auditProofExport, auditPrune, type AuditChainSource } from "../enterprise-bridge.js";
 import { printJson, renderTable, sinks, UsageError, type ConsoleCommandDeps, type JsonOption } from "./console-support.js";
 
 export interface AuditLogOptions extends JsonOption { q?: string; limit?: string; before?: string }
@@ -88,6 +88,11 @@ export async function runAuditExport(options: AuditExportOptions, deps: AuditExp
     if (types.length) range.types = types;
     if (options.follow && (range.until || limit)) throw new UsageError("--follow cannot be combined with --until or --limit.");
 
+    if (!options.withProof) {
+      // Plain export is paid (audit-export). The export with proof below has its own gate (audit-chain), which is checked inside the enterprise code.
+      const refusal = auditExportRefusal();
+      if (refusal) throw new UsageError(`${refusal} Verifying the audit log (audit-verify) stays free.`);
+    }
     if (options.withProof) {
       // The paid part (license check, unbroken-run check, proof text) is in enterprise/src/audit/chain.ts.
       let proof;
@@ -245,7 +250,7 @@ export function registerAuditLogCommand(program: Command, deps: ConsoleCommandDe
     .option("--before <id>", "Only events older than this id (pagination)")
     .option("--json", "Print JSON")
     .action((o: AuditLogOptions) => runAuditLog(o, deps));
-  program.command("audit-export").description("Write the audit log as NDJSON, CEF or syslog lines for a SIEM")
+  program.command("audit-export").description("Write the audit log as NDJSON, CEF or syslog lines for a SIEM (needs an enterprise license)")
     .option("--format <format>", "ndjson (default), cef or syslog")
     .option("--since <time>", "Only events at or after this time: a duration (24h, 7d) or a date")
     .option("--until <time>", "Only events before this time")

@@ -262,6 +262,8 @@ Sign in through your identity provider in a browser. Then read the audit log:
 docker compose exec zero node /app/dist/0.js config audit-export --type access --since 1h
 ```
 
+`audit-export` is a paid feature (the `audit-export` license feature). Without a key, read the same events on the Audit log page of the console or with `0security config audit-log --q access`.
+
 A successful sign-in has the action `access.login`, the detail `kind` set to `sso` and the member's ID and role. A refused sign-in has `access.login_failed`, the outcome `denied` and a reason of `not_a_member` or `verification_failed`. No token, code or cookie appears in either event. Send the log to your SIEM as described in [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
 
 ## Remove everything
