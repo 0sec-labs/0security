@@ -2,7 +2,9 @@
 
 This folder holds the paid features of 0security. The source is public so you can read it. Running it in production needs a license key.
 
-The rest of the repository is open source under MIT OR Apache-2.0 and needs no key. See [LICENSING.md](../LICENSING.md).
+The rest of the repository is open source under MIT OR Apache-2.0 and needs no key. See [LICENSE-MIT](../LICENSE-MIT) and [LICENSE-APACHE](../LICENSE-APACHE).
+
+Features that are already in the open core will not move into this folder. The features that have shipped free in a release are listed in [scripts/released-free-features.json](../scripts/released-free-features.json), and a check in CI (`scripts/check-enterprise-boundary.mjs`) fails the build if the code of any listed feature calls a license gate.
 
 ## What is here
 

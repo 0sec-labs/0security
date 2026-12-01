@@ -5,7 +5,8 @@ Copyright 2026 0 Labs
 This license applies only to the files in the enterprise/ directory of this
 repository and to copies of those files (the "Enterprise Software"). It does
 not apply to anything else in the repository. Everything outside enterprise/ is
-available under MIT OR Apache-2.0, as described in LICENSING.md. For the
+available under MIT OR Apache-2.0 (see LICENSE-MIT and LICENSE-APACHE at the
+root of the repository). For the
 avoidance of doubt, the rest of this repository can be used and run without
 infringing this license.
 

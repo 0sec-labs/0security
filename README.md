@@ -100,4 +100,4 @@ Report bugs in [issues](https://github.com/0sec-labs/0security/issues), improve 
 
 ## License
 
-[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). The paid enterprise features are not in this repository; see [LICENSING.md](LICENSING.md).
+[MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE). The `enterprise/` folder is source-available under the 0security Enterprise License ([enterprise/LICENSE](enterprise/LICENSE)): you can read and change it, and production use needs a license key. See [enterprise/README.md](enterprise/README.md).

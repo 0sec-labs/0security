@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Changed
 
+- The separate `LICENSING.md` is gone. The license terms are in `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `enterprise/LICENSE`; the promise that features of the open core do not move into `enterprise/` is now stated in `enterprise/README.md`.
 - **BREAKING:** the free team server now holds one account, the owner. It used to hold 1,000. Creating a second account (adding a teammate in the browser, the command-line account add, OIDC account creation, SCIM) is refused without an enterprise license that includes the `rbac` feature, and the message names the feature and the [Free and paid](https://docs.0.security/server-mode/#free-and-paid) page. Installs that already have more than one account are not affected: every existing account keeps working with its current role and none is removed, disabled, downgraded or elevated; only new accounts beyond the first are refused. Scans, fixes, findings, self-hosting and verification stay free. Custom roles and group mapping stay gated on `rbac` as before.
 ### Added
 

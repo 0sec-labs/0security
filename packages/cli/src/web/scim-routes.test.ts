@@ -52,7 +52,7 @@ async function fixture(extra: Partial<TeamConfig> = {}) {
 const user = (name: string, extra: Record<string, unknown> = {}) => ({ schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"], userName: name, externalId: `ext-${name}`, name: { givenName: "Test", familyName: name }, emails: [{ value: `${name}@example.com`, type: "work", primary: true }], active: true, ...extra });
 
 describe("SCIM with the scim license", () => {
-  beforeEach(() => { restore = applyTestLicense(["scim"]); });
+  beforeEach(() => { restore = applyTestLicense(["scim", "rbac"]); });
 
   it("refuses a missing, wrong or revoked bearer token", async () => {
     const { call, auth, token } = await fixture();
@@ -413,12 +413,12 @@ const disable = { schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"], Op
 
 describe("SCIM past the license grace period", () => {
   async function expired() {
-    restore = applyTestLicense(["scim"]);
+    restore = applyTestLicense(["scim", "rbac"]);
     const f = await fixture();
     const people = [await leaver(f, "one"), await leaver(f, "two"), await leaver(f, "three")];
     const group = (await f.call("POST", "/Groups", { displayName: "sec-triage", members: [{ value: people[0]!.id }] })).json.id as string;
     restore();
-    restore = applyTestLicense(["scim"], { issuedAt: iso(Date.now() - 100 * DAY), expires: iso(Date.now() - 40 * DAY) });
+    restore = applyTestLicense(["scim", "rbac"], { issuedAt: iso(Date.now() - 100 * DAY), expires: iso(Date.now() - 40 * DAY) });
     return { ...f, people, group };
   }
 
@@ -485,7 +485,7 @@ describe("SCIM past the license grace period", () => {
 
 describe("SCIM without a license for scim", () => {
   async function unlicensed(license?: string[], tag = "") {
-    restore = applyTestLicense(["scim"]);
+    restore = applyTestLicense(["scim", "rbac"]);
     const f = await fixture();
     const people = [await leaver(f, `one${tag}`), await leaver(f, `two${tag}`)];
     restore();
@@ -522,7 +522,7 @@ describe("SCIM without a license for scim", () => {
   });
 
   it("does not disable the last account that can manage users, even without a license", async () => {
-    restore = applyTestLicense(["scim"]);
+    restore = applyTestLicense(["scim", "rbac"]);
     const f = await fixture({ scim: { groupRoles: { "sec-admins": "owner" } } });
     const boss = await leaver(f, "boss");
     // Make the SCIM account the only manager: the file owner is demoted by an owner action first.
