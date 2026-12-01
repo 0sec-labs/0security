@@ -502,7 +502,16 @@ The Action is GitHub only. Elsewhere, install the same pinned release and run th
 
 `RELEASE_BASE_URL` in each template pins the release the installer downloads from; the settings that go with it (`INSTALL_DIR`, `INSTALL_SIGNATURE=require`, `INSTALL_ATTESTATION=require`) are described in [Install a specific version](/#install-a-specific-version). To also fail the job when `cosign` or `gh` cannot verify `checksums.txt`, set the two `require` switches.
 
-The templates and scripts are tested with stand-in programs. They have not been run on a live Bitbucket, Jenkins, Azure Pipelines or GitLab instance, so try them on a branch first.
+The templates and scripts are tested with stand-in programs. They have not been run on a live Bitbucket, Jenkins, Azure Pipelines or GitLab instance, so try them on a branch first. The scan and publish scripts have also been run in a local Docker container that mimics a Bitbucket Pipelines build (checkout at `/opt/atlassian/pipelines/agent/build`, Bitbucket's variables set) and the publish step has posted a Code Insights report to a real Bitbucket Cloud repository, but that is not a Pipelines run.
+
+### Before you can run it on Bitbucket Cloud
+
+- Pipelines must be enabled for the repository (Repository settings, Pipelines, Settings). Bitbucket Cloud requires two-step verification on your account before it lets you turn Pipelines on, and the toggle stays disabled until it is set up.
+- The toggle also stays disabled when `bitbucket-pipelines.yml` exists only on a branch other than the default branch. Commit the file to the default branch first.
+- Create the deployment environment the publish step names (`security-report` in the templates) under Repository settings, Deployments, and put `BITBUCKET_TOKEN` there as a secured variable. Put the model key in a secured repository variable.
+- Create the token as a repository access token (Repository settings, Access tokens) that may read the repository and write Code Insights reports. Bitbucket shows the scopes its current documentation requires; give it no more. Never put it in a repository variable the scan step can read.
+- The `pull-requests` pipelines in the templates run only when a pull request exists. With no pull request, a branch pipeline has no target branch: set `ZEROCI_BASE_BRANCH` yourself.
+- Bitbucket builds a pull request pipeline from the merge of the pull request with its target. The scan then compares that checkout with the target branch's tip, which is exactly the pull request's change. On a plain branch checkout, files the target changed after the branch point are scanned as well, and the scan prints a warning when it sees that. A shallow clone (Bitbucket's default depth is 50) is fine for the comparison, which needs only the target's tip.
 
 ### Secrets and untrusted pull requests
 
@@ -534,7 +543,7 @@ Re-running for the same commit and report id replaces the report and updates ann
 
 ### Use the templates
 
-The `ci/` folder of the repository holds a template for each CI below and the two scripts they share. `0-ci-scan.sh` scans the change and records the result. `0-ci-publish.sh` sends the result to Bitbucket Code Insights and exits with the scan's code.
+The `ci/` folder of the repository holds a template for each CI below and the two scripts they share. `0-ci-scan.sh` scans the change and records the result. `0-ci-publish.sh` sends the result to Bitbucket Code Insights and exits with the scan's code. Set `ZEROCI_REPORT_ID` to give a pipeline its own Code Insights report id (default `0-security`), so two pipelines on one commit do not overwrite each other's report.
 
 Each template installs a release you pin, fetches the scripts from the same release tag, and keeps the Bitbucket token in a separate step from the model key. The scripts read their settings from environment variables, and refuse a value with a space or a leading dash. The scripts need a release that contains `ci/scripts`.
 
@@ -990,7 +999,11 @@ Article 14 of the Regulation is the starting point. Confirm current requirements
 
 ## Packaged Bitbucket Pipe and Jenkins library
 
-The repository includes a buildable Bitbucket Pipe in `ci/bitbucket-pipe/` and an exportable Jenkins Shared Library in `ci/jenkins-library/`. The Pipe installs a pinned release with its published SHA-256 verification. Both integrations use separate scan and publish execution: the untrusted scan gets the model key, and the trusted publisher gets the Bitbucket token. The Jenkins library requires separate physical nodes.
+The repository includes a buildable Bitbucket Pipe in `ci/bitbucket-pipe/` and an exportable Jenkins Shared Library in `ci/jenkins-library/`.
+
+**The Pipe image is not published to any registry yet.** The name `ghcr.io/0sec-labs/0security-pipe` in `pipe.yml` and the example pipeline is the intended location only; a pipeline that pulls it fails today. You can build the image from the repository (`docker build -f ci/bitbucket-pipe/Dockerfile -t 0security-pipe .`) and push it to a registry your Pipelines can read, but nothing in the release process does that. **For Bitbucket we recommend the [self-hosted Sentinel](#review-bitbucket-pull-requests-on-your-own-machine) or the shared scripts in [Bitbucket Pipelines](#bitbucket-pipelines) below**, which need no image.
+
+The Pipe installs a pinned release with its published SHA-256 verification. Both integrations use separate scan and publish execution: the untrusted scan gets the model key, and the trusted publisher gets the Bitbucket token. The Jenkins library requires separate physical nodes.
 
 The Pipe's scan step passes these model settings when you set them: `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `ANTHROPIC_API_KEY`, `GOOGLE_API_KEY`, `ZERO_SELECTED_PROVIDER`, `ZERO_MODEL`, `ZERO_BEDROCK_MODEL`, `BEDROCK_BASE_URL` and the AWS variables Amazon Bedrock reads (`AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_ROLE_ARN`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_SESSION_NAME`). The publish step gets none of them. A named `AWS_PROFILE` is not passed, because the Pipe has no AWS config files.
 

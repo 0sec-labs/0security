@@ -25,6 +25,8 @@ variables:
     default: '3'
   - name: ZEROCI_UPLOAD_TO
     default: bitbucket-cloud
+  - name: ZEROCI_REPORT_ID
+    default: ''
   - name: ZEROCI_REPO
     default: '${BITBUCKET_WORKSPACE}/${BITBUCKET_REPO_SLUG}'
   - name: BITBUCKET_URL

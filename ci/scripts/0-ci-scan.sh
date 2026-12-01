@@ -39,6 +39,11 @@ case "$commit" in *[!0-9a-f]*|'') fail "the commit is not a 40-character hash" ;
 [ "${#commit}" -eq 40 ] || fail "the commit is not a 40-character hash"
 
 git fetch --no-tags --depth=1 origin "+refs/heads/${base}:refs/remotes/origin/${base}"
+# The scan compares the checkout with the base branch's tip. That equals the pull request's own change only when the
+# checkout contains that tip (a merge of the pull request with its target, which Bitbucket Pipelines builds for pull
+# requests). On a plain branch checkout, files the base branch changed after the branch point count as changed too.
+git merge-base --is-ancestor "refs/remotes/origin/${base}" HEAD >/dev/null 2>&1 || \
+  printf '%s\n' "0-ci-scan: the checkout does not contain origin/${base}, so files that ${base} changed since this branch started may be scanned as well. Build the merge of the pull request with ${base}, or rebase the branch." >&2
 
 set -- scan "$target" --diff "origin/${base}" --format json -o "$out/scan.json" --fail-on "$fail_on" --budget "$budget"
 case "${ZEROCI_PREPASS_ONLY:-0}" in
