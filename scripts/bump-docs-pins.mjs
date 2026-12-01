@@ -90,9 +90,13 @@ function fetchTag(root, version) {
   const key = `${root}\0${version}`;
   if (!fetched.has(key)) {
     try {
-      execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/v${version}:refs/tags/v${version}`], { cwd: root, stdio: "ignore", timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+      execFileSync("git", ["fetch", "--quiet", "--no-tags", "origin", `refs/tags/v${version}:refs/tags/v${version}`], { cwd: root, stdio: ["ignore", "ignore", "pipe"], timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
       fetched.set(key, true);
-    } catch { fetched.set(key, false); }
+    } catch (error) {
+      // Say why: a silent failure here makes every edit to a pinned file look like a stale pin.
+      console.error(`bump-docs-pins: could not fetch tag v${version}: ${String(error.stderr || error.message).trim().split("\n")[0]}`);
+      fetched.set(key, false);
+    }
   }
   return fetched.get(key);
 }
