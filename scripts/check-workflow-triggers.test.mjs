@@ -53,3 +53,19 @@ test("a workflow cannot push another image name or an unpinned action", () => {
   const refusal = real["docker-publish.yml"].replace("Refuse any tag outside", "Allow any tag outside");
   assert.ok(checkWorkflows({ ...real, "docker-publish.yml": refusal }).some((e) => /refusal guard/.test(e)));
 });
+
+test("the image must stay multi-platform, with the post-publish manifest check", () => {
+  const amd64Only = real["docker-publish.yml"].replaceAll("linux/arm64", "linux/other");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": amd64Only }).some((e) => /linux\/amd64 and linux\/arm64/.test(e)));
+  const unchecked = real["docker-publish.yml"].replace("Verify the staged manifest lists", "Skipped");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": unchecked }).some((e) => /lists both platforms is missing/.test(e)));
+});
+test("moving tags cannot be pushed before the platform check, and release tags get their own concurrency group", () => {
+  const w = real["docker-publish.yml"];
+  const swapped = w.replace("Promote moving and version tags", "Verify the staged manifest lists").replace("Verify the staged manifest lists linux/amd64", "Promote moving and version tags linux/amd64");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": swapped }).length > 0);
+  const early = w.replace("docker buildx imagetools create -t", "docker buildx imagetools create -t \"x\" ; docker buildx imagetools create -t");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": early }).some((e) => /only the staging manifest/.test(e)));
+  const shared = w.replace(/group: 0-docker-publish-.*\n/, "group: 0-docker-publish-${{ github.ref }}\n");
+  assert.ok(checkWorkflows({ ...real, "docker-publish.yml": shared }).some((e) => /concurrency group/.test(e)));
+});

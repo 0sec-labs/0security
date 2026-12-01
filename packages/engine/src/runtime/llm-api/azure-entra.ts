@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { assertEgressAllowed } from "../../policy/enterprise.js";
 
 /**
  * Microsoft Entra ID tokens for Azure OpenAI, with no stored key.
@@ -74,8 +73,6 @@ function expiryOf(body: TokenResponse, now: number): number {
 
 function authorityOf(env: Readonly<NodeJS.ProcessEnv>): string {
   const configured = env.AZURE_AUTHORITY_HOST?.trim();
-  // Enterprise mode only talks to an identity authority the operator named.
-  if (!configured) assertEgressAllowed("login.microsoftonline.com (Entra token)", env as NodeJS.ProcessEnv);
   const url = new URL(configured || DEFAULT_AUTHORITY);
   if (url.protocol !== "https:") throw new Error("AZURE_AUTHORITY_HOST must be an https URL.");
   return url.origin;
@@ -141,7 +138,6 @@ export function createAzureEntraTokenProvider(options: AzureEntraOptions = {}): 
       }
     } catch (error) {
       if (error instanceof Error && /^(?:Entra ID|AZURE_|IDENTITY_)/.test(error.message)) throw error;
-      if (error instanceof Error && error.name === "EnterpriseEgressError") throw error;
       throw new Error(`Entra ID token request via ${source} failed. Check the identity setup for Azure OpenAI.`);
     }
     if (typeof body.access_token !== "string" || body.access_token.length === 0) {

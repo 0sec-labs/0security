@@ -55,12 +55,9 @@ describe("jira export", () => {
     expect(result.skipped).toBe(3);
   });
 
-  it("refuses without a token, without Cloud email, and under ZERO_ENTERPRISE", async () => {
+  it("refuses without a token and without Cloud email, and rejects plain HTTP", async () => {
     await expect(runJiraExport("scan.json", { to: "jira-dc", project: "SEC", url: "https://jira.internal" }, deps({}))).rejects.toThrow(/JIRA_TOKEN/);
     await expect(runJiraExport("scan.json", { to: "jira-cloud", project: "SEC", url: "https://jira.internal" }, deps({ JIRA_TOKEN: TOKEN }))).rejects.toThrow(/JIRA_EMAIL/);
-    let called = false;
-    await expect(runJiraExport("scan.json", { to: "jira-dc", project: "SEC", url: "https://jira.internal" }, { ...deps({ JIRA_TOKEN: TOKEN, ZERO_ENTERPRISE: "1" }), fetch: async () => { called = true; return { ok: true, status: 200, text: async () => "{}" }; } })).rejects.toThrow(/Jira/);
-    expect(called).toBe(false);
     await expect(runJiraExport("scan.json", { to: "jira-dc", project: "SEC", url: "http://jira.internal" }, deps({ JIRA_TOKEN: TOKEN }))).rejects.toThrow(/plain HTTP/);
     await expect(runJiraExport("scan.json", { to: "jira-dc", project: "bad key!", url: "https://j" }, deps({ JIRA_TOKEN: TOKEN }))).rejects.toThrow(/project/);
   });

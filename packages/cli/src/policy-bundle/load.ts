@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { assertEgressAllowed, fetchScoped, isPrivateAddress } from "@0/engine";
+import { fetchScoped, isPrivateAddress } from "@0/engine";
 import { acceptPolicyBundle } from "./state.js";
 import { MAX_BUNDLE_BYTES, PolicyBundleError, parseTrustedKey, verifyPolicyBundle, type TrustedKey } from "./verify.js";
 
@@ -63,7 +63,6 @@ async function readSource(source: string, env: NodeJS.ProcessEnv): Promise<strin
     let url: URL;
     try { url = new URL(source); } catch { throw new PolicyBundleError("Policy bundle URL is not valid."); }
     if (url.protocol !== "https:") throw new PolicyBundleError("Policy bundle URLs must use https.");
-    assertEgressAllowed(url.host, env);
     assertPublicBundleUrl(url);
     try {
       const res = await fetchScoped(url.href, { method: "GET", headers: { accept: "application/json" } }, { baseUrl: PUBLIC_BASE, allowPublicNetwork: true, maxResponseBytes: MAX_BUNDLE_BYTES, timeoutMs: 15_000, maxRedirects: 0, validateUrl: u => { if (!u.startsWith("https://")) throw new Error("https only"); } });

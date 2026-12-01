@@ -3,7 +3,7 @@ title: What 0 can do
 description: Every command family in 0security with one line each and a link to where you use it.
 ---
 
-0 is one program with fourteen commands and a web console. This page lists what each one does and where to read more. The [CLI reference](/commands/) has every flag.
+0 is one program with sixteen commands and a web console. This page lists what each one does and where to read more. The [CLI reference](/commands/) has every flag.
 
 ## Find problems
 
@@ -49,12 +49,12 @@ description: Every command family in 0security with one line each and a link to 
 - Web console: run `0security` for Threads, Findings, Sentinels, Skills, Extensions, Computers and Settings in a browser on your machine. See [Threads](/threads/).
 - Computers: run threads on a VM or an SSH host. See [Computers](/computers/).
 - Server mode: a team workspace in Docker, Helm or Terraform, with OIDC sign-in. See [Server mode and Docker](/server-mode/) and [Self-hosting](/self-hosting/).
-- No-egress and air-gapped use: `ZERO_NO_EGRESS=1` blocks every automatic outbound call, including telemetry and crash reports, except your model endpoint and the destinations you name. See [Data flow](/data-flow/).
+- Air-gapped use: `DO_NOT_TRACK=1` turns off every automatic call, and you firewall the network for a true air gap. See [Data flow](/data-flow/).
 - Configuration: `0security config` sets models, approvals, team and updates, and `config doctor` checks the setup. See [Configuration](/configuration/).
 
 ## Enterprise features
 
-A license key unlocks a shared findings server, SAML sign-in, SCIM provisioning, custom roles, signed evidence and an audit log with a hash chain and retention. Verifying evidence and the audit log is free. See [Teams and enterprise](/server-mode/#teams-and-enterprise).
+The free team server holds one account. A license key unlocks more accounts, a shared findings server, SAML sign-in, SCIM provisioning, custom roles, signed evidence and an audit log with a hash chain and retention. Verifying evidence and the audit log is free. See [Teams and enterprise](/server-mode/#teams-and-enterprise).
 
 ## Not tested live
 

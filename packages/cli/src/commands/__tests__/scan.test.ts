@@ -758,3 +758,18 @@ describe("scan_finished telemetry", () => {
     expect(scanProviderOf({}, {})).toBe("other");
   });
 });
+
+describe("scan start provider line", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("names the provider and model and why, once", async () => {
+    vi.stubEnv("HOME", folder());
+    vi.stubEnv("OPENAI_API_KEY", "o");
+    vi.stubEnv("DEEPSEEK_API_KEY", "d");
+    vi.stubEnv("ZERO_SELECTED_PROVIDER", "openai");
+    vi.stubEnv("ZERO_MODEL", "gpt-6-luna");
+    const { deps, err } = fakes(finishedSnapshot());
+    await runScan(folder(), options(), deps);
+    const lines = err.filter(line => line.startsWith("model provider:"));
+    expect(lines).toEqual(["model provider: openai, model gpt-6-luna (selected explicitly with ZERO_SELECTED_PROVIDER); resolved from this shell, a console that was already running uses its own settings"]);
+  });
+});

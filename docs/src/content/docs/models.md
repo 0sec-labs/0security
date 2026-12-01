@@ -143,7 +143,7 @@ export DO_NOT_TRACK=1
 - Leave `ZERO_LLM_FALLBACK` unset and do not export other provider keys, so no request can route elsewhere. See [Keep model traffic in one region](#keep-model-traffic-in-one-region).
 - To check the route without a scan, run `ZERO_RUNTIME_TRACE=1 0 -p "reply with ok"`. It prints the chosen provider and model on stderr.
 
-With `DO_NOT_TRACK=1`, 0 sends no usage counts, command names or crash reports. `ZERO_NO_EGRESS=1` does the same and blocks every other automatic call. It also skips the public price and model-catalog lookups, so prices for gateway models show as unknown. To stop the update check as well, set `ZERO_NO_UPDATE_CHECK=1`, or use `ZERO_OFFLINE=1`. With all of these off, model requests go only to `OPENAI_BASE_URL`.
+With `DO_NOT_TRACK=1`, 0 sends no usage counts, command names or crash reports. It also skips the update check and the public price and model-catalog lookups, so prices for gateway models show as unknown. With it set, model requests go only to `OPENAI_BASE_URL`.
 
 Some traffic stays under your control. The `web_search` tool is off unless you set `ZERO_FEATURE_WEB_SEARCH=1`. Scan targets are contacted because you point 0 at them. GitHub is contacted only when you scan a GitHub repository.
 
@@ -206,7 +206,7 @@ Set `AZURE_OPENAI_BASE_URL` to your Azure OpenAI endpoint. 0 sends the token onl
 
 Grant the identity the Cognitive Services OpenAI User role on the resource. 0 keeps the token in memory, refreshes it before it expires and sends it as a bearer token. It never writes the token to disk or a log.
 
-With `ZERO_NO_EGRESS` set, 0 refuses the public sign-in authority unless `AZURE_AUTHORITY_HOST` names yours. The metadata addresses are local to the host and stay allowed. The region probe is skipped because it needs a key.
+The metadata addresses are local to the host and stay allowed. The region probe is skipped because it needs a key.
 
 ### Amazon Bedrock
 
@@ -280,9 +280,11 @@ OpenAI, OpenRouter, xAI and Azure accept `OPENAI_WIRE_API`, `OPENROUTER_WIRE_API
 
 With several keys set, 0 resolves the provider in this order:
 
-1. A pin. `ZERO_SELECTED_PROVIDER` selects the provider outright. Set `ZERO_MODEL` with it.
+1. A pin. `--provider`, `ZERO_FORCE_PROVIDER` or `ZERO_SELECTED_PROVIDER` selects the provider outright, and it always wins over the other keys you have set. Set `ZERO_MODEL` with it (for `openai`, `OPENAI_MODEL` also works). Without a model the run stops with `ZERO_SELECTED_PROVIDER=<provider> requires an explicit model. Set ZERO_MODEL, for example ZERO_MODEL=...`.
 2. The model name. `--model` or `ZERO_MODEL` routes by prefix when that provider has a key.
-3. Ambient priority. Otherwise the first configured key in the [priority list](#ambient-priority) wins.
+3. Ambient priority. Otherwise the first configured key in the [priority list](#ambient-priority) wins. A `DEEPSEEK_API_KEY` therefore beats an `OPENAI_API_KEY` when both are set and nothing is pinned.
+
+Every `scan` prints a line near its start that names what the shell running it resolves (a console that was already running keeps its own settings, and the line says so), for example `model provider: deepseek, model deepseek-flash (no explicit selection; first key in the precedence order (also set but not used: OPENAI_API_KEY). Set ZERO_SELECTED_PROVIDER to choose); resolved from this shell, a console that was already running uses its own settings`. Read it before a long run. To check the connection first, run `0security -p "Reply with the single word ready"`.
 
 ### Pin a provider
 

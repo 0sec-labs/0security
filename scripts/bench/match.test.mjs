@@ -171,3 +171,44 @@ test("missing-validation maps to the business-logic family, which an item can na
   const s = scoreFindings(key, [{ id: "x", title: "Refund amount not checked against paid total", category: "missing-validation", location: { path: "a.ts", startLine: 6 } }]);
   assert.equal(s.found, 1);
 });
+
+test("advisory families: resource exhaustion, sandbox escape, session revocation, origin checks", () => {
+  const fam = (title, category = "other") => familiesOf({ category, title });
+  assert.ok(fam("Any authenticated user can exhaust server memory via a compressed remote image").has("resource-exhaustion"));
+  assert.ok(fam("Instance-wide stall via automation recurrence rules").has("resource-exhaustion"));
+  assert.ok(fam("Nested-repetition pattern exhausts worker memory").has("resource-exhaustion"));
+  assert.ok(fam("Unbounded request body allows denial of service").has("resource-exhaustion"));
+  assert.ok(fam("x", "denial-of-service").has("resource-exhaustion"));
+  assert.ok(fam("NodeVM sandbox escape via puppeteer allowlist").has("sandbox-escape"));
+  assert.ok(fam("Pyodide validator Unicode homoglyph bypass").has("sandbox-escape"));
+  assert.ok(fam("vm2 escape to remote code execution").has("sandbox-escape"));
+  assert.ok(fam("Revoked users keep signing in via token exchange").has("session-revocation"));
+  assert.ok(fam("Deactivated users keep terminal command execution via an open session").has("session-revocation"));
+  assert.ok(fam("Session token is not invalidated on logout").has("session-revocation"));
+  assert.ok(fam("WebSocket handshake does not check the Origin header").has("cors-origin"));
+  assert.ok(fam("Wildcard CORS origin with credentials").has("cors-origin"));
+  assert.ok(fam("x", "cors").has("cors-origin"));
+  assert.equal(fam("SQL injection in search").has("resource-exhaustion"), false);
+  assert.equal(fam("Hardcoded API key").has("sandbox-escape"), false);
+  assert.equal(fam("Missing authorization on export").has("session-revocation"), false);
+  assert.equal(fam("Reflected XSS in search").has("cors-origin"), false);
+});
+
+test("the new families credit an item that names them and are valid categories", () => {
+  const key = { fixture: "x", items: [
+    { id: "dos", path: "a.py", startLine: 10, endLine: 12, category: "resource-exhaustion", description: "d" },
+    { id: "esc", path: "b.ts", startLine: 5, endLine: 6, category: ["sandbox-escape", "command-injection"], description: "d" },
+    { id: "rev", path: "c.py", startLine: 7, endLine: 7, category: "session-revocation", description: "d" },
+    { id: "org", path: "d.py", startLine: 3, endLine: 3, category: "cors-origin", description: "d" },
+  ], decoys: [] };
+  assert.deepEqual(validateAnswer(key), []);
+  const hit = (path, startLine, title, category = "other") => ({ id: `${path}:${startLine}`, title, category, location: { path, startLine } });
+  const s = scoreFindings(key, [hit("a.py", 11, "Worker memory exhaustion"), hit("b.ts", 5, "Sandbox escape"), hit("c.py", 7, "Revoked user keeps access"), hit("d.py", 4, "No origin check on websocket")]);
+  assert.deepEqual(s.foundIds, ["dos", "esc", "rev", "org"]);
+});
+
+test("a draft key may have no items, a normal key may not", () => {
+  const draft = { fixture: "x", draft: true, items: [], decoys: [] };
+  assert.deepEqual(validateAnswer(draft), []);
+  assert.ok(validateAnswer({ ...draft, draft: false }).some((p) => p.includes("at least one item")));
+});

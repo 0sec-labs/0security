@@ -183,14 +183,4 @@ describe("client safety", () => {
     expect(() => new BitbucketClient({ platform: "bitbucket-dc", token: "t" })).toThrow("base URL");
   });
 
-  it("refuses to send anything in enterprise mode", async () => {
-    fake = await startFakeBitbucket("bitbucket-cloud");
-    const previous = process.env["ZERO_ENTERPRISE"];
-    process.env["ZERO_ENTERPRISE"] = "1";
-    try {
-      const client = new BitbucketClient({ platform: "bitbucket-cloud", token: fake.token, cloudApiUrl: `${fake.url}/2.0` });
-      await expect(client.listOpenPullRequests("ws", "app")).rejects.toThrow();
-      expect(fake.requests).toHaveLength(0);
-    } finally { if (previous === undefined) delete process.env["ZERO_ENTERPRISE"]; else process.env["ZERO_ENTERPRISE"] = previous; }
-  });
 });

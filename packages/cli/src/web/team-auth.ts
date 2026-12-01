@@ -45,11 +45,16 @@ const configSchema = z.object({
   businessUnits: z.record(z.string().min(1).max(64), z.array(z.string().min(1).max(200)).max(200)).optional(),
 }).strict();
 export type TeamConfig = z.infer<typeof configSchema>;
-/** Accounts the free tier can hold. A server with the rbac license feature has no limit. */
-export const FREE_MEMBER_LIMIT = 1000;
+/**
+ * Accounts the free tier can hold: one, the owner. A server with the rbac license feature has no limit.
+ * The limit only refuses a NEW account. Accounts that already exist keep signing in with their roles.
+ */
+export const FREE_MEMBER_LIMIT = 1;
+/** The refusal for a second account. Names the license feature and the page that says how to get a key. */
+export const ACCOUNT_LIMIT_MESSAGE = "The free team server has one account. More accounts need an enterprise license that includes the `rbac` feature. See https://docs.0.security/server-mode/#free-and-paid for how to get a trial key.";
 const NEEDS_LICENSE = "This needs an enterprise license that includes role-based access control.";
 export function parseTeamConfig(input: unknown): TeamConfig { return configSchema.parse(input); }
-/** The roles that need no license. */
+/** The roles that need no license. Accounts that already hold editor or viewer keep them. New accounts beyond the first need a license anyway. */
 const FREE_ROLES: ReadonlySet<string> = new Set(["owner", "editor", "viewer"]);
 export interface TeamIdentity {
   workspaceId: string; userId: string; displayName: string;
@@ -256,7 +261,7 @@ export class TeamAuth {
     return { before, after: { role: next.role, scope: next.scopeJson ? parseScope(JSON.parse(next.scopeJson)) ?? null : null } };
   }
   memberCount(): number { return [...this.users.values()].filter(user => !user.deleted).length; }
-  /** The free tier stops at FREE_MEMBER_LIMIT accounts; the rbac license feature lifts that. */
+  /** The free tier holds FREE_MEMBER_LIMIT accounts; the rbac license feature lifts that. Only creating an account checks this. */
   atMemberLimit(): boolean { return this.memberCount() >= FREE_MEMBER_LIMIT && !hasFeature("rbac"); }
   private store(input: TeamUserRow): TeamUserRow {
     const stamp = new Date(this.now()).toISOString();
@@ -276,7 +281,7 @@ export class TeamAuth {
   scimAccount(id: string): TeamUserRow | undefined { const user = this.users.get(id); return user && user.source === "scim" && !user.deleted ? user : undefined; }
   /** Create an account for a person the identity provider assigned. It has no password. */
   scimCreate(input: { userName: string; name: string; externalId: string | null; email: string | null; active: boolean }): TeamUserRow {
-    if (this.atMemberLimit()) throw new TeamAuthError("Workspace member limit reached", 409);
+    if (this.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
     const taken = [...this.users.values()].some(user => !user.deleted && user.source === "scim" && user.userName?.toLowerCase() === input.userName.toLowerCase());
     if (taken) throw new TeamAuthError("userName is already in use", 409);
     return this.store({ id: `scim-${randomBytes(10).toString("hex")}`, name: input.name, role: this.config?.scim?.defaultRole ?? "viewer", roleSource: "group", scopeJson: null, active: input.active, deleted: false, userName: input.userName, externalId: input.externalId, email: input.email, oidcIssuer: null, passwordHash: null, oidcSub: null, source: "scim", createdAt: "", updatedAt: "" });
@@ -335,7 +340,7 @@ export class TeamAuth {
     this.assertAssignableRole(member.role);
     if (!validHash(member.passwordHash)) throw new TeamAuthError("Invalid password hash", 400);
     if (this.users.has(member.id)) throw new TeamAuthError("That account ID already exists", 409);
-    if (this.atMemberLimit()) throw new TeamAuthError("Workspace member limit reached", 409);
+    if (this.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
     // The file snapshot follows the file (it backs the compare-and-swap digest); the database holds the account.
     this.store({ ...fileRow(member), source: "local" });
     this.config.users.push(member);
@@ -455,7 +460,7 @@ export class TeamAuth {
     if (!user && oidc.jit) {
       // Account creation on first sign-in is a paid feature. Without the license the sign-in stays "not a member".
       if (!hasFeature("rbac")) throw new TeamAuthError(`This SSO account is not a workspace member. Automatic account creation is set up, but ${NEEDS_LICENSE}`, 403);
-      if (this.atMemberLimit()) throw new TeamAuthError("Workspace member limit reached", 409);
+      if (this.atMemberLimit()) throw new TeamAuthError(ACCOUNT_LIMIT_MESSAGE, 403);
       user = this.provisionOidcUser(oidc.issuer, payload, mappedRole ?? oidc.jit.role, groupRoles ? "group" : "admin"); provisioned = true;
     }
     // An account whose role came from the groups follows the groups at every sign-in. An account an administrator set stays as set.

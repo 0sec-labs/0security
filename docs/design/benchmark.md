@@ -14,7 +14,7 @@ A small benchmark to measure whether scans and skills help: tiny apps with known
 
 Real-model measurement of the code-index tools, variant hunting and executed PoC labels: [code-index-variants-measurement.md](code-index-variants-measurement.md). The result there is mostly "no measurable benefit" for the tools and a clear gain for variant hunting.
 
-AI security (agent configuration files and LLM application code) has its own page: [Benchmark: AI security](benchmark-ai-security.md).
+AI security (agent configuration files and LLM application code) has its own page: [Benchmark: AI security](benchmark-ai-security.md). The redteam module (attack payloads, strategies and oracles against a fake agent environment) has its own page: [Benchmark: redteam](benchmark-redteam.md).
 
 ## Running it
 
@@ -169,6 +169,20 @@ node scripts/bench/owasp-score.mjs --run --owasp <checkout> --per-class 3 --budg
 ```
 
 `--scan-file` takes a report from `0security scan --format json -o` of a folder holding exactly the sampled files (`--dry-run` stages that folder). Use the same `--per-class`, `--seed` and `--categories`, or `--all` for every case. The tests score a made-up checkout and a saved scan end to end. No scan-level OWASP result is recorded yet: it needs a BenchmarkJava checkout and a real model run.
+
+## CVE pre-fix commits
+
+`scripts/bench/cve-bench.mjs` measures recall, precision, F2, cost and wall time on public repositories pinned at the commit just before a known CVE fix. Keys live in `scripts/bench/cve-bench/` (real-apps answer-key shape plus `cve`, `fixSha` and an advisory `docRef`). Scoring reuses `match.mjs`. Configs: plain `scan`, `scan` then `findings verify --apply`, and a foxguard `prepass-only` baseline. Model, per-scan budget, verify budget, total budget, repeats, max runs and timeout are explicit flags and are printed in the report. Medians over repeats are the headline numbers.
+
+```bash
+node scripts/bench/cve-bench.mjs --dry-run --fixtures synthetic          # free: local synthetic fixture, no model
+node scripts/bench/cve-bench.mjs --clone                                 # network; clones each real key at its pre-fix sha into /tmp/cvebench
+node scripts/bench/cve-bench.mjs --dry-run                               # free once clones exist: checks keys against the trees
+node scripts/bench/cve-bench.mjs --score-file report.json --fixture synthetic   # free: score a saved findings list
+node scripts/bench/cve-bench.mjs --run --repeat 3 --budget 2 --total-budget 18 --model gpt-6-luna
+```
+
+The synthetic key is a tiny local stand-in so CI and `--dry-run` exercise the matcher with no network and no model. The first real keys are webpack-dev-middleware at `f3c62b817614e95fd8caa6227ce0fbba8d8eaab3` (CVE-2024-29180) and Deluge at `757a7823519cfb031f143514821d2ad25fc60d1a` (CVE-2025-46564). No live model result is recorded here yet; a maintainer with a model key runs `--run` and publishes the medians. Limits: small public set, our labeling from advisories and fix commits, possible training-data overlap.
 
 ## Vul4J cases
 

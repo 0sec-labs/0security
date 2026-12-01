@@ -26,8 +26,14 @@ test("the console is one replica with a retained volume and probes", { skip }, (
   assert.match(out.stdout, /healthz/);
   assert.match(out.stdout, /kind: NetworkPolicy/);
   assert.match(out.stdout, /runAsNonRoot: true/);
-  assert.match(out.stdout, /ZERO_NO_EGRESS/);
-  assert.match(out.stdout, /ZERO_ENTERPRISE/);
+  // The chart sets no telemetry switch: telemetry is on by default, like every install.
+  assert.doesNotMatch(out.stdout, /DO_NOT_TRACK/);
+});
+
+test("DO_NOT_TRACK reaches the pod through extraEnv", { skip }, () => {
+  const out = template("--set", "extraEnv[0].name=DO_NOT_TRACK", "--set-string", "extraEnv[0].value=1");
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /name: DO_NOT_TRACK\n\s+value: "1"/);
 });
 
 test("the replica count cannot be raised", { skip }, () => {
@@ -63,7 +69,10 @@ test("Entra ID, a team config and an existing secret reach the pod without a key
   assert.doesNotMatch(out.stdout, /kind: Secret/);
 });
 
+// The shared-database code is in the enterprise edition image only; the chart refuses HA with the public image.
+const enterpriseImage = ["--set", "image.repository=ghcr.io/0sec-labs/0security-enterprise"];
 const haValues = [
+  ...enterpriseImage,
   "--set", "highAvailability.enabled=true",
   "--set", "highAvailability.databaseSecret.name=zero-db",
   "--set", "highAvailability.licenseSecret.name=zero-license",
@@ -93,12 +102,19 @@ test("without high availability the chart still renders one replica and no budge
 
 test("high availability refuses settings that would start replicas that cannot work together", { skip }, () => {
   const only = (drop) => haValues.filter((_, i, all) => !(all[i - 1] === "--set" && all[i].startsWith(drop)) && !(all[i] === "--set" && all[i + 1]?.startsWith(drop)));
-  assert.match(template("--set", "highAvailability.enabled=true").stderr, /databaseSecret\.name/);
+  assert.match(template(...enterpriseImage, "--set", "highAvailability.enabled=true").stderr, /databaseSecret\.name/);
   assert.match(template(...only("highAvailability.licenseSecret")).stderr, /licenseSecret\.name/);
   assert.match(template(...only("secrets.existingSecret")).stderr, /shared sign-in/);
   assert.match(template(...only("highAvailability.databaseCIDRs")).stderr, /databaseCIDRs/);
   assert.match(template(...haValues, "--set", "terminationGracePeriodSeconds=35").stderr, /terminationGracePeriodSeconds/);
   assert.match(template(...haValues, "--set", "highAvailability.replicas=1").stderr, /replicas/);
+});
+
+test("high availability is refused with the public image, which has no code for a shared database", { skip }, () => {
+  const publicImage = haValues.slice(2);
+  const out = template(...publicImage);
+  assert.notEqual(out.status, 0);
+  assert.match(out.stderr, /enterprise edition image/);
 });
 
 test("replicaCount stays refused when high availability is on", { skip }, () => {

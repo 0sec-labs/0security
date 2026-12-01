@@ -3,7 +3,7 @@
  * is grouped. This file imports only the `commander` types, so the startup fast path can
  * print `0 --help` without loading any command module or the engine.
  */
-import { Option, type Command, type Help } from "commander";
+import { Help, Option, type Command } from "commander";
 import { GROUP_DESCRIPTIONS, TOP_LEVEL_COMMANDS, VISIBLE_NESTED_GROUPS, VISIBLE_SUBCOMMANDS } from "./manifest.js";
 
 export type Registrar = (parent: Command) => void;
@@ -39,8 +39,8 @@ export function adoptCommands(program: Command, only?: string): void {
 }
 
 export const HELP_GROUPS: readonly (readonly [string, readonly string[]])[] = [
-  ["Work", ["scan", "threat-model", "probe", "redteam", "eval", "sbom", "findings", "evidence", "threads", "sentinels"]],
-  ["Setup", ["skills", "models", "computers", "config"]],
+  ["Work", ["scan", "threat-model", "ci", "probe", "redteam", "eval", "sbom", "findings", "evidence", "threads", "sentinels"]],
+  ["Setup", ["skills", "models", "computers", "config", "license"]],
 ];
 
 /** Root `--help`: the visible commands grouped by purpose instead of one flat list. */
@@ -88,6 +88,10 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   probe: ["0security probe https://api.example.com/v1/chat/completions -H \"Authorization: Bearer $OPENAI_API_KEY\" --model gpt-4o-mini", "0security probe https://app.example.com/api/chat --body '{\"message\":\"{{prompt}}\"}' --response-path reply", "0security probe https://app.example.com/api/chat --i-own-this app.example.com --secret sk-live-1234 --format sarif -o probe.sarif --fail-on medium"],
   eval: ["0security eval example > suite.json", "0security eval validate suite.json", "0security eval run suite.json --repeats 3 --baseline baseline.json --unsafe-no-isolation"],
   redteam: ["0security redteam config --trace /tmp/redteam.jsonl", "0security redteam honeypot --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c", "0security redteam judge --trace /tmp/redteam.jsonl --canary CANARY-1a2b3c"],
+  ci: ["0security ci init", "0security ci init --pr"],
+  license: ["0security license usage ~/code/api ~/code/web", "0security license usage --repos-file repos.txt --json -o usage.json"],
+  "license usage": ["0security license usage .", "0security license usage ~/code/api ~/code/web --json", "0security license usage --repos-file repos.txt --json -o usage.json", "0security license usage . --show-emails"],
+  "ci init": ["0security ci init", "0security ci init --write --fail-on high", "0security ci init --pr --key-env ANTHROPIC_API_KEY --model claude-sonnet-4-5", "0security ci init --format json"],
   "threat-model": ["0security threat-model", "0security threat-model ~/code/app --pr", "0security threat-model --interview", "0security threat-model --output THREAT_MODEL.md", "0security scan ~/code/app --context ~/code/app/.0/threat-model.md"],
   sbom: ["0security sbom generate . -o sbom.cdx.json", "0security sbom check sbom.cdx.json", "0security sbom check sbom.cdx.json --format json", "0security sbom scan-models ./models", "0security sbom agent-config ."],
   "sbom agent-config": ["0security sbom agent-config .", "0security sbom agent-config . --fail-on high", "0security sbom agent-config . --format sarif -o agent-config.sarif --allow-host mcp.example.com"],
@@ -232,6 +236,24 @@ function nameAsConfigDoctor(doctor: Command): void {
   rename(doctor);
 }
 
+/** Commands this layout hid from the parent's list, as opposed to ones registered hidden (internal helpers). */
+const hiddenBySurface = new WeakSet<Command>();
+
+/**
+ * An old-form group such as `sentinels triggers` is hidden from `sentinels --help`, but it still works. Asked for
+ * directly, its own help must list the subcommands it hid, or it prints a bare header.
+ */
+function listWhenAskedDirectly(group: Command): void {
+  if (!group.commands.some((child) => hiddenBySurface.has(child))) return;
+  group.configureHelp({
+    visibleCommands(this: Help, cmd: Command): Command[] {
+      const revealed = cmd.commands.filter((child) => hiddenBySurface.has(child));
+      revealed.forEach((child) => setHidden(child, false));
+      try { return Help.prototype.visibleCommands.call(this, cmd); } finally { revealed.forEach((child) => setHidden(child, true)); }
+    },
+  });
+}
+
 /** Make `top` the 0.35 surface: its description, only the listed subcommands visible, and the new-grammar help. Everything old stays registered but hidden. */
 export function applyNewSurface(top: Command): void {
   const visible = VISIBLE_SUBCOMMANDS[top.name()];
@@ -263,7 +285,14 @@ export function applyNewSurface(top: Command): void {
   for (const command of top.commands) {
     const keep = visible.includes(command.name());
     setHidden(command, !keep);
-    const hide = (node: Command): void => { for (const child of node.commands) { setHidden(child, true); hide(child); } };
+    const hide = (node: Command): void => {
+      for (const child of node.commands) {
+        if (!(child as unknown as { _hidden?: boolean })._hidden) hiddenBySurface.add(child);
+        setHidden(child, true);
+        hide(child);
+      }
+      listWhenAskedDirectly(node);
+    };
     if (!(keep && VISIBLE_NESTED_GROUPS.includes(`${top.name()} ${command.name()}`))) hide(command);
     const extra = NEW_FORM_HELP[`${top.name()} ${command.name()}`];
     if (extra && keep) command.addHelpText("after", `\n${extra}\n`);

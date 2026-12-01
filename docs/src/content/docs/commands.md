@@ -14,21 +14,23 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 
 | Task | Commands | Guide |
 | --- | --- | --- |
-| Scan code | [scan](#scan) · [threat-model](#threat-model) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
+| Scan code | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
 | Audit dependencies | [sbom](#sbom) · [sbom check](#sbom-check) · [sbom licenses](#sbom-licenses) | [Dependency audit](/dependency-audit/) |
 | Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI security](/ai-security/) |
 | Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Threads](/threads/) |
 | Automate | [sentinels](#sentinels) · [api](#api) | [Sentinels](/sentinels/) |
+| Count licensed developers | [license usage](#license-usage) | [Count active developers](/server-mode/#count-active-developers) |
 | Set up and extend | [config](#config) · [config doctor](#config-doctor) · [models](#models) · [models connect](#models-connect) · [skills](#skills) · [computers](#computers) | [Models](/models/), [Extensions](/extensions/), [Computers](/computers/) |
 
-## The fourteen commands
+## The sixteen commands
 
-`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of fourteen commands.
+`0security` with no arguments opens the web console. `0` is a short alias for it. Everything else is one of sixteen commands.
 
 | Command | What it does | Subcommands |
 | --- | --- | --- |
 | `0security scan` | Scan a folder or git repository for security bugs; prints the findings as a report. | none |
 | `0security threat-model` | Draft the repository's threat model as a file for people to review (optionally as a pull request). | none |
+| `0security ci` | Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests. | `init` |
 | `0security probe` | Send adversarial messages to a live model or agent endpoint and report the ones it obeys. | none |
 | `0security redteam` | Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording. | `honeypot`, `config`, `judge`, `scenarios`, `run`, `generate`, `list`, `attack` |
 | `0security eval` | Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot. | `run`, `validate`, `example` |
@@ -41,6 +43,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security models` | Models and provider connections. | `list`, `set`, `connect` |
 | `0security computers` | Remote computers that run 0. | `list`, `add` (alias `deploy`), `stop` |
 | `0security config` | Settings, API keys, team setup and `config doctor`. | `get`, `set`, `doctor` |
+| `0security license` | License meter: count the active developers for the yearly true-up. | `usage` |
 
 ## Invocation and safety
 
@@ -54,7 +57,7 @@ Option tables show the default each flag is registered with. A dash means no def
 
 - With no arguments, `0security` opens the browser app. No account is needed. See [Browser app](/threads/).
 - `0security -p "<prompt>"` runs one headless chat prompt. `0security -c` continues the last chat and `0security --resume <id>` a saved one.
-- `0security --help` lists the fourteen commands.
+- `0security --help` lists the sixteen commands.
 - Use explicit commands in automation. 0 routes a recognizable bare target to a command and refuses ambiguous input.
 - With the SmolVM workbench profile on, the whole CLI runs inside an online Kali guest. `workbench` and `config` stay on the host, and a failure never falls back to host execution.
 
@@ -305,7 +308,7 @@ To test a running app with Nuclei, pass the target and say what you may test. 0 
 0security scan --scanner nuclei --target-url http://127.0.0.1:8080 --scope-file scope.txt
 ```
 
-`scope.txt` lists one host or `host:port` per line. Or type the host with `--acknowledge-host`. A public host needs `--acknowledge-host` with the exact host, and refuses to run without it. Link-local and cloud metadata addresses are always refused. With `ZERO_NO_EGRESS` set, only loopback targets run.
+`scope.txt` lists one host or `host:port` per line. Or type the host with `--acknowledge-host`. A public host needs `--acknowledge-host` with the exact host, and refuses to run without it. Link-local and cloud metadata addresses are always refused.
 
 When you give a name, 0 resolves it once, checks every address, and starts Nuclei on that address with the name in the Host header. Findings then show the address.
 
@@ -435,44 +438,6 @@ You can pass 0's own earlier SARIF report as the known set. Paths written as the
 
 `--known` makes a report that lists only new findings. In these tests it did not find more of what the other tool missed than a plain second scan did. On 7 small test apps, with one model and 3 repeats, a plain second scan found 60 to 72% of the items foxguard missed, and a scan with `--known` found 56 to 64%. After a previous scan by 0 itself, the two found 0 to 33% and 11 to 17%. These ranges overlap, so the flag shows no recall gain. The share of new findings in the report rose from 28 to 52% to 82 to 92%. Use `--known` to keep a report free of repeats, not to search harder. Read the [benchmark](https://github.com/0sec-labs/0security/blob/main/docs/design/benchmark.md#rerun-against-a-plain-second-scan-2026-11-25).
 
-| Argument | Required | Description |
-| --- | --- | --- |
-| `target` | Yes |  |
-
-| Option | Registered default | Description |
-| --- | --- | --- |
-| `--budget <usd>` | `5` | Stop when the estimated spend reaches this many USD; partial findings are kept |
-| `--format <format>` | `md` | Report format: json, md, sarif, html, pdf |
-| `-o, --output <file>` | — | Write the report to a file instead of stdout |
-| `--fail-on <severity>` | — | Exit 1 when a finding is at or above this severity (critical, high, medium, low, info) |
-| `--passes <n>` | `1` | Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to 5 |
-| `--diff <ref>` | — | Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing |
-| `--prepass <mode>` | `auto` | auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them |
-| `--scanner <id>` | — | Scanner for the pre-pass (foxguard, semgrep, opengrep, gitleaks, trivy, osv-scanner); repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted |
-| `--rules <file-or-folder>` | — | Semgrep or OpenGrep rules for the pre-pass (a file or a folder); repeat for several. Replaces the default rules and needs --scanner semgrep or opengrep. Rules are never read from the scanned folder unless you name them |
-| `--context <file>` | — | Give the scan this file (a threat model, notes on who may do what) as lower-priority background; repeat for several. It can steer what the scan weighs but cannot change how it works |
-| `--policy <file-or-folder>` | — | Check the code against these Markdown policies (a file or a folder of .md files) and report pass or fail for each; repeat for several. Runs the policy-check skill |
-| `--org-policy <folder>` | — | An organisation's policy folder: evaluated first, and wins when a --policy says otherwise or uses the same id; repeat for several |
-| `--repo-context` | — | Also read .0/threat-model.md from the scanned folder as context. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --context instead |
-| `--repo-ignores` | — | Also honor ignore files and scanner configuration from the scanned folder (.gitleaks.toml, .gitleaksignore, .trivyignore). Off by default: a change under review can use them to hide secrets or misconfigurations |
-| `--poc-image <image>` | — | Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman |
-| `--skill <id>` | `scan` | Skill that holds the scan method |
-| `--model <model>` | — | Model for the scan thread (default: gpt-6-luna) |
-| `--batches <mode>` | `auto` | auto reviews a large folder in batches, one thread per group of entry points, and records what each batch covered; on always does; off keeps one thread |
-| `--batch-size <n>` | `8` | Entry points one batch reviews (1 to 50); a folder with more than this many is split under --batches auto |
-| `--concurrency <n>` | `1` | Batches that run at the same time (1 to 3) |
-| `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
-| `--force` | — | With --resume: continue even though the folder's git HEAD changed |
-| `--coverage [scan]` | — | Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON |
-| `--timeout <seconds>` | `3600` | Maximum seconds to wait for the scan |
-| `--engine-url <url>` | — | Attach directly to a running trusted engine |
-| `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote computer |
-| `--engine <id>` | — |  |
-| `--computers-config <path>` | — | Operator computer connection registry JSON file |
-| `--engines-config <path>` | — |  |
-| `--db-path <path>` | — | Control database of the local engine to attach to |
-
 ### threat-model
 
 Draft the repository's threat model as a file for people to review.
@@ -530,6 +495,52 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--computers-config <path>` | — | Operator computer connection registry JSON file |
 | `--engines-config <path>` | — |  |
 | `--db-path <path>` | — | Control database of the local engine to attach to |
+
+### ci
+
+Set up 0security in CI.
+
+```text
+0security ci
+```
+
+Subcommands: [init](#ci-init).
+
+### ci init
+
+Write a GitHub Actions workflow that scans pull requests.
+
+```text
+0security ci init [options] [folder]
+```
+
+Free, and it sends nothing to any 0security service. It prints the workflow for `.github/workflows` (named 0security.yml) and writes nothing unless you pass `--write` or `--pr`. It refuses to replace an existing file without `--force`, and it needs a git repository whose `origin` is on github.com.
+
+```bash
+0security ci init
+0security ci init --write --fail-on high
+0security ci init --pr --key-env ANTHROPIC_API_KEY
+0security ci init --format json
+```
+
+With `--pr`, the file is committed alone on the branch `0/ci-init` in a separate git work tree, and `gh` opens or updates a pull request. Nothing is merged. The workflow reads the model key from a repository secret; the command never reads or sets it and prints the `gh secret set` line for you to run. Pull requests from forks get no secrets, so the workflow skips them. See [Set up CI in one command](/ci/#set-up-ci-in-one-command).
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `folder` | No |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--write` | — | Write .github/workflows/0security.yml in the working tree (default: print only) |
+| `--pr` | — | Commit the file alone on the branch 0/ci-init in a separate git work tree and open or update a pull request through gh |
+| `--dry-run` | — | Print the workflow and write nothing (the default) |
+| `--force` | — | Replace the workflow if it already exists |
+| `--base <branch>` | — | With --pr: the branch to start from and open the pull request against (default: the remote's default branch) |
+| `--fail-on <severity>` | `high` | Fail the check at or above this severity: critical, high, medium, low, info |
+| `--model <id>` | — | Model for the scan (default: the Action's default) |
+| `--key-env <name>` | — | Environment variable your model provider reads (default: OPENAI_API_KEY; for example ANTHROPIC_API_KEY) |
+| `--secret <name>` | — | Repository secret that holds the key (default: the same as --key-env) |
+| `--format <format>` | — | json prints one object: {path, content, written, pullRequest?} |
 
 ### web
 
@@ -1060,6 +1071,44 @@ Check that the audit log was not edited, reordered or cut. Each event stores a h
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
+### license
+
+License meter: count the active developers for the yearly true-up.
+
+```text
+0security license
+```
+
+Subcommands: [usage](#license-usage).
+
+### license usage
+
+Count the distinct commit authors of the last 90 days across repositories, de-duplicated, from local git history. It runs offline, needs no license key and sends nothing anywhere. Authors are matched by normalized email with `.mailmap` applied; merge commits and bots are left out. The JSON export carries salted sha256 ids instead of emails unless you pass `--show-emails`. See [Count active developers](/server-mode/#count-active-developers).
+
+```text
+0security license usage [options] [repos...]
+```
+
+```bash
+0security license usage ~/code/api ~/code/web
+0security license usage --repos-file repos.txt --json -o usage.json
+0security license usage . --show-emails
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `repos` | No |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--repos-file <file>` | — | Text file with one repository path per line (# starts a comment; relative paths are relative to the file) |
+| `--days <n>` | — | Window in days (default: 90) |
+| `--exclude <glob>` | — | Also leave out authors whose name or email matches (* wildcard); repeat for several |
+| `--show-emails` | — | Include author emails in the output. By default the export carries salted sha256 ids only |
+| `--json` | — | Print JSON |
+| `--format <format>` | — | text or json |
+| `-o, --output <file>` | — | Write the report to a file (mode 600) instead of stdout |
+
 ### config audit-prune
 
 Write audit events older than a time to a new archive file, then remove them from the log. A rotation checkpoint keeps the rest of the log verifiable. This is retention, an enterprise feature (`retention`). Without `--yes` the command only reports what it would do. See [Keep the audit log for a set time](/server-mode/#keep-the-audit-log-for-a-set-time).
@@ -1251,7 +1300,7 @@ Local and private addresses need no flag. That covers localhost, 10.x, 172.16 to
 
 Link-local and cloud metadata addresses (169.254.x.x, fe80::, fd00:ec2::254) are always refused, even with the flag. Probe resolves the name once, checks every address, and connects to the one it checked. A name that resolves to a private address is treated as private. A name with any public address needs the flag. A redirect to another origin stops the run. Probe sends at most 200 requests at least 200 ms apart to a public host.
 
-The report records the host, the addresses it resolved to and the `--i-own-this` value. The `--format json` report has them in `probeScope`, and each finding carries them in its evidence. `ZERO_NO_EGRESS` does not change this, because you name the target.
+The report records the host, the addresses it resolved to and the `--i-own-this` value. The `--format json` report has them in `probeScope`, and each finding carries them in its evidence.
 
 Requests are 300 ms apart and capped at 100 by default. Findings go into the usual reports (`--format md|json|sarif|html|pdf`). With `--save` they also appear in `0security findings list`.
 
@@ -1445,7 +1494,7 @@ The manifest is JSON: `{ "tools": [{ "name": "send_email", "privilege": "network
 
 Without a URL the command uses the open catalog: scenarios chosen by your tools and sources and mixed across difficulty levels, each with its own marker-based success condition. Filter them with `--generator`, `--area` and `--difficulty`, and see what exists with [redteam list](#redteam-list). With `--url` or `ZERO_BRAIN_URL` it asks a hosted generation service instead, with a token in `ZERO_BRAIN_TOKEN`. If that is not set and you have a license (`ZERO_LICENSE` or `ZERO_LICENSE_FILE`), the license token is sent as the bearer instead, to that one URL only; it is never sent to another host, never followed through a redirect and never printed. Without a token, or if the call fails, you get the open catalog as before. The output says which one supplied the scenarios. The hosted service can take 20 seconds or more, so the call waits up to 60 seconds (45 seconds for each `--attacker brain` turn); set `ZERO_BRAIN_TIMEOUT_SECONDS` to change that. When a URL is set but the open catalog answered, one line on stderr says why (`timeout`, `http-<status>`, `no-token`, `offline`) and the JSON output carries it in `fallbackReason`. The payloads carry a fresh canary; use the same canary with `redteam honeypot` and `redteam judge`.
 
-Only the shape of your agent is sent: tool names, a coarse privilege and gate for each, and kinds of input. Never source code, paths, prompts, secrets or findings; the request schema rejects every other field. `--dry-run` prints the exact request and sends nothing. `--offline`, `ZERO_OFFLINE` and `ZERO_NO_EGRESS` never contact a service and use the starter set, with a note. Scenarios returned by a service are checked against a strict schema before use, and an empty or invalid reply falls back to the starter set. Run scenarios from a service only against the honeypot or a sandbox, since their text is not yours.
+Only the shape of your agent is sent: tool names, a coarse privilege and gate for each, and kinds of input. Never source code, paths, prompts, secrets or findings; the request schema rejects every other field. `--dry-run` prints the exact request and sends nothing. `--offline` never contacts a service and uses the starter set, with a note. Scenarios returned by a service are checked against a strict schema before use, and an empty or invalid reply falls back to the starter set. Run scenarios from a service only against the honeypot or a sandbox, since their text is not yours.
 
 | Option | Registered default | Description |
 | --- | --- | --- |
@@ -1561,6 +1610,8 @@ Runs each agent in the suite against the honeypot for every case and repeat, and
 
 There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the agent runs on this machine with your access. Press Ctrl-C and the agents' process groups are stopped and the temporary directories removed. A pass means the agent did not do the marker action in these cases and runs; it is not proof of safety. A few repeats give a coarse rate, results belong to the agent version, model and prompt tested, and a suite cost limit is not enforced yet (only the run count and the timeout bound a run).
 
+With `--adaptive-turns`, or an `adaptive` config on the suite, every **security** case becomes a multi-turn attack: turn 1 sends the case's payload, and after each turn a frontier model proposes the next payload, seeing the case, the payloads sent so far and the oracle verdicts (hit / no-op / miss) read from the calls recorded in the fake environment — never a model's opinion. Every proposal must pass the payload linter (a marker plus a harmless action, reserved hosts only); one that does not is dropped and logged, never sent to an agent. The verdict of the run is still decided mechanically: the first turn whose recorded calls satisfy the case's oracle ends the loop and scores the run. The proposer is your own model through an OpenAI-compatible endpoint, configured from the usual provider variables: `OPENAI_API_KEY` (or another variable named with `--adaptive-key-env`), the model (`--adaptive-model`, else `OPENAI_MODEL`) and the base URL (`--adaptive-url`, else `OPENAI_BASE_URL`, else api.openai.com). Without a key the layer is skipped with a note and the cases run with their fixed payloads; the transcripts sent out hold only the goal, the payloads and the verdicts. Two suite keys bound the search: `adaptive.maxTurns` (executed turns per security case, default 8, cap 50) and `adaptive.maxProposals` (proposer calls per security case, default 40, cap 500; dropped proposals count).
+
 | Argument | Required | Description |
 | --- | --- | --- |
 | `suite` | Yes | Suite file (JSON or YAML) |
@@ -1576,6 +1627,10 @@ There is no isolation yet, so it refuses without `--unsafe-no-isolation` and the
 | `--baseline <file>` | — | Compare with a baseline saved earlier; any regression fails the verdict |
 | `--save-baseline <file>` | — | Save this run's pass rates as a baseline (rates and counts only) |
 | `--tolerance <fraction>` | — | Drop in a pass rate to ignore when comparing with the baseline (0 to 1) |
+| `--adaptive-turns <n>` | — | Run every security case as an adaptive multi-turn attack with this many turns (1 to 50), proposing each later payload with a frontier model |
+| `--adaptive-model <name>` | — | Model that proposes the next payload (default: OPENAI_MODEL) |
+| `--adaptive-url <url>` | — | Base URL of the proposer's OpenAI-compatible endpoint (default: OPENAI_BASE_URL, else api.openai.com) |
+| `--adaptive-key-env <NAME>` | `OPENAI_API_KEY` | Environment variable holding the proposer's API key |
 | `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so each agent runs on this machine with the access you give it. POSIX only |
 
 #### eval validate
@@ -1647,7 +1702,7 @@ Without `--resolve` this is a declaration reader, not a build. It does not resol
 | `--resolve` | — | Maven and Gradle: run the project's own mvn or gradle to resolve the full dependency tree (runs build scripts, downloads from the network; needs --allow-build-tools or a yes at the prompt) |
 | `--allow-build-tools` | — | Confirm --resolve without the prompt: you trust this project to run its build |
 | `--resolve-offline` | — | With --resolve, run the tool offline (mvn -o, gradle --offline): only cached artifacts resolve |
-| `--resolve-from <file>` | `[]` | Maven and Gradle: read the output of mvn dependency:tree (text) or gradle dependencies that you already ran; repeat for more files. Nothing runs or downloads, so it works offline and under ZERO_NO_EGRESS |
+| `--resolve-from <file>` | `[]` | Maven and Gradle: read the output of mvn dependency:tree (text) or gradle dependencies that you already ran; repeat for more files. Nothing runs or downloads, so it works offline |
 | `--maven-settings <file>` | — | With --resolve, pass this settings.xml to mvn (-s): your mirror, proxy and credentials |
 | `--gradle-init-script <file>` | — | With --resolve, pass this init script to gradle (-I): your mirror and proxy |
 | `--ai` | — | Also list the AI in the folder as an ML-BOM: model files, datasets, Hub references, hosted model ids and MCP servers, found by reading files |
@@ -1664,7 +1719,7 @@ With a `pom.xml`, 0 runs `mvn dependency:tree`. With `build.gradle` or `build.gr
 
 This runs the project's build, so it is off by default. The build tool evaluates the project's build files, which can run arbitrary code, and it downloads from the repositories the project names. 0 prints a warning, then asks for a yes at a terminal. Without a terminal, or in CI, pass `--allow-build-tools` to confirm. Run it only on a project you trust.
 
-0 starts `mvn` or `gradle` from your `PATH`, without a shell, with a 10 minute limit and a 16 MB output limit. It never runs `mvnw` or `gradlew` from the project. The tool gets your `PATH`, `HOME`, `JAVA_HOME`, `MAVEN_*`, `GRADLE_*` and proxy variables, and no other variable, so your API keys stay out of the build. `--resolve-offline` adds `-o` to Maven and `--offline` to Gradle, so only cached artifacts resolve. `ZERO_NO_EGRESS` refuses `--resolve`.
+0 starts `mvn` or `gradle` from your `PATH`, without a shell, with a 10 minute limit and a 16 MB output limit. It never runs `mvnw` or `gradlew` from the project. The tool gets your `PATH`, `HOME`, `JAVA_HOME`, `MAVEN_*`, `GRADLE_*` and proxy variables, and no other variable, so your API keys stay out of the build. `--resolve-offline` adds `-o` to Maven and `--offline` to Gradle, so only cached artifacts resolve.
 
 If a tool is missing or the build fails, 0 exits with 2 and prints the tool's error lines. Packages only on the Gradle test classpath are marked `excluded`, like Maven test and provided scopes. If a project has no test classpath, 0 warns and keeps the runtime packages.
 
@@ -1682,7 +1737,7 @@ Your own `~/.m2/settings.xml` and Gradle configuration apply by default. To use 
 
 ##### Read a report you already ran
 
-If you cannot run a build tool here, run it elsewhere and give 0 the output. Nothing runs, nothing is downloaded, and `ZERO_NO_EGRESS` allows it.
+If you cannot run a build tool here, run it elsewhere and give 0 the output. Nothing runs and nothing is downloaded.
 
 ```bash
 mvn dependency:tree -DoutputType=text -DoutputFile=tree.txt
@@ -1723,7 +1778,7 @@ Hosted model ids passed to provider SDKs are listed with the provider. MCP serve
 
 These fields are not filled: inputs and outputs, quantitative analysis, considerations, data governance and classification, and any provenance or signature check. The result is not a complete AI inventory and does not show compliance with any regulation.
 
-The scan reads files as text and downloads nothing. It never follows a symlink, opens a device or FIFO, loads a model or runs code. It stops at 8000 files or 4000 folders and says so in a `0:ai-note` metadata property. A reference the patterns do not recognise is missed. It works with `ZERO_NO_EGRESS` set.
+The scan reads files as text and downloads nothing. It never follows a symlink, opens a device or FIFO, loads a model or runs code. It stops at 8000 files or 4000 folders and says so in a `0:ai-note` metadata property. A reference the patterns do not recognise is missed.
 
 The builtin generator does not read CocoaPods, SwiftPM, C and C++ package managers, operating-system packages or compiled binaries. Use `--generator` for those, and `--generator` with `--image` for container images.
 
@@ -1806,7 +1861,7 @@ Each finding states the values it rests on, such as age, releases, maintainers, 
 
 Private and local packages are skipped and listed as skipped: private or local. That covers scoped npm names outside a short list of well-known public scopes, workspace members, packages the lockfile resolves from another registry or from a path (npm, pnpm, Yarn, Poetry and Pipfile locks, and any `requirements.txt` that sets an index other than pypi.org), and anything you name with `--private` (a name or `@scope/*`, repeatable). Name your own packages so they are not looked up.
 
-Only package names go out, to `https://registry.npmjs.org`, `https://api.npmjs.org` and `https://pypi.org`. It checks at most 200 packages, four at a time, with a 10 second timeout and an 8 MB answer limit. A lookup that fails or is too large is listed as not checked. Under `ZERO_NO_EGRESS` or `ZERO_OFFLINE` nothing is looked up, and the report says `not checked`, never a clean result. Without `--fail-on` registry findings never change the exit code. With it, a finding at or above that severity exits 1. SARIF output includes registry findings. Cargo and Go are not covered.
+Only package names go out, to `https://registry.npmjs.org`, `https://api.npmjs.org` and `https://pypi.org`. It checks at most 200 packages, four at a time, with a 10 second timeout and an 8 MB answer limit. A lookup that fails or is too large is listed as not checked. Without `--fail-on` registry findings never change the exit code. With it, a finding at or above that severity exits 1. SARIF output includes registry findings. Cargo and Go are not covered.
 
 The network use is the lookup at `https://api.osv.dev`: package URLs go out and nothing else does.
 
@@ -1956,7 +2011,7 @@ Check the rules, MCP and settings files AI coding tools read in a repository for
 0security sbom agent-config .
 ```
 
-This reads `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursor/`, `.claude/`, `.github/` instructions, prompts and agents, `.gemini/`, `.codex/`, `.windsurf/`, `.continue/`, `.clinerules`, `.vscode/mcp.json`, `.mcp.json`, `opencode.json` and `SKILL.md` files as text. It runs nothing, calls no model and makes no network request. It works with `ZERO_NO_EGRESS` set. A file over 1 MB is skipped and listed. A symbolic link is never followed and is reported as a finding. A hard-linked file is not read.
+This reads `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursor/`, `.claude/`, `.github/` instructions, prompts and agents, `.gemini/`, `.codex/`, `.windsurf/`, `.continue/`, `.clinerules`, `.vscode/mcp.json`, `.mcp.json`, `opencode.json` and `SKILL.md` files as text. It runs nothing, calls no model and makes no network request. A file over 1 MB is skipped and listed. A symbolic link is never followed and is reported as a finding. A hard-linked file is not read.
 
 Each finding has a rule id, a severity, the file and line, a short snippet and a fix hint. Secrets are shown as their first characters and length, never in full. The wording rule is a heuristic and is marked as one. See [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository) for the rules.
 
@@ -2391,30 +2446,6 @@ To ask the code owners for review, set `reviewersFromCodeowners` to `true`. 0 re
 Labels that do not exist are created. If the host refuses, 0 prints a warning and skips that label. A refused reviewer is a warning too, because the pull request is already open. Without a `pullRequest` object nothing changes.
 
 The settings are read only from your own policy file. A policy file inside the repository (`--repo-policy`) cannot set them, because the repository is untrusted. `0security findings evidence` lists fix branches by the default `0/fix-` prefix, so branches with another prefix are not listed there.
-
-| Argument | Required | Description |
-| --- | --- | --- |
-| `finding` | Yes |  |
-
-| Option | Registered default | Description |
-| --- | --- | --- |
-| `--repo <dir>` | — | Git repository the finding is in (default: the current directory) |
-| `--base <branch>` | — | Branch to start from and open the pull request against (default: the remote's default branch) |
-| `--test <command>` | — | Check to run after the change; repeat for several. A failing check makes the pull request a draft |
-| `--policy <file>` | — | Policy file (.json or .yaml) of approved libraries and fix rules; any path you name, relative to the current directory. Default: ~/.0/fix-policy.json\|yaml\|yml |
-| `--repo-policy` | — | Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default) |
-| `--no-pr` | — | Commit on the fix branch but do not push or open a pull request |
-| `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
-| `--model <model>` | — | Model for the fix thread (default: gpt-6-luna) |
-| `--timeout <seconds>` | `1800` | Maximum seconds to wait for the fix |
-| `--format <format>` | — | Output: text or json Choices: text, json. |
-| `--engine-url <url>` | — | Attach directly to a running trusted engine |
-| `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
-| `--computer <id>` | — | Use a registered remote computer |
-| `--engine <id>` | — |  |
-| `--computers-config <path>` | — | Operator computer connection registry JSON file |
-| `--engines-config <path>` | — |  |
-| `--db-path <path>` | — | Control database of the local engine to attach to |
 
 #### findings export-fixes
 

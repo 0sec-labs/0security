@@ -93,11 +93,9 @@ describe("apply", () => {
     await expect(manager.apply()).resolves.toMatchObject({ restarting: true });
   });
 
-  it("refuses when already current, and when updates are disabled by the environment", async () => {
+  it("refuses when already current", async () => {
     seedCache("v0.5.0");
     await expect(make().manager.apply()).rejects.toMatchObject({ code: "up_to_date" });
-    seedCache("v0.6.0");
-    await expect(make({ env: { ZERO_OFFLINE: "1" } }).manager.apply()).rejects.toMatchObject({ code: "updates_disabled" });
   });
 
   it("tells the host the process is supervised so it exits instead of starting itself again", async () => {

@@ -93,12 +93,6 @@ describe("runNucleiTarget", () => {
     await expect(runNucleiTarget({ targetUrl: "http://127.0.0.1:1" }, { env })).rejects.toThrow("--scope-file");
     expect(() => readFileSync(join(dir, "args.txt"))).toThrow();
   });
-  it("under ZERO_ENTERPRISE refuses a private target and still runs a loopback one", async () => {
-    const dir = scratch();
-    const env = { ZERO_NUCLEI_PATH: fakeNuclei(dir), ZERO_ENTERPRISE: "1" };
-    await expect(runNucleiTarget({ targetUrl: "http://192.168.1.5", acknowledgeHost: "192.168.1.5" }, { env })).rejects.toThrow("ZERO_ENTERPRISE");
-    expect((await runNucleiTarget({ targetUrl: "http://127.0.0.1:18089", acknowledgeHost: "127.0.0.1:18089" }, { env })).findings).toHaveLength(1);
-  });
   it("says plainly when Nuclei is not installed, and never downloads it", async () => {
     await expect(runNucleiTarget({ targetUrl: "http://127.0.0.1:1", acknowledgeHost: "127.0.0.1:1" }, { env: { PATH: "/nonexistent" } })).rejects.toThrow(/Nuclei is not installed.*never downloads/);
   });

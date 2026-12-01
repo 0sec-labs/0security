@@ -231,11 +231,10 @@ function resolveFeedbackTarget(
 }
 
 /**
- * The env vars that hard-disable submission. `DO_NOT_TRACK` is the one telemetry
- * switch (the cross-tool standard); `ZERO_NO_EGRESS` (alias `ZERO_ENTERPRISE`) is the no-egress mode.
- * Either one also stops analytics and crash reports.
+ * The env var that hard-disables submission. `DO_NOT_TRACK` is the one telemetry
+ * switch (the cross-tool standard). It also stops analytics and crash reports.
  */
-export const FEEDBACK_OPT_OUT_ENV = ["DO_NOT_TRACK", "ZERO_NO_EGRESS", "ZERO_ENTERPRISE"] as const;
+export const FEEDBACK_OPT_OUT_ENV = ["DO_NOT_TRACK"] as const;
 
 /** Request timeout. Short: this is a courtesy call behind a human keystroke. */
 const FEEDBACK_TIMEOUT_MS = 5000;
@@ -250,7 +249,7 @@ const MAX_BODY_BYTES = 64 * 1024;
  * permissive, because the two have opposite failure directions: there, a
  * missed opt-out costs a suppressed update nudge; here, a missed opt-out means
  * client data crosses a boundary someone explicitly tried to close. Someone
- * who supplies `ZERO_OFFLINE=true` for a command has unambiguously stated an
+ * who supplies `DO_NOT_TRACK=true` for a command has unambiguously stated an
  * intent, and honouring only `1` would transmit anyway. Anything set and not
  * explicitly falsy counts as opt-out.
  */

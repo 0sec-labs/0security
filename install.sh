@@ -5,6 +5,22 @@ set -eu
 REPO="0sec-labs/0security"
 RELEASE_BASE_URL="${RELEASE_BASE_URL:-https://github.com/${REPO}/releases/latest/download}"
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/.0/bin}"
+# Shell startup files are edited only when asked: pass --modify-path (or set MODIFY_PATH=1).
+# Otherwise the installer prints the line to add and touches nothing outside INSTALL_DIR.
+MODIFY_PATH="${MODIFY_PATH:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --modify-path) MODIFY_PATH=1 ;;
+    --no-modify-path) MODIFY_PATH=0 ;;
+    -h|--help)
+      printf '%s\n' "Usage: sh install.sh [--modify-path]" \
+        "  --modify-path   also add the install folder to PATH in ~/.profile and your shell's rc file" \
+        "Environment: INSTALL_DIR (default ~/.0/bin), RELEASE_BASE_URL, INSTALL_FOXGUARD=0 to skip Foxguard" >&2
+      exit 0
+      ;;
+    *) printf '%s\n' "0 installer: unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 
 fail() {
   printf '%s\n' "0 installer: $*" >&2
@@ -211,8 +227,8 @@ if [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ -z "$fg_keep" ]; then
   fi
 fi
 
-# A piped installer cannot change its parent shell. Persist the path for future
-# shells and print the exact command for the terminal that launched it.
+# A piped installer cannot change its parent shell. By default it only prints the
+# command; with --modify-path it also persists the path for future shells.
 quoted_dir="$(printf '%s' "$INSTALL_DIR" | sed "s/'/'\\\\''/g")"
 path_line="export PATH='${quoted_dir}':\"\$PATH\""
 add_path() {
@@ -225,17 +241,24 @@ add_path() {
     fi
   fi
 }
-add_path "${HOME}/.profile"
-case "${SHELL:-/bin/bash}" in
-  */zsh) add_path "${ZDOTDIR:-${HOME}}/.zshrc" ;;
-  */bash)
-    add_path "${HOME}/.bashrc"
-    if [ -f "${HOME}/.bash_profile" ]; then add_path "${HOME}/.bash_profile"
-    elif [ -f "${HOME}/.bash_login" ]; then add_path "${HOME}/.bash_login"
-    fi
-    ;;
-esac
+if [ "$MODIFY_PATH" = 1 ]; then
+  add_path "${HOME}/.profile"
+  case "${SHELL:-/bin/bash}" in
+    */zsh) add_path "${ZDOTDIR:-${HOME}}/.zshrc" ;;
+    */bash)
+      add_path "${HOME}/.bashrc"
+      if [ -f "${HOME}/.bash_profile" ]; then add_path "${HOME}/.bash_profile"
+      elif [ -f "${HOME}/.bash_login" ]; then add_path "${HOME}/.bash_login"
+      fi
+      ;;
+  esac
+fi
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
-  *) printf '\n%s\n%s\n' "To use 0security in this terminal, run:" "$path_line" >&2 ;;
+  *)
+    printf '\n%s\n%s\n' "To use 0security in this terminal, run:" "$path_line" >&2
+    if [ "$MODIFY_PATH" != 1 ]; then
+      printf '%s\n' "Shell startup files were not changed. Add that line to your profile yourself, or re-run the installer with --modify-path." >&2
+    fi
+    ;;
 esac

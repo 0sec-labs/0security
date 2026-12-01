@@ -6,7 +6,7 @@
  * (docs/design/scan-as-a-thread.md). The thread shows up in `0 threads` like any other.
  */
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
-import { analyticsPipeline } from "@0/engine";
+import { analyticsPipeline } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
 import { execFile, spawn } from "node:child_process";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1053,7 +1053,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       : undefined;
     if (unbatched) deps.err(unbatched);
     ({ client, stop: stopConsole } = await connect(options, deps));
-    scanTelemetry.started = true;
+    scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     let prePass = options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
     if (prePass) extras.prepassTools = prePass.tools;

@@ -31,7 +31,7 @@ The signature covers the text `0-policy-bundle/1`, a newline, the version, a new
 - A replay. After a bundle is accepted, its version is stored per signing key in `~/.0/policy-bundle-state.json`. A lower version is refused, and so is the same version with different content. The same bundle again is fine. If the state file is damaged the run stops rather than resetting the floor.
 - A URL that is not https, a redirect, or an address on a private or local network. A bundle is at most 192 KiB.
 
-A refused bundle is never applied and never recorded. `--policy-bundle` cannot be combined with `--policy`. `ZERO_ENTERPRISE` blocks the URL form; a file path still works. See [Data flow](/data-flow/) for the single request a URL makes.
+A refused bundle is never applied and never recorded. `--policy-bundle` cannot be combined with `--policy`. See [Data flow](/data-flow/) for the single request a URL makes.
 
 ## Signing
 

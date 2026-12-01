@@ -45,6 +45,8 @@ export {
 } from "./runtime/codex-models.js";
 export type { CodexCatalogModel } from "./runtime/codex-models.js";
 export { BEDROCK_DEFAULT_MODEL, bedrockRegion, hasBedrockCredentialSignals } from "./runtime/llm-api/provider-config.js";
+export { PROVIDER_PRECEDENCE, describeProviderSelection, providerSelectionLine } from "./runtime/llm-api/provider-selection.js";
+export type { ProviderSelectionNote } from "./runtime/llm-api/provider-selection.js";
 export { DEFAULT_OPENAI_MODEL } from "./runtime/llm-api/provider-config.js";
 export { modelTransportStats } from "./runtime/llm-api/transport.js";
 export type { ModelTransportStats } from "./runtime/llm-api/transport.js";
@@ -163,7 +165,6 @@ export {
   eventBus,
   presentationEventSink,
 } from "./events/bus.js";
-export { ENTERPRISE_ENV, EnterpriseEgressError, assertEgressAllowed, enterpriseMode } from "./policy/enterprise.js";
 export { ScopedTargetError, assertScopedTarget, classifyAddress as classifyTargetAddress, describeScopedTarget, parseScopeFile, type ResolveHost as ResolveTargetHost, type ScopedTarget, type ScopedTargetOptions } from "./policy/scoped-target.js";
 // Consent-gated analytics pipeline — the single choke point that may transmit
 // analytics. The CLI entry must set `ZERO_ANALYTICS_LEVEL` from the operator's

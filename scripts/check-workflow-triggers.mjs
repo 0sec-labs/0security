@@ -109,6 +109,16 @@ export function checkWorkflows(files) {
   if (publish !== undefined) {
     if (!/RUN_CONCLUSION" = success/.test(publish)) errors.push("docker-publish.yml: must require the Main run to have concluded success");
     if (!/TAG_SHA" = "\$RUN_SHA"/.test(publish)) errors.push("docker-publish.yml: must require the tag to point at the commit Main verified");
+    if (!/linux\/amd64/.test(publish) || !/linux\/arm64/.test(publish)) errors.push("docker-publish.yml: must build linux/amd64 and linux/arm64");
+    if (!/Verify the staged manifest lists linux\/amd64 and linux\/arm64/.test(publish) || !/imagetools inspect/.test(publish)) errors.push("docker-publish.yml: the check that the manifest lists both platforms is missing");
+    else {
+      // Nothing mutable may move before the check: only one manifest create (the staging tag) may precede it.
+      const verifyAt = publish.indexOf("Verify the staged manifest lists");
+      const promoteAt = publish.indexOf("Promote moving and version tags");
+      if (promoteAt < verifyAt || promoteAt === -1) errors.push("docker-publish.yml: the platform check must run before the step that promotes moving tags");
+      if ((publish.slice(0, verifyAt).match(/imagetools create/g) ?? []).length !== 1) errors.push("docker-publish.yml: only the staging manifest may be pushed before the platform check");
+    }
+    if (/group:.*github\.ref\b/.test(publish.split("jobs:")[0])) errors.push("docker-publish.yml: the concurrency group must separate release tags from edge (one pending run per group)");
     if (!/Refuse any tag outside/.test(publish) || !/ghcr\.io\/\*\/0security:\*\) ;;/.test(publish)) errors.push("docker-publish.yml: the image-name refusal guard is missing");
   }
   for (const [name, text] of Object.entries(files)) {

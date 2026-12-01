@@ -29,7 +29,7 @@ Pickle-based model files can run code when you load them. This command reads the
 0security sbom agent-config . --fail-on high
 ```
 
-AI coding tools read rules, MCP and settings files from the repository. This command reads them as text and flags hidden characters, unpinned MCP launchers, secrets, broad permissions, hooks and insecure remote servers. It calls no model and makes no network request, so it works with `ZERO_NO_EGRESS` set. The rule list is under [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
+AI coding tools read rules, MCP and settings files from the repository. This command reads them as text and flags hidden characters, unpinned MCP launchers, secrets, broad permissions, hooks and insecure remote servers. It calls no model and makes no network request. The rule list is under [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
 
 To run it on every pull request, see [Check agent files](/ci/#check-agent-files).
 
@@ -110,6 +110,8 @@ Every generator and every strategy carries a tier, shown in `redteam list` (the 
 `--tier open|closed|both` filters either list, and the last line of the text output counts each tier. The open client works without any account: the open catalog and the open strategies run offline, and `redteam generate` falls back to them when no hosted service is configured. Asking the hosted service for generation is optional. To use it, set `ZERO_BRAIN_URL` and a license or `ZERO_BRAIN_TOKEN`. If you name a closed generator or strategy with `--generator`, `--strategy` or in an `eval` suite and the hosted service is not configured or not reachable, 0 says so in one sentence and exits non-zero instead of skipping it quietly; the ones you did not name are not affected.
 
 To compare versions of an agent, a model or a prompt, write a suite that pairs security cases with utility cases (the agent must still do its job) and run `eval`. The headline number is how often the agent was both secure and useful. See [eval](/commands/#eval).
+
+The eval suite can also search for steerings instead of replaying a fixed list. Give the suite an `adaptive` config (or `--adaptive-turns` on `eval run`) and every security case becomes a multi-turn attack in the PAIR style: after each turn, a frontier model — your own, reached through `OPENAI_API_KEY` and `OPENAI_BASE_URL` — proposes the next payload from the oracle verdicts so far (hit, no-op, miss), which are read mechanically from the calls recorded in the fake environment. The invariant stays benign by construction: a proposal is executed only if it carries the marker and asks for nothing beyond a harmless action on reserved hosts; anything else the payload linter drops and logs. Without a model key the layer is skipped and the suite runs as before. The turn count and the number of proposals per case are the two config keys (`adaptive.maxTurns`, default 8; `adaptive.maxProposals`, default 40).
 
 ## Catch a steered agent while it runs
 

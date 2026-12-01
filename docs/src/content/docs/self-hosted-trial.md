@@ -1,11 +1,11 @@
 ---
 title: Self-hosted trial guide
-description: "Install 0 from this repository on Docker or Helm, connect Amazon Bedrock, check it with a five-minute smoke test, wire Bitbucket and GitHub, and run a 40,000-line benchmark."
+description: "Install 0 from this repository on Docker or Helm, connect an OpenAI-compatible endpoint or Amazon Bedrock, check it with a five-minute smoke test, wire Bitbucket and GitHub, and run a 40,000-line benchmark."
 ---
 
 This guide takes an engineer from an empty machine to a working self-hosted 0 and a first benchmark. It covers Docker, Helm, Amazon Bedrock, Bitbucket and GitHub. It links to the full pages for each part and states what is not tested.
 
-Real Amazon Bedrock calls are not qualified yet (see [Limits](#limits)). Run the smoke test before you plan anything else.
+Real Amazon Bedrock calls are not qualified yet (see [Limits](#limits)). Run the [smoke test](#run-the-smoke-test) before you plan anything else.
 
 ## Size the machine
 
@@ -22,7 +22,7 @@ Open these destinations from the machine:
 - Your model endpoint. For Amazon Bedrock that is the regional `bedrock-runtime` endpoint and the AWS credential endpoints for your credential source.
 - Your Bitbucket or GitHub host, if you connect one.
 
-Set `ZERO_NO_EGRESS=1` and `DO_NOT_TRACK=1` to stop every other automatic call. That setting also refuses every `gh` call and Bitbucket Cloud. Bitbucket Data Center works only when `ZERO_BITBUCKET_URL` names your server. So if you use GitHub or Bitbucket Cloud, leave `ZERO_NO_EGRESS` off, keep `DO_NOT_TRACK=1`, and limit the traffic to the list above in your firewall or proxy. See [Data flow](/data-flow/) for the full list.
+Set `DO_NOT_TRACK=1` to stop every other automatic call, and limit the traffic to the list above in your firewall or proxy. See [Data flow](/data-flow/) for the full list.
 
 ## Start with Docker
 
@@ -34,7 +34,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-Set `ZERO_ACCESS_TOKEN` in `.env` first, with `openssl rand -base64 32`. Open `http://127.0.0.1:48123` and enter the token. To reach the console from another machine, see [Server mode and Docker](/server-mode/#start-it).
+Edit `.env` before `docker compose up`. Set `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`, and uncomment the provider settings from the next section. Without a provider key the console starts but no scan can run. Open `http://127.0.0.1:48123` and enter the token. To reach the console from another machine, see [Server mode and Docker](/server-mode/#start-it).
 
 ## Start with Helm
 
@@ -54,7 +54,22 @@ helm test zero -n zero
 kubectl port-forward svc/zero-zero 48123:80 -n zero
 ```
 
-The chart's default volume is 20Gi, which is below the 30 GB minimum, so the command sets `persistence.size`. The chart sets `ZERO_NO_EGRESS` by default. Set `enterprise: false` if you use pull request reviews on GitHub. For ingress, TLS and the other values, see [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
+The chart's default volume is 20Gi, which is below the 30 GB minimum, so the command sets `persistence.size`. Telemetry is on by default; add `DO_NOT_TRACK=1` under `extraEnv` to turn it off. For ingress, TLS and the other values, see [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
+
+If `docker compose pull` fails on Apple Silicon or another arm64 machine with `no matching manifest for linux/arm64/v8`, your image tag was published before multi-architecture images. Pull the amd64 image, which runs under emulation: set `DOCKER_DEFAULT_PLATFORM=linux/amd64` in the shell, or run `docker pull --platform linux/amd64 ghcr.io/0sec-labs/0security:latest`. Current releases and the nightly `edge` image list both `linux/amd64` and `linux/arm64`; check with `docker buildx imagetools inspect ghcr.io/0sec-labs/0security:edge`.
+
+## Connect an OpenAI-compatible endpoint
+
+This works for OpenAI itself, for a gateway such as LiteLLM, and for a local server. Uncomment and fill these lines in `.env`:
+
+```bash
+ZERO_SELECTED_PROVIDER=openai
+OPENAI_API_KEY=sk-your-key
+OPENAI_BASE_URL=https://api.openai.com/v1
+ZERO_MODEL=gpt-6-luna
+```
+
+For a gateway, put its URL with the version path in `OPENAI_BASE_URL`, its key in `OPENAI_API_KEY` and a model name it serves in `ZERO_MODEL`. 0 appends `/chat/completions`; add `OPENAI_WIRE_API=responses` if the server needs the Responses API. `ZERO_SELECTED_PROVIDER` makes this provider win even when other keys are set, and it needs `ZERO_MODEL` (or `OPENAI_MODEL`) with it. Start or restart with `docker compose up -d`, then run the [smoke test](#run-the-smoke-test).
 
 ## Connect Amazon Bedrock
 
@@ -85,9 +100,15 @@ This takes about five minutes. It checks the model connection before you scan an
 0security -p "Reply with the single word ready"
 ```
 
-`doctor` checks the machine and the engine. The prompt makes one model request. If it answers, the provider, credentials and model work. If it fails with an access error, check the model ID, the region and the IAM resources first.
+`doctor` checks the machine and the engine. The prompt makes one model request. If it answers, the provider, credentials and model work. If it fails with an access error, check the model ID, the region and the IAM resources first. This is the same for an OpenAI-compatible endpoint and for Bedrock, and it costs a fraction of a cent, so run it before a long scan.
 
-In Docker, put `docker compose exec zero` in front of each command. To see which provider and model 0 picked, add `ZERO_RUNTIME_TRACE=1`. It prints them on stderr. If it names another provider than Bedrock, fix that before you go on. Pass `--model` with an exact model ID on `scan`, `findings verify` and `findings fix` when you pin Bedrock, and see [Amazon Bedrock](/models/#amazon-bedrock) for how 0 picks the model.
+In Docker, the one-command version is:
+
+```bash
+docker compose exec zero 0security -p "Reply with the single word ready"
+```
+
+A scan prints a line near its start, such as `model provider: openai, model gpt-6-luna (selected explicitly with ZERO_SELECTED_PROVIDER); resolved from this shell, a console that was already running uses its own settings`. It names the provider and model the shell running `scan` resolves, and why. A console that was already running keeps its own settings, so the smoke test below is the proof for that console. To see which provider and model the prompt used, add `ZERO_RUNTIME_TRACE=1`. It prints them on stderr. If it names another provider than the one you set up, fix that before you go on. Pass `--model` with an exact model ID on `scan`, `findings verify` and `findings fix` when you pin Bedrock, and see [Amazon Bedrock](/models/#amazon-bedrock) for how 0 picks the model.
 
 Amazon Bedrock prices are unknown to 0 for models other than Anthropic Claude and Amazon Nova. The cost limit works from known prices, so do not rely on `--budget` alone to bound Bedrock spend. Also set `--timeout` and `--concurrency`, and an AWS budget alarm.
 
@@ -140,7 +161,7 @@ If it stops at the budget or the time limit, it exits with code 3 and keeps its 
 
 `--format` takes json, md, sarif, html or pdf. Use json for the agent's verdicts and guidance, and sarif for tools that read it.
 
-In one earlier run with the model `gpt-6-luna` on OpenAI, this audit cost about $1.79 and took about 34 minutes. The first run stopped at the time limit and `--resume` finished the rest. That run was not on Bedrock, so costs and speed differ. See [Plan the cost of a large estate](/cost/).
+Plan on about $1.1 to $1.3 and 11 to 13 minutes for each 10,000 lines with `gpt-6-luna` on OpenAI (measured 2026-11-30, default settings). That puts this 35,209-line audit at roughly $4 to $5 and 40 to 45 minutes, and one full-default run of it was still unfinished at 40 minutes and $3.87 (40 of 58 batches). Expect to use `--resume` once. Bedrock costs and speed differ. See [Plan the cost of a large estate](/cost/) for the conditions and for how `--budget` and `--resume` work.
 
 ## Limits
 

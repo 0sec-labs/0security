@@ -180,16 +180,12 @@ describe("requestScenarios", () => {
     expect(result.note).toContain("could not be used");
     extra?.closeAllConnections();
   });
-  it("sends nothing when offline, enterprise, or without a URL, and says so", async () => {
+  it("sends nothing when offline or without a URL, and says so", async () => {
     mock = createMockBrain(); const url = await mock.start(); const deps = live({ ZERO_BRAIN_URL: url });
     const offline = await requestScenarios(request, { offline: true }, deps);
-    const envOffline = await requestScenarios(request, {}, { ...deps, env: { ZERO_BRAIN_URL: url, ZERO_OFFLINE: "1" } });
-    const enterprise = await requestScenarios(request, {}, { ...deps, env: { ZERO_BRAIN_URL: url, ZERO_ENTERPRISE: "1" } });
     const none = await requestScenarios(request, {}, { ...deps, env: {} });
-    for (const result of [offline, envOffline, enterprise, none]) expect(result.source).toBe("open-catalog");
+    for (const result of [offline, none]) expect(result.source).toBe("open-catalog");
     expect(offline.note).toMatch(/Offline/);
-    expect(envOffline.note).toMatch(/Offline/);
-    expect(enterprise.note).toContain("ZERO_ENTERPRISE");
     expect(none.note).toContain("No brain URL");
     expect(deps.calls).toBe(0);
     expect(mock.requests).toHaveLength(0);

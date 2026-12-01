@@ -92,10 +92,10 @@ describe("syncModelCatalog + cache", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("makes no Models.dev request when an opt-out is set", async () => {
+  it("makes no Models.dev request when DO_NOT_TRACK is set", async () => {
     const fetchMock = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetchMock);
-    for (const name of ["ZERO_OFFLINE", "DO_NOT_TRACK"]) {
+    for (const name of ["DO_NOT_TRACK"]) {
       vi.stubEnv(name, "1");
       expect(await syncModelCatalog({ cachePath })).toBeNull();
       vi.stubEnv(name, undefined);

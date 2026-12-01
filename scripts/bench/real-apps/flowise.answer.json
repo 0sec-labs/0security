@@ -1,0 +1,20 @@
+{
+  "fixture": "flowise",
+  "name": "Flowise flowise-ui@3.1.2 (pre-fix of 3.1.3)",
+  "repo": "https://github.com/FlowiseAI/Flowise",
+  "sha": "4114b3b506e7bbee155141175a2ba48e426919dd",
+  "language": "TypeScript / Express",
+  "draft": true,
+  "scope": "flowise.scope.txt",
+  "exclude": ["assets", "images", "i18n", "docker", "metrics", "packages/api-documentation", "packages/components/__mocks__", "pnpm-lock.yaml"],
+  "excludeWhy": "Assets, translations, docker files, metrics config, API documentation, mocks and the lockfile are not scanned. Colocated test files stay in the copy and are outside the scope list.",
+  "docSource": "Security advisories published 2026-07-29 (30, fixed in 3.1.3) and the fix diff flowise-ui@3.1.2..3.1.3; see docs/design/benchmark-pre-fix-commits.md",
+  "items": [],
+  "nearMissIgnore": [],
+  "nearMissReject": [],
+  "decoys": [],
+  "notCovered": [
+    "Draft skeleton: golden labels are written by two independent labelers after the scope list is frozen (docs/design/benchmark-pre-fix-commits.md, section 5)."
+  ],
+  "mismatches": []
+}

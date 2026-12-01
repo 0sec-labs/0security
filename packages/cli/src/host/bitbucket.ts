@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { isSafeGitRef } from "@0/engine/shared";
-import { checkServerUrl, assertBitbucketDestination } from "../bitbucket/client.js";
+import { checkServerUrl } from "../bitbucket/client.js";
 import type { Host, IssueTracker, PullRequest, PullRequestState } from "./index.js";
 
 export interface BitbucketHostOptions {
@@ -61,7 +61,6 @@ export class BitbucketHost implements Host {
   private async json(method: string, path: string, body?: Json): Promise<Json> {
     const url = new URL(path, `${this.root}/`);
     if (url.origin !== new URL(this.root).origin || !url.pathname.startsWith(`${new URL(this.root).pathname}/`)) throw new Error("Refusing a Bitbucket request outside this repository.");
-    assertBitbucketDestination(url.toString());
     try {
       const response = await this.request(url.toString(), { method, redirect: "manual", signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${this.options.token}`, Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
       if (!response.ok) throw new Error(await failure(method, response, new URL(this.root).host));
@@ -175,7 +174,6 @@ export class BitbucketHost implements Host {
   }
   async pushBranch(value: string): Promise<void> {
     branch(value);
-    assertBitbucketDestination(`${this.root}/`);
     await this.options.git(["-c", "http.followRedirects=false", "-c", "protocol.ext.allow=never", "-c", "core.hooksPath=/dev/null", "push", "--force-with-lease", "--set-upstream", "origin", `refs/heads/${value}:refs/heads/${value}`]);
   }
   issues(): IssueTracker { return unsupported(); }

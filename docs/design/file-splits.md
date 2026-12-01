@@ -356,7 +356,7 @@ decision.
    (`strReplace`, shell, web search, skills).
 6. `runtime.ts`: extract `consumeResponsesStream` and the gateway admission / `postWithRetry` code.
 7. `console-gateway.ts`: class-bound parts (saved sessions, workflows, turns, decisions).
-8. `tools.ts`: subagent lifecycle, run and spawn modules.
+8. `tools.ts`: subagent lifecycle, run and spawn modules (done: `tools/subagent-{lifecycle,run,spawn,host}.ts`).
 9. `run.ts`: `publishSavedFinding` onto the hooks, then one phase at a time (injections, tools, model call, rails,
    journal).
 10. `runtime.ts`: the per-wire request and response split of `executeNative`, last because it is the largest single

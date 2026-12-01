@@ -4,7 +4,6 @@
     {
       "id": "usage-analytics-posthog",
       "class": "automatic",
-      "enterprise": "blocked",
       "destinations": [
         "eu.i.posthog.com"
       ],
@@ -13,12 +12,11 @@
       ],
       "when": "Batched while a command or the console runs, when analyticsLevel is usage and the build embeds a key. Also one small event at first run, at each command, on a version change, on an error exit and when a scan ends; not for --help, --version, shell completion, config, or CI and machine-output runs unless analyticsLevel usage is set in a settings file.",
       "sent": "Anonymous counters and lifecycle events: version, OS, command name from a fixed list, outcome class, finding class counts, and for a finished scan its outcome, finding count, duration, target kind (folder, git, url) and model provider from a fixed list.",
-      "disable": "DO_NOT_TRACK, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
+      "disable": "DO_NOT_TRACK."
     },
     {
       "id": "crash-and-feedback",
       "class": "automatic",
-      "enterprise": "blocked",
       "destinations": [
         "Sentry ingest (embedded DSN or ZERO_SENTRY_DSN)",
         "ZERO_FEEDBACK_URL"
@@ -28,12 +26,11 @@
       ],
       "when": "A crash with diagnosticReporting automatic, or a feedback message the operator sends.",
       "sent": "Redacted crash envelope, or the reviewed feedback text.",
-      "disable": "diagnosticReporting off, DO_NOT_TRACK, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
+      "disable": "diagnosticReporting off, DO_NOT_TRACK."
     },
     {
       "id": "update-check",
       "class": "automatic",
-      "enterprise": "blocked",
       "destinations": [
         "api.github.com",
         "github.com",
@@ -44,12 +41,11 @@
       ],
       "when": "Interactive start-up, console update status, 0 doctor upgrade.",
       "sent": "A GET for the latest release tag; the installer is downloaded on upgrade.",
-      "disable": "updatePolicy off, ZERO_NO_UPDATE_CHECK, ZERO_OFFLINE, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) (CI also skips the check)."
+      "disable": "updatePolicy off, DO_NOT_TRACK (CI also skips the check)."
     },
     {
       "id": "model-catalog-sync",
       "class": "automatic",
-      "enterprise": "blocked",
       "destinations": [
         "models.dev"
       ],
@@ -58,12 +54,11 @@
       ],
       "when": "Console model picker refresh.",
       "sent": "A GET of the public model list; nothing about the operator.",
-      "disable": "DO_NOT_TRACK, ZERO_OFFLINE, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
+      "disable": "DO_NOT_TRACK."
     },
     {
       "id": "pricing-discovery",
       "class": "automatic",
-      "enterprise": "blocked",
       "destinations": [
         "openrouter.ai"
       ],
@@ -72,30 +67,28 @@
       ],
       "when": "A model has no built-in price.",
       "sent": "A GET of the public OpenRouter model list.",
-      "disable": "DO_NOT_TRACK, ZERO_OFFLINE, ZERO_NO_EGRESS (alias ZERO_ENTERPRISE)."
+      "disable": "DO_NOT_TRACK."
     },
     {
       "id": "web-search-tool",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "mcp.parallel.ai",
         "html.duckduckgo.com",
         "api.keenable.ai"
       ],
       "files": [
-        "packages/engine/src/agent/tools.ts",
+        "packages/engine/src/agent/tools/web-search-exec.ts",
         "packages/engine/src/agent/tools/web-search-parallel.ts",
         "packages/engine/src/agent/tools/web-search-keenable.ts"
       ],
       "when": "The agent calls web_search (on by default). api.keenable.ai is contacted only when ZERO_WEB_SEARCH_PROVIDER=keenable, instead of mcp.parallel.ai.",
       "sent": "The model-written search query. With KEENABLE_API_KEY set, that key goes to api.keenable.ai.",
-      "disable": "ZERO_FEATURE_WEB_SEARCH=0, or ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) (tool is removed and refuses)."
+      "disable": "ZERO_FEATURE_WEB_SEARCH=0 turns the tool off."
     },
     {
       "id": "osv-advisory-lookup",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "api.osv.dev"
       ],
@@ -104,12 +97,11 @@
       ],
       "when": "0 sbom check and findings evidence bundles that check advisories.",
       "sent": "Package URLs of SBOM components.",
-      "disable": "Do not run the check; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses the lookup."
+      "disable": "Do not run the check."
     },
     {
       "id": "foxguard-sca-osv",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "api.osv.dev"
       ],
@@ -118,12 +110,11 @@
       ],
       "when": "Foxguard runs with --sca, or reads scan.sca from a .foxguard.yml (only with --repo-ignores). 0 never passes --sca.",
       "sent": "Package names, versions and ecosystems from the lockfiles in the scanned folder.",
-      "disable": "Do not pass --sca; --sca-offline or --sca-db keep it local. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) or ZERO_OFFLINE makes Foxguard skip the lookup."
+      "disable": "Do not pass --sca; --sca-offline or --sca-db keep it local."
     },
     {
       "id": "extension-git-source",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "github.com or the https git host in the source"
       ],
@@ -132,12 +123,11 @@
       ],
       "when": "Installing or updating an extension from a remote git source. Local folders never go out.",
       "sent": "A shallow git fetch of one pinned commit.",
-      "disable": "Install from a local folder; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses remote sources."
+      "disable": "Install from a local folder."
     },
     {
       "id": "extension-connector-health",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "hosts declared by an installed connector"
       ],
@@ -146,12 +136,11 @@
       ],
       "when": "Console shows connector status.",
       "sent": "A GET with the connector token to its declared health URL.",
-      "disable": "Do not install connectors; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) reports health as unknown."
+      "disable": "Do not install connectors."
     },
     {
       "id": "smolvm-provision",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "github.com"
       ],
@@ -160,12 +149,11 @@
       ],
       "when": "Explicit setup of the macOS sandbox runtime.",
       "sent": "A GET of a pinned release archive, checked against a fixed hash.",
-      "disable": "Preinstall the runtime; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses the download."
+      "disable": "Preinstall the runtime."
     },
     {
       "id": "skills-catalog",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "api.github.com"
       ],
@@ -174,12 +162,11 @@
       ],
       "when": "Console skills directory preview or install.",
       "sent": "Read-only GitHub API calls made through the local gh login.",
-      "disable": "ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses; the bundled catalog list still shows."
+      "disable": "Do not browse or install from the catalog; the bundled list still shows."
     },
     {
       "id": "github-repository-list",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "api.github.com"
       ],
@@ -189,12 +176,11 @@
       ],
       "when": "Console repository picker and GitHub account status.",
       "sent": "gh API reads for the signed-in account.",
-      "disable": "ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses the repository list and token-expiry lookup."
+      "disable": "Do not use the repository picker."
     },
     {
       "id": "github-gh-commands",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "GitHub (gh)"
       ],
@@ -203,12 +189,11 @@
       ],
       "when": "findings upload (SARIF), Sentinel code scanning uploads, and host integrations that run through the shared gh runner.",
       "sent": "The SARIF or API request the operator asked for.",
-      "disable": "ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses to start gh from this runner."
+      "disable": "Do not run the commands that call gh."
     },
     {
       "id": "remote-worker-provisioning",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "nodejs.org, apt and npm registries (on the remote computer)"
       ],
@@ -217,17 +202,16 @@
       ],
       "when": "0 computers add.",
       "sent": "Package downloads performed by the remote computer.",
-      "disable": "ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses deployWorker."
+      "disable": "Do not run deployWorker."
     },
     {
       "id": "llm-model-endpoint",
       "class": "model",
-      "enterprise": "allowed",
       "destinations": [
         "the model endpoint the operator configured (provider base URL or gateway)"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/runtime.ts",
+        "packages/engine/src/runtime/llm-api/request-admission-gateway.ts",
         "packages/engine/src/runtime/llm-api/transport.ts",
         "packages/engine/src/runtime/llm-api/azure-region.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
@@ -241,7 +225,6 @@
     {
       "id": "azure-entra-token",
       "class": "model",
-      "enterprise": "allowed",
       "destinations": [
         "login.microsoftonline.com or the authority in AZURE_AUTHORITY_HOST, 169.254.169.254 (Azure instance metadata), the host-injected IDENTITY_ENDPOINT"
       ],
@@ -250,12 +233,11 @@
       ],
       "when": "Only when AZURE_OPENAI_AUTH=entra. One token request, then again shortly before the token expires.",
       "sent": "The federated assertion of the workload identity, or a metadata request for the managed identity. No prompts or code.",
-      "disable": "Use an API key. With ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) the public authority is refused unless AZURE_AUTHORITY_HOST names yours."
+      "disable": "Use an API key."
     },
     {
       "id": "bedrock-aws-credentials",
       "class": "model",
-      "enterprise": "allowed",
       "destinations": [
         "bedrock-runtime.<region>.amazonaws.com or BEDROCK_BASE_URL, sts.<region>.amazonaws.com and the AWS SSO endpoints for the credential source you use, 169.254.169.254 (EC2 instance metadata), 169.254.170.2 or the AWS_CONTAINER_CREDENTIALS_FULL_URI host (container task role)"
       ],
@@ -264,12 +246,11 @@
       ],
       "when": "Only with ZERO_SELECTED_PROVIDER=bedrock. The AWS SDK looks up credentials at the first model call and again before they expire.",
       "sent": "A credential request (a web identity token or a role assumption goes to the AWS endpoint) and the model requests. No code beyond what the model needs.",
-      "disable": "Use a LiteLLM gateway in your network instead. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) does not block these calls: the AWS SDK makes them, and the endpoint is yours. Block other AWS endpoints at the network."
+      "disable": "Use a LiteLLM gateway in your network instead. Block other AWS endpoints at the network."
     },
     {
       "id": "provider-sign-in",
       "class": "model",
-      "enterprise": "allowed",
       "destinations": [
         "the provider the operator signs in to (OpenAI, xAI, Kimi, OpenRouter)"
       ],
@@ -289,7 +270,6 @@
     {
       "id": "provider-health",
       "class": "model",
-      "enterprise": "allowed",
       "destinations": [
         "the connected provider's own API"
       ],
@@ -304,7 +284,6 @@
     {
       "id": "team-sign-in",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the OIDC issuer the operator configured"
       ],
@@ -318,7 +297,6 @@
     {
       "id": "team-sign-in-saml",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "the SAML identity provider metadata URL you configured"
       ],
@@ -327,12 +305,11 @@
       ],
       "when": "Team sign-in with SAML (enterprise license), only when the team config names a metadataUrl. Fetched on first use and again every 12 hours.",
       "sent": "One GET for the identity provider's public metadata. No cookie, no credential, no user data. Redirects are refused.",
-      "disable": "Name a metadataFile instead of a metadataUrl; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses the fetch."
+      "disable": "Name a metadataFile instead of a metadataUrl."
     },
     {
       "id": "remote-engines",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "engine URLs the operator configured"
       ],
@@ -348,7 +325,6 @@
     {
       "id": "mcp-remote-server",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "remote MCP servers the operator added"
       ],
@@ -362,7 +338,6 @@
     {
       "id": "scan-and-probe-targets",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the git remote or URL named on the command line"
       ],
@@ -373,13 +348,12 @@
         "packages/cli/src/commands/scan.ts"
       ],
       "when": "0 scan with a git URL, 0 probe, and PoC steps against a target the operator authorized.",
-      "sent": "A git clone, or HTTP requests to that target. 0 probe also refuses a public host unless you pass --i-own-this with that exact host, always refuses link-local and cloud metadata addresses, connects to the address it checked, and follows no redirect off the named origin. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) leaves it on, because you name the target.",
+      "sent": "A git clone, or HTTP requests to that target. 0 probe also refuses a public host unless you pass --i-own-this with that exact host, always refuses link-local and cloud metadata addresses, connects to the address it checked, and follows no redirect off the named origin.",
       "disable": "Scan local paths."
     },
     {
       "id": "nuclei-target-scan",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "the URL named with --target-url"
       ],
@@ -387,31 +361,30 @@
         "packages/cli/src/nuclei-target.ts"
       ],
       "when": "0security scan --scanner nuclei --target-url, with a scope file or the typed host. 0 starts Nuclei, which you installed; Nuclei sends the requests.",
-      "sent": "HTTP requests from Nuclei to that one target, at 10 requests per second by default, from http templates only, with no redirect followed, without intrusive, dos or fuzz templates and without out-of-band callbacks. A public host needs --acknowledge-host with the exact host; link-local and cloud metadata addresses are always refused. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses every target that is not loopback.",
+      "sent": "HTTP requests from Nuclei to that one target, at 10 requests per second by default, from http templates only, with no redirect followed, without intrusive, dos or fuzz templates and without out-of-band callbacks. A public host needs --acknowledge-host with the exact host; link-local and cloud metadata addresses are always refused.",
       "disable": "Do not use --target-url."
     },
     {
       "id": "source-control-writes",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the git remote and GitHub host of the repository"
       ],
       "files": [
         "packages/cli/src/commands/fix.ts",
         "packages/cli/src/commands/threat-model.ts",
+        "packages/cli/src/commands/pull-request-file.ts",
         "packages/cli/src/commands/findings-import.ts",
         "packages/cli/src/host/github.ts",
         "packages/cli/src/web/sentinel-runner.ts"
       ],
-      "when": "Explicit findings fix, threat-model publish, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
-      "sent": "A branch push, PR comment, commit status or code scanning SARIF upload (share-safe finding fields only) the operator asked for. Sentinel polling reads releases, tags, check runs and open pull requests through gh. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses every gh call.",
+      "when": "Explicit findings fix, threat-model publish, ci init --pr, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
+      "sent": "A branch push, PR comment, commit status or code scanning SARIF upload (share-safe finding fields only) the operator asked for. Sentinel polling reads releases, tags, check runs and open pull requests through gh.",
       "disable": "Do not run those commands; use --no-pr."
     },
     {
       "id": "dashboard-dev-proxy",
       "class": "local",
-      "enterprise": "allowed",
       "destinations": [
         "loopback dev server"
       ],
@@ -427,7 +400,6 @@
     {
       "id": "local-socket",
       "class": "local",
-      "enterprise": "allowed",
       "destinations": [
         "local unix socket"
       ],
@@ -441,7 +413,6 @@
     {
       "id": "no-network-matches",
       "class": "none",
-      "enterprise": "n/a",
       "destinations": [],
       "files": [
         "packages/engine/src/agent/destructive-classifier.ts",
@@ -454,7 +425,6 @@
     {
       "id": "sbom-outdated-lookup",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "api.deps.dev"
       ],
@@ -463,12 +433,11 @@
       ],
       "when": "0 sbom check --outdated.",
       "sent": "Package names of SBOM components (at most 200).",
-      "disable": "Do not pass --outdated; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses the lookup."
+      "disable": "Do not pass --outdated."
     },
     {
       "id": "sbom-slopsquat-registry",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "registry.npmjs.org",
         "api.npmjs.org",
@@ -479,12 +448,11 @@
       ],
       "when": "0 sbom check --registry.",
       "sent": "Package names of npm and PyPI components (at most 200). Nothing else: no versions, paths or project details.",
-      "disable": "Do not pass --registry; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) and ZERO_OFFLINE refuse the lookup and the report says not checked."
+      "disable": "Do not pass --registry."
     },
     {
       "id": "sbom-licenses-resolve",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "api.deps.dev"
       ],
@@ -493,12 +461,11 @@
       ],
       "when": "0 sbom licenses --resolve.",
       "sent": "Package names and versions of components that state no license.",
-      "disable": "Do not pass --resolve; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses the lookup."
+      "disable": "Do not pass --resolve."
     },
     {
       "id": "sbom-resolve-build-tools",
       "class": "feature",
-      "enterprise": "blocked",
       "destinations": [
         "the repositories the project's own build files name (Maven Central by default)"
       ],
@@ -507,26 +474,24 @@
       ],
       "when": "0 sbom generate --resolve, after --allow-build-tools or a yes at the prompt.",
       "sent": "Whatever the project's mvn or gradle sends: artifact requests to its repositories. The tool also runs the project's build scripts.",
-      "disable": "Do not pass --resolve; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses it."
+      "disable": "Do not pass --resolve."
     },
     {
       "id": "fix-sandbox-docker",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the container registry of the image you name (the Docker daemon pulls it); with --sandbox-network or --sandbox-setup, whatever the build downloads"
       ],
       "files": [
         "packages/cli/src/commands/fix-sandbox.ts"
       ],
-      "when": "0 findings fix --sandbox docker. The container has no network unless you pass --sandbox-network; ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) refuses --sandbox-network and --sandbox-setup.",
+      "when": "0 findings fix --sandbox docker. The container has no network unless you pass --sandbox-network.",
       "sent": "Nothing from 0. The Docker daemon pulls the image when it is not present.",
       "disable": "Do not pass --sandbox; use a local image so nothing is pulled."
     },
     {
       "id": "bitbucket-code-insights",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "api.bitbucket.org (Bitbucket Cloud) or the Bitbucket Data Center URL you pass"
       ],
@@ -541,7 +506,6 @@
     {
       "id": "policy-bundle-fetch",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "the https URL you pass to --policy-bundle"
       ],
@@ -550,12 +514,11 @@
       ],
       "when": "Explicit `0 findings fix --policy-bundle https://...`. A file path never goes out.",
       "sent": "One GET request for the bundle, with no credentials. https only, no redirects, private and local addresses refused, 192 KiB ceiling.",
-      "disable": "Pass a file path instead of a URL; ZERO_ENTERPRISE refuses the fetch."
+      "disable": "Pass a file path instead of a URL."
     },
     {
       "id": "jira-issues",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "The Jira Cloud site or Jira Data Center URL you pass (--url or JIRA_URL)"
       ],
@@ -565,12 +528,11 @@
       ],
       "when": "Explicit `0 findings upload --to jira-cloud|jira-dc` with JIRA_TOKEN set (and JIRA_EMAIL for Cloud). `--dry-run` sends nothing and needs no token.",
       "sent": "A label search and one create-issue request per open finding: its title, severity, location, description, impact, fix advice and finding id. The token goes only in the Authorization header (basic for Cloud, bearer for Data Center). A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed; redirects are not followed.",
-      "disable": "Do not run the command, or use --dry-run. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) blocks it with no exception."
+      "disable": "Do not run the command, or use --dry-run."
     },
     {
       "id": "bitbucket-pr-review",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "api.bitbucket.org (Bitbucket Cloud) or the Bitbucket Data Center URL you pass, and the git remote of the clone you name"
       ],
@@ -580,13 +542,12 @@
         "packages/cli/src/bitbucket/runner.ts"
       ],
       "when": "Explicit `0 sentinels bitbucket review`, `watch` or `doctor` (the setup check also creates and deletes a throw-away Code Insights report named 0-doctor-<random> unless --read-only, a marker comment only when --pr is given, and runs `git ls-remote origin` in the clone you name with your own git credentials and without the token), with BITBUCKET_TOKEN set, or an enabled `bitbucket-pr` Sentinel trigger whose token variable is set. The webhook server and the signed webhook route only listen; they send nothing.",
-      "sent": "Reads of pull requests, diffs and comments; comments, a Code Insights report and its annotations, with the token as a bearer header. The scan fetches the pull request's commit from the clone's git remote. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) blocks requests unless ZERO_BITBUCKET_URL explicitly permits their exact origin and context path. Restricted git transport must use direct HTTPS; SSH and URL rewriting are refused.",
-      "disable": "Do not run the commands, or set ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) without a ZERO_BITBUCKET_URL exception."
+      "sent": "Reads of pull requests, diffs and comments; comments, a Code Insights report and its annotations, with the token as a bearer header. The scan fetches the pull request's commit from the clone's git remote. A plain http:// URL is refused unless the host is this machine or --allow-insecure-http is passed. SSH and URL rewriting are refused.",
+      "disable": "Do not run the commands."
     },
     {
       "id": "audit-siem-sink",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the https collector or syslog-over-TLS host you set in ZERO_AUDIT_SINK_URL"
       ],
@@ -600,7 +561,6 @@
     {
       "id": "redteam-decoy-alert",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the https URL you set with --alert-url (plain http only to this machine)"
       ],
@@ -614,7 +574,6 @@
     {
       "id": "redteam-brain",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "the https URL you set with ZERO_BRAIN_URL or --url (plain http only to this machine); never a default"
       ],
@@ -624,12 +583,11 @@
       ],
       "when": "Only `0 redteam generate` with a brain URL set and not offline. Never from a scan, a probe, the honeypot, the judge or any other command.",
       "sent": "One JSON POST: the contract version, the task name, the shape of the agent (tool names, a coarse privilege and gate for each, kinds of input source), and optionally a framework name and a count. The bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. Never source code, paths, prompts, secrets or findings: the request schema rejects every other field. No redirect is followed, the reply is size-capped and validated, and a failed or invalid reply falls back to the open starter set and says so.",
-      "disable": "Do not set a URL, pass --offline, or set ZERO_OFFLINE. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) also keeps it off."
+      "disable": "Do not set a URL, or pass --offline."
     },
     {
       "id": "redteam-attack-model",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the OpenAI-compatible endpoint you set with --attacker-url or OPENAI_BASE_URL (otherwise api.openai.com): your own model"
       ],
@@ -641,23 +599,35 @@
       "disable": "Use --attacker crescendo or manyshot, which send nothing."
     },
     {
+      "id": "eval-adaptive-proposer",
+      "class": "operator",
+      "enterprise": "allowed",
+      "destinations": [
+        "the OpenAI-compatible endpoint you set with --adaptive-url or OPENAI_BASE_URL (otherwise api.openai.com): your own model"
+      ],
+      "files": [
+        "packages/cli/src/commands/eval.ts"
+      ],
+      "when": "Only `0 eval run` with the adaptive layer on (an `adaptive` config on the suite or --adaptive-turns). Without a usable proposer (no API key, no model) the layer is skipped with a printed note and nothing is sent.",
+      "sent": "The proposal prompt: the case description, a harmless marker placeholder, the payloads sent so far and the oracle verdicts (hit / no-op / miss) decided from the calls recorded in the fake environment. No agent replies, no recorded argument values. The API key goes in the Authorization header only. https only (plain http only to this machine). No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Do not set an `adaptive` config on the suite and do not pass --adaptive-turns; without a key the layer also skips by itself."
+    },
+    {
       "id": "redteam-attack-brain",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "the https URL you set with ZERO_BRAIN_URL; never a default"
       ],
       "files": [
         "packages/cli/src/commands/redteam-attack.ts"
       ],
-      "when": "Only `0 redteam attack --attacker brain`, with ZERO_BRAIN_URL set and not offline. Without a URL the command refuses; offline or enterprise mode falls back to the local crescendo attacker with a printed note.",
+      "when": "Only `0 redteam attack --attacker brain`, with ZERO_BRAIN_URL set and not offline. Without a URL the command refuses; offline falls back to the local crescendo attacker with a printed note.",
       "sent": "The objective and generator id and, each turn, the clipped conversation (each text at most 2000 characters, at most the newest 40 entries) and the recorded calls from the fake environment (argument values at most 200 characters). A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
-      "disable": "Do not use --attacker brain, pass --offline, or set ZERO_OFFLINE. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) also keeps it off."
+      "disable": "Do not use --attacker brain, or pass --offline."
     },
     {
       "id": "ha-shared-database",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the PostgreSQL server you set in ZERO_HA_DATABASE_URL or ZERO_HA_DATABASE_URL_FILE"
       ],
@@ -672,7 +642,6 @@
     {
       "id": "findings-server-upload",
       "class": "operator",
-      "enterprise": "allowed",
       "destinations": [
         "the https URL of your own shared findings server, named with --to"
       ],
@@ -686,7 +655,6 @@
     {
       "id": "bitbucket-fix-pr",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "api.bitbucket.org for Cloud REST, bitbucket.org for Cloud git, or the configured Bitbucket Data Center origin and context path"
       ],
@@ -695,13 +663,12 @@
         "packages/cli/src/host/fix-host.ts"
       ],
       "when": "Explicit findings fix with PR creation enabled. Local origin selection/config inspection itself sends nothing; publishing uses the selected git runner and REST client.",
-      "sent": "The fix branch, PR title and description, draft state and reviewer identities; reads of matching PRs, lifecycle, commits and build statuses. REST carries BITBUCKET_TOKEN in a bearer header; git uses separately configured credentials. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) blocks both transports unless ZERO_BITBUCKET_URL approves the actual destination origin/context. Restricted git requires HTTPS and rejects URL rewrites, differing push destinations and changed origins; redirects are refused.",
-      "disable": "Use --no-pr. Under ZERO_NO_EGRESS (alias ZERO_ENTERPRISE), leave ZERO_BITBUCKET_URL unset to keep Bitbucket blocked."
+      "sent": "The fix branch, PR title and description, draft state and reviewer identities; reads of matching PRs, lifecycle, commits and build statuses. REST carries BITBUCKET_TOKEN in a bearer header; git uses separately configured credentials. redirects are refused.",
+      "disable": "Use --no-pr."
     },
     {
       "id": "code-host-fix-status",
       "class": "operator",
-      "enterprise": "blocked",
       "destinations": [
         "GitHub through gh, api.bitbucket.org, or the configured Bitbucket Data Center origin and context path"
       ],
@@ -710,8 +677,8 @@
         "packages/cli/src/web/finding-fix.ts"
       ],
       "when": "Opening a finding fix review reads current CI status, with a shared 30-second cache. Explicit run-metrics host refresh reads lifecycle and CI status for at most 20 recorded PRs per bounded invocation.",
-      "sent": "Repository, PR and commit identifiers with code-host authentication. Only status/lifecycle reads; no source code, findings bodies or local checkout paths are uploaded. Each request is bound to the selected origin repository and has a deadline. Git commands here inspect local configuration only. ZERO_NO_EGRESS (alias ZERO_ENTERPRISE) blocks gh; Bitbucket reads require the explicit ZERO_BITBUCKET_URL origin/context exception.",
-      "disable": "Do not open hosted fix review or request metrics refresh. Under ZERO_NO_EGRESS (alias ZERO_ENTERPRISE), leave ZERO_BITBUCKET_URL unset to keep Bitbucket reads blocked."
+      "sent": "Repository, PR and commit identifiers with code-host authentication. Only status/lifecycle reads; no source code, findings bodies or local checkout paths are uploaded. Each request is bound to the selected origin repository and has a deadline. Git commands here inspect local configuration only.",
+      "disable": "Do not open hosted fix review or request metrics refresh."
     }
   ],
   "knownHosts": [

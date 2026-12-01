@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Option, type Command } from "commander";
-import { assertEgressAllowed, bumpJavaDependency, parseDependencyFinding, untrustedGitActionConfig } from "@0/engine";
+import { bumpJavaDependency, parseDependencyFinding, untrustedGitActionConfig } from "@0/engine";
 import { fixPrompt, type FixPolicy, type FixPromptFinding, type RootCause } from "@0/engine/shared";
 import { loadPolicyBundle } from "../policy-bundle/index.js";
 import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type LoadedFixPolicy } from "./fix-policy.js";
@@ -81,7 +81,6 @@ const defaults: FixDeps = {
   out: text => process.stdout.write(`${text}\n`),
   async git(cwd, args) { return (await exec("git", ["-C", cwd, ...untrustedGitActionConfig(cwd), ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout; },
   async gh(cwd, args, input) {
-    assertEgressAllowed("GitHub (gh)");
     const running = exec("gh", args, { cwd, maxBuffer: 32 * 1024 * 1024 });
     running.child.stdin?.end(input ?? "");
     return (await running).stdout;
@@ -294,8 +293,6 @@ export function sandboxSpec(options: FixOptions, env: NodeJS.ProcessEnv = proces
   let image: string;
   try { image = validateSandboxImage(options.sandboxImage); } catch (error) { throw new UsageError(error instanceof Error ? error.message : String(error)); }
   if (options.sandboxNetwork && options.sandboxSetup?.length) throw new UsageError("--sandbox-setup downloads with the network on and then runs the checks with it off; do not combine it with --sandbox-network.");
-  if (options.sandboxNetwork) assertEgressAllowed("the network from the fix sandbox (--sandbox-network)", env);
-  if (options.sandboxSetup?.length) assertEgressAllowed("the network from the fix sandbox setup step (--sandbox-setup)", env);
   return { image, network: Boolean(options.sandboxNetwork) };
 }
 

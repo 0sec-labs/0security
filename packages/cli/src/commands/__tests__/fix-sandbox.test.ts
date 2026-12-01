@@ -132,10 +132,9 @@ describe("sandbox options", () => {
     expect(() => sandboxSpec({ ...base, sandboxImage: "a:1" })).toThrow(/need --sandbox docker/);
     expect(sandboxSpec({ ...base })).toBeUndefined();
   });
-  it("is off for the network by default, and refuses the network under ZERO_ENTERPRISE", () => {
+  it("is off for the network by default", () => {
     expect(sandboxSpec({ ...base, sandbox: "docker", sandboxImage: "a:1", test: ["t"] })).toEqual({ image: "a:1", network: false });
     expect(sandboxSpec({ ...base, sandbox: "docker", sandboxImage: "a:1", test: ["t"], sandboxNetwork: true }, {})).toEqual({ image: "a:1", network: true });
-    expect(() => sandboxSpec({ ...base, sandbox: "docker", sandboxImage: "a:1", test: ["t"], sandboxNetwork: true }, { ZERO_ENTERPRISE: "1" })).toThrow(/ZERO_ENTERPRISE/);
   });
 });
 
@@ -215,11 +214,10 @@ describe("sandbox setup, cache, canary and pinning", () => {
     const cache = makeSandboxCache();
     try { expect(existsSync(join(cache, "home"))).toBe(true); } finally { rmSync(cache, { recursive: true, force: true }); }
   });
-  it("needs --sandbox docker for the setup, refuses it with --sandbox-network and under ZERO_ENTERPRISE", () => {
+  it("needs --sandbox docker for the setup, and refuses it with --sandbox-network", () => {
     const full = { ...base, sandbox: "docker", sandboxImage: "a:1", test: ["t"], sandboxSetup: ["mvn -q dependency:go-offline"] };
     expect(() => sandboxSpec({ ...base, sandboxSetup: ["x"] })).toThrow(/need --sandbox docker/);
     expect(() => sandboxSpec({ ...full, sandboxNetwork: true }, {})).toThrow(/do not combine/);
-    expect(() => sandboxSpec(full, { ZERO_ENTERPRISE: "1" })).toThrow(/ZERO_ENTERPRISE/);
     expect(sandboxSpec(full, {})).toEqual({ image: "a:1", network: false });
   });
   describe("the canary command", () => {
