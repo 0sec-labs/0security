@@ -43,6 +43,10 @@ The signing key lives on an offline machine (or in a hardware token), never on a
 
 Rotation: run `generate-keypair.mjs`, add the new public key under a new `kid` in `PRODUCTION_PUBLIC_KEYS`, ship a release, then issue under the new `kid`. A leaked token family is retired by removing its `kid` in a release.
 
+### What the path guard does not cover
+
+The tools run on an offline vendor machine. The attacker model is a bystander who can plant a file or link in a directory, not a process of the same user that races the filesystem while the tool runs. The guard checks the path, opens with `O_NOFOLLOW`, and verifies the opened file against the path. It does not close a window where a same-user process swaps a parent directory for a link between those steps, and `generate-keypair.mjs` and the ledger append share that limit. Do not run the tools while untrusted processes run as the same user, and keep the key directory mode 0700.
+
 ## Revocation
 
 A token is valid until it expires. Online components (hub, brain, runner heartbeat) also fetch a signed revocation list and refuse a token whose `rid` is listed once the entry's `effective` time has passed, within 15 minutes of publication. The offline CLI cannot be revoked before expiry. That is why terms are short and why a leaked key is handled by `kid` rotation. Say this plainly to customers.
@@ -82,7 +86,7 @@ Payload of a trial key (v2, every other field as for any v2 token):
 - `org` (optional) names the organisation the key is for. The offline verifier only displays it; it is the ledger key for the rules below (case and extra spaces are ignored).
 - `trialExtension` (`{ "reason": "<text>", "at": "<iso time>" }`) is present on the one extended key and records why.
 
-The ledger: `trial-ledger.jsonl` next to the private key, or the path in `--ledger` or `ZERO_TRIAL_LEDGER`. It is append-only JSON Lines, mode 0600, one line per issued trial token (kind, id, rid, org, issuedAt, expires, extension reason, force reason, operator). Back it up with the key. The tool refuses any ledger or `--key` path inside this repository or any Git working copy of it. A line it cannot read stops issuing and leaves the file untouched; repair it by hand or restore the backup. An entry is written before the token is printed, so a token that is not in the ledger does not exist. A trial without `--org` is recorded but cannot be rate limited; always pass `--org`.
+The ledger: `trial-ledger.jsonl` next to the private key, or the path in `--ledger` or `ZERO_TRIAL_LEDGER`. It is append-only JSON Lines, mode 0600, one line per issued trial token (kind, id, rid, org, issuedAt, expires, extension reason, force reason, operator). Back it up with the key. The tool refuses any ledger or `--key` path (and the keypair path of `generate-keypair.mjs`) inside this repository or any Git working copy of it, however it is spelled: links, dangling links, linked parent directories, `..` and case differences are resolved first. A key or ledger whose final component is a symbolic link is refused outright, and any path with a Windows drive prefix (`C:foo`, `C:\foo`), a UNC prefix or a backslash is refused on every platform: use an absolute POSIX path outside any working copy. The ledger and the new private key are opened without following links, then checked again: the opened file must be the one the path names (same device and inode) and the path must still be outside every working copy, or nothing is written. A line it cannot read stops issuing and leaves the file untouched; repair it by hand or restore the backup. An entry is written before the token is printed, so a token that is not in the ledger does not exist. A trial without `--org` is recorded but cannot be rate limited; always pass `--org`.
 
 Rules the tool enforces from the ledger:
 

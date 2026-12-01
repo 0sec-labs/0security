@@ -3,12 +3,15 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { applyTestLicense, makeTestLicense } from "../web/__fixtures__/test-license.js";
 import { BitbucketHost } from "./bitbucket.js";
 import { selectFixHost } from "./fix-host.js";
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+// Fix pull requests on Bitbucket are the paid native integration (bitbucket-native); the tests below run licensed unless they say otherwise.
+beforeEach(() => { cleanups.push(applyTestLicense(["bitbucket-native"])); });
 const git = (cwd: string, args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 function originRunner(origin: string, push = origin) { return async (args: string[]) => args[0] === "config" ? "" : args.includes("--push") ? push : origin; }
 
@@ -145,4 +148,63 @@ it("says what to change for rejected tokens, missing permission, unseen reposito
   await expect(reply(403, { error: { message: "Your credentials lack one or more required privilege scopes." } }).findOpenPullRequest("0/fix-a")).rejects.toThrow(/lacks a permission.*privilege scopes/);
   await expect(reply(404, {}).findOpenPullRequest("0/fix-a")).rejects.toThrow("cannot see it");
   await expect(reply(400, { error: { message: "Invalid pagelen secret-token" } }).findOpenPullRequest("0/fix-a")).rejects.toThrow(/Invalid pagelen \*\*\*$/);
+});
+
+describe("bitbucket-native licensing of Bitbucket fix pull requests", () => {
+  const select = (origin = "https://bitbucket.org/team/repo.git") => selectFixHost({ git: originRunner(origin), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } });
+  const dayMs = 86_400_000;
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
+  const withKey = (features: string[], expires: number, issuedAt = Date.now() - 400 * dayMs) => { cleanups.push(applyTestLicense(features, { expires: iso(expires), issuedAt: iso(issuedAt) })); };
+
+  it("refuses without a key, naming the feature and the enterprise page, and never builds a host", async () => {
+    delete process.env.ZERO_LICENSE;
+    await expect(select()).rejects.toThrow(/bitbucket-native: The native Bitbucket integration needs an enterprise license[\s\S]*https:\/\/0\.security\/enterprise\//);
+    await expect(selectFixHost({ git: originRunner("https://code.example/scm/P/r.git"), run: async () => "", env: { BITBUCKET_TOKEN: "secret", BITBUCKET_URL: "https://code.example" } })).rejects.toThrow("bitbucket-native");
+  });
+  it("refuses a key that lacks the name", async () => {
+    withKey(["rbac"], Date.now() + 30 * dayMs);
+    await expect(select()).rejects.toThrow(/does not include/);
+  });
+  it("refuses a forged key", async () => {
+    const forged = makeTestLicense(["bitbucket-native"]).token.replace(/.$/, c => (c === "A" ? "B" : "A"));
+    process.env.ZERO_LICENSE = forged;
+    await expect(select()).rejects.toThrow(/not valid/);
+  });
+  it("allows with a valid key and in the 30-day grace", async () => {
+    withKey(["bitbucket-native"], Date.now() + 30 * dayMs);
+    expect((await select()).name).toBe("bitbucket-cloud");
+    withKey(["bitbucket-native"], Date.now() - 5 * dayMs);
+    expect((await select()).name).toBe("bitbucket-cloud");
+  });
+  it("refuses after the grace has ended, naming the expiry", async () => {
+    withKey(["bitbucket-native"], Date.now() - 40 * dayMs);
+    await expect(select()).rejects.toThrow(/expired on \d{4}-\d{2}-\d{2}/);
+  });
+  it("does not gate GitHub fix pull requests", async () => {
+    delete process.env.ZERO_LICENSE;
+    const host = await selectFixHost({ git: originRunner("https://github.com/o/r.git"), run: async () => "", env: {} });
+    expect(host.name).toBe("github");
+  });
+});
+
+describe("bitbucket-native is re-checked before every write of a fix pull request", () => {
+  it("refuses a push, a create and an update once the license lapses after the host was built, and sends no write", async () => {
+    let reason: string | null = null;
+    const calls: string[] = [];
+    const host = new BitbucketHost({
+      platform: "bitbucket-cloud", owner: "P", repo: "r", token: "secret-token", pausedReason: () => reason,
+      git: async args => { calls.push(`git ${args.join(" ")}`); return ""; },
+      fetch: async (_input, init) => { calls.push(String(init?.method)); return Response.json({ values: [], links: { html: { href: "https://bitbucket.org/P/r/pull-requests/1" } }, id: 1 }); },
+    });
+    await host.findOpenPullRequest("fix/x", "main");
+    expect(calls).toEqual(["GET"]);
+    reason = "bitbucket-native: license expired on 2027-12-01";
+    await expect(host.pushBranch("fix/x")).rejects.toThrow("expired on 2027-12-01");
+    await expect(host.createPullRequest({ base: "main", head: "fix/x", title: "t", bodyFile: "/dev/null", draft: true })).rejects.toThrow("expired on 2027-12-01");
+    await expect(host.updatePullRequestBody(1, "/dev/null")).rejects.toThrow("expired on 2027-12-01");
+    expect(calls).toEqual(["GET"]);
+    reason = null;
+    await host.updatePullRequestBody(1, "/dev/null").catch(() => undefined);
+    expect(calls.length).toBeGreaterThan(1);
+  });
 });

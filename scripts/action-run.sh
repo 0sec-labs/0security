@@ -93,7 +93,7 @@ workspace_is_pr_code() {
 }
 
 trust_check() {
-  local name=$1 real=$2 dir top
+  local name=$1 real=$2 strict=${3:-} dir top
   dir=$real
   [ -d "$real" ] || dir=$(dirname "$real")
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
@@ -103,7 +103,7 @@ trust_check() {
   workspace_is_pr_code || return 0
   local fork=no
   [ -n "${HEAD_REPO:-}" ] && [ "$HEAD_REPO" != "${GITHUB_REPOSITORY:-}" ] && fork=yes
-  if [ "$fork" = yes ] || [ "${GITHUB_EVENT_NAME:-}" = pull_request_target ]; then
+  if [ "$fork" = yes ] || [ "${GITHUB_EVENT_NAME:-}" = pull_request_target ] || [ "$strict" = strict ]; then
     fail "Input $name points into the pull request's own code, so its author controls it. Use a file from the base branch or a separate checkout."
   fi
   warn "Input $name points into the pull request's own code, so the change under review can edit it. Use a file from the base branch or a separate checkout."
@@ -147,7 +147,7 @@ validate_scan() {
     done
   fi
 
-  RULES_LIST=(); KNOWN_LIST=(); CONTEXT_LIST=(); POLICY_LIST=(); TIERS_REAL=""; SCOPE_REAL=""
+  RULES_LIST=(); KNOWN_LIST=(); CONTEXT_LIST=(); POLICY_LIST=(); TIERS_REAL=""; SCOPE_REAL=""; SUPPRESSIONS_REAL=""
   if [ -n "${RULES:-}" ]; then
     local ok=no s
     for s in ${SCANNERS[@]+"${SCANNERS[@]}"}; do [ "$s" = semgrep ] || [ "$s" = opengrep ] && ok=yes; done
@@ -159,6 +159,7 @@ validate_scan() {
   [ -z "${POLICY:-}" ] || resolve_list policy "$POLICY" POLICY_LIST
   if [ -n "${TIERS:-}" ]; then resolve_path tiers "$TIERS"; TIERS_REAL=$REPLY; fi
   if [ -n "${SCOPE:-}" ]; then resolve_path scope "$SCOPE"; SCOPE_REAL=$REPLY; fi
+  if [ -n "${SUPPRESSIONS:-}" ]; then resolve_path suppressions "$SUPPRESSIONS"; SUPPRESSIONS_REAL=$REPLY; fi
   if [ "$ONLY_NEW_SET" = yes ] && [ ${#KNOWN_LIST[@]} -eq 0 ]; then fail "Input only-new needs known-sarif."; fi
 
   local f
@@ -170,6 +171,8 @@ validate_scan() {
   # The declared scope can label real findings out of scope and take them out of fail-on, so a file the pull request
   # itself controls must not supply it. Use the base branch's SECURITY.md (git show origin/main:SECURITY.md).
   [ -z "$SCOPE_REAL" ] || trust_check scope "$SCOPE_REAL"
+  # Committed suppressions take findings out of fail-on, so a same-repository pull request is refused too (not only warned): only the base branch's copy.
+  [ -z "$SUPPRESSIONS_REAL" ] || trust_check suppressions "$SUPPRESSIONS_REAL" strict
 }
 
 # summarise_sarif <sarif> <code> <mode-label>: sets STATUS and COVERAGE, writes the job summary.
@@ -275,6 +278,7 @@ cmd_scan() {
   for f in ${POLICY_LIST[@]+"${POLICY_LIST[@]}"}; do args+=(--policy "$f"); done
   [ -z "$TIERS_REAL" ] || args+=(--tiers "$TIERS_REAL")
   [ -z "$SCOPE_REAL" ] || args+=(--scope "$SCOPE_REAL")
+  [ -z "$SUPPRESSIONS_REAL" ] || args+=(--suppressions "$SUPPRESSIONS_REAL")
   [ "${ALLOW_PARTIAL:-false}" != true ] || args+=(--allow-partial)
 
   "$ZERO" "${args[@]}"
