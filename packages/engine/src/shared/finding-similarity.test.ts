@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import observed from "./__fixtures__/observed-duplicates.json" with { type: "json" };
-import { codeTokens, sameFlaw, titleSimilarity, type SimilarityInput } from "./finding-similarity.js";
+import sameSite from "./__fixtures__/observed-same-site.json" with { type: "json" };
+import { codeTokens, namedSubjects, sameFlaw, titleSimilarity, type SimilarityInput } from "./finding-similarity.js";
 
 interface Observed { title: string; category: string; description: string; evidence: { request: string; response: string; analysis: string }; reviewAnnotation: { path: string; startLine: number; endLine: number } }
 const fromScan = (finding: Observed): SimilarityInput => ({ title: finding.title, category: finding.category, description: finding.description, evidenceAnalysis: finding.evidence.analysis, evidenceText: `${finding.evidence.request}\n${finding.evidence.response}`, location: finding.reviewAnnotation });
@@ -76,6 +77,39 @@ describe("sameFlaw is conservative", () => {
 
   it("does not merge findings with no location", () => {
     expect(sameFlaw({ title: "a", category: "xss" }, { title: "a", category: "xss" })).toBe(false);
+  });
+});
+
+// Rows of the third rehearsal (WebGoat), trimmed: one site reported with different words, and pairs that only look alike.
+describe("the same site, reworded", () => {
+  const rows = <K extends keyof typeof sameSite>(key: K): SimilarityInput[] => (sameSite[key] as unknown as Observed[]).map(fromScan);
+  const all = (items: SimilarityInput[], expected: boolean) => { for (let i = 0; i < items.length; i++) for (let j = i + 1; j < items.length; j++) { expect(sameFlaw(items[i]!, items[j]!)).toBe(expected); expect(sameFlaw(items[j]!, items[i]!)).toBe(expected); } };
+  it("merges the three Northstar redirect findings and the account verification pair filed under two access categories", () => {
+    all(rows("northstar"), true);
+    all(rows("access"), true);
+  });
+  it("merges the two hardcoded reset-token findings but not the weak-randomness one", () => {
+    const [hardcoded, fixed, random] = rows("resetToken") as [SimilarityInput, SimilarityInput, SimilarityInput];
+    expect(sameFlaw(hardcoded, fixed)).toBe(true);
+    expect(sameFlaw(hardcoded, random)).toBe(false);
+    expect(sameFlaw(fixed, random)).toBe(false);
+  });
+  it("must not merge: registration CSRF and a CSRF on another route on the same line", () => { all(rows("csrfRoutes"), false); });
+  it("must not merge: a key-space finding and a randomness finding with different CWEs and one shared identifier", () => { all(rows("jwtKeyspace"), false); });
+  const at2 = (title: string, category: string, extra: Partial<SimilarityInput> = {}): SimilarityInput => at(title, category, "src/Upload.java", 51, 53, { cwe: ["CWE-22"], ...extra });
+  it("must not merge: titles that name different routes or products", () => {
+    expect(sameFlaw(at2("Multipart upload filename path traversal in WebGoat profile upload", "path-traversal"), at2("Multipart upload filename path traversal in WebWolf file server", "path-traversal"))).toBe(false);
+    expect(sameFlaw(at2("Open redirect at /northstar/go", "open-redirect"), at2("Open redirect at /partner/out", "open-redirect"))).toBe(false);
+    // One title names a route the other finding never mentions: another endpoint.
+    expect(sameFlaw(at2("POST /cia/quiz is callable cross-site without a token", "csrf", { cwe: ["CWE-352"] }), at2("Public registration can force a victim into an account", "csrf", { cwe: ["CWE-352"], description: "The registration form posts to the signup action." }))).toBe(false);
+    // A shared route does not excuse a different product, and a shared product does not excuse a different route.
+    expect(sameFlaw(at2("Path traversal at /files in WebGoat", "path-traversal"), at2("Path traversal at /files in WebWolf", "path-traversal"))).toBe(false);
+    expect(sameFlaw(at2("Path traversal at /files/upload in WebWolf", "path-traversal"), at2("Path traversal at /files/download in WebWolf", "path-traversal"))).toBe(false);
+    // A name the other finding does cite is the same subject.
+    expect(sameFlaw(at2("Multipart filename path traversal permits file overwrite", "path-traversal", { description: "The WebWolf file server stores the upload." }), at2("WebWolf upload path traversal permits file overwrite", "path-traversal"))).toBe(true);
+  });
+  it("reads routes and CamelCase names as the subjects of a title", () => {
+    expect([...namedSubjects("POST /cia/quiz is callable; GoatBank and WebWolf, not ../ or XSS")].sort()).toEqual(["/cia/quiz", "goatbank", "webwolf"]);
   });
 });
 
