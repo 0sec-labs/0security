@@ -32,13 +32,13 @@ test('Pipe runs the canonical scan and isolated publisher with separate credenti
   assert.equal(scan.status, 0, scan.stderr);
   assert.equal(readFileSync(join(c.output, 'scan.commit'), 'utf8').trim(), git(c.work, 'rev-parse', 'HEAD'));
   assert.equal(readFileSync(join(c.output, 'scan.exit'), 'utf8').trim(), '1');
-  const publish = c.run({ MODE: 'publish', OPENAI_API_KEY: 'must-not-reach-publisher', BITBUCKET_TOKEN: 'publisher-only', ZEROCI_REPO: 'team/repo' });
+  const publish = c.run({ MODE: 'publish', OPENAI_API_KEY: 'must-not-reach-publisher', BITBUCKET_TOKEN: 'publisher-only', ZEROCI_REPO: 'team/repo', ZEROCI_REPORT_ID: 'pipe-1' });
   assert.equal(publish.status, 1, publish.stderr);
   const [first, second] = readFileSync(c.log, 'utf8').trim().split('\n');
   assert.match(first, /token=none model=present node=none args=scan/);
   assert.match(second, /token=present model=none node=none args=findings upload/);
   assert.ok(!second.startsWith(`cwd=${c.work}`));
-  assert.match(second, /--repo team\/repo/);
+  assert.match(second, /--repo team\/repo --report-id pipe-1/);
 });
 test('Pipe scan refuses a publisher token and an unknown mode without running any CLI', t => {
   const c = setup(t);
@@ -104,6 +104,7 @@ test('package metadata and qualification pipelines use explicit pins and isolate
   assert.equal(publish.deployment, 'security-report'); assert.equal(publish.clone.enabled, false);
   assert.ok(!JSON.stringify(publish).includes('OPENAI_API_KEY'));
   const docker = read('ci/bitbucket-pipe/Dockerfile'); assert.ok(docker.includes(`ARG VERSION=${version}`)); assert.match(docker, /RELEASE_BASE_URL=.*releases\/download\/v\$\{VERSION\}/);
+  assert.match(docker, /^FROM debian:trixie/m, 'foxguard in the release needs glibc 2.39 or newer; bookworm has 2.36 and the scanner would not start');
   assert.match(docker, /sh \/opt\/zero\/install.sh/); assert.ok(!docker.includes('latest/download'));
   assert.match(read('ci/bitbucket-pipe/qualification-pipelines.yml'), /qualify-pipe\.sh/);
   const library = read('ci/jenkins-library/vars/zeroSecurity.groovy');
