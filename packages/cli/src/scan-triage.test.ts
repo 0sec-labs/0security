@@ -222,7 +222,7 @@ describe("the model call", () => {
   it("is one direct call with no tools, no session and no workspace; the repository text goes only in the user message", async () => {
     const calls: unknown[][] = [];
     const created: unknown[] = [];
-    const model = directTriageModel({ model: "tiny" }, "tiny", async selection => { created.push(selection); return { executeNative: async (...args: unknown[]) => { calls.push(args); return ok; } } as never; });
+    const model = directTriageModel({ model: "tiny" }, "tiny", undefined, async selection => { created.push(selection); return { executeNative: async (...args: unknown[]) => { calls.push(args); return ok; } } as never; });
     const reply = await model("PROMPT <triage-units>x</triage-units>", 1, 64);
     expect(created).toEqual([{ model: "tiny" }]);
     expect(calls).toHaveLength(1);
@@ -235,10 +235,10 @@ describe("the model call", () => {
     expect(reply.costUsd).toBeGreaterThanOrEqual(0);
   });
   it("returns a refusal, an error or a failed connection as a failure, never throws", async () => {
-    const run = (result: unknown) => directTriageModel({}, "m", async () => ({ executeNative: async () => result }) as never)("p", 1, 64);
+    const run = (result: unknown) => directTriageModel({}, "m", undefined, async () => ({ executeNative: async () => result }) as never)("p", 1, 64);
     expect((await run({ ...ok, refusal: { provider: "p" } })).refused).toBe(true);
     expect((await run({ content: [], stopReason: "error", error: "boom" })).error).toBe("boom");
-    expect((await directTriageModel({}, "m", async () => { throw new Error("no credentials"); })("p", 1, 64)).error).toBe("no credentials");
+    expect((await directTriageModel({}, "m", undefined, async () => { throw new Error("no credentials"); })("p", 1, 64)).error).toBe("no credentials");
   });
 });
 
@@ -248,20 +248,20 @@ describe("the triage budget is enforced, not estimated", () => {
 
   it("passes a hard output limit to the runtime on every call", async () => {
     const seen: number[] = [];
-    const model = directTriageModel({}, "m", async () => runtime(), async (cap, fn) => { seen.push(cap); return fn(); });
+    const model = directTriageModel({}, "m", undefined, async () => runtime(), async (cap, fn) => { seen.push(cap); return fn(); });
     await model("p", 1, 64);
     expect(seen).toEqual([64]);
     expect(maxOutputTokens(20)).toBe(20 * OUT_TOKENS_PER_UNIT + OUT_TOKENS_OVERHEAD);
   });
   it("limits an over-long reply on the wire: the cap in force inside the call is the one asked for", async () => {
     let inside: number | undefined;
-    const model = directTriageModel({}, "m", async () => runtime({ executeNative: async () => { inside = completionTokenLimit({}); return ok; } }));
+    const model = directTriageModel({}, "m", undefined, async () => runtime({ executeNative: async () => { inside = completionTokenLimit({}); return ok; } }));
     await model("p", 1, 64);
     expect(inside).toBe(64);
     expect(completionTokenLimit({})).toBeGreaterThan(64);
   });
   it("prices the worst case as input at the input price plus the output limit at the output price", async () => {
-    const model = directTriageModel({}, "m", async () => runtime());
+    const model = directTriageModel({}, "m", undefined, async () => runtime());
     const rates = getRates("gpt-6-luna");
     const usd = await model.worstCaseUsd!("x".repeat(1000), 100);
     expect(usd).toBeGreaterThanOrEqual((1000 * rates.input + 100 * rates.output) / 1e6);
@@ -271,9 +271,9 @@ describe("the triage budget is enforced, not estimated", () => {
     expect(usd).toBeLessThan(1);
   });
   it("refuses to run triage for a model with no known price, and for a route with no output limit", async () => {
-    const unknown = directTriageModel({}, "m", async () => runtime({ resolvedModel: () => "some-unpriced-model-xyz" }));
+    const unknown = directTriageModel({}, "m", undefined, async () => runtime({ resolvedModel: () => "some-unpriced-model-xyz" }));
     await expect(unknown.worstCaseUsd!("p", 10)).rejects.toThrow(/no known price/);
-    const unbounded = directTriageModel({}, "m", async () => runtime({ outputTokenLimit: undefined }));
+    const unbounded = directTriageModel({}, "m", undefined, async () => runtime({ outputTokenLimit: undefined }));
     await expect(unbounded.worstCaseUsd!("p", 10)).rejects.toThrow(/cannot enforce an output limit/);
     const result = await triageUnits(base([unit("a")], unknown));
     expect(result.ok).toBe(false);
@@ -300,5 +300,21 @@ describe("the triage budget is enforced, not estimated", () => {
     expect(result.spentUsd).toBeLessThanOrEqual(0.2);
     expect(result.budgetStopped).toBe(true);
     expect(result.decisions.filter(item => item.kept === "not scored").length).toBeGreaterThan(0);
+  });
+});
+
+describe("the scan's time limit bounds triage", () => {
+  it("starts no call after the scan deadline and keeps every unit", async () => {
+    const model = fake(() => 0);
+    const result = await triageUnits(base([unit("a"), unit("b")], model, { deadline: Date.now() - 1 }));
+    expect(model.prompts).toHaveLength(0);
+    expect(result.ok && result.decisions.every(item => !item.skipped && item.kept === "not scored")).toBe(true);
+  });
+  it("cuts a running call at the deadline", async () => {
+    let signal: AbortSignal | undefined;
+    const model = directTriageModel({}, "m", Date.now() + 30, async () => ({ executeNative: async (_s: unknown, _m: unknown, _t: unknown, _c: unknown, sig?: AbortSignal) => { signal = sig; await new Promise(resolve => setTimeout(resolve, 200)); return { content: [], stopReason: "end_turn", cancelled: sig?.aborted }; }, outputTokenLimit: 100, resolvedModel: () => "gpt-6-luna" }) as never, async (_cap, fn) => fn());
+    const reply = await model("p", 1, 10);
+    expect(signal?.aborted).toBe(true);
+    expect(reply.error).toMatch(/timed out/);
   });
 });

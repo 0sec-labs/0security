@@ -45,12 +45,12 @@ const WORST_CASE_BYTES_PER_TOKEN = 1;
  * repository instructions can apply to text that came from the scanned repository. A failure is returned, never thrown.
  * Every call is capped at `maxOutputTokens` on the wire, and its worst case is priced before it starts.
  */
-export function directTriageModel(selection: { model?: string; providerId?: string }, label: string, createRuntime: TriageRuntimeFactory = defaultRuntime, capRunner: CapRunner = (cap, fn) => withCompletionCap(cap, fn)): TriageModel {
+export function directTriageModel(selection: { model?: string; providerId?: string }, label: string, deadline: number | undefined = undefined, createRuntime: TriageRuntimeFactory = defaultRuntime, capRunner: CapRunner = (cap, fn) => withCompletionCap(cap, fn)): TriageModel {
   let runtime: Promise<TriageRuntime> | undefined;
   const get = (): Promise<TriageRuntime> => (runtime ??= createRuntime(selection));
   const model: TriageModel = async (prompt, _ceilingUsd, maxOutputTokens) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(CALL_TIMEOUT_MS, deadline === undefined ? CALL_TIMEOUT_MS : deadline - Date.now())));
     try {
       const active = await get();
       const result = await capRunner(maxOutputTokens, () => active.executeNative(TRIAGE_SYSTEM, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], undefined, controller.signal));
@@ -85,6 +85,8 @@ export interface StageInput {
   /** The runtime and label the scan itself would use, for a bare `--triage`. */
   scanModel: { model?: string };
   scanLabel: string;
+  /** The scan's own deadline (epoch ms): triage starts no call after it and cuts a running call at it. */
+  deadline?: number;
   /** Replaces the model call, for tests. */
   model?: TriageModel;
 }
@@ -99,13 +101,13 @@ export async function runTriageStage(input: StageInput): Promise<void> {
   if (!setup) { deps.err("--triage applies to batched scans; this scan runs as one thread, so nothing was triaged"); return; }
   if (setup.resumed) { deps.err("--triage is not applied when resuming: the units still pending were already triaged by the scan that began them"); return; }
   const choice = triageModelChoice(options, input.scanModel, input.scanLabel);
-  const model = input.model ?? directTriageModel(choice.runtime, choice.label);
+  const model = input.model ?? directTriageModel(choice.runtime, choice.label, input.deadline);
   const min = triageMin(options);
   const budgetUsd = triageBudget(options, Number(options.budget));
   const units = setup.batches.flatMap(batch => batch.units);
   let result;
   try {
-    result = await triageUnits({ units, folder: input.folder, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true });
+    result = await triageUnits({ units, folder: input.folder, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
   } catch (error) { result = { ok: false as const, reason: error instanceof Error ? error.message : String(error), spentUsd: 0, calls: 0 }; }
   if (!result.ok) {
     deps.err(`triage failed (${result.reason}; $${result.spentUsd.toFixed(4)} spent): scanning every unit, nothing is skipped`);

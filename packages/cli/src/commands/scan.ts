@@ -1025,7 +1025,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = !keepsOneThread(options.skill) ? reviewScopeFiles(resolved.folder, scope) : [];
     const ctx: PassContext = { scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), client, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + Number(options.timeout) * 1000 };
-    await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options) }); if (batched) { await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
+    await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline }); if (batched) { await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];
     const results = (await inPool(total, MAX_PARALLEL_PASSES, async (index): Promise<PassResult | undefined> => {

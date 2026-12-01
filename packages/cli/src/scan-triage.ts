@@ -212,6 +212,8 @@ export interface TriageInput {
   budgetUsd: number;
   skipHighRisk: boolean;
   batchUnits?: number;
+  /** Epoch milliseconds after which no call is started: the scan's own time limit also bounds triage. Units not scored are kept. */
+  deadline?: number;
 }
 
 /** What the call's own estimate is, for a reply that reports no cost. */
@@ -225,6 +227,7 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
   let calls = 0;
   let budgetStopped = false;
   for (let from = 0; from < input.units.length; from += size) {
+    if (input.deadline !== undefined && Date.now() >= input.deadline) { budgetStopped = true; break; }
     const remaining = input.budgetUsd - spent;
     const slice = input.units.slice(from, from + size);
     // Texts are built once; a smaller call is the first k of them, so ids stay u1..uk.
