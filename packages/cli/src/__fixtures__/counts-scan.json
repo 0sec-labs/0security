@@ -1,0 +1,250 @@
+[
+ {
+  "id": "5fd751d5-87d6-4dce-8cd7-55e808a58d97",
+  "templateId": "insecure-randomness",
+  "title": "JWT voting tokens use a five-choice predictable signing key",
+  "description": "The HS256 signing key is selected at startup from five hardcoded dictionary words using `java.util.Random`. An authenticated caller can obtain a signed token from `/JWT/secret/gettoken`, test the five possible keys offline against its signature, and then create a valid token with all required claims and `username=WebGoat` for `/JWT/secret`. That makes the endpoint's signature check forgeable and permits the caller to mark this assignment as successful. The constrained impact is to this lesson endpoint; the code appears designed as a JWT-secret exercise, but the weakness remains exploitable.",
+  "severity": "medium",
+  "category": "insecure-randomness",
+  "status": "confirmed",
+  "evidence": {
+   "request": "As an authenticated user, GET /JWT/secret/gettoken, test the five strings in `SECRETS` as signing keys against the returned JWT, then POST /JWT/secret with a correctly signed JWT containing the required claims and `username` set to `WebGoat`.",
+   "response": "`JWTSecretKeyEndpoint.java:34-38` defines only five possible secret strings and chooses one with `new Random().nextInt(SECRETS.length)`. Lines 45-56 return a token signed with that key. Lines 61-74 accept tokens verified with the same key and return success when required claims are present and `username` equals `WebGoat`.",
+   "analysis": "CWE: CWE-338\n\nThe signing-key entropy is bounded by five public source-code candidates, and the same key is used to sign a token available to the caller and verify the submitted token. The attacker can identify the signing key offline and forge the assignment's accepted claims. This does not establish authentication bypass outside this lesson route."
+  },
+  "fingerprint": "loc:45aae9e8d7e3814efbf04527",
+  "triageStatus": "new",
+  "timestamp": 1796109226178,
+  "confidence": 0.8,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/lessons/jwt/JWTSecretKeyEndpoint.java",
+   "startLine": 34,
+   "endLine": 38
+  }
+ },
+ {
+  "id": "bce90abc-1224-49e2-ba61-c3c98fa59ba2",
+  "templateId": "hardcoded-secret",
+  "title": "JWT secret is selected from a five-word hardcoded candidate pool",
+  "description": "JWTSecretKeyEndpoint chooses its HMAC secret from five hardcoded dictionary words and Base64-encodes the selected word. The public token-building path signs a JWT with that key, allowing an authenticated lesson user to test the five candidates offline and forge tokens accepted by /JWT/secret. The impact demonstrated in scope is lesson assignment completion, not broader application authentication.",
+  "severity": "low",
+  "category": "hardcoded-secret",
+  "status": "confirmed",
+  "evidence": {
+   "request": "Obtain a JWT from /JWT/secret/gettoken, then test the five source-defined secret candidates offline against its signature and use a forged token with username=WebGoat and the required claims at POST /JWT/secret.",
+   "response": "The full candidate pool is embedded in `SECRETS` and JWT_SECRET selects one with `new Random().nextInt(SECRETS.length)` before encoding (JWTSecretKeyEndpoint.java:34-38). The endpoint signs tokens with JWT_SECRET (lines 43-56) and verifies submitted tokens with the same key (lines 59-64). Static evidence only; no token was requested or forged at runtime.",
+   "analysis": "CWE: CWE-798\n\nThe signing secret has only five publicly visible candidate values, making a captured token trivially verifiable offline and forgeable. Weak selection is a root cause caused by embedding a tiny secret pool in code. The observed protected outcome is limited to this lesson. CWE-798."
+  },
+  "fingerprint": "loc:45aae9e8d7e3814efbf04527",
+  "triageStatus": "new",
+  "timestamp": 1796112550246,
+  "confidence": 0.78,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/lessons/jwt/JWTSecretKeyEndpoint.java",
+   "startLine": 34,
+   "endLine": 38
+  }
+ },
+ {
+  "id": "ba87a5de-dea9-45b2-81b3-36e67ca9ba50",
+  "templateId": "csrf",
+  "title": "CSRF on registration lets a site force login into attacker account",
+  "description": "WebSecurityConfig disables CSRF protection globally. An attacker can submit a cross-site form to the public POST /register.mvc with valid attacker-chosen registration fields. RegistrationController then creates the account and calls request.login with those supplied credentials after logging out any current authentication. The victim's browser can therefore be switched into an attacker-controlled WebGoat account; actions performed in that account may be visible to the attacker. This is a source-verified login-CSRF chain; no live browser/runtime reproduction was performed.",
+  "severity": "medium",
+  "category": "csrf",
+  "status": "discovered",
+  "evidence": {
+   "request": "Cross-origin HTML form POST /register.mvc with username=attacker-chosen valid value, password and matchingPassword set to the same valid value (6–10 chars), and agree=agree.",
+   "response": "WebSecurityConfig.java:71 configures .csrf(csrf -> csrf.disable()). RegistrationController.java:43–46 validates and proceeds on valid input; lines 49–56 logs out any current Authentication, calls userService.addUser(userForm.getUsername(), userForm.getPassword()), then request.login(userForm.getUsername(), userForm.getPassword()).",
+   "analysis": "CWE: CWE-352\n\nCSRF protection is explicitly disabled, while this unauthenticated registration route performs a state-changing account creation and establishes a session authenticated as credentials supplied in the request. A cross-site form can induce a browser request; registration does not require the victim's prior session, and the handler logs out an existing authentication before logging in as the submitted account."
+  },
+  "fingerprint": "loc:ae1bed261cb756e2a3d53c85",
+  "triageStatus": "new",
+  "timestamp": 1796109541521,
+  "confidence": 0.7,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java",
+   "startLine": 71,
+   "endLine": 71
+  }
+ },
+ {
+  "id": "64202736-7de5-4e3d-8f29-80c53fe0d965",
+  "templateId": "csrf",
+  "title": "Session-authenticated CSRF lesson POSTs lack CSRF protection",
+  "description": "The security filter chain disables Spring Security CSRF protection globally. Consequently, an authenticated session can submit cross-origin POSTs to both reviewed routes without a CSRF token. CSRFGetFlag treats a missing Referer as success and accepts a Referer whose host differs from the request Host; it writes a random value to session state and includes it in its response. CSRFLogin succeeds and the lesson tracker records completion when the authenticated username begins with `csrf`. This is limited to the session-bound lesson state; the flag response is not readable cross-origin by default, and ordinary usernames take the failed branch.",
+  "severity": "low",
+  "category": "csrf",
+  "status": "discovered",
+  "evidence": {
+   "request": "A page on another origin submits a form POST to /csrf/basic-get-flag or /csrf/login using the browser's authenticated session, without a CSRF token. For /csrf/login, the authenticated principal is a `csrf*` account.",
+   "response": "Static evidence: WebSecurityConfig.java:71 disables CSRF checks. CSRFGetFlag.java:33-60 accepts missing Referer (lines 37-50) and foreign Referer (lines 55-60), writing `csrf-get-success` to session state and returning it. CSRFLogin.java:26-30 returns success for a username starting with `csrf`; LessonTrackerInterceptor.java:47-70 tracks successful AttackResults as solved assignments. No runtime request was made.",
+   "analysis": "CWE: CWE-352\n\nThe endpoint's Referer check is not a CSRF token and explicitly accepts missing and foreign Referers; the other endpoint has no request-origin or token validation. With a victim session cookie attached, a cross-origin POST can alter the victim's lesson session or mark the special csrf-prefixed user's assignment completed. Browser cookie SameSite behavior affects whether an external-site attacker can cause the cookie to be sent; same-site hostile origins or cookies configured for cr"
+  },
+  "fingerprint": "loc:ae1bed261cb756e2a3d53c85",
+  "triageStatus": "new",
+  "timestamp": 1796110397802,
+  "confidence": 0.72,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/container/WebSecurityConfig.java",
+   "startLine": 71,
+   "endLine": 71
+  }
+ },
+ {
+  "id": "49621efd-8492-4866-81fa-88657b351cbe",
+  "templateId": "path-traversal",
+  "title": "Unauthenticated ZIP upload can overwrite files within the application tree",
+  "description": "The ZIP extractor resolves each entry against uploads/complaints/ and then uses absolutePath.includes(path.resolve('.')) as its containment guard. That only checks for the repository root as a substring, not that the entry remains under uploads/complaints/. A ZIP entry such as ../../ftp/legal.md resolves inside the repository root, passes the guard, and is written using the traversal-bearing path. The handler is mounted before the JWT middleware, and the ZIP branch is enabled whenever fileWriteChallenge is enabled; the default safety mode is auto, and the challenge object’s disabledEnv configuration was not available to verify deployment-specific activation.",
+  "severity": "high",
+  "category": "path-traversal",
+  "status": "discovered",
+  "evidence": {
+   "request": "Static review of POST /file-upload and its ZIP extraction helper, limited to the specified entry points.",
+   "response": "routes/fileUpload.ts:27-35 resolves entry paths and tests absolutePath.includes(path.resolve('.')) before writing to 'uploads/complaints/' + fileName. server.ts:339 mounts /file-upload; JWT middleware is later at server.ts:383. server.ts:732 limits uploaded files to 200000 bytes. config/default.yml:89 sets safetyMode: auto. No runtime upload was performed.",
+   "analysis": "CWE: CWE-22\n\nThe guard does not enforce containment within the extraction directory. Traversal entries that resolve elsewhere inside the application working tree still contain path.resolve('.') and are written by createWriteStream. The upload route precedes global JWT verification and does not specify auth middleware. Exploitability depends on fileWriteChallenge being enabled in the deployment; no live reproduction was attempted."
+  },
+  "fingerprint": "loc:744ba43f6f57eebc040e6ef1",
+  "triageStatus": "new",
+  "timestamp": 1796113174549,
+  "confidence": 0.78,
+  "reviewAnnotation": {
+   "path": "routes/fileUpload.ts",
+   "startLine": 33,
+   "endLine": 34
+  }
+ },
+ {
+  "id": "9c8931f4-9e5f-454b-a4f8-564cce56cc82",
+  "templateId": "path-traversal",
+  "title": "ZIP upload path check permits writes outside the complaints directory",
+  "description": "When fileWriteChallenge is enabled, POST /file-upload accepts a .zip upload and extractZipBuffer() resolves each archive entry under uploads/complaints. The containment test uses absolutePath.includes(path.resolve('.')), which is true for ordinary paths elsewhere beneath the repository root, including traversal paths such as ../../ftp/legal.md. It then writes using the unnormalized path uploads/complaints/<entry>, allowing an unauthenticated caller to overwrite files in the working tree (assuming the target parent directory exists). The route's 200 KB Multer limit restricts compressed upload size but does not prevent traversal. Source-verified; no archive was submitted.",
+  "severity": "high",
+  "category": "path-traversal",
+  "status": "discovered",
+  "evidence": {
+   "request": "Unauthenticated multipart POST /file-upload with a .zip archive containing an entry named ../../ftp/legal.md; prerequisite: fileWriteChallenge is enabled.",
+   "response": "server.ts:339 chains handleZipFileUpload into POST /file-upload. routes/fileUpload.ts:44-46 gates extraction on the challenge, and extractZipBuffer lines 31-35 checks absolutePath.includes(path.resolve('.')) then writes to uploads/complaints/<untrusted entry.path>. For ../../ftp/legal.md the resolved destination is <cwd>/ftp/legal.md, which still contains <cwd> and therefore passes the substring check.",
+   "analysis": "CWE: CWE-22\n\nThe check tests for a cwd substring rather than containment within uploads/complaints, and the write sink uses the unnormalized archive path. Traversal can escape the upload directory while remaining within the cwd, making arbitrary existing files under that cwd writable when their parent directories exist. Reachability depends on fileWriteChallenge being enabled."
+  },
+  "fingerprint": "loc:f652c02787b817d9bb4e1316",
+  "triageStatus": "new",
+  "timestamp": 1796113336460,
+  "confidence": 0.78,
+  "reviewAnnotation": {
+   "path": "routes/fileUpload.ts",
+   "startLine": 31,
+   "endLine": 35
+  }
+ },
+ {
+  "id": "06e144a4-9b34-4dbf-a17e-67e45ae97a10",
+  "templateId": "ssrf",
+  "title": "JWT JKU header allows authenticated SSRF",
+  "description": "An authenticated caller can submit a JWT whose unverified `jku` header names an arbitrary URL. The endpoint immediately constructs a JWK provider from that URL and fetches the key before verifying the token, so attacker-controlled input causes outbound server requests. No host, scheme, address-range, or redirect restriction is present in this handler. This is a blind SSRF path; the fetched key is then used to verify the JWT. The route is behind WebGoat's general authenticated-request rule.",
+  "severity": "medium",
+  "category": "ssrf",
+  "status": "discovered",
+  "evidence": {
+   "request": "POST /JWT/jku/delete with a token whose header contains `jku` pointing at an attacker-chosen URL; `JWT.decode(token)` reads that untrusted header and execution proceeds to the JWK provider fetch before signature verification.",
+   "response": "`JWTHeaderJKUEndpoint.java:55-60` decodes the client token, obtains `jku`, constructs `new URL(jku.asString())`, calls `JwkProviderBuilder(...).build()`, then `jwkProvider.get(...)`; only afterward does `JWT.require(algorithm).build().verify(decodedJWT)` verify the token. `WebSecurityConfig.java:55-56` requires authentication for all unmatched requests.",
+   "analysis": "CWE: CWE-918\n\nThe URL is taken from an unverified JWT header and is passed to a network-backed JWK provider without any allowlist or network-range validation. An authenticated attacker can therefore make the server issue outbound requests to attacker-selected destinations. The scanner's exact parameter claim is inaccurate (the URL comes from the JWT `jku` header, not an `email` request parameter), but its SSRF lead is valid."
+  },
+  "fingerprint": "loc:ea79ebf93c183dd2bb318b52",
+  "triageStatus": "new",
+  "timestamp": 1796109218589,
+  "confidence": 0.76,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/lessons/jwt/claimmisuse/JWTHeaderJKUEndpoint.java",
+   "startLine": 55,
+   "endLine": 60
+  }
+ },
+ {
+  "id": "30b775f7-361e-47d9-a5b3-e930b775752e",
+  "templateId": "xss",
+  "title": "Stored XSS in CSRF review text",
+  "description": "An authenticated user can submit arbitrary `reviewText`, which ForgedReviews stores without encoding. The csrf-review.js renderer substitutes `result[i].text` directly into an HTML string and appends it as markup, so HTML/script-capable payloads execute in the origin when the reviews list is loaded. Because reviews are stored per username, cross-user impact depends on an attacker being able to cause a victim to store the payload (the review endpoint's CSRF weakness is separately recorded); an attacker can also execute it in their own session. This code appears to be a lesson example, but the render path remains exploitable wherever deployed.",
+  "severity": "high",
+  "category": "xss",
+  "status": "discovered",
+  "evidence": {
+   "request": "POST /csrf/review with reviewText=<img src=x onerror=alert(document.domain)> and stars=1; then load GET /csrf/review and view the rendered lesson page.",
+   "response": "ForgedReviews.java assigns the untrusted value with review.setText(reviewText) (line 84) and returns it from GET /csrf/review (lines 58-67). csrf-review.js inserts result[i].text into the `COMMENT` placeholder and calls .append(comment) (lines 39-41), treating it as HTML.",
+   "analysis": "CWE: CWE-79\n\nNo HTML escaping is applied between the request parameter and jQuery append. The JavaScript template is markup, and jQuery parses appended HTML, enabling attacker-controlled markup and event handlers."
+  },
+  "fingerprint": "loc:a1037a8ca2d2e22b00b72035",
+  "triageStatus": "new",
+  "timestamp": 1796110239432,
+  "confidence": 0.8,
+  "reviewAnnotation": {
+   "path": "src/main/resources/lessons/csrf/js/csrf-review.js",
+   "startLine": 39,
+   "endLine": 41
+  }
+ },
+ {
+  "id": "d252d3d8-899d-4512-926f-e46214cac43f",
+  "templateId": "crypto-misuse",
+  "title": "MD5 and five fixed low-entropy choices expose the hashing challenge secret",
+  "description": "GET /crypto/hashing/md5 selects the challenge secret from only five common fixed strings and returns its unsalted MD5 digest. Any caller who obtains the digest can recover the value by hashing those five candidates; the hash provides no meaningful secrecy. This appears to be deliberate cryptography lesson code, but the implementation is a real weak-hash disclosure path. Scope is the challenge secret in the requester's session, not another user's credentials.",
+  "severity": "medium",
+  "category": "crypto-misuse",
+  "status": "confirmed",
+  "evidence": {
+   "request": "GET /crypto/hashing/md5 for a session; the response is the session's digest.",
+   "response": "The endpoint picks one of `secret`, `admin`, `password`, `123456`, or `passw0rd`, computes MD5 without a salt, stores the secret in the session, and returns the digest. The five-candidate input set can be enumerated locally to identify the original value.",
+   "analysis": "CWE: CWE-328\n\nAn unsalted MD5 digest is fast to enumerate and the chosen secret has only five possible values. Anyone who can view the response can recover the challenge secret. This endpoint is part of a cryptography lesson, but the weak construction remains exploitable; no cross-user credential exposure is established."
+  },
+  "fingerprint": "loc:ab166028f42bc4ef4f71b294",
+  "triageStatus": "new",
+  "timestamp": 1796109737860,
+  "confidence": 0.87,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/lessons/cryptography/HashingAssignment.java",
+   "startLine": 37,
+   "endLine": 44
+  }
+ },
+ {
+  "id": "385c8d81-dbd7-4c21-9518-d405a86e0c2e",
+  "templateId": "broken-authentication",
+  "title": "Account verification accepts missing answers and arbitrary user IDs",
+  "description": "POST /auth-bypass/verify-account reaches AccountVerificationHelper.verifyAccount with caller-controlled userId and answers. The helper does not compare userId with verifyUserId. It only checks an answer when the corresponding expected key is present, so two unrelated submitted keys (for example secQuestionX=a and secQuestionY=b) satisfy the size check while both required answers are skipped; verifyAccount returns true. VerifyAccount then stores the caller-selected userId in the session as account-verified-id. This is an account-verification bypass; no consumer of that session value was found in the reviewed repository, so downstream privilege impact is unverified.",
+  "severity": "medium",
+  "category": "broken-authentication",
+  "status": "false-positive",
+  "evidence": {
+   "request": "POST /auth-bypass/verify-account with userId=1223445, verifyMethod=anything, secQuestionX=a, secQuestionY=b.",
+   "response": "AccountVerificationHelper.verifyAccount sees two submitted entries, skips both expected-answer comparisons because secQuestion0 and secQuestion1 are absent, and returns true. The route then stores the supplied userId as account-verified-id in the session.",
+   "analysis": "CWE: CWE-287\n\nThe exact question count is treated as a substitute for checking the required question keys, and identity is not bound to the record being verified. Any caller can submit arbitrary secQuestion-prefixed keys and choose the account id that VerifyAccount marks verified. No runtime request was made; this is established by the method logic and its caller."
+  },
+  "fingerprint": "loc:f929ee25a5c2722da0d385ee",
+  "triageStatus": "new",
+  "timestamp": 1796110193596,
+  "confidence": 0.82,
+  "reviewAnnotation": {
+   "path": "src/main/java/org/owasp/webgoat/lessons/authbypass/AccountVerificationHelper.java",
+   "startLine": 57,
+   "endLine": 78
+  }
+ },
+ {
+  "id": "8b109429-ba97-4a68-97f3-7daeea038cb9",
+  "templateId": "denial-of-service",
+  "title": "Unauthenticated mailbox poisoning can break targeted mailbox rendering",
+  "description": "The public POST /mail flow persists attacker-provided Email records without requiring contents to be non-null. Email.getSummary() unconditionally dereferences contents.length() and calls substring. A crafted email addressed to a target user with null contents is saved; when that user opens the mailbox, Thymeleaf evaluates mail.summary and triggers a NullPointerException, preventing mailbox rendering. This is a persistent, targeted mailbox availability issue; runtime was not executed in this read-only task.",
+  "severity": "low",
+  "category": "denial-of-service",
+  "status": "discovered",
+  "evidence": {
+   "request": "Unauthenticated POST /mail with JSON including {\"recipient\":\"victim\",\"sender\":\"attacker@example.test\",\"title\":\"poison\",\"contents\":null}; victim then requests GET /mail.",
+   "response": "Static source evidence: POST /mail is permitAll in WebSecurityConfig.java:47-51; MailboxController.java:58-65 accepts the Email request body and saves it without validating contents; Email.java:34-35 declares contents as nullable String and Email.java:49-50 unconditionally invokes contents.substring and contents.length; mailbox.html renders ${mail.summary} at line 141. No runtime request/response was performed.",
+   "analysis": "CWE: CWE-476\n\nAn unauthenticated sender controls the recipient and content fields; a null contents value is not rejected by the in-scope model or save path. Template evaluation calls getSummary(), which dereferences null and can abort rendering. Impact is limited to the target mailbox view until poisoned records are removed; exploit chain is source-verified, not runtime reproduced."
+  },
+  "fingerprint": "6c85487945600af6f6f75419",
+  "triageStatus": "new",
+  "timestamp": 1796112567454,
+  "confidence": 0.7
+ }
+]

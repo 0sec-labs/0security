@@ -1,13 +1,13 @@
 import { osecDB } from "@0/engine/storage";
-import type { Finding, ScanReport } from "@0/engine/shared";
+import { findingTotals, type Finding, type ScanReport } from "@0/engine/shared";
 import { loadFindingFocus } from "../finding-focus.js";
 import { ciReportProvenance } from "../ci-report-provenance.js";
 class ReportArtifactError extends Error { constructor(message: string, readonly statusCode: number) { super(message); } }
 
 function summary(findings: Finding[], totalAttacks = 0): ScanReport["summary"] {
-  return { totalAttacks, totalFindings: findings.length, critical: findings.filter(f => f.severity === "critical").length,
-    high: findings.filter(f => f.severity === "high").length, medium: findings.filter(f => f.severity === "medium").length,
-    low: findings.filter(f => f.severity === "low").length, info: findings.filter(f => f.severity === "info").length };
+  // The one counting definition: dismissed and out-of-scope records are listed, not counted.
+  const totals = findingTotals(findings);
+  return { totalAttacks, totalFindings: totals.total, ...totals.bySeverity };
 }
 /** An export with no findings in it: an empty list is a result, not an error. */
 export function emptyFindingSnapshot(): ScanReport {

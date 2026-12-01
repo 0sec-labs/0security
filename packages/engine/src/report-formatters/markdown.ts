@@ -1,5 +1,5 @@
 import { businessContextLabel } from "../shared/business-context.js";
-import { executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, orderByScope, splitByScope } from "../shared/index.js";
+import { executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, orderByScope, splitByScope } from "../shared/index.js";
 import type { ScanReport, Finding, FindingRemediation, PocStep } from "../shared/index.js";
 
 /**
@@ -45,16 +45,19 @@ export function formatMarkdown(report: ScanReport): string {
   lines.push("## Summary");
   lines.push("");
   if (report.summary.totalAttacks > 0) lines.push(`- **Attacks:** ${report.summary.totalAttacks}`);
-  lines.push(`- **Findings:** ${report.summary.totalFindings}`);
-  const unplaced = report.findings.filter(finding => !finding.reviewAnnotation?.path).length;
-  if (unplaced) lines.push(`- **Without a file and line:** ${unplaced} (listed below; left out of SARIF unless \`--sarif-unlocated repo-root\`)`);
+  const totals = report.totals ?? findingTotals(report.findings);
+  lines.push(`- **Findings:** ${totals.total}`);
+  if (totals.dismissed) lines.push(`- **Dismissed:** ${totals.dismissed} (listed with their status, not counted)`);
+  if (totals.merged) lines.push(`- **Merged:** ${totals.merged} (reported twice for one root cause; named on the finding that absorbed them)`);
+  if (totals.unlocated) lines.push(`- **Without a file and line:** ${totals.unlocated} (counted and listed below; left out of SARIF unless \`--sarif-unlocated repo-root\`)`);
   if (outOfScope.length) lines.push(`- **Outside declared scope:** ${outOfScope.length} (listed apart, not counted above)`);
   lines.push("", "### Technical severity", "");
-  if (report.summary.critical > 0)
-    lines.push(`- **Critical:** ${report.summary.critical}`);
-  if (report.summary.high > 0) lines.push(`- **High:** ${report.summary.high}`);
-  if (report.summary.medium > 0) lines.push(`- **Medium:** ${report.summary.medium}`);
-  if (report.summary.low > 0) lines.push(`- **Low:** ${report.summary.low}`);
+  if (totals.bySeverity.critical > 0)
+    lines.push(`- **Critical:** ${totals.bySeverity.critical}`);
+  if (totals.bySeverity.high > 0) lines.push(`- **High:** ${totals.bySeverity.high}`);
+  if (totals.bySeverity.medium > 0) lines.push(`- **Medium:** ${totals.bySeverity.medium}`);
+  if (totals.bySeverity.low > 0) lines.push(`- **Low:** ${totals.bySeverity.low}`);
+  if (totals.bySeverity.info > 0) lines.push(`- **Info:** ${totals.bySeverity.info}`);
   lines.push("");
 
   if (report.tier?.skipped) {

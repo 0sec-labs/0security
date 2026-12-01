@@ -17,6 +17,7 @@ import { executedPocPhrase, rowExecutedPoc, reproductionDetail, reproductionPhra
 import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "./findings-triage.js";
 import { UsageError, errorLine } from "./output.js";
 import { foldSimilarGroups } from "./findings-dedupe.js";
+import { renderScanList } from "./findings-list-scan.js";
 import { parseFindingBusinessContext, compareFindingsByBusinessContext } from "@0/engine/shared";
 import { adjustmentFor, contextScore, describeAdjustment, findingPath } from "../business-context.js";
 import { contextOptionsOf, CONTEXT_FLAG_HELP, loadContextFor, REPOSITORY_FLAG_HELP, type LoadedContext } from "../business-context-load.js";
@@ -230,7 +231,8 @@ function renderPriority(row: FindingRow, context?: LoadedContext): void {
 }
 
 async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
-  const selectedDbPath = resolveDbPath(opts);
+  // With --scan the scan id decides which databases are read (see below), not the run-storage path of that id.
+  const selectedDbPath = opts.scan ? opts.dbPath : resolveDbPath(opts);
   const dbPaths = selectedDbPath
     ? [selectedDbPath]
     : listOsecRunDatabasePaths();
@@ -253,6 +255,11 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
     expiringDays = Number(opts.expiring);
     if (!Number.isSafeInteger(expiringDays) || expiringDays < 1 || expiringDays > 3650) throw new UsageError("--expiring must be a whole number of days from 1 to 3650.");
     if (opts.triage && opts.triage !== "accepted") throw new UsageError("--expiring lists accepted risks; drop --triage or use --triage accepted.");
+  }
+  // A scan id (batched, or a thread id) is resolved to the threads that hold its findings: the same set `findings export --scan` writes.
+  if (opts.scan) {
+    renderScanList({ scan: opts.scan, ...(opts.dbPath ? { dbPath: opts.dbPath } : {}), ...(opts.severity ? { severity: opts.severity } : {}), ...(opts.category ? { category: opts.category } : {}), ...(opts.status ? { status: opts.status } : {}), ...(opts.triage ? { triage: opts.triage } : {}), ...(opts.scope ? { scope: opts.scope } : {}), ...(opts.limit ? { limit: opts.limit } : {}) });
+    return;
   }
   // The stored status of a lapsed acceptance is still "accepted", so "new" and "expiring" are decided here, on the effective status.
   const scopeWanted = (row: FindingRow): boolean => opts.scope === undefined || opts.scope === "all" || (opts.scope === "out") === (row.scope === "out-of-scope");

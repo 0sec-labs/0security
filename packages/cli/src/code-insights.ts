@@ -2,7 +2,8 @@
  * Bitbucket Code Insights for triaged findings, for Bitbucket Cloud and Data Center.
  *
  * The input is `0 scan --format json` (it carries the agent's verdict, rationale and fix) or any SARIF 2.1.0 file.
- * `buildCodeInsights` is pure: it dedupes, ranks, caps and shapes the payload. `postCodeInsights` sends it with an
+ * `buildCodeInsights` is pure: it ranks, caps and shapes the payload. It does not dedupe: the scan already did, and the
+ * totals it reports are the scan's (`findingTotals`), so the pull request and the report never disagree. `postCodeInsights` sends it with an
  * injected `fetch`, so tests never touch a network.
  *
  * Limits, as published by Atlassian:
@@ -15,7 +16,7 @@
  * Not published, so chosen conservatively here: the maximum length of Cloud `summary` and `details`.
  */
 import { createHash } from "node:crypto";
-import { isReportableFinding, looksLikeSarif, parseSarif } from "@0/engine/shared";
+import { findingTotals, isReportableFinding, looksLikeSarif, parseSarif, totalsLine, type FindingTotals } from "@0/engine/shared";
 
 export type CodeInsightsPlatform = "bitbucket-cloud" | "bitbucket-dc";
 export const MAX_ANNOTATIONS = 1000;
@@ -45,6 +46,12 @@ export interface InsightFinding {
   fix?: string;
   /** The agent's plain-language explanation of the fix: what to change and why it closes the hole. */
   fixExplanation?: string;
+  /** A record kept in the scan's list with a dismissed status: not counted, not annotated. */
+  dismissed?: boolean;
+  /** Labelled out of the declared scope: listed by the scan, not counted. */
+  outOfScope?: boolean;
+  /** How many findings the scan folded into this one. */
+  merged?: number;
 }
 
 type Json = Record<string, unknown>;
@@ -78,8 +85,9 @@ export function readInsightFindings(text: string): InsightFinding[] {
   let document: unknown;
   try { document = JSON.parse(text); } catch { throw new Error("The file is not valid JSON."); }
   if (!isObject(document) || !Array.isArray(document.findings)) throw new Error("Expected `0security scan --format json` output or a SARIF 2.1.0 file.");
-  // A dismissed record (false positive, accepted risk, suppressed) is not annotated or counted (the one check every report uses).
-  return document.findings.filter(isObject).filter(raw => raw.dismissed !== true && isReportableFinding({ status: str(raw.status), triageStatus: str(raw.triageStatus) })).map(raw => {
+  // A dismissed record (false positive, accepted risk, suppressed) is kept, marked, so the totals can say how many there were; it is not annotated or counted.
+  return document.findings.filter(isObject).map(raw => {
+    const dismissed = raw.dismissed === true || !isReportableFinding({ status: str(raw.status), triageStatus: str(raw.triageStatus) });
     const location = isObject(raw.location) ? raw.location : {};
     const evidence = isObject(raw.evidence) ? raw.evidence : {};
     const impact = isObject(raw.impact) ? raw.impact : {};
@@ -97,19 +105,11 @@ export function readInsightFindings(text: string): InsightFinding[] {
       ...(cwe ? { cwe } : {}), description: str(raw.description),
       ...(verdict ? { verdict } : {}), ...(rationale ? { rationale } : {}), ...(fix ? { fix: `Suggested replacement:\n${fix}` } : {}),
       ...(fixExplanation ? { fixExplanation } : {}),
+      ...(dismissed ? { dismissed: true } : {}),
+      ...(raw.scope === "out-of-scope" ? { outOfScope: true } : {}),
+      ...(Array.isArray(raw.alsoReportedAs) && raw.alsoReportedAs.length ? { merged: raw.alsoReportedAs.length } : {}),
     };
   });
-}
-
-/** One finding per (path, line, CWE), the most severe; the rule id stands in when there is no CWE. First occurrence keeps its place. */
-export function dedupeFindings(findings: readonly InsightFinding[]): InsightFinding[] {
-  const kept = new Map<string, InsightFinding>();
-  for (const finding of findings) {
-    const key = `${finding.path ?? ""}\0${finding.line}\0${finding.cwe ?? `rule:${finding.ruleId}`}`;
-    const current = kept.get(key);
-    if (!current || SEVERITY_RANK[finding.severity]! > SEVERITY_RANK[current.severity]!) kept.set(key, finding);
-  }
-  return [...kept.values()];
 }
 
 /** Bitbucket Cloud has no INFO and Data Center has neither INFO nor CRITICAL. */
@@ -123,7 +123,7 @@ export function mapSeverity(platform: CodeInsightsPlatform, severity: Level): "C
 }
 
 const truncate = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, Math.max(0, max - 3))}...`);
-const externalId = (finding: InsightFinding): string => `0-${createHash("sha256").update(`${finding.ruleId}\0${finding.path ?? ""}\0${finding.line}\0${finding.cwe ?? ""}`).digest("hex").slice(0, 24)}`;
+const externalId = (finding: InsightFinding, occurrence = 0): string => `0-${createHash("sha256").update(`${finding.ruleId}\0${finding.path ?? ""}\0${finding.line}\0${finding.cwe ?? ""}${occurrence ? `\0${occurrence}` : ""}`).digest("hex").slice(0, 24)}`;
 
 function detailText(finding: InsightFinding): string {
   const lines = [`Rule: ${finding.ruleId}`];
@@ -137,18 +137,18 @@ function detailText(finding: InsightFinding): string {
   return lines.join("\n");
 }
 
-function annotation(platform: CodeInsightsPlatform, finding: InsightFinding): Json {
+function annotation(platform: CodeInsightsPlatform, finding: InsightFinding, id: string): Json {
   const head = `[${finding.ruleId}${finding.cwe ? `, ${finding.cwe}` : ""}] ${finding.title}`;
   const location = { path: finding.path!, line: finding.line };
   if (platform === "bitbucket-cloud") {
     return {
-      external_id: externalId(finding), annotation_type: "VULNERABILITY", severity: mapSeverity(platform, finding.severity),
+      external_id: id, annotation_type: "VULNERABILITY", severity: mapSeverity(platform, finding.severity),
       path: finding.path, line: finding.line,
       title: truncate(finding.title, 450), summary: truncate(head, CLOUD_SUMMARY_MAX), details: truncate(detailText(finding), TEXT_MAX),
     };
   }
   // Data Center has one `message` field (2000 characters): the verdict and the fix go in it, after the heading.
-  return { externalId: externalId(finding), type: "VULNERABILITY", severity: mapSeverity(platform, finding.severity), ...location, message: truncate(`${head}\n${detailText(finding)}`, TEXT_MAX) };
+  return { externalId: id, type: "VULNERABILITY", severity: mapSeverity(platform, finding.severity), ...location, message: truncate(`${head}\n${detailText(finding)}`, TEXT_MAX) };
 }
 
 export interface CodeInsightsPayload {
@@ -158,45 +158,54 @@ export interface CodeInsightsPayload {
   report: Json;
   /** Bodies of the annotation POSTs: arrays for Cloud, `{ annotations }` objects for Data Center. */
   batches: unknown[];
+  /** The scan's totals: the same numbers as the scan JSON, the export and the SARIF. */
+  totals: FindingTotals;
   total: number;
+  /** Counted findings that cite no file and line: in the totals, not annotated. */
+  unlocatedFindings: number;
   emitted: number;
   /** Unique findings that did not fit the 1000-annotation cap (the least severe ones). */
   dropped: number;
 }
 
 export function buildCodeInsights(findings: readonly InsightFinding[], platform: CodeInsightsPlatform, options: { reportId?: string } = {}): CodeInsightsPayload {
-  const unique = dedupeFindings(findings.filter(finding => isReportableFinding({ status: finding.verdict?.split(",")[0] })));
+  // The same counting definition as every other output; a finding is located when it cites a file and a line.
+  const counts = (finding: InsightFinding) => ({ severity: finding.severity, status: finding.dismissed ? "false-positive" : finding.verdict?.split(",")[0], scope: finding.outOfScope ? "out-of-scope" : undefined, reviewAnnotation: finding.path && finding.line >= 1 ? { path: finding.path } : undefined, mergedFrom: Array.from({ length: finding.merged ?? 0 }) });
+  const totals = findingTotals(findings.map(counts));
+  const counted = findings.filter(finding => !finding.outOfScope && isReportableFinding({ status: finding.dismissed ? "false-positive" : finding.verdict?.split(",")[0] }));
   // Stable sort: most severe first, so the cap drops the least severe.
-  const ranked = unique.map((finding, index) => ({ finding, index })).sort((a, b) => SEVERITY_RANK[b.finding.severity]! - SEVERITY_RANK[a.finding.severity]! || a.index - b.index).map(entry => entry.finding);
-  const total = ranked.length;
+  const ranked = counted.map((finding, index) => ({ finding, index })).sort((a, b) => SEVERITY_RANK[b.finding.severity]! - SEVERITY_RANK[a.finding.severity]! || a.index - b.index).map(entry => entry.finding);
+  const total = totals.total;
   // Bitbucket needs a file and a line for an annotation: a finding without both stays in the report's counts only (no made-up line).
   const located = ranked.filter(finding => finding.path && finding.line >= 1);
-  const unplaced = total - located.length;
+  const unplaced = totals.unlocated;
   const kept = located.slice(0, MAX_ANNOTATIONS);
   const dropped = located.length - kept.length;
-  const count = (...levels: Level[]) => ranked.filter(finding => levels.includes(finding.severity)).length;
+  const { critical, high, medium, low, info } = totals.bySeverity;
 
   const cloud = platform === "bitbucket-cloud";
   const number = (title: string, value: number) => ({ title, type: "NUMBER", value });
   const data = cloud
-    ? [number("Findings", total), number("Critical", count("critical")), number("High", count("high")), number("Medium", count("medium")), number("Low", count("low", "info")), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])]
-    // Data Center allows 6 data items and has no CRITICAL.
-    : [number("Findings", total), number("High or critical", count("high", "critical")), number("Medium", count("medium")), number("Low", count("low", "info")), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])];
-  const details = `${total ? `${total} triaged finding${total === 1 ? "" : "s"} after deduplicating by file, line and CWE.` : "No findings."}${dropped ? ` ${dropped} less severe finding${dropped === 1 ? "" : "s"} exceeded the ${MAX_ANNOTATIONS}-annotation limit and ${dropped === 1 ? "is" : "are"} not annotated.` : ""}${unplaced ? ` ${unplaced} finding${unplaced === 1 ? " has" : "s have"} no file and line, so ${unplaced === 1 ? "it is" : "they are"} counted here but not annotated.` : ""}`;
+    ? [number("Findings", total), number("Critical", critical), number("High", high), number("Medium", medium), number("Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : []), ...(totals.dismissed ? [number("Dismissed", totals.dismissed)] : []), ...(totals.merged ? [number("Merged", totals.merged)] : [])]
+    // Data Center allows 6 data items and has no CRITICAL; dismissed and merged are in the details text.
+    : [number("Findings", total), number("High or critical", high + critical), number("Medium", medium), number("Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])];
+  const details = `${total ? `${totalsLine(totals)}.` : `No findings${totals.dismissed || totals.merged ? ` (${[totals.dismissed ? `${totals.dismissed} dismissed` : "", totals.merged ? `${totals.merged} merged` : ""].filter(Boolean).join(", ")})` : ""}.`}${dropped ? ` ${dropped} less severe finding${dropped === 1 ? "" : "s"} exceeded the ${MAX_ANNOTATIONS}-annotation limit and ${dropped === 1 ? "is" : "are"} not annotated.` : ""}${unplaced ? ` ${unplaced} finding${unplaced === 1 ? " has" : "s have"} no file and line, so ${unplaced === 1 ? "it is" : "they are"} counted here but not annotated.` : ""}`;
   const report: Json = {
     title: "0 security scan", details, reporter: "0", data,
     result: cloud ? (total ? "FAILED" : "PASSED") : (total ? "FAIL" : "PASS"),
     ...(cloud ? { report_type: "SECURITY" } : {}),
   };
 
-  const annotations = kept.map(finding => annotation(platform, finding));
+  // Findings the scan keeps apart can share a place and a rule: each still gets its own annotation, so the id carries an occurrence number.
+  const seen = new Map<string, number>();
+  const annotations = kept.map(finding => { const base = externalId(finding); const occurrence = seen.get(base) ?? 0; seen.set(base, occurrence + 1); return annotation(platform, finding, occurrence ? externalId(finding, occurrence) : base); });
   const size = cloud ? CLOUD_BATCH_SIZE : DC_BATCH_SIZE;
   const batches: unknown[] = [];
   for (let start = 0; start < annotations.length; start += size) {
     const chunk = annotations.slice(start, start + size);
     batches.push(cloud ? chunk : { annotations: chunk });
   }
-  return { platform, reportId: options.reportId ?? DEFAULT_REPORT_ID, report, batches, total, emitted: annotations.length, dropped };
+  return { platform, reportId: options.reportId ?? DEFAULT_REPORT_ID, report, batches, totals, total, unlocatedFindings: unplaced, emitted: annotations.length, dropped };
 }
 
 export interface CodeInsightsTarget {
