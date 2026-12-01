@@ -36,7 +36,7 @@ export function resolveThroughLinks(path) {
   const split = (p, base) => {
     const abs = isAbsolute(p) ? p : `${base}${sep}${p}`;
     const root = parse(abs).root;
-    return { root, parts: abs.slice(root.length).split(sep).filter(Boolean) };
+    return { root, parts: abs.slice(root.length).split(sep === "\\" ? /[\\/]+/ : sep).filter(Boolean) };
   };
   const first = split(path, process.cwd());
   let pending = first.parts;
