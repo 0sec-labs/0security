@@ -1,13 +1,15 @@
 /**
  * The append-only record of what each unit of a batched scan produced, and the links between a scan and the rescan of it.
  *
- * `unit_results` is a log: one row each time a unit's batch finishes (attempt 1, then 2 after a resume or a rescan of the same
- * scan, and so on). A row is never updated afterwards (a trigger refuses it), so a later scan with a newer model adds rows
- * and never replaces what an earlier one wrote. `coverage_rescans` says which earlier scan a rescan continues and with which
- * model and settings it was started.
+ * `unit_results` is a log: one row each time a unit's batch finishes an attempt (retry 1 then 2 of the same run, a resume, a
+ * rescan, or a fallback re-run). A row is never updated afterwards (a trigger refuses it), so a later attempt adds a row and
+ * never replaces what an earlier one wrote. `failureCause` and `error` record why a non-reviewed attempt failed; `error` is
+ * redacted before it is stored. `coverage_rescans` says which earlier scan a rescan continues and with which model and
+ * settings it was started.
  *
  * This is its own additive migration: the tables are created with IF NOT EXISTS next to the coverage ledger, so a database
- * written by an older version gains them the first time the ledger is opened and no existing table is altered.
+ * written by an older version gains them the first time the ledger is opened and no existing table is altered. Columns added
+ * later are applied with ALTER TABLE when the ledger opens.
  */
 import type { ShimmedDatabase } from "./wasm-shim.js";
 
@@ -29,6 +31,8 @@ CREATE TABLE IF NOT EXISTS unit_results (
   startedAt TEXT NOT NULL,
   finishedAt TEXT NOT NULL,
   outcome TEXT NOT NULL,
+  failureCause TEXT,
+  error TEXT,
   UNIQUE(scanId, unitId, attempt)
 );
 CREATE INDEX IF NOT EXISTS idx_unit_results_scan ON unit_results(scanId, unitId);
@@ -64,6 +68,10 @@ export interface NewUnitResult {
   startedAt: string;
   finishedAt: string;
   outcome: UnitOutcome;
+  /** Why this attempt did not review the unit; absent when the outcome is reviewed or not-opened. */
+  failureCause?: string;
+  /** Final error text for the attempt, with secrets removed. */
+  error?: string;
 }
 
 export interface UnitResult extends Omit<NewUnitResult, "findingIds"> { attempt: number; findingIds: string[] }
@@ -81,10 +89,10 @@ export function appendUnitResults(db: ShimmedDatabase, rows: readonly NewUnitRes
   if (!rows.length) return;
   db.transaction(() => {
     const next = db.prepare("SELECT COALESCE(MAX(attempt),0)+1 AS n FROM unit_results WHERE scanId = ? AND unitId = ?");
-    const insert = db.prepare("INSERT INTO unit_results(scanId,unitId,attempt,threadId,model,settingsHash,settings,findingIds,costUsd,inputTokens,outputTokens,batchUnits,startedAt,finishedAt,outcome) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    const insert = db.prepare("INSERT INTO unit_results(scanId,unitId,attempt,threadId,model,settingsHash,settings,findingIds,costUsd,inputTokens,outputTokens,batchUnits,startedAt,finishedAt,outcome,failureCause,error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const row of rows) {
       const attempt = Number((next.all(row.scanId, row.unitId)[0] as Row | undefined)?.["n"] ?? 1);
-      insert.run(row.scanId, row.unitId, attempt, row.threadId ?? null, row.model, row.settingsHash, row.settings ? JSON.stringify(row.settings) : null, JSON.stringify(row.findingIds), row.costUsd ?? null, row.inputTokens ?? null, row.outputTokens ?? null, row.batchUnits, row.startedAt, row.finishedAt, row.outcome);
+      insert.run(row.scanId, row.unitId, attempt, row.threadId ?? null, row.model, row.settingsHash, row.settings ? JSON.stringify(row.settings) : null, JSON.stringify(row.findingIds), row.costUsd ?? null, row.inputTokens ?? null, row.outputTokens ?? null, row.batchUnits, row.startedAt, row.finishedAt, row.outcome, row.failureCause ?? null, row.error ?? null);
     }
   })();
 }
@@ -95,12 +103,14 @@ export function readUnitResults(db: ShimmedDatabase, scanId: string, unitId?: st
     : db.prepare("SELECT * FROM unit_results WHERE scanId = ? AND unitId = ? ORDER BY seq").all(scanId, unitId)) as Row[];
   return rows.map(row => {
     const threadId = text(row["threadId"]), cost = num(row["costUsd"]), input = num(row["inputTokens"]), output = num(row["outputTokens"]);
+    const failureCause = text(row["failureCause"]), error = text(row["error"]);
     let settings: Record<string, unknown> | undefined;
     try { const parsed: unknown = typeof row["settings"] === "string" ? JSON.parse(row["settings"]) : undefined; settings = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined; } catch { settings = undefined; }
     return {
       scanId: String(row["scanId"]), unitId: String(row["unitId"]), attempt: Number(row["attempt"]), ...(threadId ? { threadId } : {}), model: String(row["model"]), settingsHash: String(row["settingsHash"]),
       ...(settings ? { settings } : {}), findingIds: list(row["findingIds"]), ...(cost !== undefined ? { costUsd: cost } : {}), ...(input !== undefined ? { inputTokens: input } : {}), ...(output !== undefined ? { outputTokens: output } : {}),
       batchUnits: Number(row["batchUnits"]), startedAt: String(row["startedAt"]), finishedAt: String(row["finishedAt"]), outcome: String(row["outcome"]) as UnitOutcome,
+      ...(failureCause ? { failureCause } : {}), ...(error ? { error } : {}),
     };
   });
 }

@@ -165,7 +165,10 @@ const where = (unit: LedgerUnit): string => (unit.startLine ? `${unit.path}:${un
 /** What a ledger holds beyond the unit rows: the scan this one rescans and the append-only result log. */
 export interface CoverageExtra { rescan?: RescanLink | undefined; results?: readonly UnitResult[] }
 
-const resultLine = (result: UnitResult): string => `  ${result.unitId} attempt ${result.attempt}: ${result.outcome}, model ${result.model}, settings ${result.settingsHash}, ${result.findingIds.length} finding${result.findingIds.length === 1 ? "" : "s"}${result.costUsd !== undefined ? `, $${result.costUsd.toFixed(4)}` : ""}`;
+const resultLine = (result: UnitResult): string => {
+  const failure = result.failureCause ? `, ${result.failureCause}${result.error ? `: ${result.error}` : ""}` : result.error ? `, ${result.error}` : "";
+  return `  ${result.unitId} attempt ${result.attempt}: ${result.outcome}${failure}, model ${result.model}, settings ${result.settingsHash}, ${result.findingIds.length} finding${result.findingIds.length === 1 ? "" : "s"}${result.costUsd !== undefined ? `, $${result.costUsd.toFixed(4)}` : ""}`;
+};
 
 /** The ledger of one scan as text, one line per unit that is not reviewed first. */
 export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[], extra: CoverageExtra = {}): string {

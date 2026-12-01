@@ -116,6 +116,24 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   refusedRerun?: { model: string; provider?: string; batches: number; recoveredBatches: number; reviewedUnits: number; remainingRefusedUnits: number };
   /** Batches that were not reviewed because they failed or timed out, with the cause. */
   failures?: Array<{ batch: number; cause: string; message: string }>;
+  /**
+   * Per-unit attempt log for this scan: each retry, resume or fallback re-run is a row. Failed rows carry `failureCause`
+   * and a redacted `error`.
+   */
+  unitResults?: Array<{
+    unitId: string;
+    attempt: number;
+    outcome: string;
+    model: string;
+    settingsHash: string;
+    findingIds: string[];
+    costUsd?: number;
+    failureCause?: string;
+    error?: string;
+    threadId?: string;
+    startedAt: string;
+    finishedAt: string;
+  }>;
   /** The command that continues a scan that ended with units pending. */
   resume?: string;
 }
