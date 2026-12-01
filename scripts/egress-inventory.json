@@ -227,7 +227,7 @@
         "the model endpoint the operator configured (provider base URL or gateway)"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/runtime.ts",
+        "packages/engine/src/runtime/llm-api/request-admission-gateway.ts",
         "packages/engine/src/runtime/llm-api/transport.ts",
         "packages/engine/src/runtime/llm-api/azure-region.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
