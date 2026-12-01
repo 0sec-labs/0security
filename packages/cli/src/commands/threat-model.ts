@@ -430,7 +430,11 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
       const dirtyAfter = await folderStatus(deps, workFolder);
       if (dirtyBefore !== undefined && dirtyAfter !== undefined) {
         const earlier = new Set(dirtyBefore.split("\n"));
-        const others = dirtyAfter.split("\n").filter(line => line && !earlier.has(line) && !line.endsWith(rel) && !line.endsWith(OVERVIEW_PATH) && !(wroteSecurity && line.endsWith(SECURITY_FILE)));
+        // Status paths are relative to the git root: match the overview by its exact path, not by suffix.
+        let prefix = "";
+        try { prefix = (await deps.git(workFolder, [...untrustedGitConfig(workFolder), "rev-parse", "--show-prefix"])).trim(); } catch { /* not a git folder: no prefix */ }
+        const overviewStatus = `${prefix}${OVERVIEW_PATH}`.replace(/\\/g, "/");
+        const others = dirtyAfter.split("\n").filter(line => line && !earlier.has(line) && !line.endsWith(rel) && line.slice(3) !== overviewStatus && !(wroteSecurity && line.endsWith(SECURITY_FILE)));
         if (others.length) problems.push(`the thread also changed ${others.length} other file${others.length === 1 ? "" : "s"}: ${others.slice(0, 5).map(line => line.slice(3)).join(", ")}; review and revert them`);
       }
       return { ...common, changed: (text !== undefined && text !== before) || Boolean(overview?.changed) || (wroteSecurity && interview?.securityText !== securityBefore) };
