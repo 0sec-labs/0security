@@ -68,6 +68,7 @@ localhost,127.0.0.1
 {{- define "zero.haChecks" -}}
 {{- if .Values.highAvailability.enabled -}}
 {{- $ha := .Values.highAvailability -}}
+{{- if eq .Values.image.repository "ghcr.io/0sec-labs/0security" -}}{{- fail "highAvailability needs the enterprise edition image. Set image.repository to the enterprise image you were given; the public image has no code for a shared database." -}}{{- end -}}
 {{- if not $ha.databaseSecret.name -}}{{- fail "highAvailability.databaseSecret.name is required: a Secret with the PostgreSQL URL, as a file" -}}{{- end -}}
 {{- if not $ha.licenseSecret.name -}}{{- fail "highAvailability.licenseSecret.name is required: a Secret with the enterprise license file" -}}{{- end -}}
 {{- if and (not (include "zero.secretName" .)) (not .Values.team.config) -}}{{- fail "Replicas need one shared sign-in. Set secrets.existingSecret with ZERO_ACCESS_TOKEN, or set team.config. Without it each replica would generate its own access token." -}}{{- end -}}

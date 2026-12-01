@@ -111,7 +111,8 @@ resources:
 # The drain deadline is 20 seconds. Add margin. With highAvailability, add preStopSeconds too.
 terminationGracePeriodSeconds: 40
 
-# Several replicas that share one PostgreSQL database. Needs the enterprise license feature ha.
+# Several replicas that share one PostgreSQL database. Needs the enterprise license feature ha and the enterprise edition
+# image (set image.repository to the enterprise image you were given; the public image has no code for it).
 # Preview: the replicas share the scheduler role, the job queue and readiness. Findings, accounts
 # and audit data are still stored on each replica's own volume. Read docs/src/content/docs/high-availability.md.
 highAvailability:
