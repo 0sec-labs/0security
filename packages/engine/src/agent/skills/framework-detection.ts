@@ -10,16 +10,9 @@
  */
 import { lstatSync, openSync, closeSync, readdirSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { loadSkillRegistry, matchTriggers } from "../agent/skills/index.js";
-import { SKIP_DIRS } from "./index.js";
-
-export interface DetectedFramework {
-  /** The framework skill the highlights come from (an id in skills/frameworks). */
-  skillId: string;
-  name: string;
-  /** A few short lines. */
-  highlights: readonly string[];
-}
+import { loadSkillRegistry, matchTriggers } from "./index.js";
+import { SKIP_DIRS } from "../../inventory/index.js";
+import type { DetectedFramework } from "../../shared/scan-prompt.js";
 
 interface FrameworkRule {
   skillId: string;

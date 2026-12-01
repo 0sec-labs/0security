@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { detectFrameworks } from "./frameworks.js";
-import { frameworksBlock, scanPrompt } from "../shared/scan-prompt.js";
+import { detectFrameworks } from "./framework-detection.js";
+import { frameworksBlock, scanPrompt } from "../../shared/scan-prompt.js";
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "frameworks-")); });

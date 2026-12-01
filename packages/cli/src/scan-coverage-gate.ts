@@ -2,7 +2,7 @@
  * The scan coverage gate: what the file inventory left out, worked out before any model call. Pure, from the
  * inventory alone. `--min-coverage` turns the measurement into a refusal; without it the facts are only printed.
  */
-import { UNIT_KINDS, type Inventory } from "@0/engine";
+import { buildInventory, UNIT_KINDS, type Inventory } from "@0/engine";
 
 export interface CoverageFacts {
   sourceFiles: number;
@@ -77,4 +77,15 @@ export function coverageGateFailure(facts: CoverageFacts, min: number | undefine
 export function coverageVerdict(facts: CoverageFacts, min: number | undefined): string | undefined {
   if (min === undefined) return undefined;
   return coverageGateFailure(facts, min) ? `Gate: a scan would be refused (coverage ${facts.coveragePercent}% < --min-coverage ${min}%)` : `Gate: a scan would pass (coverage ${facts.coveragePercent}% >= --min-coverage ${min}%)`;
+}
+
+/** The gate itself: with --min-coverage, measure the folder, print the facts and say whether the scan may start. Returns true when it refused. */
+export function refuseBelowMinCoverage(folder: string, scope: readonly string[] | undefined, minCoverage: string | undefined, err: (text: string) => void): boolean {
+  const min = parseMinCoverage(minCoverage);
+  if (min === undefined) return false;
+  const facts = coverageFacts(buildInventory(folder, scope ? { only: new Set(scope) } : {}));
+  err(coverageLine(facts));
+  const refusal = coverageGateFailure(facts, min);
+  if (refusal) err(refusal);
+  return refusal !== undefined;
 }

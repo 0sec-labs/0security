@@ -1,7 +1,6 @@
 import { locationLabel, type ImportedFinding } from "./sarif-import.js";
 import { categoryPromptRule } from "./finding-category.js";
 import { knownBlock, type KnownItem } from "./known-findings.js";
-import type { DetectedFramework } from "../inventory/frameworks.js";
 
 /** A pattern scanner's hits, as a block a scan thread can check. The hits are leads, not findings. */
 export interface PrePassLeads { tools: string[]; leads: ImportedFinding[]; total: number }
@@ -212,6 +211,15 @@ export function threatModelPrompt(target: string, options: { exists: boolean; pa
 }
 
 /** Frameworks found by the inventory's detector, with their threat highlights. Names and lines come from a fixed table, not from the repository. */
+/** A framework found in the folder, with a few lines on where it usually goes wrong (from skills/frameworks, never from repository text). */
+export interface DetectedFramework {
+  /** The framework skill the highlights come from (an id in skills/frameworks). */
+  skillId: string;
+  name: string;
+  /** A few short lines. */
+  highlights: readonly string[];
+}
+
 export function frameworksBlock(frameworks: readonly DetectedFramework[] | undefined): string {
   if (!frameworks?.length) return "";
   return [

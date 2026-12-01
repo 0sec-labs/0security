@@ -28,7 +28,8 @@ import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-fa
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { planScan, planText } from "../scan-plan.js";
-import { coverageFacts, coverageGateFailure, coverageLine, parseMinCoverage } from "../scan-coverage-gate.js";
+import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
+import { wholeNumber } from "../scan-flags.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
 import { resumeHint, type ResumeHint } from "../scan-resume.js";
 import { businessContextSteering } from "../business-context.js";
@@ -909,12 +910,6 @@ function validateTargetScan(target: string | undefined, options: ScanOptions): v
   if (options.format === "pdf" && !options.output) throw new UsageError("PDF is binary; supply -o <file>.");
 }
 
-const wholeNumber = (value: string | undefined, flag: string): number | undefined => {
-  if (value === undefined) return undefined;
-  if (!/^\d+$/.test(value.trim())) throw new UsageError(`${flag} must be a whole number.`);
-  return Number(value);
-};
-
 /** `--scanner nuclei --target-url`: Nuclei, run by you against one named target. No model, no request from 0 itself. */
 async function runTargetScan(target: string | undefined, options: ScanOptions, deps: ScanDeps): Promise<void> {
   validateTargetScan(target, options);
@@ -1045,16 +1040,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       }
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
-    // The coverage gate: only with --min-coverage, measure what the inventory left out before any model call and refuse below the minimum. --plan prints the facts without it.
-    {
-      const min = parseMinCoverage(options.minCoverage);
-      if (min !== undefined) {
-        const facts = coverageFacts(buildInventory(resolved.folder, scope ? { only: new Set(scope) } : {}));
-        deps.err(coverageLine(facts));
-        const refusal = coverageGateFailure(facts, min);
-        if (refusal) { deps.err(refusal); process.exitCode = 1; return; }
-      }
-    }
+    if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err)) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     batched = await planBatchedScan({
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}),
@@ -1079,8 +1065,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = !keepsOneThread(options.skill) ? reviewScopeFiles(resolved.folder, scope) : [];
-    const frameworks = options.skill === "policy-check" ? [] : detectFrameworks(resolved.folder);
-    const ctx: PassContext = { scopeFiles, extras, ...(frameworks.length ? { frameworks } : {}), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), client, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + Number(options.timeout) * 1000 };
+    const ctx: PassContext = { scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), client, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + Number(options.timeout) * 1000 };
     if (batched) { await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];
