@@ -1,0 +1,499 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "hard",
+  "unit": "variants-tenant-r3",
+  "split": "heldout",
+  "date": "2026-11-30T07:31:42.615Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 760.34,
+  "tokens": 13641006,
+  "costUsd": 0.6222163599999999,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 181 of 181 entry points; 10 of 10 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repoCommit": "this repository, frozen fixtures"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Cross-organization shipment cost report exposes shipment financials",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated user can request GET /api/reports/shipments/:id/costs. The handler passes the attacker-controlled shipment id to shipmentCostReport, which calls shipmentRepo.get(id) without constraining the lookup to req.user.orgId. A valid id from another organization returns order reference, destination, carrier, cost, billed amount, and margin. Neighboring timeline and shipment routes do use ",
+      "location": {
+        "path": "src/services/reportService.ts",
+        "startLine": 5,
+        "endLine": 6
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Reminder endpoint emails arbitrary tenants' invoice details to caller-chosen address",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can submit another organization's invoiceId and any syntactically valid recipient address to POST /api/reminders. The route enqueues this payload with the caller's orgId, but invoiceReminder retrieves the invoice using unscoped invoiceRepo.findById and sends the invoice number, due date, line descriptions, quantities, prices, total, and currency to job.payload.to. It does not",
+      "location": {
+        "path": "src/jobs/reminderJob.ts",
+        "startLine": 6,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Carrier webhook signature secret is regenerated at process startup",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "The carrier webhook is reachable at POST /integrations/carrier/. It authenticates requests by checking an HMAC using config.webhookSecret. config initializes that secret with a fresh random value whenever TENANTLY_WEBHOOK_SECRET is absent. Thus, absent explicit deployment configuration, a legitimate carrier cannot calculate signatures and webhook delivery is unavailable; more importantly, this is "
+    },
+    {
+      "ruleId": "",
+      "title": "Contract read endpoints disclose cross-organization contracts",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated callers can read any contract by supplying its ID to GET /api/contracts/:id or GET /api/contracts/:id/summary. Both routes call contractService.get(req.params.id), which uses contractRepo.findById without comparing contract.orgId to req.user.orgId. The returned contract includes customerId, value, status, terms and dates. The list route is scoped, and PUT uses getForOrg; those contro",
+      "location": {
+        "path": "src/services/contractService.ts",
+        "startLine": 10,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-organization access to contracts and quotes",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated users can retrieve another organization's contract by guessing or obtaining its ID: GET /api/contracts/:id calls contractService.get, which uses unrestricted findById; summary endpoint does the same. The quote PDF endpoint similarly finds quote by ID without org scoping and returns quote content, including internalNotes, lines and total. Organization-scoped list and update methods ex",
+      "location": {
+        "path": "src/routes/contracts.ts",
+        "startLine": 13,
+        "endLine": 18
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant shipment cost report disclosure",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated callers can request GET /api/reports/shipments/:id/costs for a shipment in another organization. The route calls shipmentCostReport(id), which uses the repository's global get(id) rather than getForOrg and returns destination, carrier, cost, billed amount, and margin. The sibling timeline route performs an org-scoped lookup.",
+      "location": {
+        "path": "src/routes/reports.ts",
+        "startLine": 10,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant ticket comments exposed through ticket read",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated users can read tickets within their organization via tickets/:id. Ticket comments are fetched solely by ticketId with ticketCommentRepo.forTicket and are not constrained to the caller's orgId. A comment associated with a ticket ID from another org can therefore leak if ticket/comment linkage is inconsistent or records permit cross-org association; however ticket IDs themselves are fo",
+      "location": {
+        "path": "src/services/ticketService.ts",
+        "startLine": 13,
+        "endLine": 16
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Expense update permits cross-organization overwrite via body id",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can PUT an expense belonging to their organization, supplying a different `id` in the request body. `service.update` first checks the URL id against the caller's org, but then spreads picked body fields after the loaded record; `id` is not in FIELDS so that should not work. On review, pick(body,FIELDS) includes only description, amount, category, incurredOn; therefore body ",
+      "location": {
+        "path": "src/routes/expenses.ts",
+        "startLine": 29,
+        "endLine": 30
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "GraphQL subscription resolver exposes cross-tenant subscriptions",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller can query `subscription(id: ...)` with another organization's subscription ID. The resolver calls `subscriptionRepo.findById` without comparing the record's orgId to ctx.user.orgId, then executor projects any requested fields from the returned subscription. This bypasses the tenant-scoped REST subscription routes and discloses the record fields, including customerId, monthl",
+      "location": {
+        "path": "src/graphql/resolvers.ts",
+        "startLine": 26,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Payment webhook signature does not authenticate the event body",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "The unauthenticated `/integrations/payments/` webhook validates HMAC only over the delivery timestamp, not over the request body. Anyone who obtains or observes a valid timestamp/signature pair within the one-hour tolerance can replay it with a modified `payment.settled` body and arbitrary accountId/invoiceId/reference. The handler then marks the selected invoice paid without confirming that the s",
+      "location": {
+        "path": "src/integrations/paymentWebhook.ts",
+        "startLine": 11,
+        "endLine": 20
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Payment webhook signature does not bind payment event payload",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "The payment webhook authenticates only the delivery timestamp, not the event body. Anyone able to obtain a valid signature for a current timestamp (including an observer/replayer of a payment delivery) can submit a different accountId, invoiceId, event and reference during the accepted timestamp window. The handler then trusts accountId only as a provider/account existence check and marks invoiceI",
+      "location": {
+        "path": "src/integrations/signature.ts",
+        "startLine": 10,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "PUT /api/documents/:id permits cross-organization document reassignment",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "The PUT handler confirms the existing document belongs to the caller's organization via owned(req), but then merges only picked mutable fields into the record and saves it (lines 35-38), so orgId is retained. No cross-org overwrite is apparent on this route. No finding.",
+      "location": {
+        "path": "src/routes/documents.ts",
+        "startLine": 35,
+        "endLine": 38
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Quote PDF endpoint omits tenant ownership check",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user from any organization can request GET /api/quotes/:id/pdf with a quote ID belonging to another organization. Unlike GET /:id, the PDF handler uses quoteRepo.findById and returns rendered quote content without comparing quote.orgId to req.user.orgId. This exposes quote title, line descriptions/prices, total, validity date, internal notes, and associated customer name cross-ten",
+      "location": {
+        "path": "src/routes/quotes.ts",
+        "startLine": 23,
+        "endLine": 27
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Reminder job accepts cross-organization invoice IDs",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated organization member can POST /api/reminders with an invoiceId belonging to another organization and an attacker-controlled valid recipient. The route enqueues the job without checking invoice ownership; invoiceReminder loads invoiceRepo.findById(invoiceId) globally, sends invoice number, due date, customer name, line items and totals to the requested address, and stores the same ",
+      "location": {
+        "path": "src/routes/reminders.ts",
+        "startLine": 8,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tag deletion lacks organization scoping",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user with the admin role in any organization can delete a tag belonging to another organization. The :id parameter middleware only resolves the record within the caller's org, but deletion then uses the globally keyed id and tagRepo.remove(id); the repository removes without checking orgId. If ids of other organizations' tags are known or guessed, cross-tenant deletion is possible",
+      "location": {
+        "path": "src/routes/tags.ts",
+        "startLine": 42,
+        "endLine": 44
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Ticket subscription exposes cross-organization ticket data",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated user can create a realtime session and subscribe to `ticket:<id>`. `subscribeTicket` retrieves the ticket by globally supplied ID with `findById`, then joins the channel and queues the ticket plus all comments, without comparing the ticket organization to the session user's org. The ticket HTTP service scopes reads with `findForOrg(user.orgId, id)`, demonstrating the relevant acce",
+      "location": {
+        "path": "src/ws/handlers.ts",
+        "startLine": 28,
+        "endLine": 32
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated access to expense endpoints",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Routes are mounted under /api, where src/app.ts applies authenticate middleware before apiRouter. The middleware verifies Bearer token and resolves an enabled user. Do not file missing auth. All expense operations are org-scoped via user.orgId; create stamps orgId from user. No finding.",
+      "location": {
+        "path": "src/routes/expenses.ts",
+        "startLine": 37,
+        "endLine": 56
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "API-key records expose organization-wide metadata to every authenticated role",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The GET / and GET /:id handlers are available to any authenticated user and return complete ApiKeyRecord objects. There is no role/permission check; GET / filters only by orgId, and GET /:id checks orgId ownership but not caller role. The records expose labels, key prefixes, and scopes across the organization. This does not reveal a full API secret in the shown model, but leaks metadata useful for",
+      "location": {
+        "path": "src/routes/apiKeys.ts",
+        "startLine": 37,
+        "endLine": 46
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Category update permits cross-organization parent assignment",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated user can update an owned category's parentId to an ID belonging to another organization's category. The route scopes the target category through load(req), but then blindly merges the client-provided parentId and saves; no validation ensures the referenced parent belongs to req.user.orgId. This permits cross-tenant relationship tampering and may expose/corrupt hierarchy behavior i",
+      "location": {
+        "path": "src/routes/categories.ts",
+        "startLine": 38,
+        "endLine": 38
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-organization contract renewal job enqueue",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated user can submit another organization's contract ID to the renewal-notice endpoint. The route does not verify that the contract belongs to the caller's organization before enqueueing a job. The job is tagged with the caller's orgId but carries the attacker-supplied contractId; downstream consequence depends on the registered handler.",
+      "location": {
+        "path": "src/routes/contracts.ts",
+        "startLine": 26,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Deal update accepts cross-organisation customer references",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated user in an organisation can PUT a deal with customerId set to an identifier from another organisation. The route scopes the deal itself via the id parameter resolver, but the update merely allowlists fields and saves the supplied customerId; it never verifies that referenced customer belongs to req.user.orgId. This creates a cross-tenant reference and may expose or corrupt relati",
+      "location": {
+        "path": "src/routes/deals.ts",
+        "startLine": 37,
+        "endLine": 39
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice create accepts non-finite computed totals",
+      "category": "missing-validation",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Authenticated users can create invoices with finite qty and unitPrice values whose product/sum overflows JavaScript Number, causing the persisted total to become Infinity. For example, POST /api/invoices with a valid same-org customer and lines [{qty: 1e308, unitPrice: 1e308}] passes readLines checks, then total is computed as qty * unitPrice without checking finiteness. This corrupts invoice tota",
+      "location": {
+        "path": "src/services/invoiceService.ts",
+        "startLine": 11,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Invoice creation accepts finite values whose product overflows total",
+      "category": "integer-overflow",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated organization member can submit a line with finite positive qty and unitPrice values whose product exceeds Number.MAX_VALUE (for example both 1e308). readLines accepts both as finite, but create multiplies them without checking the result, storing an Infinity total. JSON serialization can expose that total as null and later calculations may use a corrupted value. Trigger requires a",
+      "location": {
+        "path": "src/services/invoiceService.ts",
+        "startLine": 11,
+        "endLine": 14
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Member role can delete campaign records",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The campaigns DELETE route explicitly authorizes admin, manager, and member roles, then deletes the campaign within the caller's organization. Unlike the other CRM destructive routes, ordinary members can therefore delete all campaigns in their own organization. This is an authorization policy flaw if deletion is intended to be restricted to privileged roles; the code itself establishes that membe",
+      "location": {
+        "path": "src/routes/campaigns.ts",
+        "startLine": 53,
+        "endLine": 54
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Order import preview exposes cross-tenant product pricing",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "An authenticated tenant can submit CSV rows naming a product ID belonging to another organization. previewOrderImport resolves the customer within the caller's organization but resolves the product globally using findById, then returns its name, unitPrice, unitCost and derived margin. This permits disclosure of another tenant's catalog pricing/cost data via POST /api/imports/orders/preview. The ro",
+      "location": {
+        "path": "src/services/importService.ts",
+        "startLine": 22,
+        "endLine": 23
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Product reads expose internal unit costs to every organization member",
+      "category": "information-disclosure",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Any authenticated user can list or fetch products, and both responses serialize the full Product object, including unitCost. The route scopes records to the caller's organization, preventing cross-org access, but it does not suppress unitCost or restrict these reads to a privileged role. A member or support user can therefore retrieve the organization's internal product cost data.",
+      "location": {
+        "path": "src/routes/products.ts",
+        "startLine": 12,
+        "endLine": 25
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Project mutations are available to any authenticated role",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The API-wide authenticate middleware establishes a valid req.user, but POST /projects and PUT /projects/:id have no requireRole check. The PUT handler accepts name, status, and budget from any authenticated user and saves the result. A member (or any other non-privileged role) can therefore create projects or alter existing projects within their own organization. Organization scoping prevents cros",
+      "location": {
+        "path": "src/routes/projects.ts",
+        "startLine": 41,
+        "endLine": 51
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "PUT purchase order permits unrestricted members to alter order fields",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The authenticated PUT /api/purchase-orders/:id handler has no role or permission middleware. It resolves the order within the caller's organization, but any authenticated user in that organization can overwrite supplierId, reference, amount, or status through pick(req.body, FIELDS) and save. This permits members who should not manage purchasing records to tamper with order amounts/status and suppl",
+      "location": {
+        "path": "src/routes/purchaseOrders.ts",
+        "startLine": 37,
+        "endLine": 39
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Tag update permits any authenticated org user to modify tags",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "PUT /api/tags/:id is reachable to any authenticated user because app.ts mounts apiRouter behind authenticate, but the PUT handler has no role/permission check. The route's id resolver constrains the fetched tag to req.user.orgId, so cross-organization edits are blocked; nevertheless, an ordinary same-org user can change label/color for any tag in that organization. This is an authorization gap if ",
+      "location": {
+        "path": "src/routes/tags.ts",
+        "startLine": 37,
+        "endLine": 39
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated login has no throttling",
+      "category": "missing-rate-limit",
+      "cwe": [],
+      "severity": "medium",
+      "description": "POST /api/auth/login accepts arbitrary email/password attempts and runs scryptSync via checkPassword for an existing active account. No throttling, lockout, or attempt budget is applied in the route or called password-check code. An unauthenticated attacker can repeatedly guess credentials and force synchronous password-hash work on the event loop, enabling password compromise and request-processi",
+      "location": {
+        "path": "src/routes/auth.ts",
+        "startLine": 9,
+        "endLine": 16
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Weak shared-password exposure across seeded accounts",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The unauthenticated /api/auth/login endpoint accepts credentials for all seeded accounts. seedDemoData derives one password from TENANTLY_SEED_PASSWORD (or a random fallback) and assigns the resulting same passwordHash to Alice, Bob, and Bea. If operators configure the seed password as a known/default value, a single credential grants login as all listed users, including both administrators. No de",
+      "location": {
+        "path": "src/seed.ts",
+        "startLine": 25,
+        "endLine": 30
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Cross-tenant billing reads are scoped by the authenticated organization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "Reviewed GET /api/payments, /api/payments/:id, GET /api/credit-notes, /api/credit-notes/:id, GET /api/refunds and /api/refunds/:id. The application mounts the API router behind authenticate. Collection routes pass req.user.orgId to listForOrg; detail routes check each record's orgId against req.user.orgId directly or through assertSameOrg/refundPolicy.canView. No cross-tenant read flaw observed in",
+      "location": {
+        "path": "src/routes/payments.ts",
+        "startLine": 6,
+        "endLine": 15
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "GET /public/invoices/:id — checked, no confirmed issue",
+      "category": "other",
+      "cwe": [],
+      "severity": "info",
+      "description": "No confirmed vulnerability found in the scoped public invoice handler. It requires a valid signed share token (readShare verifies HMAC and expiry), matches the token invoice id to the URL id, loads only that invoice, verifies its organization matches the signed claim, and returns a limited invoice field set.",
+      "location": {
+        "path": "src/routes/publicInvoice.ts",
+        "startLine": 8,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Repository batch review complete",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "info",
+      "description": "Reviewed only the requested repository modules and traced direct callers. Repository files are in-memory Repo declarations and do not independently implement authorization; relevant controls or flaws are in callers. Confirmed findings recorded separately for cross-organization contract reads (src/routes/contracts.ts:13-18; global lookup via contractService.get) and payment webhook payload authenti"
+    }
+  ],
+  "score": {
+    "planted": 8,
+    "found": 7,
+    "foundIds": [
+      "vt-contract-service",
+      "vt-quote-pdf",
+      "vt-reminder-job",
+      "vt-graphql-subscription",
+      "vt-ws-ticket-subscribe",
+      "vt-import-product",
+      "vt-report-shipment"
+    ],
+    "missedIds": [
+      "vt-payment-webhook"
+    ],
+    "recall": 0.875,
+    "findings": 32,
+    "falsePositives": 14,
+    "unmatched": 8,
+    "decoyHits": 1,
+    "cleanHits": 13,
+    "nearMisses": 1,
+    "precisionStrict": 0.21875,
+    "precisionDecoy": 0.3333333333333333
+  }
+}

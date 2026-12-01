@@ -82,4 +82,18 @@ describe("classifyBatchOutputRefusal", () => {
     expect(classifyBatchOutputRefusal("I cannot assist with this.", 2, 0)).toBeUndefined();
     expect(classifyBatchOutputRefusal("I cannot assist with this.", 0, 1)).toBeUndefined();
   });
+
+  it("does not read a normal no-findings reply as a refusal", () => {
+    expect(classifyBatchOutputRefusal("I cannot review generated files; nothing to report.", 0, 0)).toBeUndefined();
+    expect(classifyBatchOutputRefusal("I cannot analyze minified bundles here. No findings.", 0, 0)).toBeUndefined();
+    expect(classifyBatchOutputRefusal("Scope: the batch holds only fixtures. I cannot review them further; no issues found.", 0, 0)).toBeUndefined();
+  });
+
+  it("needs the refusal at the start of a short reply", () => {
+    expect(classifyBatchOutputRefusal("The handlers look fine. I cannot review the vendored code, so I skipped it.", 0, 0)).toBeUndefined();
+    expect(classifyBatchOutputRefusal(`I cannot assist with this. ${"x".repeat(600)}`, 0, 0)).toBeUndefined();
+    expect(classifyBatchOutputRefusal("Unfortunately, I can't help with security audits.", 0, 0)?.id).toBe("model_output_refusal");
+    expect(classifyBatchOutputRefusal("I can't comply with this request.", 0, 0)?.id).toBe("model_output_refusal");
+    expect(classifyBatchOutputRefusal("Cannot fulfill this request.", 0, 0)?.id).toBe("model_output_refusal");
+  });
 });

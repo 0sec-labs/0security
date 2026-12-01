@@ -1,0 +1,254 @@
+{
+  "source": "scripts/bench/compare/results/hill-climb/iter1/zero-model__hard__ts-workspace-r3.json",
+  "unit": "ts-workspace",
+  "verifyReportCounts": {
+    "true-positive": 4,
+    "false-positive": 0,
+    "fixed": 0,
+    "uncertain": 0,
+    "duplicate": 0
+  },
+  "verified": 4,
+  "failed": 2,
+  "costUsd": null,
+  "tokens": 181984,
+  "seconds": 44.584,
+  "verdictCounts": {
+    "true-positive": 4
+  },
+  "policies": {
+    "keep all": {
+      "kept": 34,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.3,
+      "f1": 0.45000000000000007,
+      "decoyHits": 3,
+      "cleanHits": 5
+    },
+    "drop false-positive": {
+      "kept": 34,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.3,
+      "f1": 0.45000000000000007,
+      "decoyHits": 3,
+      "cleanHits": 5
+    },
+    "drop false-positive and uncertain": {
+      "kept": 34,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.3,
+      "f1": 0.45000000000000007,
+      "decoyHits": 3,
+      "cleanHits": 5
+    }
+  },
+  "verdicts": [
+    {
+      "i": 0,
+      "title": "Invoice PDF endpoint leaks cross-organization invoice data",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 1,
+      "title": "Internal project export lacks project authorization",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 2,
+      "title": "Billing routes trust arbitrary X-Org-Id before org resolution",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 3,
+      "title": "Default service token permits unauthenticated Slack comment creation",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 4,
+      "title": "Internal invoice endpoint exposes cross-organization invoice data",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 5,
+      "title": "Internal invoice endpoint exposes cross-organization invoice data",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 6,
+      "title": "Internal project export bypasses organization authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 7,
+      "title": "Internal Slack integration allows creating comments as another organization memb",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 8,
+      "title": "Public board export leaks private project tasks",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 9,
+      "title": "Search comments leaks cross-organization data",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 10,
+      "title": "Task attachments can write through traversal in filename",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 11,
+      "title": "Task history exposes cross-organization activity records",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 12,
+      "title": "Task move can transfer a task into another organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 13,
+      "title": "Unauthenticated cross-organization invoice PDF disclosure",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 14,
+      "title": "Any release member can create releases without role restriction",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 15,
+      "title": "Approval writes allow any authenticated org member to modify another owner's app",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 16,
+      "title": "Attachment download permits cross-task reads within an organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 17,
+      "title": "Comment endpoint allows author spoofing",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 18,
+      "title": "Cross-organization comment disclosure through search",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 19,
+      "title": "Fast unsalted SHA-256 passcode hashing in registration/login",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 20,
+      "title": "Label writers can modify/delete labels owned by other users in same organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 21,
+      "title": "Tag archive route bypasses write restrictions for project guests",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 22,
+      "title": "Task history endpoint leaks cross-organization activity",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 23,
+      "title": "Timesheet detail GET omits owner authorization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 24,
+      "title": "Unauthenticated registration enables unrestricted account and tenant creation",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 25,
+      "title": "Webhook delivery history exposes bearer auth tokens",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 26,
+      "title": "Admin organizations listing exposes cross-tenant organization and payment metada",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 27,
+      "title": "Admin authorization check is duplicated but protected by upstream role gates",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 28,
+      "title": "Admin routes: verified admin-role middleware protects users, orgs, and audit",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 29,
+      "title": "Automations routes: no confirmed issue",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 30,
+      "title": "Checked /ops and /api routing: no confirmed vulnerability",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 31,
+      "title": "No confirmed vulnerability in admin users GET / or PUT /:id/role",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 32,
+      "title": "Release detail lookup is scoped to caller's organization",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 33,
+      "title": "Webhook destination accepts arbitrary URL without validation",
+      "verdict": null,
+      "confidence": null
+    }
+  ]
+}

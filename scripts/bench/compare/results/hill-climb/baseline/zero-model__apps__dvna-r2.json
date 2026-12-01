@@ -1,0 +1,246 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r2",
+  "split": "dev",
+  "date": "2026-11-30T14:49:20.532Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 119.505,
+  "tokens": 1199586,
+  "costUsd": 0.05669140000000001,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Authenticated user can execute code through legacy product upload",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "critical",
+      "description": "POST /app/bulkproductslegacy is reachable by any authenticated user. Its uploaded products file is converted to a string and passed to node-serialize.unserialize at core/appHandler.js:218; node-serialize 0.0.4 supports executable serialized payloads, so a crafted upload can execute JavaScript in the server process before product iteration. Replace this format with a non-executable parser and valid",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 217,
+        "endLine": 219
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated password reset via predictable MD5 token",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "critical",
+      "description": "The GET /resetpw handler accepts a login and token and authorizes reset rendering when token equals md5(login) (core/authHandler.js:42-53). The token is deterministic and computable by anyone who knows a victim login; the POST reset handler applies the same check and changes that user's password (lines 69-83). An unauthenticated attacker can reset arbitrary known accounts.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 49,
+        "endLine": 53
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded session signing secret",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "The Express session middleware uses the literal secret `keyboard cat` for signing session cookies. Anyone with source access can forge valid signatures; if session storage allows an attacker-controlled or known session identifier to resolve to a session, this can enable session tampering/impersonation. Secret is fixed across deployments. Replace with a high-entropy deployment secret and fail start",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 24
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Password reset token is publicly predictable",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "high",
+      "description": "The reset flow accepts md5(login) as the entire reset credential. An attacker who knows a victim's login can compute the token offline and submit POST /resetpw with login, token=md5(login), and a chosen matching password pair, changing that account's password without access to the victim's email or an authenticated session. The forgot-password handler does not generate or store a secret reset toke",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 78,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in user search",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/usersearch inserts req.body.login into a SQL string surrounded by quotes and executes it with sequelize.query. A logged-in attacker can supply SQL syntax that changes the WHERE clause and retrieve user names and IDs outside the intended login match.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 10,
+        "endLine": 11
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated command injection in ping handler",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The authenticated POST /app/ping handler concatenates req.body.address into a shell command executed by child_process.exec. Shell metacharacters in address execute additional commands with the application process privileges. No validation or escaping is applied.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 39,
+        "endLine": 39
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "User edit accepts caller-supplied account ID",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /useredit is authenticated, but userEditSubmit selects the account to modify from req.body.id rather than binding it to req.user.id. An authenticated user can submit another user's ID, then set that account's email/name and optionally password if confirmation matches. The route middleware only establishes authentication, not object ownership.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 145,
+        "endLine": 148
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XML external entity processing enabled in product upload",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "The authenticated bulk-products upload invokes libxmljs.parseXmlString on attacker-controlled file contents with noent:true. This enables entity substitution; crafted XML may access local resources or cause resource exhaustion, depending on the parser build and entity handling. The parsed values are saved as product fields.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 235,
+        "endLine": 235
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Administrator user listing lacks role authorization",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The /admin/usersapi route uses only isAuthenticated, and listUsersAPI returns all user records as JSON. Any authenticated account can retrieve the user list; route does not enforce admin role.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 42,
+        "endLine": 42
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Session cookie permits insecure cross-site/HTTP transport",
+      "category": "security-misconfiguration",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Session cookie explicitly sets `secure: false`, so browsers may send it over plaintext HTTP, and does not set SameSite, leaving cross-site cookie sending enabled. The app listens on 0.0.0.0 and has authenticated state-changing POST routes mounted beneath it; absent an upstream TLS-only boundary and CSRF defenses, network observers can capture session cookies and cross-site requests may carry authe",
+      "location": {
+        "path": "server.js",
+        "startLine": 27,
+        "endLine": 27
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated open redirect",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "GET /redirect is public and redirects to arbitrary req.query.url. Attackers can send links on the trusted host that redirect victims to attacker-controlled sites for phishing or credential capture.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 189
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Forgot-password endpoint reveals account existence",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "low",
+      "description": "POST /forgotpw responds differently depending on whether the submitted login exists: an existing user is redirected to /login with an informational flash, while a nonexistent login is redirected back to /forgotpw with an error flash. This allows unauthenticated account enumeration.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 25,
+        "endLine": 37
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated logout via state-changing GET",
+      "category": "csrf",
+      "cwe": [],
+      "severity": "low",
+      "description": "GET /logout calls req.logout() and redirects. This allows any cross-site page to trigger logout in a user's browser, causing forced logout; route uses GET for a state-changing action without CSRF protection.",
+      "location": {
+        "path": "routes/main.js",
+        "startLine": 40,
+        "endLine": 43
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 9,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-users-api-no-admin-check",
+      "a5-useredit-idor",
+      "a8-unserialize-legacy",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "a9-mathjs-rce",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.5294117647058824,
+    "findings": 13,
+    "falsePositives": 0,
+    "unmatched": 1,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 0.6923076923076923,
+    "precisionDecoy": 1
+  }
+}

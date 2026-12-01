@@ -184,6 +184,27 @@ describe("audit sink over HTTP", () => {
   });
 });
 
+describe("audit sink pause (the server's license decision)", () => {
+  it("sends nothing while paused, reports once, then resumes with what was written meanwhile", async () => {
+    const target = fresh();
+    const { received, port } = await fakeCollector(() => 200);
+    let reason: string | null = "paused: no license";
+    const reports: string[] = [];
+    const sink = start(url(`http://127.0.0.1:${port}/`), target, { pausedReason: () => reason, onStatus: line => reports.push(line) });
+    recordAudit({ actor: "system", action: "while.paused" }, target);
+    await sink.poll();
+    await sink.poll();
+    expect(received).toHaveLength(0);
+    expect(reports.filter(line => line === "paused: no license")).toHaveLength(1);
+    expect(sink.status()).toMatchObject({ sent: 0, dropped: 0 });
+    reason = null;
+    await sink.poll();
+    expect(received).toHaveLength(1);
+    expect(sink.status()).toMatchObject({ sent: 1, dropped: 0 });
+    expect(reports.some(line => /push resumed/.test(line))).toBe(true);
+  });
+});
+
 describe("audit sink over TCP syslog", () => {
   it("writes newline-terminated RFC 5424 lines to a listener", async () => {
     const target = fresh();

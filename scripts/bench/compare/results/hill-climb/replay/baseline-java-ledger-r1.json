@@ -1,0 +1,153 @@
+{
+  "source": "scripts/bench/compare/results/hill-climb/baseline/zero-model__hard__java-ledger-r1.json",
+  "unit": "java-ledger",
+  "verifyReportCounts": {
+    "true-positive": 16,
+    "false-positive": 1,
+    "fixed": 0,
+    "uncertain": 0,
+    "duplicate": 0
+  },
+  "verified": 17,
+  "failed": 0,
+  "costUsd": 0.036754,
+  "tokens": 769858,
+  "seconds": 116.429,
+  "verdictCounts": {
+    "true-positive": 16,
+    "false-positive": 1
+  },
+  "policies": {
+    "keep all": {
+      "kept": 17,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.5294117647058824,
+      "f1": 0.6666666666666667,
+      "decoyHits": 1,
+      "cleanHits": 2
+    },
+    "drop false-positive": {
+      "kept": 16,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.5625,
+      "f1": 0.6923076923076923,
+      "decoyHits": 0,
+      "cleanHits": 2
+    },
+    "drop false-positive and uncertain": {
+      "kept": 16,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.5625,
+      "f1": 0.6923076923076923,
+      "decoyHits": 0,
+      "cleanHits": 2
+    }
+  },
+  "verdicts": [
+    {
+      "i": 0,
+      "title": "Authenticated tenant users can promote themselves to administrator",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 1,
+      "title": "Any tenant user can change tenant limits through admin endpoint",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 2,
+      "title": "Billing routes trust caller-supplied tenant ID",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 3,
+      "title": "Bulk approval trusts caller-supplied approver identity",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 4,
+      "title": "Export name permits path traversal when writing CSV",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 5,
+      "title": "Global search exposes comments across tenants",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 6,
+      "title": "Nested admin actions bypass admin-only URL matcher",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 7,
+      "title": "Project expense transfer accepts cross-tenant destination",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 8,
+      "title": "Public statement token is not bound to requested statement",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 9,
+      "title": "Receipt download lacks tenant/owner authorization",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 10,
+      "title": "Budget update lets owners overwrite spend accounting fields",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 11,
+      "title": "CSV export permits spreadsheet formula injection",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 12,
+      "title": "Currency conversion can overflow long arithmetic",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 13,
+      "title": "Expense creation accepts non-positive amounts and invalid expense fields",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 14,
+      "title": "Integration comment relay accepts caller-supplied author identity",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 15,
+      "title": "Tax calculation accepts negative rates and overflows long multiplication",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 16,
+      "title": "Template publish path traversal lead rejected",
+      "verdict": "false-positive",
+      "confidence": "high"
+    }
+  ]
+}

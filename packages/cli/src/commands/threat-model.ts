@@ -27,6 +27,7 @@ import { findingsFromReport, latestScanFindings, loadReportFile, MAX_SCAN_AGE_DA
 import { finishWithError, UsageError } from "./output.js";
 import { defaultBase, defaultGitGh } from "./pull-request-file.js";
 import { checkThreatMap } from "./threat-map.js";
+import { folderPathProblem, readFolderFile, writeFolderFile } from "../folder-files.js";
 import { checkOverview, headCommit, manifestHash, OVERVIEW_PATH, overviewPathProblem, overviewPrompt, stampOverview } from "../repo-overview.js";
 import { asJson, finishedThread, usageLine } from "./thread-output.js";
 import { ensureScopeLink, runInterview, scopeLinkFor, upsertScopeDecisions, type InterviewIO, type InterviewModel, type InterviewResult } from "../threat-interview.js";
@@ -37,6 +38,8 @@ const DEFAULT_TIMEOUT_SECONDS = 1800;
 export const DEFAULT_INTERVIEW_BUDGET_USD = 0.5;
 /** What the scan that `--scan` runs first may spend. */
 export const DEFAULT_SCAN_BUDGET_USD = 3;
+/** Cap for the files this command reads back from the folder (threat model, overview, SECURITY.md); a larger one counts as absent. */
+const MAX_FOLDER_FILE_BYTES = 1024 * 1024;
 export const SECURITY_FILE = "SECURITY.md";
 export const THREAT_MODEL_BRANCH = "0/threat-model";
 export const REQUIRED_HEADINGS = ["Summary", "What matters most", "Assets", "Actors", "Trust boundaries", "Entry points", "Authorization and business rules", "Data flows", "Open questions"];
@@ -51,6 +54,12 @@ export interface ThreatModelDeps extends Pick<ScanDeps, "open" | "err" | "sleep"
   readFile(path: string): string | undefined;
   /** A file the team shares (SECURITY.md): written with the default permissions, unlike the 0600 files above. */
   writePublic?(path: string, text: string): void;
+  /**
+   * Reads and writes of the files this command keeps at a fixed place in the folder (the default threat model, the overview,
+   * SECURITY.md). The default never follows a link; tests may replace it. Without it, the plain readFile/writeFile are used
+   * after the path check.
+   */
+  folderFiles?: { read(folder: string, rel: string): string | undefined; write(folder: string, rel: string, text: string, mode?: number): void };
   /** `--interview` needs a person at a terminal. */
   isTTY?(): boolean;
   /** The terminal the interview reads and writes. Tests give scripted answers. */
@@ -95,6 +104,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
   writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   readFile: path => { try { return readFileSync(path, "utf8"); } catch { return undefined; } },
   writePublic: (path, text) => writeFileSync(path, text),
+  folderFiles: { read: (folder, rel) => { try { return readFolderFile(folder, rel, { maxBytes: MAX_FOLDER_FILE_BYTES }); } catch { return undefined; } }, write: (folder, rel, text, mode) => writeFolderFile(folder, rel, text, mode) },
   isTTY: () => Boolean(process.stdin.isTTY && process.stderr.isTTY),
   openTerminal: openStdioTerminal,
   now: () => new Date(),
@@ -292,12 +302,33 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
 
     const target = join(workFolder, rel);
     const securityPath = join(workFolder, SECURITY_FILE);
-    const before = deps.readFile(target);
-    const securityBefore = deps.readFile(securityPath);
+    // Paths the repository decides (the default threat model, the overview, SECURITY.md) are read and written only inside the folder,
+    // never through a link. A path the operator names with --output was checked by resolveOutputPath above.
+    const guardTarget = options.output === undefined;
+    if (guardTarget) {
+      const problem = folderPathProblem(workFolder, rel);
+      if (problem !== undefined) throw new UsageError(`Refusing to use ${rel}: ${problem}. Pass --output with a path inside the folder, for example --output THREAT_MODEL.md.`);
+    }
+    const readRel = (path: string, guarded: boolean): string | undefined => {
+      if (!guarded) return deps.readFile(join(workFolder, path));
+      if (deps.folderFiles) return deps.folderFiles.read(workFolder, path);
+      return folderPathProblem(workFolder, path) === undefined ? deps.readFile(join(workFolder, path)) : undefined;
+    };
+    const writeRel = (path: string, text: string, guarded: boolean, shared = false): void => {
+      const full = join(workFolder, path);
+      if (!guarded) { (shared ? deps.writePublic ?? deps.writeFile : deps.writeFile)(full, text); return; }
+      if (deps.folderFiles) { deps.folderFiles.write(workFolder, path, text, shared ? 0o666 : 0o600); return; }
+      const problem = folderPathProblem(workFolder, path);
+      if (problem !== undefined) throw new Error(`Refusing to write ${path}: ${problem}.`);
+      (shared ? deps.writePublic ?? deps.writeFile : deps.writeFile)(full, text);
+    };
+    const readTarget = () => readRel(rel, guardTarget);
+    const before = readTarget();
+    const securityBefore = readRel(SECURITY_FILE, true);
     const overviewTarget = join(workFolder, OVERVIEW_PATH);
     // A link at .0 or .0/overview.md could make this run read or overwrite a file outside the folder: then the overview is skipped.
     const overviewBlocked = overviewPathProblem(workFolder);
-    const overviewBefore = overviewBlocked === undefined ? deps.readFile(overviewTarget) : undefined;
+    const overviewBefore = overviewBlocked === undefined ? readRel(OVERVIEW_PATH, true) : undefined;
     // The scope section is read as data only: its presence adds a link to the threat model, nothing else.
     const scopeFound = securityBefore !== undefined && parseScope(securityBefore).found;
     // Without --pr the thread edits the folder itself, so remember what was already changed there.
@@ -369,14 +400,14 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
             return { ...(run.reply ? { reply: run.reply } : {}), failed: run.failed || run.timedOut || !run.reply, budgetExhausted: run.budgetExhausted };
           } catch { return { failed: true }; }
         } : undefined;
-        const draftNow = deps.readFile(target);
+        const draftNow = readTarget();
         interview = await runInterview({
           target: folder, folder: workFolder, draftPath: rel, draftExists: draftNow !== undefined, securityText: securityBefore,
           humanText: humanBlocks(draftNow ?? before ?? ""), io, ...(model ? { model } : {}), ...(snapshot ? { scan: snapshot } : {}), ...(scanNote ? { scanNote } : {}), fileExists: path => insideFile(workFolder, path), now: (deps.now ?? (() => new Date()))(),
         });
       } finally { terminal?.close(); terminal = undefined; }
-      if (interview.securityText !== undefined) { (deps.writePublic ?? deps.writeFile)(securityPath, interview.securityText); wroteSecurity = true; }
-      const latest = deps.readFile(target);
+      if (interview.securityText !== undefined) { writeRel(SECURITY_FILE, interview.securityText, true, true); wroteSecurity = true; }
+      const latest = readTarget();
       if (interview.writeNotes && interview.notes.length) {
         if (latest === undefined) notices.push(`the threat model was not drafted, so your answers are not in ${rel}; run 0security threat-model again when a model is available`);
         else {
@@ -384,17 +415,17 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
           const date = (deps.now ?? (() => new Date()))().toISOString().slice(0, 10);
           let next = upsertScopeDecisions(latest, interview.notes, date, found ? scopeLinkFor(rel) : undefined);
           if (found) next = ensureScopeLink(next, scopeLinkFor(rel));
-          if (next !== latest) deps.writeFile(target, next);
+          if (next !== latest) writeRel(rel, next, guardTarget);
         }
       } else if (latest !== undefined && scopeFound !== false) {
         const next = ensureScopeLink(latest, scopeLinkFor(rel));
-        if (scopeFound && next !== latest) deps.writeFile(target, next);
+        if (scopeFound && next !== latest) writeRel(rel, next, guardTarget);
       }
       if (latest === undefined && draftError === undefined && !notices.length) notices.push(`the threat model was not written to ${rel}`);
       if (draftError) notices.push(`the threat model was not drafted (${draftError.split("\n")[0]!.slice(0, 120)})`);
     }
 
-    const text = deps.readFile(target);
+    const text = readTarget();
     const problems = checkThreatModel(text);
     for (const warning of checkThreatMap(text)) notices.push(`diagram: ${warning}`);
     // The overview comes from the same thread; 0 stamps its front matter (commit and manifest hash) so the freshness check can trust it.
@@ -402,13 +433,13 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     // Checked again after the thread: the thread works in the folder and could have replaced the path.
     const blockedNow = overviewBlocked ?? overviewPathProblem(workFolder);
     if (blockedNow !== undefined) notices.push(`the overview was skipped: ${blockedNow}`);
-    const overviewText = blockedNow === undefined ? deps.readFile(overviewTarget) : undefined;
+    const overviewText = blockedNow === undefined ? readRel(OVERVIEW_PATH, true) : undefined;
     if (text !== undefined && blockedNow === undefined) {
       if (overviewText === undefined) notices.push(`the overview was not written to ${OVERVIEW_PATH}; run 0security threat-model again to get it`);
       else {
         const overviewProblems = checkOverview(overviewText);
         const stamped = stampOverview(overviewText, { date: (deps.now ?? (() => new Date()))().toISOString().slice(0, 10), commit: headCommit(workFolder), manifests: manifestHash(workFolder) });
-        if (stamped !== overviewText) deps.writeFile(overviewTarget, stamped);
+        if (stamped !== overviewText) writeRel(OVERVIEW_PATH, stamped, true);
         for (const problem of overviewProblems) notices.push(problem);
         overview = { file: options.pr ? join(relative(repo, folder), OVERVIEW_PATH) : overviewTarget, written: true, changed: stamped !== overviewBefore, problems: overviewProblems };
       }

@@ -60,6 +60,8 @@ export interface ScanOutcome {
   budgetExhausted: boolean;
   /** The scan hit --timeout and was cancelled; the findings are partial. */
   timedOut?: boolean;
+  /** SIGINT or SIGTERM ended the scan; the findings are partial. */
+  interrupted?: boolean;
   /** --allow-partial: a scan that stopped early exits by its findings, and its report says "partial". */
   allowPartial?: boolean;
   /** The thread failed or its answer was not backed by its checks. */
@@ -140,7 +142,8 @@ function reportFinding(finding: Finding, roots: readonly string[]): Finding {
 }
 
 /** A finding that more than one pass found, merged: how many of the passes did, and which other findings it absorbed. */
-export type MergedFinding = Finding & { foundInPasses?: number; mergedFindingIds?: string[] };
+/** With a rescan, `foundInScans` lists the scans (of `scansTotal` in the chain) that found it and `rescanStatus` says whether an earlier scan already had it. */
+export type MergedFinding = Finding & { foundInPasses?: number; mergedFindingIds?: string[]; foundInScans?: string[]; scansTotal?: number; rescanStatus?: "new" | "already-known" };
 
 const ADVISORY_ID = /\b(?:GHSA(?:-[a-z0-9]{4}){3}|CVE-\d{4}-\d{4,})\b/gi;
 const advisoryIds = (title: string): Set<string> => new Set(title.match(ADVISORY_ID)?.map(id => id.toUpperCase()) ?? []);
@@ -269,7 +272,9 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
   const findings = byRank(shapedFindings.map(shaped => {
     const found = (shaped as MergedFinding).foundInPasses;
     // The exporters have no field for it, so say it where every format shows it.
-    return total > 1 && found ? { ...shaped, description: `${shaped.description}\n\nFound in ${found} of ${total} scan passes.` } : shaped;
+    const scans = (shaped as MergedFinding).foundInScans;
+    const note = scans?.length ? `Found in scans ${scans.join(", ")} (${scans.length} of ${(shaped as MergedFinding).scansTotal}).` : total > 1 && found ? `Found in ${found} of ${total} scan passes.` : undefined;
+    return note ? { ...shaped, description: `${shaped.description}\n\n${note}` } : shaped;
   }));
   const totals = findingTotals(findings);
   return {
@@ -292,7 +297,7 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
     ...(outcome.tier ? { tier: outcome.tier } : {}),
     ...(known.summary ? { known: known.summary } : {}),
     // The stored rows carry a note that the export was rebuilt from a legacy record; a scan is not one.
-    warnings: [...(outcome.tier?.skipped ? [{ stage: "report" as const, message: `Skipped by tier ${outcome.tier.name}${outcome.tier.reason ? `: ${outcome.tier.reason}` : ""}. Nothing was scanned.` }] : []), ...(outcome.tier?.prepassOnly ? [{ stage: "report" as const, message: `Tier ${outcome.tier.name} is pre-pass only: the findings are scanner hits, not reviewed by a model.` }] : []), ...(outcome.coverage && !outcome.coverage.complete ? [{ stage: "report" as const, message: `Partial review: ${outcome.coverage.statement}.${outcome.coverage.resume ? ` ${outcome.coverage.stoppedBy ? `Stopped by ${outcome.coverage.stoppedBy}. ` : ""}Continue with: ${outcome.coverage.resume}` : ""}` }] : []),...(outcome.failure?.cause === "provider_refusal" && !outcome.coverage && !outcome.failed ? [{ stage: "report" as const, message: outcome.failure.message }] : []),...(outcome.shallowReview ? [{ stage: "report" as const, message: outcome.shallowReview }] : []),...(outcome.unbatched ? [{ stage: "report" as const, message: outcome.unbatched }] : []),...(outcome.passes && outcome.passes.failed > 0 ? [{ stage: "report" as const, message: `${outcome.passes.failed} of ${outcome.passes.requested} scan passes could not finish; the findings may be incomplete.` }] : [])].concat(outcome.budgetExhausted ? [{ stage: "report" as const, message: `Stopped at the $${outcome.budgetUsd} budget; findings are partial.` }] : outcome.timedOut ? [{ stage: "report" as const, message: "Stopped at the time limit; findings are partial." }] : []),
+    warnings: [...(outcome.tier?.skipped ? [{ stage: "report" as const, message: `Skipped by tier ${outcome.tier.name}${outcome.tier.reason ? `: ${outcome.tier.reason}` : ""}. Nothing was scanned.` }] : []), ...(outcome.tier?.prepassOnly ? [{ stage: "report" as const, message: `Tier ${outcome.tier.name} is pre-pass only: the findings are scanner hits, not reviewed by a model.` }] : []), ...(outcome.coverage && !outcome.coverage.complete ? [{ stage: "report" as const, message: `Partial review: ${outcome.coverage.statement}.${outcome.coverage.resume ? ` ${outcome.coverage.stoppedBy ? `Stopped (${outcome.coverage.stopStatus ?? "partial"}) by ${outcome.coverage.stoppedBy}. ` : ""}Continue with: ${outcome.coverage.resume}` : ""}` }] : []),...(outcome.failure?.cause === "provider_refusal" && !outcome.coverage && !outcome.failed ? [{ stage: "report" as const, message: outcome.failure.message }] : []),...(outcome.shallowReview ? [{ stage: "report" as const, message: outcome.shallowReview }] : []),...(outcome.unbatched ? [{ stage: "report" as const, message: outcome.unbatched }] : []),...(outcome.passes && outcome.passes.failed > 0 ? [{ stage: "report" as const, message: `${outcome.passes.failed} of ${outcome.passes.requested} scan passes could not finish; the findings may be incomplete.` }] : [])].concat(outcome.budgetExhausted ? [{ stage: "report" as const, message: `Stopped at the $${outcome.budgetUsd} budget; findings are partial.` }] : outcome.timedOut ? [{ stage: "report" as const, message: "Stopped at the time limit; findings are partial." }] : []),
     executionSuccessful: !outcome.failed,
     ...(outcome.costUsd !== undefined ? { estimatedCostUsd: outcome.costUsd } : {}),
     ...(outcome.budgetExhausted ? { costCeilingExceeded: true, exitReason: "cost_ceiling_exceeded" as const } : {}),
@@ -302,16 +307,17 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
 
 /** Whether the scan stopped before it reviewed everything: the budget, the time limit or units not reached. */
 export function isPartial(outcome: ScanOutcome): boolean {
-  return outcome.budgetExhausted || outcome.timedOut === true || (outcome.coverage !== undefined && !outcome.coverage.complete);
+  return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true || (outcome.coverage !== undefined && !outcome.coverage.complete);
 }
 
 /** The `status` of the JSON report. With --allow-partial every early stop is "partial"; the reason stays in `coverage` and the summary. */
 export function scanStatus(outcome: ScanOutcome): string {
+  if (outcome.interrupted) return "interrupted";
   if (outcome.failed) return "failed";
   if (outcome.tier?.skipped) return "skipped";
   if (outcome.tier?.prepassOnly) return "prepass_only";
   if (outcome.allowPartial && isPartial(outcome)) return "partial";
-  return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage && !outcome.coverage.complete ? "partial" : "complete";
+  return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage?.stopStatus === "ceiling_stop" ? "ceiling_stop" : outcome.coverage && !outcome.coverage.complete ? "partial" : "complete";
 }
 
 /** The cost members of the scan JSON, the same for batched and unbatched scans: documented in docs/src/content/docs/data-flow.md. */
@@ -384,6 +390,8 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       ...(finding.scope ? { scope: finding.scope, ...(finding.scopeReason ? { scopeReason: finding.scopeReason } : {}), ...(finding.scopeSource ? { scopeSource: finding.scopeSource } : {}) } : {}),
       // With several passes: how many of them found this flaw. A flaw only one pass found is real but less certain.
       ...((finding as MergedFinding).foundInPasses !== undefined ? { foundInPasses: (finding as MergedFinding).foundInPasses } : {}),
+      // With a rescan: which scans found it, out of how many, and whether an earlier scan already had it.
+      ...((finding as MergedFinding).foundInScans ? { foundInScans: (finding as MergedFinding).foundInScans, scansTotal: (finding as MergedFinding).scansTotal, rescanStatus: (finding as MergedFinding).rescanStatus } : {}),
       ...(isReportableFinding(finding) ? {} : { dismissed: true }),
       ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",

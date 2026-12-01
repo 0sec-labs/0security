@@ -54,9 +54,10 @@ import { frameProtectionHeaders } from "../web/self-edit-preview.js";
 import { isAnonymousApiExemption, isBrowserOnlyRoute, privilegedRouteDenial } from "../web/privileged-routes.js";
 import { audit, auditDenial, configureAudit, currentAuditDbPath, setAuditSinkStatus } from "../web/audit.js";
 import { openHaRuntime, type HaRuntimeHandle } from "../ha-bridge.js";
+import { startAuditPush } from "../audit-push.js";
 import { ServerModeGuard, handleHealth, isHealthRequest, isWildcardHost, resolveAccessSecret, splitList, validateAccessToken, type ServerPhase, type ServerRequestContext } from "../web/server-mode.js";
 import { hostname } from "node:os";
-import { listAudit, startAuditSinkFromEnv, TeamUserTable, type AuditSink } from "@0/engine/storage";
+import { listAudit, TeamUserTable, type AuditSink } from "@0/engine/storage";
 import { GITHUB_WEBHOOK_PATH, GitHubWebhookReceiver, WebhookSecretStore } from "../web/github-webhook.js";
 import { SignedWebhookReceiver, SignedWebhookSecrets, signedWebhookTriggerId } from "../web/signed-webhook.js";
 
@@ -213,10 +214,11 @@ export function registerDashboardCommand(program: Command): void {
         if (accounts.imported > 0) console.error(chalk.dim(`  Imported ${accounts.imported} team account${accounts.imported === 1 ? "" : "s"} from the team file into the server database.`));
       }
       // Optional SIEM push (ZERO_AUDIT_SINK_URL, environment only). A refused setting stops the start: a feed the operator thinks is on must not be silently off.
+      // The push is paid (siem-push). Without a license the server still starts, the local audit log keeps working and the operator is told once why nothing is sent.
       let auditSink: AuditSink | null = null;
       if (serverMode) {
         try {
-          auditSink = startAuditSinkFromEnv({ getDbPath: currentAuditDbPath, version: VERSION, host: hostname() });
+          auditSink = startAuditPush({ getDbPath: currentAuditDbPath, version: VERSION, host: hostname(), warn: line => console.error(chalk.yellow(line)) });
         } catch (error) {
           console.error(`0: ${error instanceof Error ? error.message : "invalid audit sink setting"}`);
           process.exit(1);

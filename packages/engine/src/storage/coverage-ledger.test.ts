@@ -63,3 +63,34 @@ describe("coverage summary", () => {
     expect(coverageSentence(done)).toBe("reviewed 1 of 1 entry point; 1 of 1 groups of other files reviewed");
   });
 });
+
+describe("CoverageLedger scan status", () => {
+  it("has no status until a run ends, then keeps the last one (interrupted is listed by scan --coverage)", () => {
+    const ledger = open();
+    const scan = ledger.createScan({ folder: "/repo", label: "/repo", batchSize: 8, budgetUsd: 5 }, units);
+    expect(ledger.getScan(scan.id)?.status).toBeUndefined();
+    ledger.setStatus(scan.id, "interrupted");
+    expect(ledger.getScan(scan.id)?.status).toBe("interrupted");
+    expect(ledger.latestScan("/repo")?.status).toBe("interrupted");
+    ledger.setStatus(scan.id, "completed");
+    expect(ledger.getScan(scan.id)?.status).toBe("completed");
+  });
+
+  it("adds the column to a ledger created before scans had a status", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-old-"));
+    dirs.push(dir);
+    const path = join(dir, "db.sqlite");
+    const { createShimmedDatabase } = await import("./wasm-shim.js");
+    const old = createShimmedDatabase(path);
+    old.exec("CREATE TABLE coverage_scans (id TEXT PRIMARY KEY, folder TEXT NOT NULL, label TEXT NOT NULL, gitHead TEXT, batchSize INTEGER NOT NULL, budgetUsd REAL NOT NULL, spentUsd REAL NOT NULL DEFAULT 0, threadIds TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL)");
+    old.exec("INSERT INTO coverage_scans(id,folder,label,batchSize,budgetUsd,createdAt,updatedAt) VALUES('scan-old','/r','/r',8,1,'2026-01-01','2026-01-01')");
+    old.close();
+    const ledger = new CoverageLedger(path);
+    try {
+      expect(ledger.getScan("scan-old")?.status).toBeUndefined();
+      ledger.setStatus("scan-old", "timed_out");
+      expect(ledger.getScan("scan-old")?.status).toBe("timed_out");
+    } finally { ledger.close(); }
+  });
+});
+

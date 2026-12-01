@@ -145,7 +145,7 @@ COMPOSE_FILE=docker-compose.yml:docker-compose.data-disk.yml
 ZERO_DATA_DIR=/data
 ```
 
-`COMPOSE_FILE` makes every later `docker compose` command in this guide use both files. `ZERO_IMAGE_TAG` accepts `v0.41.0` or `0.41.0` (see [Tags](/server-mode/#one-shot-prompts)).
+`COMPOSE_FILE` makes every later `docker compose` command in this guide use both files. `ZERO_IMAGE_TAG` accepts `v0.47.0` or `0.47.0` (see [Tags](/server-mode/#one-shot-prompts)).
 
 Start the container with automatic TLS through Caddy:
 

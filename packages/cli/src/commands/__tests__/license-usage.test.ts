@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -140,6 +140,21 @@ describe("license usage on fixture repositories", () => {
     const { out, code } = await usage([r], { output: file });
     expect(code).toBe(0); expect(out).toBe("");
     expect(JSON.parse(readFileSync(file, "utf8")).totalDevelopers).toBe(1);
+  });
+
+  it("--output refuses a symlink, leaves its target alone and writes owner-only files", async () => {
+    const r = repo("out-link"); commit(r, "Ivy", "ivy@example.com", 1);
+    const dir = join(root, "out-dir"); mkdirSync(dir);
+    const target = join(dir, "victim.txt"); writeFileSync(target, "keep");
+    const link = join(dir, "link.json"); symlinkSync(target, link);
+    const refused = await usage([r], { output: link });
+    expect(refused.code).not.toBe(0);
+    expect(readFileSync(target, "utf8")).toBe("keep");
+    const existing = join(dir, "wide.json"); writeFileSync(existing, "old"); chmodSync(existing, 0o644);
+    expect((await usage([r], { output: existing })).code).toBe(0);
+    if (process.platform !== "win32") expect(statSync(existing).mode & 0o077).toBe(0);
+    expect(JSON.parse(readFileSync(existing, "utf8")).totalDevelopers).toBe(1);
+    expect(readdirSync(dir).filter(name => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("fails with usage errors and for a path that is not a repository", async () => {

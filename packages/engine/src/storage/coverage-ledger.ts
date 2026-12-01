@@ -3,6 +3,7 @@ import { ensureDatabaseDirectory } from "./db-directory.js";
 import { resolveOsecDbPath } from "./database.js";
 import { COVERAGE_INDEXES_SQL, SCHEMA_TABLES_SQL } from "./schema-migrations.js";
 import { createShimmedDatabase, type ShimmedDatabase } from "./wasm-shim.js";
+import { appendUnitResults, insertRescanLink, readRescanLink, readUnitResults, UNIT_RESULTS_SQL, type NewUnitResult, type RescanLink, type UnitResult } from "./unit-results.js";
 
 export type CoverageStatus = "pending" | "reviewed" | "skipped";
 
@@ -16,6 +17,8 @@ export interface LedgerScan {
   spentUsd: number;
   /** Every thread the scan started, in order (partial batches included). */
   threadIds: string[];
+  /** How the last run of the scan ended: completed, budget_exhausted, ceiling_stop, timed_out, failed or interrupted. Absent for a scan recorded before the status existed or still running. */
+  status?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -101,7 +104,7 @@ function parseList(value: unknown): string[] {
 
 function scanFromRow(row: Row): LedgerScan {
   const head = optionalString(row["gitHead"]);
-  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
+  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), ...(optionalString(row["status"]) ? { status: optionalString(row["status"])! } : {}), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
 }
 
 function unitFromRow(row: Row): LedgerUnit {
@@ -125,6 +128,10 @@ export class CoverageLedger {
     this.#db.pragma("busy_timeout = 5000");
     this.#db.exec(SCHEMA_TABLES_SQL);
     this.#db.exec(COVERAGE_INDEXES_SQL);
+    // A ledger written before scans had a status gets the column.
+    const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
+    if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
+    this.#db.exec(UNIT_RESULTS_SQL);
   }
 
   createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
@@ -192,11 +199,39 @@ export class CoverageLedger {
     })();
   }
 
+  /** How the last run of the scan ended; `0 scan --coverage` lists it. */
+  setStatus(scanId: string, status: string, now = new Date()): void {
+    this.#db.prepare("UPDATE coverage_scans SET status = ?, updatedAt = ? WHERE id = ?").run(status, now.toISOString(), scanId);
+  }
+
   addSpend(scanId: string, usd: number, now = new Date()): void {
     this.#db.prepare("UPDATE coverage_scans SET spentUsd = spentUsd + ?, updatedAt = ? WHERE id = ?").run(usd, now.toISOString(), scanId);
   }
 
   summary(scanId: string): CoverageSummary { return summarizeCoverage(scanId, this.units(scanId)); }
+
+  /** Append what finished units produced. Rows are never updated afterwards. */
+  appendUnitResults(rows: readonly NewUnitResult[]): void { appendUnitResults(this.#db, rows); }
+
+  unitResults(scanId: string, unitId?: string): UnitResult[] { return readUnitResults(this.#db, scanId, unitId); }
+
+  /** Record that `scanId` rescans `previousScanId` (all units, or the named ones) with this model and settings. */
+  linkRescan(link: Omit<RescanLink, "createdAt">, now = new Date()): void { insertRescanLink(this.#db, { ...link, createdAt: now.toISOString() }); }
+
+  rescanLink(scanId: string): RescanLink | undefined { return readRescanLink(this.#db, scanId); }
+
+  /** The scans a rescan builds on, oldest first, ending with the scan itself. A scan that is not a rescan is a chain of one. */
+  scanChain(scanId: string): LedgerScan[] {
+    const chain: LedgerScan[] = [];
+    const seen = new Set<string>();
+    for (let id: string | undefined = scanId; id && !seen.has(id); id = this.rescanLink(id)?.previousScanId) {
+      seen.add(id);
+      const scan = this.getScan(id);
+      if (!scan) break;
+      chain.unshift(scan);
+    }
+    return chain;
+  }
 
   close(): void { this.#db.close(); }
 }

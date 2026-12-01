@@ -20,14 +20,14 @@ use crate::{Finding, Language, Severity};
 
 /// Last dotted segment of a type or receiver expression, so that
 /// `java.security.MessageDigest` and `MessageDigest` compare equal.
-fn simple_name(text: &str) -> &str {
+pub(crate) fn simple_name(text: &str) -> &str {
     let text = text.trim();
     let head = text.split('<').next().unwrap_or(text);
     head.rsplit('.').next().unwrap_or(head).trim()
 }
 
 /// Pre-order walk that keeps the tree's node lifetime (unlike `walk_tree`).
-fn walk<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
+pub(crate) fn walk<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
     f(node);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -35,11 +35,11 @@ fn walk<'t>(node: Node<'t>, f: &mut dyn FnMut(Node<'t>)) {
     }
 }
 
-fn text<'a>(node: Node, src: &'a str) -> &'a str {
+pub(crate) fn text<'a>(node: Node, src: &'a str) -> &'a str {
     &src[node.byte_range()]
 }
 
-fn args_of(call: Node) -> Vec<Node> {
+pub(crate) fn args_of(call: Node) -> Vec<Node> {
     let mut out = Vec::new();
     if let Some(args) = call.child_by_field_name("arguments") {
         let mut cursor = args.walk();
@@ -65,7 +65,7 @@ fn is_scope_kind(kind: &str) -> bool {
 
 /// Nearest enclosing method-like node, or the whole tree when the code sits in
 /// a field initialiser or initialiser block.
-fn enclosing_scope(node: Node) -> Node {
+pub(crate) fn enclosing_scope(node: Node) -> Node {
     let mut cur = node;
     while let Some(parent) = cur.parent() {
         if is_scope_kind(parent.kind()) && parent.kind() != "lambda_expression" {
@@ -77,7 +77,7 @@ fn enclosing_scope(node: Node) -> Node {
 }
 
 /// `import a.b.C;` / `import a.b.*;` targets declared at the top of the file.
-fn imports(root: Node, src: &str) -> Vec<String> {
+pub(crate) fn imports(root: Node, src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cursor = root.walk();
     for child in root.named_children(&mut cursor) {

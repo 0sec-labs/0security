@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Option } from "commander";
 import type { Command } from "commander";
-import { DEFAULT_WORKBENCH_BROKER_LIMITS, approveSmolvmWorkbenchImage, getSmolvmWorkbenchStatus, preflightSmolvmLinux, resolveSmolvmRuntime, smolvmLinuxConfigFromEnv } from "@0/engine";
+import { DEFAULT_WORKBENCH_BROKER_LIMITS, approveSmolvmWorkbenchImage, getSmolvmWorkbenchStatus, isWorkbenchBrokerProvider, preflightSmolvmLinux, resolveSmolvmRuntime, smolvmLinuxConfigFromEnv } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage } from "@0/engine";
 import { DEFAULT_SETTINGS, loadGlobalSettings } from "../state/settings.js";
 import { PROVIDERS } from "../state/provider-status.js";
@@ -59,7 +59,7 @@ async function setupWorkbench(options: WorkbenchSetupOptions, home: string = pro
   const workspaceRoot = options.workspace === undefined ? previous?.workspaceRoot : realpathSync(resolve(options.workspace));
   if (workspaceRoot !== undefined && !lstatSync(workspaceRoot).isDirectory()) throw new Error("Workbench workspace must be a directory.");
   const providers = options.provider ?? previous?.providers ?? [];
-  for (const id of providers) if (!PROVIDERS.some((provider) => provider.id === id)) throw new Error(`Unknown provider grant: ${id}. Use 0security config doctor workbench providers.`);
+  for (const id of providers) if (!isWorkbenchBrokerProvider(id)) throw new Error(`Unknown or unbrokerable provider grant: ${id}. Use 0security config doctor workbench providers.`);
   // Reuse only a saved operator-approved image, never an archive found in a checkout.
   const imageArchive = options.image ? resolve(options.image) : previous?.image;
   if (!imageArchive) throw new Error("No approved workbench image is available. Supply a locally provisioned archive with 0security config doctor workbench setup --image <archive>. Docker is only needed to build an image, never to run this profile.");
@@ -126,7 +126,7 @@ export function registerWorkbenchCommand(program: Command): void {
     .option("--image <archive>", "Local OCI/Docker archive to digest-pin and approve; never a mutable registry tag")
     .option("--state <directory>", "Private VM state directory (defaults to ~/.0/workbench)")
     .option("--workspace <directory>", "Explicit workspace mount; otherwise each invocation mounts its current directory")
-    .option("--provider <id>", "Grant chatgpt-codex requests through the host provider broker; credentials stay on the host", (id: string, ids: string[] = []) => [...ids, id])
+    .option("--provider <id>", "Grant a host-brokered provider; credentials stay on the host (see doctor workbench providers)", (id: string, ids: string[] = []) => [...ids, id])
     .option("--github", "Unsupported: GitHub credential forwarding is refused")
     .option("--no-github", "Revoke the GitHub token grant")
     .option("--cpus <count>", "Guest virtual CPUs")
@@ -138,7 +138,7 @@ export function registerWorkbenchCommand(program: Command): void {
         const config = await setupWorkbench(options);
         console.log(`SmolVM workbench selected. Approved image: ${config.imageDigest}`);
         console.log(`Workspace: ${config.workspaceRoot ?? "each invocation's current directory"} → /workspace`);
-        console.log(`Provider grants: ${config.providers.join(", ") || "none (grant chatgpt-codex on the host)"}; GitHub: ${config.github ? "granted" : "not granted"}`);
+        console.log(`Provider grants: ${config.providers.join(", ") || "none (grant a host-brokered provider)"}; GitHub: ${config.github ? "granted" : "not granted"}`);
         console.log(`Sandbox image grants: ${config.approvedImages?.map((image) => image.reference).join(", ") || "none (no additional image references are granted)"}`);
         console.log("Network: online");
         console.log(`Isolated sandbox hard ceilings: ${JSON.stringify(DEFAULT_WORKBENCH_BROKER_LIMITS)}`);
@@ -161,7 +161,11 @@ export function registerWorkbenchCommand(program: Command): void {
       }
     });
   workbench.command("providers").description("List explicit provider grant IDs; credentials are never displayed")
-    .action(() => { for (const provider of PROVIDERS.filter(provider => provider.id === "chatgpt-codex")) console.log(`${provider.id.padEnd(16)} ${provider.label}`); });
+    .action(() => {
+      for (const provider of PROVIDERS.filter(provider => isWorkbenchBrokerProvider(provider.id))) {
+        console.log(`${provider.id.padEnd(16)} ${provider.label}`);
+      }
+    });
   workbench.command("configure")
     .description("Change saved integration grants or return workspace selection to the invocation directory")
     .addOption(new Option("--provider <ids>", "Replace provider grants with comma-separated IDs, or none"))

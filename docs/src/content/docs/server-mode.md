@@ -219,7 +219,9 @@ docker compose exec zero 0 sentinels webhook secret rotate --yes
 
 ### Send the audit log to a SIEM
 
-The audit log records privileged actions: settings changes, extension installs, connections and denied attempts. Export it as a file, or push it from a server to your collector.
+The audit log records privileged actions: settings changes, extension installs, connections and denied attempts. The local log, the Audit log page in the console and `audit-verify` are free. Exporting the log as a file and pushing it from a server to your collector are paid: they need an enterprise license with the `audit-export` and `siem-push` features (see [Free and paid](#free-and-paid)). They moved to the paid edition after earlier releases shipped them free.
+
+Without a key, `config audit-export` stops with a message that names the feature and [0.security/enterprise](https://0.security/enterprise/), and the server starts without the push and prints the same kind of message. The local audit log keeps recording either way. After a key expires, the push keeps running for the 30 days of grace and then stops; the export keeps working, because an export is a read.
 
 Export a day of events as NDJSON, CEF or RFC 5424 syslog lines:
 
@@ -243,7 +245,7 @@ A syslog collector uses `ZERO_AUDIT_SINK_URL=syslog+tls://logs.example.com:6514`
 - An `https://` URL receives NDJSON by default. Set `ZERO_AUDIT_SINK_FORMAT` to `cef` or `syslog` for those lines instead. The token, if set, goes in an `Authorization: Bearer` header.
 - A `syslog+tls://` URL receives RFC 5424 lines over TLS, one per line. The server checks the certificate against the system and Node.js trust store.
 - Plain `http://` and `syslog+tcp://` work only for this machine. UDP syslog is refused.
-- The server refuses to start when the setting is refused, so a feed you expect is never silently off.
+- With a license, the server refuses to start when the setting is refused, so a feed you expect is never silently off. Without a `siem-push` license the push does not run and the server prints why at start; it still starts. After you add or renew a key, restart the server to start the push. A push that was running when the license ended pauses without losing its place and sends what was written meanwhile once a valid key is back.
 
 The sink sends events in batches every two seconds. It retries a failed batch five times with growing delays, then drops it. It never slows or fails the action it records. The server prints a status line when it drops events and when it stops, and the audit log API shows the same counters:
 
@@ -362,14 +364,14 @@ The published image embeds the project's telemetry keys, like the release binari
 
 ## Teams
 
-Local use needs no account. Use team mode to sign in with an account and keep one owner's Threads behind a password. Sharing a workspace between several people needs more than one account, which needs a license key with the `rbac` feature (see [Accounts](#accounts)).
+Local use needs no account. Use team mode to sign in with an account and keep one owner's Threads behind a password. The free server holds up to 5 accounts; more need a license key with the `rbac` feature (see [Accounts](#accounts) and [Team seats](#team-seats)).
 
-In the browser app, choose **Team**, then enter a workspace name, your display name, account ID and password. You are signed in as owner. With a license key that includes `rbac`, owners add editors and viewers from **Team settings** in the account menu. The free server holds only the owner.
+In the browser app, choose **Team**, then enter a workspace name, your display name, account ID and password. You are signed in as owner. Owners add editors and viewers from **Team settings** in the account menu, up to the free 5 accounts or the seats of your license.
 
 From a terminal:
 
 ```bash
-# add-user needs a license key with the rbac feature; the free server holds one account
+# the free server holds up to 5 accounts; more need a license key with the rbac feature
 0security config set team init --config ./team.json --name "Security" --owner alex --display-name "Alex"
 0security config set team add-user --config ./team.json --user morgan --display-name "Morgan" --role editor
 0security config get team --config ./team.json
@@ -451,13 +453,13 @@ Accounts are limited by the [team seats](#team-seats). A test with 3,000 account
 
 ### Team seats
 
-The free tier holds one account: the owner. With a license that includes `rbac`, the number of accounts is the `seats` the key carries. 0 reads it from the key on your machine; nothing is sent anywhere.
+The free tier holds up to 5 accounts. With a license that includes `rbac`, the number of accounts is the `seats` the key carries, and never fewer than the free 5: a key with 3 seats still allows 5. 0 reads it from the key on your machine; nothing is sent anywhere.
 
 Seats are checked where an account is created or switched back on: adding a teammate in the browser or with `config set team add-user`, creating an account at first OIDC sign-in, and SCIM provisioning. The account that would go over the number is refused with a message that names it and points to https://0.security/enterprise/. A disabled or deleted account holds no seat, so disabling a person who left frees theirs.
 
 Nobody who already has an account is locked out. Sign-in and existing sessions keep working when the number goes down: a workspace that already holds 8 accounts keeps all 8 when the key expires, and only adding more stops.
 
-- A valid key sets the number. A key past its expiry keeps it for 30 days of grace, with a warning. After that the free number applies again.
+- A valid key sets the number (5 or the key's `seats`, whichever is more). A key past its expiry keeps it for 30 days of grace, with a warning. After that the free 5 applies again.
 - No key, a key that does not verify, a key without `rbac`, or a v2 key that does not list the `cli` audience gives the free number.
 - A key always carries `seats`, a positive whole number; a key without it does not verify and grants nothing. A v2 key can set a `seats` limit on its `rbac` entitlement, and that limit wins.
 
@@ -598,15 +600,16 @@ The core is open source under MIT OR Apache-2.0: the CLI, engine, browser app, G
 
 ### Free and paid
 
-Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and audit log export. Self-hosting is free. The free team server holds a single account, the owner. Verifying a compliance bundle or an audit log is always free.
+Everything that finds, proves and fixes is free: scans, fixes, findings, SBOMs, the web console and the local audit log. Self-hosting is free. The free team server holds up to 5 accounts. Verifying a compliance bundle or an audit log is always free.
 
 The `enterprise/` folder in the same repository holds the paid features:
 
 - A shared findings server for many repositories and teams.
-- More than one account (up to the `seats` of your key), finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
+- More than 5 accounts (up to the `seats` of your key), finer roles and permissions, team sharing, SCIM provisioning and SAML sign-in.
 - Signed compliance evidence bundles, a tamper-evident audit log and retention policies.
+- Audit log export (NDJSON, CEF, syslog) and the SIEM push (`ZERO_AUDIT_SINK_URL`).
 
-That code is source-available under the 0security Enterprise License, not open source. You can read and modify it. Running it in production needs a license key. Development and testing need none. Features already in the open core will not move into `enterprise/`. The features that shipped free are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), and a check in CI fails if any of them starts to require a license. See the [enterprise folder](https://github.com/0sec-labs/0security/tree/main/enterprise) and its [license](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE).
+That code is source-available under the 0security Enterprise License, not open source. You can read and modify it. Running it in production needs a license key. Development and testing need none. The features that shipped free and are listed in [released-free-features.json](https://github.com/0sec-labs/0security/blob/main/scripts/released-free-features.json), stay free: a check in CI fails if any of them starts to require a license. Audit export and the SIEM push shipped free in earlier releases, are not on that list and are now paid. See the [enterprise folder](https://github.com/0sec-labs/0security/tree/main/enterprise) and its [license](https://github.com/0sec-labs/0security/blob/main/enterprise/LICENSE).
 
 To evaluate the paid features with a team, ask for a trial key through the enterprise page: [0.security/enterprise](https://0.security/enterprise/). No self-serve trial or signing service is documented or built into 0, so a key comes from us by hand. Nothing in this repository requests one, and the open build never contacts a server about a key.
 

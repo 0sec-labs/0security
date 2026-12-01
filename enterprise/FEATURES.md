@@ -7,14 +7,14 @@ Rules that do not change with the registry:
 - A name that a build does not list is ignored and reported in `unknownFeatures`. The registry only decides what counts as known, so a newer token still works on an older build, minus the names that build does not know.
 - Payload fields a build does not know are ignored in the same way, so a token with new fields (for example the trial markers) verifies on an older build.
 - Limits are whole numbers of 0 or more. A verifier accepts any such key; the registry lists the keys a component actually reads. The issuing tool refuses other keys unless `--allow-unknown` is given.
-- The `seats` field every token carries (not an entitlement limit) caps the team workspace accounts of a key that grants `rbac`; a v2 `rbac` entitlement may set its own `seats` limit, which wins. It is checked in open code by `teamSeats` and `seatDenial` in `enterprise/src/license.ts`, like the `rbac` gate. Without such a key the free number applies (`FREE_TEAM_SEATS`, one account); a key past its 30 days of grace gives the free number again. Existing accounts are never locked out.
+- The `seats` field every token carries (not an entitlement limit) caps the team workspace accounts of a key that grants `rbac`; a v2 `rbac` entitlement may set its own `seats` limit, which wins. It is checked in open code by `teamSeats` and `seatDenial` in `enterprise/src/license.ts`, like the `rbac` gate. Without such a key the free number applies (`FREE_TEAM_SEATS`, 5 accounts; a key never gives fewer); a key past its 30 days of grace gives the free number again. Existing accounts are never locked out.
 - v1 tokens grant their `features` with no limits. Grace (30 days) and read-only behaviour are the same for every name.
 - Honoured by uses the token audiences: `cli`, `hub`, `brain`, `runner`. A v2 token must list the asking component in `aud`.
 
 | Name | Gates | Honoured by | Limit keys |
 |---|---|---|---|
 | `findings-server` | Shared findings server with a team workspace. | cli | none |
-| `rbac` | More than one team account, and roles and permissions in the findings server. The free team server holds one account (the owner); accounts that already exist are never removed or changed when a key is absent. | cli | none |
+| `rbac` | Roles and permissions in the findings server, and more than the free 5 team accounts (up to the key's `seats`). The free team server holds up to 5 accounts; accounts that already exist are never removed or changed when a key is absent. | cli | none |
 | `scim` | SCIM user and group provisioning for the findings server. | cli | none |
 | `saml` | SAML 2.0 sign-in for the findings server. | cli | none |
 | `evidence-signing` | Signing of evidence bundles with the customer key. | cli | none |
@@ -33,6 +33,8 @@ Rules that do not change with the registry:
 | `ticket-sync` | Syncing findings to the customer ticket tracker. | hub | `ticketSyncsPerMonth` |
 | `evidence-countersign` | Hosted countersignature on evidence bundles. | hub | none |
 | `brain` | Calls to the hosted attack-generation service. | brain | `callsPerDay`, `callsPerWindow`, `brainCallsPerMonth`, `maxBodyBytes`, `nextMoveMaxBodyBytes` |
+| `audit-export` | Audit log export as NDJSON, CEF or syslog (`0security config audit-export`). Unlicensed it is refused with a message; after expiry and grace it keeps working (an export is a read). Chain verification stays free. | cli | none |
+| `siem-push` | Native push of the audit log to a collector (`ZERO_AUDIT_SINK_URL`) by the findings server. Unlicensed or past grace the server still starts and the local log keeps working; the push does not run. | cli | none |
 
 Limit keys: `repos` repositories covered; `runsPerMonth` scan runs per calendar month; `brainCallsPerMonth`, `callsPerDay` and `callsPerWindow` calls to the hosted service per month, day and rate window; `maxBodyBytes` and `nextMoveMaxBodyBytes` request size caps; `ticketSyncsPerMonth` ticket syncs per month; `seats` named users; `nodes` server replicas.
 

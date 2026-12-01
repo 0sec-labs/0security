@@ -109,8 +109,10 @@ async function runGuest(cli: boolean): Promise<number> {
             await writeFile("/home/zero/.0/tui-settings.json", JSON.stringify(settings), { mode: 0o600, flag: "wx" });
           }
           const selection = frame.selection as Record<string, unknown>;
-          if (!selection || selection.provider !== "chatgpt-codex" || typeof selection.model !== "string") throw new Error("Unsupported workbench provider");
-          process.env.ZERO_PROVIDER = "chatgpt-codex"; process.env.ZERO_WORKBENCH_PROVIDER_MODEL = selection.model;
+          if (!selection || typeof selection.provider !== "string" || typeof selection.model !== "string") throw new Error("Unsupported workbench provider");
+          process.env.ZERO_PROVIDER = selection.provider;
+          process.env.ZERO_WORKBENCH_PROVIDER = selection.provider;
+          process.env.ZERO_WORKBENCH_PROVIDER_MODEL = selection.model;
           if (cli) {
             if (!Array.isArray(frame.args) || frame.args.length > 512 || frame.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid CLI argv");
             emit({ type: "ready", platform: process.platform, workspace: process.cwd() });
@@ -166,7 +168,7 @@ async function runGuest(cli: boolean): Promise<number> {
           }
           case "webSearch": { if (typeof frame.value !== "boolean") throw new Error("Invalid web search setting"); await session.setWebSearchEnabled!(frame.value); break; }
           case "clear": session.clearConversation(); break;
-          case "reconfigure": { const value = frame.value as Record<string, unknown>; if (value.env !== undefined || (value.provider !== undefined && value.provider !== "chatgpt-codex")) throw new Error("Unsupported runtime configuration"); session.reconfigureRuntime(value); break; }
+          case "reconfigure": { const value = frame.value as Record<string, unknown>; if (value.env !== undefined || (value.provider !== undefined && value.provider !== process.env.ZERO_WORKBENCH_PROVIDER)) throw new Error("Unsupported runtime configuration"); session.reconfigureRuntime(value); break; }
           case "stopWorker": value = await session.stopPersistentAgent(String(frame.agentId)); break;
           case "stopWorkers": await session.stopPersistentAgents(); break;
           case "handoff": value = await session.prepareHandoff(); break;

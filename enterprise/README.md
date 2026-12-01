@@ -4,7 +4,7 @@ This folder holds the paid features of 0security. The source is public so you ca
 
 The rest of the repository is open source under MIT OR Apache-2.0 and needs no key. See [LICENSE-MIT](../LICENSE-MIT) and [LICENSE-APACHE](../LICENSE-APACHE).
 
-Features that are already in the open core will not move into this folder. The features that have shipped free in a release are listed in [scripts/released-free-features.json](../scripts/released-free-features.json), and a check in CI (`scripts/check-enterprise-boundary.mjs`) fails the build if the code of any listed feature calls a license gate.
+The features that have shipped free in a release and are listed in [scripts/released-free-features.json](../scripts/released-free-features.json), stay free: a check in CI (`scripts/check-enterprise-boundary.mjs`) fails the build if the code of any listed feature calls a license gate. Audit export and the SIEM push shipped free earlier, are not on that list and are now paid.
 
 ## What is here
 
@@ -12,9 +12,10 @@ Features that are already in the open core will not move into this folder. The f
 - The list of paid features, with what each gates, which component honours it and which limits it accepts: [FEATURES.md](FEATURES.md). Names a build does not know are ignored, so a newer key still works on an older build.
 - Shared-database storage for running several server replicas (`ha`), in `src/ha/`. It needs a PostgreSQL database that you run. See [High availability design](../docs/design/ha-server.md).
 - The license gates for audit export with chain proof (`audit-chain`) and audit retention (`retention`), in `src/audit/`. The hash chain, the proof file format and the offline `audit-verify` stay free in the open engine and never need a key. Export with proof is a read and keeps working after a license expires; pruning stops.
+- The license gates for the plain audit export (`audit-export`: NDJSON, CEF, syslog) and the SIEM push (`siem-push`: `ZERO_AUDIT_SINK_URL`), also in `src/audit/`. Without a key the export command refuses with a message and the server starts without the push; the local audit log and `audit-verify` stay free. The export keeps working after a license expires; the push stops after the 30 days of grace.
 - SAML 2.0 sign-in for the team workspace (`saml`), in `src/saml/`. It uses the node-saml library for XML signatures and adds the SAML profile checks. See [SAML sign-in](../docs/src/content/docs/server-mode.md).
 - Tools to create a signing keypair and to issue a key.
-- **The free roles** (`src/rbac/`): the built-in roles, permissions and route rules the open team console uses. Whether finer roles are allowed, and whether the team server may hold more than one account, is decided by the `rbac` license gate in open code. With an `rbac` key, how many accounts it may hold is the key's `seats` (`teamSeats` in `src/license.ts`, also open code); the free number is the constant `FREE_TEAM_SEATS`. The free tier is one account (the owner); the gate only refuses new accounts and never touches existing ones.
+- **The free roles** (`src/rbac/`): the built-in roles, permissions and route rules the open team console uses. Whether finer roles are allowed, and whether the team server may hold more than the free 5 accounts, is decided by the `rbac` license gate in open code. With an `rbac` key, how many accounts it may hold is the key's `seats` (`teamSeats` in `src/license.ts`, also open code); the free number is the constant `FREE_TEAM_SEATS`. The free tier is up to 5 accounts; the gate only refuses new accounts and never touches existing ones.
 
 ## Use it
 

@@ -25,7 +25,8 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
   if (provider !== "chatgpt-codex" || !model || !info.configured || !info.diagnostics.valid) throw new Error("Local model relay requires a connected ChatGPT Codex account and an explicit model.");
   const routing = runtime.modelSelection();
   const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])];
-  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), signal });
+  const route = runtime.workbenchBrokerRoute();
+  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, signal });
   return { info, grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }
 

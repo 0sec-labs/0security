@@ -1,4 +1,5 @@
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
+import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
 import { BEDROCK_DEFAULT_MODEL, AZURE_FOUNDRY_DEPLOYMENT_IDS, TOGETHER_DEFAULT_MODEL, togetherBaseUrl, CODEX_API_ENDPOINT, CODEX_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL, isRemovedProvider, KIMI_DEFAULT_BASE_URL, KIMI_DEFAULT_MODEL, OPENCODE_DEFAULT_BASE_URL, OPENCODE_DEFAULT_MODEL, QWEN_DEFAULT_BASE_URL, QWEN_DEFAULT_MODEL, QWEN_TOKEN_PLAN_DEEPSEEK_MODEL, XAI_DEFAULT_BASE_URL, XAI_DEFAULT_MODEL, ZAI_DEFAULT_BASE_URL, ZAI_DEFAULT_MODEL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { resolveFailoverProvider } from "./fallback.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
@@ -120,10 +121,19 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
   const configProvider = isRemovedProvider(requestedConfigProvider) ? undefined : requestedConfigProvider;
   const proxy = resolveWorkbenchProviderProxy(env);
   if (proxy) {
-    if ([configProvider, env.ZERO_SELECTED_PROVIDER, env.ZERO_FORCE_PROVIDER].some(provider => provider && provider !== "chatgpt-codex")) {
-      throw new Error("Workbench provider broker supports chatgpt-codex only; no fallback is permitted");
+    if ([configProvider, env.ZERO_SELECTED_PROVIDER, env.ZERO_FORCE_PROVIDER].some(provider => provider && provider !== proxy.provider)) {
+      throw new Error("Workbench provider broker selection must match the host grant; no fallback is permitted");
     }
-    return { provider: "chatgpt-codex", apiKey: "", baseUrl: proxy.url, defaultModel: proxy.model, wireApi: "responses" };
+    // Guest holds only a non-secret placeholder; the host injects the real header upstream.
+    const wireApi: WireApi = proxy.provider === "chatgpt-codex" || proxy.provider === "deepseek" ? "responses"
+      : proxy.provider === "anthropic" || proxy.provider === "z-ai" || proxy.provider === "kimi" ? "anthropic_messages"
+      : proxy.provider === "opencode" ? opencodeWireApiForModel(proxy.model)
+      : proxy.provider === "azure" ? openAICompatibleWireApi(env, "AZURE_OPENAI_WIRE_API")
+      : proxy.provider === "openrouter" ? openAICompatibleWireApi(env, "OPENROUTER_WIRE_API")
+      : proxy.provider === "xai" ? openAICompatibleWireApi(env, "XAI_WIRE_API")
+      : proxy.provider === "openai" ? openAICompatibleWireApi(env, "OPENAI_WIRE_API")
+      : "chat_completions";
+    return { provider: proxy.provider, apiKey: WORKBENCH_CREDENTIAL_PLACEHOLDER, baseUrl: proxy.url, defaultModel: proxy.model, wireApi };
   }
   if (configProvider !== undefined && !Object.hasOwn(DEFAULT_PROVIDER_MODELS, configProvider)) {
     throw new Error(`RuntimeConfig.provider is unsupported: ${configProvider}`);

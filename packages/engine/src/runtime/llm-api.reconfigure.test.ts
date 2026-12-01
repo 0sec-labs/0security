@@ -60,8 +60,9 @@ it("binds the host workbench credential closure to the selected account across a
     }
     expect(calls).toBe(2);
   } finally { await broker.close(); }
-  const unsupported = new LlmApiRuntime({ type: "api", provider: "openai", env: { ...environment(), OPENAI_API_KEY: "fixture-api-key" } });
-  expect(() => unsupported.workbenchCredentialResolver()).toThrow("captured chatgpt-codex account");
+  const openai = new LlmApiRuntime({ type: "api", provider: "openai", env: { ...environment(), OPENAI_API_KEY: "fixture-api-key" } });
+  expect(await openai.workbenchCredentialResolver()()).toEqual({ accessToken: "fixture-api-key" });
+  expect(openai.workbenchBrokerRoute()).toMatchObject({ baseUrl: "https://api.openai.com/v1" });
 });
 
 describe("live runtime reconfiguration", () => {

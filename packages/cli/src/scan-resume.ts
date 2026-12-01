@@ -3,6 +3,11 @@
  * command that continues it. Pure, so the text can be tested without a console.
  */
 import type { CoverageSummary } from "@0/engine/storage";
+import { REFUSED_REASON } from "./scan-batches.js";
+import { stopReasonText, stopStatusOf, type StopStatus } from "./scan-stop.js";
+
+/** What to do about units the model provider refused: the same model refuses them again, so a resume needs another model. */
+const REFUSAL_RESUME_ADVICE = "The same model refuses these units again: resume with --model <model> (and --provider <id>) from a provider whose policy permits security review, or add --fallback-model <model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run the refused batches on it.";
 
 export interface StopFacts {
   /** The scan stopped at its spending limit. */
@@ -19,16 +24,29 @@ export interface StopFacts {
   /** Batches (1-based) that stopped at their own spending ceiling while the pool had budget left. */
   ceilingBatches?: readonly number[];
   batchCeilingUsd?: number;
-  /** How many batches of the scan are reviewed, of how many. */
+  /** How many batches of the scan are reviewed, of how many, over every run of the scan. */
   batches?: { reviewed: number; total: number };
+  /** The batches this run reviewed, of those it was asked to run: set on a resume so run numbers are not read as scan numbers. */
+  run?: { reviewed: number; total: number };
+  interrupted?: boolean;
+  /** The batch numbers in `ceilingBatches` are numbers of a resumed run, not of the scan. */
+  resumed?: boolean;
+  /** Every batch this run started failed: the scan failed, not merely stopped early. */
+  failedAll?: boolean;
+  signal?: string;
+  timeoutExplicit?: boolean;
 }
 
 export interface ResumeHint {
   command: string;
+  /** The one status every output prints. */
+  status: StopStatus | "partial";
   /** For example "16 of 57 entry points not reached". */
   left: string;
   /** For example "the $0.1 budget". */
   stoppedBy: string;
+  /** The first sentence of `text`: progress, status, reason and what is left. The summary of the report carries it unchanged. */
+  sentence: string;
   /** The stderr and report lines, ready to print. */
   text: string;
 }
@@ -45,28 +63,15 @@ export function resumeCommand(folder: string, scanId: string): string {
 
 const usd = (value: number): string => `$${Number(value.toFixed(4))}`;
 
-function stoppedBy(stop: StopFacts, summary: CoverageSummary): string {
-  if (stop.tooSmall) return `a budget too small for a batch: each batch may spend at most ${usd(stop.tooSmall.capUsd)} (--budget ${usd(stop.budgetUsd)}) but needs at least ${usd(stop.tooSmall.floorUsd)}; raise --budget or --batch-ceiling`;
-  if (stop.budgetHit) {
-    const spent = stop.spentUsd;
-    // Spend below the total means the rest was too little to start another batch; say that instead of claiming all of it was used.
-    return spent !== undefined && spent < stop.budgetUsd - 1e-9
-      ? `the ${usd(stop.budgetUsd)} budget (${usd(spent)} spent; the ${usd(stop.budgetUsd - spent)} left is too little for another batch)`
-      : `the ${usd(stop.budgetUsd)} budget${spent !== undefined ? ` (${usd(spent)} spent)` : ""}`;
+function stoppedBy(status: StopStatus, stop: StopFacts, summary: CoverageSummary): string {
+  if (status === "failed" || status === "completed") {
+    if (!stop.failures.length) {
+      const reasons = Object.keys(summary.notReached);
+      if (reasons.length === 1 && reasons[0] === "not opened") return "files the model did not open";
+      return reasons.length ? reasons.join(", ") : "an earlier run";
+    }
   }
-  if (stop.ceilingBatches?.length) {
-    const list = stop.ceilingBatches.slice(0, 8).join(", ");
-    return `${stop.ceilingBatches.length === 1 ? "batch" : "batches"} ${list}${stop.ceilingBatches.length > 8 ? ", ..." : ""} reaching the per-batch ceiling${stop.batchCeilingUsd !== undefined ? ` of ${usd(stop.batchCeilingUsd)}` : ""}${stop.spentUsd !== undefined ? `; the budget was not used up (${usd(stop.spentUsd)} of ${usd(stop.budgetUsd)} spent)` : ""}`;
-  }
-  if (stop.timedOut) return `the ${stop.timeoutSeconds}s time limit`;
-  if (stop.failures.length) {
-    const unique = [...new Set(stop.failures.map(reason => reason.trim()).filter(Boolean))];
-    const reason = unique[0] ? `: ${unique[0].slice(0, 160)}` : "";
-    return `${stop.failures.length === 1 ? "a failed batch" : `${stop.failures.length} failed batches`}${reason}`;
-  }
-  const reasons = Object.keys(summary.notReached);
-  if (reasons.length === 1 && reasons[0] === "not opened") return "files the model did not open";
-  return reasons.length ? reasons.join(", ") : "an earlier run";
+  return stopReasonText(status, { budgetUsd: stop.budgetUsd, ...(stop.spentUsd !== undefined ? { spentUsd: stop.spentUsd } : {}), timeoutSeconds: stop.timeoutSeconds, ...(stop.timeoutExplicit !== undefined ? { timeoutExplicit: stop.timeoutExplicit } : {}), ...(stop.tooSmall ? { tooSmall: stop.tooSmall } : {}), ...(stop.ceilingBatches ? { ceilingBatches: stop.ceilingBatches } : {}), ...(stop.resumed ? { runRelative: true } : {}), ...(stop.batchCeilingUsd !== undefined ? { batchCeilingUsd: stop.batchCeilingUsd } : {}), failures: stop.failures, ...(stop.signal ? { signal: stop.signal } : {}) });
 }
 
 /** How much is left: entry points first, then groups of other files. */
@@ -81,16 +86,18 @@ export function leftText(summary: CoverageSummary): string {
 /** The hint for a scan with units pending; undefined when the review is complete. */
 export function resumeHint(folder: string, summary: CoverageSummary, stop: StopFacts): ResumeHint | undefined {
   if (summary.complete) return undefined;
-  const command = resumeCommand(folder, summary.scanId);
+  const derived = stopStatusOf({ interrupted: stop.interrupted === true, budgetHit: stop.budgetHit, tooSmall: stop.tooSmall !== undefined, timedOut: stop.timedOut, ceilingBatches: stop.ceilingBatches ?? [], failures: stop.failures });
+  // Units left with no cause of their own (files the model did not open), or a few failed batches among reviewed ones, are a partial result; "failed" is when every batch failed.
+  const status = derived === "completed" || (derived === "failed" && !stop.failedAll) ? "partial" : derived;
   const left = leftText(summary);
-  const by = stoppedBy(stop, summary);
-  const more = stop.budgetHit
-    ? "\nAdd --budget <usd> to allow more spend."
-    : stop.ceilingBatches?.length
-      ? "\nAdd --batch-ceiling <usd> to let one batch spend more."
-      : summary.notReached["refused by the model provider"]
-        ? "\nAdd --model <provider/model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run refused batches."
-        : "";
-  const progress = stop.batches ? `${stop.batches.reviewed} of ${stop.batches.total} batches reviewed. ` : "";
-  return { command, left, stoppedBy: by, text: `${progress}Stopped by ${by}; ${left}.\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)${more}` };
+  const by = stoppedBy(derived, stop, summary);
+  // A ceiling stop would stop at the same ceiling again, so the next command lifts it.
+  const raisedCeiling = status === "ceiling_stop" && stop.batchCeilingUsd !== undefined ? Number(Math.min(stop.budgetUsd, stop.batchCeilingUsd * 2).toFixed(4)) : undefined;
+  const command = `${resumeCommand(folder, summary.scanId)}${raisedCeiling !== undefined ? ` --batch-ceiling ${raisedCeiling}` : ""}`;
+  const more = status === "budget_exhausted" ? "\nAdd --budget <usd> to allow more spend." : status === "ceiling_stop" ? "\nThe command after it lifts the per-batch ceiling (--batch-ceiling <usd>)." : status === "timed_out" ? "\nAdd --timeout <seconds> to allow more time." : summary.notReached[REFUSED_REASON] ? `\n${REFUSAL_RESUME_ADVICE}` : "";
+  const remaining = stop.batches ? stop.batches.total - stop.batches.reviewed : 0;
+  const thisRun = stop.run ? ` (this run: ${stop.run.reviewed} of ${stop.run.total})` : "";
+  const progress = stop.batches ? `${stop.batches.reviewed} of ${stop.batches.total} batches reviewed${thisRun}${status === "timed_out" ? `, ${remaining} remaining` : ""}. ` : "";
+  const sentence = `${progress}Stopped (${status}) by ${by}; ${left}.`;
+  return { command, status, left, stoppedBy: by, sentence, text: `${sentence}${more}\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)` };
 }

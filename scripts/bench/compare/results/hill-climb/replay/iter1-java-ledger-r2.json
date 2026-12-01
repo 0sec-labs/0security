@@ -1,0 +1,176 @@
+{
+  "source": "scripts/bench/compare/results/hill-climb/iter1/zero-model__hard__java-ledger-r2.json",
+  "unit": "java-ledger",
+  "verifyReportCounts": {
+    "true-positive": 2,
+    "false-positive": 0,
+    "fixed": 0,
+    "uncertain": 0,
+    "duplicate": 0
+  },
+  "verified": 2,
+  "failed": 1,
+  "costUsd": null,
+  "tokens": 95990,
+  "seconds": 27.117,
+  "verdictCounts": {
+    "true-positive": 2
+  },
+  "policies": {
+    "keep all": {
+      "kept": 21,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.47368421052631576,
+      "f1": 0.6206896551724138,
+      "decoyHits": 0,
+      "cleanHits": 5
+    },
+    "drop false-positive": {
+      "kept": 21,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.47368421052631576,
+      "f1": 0.6206896551724138,
+      "decoyHits": 0,
+      "cleanHits": 5
+    },
+    "drop false-positive and uncertain": {
+      "kept": 21,
+      "found": 9,
+      "recall": 0.9,
+      "precisionStrict": 0.47368421052631576,
+      "f1": 0.6206896551724138,
+      "decoyHits": 0,
+      "cleanHits": 5
+    }
+  },
+  "verdicts": [
+    {
+      "i": 0,
+      "title": "Admin authorization matcher excludes nested admin paths",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 1,
+      "title": "Audit entry reads authorize managers across tenants",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 2,
+      "title": "Billing endpoints allow cross-tenant subscription and invoice disclosure",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 3,
+      "title": "Bulk approval trusts client-supplied approver identity",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 4,
+      "title": "Cross-tenant project transfer moves expenses to foreign project",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 5,
+      "title": "Export creation allows path traversal via export name",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 6,
+      "title": "Global search exposes comments across tenants",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 7,
+      "title": "Nested admin mutation routes allow any authenticated tenant user to change roles",
+      "verdict": "true-positive",
+      "confidence": "high"
+    },
+    {
+      "i": 8,
+      "title": "Public statement endpoint ignores share-token subject",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 9,
+      "title": "Receipt download endpoint exposes receipt contents without authentication",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 10,
+      "title": "Budget update lets owners falsify spent amounts",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 11,
+      "title": "Comment creation allows author attribution spoofing",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 12,
+      "title": "Comment creation permits author spoofing",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 13,
+      "title": "CSV export leaves formula payloads executable in spreadsheet clients",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 14,
+      "title": "Currency conversion overflows on attacker-controlled amount",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 15,
+      "title": "Expense APIs allow managers to modify other users’ drafts",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 16,
+      "title": "Expense create accepts unbounded values and lacks numeric/business validation",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 17,
+      "title": "Purchase order create/update trust client-controlled lifecycle status",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 18,
+      "title": "Unchecked tax arithmetic overflows on apply endpoint",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 19,
+      "title": "Mileage entries accept negative distance values",
+      "verdict": null,
+      "confidence": null
+    },
+    {
+      "i": 20,
+      "title": "Template publish writes overwrite tenant-scoped files using a name-derived path",
+      "verdict": null,
+      "confidence": null
+    }
+  ]
+}

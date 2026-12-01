@@ -363,11 +363,27 @@ Some providers restrict security tooling by model. A provider policy or safety b
 0 reports it as a refusal and not as an empty result:
 
 - The error names the provider, the model and the signal, then repeats what the provider said.
-- 0 does not retry it. 0 also does not move to another model on its own, not even one listed in `ZERO_LLM_FALLBACK`, because a different model would run your scan without you knowing.
+- 0 does not retry it. 0 also does not move to another model on its own, not even one listed in `ZERO_LLM_FALLBACK`, because a different model would run your scan without you knowing. You can ask for it explicitly, for a batched scan only: see [Re-run refused batches on a fallback model](#re-run-refused-batches-on-a-fallback-model).
 - In a batched scan, the batches the provider refused stay pending with the reason `refused by the model provider`. The coverage statement lists them as not reviewed and says that no findings from them means they did not run, not that the code is clean. The JSON `failure.cause` is `provider_refusal` and `coverage.refusedBatches` counts them.
 - The exit code is 1, with or without `--allow-partial`, so a CI job cannot take a refused scan for a clean one. `findings verify` and `findings fix` show the same message. A single-thread scan says the same on stderr and in the text report, and `--format json` carries a `refusal` object (`provider`, `model`, `signal`) next to `failure.cause`; see [the scan reference](/commands/#scan).
+- A batch also counts as refused when the model answers with a short refusal as its whole reply, started by the refusal (`I cannot assist ...`), after opening no file and recording no finding. A normal reply that reports nothing found, such as `I cannot review generated files; nothing to report`, is not a refusal.
 - An evaluation sheet written for a refused scan has the status `refused`, never zero findings read as a clean result.
 - In the console, a thread turn the provider refused shows a notice with the provider, the model and this advice, and no Retry button.
+
+### Re-run refused batches on a fallback model
+
+A batched scan can re-run the batches the provider refused on a model you name, in the same run:
+
+```bash
+0security scan ./app --budget 5 --fallback-model anthropic:claude-sonnet-4
+0security scan ./app --budget 5 --rerun-refused   # the first entry of ZERO_LLM_FALLBACK
+```
+
+- Nothing changes without one of these flags. `--fallback-model` takes `provider:model` or a bare model name (with `--provider`). `--rerun-refused` uses the first entry of `ZERO_LLM_FALLBACK`.
+- Only refused batches are re-run, each under its own batch number and with its own units. The context of those batches goes to the fallback provider, so choose it knowingly.
+- The re-run draws from what the first run left of `--budget` and never passes it. It does not start when less than one batch needs is left, or when the run already hit its budget, its time limit or was interrupted. A budget or time limit reached during the re-run is the reported stop cause.
+- A unit the fallback model reviews is reviewed in the ledger. The unit result log records the re-run as a further attempt of the same unit with the fallback model. `coverage.refusedRerun` in the JSON report counts the batches and units. Batches that are refused again, or not reached, stay not reviewed and keep the exit code and the no-findings warning above.
+- Without the flags, resume the scan with a model whose policy permits security review (`--resume`, `--model`, `--provider`).
 
 This is tested for the OpenAI and Codex signals above in the scan and the console. Claude on Bedrock is not tested: the guardrail signal is recognised from its documented text, but no refusal from a Bedrock-hosted Claude model has been checked.
 

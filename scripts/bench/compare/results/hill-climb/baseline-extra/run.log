@@ -1,0 +1,18 @@
+run   zero-model hard java-ledger-r4
+done  java-ledger-r4: partial, 644s, 18 findings kept, zero-model__hard__java-ledger-r4.json, found 9/10
+finished: 1 model runs, $0.467 reported, 10.7 min, 1 unit(s) not complete
+run   zero-model hard ts-workspace-r4
+done  ts-workspace-r4: partial, 709s, 25 findings kept, zero-model__hard__ts-workspace-r4.json, found 9/10
+finished: 1 model runs, $0.441 reported, 11.9 min, 1 unit(s) not complete
+run   zero-model hard java-ledger-r5
+done  java-ledger-r5: complete, 1023s, 20 findings kept, zero-model__hard__java-ledger-r5.json, found 9/10
+finished: 1 model runs, $0.373 reported, 17.2 min
+run   zero-model hard ts-workspace-r5
+done  ts-workspace-r5: partial, 852s, 27 findings kept, zero-model__hard__ts-workspace-r5.json, found 9/10
+finished: 1 model runs, $0.561 reported, 14.2 min, 1 unit(s) not complete
+run   zero-model hard java-ledger-r6
+done  java-ledger-r6: complete, 608s, 18 findings kept, zero-model__hard__java-ledger-r6.json, found 9/10
+finished: 1 model runs, $0.413 reported, 10.2 min
+run   zero-model hard ts-workspace-r6
+done  ts-workspace-r6: partial, 801s, 30 findings kept, zero-model__hard__ts-workspace-r6.json, found 8/10
+finished: 1 model runs, $0.613 reported, 13.4 min, 1 unit(s) not complete

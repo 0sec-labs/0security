@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { checkThreatModel, humanBlocks, pullRequestBody, REQUIRED_HEADINGS, runThreatModel, THREAT_MODEL_BRANCH, type ThreatModelDeps } from "../threat-model.js";
+import { checkThreatModel, defaultThreatModelDeps, humanBlocks, pullRequestBody, REQUIRED_HEADINGS, runThreatModel, THREAT_MODEL_BRANCH, type ThreatModelDeps } from "../threat-model.js";
 
 const dirs: string[] = [];
 const folder = () => { const dir = mkdtempSync(join(tmpdir(), "tm-test-")); dirs.push(dir); return dir; };
@@ -121,5 +121,69 @@ describe("0 threat-model", () => {
     await expect(runThreatModel(folder(), options({ computer: "x" }), deps)).rejects.toThrow(/local console/);
     await expect(runThreatModel(folder(), options({ budget: "0" }), deps)).rejects.toThrow(/--budget/);
     await expect(runThreatModel("/no/such/dir", options(), deps)).rejects.toThrow(/not a folder/);
+  });
+
+  describe("default output paths stay inside the folder", () => {
+    const secret = "outside file\n";
+    const outsideFile = () => { const out = folder(); const file = join(out, "target.md"); writeFileSync(file, secret); return { out, file }; };
+    const real = (deps: ThreatModelDeps): ThreatModelDeps => ({ ...deps, folderFiles: defaultThreatModelDeps.folderFiles });
+
+    it("writes normally through the real file helpers", async () => {
+      const dir = folder();
+      const { deps } = fakes(workspace => put(join(workspace, ".0", "threat-model.md"), good));
+      const outcome = await runThreatModel(dir, options(), real(deps));
+      expect(outcome).toMatchObject({ written: true, problems: [] });
+    });
+
+    it("refuses a .0 folder that is a link and leaves the file it points to alone", async () => {
+      const dir = folder(); const { out, file } = outsideFile();
+      symlinkSync(out, join(dir, ".0"));
+      const { deps, requests } = fakes(() => put(join(dir, ".0", "threat-model.md"), good));
+      await expect(runThreatModel(dir, options(), real(deps))).rejects.toThrow(/\.0 is a symbolic link/);
+      expect(readFileSync(file, "utf8")).toBe(secret);
+      expect(requests).toEqual([]);
+    });
+
+    it("refuses a threat-model file that is a link and leaves the file it points to alone", async () => {
+      const dir = folder(); const { file } = outsideFile();
+      mkdirSync(join(dir, ".0"));
+      symlinkSync(file, join(dir, ".0", "threat-model.md"));
+      const { deps, requests } = fakes(() => {});
+      await expect(runThreatModel(dir, options(), real(deps))).rejects.toThrow(/threat-model\.md is a symbolic link/);
+      expect(readFileSync(file, "utf8")).toBe(secret);
+      expect(requests).toEqual([]);
+    });
+
+    it("an explicit --output keeps its own behaviour when .0 is a link", async () => {
+      const dir = folder(); const { out } = outsideFile();
+      symlinkSync(out, join(dir, ".0"));
+      const { deps } = fakes(workspace => put(join(workspace, "THREAT_MODEL.md"), good));
+      const outcome = await runThreatModel(dir, options({ output: "THREAT_MODEL.md" }), real(deps));
+      expect(outcome.written).toBe(true);
+      expect(outcome.notices?.join(" ")).toMatch(/overview was skipped/);
+    });
+
+    it("with --pr refuses a link in the work tree", async () => {
+      const dir = folder(); const { out, file } = outsideFile();
+      const { deps, ghCalls } = fakes(() => {}, args => {
+        if (args[0] === "rev-parse" && args[1] === "--show-toplevel") return `${dir}\n`;
+        if (args[0] === "symbolic-ref") return "origin/main\n";
+        if (args[0] === "rev-parse" && args.includes("--quiet")) return new Error("no such ref");
+        if (args[0] === "worktree" && args[1] === "add") { mkdirSync(args[5]!, { recursive: true }); symlinkSync(out, join(args[5]!, ".0")); }
+        return "";
+      });
+      await expect(runThreatModel(dir, options({ pr: true }), real(deps))).rejects.toThrow(/\.0 is a symbolic link/);
+      expect(readFileSync(file, "utf8")).toBe(secret);
+      expect(ghCalls).toEqual([]);
+    });
+
+    it("never writes SECURITY.md through a link", async () => {
+      const dir = folder(); const { file } = outsideFile();
+      symlinkSync(file, join(dir, "SECURITY.md"));
+      const { deps } = fakes(workspace => put(join(workspace, ".0", "threat-model.md"), good));
+      await runThreatModel(dir, options(), real(deps));
+      expect(lstatSync(join(dir, "SECURITY.md")).isSymbolicLink()).toBe(true);
+      expect(readFileSync(file, "utf8")).toBe(secret);
+    });
   });
 });

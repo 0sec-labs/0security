@@ -1,0 +1,12 @@
+=== 22:05:57 hard java-ledger-r4 load: 7.39 27.28 79.44
+=== 22:16:41 done java-ledger-r4 exit 1 load: 14.79 37.88 60.77
+=== 22:16:41 hard ts-workspace-r4 load: 14.79 37.88 60.77
+=== 22:28:33 done ts-workspace-r4 exit 1 load: 147.80 96.79 74.48
+=== 22:28:33 hard java-ledger-r5 load: 147.80 96.79 74.48
+=== 22:45:45 done java-ledger-r5 exit 0 load: 123.49 116.86 110.46
+=== 22:45:45 hard ts-workspace-r5 load: 123.49 116.86 110.46
+=== 22:59:59 done ts-workspace-r5 exit 1 load: 172.73 165.69 146.78
+=== 22:59:59 hard java-ledger-r6 load: 172.73 165.69 146.78
+=== 23:10:09 done java-ledger-r6 exit 0 load: 153.35 148.69 147.07
+=== 23:10:09 hard ts-workspace-r6 load: 153.35 148.69 147.07
+=== 23:23:31 done ts-workspace-r6 exit 1 load: 126.95 142.96 145.79

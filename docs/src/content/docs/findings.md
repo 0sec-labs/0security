@@ -310,7 +310,7 @@ To make a scan weigh business logic and authorization, give it a reviewed threat
 | `-o, --output <file>` | Write the report to a file instead of stdout. |
 | `--fail-on <severity>` | Exit 1 when a finding is at or above this severity. |
 | `--passes <n>` | Scan up to 5 times and merge the findings (default 1). `--budget` is the total, split evenly between the passes. |
-| `--timeout <seconds>` | Cancel the scan after this long (default 3600) and print what was found. |
+| `--timeout <seconds>` | Cancel the scan after this long, used exactly as given, and print what was found. Default: one hour, or more for a scan of many batches (about two minutes per batch divided by `--concurrency`). |
 | `--model <model>` | Model for the scan (default `gpt-6-luna`). |
 | `--skill <id>` | Skill that holds the scan method (default `scan`). |
 | `--batches <mode>` | `auto` (default) reviews a large folder in batches, `on` always does, `off` keeps one thread. See [Large repositories](#large-repositories). |
@@ -347,9 +347,22 @@ More batches finish a large audit sooner only while the model provider keeps ans
 
 When the provider turns a request away with a rate limit, every request of the scan waits for the time it asked for, and a batch that still fails for that reason pauses all workers before the next batch starts. A batch that runs out of retries stays pending; `--resume` runs it again. The budget is one pool as with one batch at a time, but a running thread can pass its allowance by one more turn, so with many batches the total can pass `--budget` by a little. Use a spending limit at the provider for a hard cap.
 
-The console a scan starts for itself, and the workers it runs, belong to the scan. They run in their own process group. When the scan gets SIGINT, SIGTERM or SIGHUP, or exits, it sends SIGTERM to each group, sends SIGKILL to the whole group after 3 seconds if anything in it is still running (also after the console itself has exited), and exits with 130, 143 or 129 only when every group is empty. If a group is still not empty after 10 seconds, the scan kills it, prints the leftover group ids and exits anyway. A second signal skips the wait for SIGTERM and sends SIGKILL at once. A console started this way also stops by itself when the scan process disappears, for example after SIGKILL. On every way it can end (normal end, error, signal, hangup, orphan) it first stops the other processes in its group, SIGTERM then SIGKILL after 3 seconds, and does not exit until they are gone or 10 seconds have passed (it then names the leftover process ids on standard error). What was reviewed so far stays in the ledger; continue with `--resume`. A console you started yourself is not touched.
+The console a scan starts for itself, and the workers it runs, belong to the scan. They run in their own process group. When the scan gets SIGINT, SIGTERM or SIGHUP, or exits, it sends SIGTERM to each group, sends SIGKILL to the whole group after 3 seconds if anything in it is still running (also after the console itself has exited), and exits with 130, 143 or 129 only when every group is empty. A batched scan takes the first SIGINT or SIGTERM itself: it cancels its threads, writes the partial report with the status `interrupted`, stops the console, prints one `scan interrupted ... resume with: <command>` line and then exits with 130 or 143. If a group is still not empty after 10 seconds, the scan kills it, prints the leftover group ids and exits anyway. A second signal skips the wait for SIGTERM and sends SIGKILL at once. A console started this way also stops by itself when the scan process disappears, for example after SIGKILL. On every way it can end (normal end, error, signal, hangup, orphan) it first stops the other processes in its group, SIGTERM then SIGKILL after 3 seconds, and does not exit until they are gone or 10 seconds have passed (it then names the leftover process ids on standard error). What was reviewed so far stays in the ledger; continue with `--resume`. A console you started yourself is not touched.
 
 One scan runs in one process. To split an audit across machines today, scan one folder per machine and read the reports together. Two processes must not `--resume` the same scan: both would run the same batches, and they write one database file. The [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md) describes a shared mode.
+
+### Audit a very large codebase across machines
+
+One scan is one process, so a 60-million-line audit does not fit in one: the measured 693 s per 35,000 lines at concurrency 8 is about 14 days (arithmetic, not a measurement of a large codebase). There is no multi-worker mode yet. Until there is, split the work yourself:
+
+1. Pin one commit. Check it out on every worker, and note the `git rev-parse HEAD`.
+2. Cover the cheap part first. Review pull requests with `0security scan . --diff origin/main`, and run the pattern scanner over everything with `--prepass auto --scanner foxguard`. Neither needs a long model run.
+3. Choose the riskiest folders: internet-facing services, authentication, parsing, deserialization, code that handles money or secrets. Run `0security scan <folder> --plan` on each (no model call) to see its batches and a rough cost.
+4. Give every worker its own `HOME` (for example `HOME=/work/w1`) and its own folders, so no two processes share a findings database. Pass the model credentials to each worker. Run `0security scan <folder> --batches on --concurrency 4 --budget <usd> --format sarif -o w1.sarif`. Start with 4 and raise it only while no batch fails on a rate limit; workers on one provider account share one quota.
+5. Finish a stopped worker with `--resume latest` from the same `HOME`. Never run two processes against one `HOME` or one scan.
+6. Collect the SARIF files and read them as separate reports. [`findings import`](#import-findings-from-another-scanner) takes SARIF into one database; this was not tested with SARIF written by 0 itself. Each report states its own coverage; no report covers the whole codebase, and one flaw can be reported by two folders.
+
+Not built: one ledger shared by several workers, one coverage statement for the whole repository, and a ranking of folders by risk (the `--tiers` file lets you set a budget per folder by hand). See the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
 
 ### Large Java projects
 
@@ -432,7 +445,7 @@ The JSON report has `schemaVersion: 1` and these fields:
 - `warnings`: present when a scan found nothing and its tool calls never named some source files. It lists the files that were not opened. The status stays `complete`: the check reads the commands the model ran, so it can miss a file read by a method it does not recognise. Run the scan again, or use `--passes 2`.
 - `target`: the folder's name, or the git URL without credentials. It is the same on every machine.
 - With `--passes`: `passes` (asked for, finished, failed) and every pass's `threadIds`.
-- For each finding: `severity`, `category`, `location` (path relative to the scanned folder, with start and end line), `evidence`, and `foundInPasses` with `--passes`. `cvssScore` and `suggestedFix` appear when the scan gave them. `suggestedFix` has `replacement` (code for the cited lines) and `explanation` (up to 600 characters of plain advice on what to change and why); either can be absent, and reports from older scans have no `explanation`.
+- For each finding: `severity`, `category`, `location` (path relative to the scanned folder, with start and end line), `evidence`, `foundInPasses` with `--passes`, and with `--rescan` `foundInScans`, `scansTotal` and `rescanStatus`. `cvssScore` and `suggestedFix` appear when the scan gave them. `suggestedFix` has `replacement` (code for the cited lines) and `explanation` (up to 600 characters of plain advice on what to change and why); either can be absent, and reports from older scans have no `explanation`.
 
 A finding's `fingerprint` is a hash of its file and first line, so the same place in unchanged code keeps it from scan to scan. It is absent when the finding cites no location. A model does not cite exactly the same lines every run, so match findings between scans by file and nearby lines.
 

@@ -69,12 +69,16 @@ describe("0 config audit-export --with-proof", () => {
     }
   });
 
-  it("free exports are unchanged without a license", async () => {
+  it("the plain export needs the audit-export entitlement, which an audit-chain key does not carry", async () => {
     const { dbPath } = setup(3);
     const a = io();
     await runAuditExport({}, { dbPath, ...a.deps, ...lic(none), now });
-    expect(a.code).toBe(0);
-    expect(a.out).toHaveLength(3);
+    expect(a.code).toBe(2);
+    expect(a.err.join("\n")).toMatch(/Audit log export needs an enterprise license/);
+    const b = io();
+    await runAuditExport({}, { dbPath, ...b.deps, ...lic(full), now });
+    expect(b.code).toBe(2);
+    expect(b.err.join("\n")).toMatch(/does not include audit log export/);
   });
 });
 

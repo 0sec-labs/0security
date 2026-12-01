@@ -72,7 +72,7 @@ Set the key of the provider for your model (see [Models](/models/)). The default
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | required | Release of 0 to install, for example `0.41.0`. |
+| `version` | required | Release of 0 to install, for example `0.47.0`. |
 | `mode` | `scan` | `scan` reviews the code with a model. `sbom` checks dependencies (see [SBOM mode](#sbom-mode)). `agent-config` checks agent files (see [Check agent files](#check-agent-files)). `redteam` tests an agent (see [Red team an agent](#red-team-an-agent)). |
 | `target` | `.` | Folder to scan, relative to the workspace. It must stay inside the workspace. |
 | `diff-base` | the pull request's base branch | Git ref to compare with. Outside a pull request, empty scans the whole folder. |
@@ -190,6 +190,34 @@ Give the scan what another tool already found. It looks for other classes of bug
 ```
 
 `only-new` leaves matched findings out of the report and out of `fail-on`. Without it, every finding stays and carries its label.
+
+## Gate on new findings only (a baseline)
+
+SonarQube's quality gate on new code has a counterpart here: keep a SARIF report of the findings you accept today, and fail only on what a pull request adds. The triage statuses from `findings accept` and `findings suppress` live in a local database, which a fresh CI runner does not have. A SARIF file in the repository does carry over.
+
+1. On the main branch, write a full scan as SARIF and commit it, for example `.0/baseline.sarif`:
+
+   ```sh
+   0security scan . --format sarif -o .0/baseline.sarif
+   ```
+
+2. Read it from the base branch in the pull request job, never from the pull request, so a change cannot add its own finding to the baseline (see [Add your own rules](#add-your-own-rules)):
+
+   ```yaml
+         - uses: actions/checkout@v4
+           with:
+             ref: ${{ github.base_ref }}
+             path: base
+         - uses: actions/checkout@v4
+         - uses: 0sec-labs/0security@v0.47.0
+           with:
+             version: 0.47.0 # Pin the CLI
+             known-sarif: base/.0/baseline.sarif
+             only-new: true
+             fail-on: high
+   ```
+
+A finding matches the baseline when it is in the same file, within 5 lines and of the same kind of flaw. A refactor that moves code further than that makes the finding count as new, so refresh the baseline from time to time. Run the scan that writes the baseline without `only-new`, or the matched findings are missing from it. A model finds a slightly different set on each run, so the baseline does not list every flaw that exists. It lists the ones the earlier scan found.
 
 ## SBOM mode
 
@@ -531,7 +559,7 @@ The scan runs a model agent over the pull request's code, and the text in that c
 0security findings upload scan.json --to bitbucket-cloud --repo workspace/repo
 ```
 
-- With `BITBUCKET_TOKEN` set, the command sends the report and its annotations. Without it, it prints the payload (the report body and the annotation batches) so a CI step can send it. `--print` prints even when the token is set. The token is sent only in the `Authorization` header and is never written to a log.
+- With `BITBUCKET_TOKEN` set, the command sends the report and its annotations. Without it, it prints the payload (the report body and the annotation batches) so a CI step can send it. `--print` prints even when the token is set. This is how you preview an upload: Bitbucket has no `--dry-run` (that option belongs to the Jira upload), so run it without a token or with `--print` and read what would be sent. The token is sent only in the `Authorization` header and is never written to a log.
 - Cloud sends `PUT /2.0/repositories/{workspace}/{repo}/commit/{commit}/reports/{reportId}`, then `POST .../annotations` with at most 100 annotations per request. Data Center sends `PUT {url}/rest/insights/latest/projects/{project}/repos/{repo}/commits/{commit}/reports/{key}`, then `POST .../annotations`.
 - Pass the Data Center server with `--url` or `BITBUCKET_URL`, and the repository as `PROJECT/repo`. The command refuses to send the token to a plain `http://` URL unless the host is this machine; pass `--allow-insecure-http` only on a network you trust. Cloud reads `BITBUCKET_WORKSPACE`, `BITBUCKET_REPO_SLUG` and `BITBUCKET_COMMIT` in Pipelines.
 - The report states the scan's own totals (total, by severity, dismissed, merged and without a location: see [How findings are counted](/findings/#how-findings-are-counted)) and does not deduplicate again; a finding without a file and line is counted but not annotated. A report holds at most 1000 annotations; the most severe are kept and the count of the rest is printed and written into the report details.

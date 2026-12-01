@@ -22,8 +22,8 @@ description: Settings, environment variables, telemetry, updates and the securit
 
 | Value | Meaning |
 | --- | --- |
-| `local` | Default. Helpers, browser and shell run on your computer. |
-| `smolvm` | Everything runs inside a local Kali VM (the workbench). |
+| `local` | Default. Helpers, browser and shell run on your computer. Model credentials resolve in-process on the host. |
+| `smolvm` | Everything runs inside a local Kali VM (the workbench). Model requests go through the host provider broker; the guest holds only a placeholder, never the real key. |
 
 On Linux, `smolvm` means the [Linux microVM profile](/linux-microvm/): offline verification in a KVM guest. It does not move the agent into the guest, so it refuses sessions and scans instead of running them on the host.
 

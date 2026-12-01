@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { createWorkbenchProviderBroker, isAdmittedSmolvmWorkbench } from "@0/engine";
+import { createWorkbenchProviderBroker, isAdmittedSmolvmWorkbench, isWorkbenchBrokerProvider } from "@0/engine";
 import type { ConsoleRuntime, ConsoleSession, ConsoleSessionConfig } from "@0/engine";
 import { findingSchema, type ConsoleExecutionSnapshot, type Finding } from "@0/engine/shared";
 import { osecDB } from "@0/engine/storage";
@@ -43,12 +43,13 @@ export function createIsolatedConsoleSession(
   const runtime = config.runtime as Partial<ConsoleRuntime>;
   const provider = runtime.resolvedProvider?.();
   const model = runtime.resolvedModel?.() ?? config.costModel;
-  if (provider !== "chatgpt-codex" || !model) throw new Error("The isolated console currently requires the brokered chatgpt-codex provider and an explicit resolved model. Host fallback is refused.");
-  if (!workbench.providers.includes(provider)) throw new Error("The selected provider is not granted to this workbench. Configure an explicit chatgpt-codex provider grant.");
+  if (!provider || !isWorkbenchBrokerProvider(provider) || !model) throw new Error("The isolated console requires a brokered provider and an explicit resolved model. Host fallback is refused.");
+  if (!workbench.providers.includes(provider)) throw new Error("The selected provider is not granted to this workbench. Configure an explicit host-brokered provider grant.");
   const routing = runtime.modelSelection?.();
   const models = [...new Set([model, ...Object.values(routing?.agentModels ?? {}).filter(value => value !== "auto")])];
-  if (!runtime.workbenchCredentialResolver) throw new Error("The selected runtime cannot bind its account to the host provider broker.");
-  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver() });
+  if (!runtime.workbenchCredentialResolver || !runtime.workbenchBrokerRoute) throw new Error("The selected runtime cannot bind its account to the host provider broker.");
+  const route = runtime.workbenchBrokerRoute();
+  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi });
   const { runtime: _runtime, ...guestConfig } = config;
   const approvedWorkspace = realpathSync(workbench.workspaceRoot ?? options.workspaceRoot ?? config.workspaceRoot ?? process.cwd());
   const scanId = config.scanId ?? `console-${randomUUID()}`;

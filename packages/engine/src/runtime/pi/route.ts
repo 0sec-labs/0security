@@ -62,8 +62,8 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     throw new PiRouteError("pi-ai runtime does not support cyber access programs (OpenAI Responses account headers)");
   }
   if (resolveWorkbenchProviderProxy(env)) {
-    // The workbench broker only relays chatgpt-codex (subscription OAuth), which pi-ai does not serve here.
-    throw new PiRouteError("pi-ai runtime does not support the workbench provider proxy (chatgpt-codex relay)");
+    // Guest inference is host-brokered; pi-ai does not own that relay path.
+    throw new PiRouteError("pi-ai runtime does not support the workbench provider proxy");
   }
   const requestedProvider = config.provider ?? (envString(env, "ZERO_SELECTED_PROVIDER") as ApiProvider | "google" | undefined);
   if (requestedProvider === "google") {

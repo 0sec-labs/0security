@@ -130,6 +130,16 @@ subscription logins, write operations and identity/network tools need their
 existing independent authorization; installing a binary does not grant those
 capabilities. Runtime and broker implementations own these controls.
 
+`executionProfile` chooses where the agent runs (`local` or `smolvm`); it does
+not choose the model. With `smolvm`, CLI and console launches use the host
+`workbench-provider-broker`: the guest sends `{provider, model, body}` with a
+non-secret placeholder, and the host injects auth only at the allowed model
+host. That covers ChatGPT Codex OAuth and the key-based providers listed by
+`doctor workbench providers`. The in-process / remote ChatGPT Codex provider
+relay uses the same broker. With `local` (the default), and for pi-ai without a
+workbench proxy, keys resolve in-process on the host. `chatgpt-plan` (SIWC) and
+Bedrock (AWS SDK credential chain) stay off this relay and are never brokered.
+
 ## Qualification status
 
 Source tests qualify profile selection, immutable Kali reference validation,

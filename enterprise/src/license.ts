@@ -37,6 +37,8 @@ export const FEATURE_REGISTRY = [
   { name: "ticket-sync", label: "ticket sync", gates: "Syncing findings to the customer ticket tracker.", honouredBy: ["hub"], limits: ["ticketSyncsPerMonth"] },
   { name: "evidence-countersign", label: "evidence countersigning", gates: "Hosted countersignature on evidence bundles.", honouredBy: ["hub"], limits: [] },
   { name: "brain", label: "hosted attack generation", gates: "Calls to the hosted attack-generation service.", honouredBy: ["brain"], limits: ["callsPerDay", "callsPerWindow", "brainCallsPerMonth", "maxBodyBytes", "nextMoveMaxBodyBytes"] },
+  { name: "audit-export", label: "audit log export", gates: "Audit log export as NDJSON, CEF or syslog (the audit export command). Verifying a log or an export stays free.", honouredBy: ["cli"], limits: [] },
+  { name: "siem-push", label: "the SIEM push", gates: "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.", honouredBy: ["cli"], limits: [] },
 ] as const;
 
 export type EnterpriseFeature = (typeof FEATURE_REGISTRY)[number]["name"];
@@ -504,9 +506,9 @@ export function formatLicenseStatus(status: LicenseStatus): string[] {
 
 /**
  * Accounts the free edition holds in a team workspace, whatever the sign-in method. One constant: the free
- * tier size is an operator decision and changes here only (the docs say "one account" in prose).
+ * tier size is an operator decision and changes here only (the docs say "up to 5 accounts" in prose).
  */
-export const FREE_TEAM_SEATS = 1;
+export const FREE_TEAM_SEATS: number = 5;
 
 export interface TeamSeats {
   /** Accounts that may be active at once. */
@@ -543,7 +545,7 @@ export function seatDenial(used: number, seats: TeamSeats): string | null {
     const grace = seats.state === "grace" ? ` Your license is in its grace period until ${seats.graceEndsAt?.slice(0, 10)}; renew it so the seats stay.` : "";
     return `This workspace has used all ${seats.allowed} ${seats.allowed === 1 ? "seat" : "seats"} of your 0security enterprise license. Ask for more seats at ${ENTERPRISE_URL}.${grace} Existing accounts keep working.`;
   }
-  const cap = FREE_TEAM_SEATS === 1 ? "one account" : `${FREE_TEAM_SEATS} accounts`;
+  const cap = `up to ${FREE_TEAM_SEATS} ${FREE_TEAM_SEATS === 1 ? "account" : "accounts"}`;
   const lapsed = seats.state === "expired" ? " Your license has expired, so the free number applies; renew it to get your seats back." : seats.state === "invalid" ? " The license key set for this server is not valid, so the free number applies." : "";
-  return `The free team server has ${cap}. More accounts need an enterprise license that includes the \`rbac\` feature. See https://docs.0.security/server-mode/#free-and-paid for how to get a trial key, or ${ENTERPRISE_URL}.${lapsed} Existing accounts keep working.`;
+  return `The free team server holds ${cap}. More accounts need an enterprise license that includes the \`rbac\` feature. See https://docs.0.security/server-mode/#free-and-paid for how to get a trial key, or ${ENTERPRISE_URL}.${lapsed} Existing accounts keep working.`;
 }

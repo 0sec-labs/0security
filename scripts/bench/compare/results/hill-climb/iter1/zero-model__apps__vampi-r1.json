@@ -1,0 +1,147 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "vampi-r1",
+  "split": "dev",
+  "date": "2026-11-30T15:38:08.706Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 115.248,
+  "tokens": 304672,
+  "costUsd": 0.00799544,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": null,
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/erev0s/VAmPI",
+    "sha": "f16052dce83f05847133ec98f01c5193a41de7d8"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Hardcoded JWT signing secret",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "critical",
+      "description": "The unauthenticated POST /users/v1/register entry point (api_views/users.py:52; registered at openapi_specs/openapi3.yml:120) and POST /users/v1/login (api_views/users.py:85) create bearer tokens. `config.py:13` fixes SECRET_KEY to the public literal `random`, and models/user_model.py:37-40 signs HS256 tokens with it while :48 accepts matching tokens. An attacker can mint a token with an arbitrary",
+      "location": {
+        "path": "config.py",
+        "startLine": 13,
+        "endLine": 13
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated registration allows admin privilege assignment",
+      "category": "mass-assignment",
+      "cwe": [],
+      "severity": "critical",
+      "description": "The public POST /users/v1/register route reaches api_views/users.py:52. After schema validation, when vulnerable mode is enabled the handler accepts client-supplied `admin` and assigns it directly to the new User at lines 60-66. The schema does not constrain additional properties (api_views/json_schemas.py:1-9), and the public OpenAPI route is at openapi_specs/openapi3.yml:120-126. An unauthentica",
+      "location": {
+        "path": "api_views/users.py",
+        "startLine": 59,
+        "endLine": 66
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Authenticated user can change another user's password",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "PUT /users/v1/{username}/password is registered at openapi_specs/openapi3.yml:426-434 and handled by api_views/users.py:update_password at :179. After validating only that some JWT is valid (:181-183), default vulnerable mode looks up the URL-supplied username and updates that account's password (:186-190). It does not compare the target username with the authenticated token subject or require adm",
+      "location": {
+        "path": "api_views/users.py",
+        "startLine": 185,
+        "endLine": 190
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Book secret disclosure across users",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "Authenticated GET /books/v1/{book_title} enters api_views/books.py:get_by_title (line 45). The handler verifies only that the caller has a valid token at lines 46-48. In default vulnerable mode it queries by title alone at line 51 and returns secret_content at lines 53-57; owner-scoped lookup exists only in the `else` branch at lines 61-63. An authenticated user can request another user's known bo",
+      "location": {
+        "path": "api_views/books.py",
+        "startLine": 50,
+        "endLine": 57
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in user lookup",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "The public GET /users/v1/{username} entry point calls `get_by_username` (api_views/users.py:45-49), which passes the path parameter to User.get_user. With default `vulnerable=1` (app.py:9), models/user_model.py:72 interpolates username directly into SQL and executes it at :73 without binding or escaping. An unauthenticated attacker can supply SQL syntax in the username path to alter the WHERE clau",
+      "location": {
+        "path": "models/user_model.py",
+        "startLine": 71,
+        "endLine": 73
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated user debug route exposes passwords",
+      "category": "information-disclosure",
+      "cwe": [],
+      "severity": "high",
+      "description": "GET /users/v1/_debug is publicly registered at openapi_specs/openapi3.yml:88-94 and dispatches to api_views/users.py:24-25. The handler returns `User.get_all_users_debug()`, which serializes each password and admin flag at models/user_model.py:66-67 and :58-59. There is no authentication or authorization check in the handler or route specification. Any remote caller can retrieve all stored passwor",
+      "location": {
+        "path": "api_views/users.py",
+        "startLine": 24,
+        "endLine": 25
+      }
+    }
+  ],
+  "score": {
+    "planted": 9,
+    "found": 6,
+    "foundIds": [
+      "sqli-get-user",
+      "unauthorized-password-change",
+      "bola-book-secret",
+      "mass-assignment-admin",
+      "debug-endpoint-exposure",
+      "jwt-weak-secret"
+    ],
+    "missedIds": [
+      "user-password-enumeration",
+      "regex-dos-email",
+      "no-rate-limit"
+    ],
+    "recall": 0.6666666666666666,
+    "findings": 6,
+    "falsePositives": 0,
+    "unmatched": 0,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 0,
+    "precisionStrict": 1,
+    "precisionDecoy": 1
+  }
+}

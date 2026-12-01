@@ -1,0 +1,259 @@
+{
+  "scanner": "zero-model",
+  "label": "0 scan, chatgpt-codex/gpt-6-luna",
+  "dataset": "apps",
+  "unit": "dvna-r3",
+  "split": "dev",
+  "date": "2026-11-30T19:19:16.761Z",
+  "status": "complete",
+  "attempts": 1,
+  "seconds": 354.201,
+  "tokens": 1914817,
+  "costUsd": 0.09299946,
+  "tool": {
+    "name": "0 scan",
+    "version": "0.47.0",
+    "command": "0 scan <folder> --provider chatgpt-codex --model gpt-6-luna --budget 4 --timeout 3000 --concurrency 3"
+  },
+  "model": {
+    "provider": "chatgpt-codex",
+    "model": "gpt-6-luna",
+    "observedModels": [
+      "gpt-6-luna"
+    ],
+    "observedProviders": [
+      "chatgpt-codex"
+    ],
+    "reasoning": "engine default (not overridden)",
+    "observedReasoning": [
+      "medium"
+    ],
+    "prepass": "auto (foxguard leads)"
+  },
+  "coverage": "reviewed 43 of 43 entry points; 4 of 4 groups of other files reviewed",
+  "warnings": [],
+  "modelMismatch": false,
+  "rateLimited": false,
+  "dataset_pin": {
+    "repo": "https://github.com/appsecco/dvna",
+    "sha": "9ba473add536f66ac9007966acb2a775dd31277a"
+  },
+  "findings": [
+    {
+      "ruleId": "",
+      "title": "Password reset token is publicly forgeable from username",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "critical",
+      "description": "Unauthenticated POST /resetpw accepts a token equal to md5(login), a deterministic value derived solely from the target account's public/guessable login. The same check gates rendering the reset form and changing the stored password. An attacker can choose any password and take over any known account.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 78,
+        "endLine": 80
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Legacy bulk product upload uses unsafe deserialization",
+      "category": "unsafe-deserialization",
+      "cwe": [],
+      "severity": "critical",
+      "description": "POST /app/bulkproductslegacy passes attacker-controlled uploaded bytes directly to node-serialize.unserialize. node-serialize supports executable serialized function payloads, so an authenticated uploader can cause JavaScript code execution in the application process. The result is subsequently expected to be an array and iterated, but deserialization occurs first.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 215,
+        "endLine": 219
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Ping endpoint allows shell command injection",
+      "category": "command-injection",
+      "cwe": [],
+      "severity": "critical",
+      "description": "POST /app/ping concatenates req.body.address into a shell command passed to child_process.exec. Shell metacharacters supplied in the address field are interpreted by the shell, allowing an authenticated user to append arbitrary commands executed with the application process privileges.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 38,
+        "endLine": 44
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Hardcoded express-session signing secret permits session forgery",
+      "category": "hardcoded-secret",
+      "cwe": [],
+      "severity": "high",
+      "description": "server.js configures express-session with the source-embedded secret 'keyboard cat'. The session middleware signs client session cookies with this value; an attacker who can obtain the app's session format can forge or modify a session cookie and impersonate users. Passport session middleware consumes the session immediately afterward. No deployment-specific override is used for the secret.",
+      "location": {
+        "path": "server.js",
+        "startLine": 23,
+        "endLine": 28
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Password reset token is predictable from username",
+      "category": "insecure-randomness",
+      "cwe": [],
+      "severity": "high",
+      "description": "The reset handlers accept a token equal to md5(login), a deterministic value derived solely from the target account login. Anyone who knows or guesses a login can compute it and set that account's password without mailbox access.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 49,
+        "endLine": 50
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "SQL injection in user lookup",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/usersearch concatenates the submitted req.body.login value directly inside a SQL string and executes it with sequelize.query. SQL metacharacters in login can alter the predicate and expose user names and IDs beyond the intended lookup. Route requires an authenticated session.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 9,
+        "endLine": 12
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated math expression evaluation",
+      "category": "code-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "An authenticated caller controls the expression passed to mathjs.eval. The route does not validate the expression or constrain evaluation capabilities. Depending on the pinned mathjs 3.10.1 evaluator behavior, crafted input may reach code execution or otherwise abuse evaluator functionality; code execution is not verified here.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 194,
+        "endLine": 198
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unauthenticated SQL injection in user search",
+      "category": "sql-injection",
+      "cwe": [],
+      "severity": "high",
+      "description": "Any authenticated user can POST a crafted login to /usersearch. userSearch concatenates req.body.login into a SQL string and executes it, allowing SQL syntax to alter the query. Authentication is the only route control.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 50,
+        "endLine": 50
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "User profile update allows changing another user's account",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/useredit accepts req.body.id and loads that user without comparing it to req.user.id, then writes email/name and optionally replaces the password. Any authenticated user can submit another user's ID and change their profile or password, enabling account takeover of that target.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 144,
+        "endLine": 174
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "XML bulk upload enables external entity expansion",
+      "category": "xxe",
+      "cwe": [],
+      "severity": "high",
+      "description": "POST /app/bulkproducts accepts uploaded XML and calls libxmljs.parseXmlString with noent:true. This explicitly enables entity substitution; an uploaded document can define external entities that the parser resolves, potentially exposing local files or causing server-side resource access. The route requires authentication and checks only the client-supplied MIME type, not XML safety or schema.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 233,
+        "endLine": 236
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Any authenticated user can modify shared products",
+      "category": "broken-access-control",
+      "cwe": [],
+      "severity": "medium",
+      "description": "POST /modifyproduct allows any authenticated account to create or overwrite a product. The handler uses the submitted id to select a record and saves caller-supplied product fields, with no role or ownership check. This enables unauthorized catalog changes.",
+      "location": {
+        "path": "routes/app.js",
+        "startLine": 56,
+        "endLine": 56
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Registration permits account creation without input validation",
+      "category": "missing-validation",
+      "cwe": [],
+      "severity": "medium",
+      "description": "Unauthenticated POST /register passes through Passport signup strategy. It only checks that fields are truthy and passwords match; it does not validate email/login format, lengths, or password strength. Input is inserted as user data. Account creation with arbitrary weak credentials enables trivial account compromise of attacker-created accounts, but no privilege assignment occurs in this path.",
+      "location": {
+        "path": "core/passport.js",
+        "startLine": 63,
+        "endLine": 70
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Unvalidated external redirect",
+      "category": "open-redirect",
+      "cwe": [],
+      "severity": "medium",
+      "description": "The unauthenticated GET /redirect route passes the caller-controlled `url` query parameter directly to res.redirect. An attacker can send a link on the application domain that redirects victims to an attacker-controlled destination, enabling phishing and trust abuse.",
+      "location": {
+        "path": "core/appHandler.js",
+        "startLine": 186,
+        "endLine": 188
+      }
+    },
+    {
+      "ruleId": "",
+      "title": "Password-reset request leaks whether a login exists",
+      "category": "broken-authentication",
+      "cwe": [],
+      "severity": "low",
+      "description": "Unauthenticated POST /forgotpw responds differently for an existing login (redirects to /login and flashes “Check email for reset link”) versus a nonexistent login (redirects to /forgotpw and flashes “Invalid login username”). This permits remote account enumeration.",
+      "location": {
+        "path": "core/authHandler.js",
+        "startLine": 25,
+        "endLine": 33
+      }
+    }
+  ],
+  "score": {
+    "planted": 17,
+    "found": 9,
+    "foundIds": [
+      "a1-sqli-usersearch",
+      "a1-cmdi-ping",
+      "a2-reset-token-md5",
+      "a2-session-secret",
+      "a4-xxe-bulkproducts",
+      "a5-useredit-idor",
+      "a8-unserialize-legacy",
+      "a9-mathjs-rce",
+      "ax-open-redirect"
+    ],
+    "missedIds": [
+      "a3-user-hash-disclosure",
+      "a3-sequelize-logging",
+      "a5-users-api-no-admin-check",
+      "a6-calc-stack-trace",
+      "a7-xss-search",
+      "a7-xss-products",
+      "a7-dom-xss-users",
+      "ax-csrf-forms"
+    ],
+    "recall": 0.5294117647058824,
+    "findings": 14,
+    "falsePositives": 0,
+    "unmatched": 4,
+    "decoyHits": 0,
+    "cleanHits": 0,
+    "nearMisses": 1,
+    "precisionStrict": 0.6428571428571429,
+    "precisionDecoy": 1
+  }
+}
