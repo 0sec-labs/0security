@@ -10,7 +10,7 @@
  * - `--triage-min 0` skips nothing.
  * The model call is a function (`TriageModel`) so the stage is tested without a model.
  */
-import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { Batch, InventoryUnit } from "@0/engine";
 import { neutraliseDelimiters } from "@0/engine/shared";
@@ -99,30 +99,51 @@ function insideFolder(folder: string, relative: string): string | undefined {
   } catch { return undefined; }
 }
 
-/** Whether every file of the unit resolves inside the folder. A unit that fails this sends no size and no text, and is never skipped. */
-export const unitReadable = (unit: InventoryUnit, folder: string): boolean => (unit.files ?? [unit.path]).every(file => insideFolder(folder, file) !== undefined);
-
-function headOf(real: string, startLine: number | undefined): { head: string; size: number } {
+/**
+ * Open a file of the folder for reading, or undefined. The path is resolved inside the folder, opened without following a final
+ * symlink, and then resolved again and compared with what was opened (same device and inode), so a file swapped for a link out of
+ * the folder between the check and the open is refused before anything is read.
+ */
+function openInside(folder: string, relative: string): { fd: number; size: number } | undefined {
+  const real = insideFolder(folder, relative);
+  if (real === undefined) return undefined;
+  let fd: number | undefined;
   try {
-    const fd = openSync(real, "r");
-    try {
-      const { size } = fstatSync(fd);
-      const buffer = Buffer.alloc(Math.min(size, MAX_READ_BYTES));
-      const read = readSync(fd, buffer, 0, buffer.length, 0);
-      const lines = buffer.subarray(0, read).toString("utf8").split("\n");
-      const from = Math.max(0, (startLine ?? 1) - 1);
-      return { head: lines.slice(from, from + HEAD_LINES).map(line => line.trim()).filter(Boolean).join("\n"), size };
-    } finally { closeSync(fd); }
-  } catch { return { head: "", size: 0 }; }
+    fd = openSync(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const opened = fstatSync(fd);
+    const again = insideFolder(folder, relative);
+    const now = again === undefined ? undefined : statSync(again);
+    if (!opened.isFile() || !now || now.ino !== opened.ino || now.dev !== opened.dev) { closeSync(fd); return undefined; }
+    return { fd, size: opened.size };
+  } catch { if (fd !== undefined) try { closeSync(fd); } catch { /* already closed */ } return undefined; }
+}
+
+/** Whether every file of the unit resolves inside the folder. A unit that fails this sends no size and no text, and is never skipped. */
+export const unitReadable = (unit: InventoryUnit, folder: string): boolean => (unit.files ?? [unit.path]).every(file => { const open = openInside(folder, file); if (open) closeSync(open.fd); return open !== undefined; });
+
+function headOf(opened: { fd: number; size: number }, startLine: number | undefined): string {
+  try {
+    const buffer = Buffer.alloc(Math.min(opened.size, MAX_READ_BYTES));
+    const read = readSync(opened.fd, buffer, 0, buffer.length, 0);
+    const lines = buffer.subarray(0, read).toString("utf8").split("\n");
+    const from = Math.max(0, (startLine ?? 1) - 1);
+    return lines.slice(from, from + HEAD_LINES).map(line => line.trim()).filter(Boolean).join("\n");
+  } catch { return ""; }
 }
 
 /** One unit as the model sees it, trimmed to the hard cap. The repository's text is untrusted: it is neutralised, then cut. A unit with a file outside the folder gets its header only, with no size or text. */
 export function unitText(index: number, unit: InventoryUnit, folder: string, leads: readonly TriageLead[]): string {
   const files = unit.files ?? [unit.path];
-  const reals = files.map(file => insideFolder(folder, file));
-  const readable = reals.every(real => real !== undefined);
-  const first = readable && reals[0] ? headOf(reals[0], unit.startLine) : { head: "", size: 0 };
-  const size = !readable ? undefined : files.length === 1 ? first.size : reals.reduce((sum, real) => sum + (real ? statSync(real).size : 0), 0);
+  const opened = files.map(file => openInside(folder, file));
+  const readable = opened.every(open => open !== undefined);
+  let head = "";
+  let size: number | undefined;
+  if (readable) {
+    size = opened.reduce((sum, open) => sum + open!.size, 0);
+    head = headOf(opened[0]!, unit.startLine);
+  }
+  for (const open of opened) if (open) try { closeSync(open.fd); } catch { /* already closed */ }
+  const first = { head };
   const own = leads.filter(lead => lead.path !== undefined && files.includes(lead.path)).slice(0, MAX_LEADS_PER_UNIT);
   const raw = [
     `u${index} kind=${unit.kind} path=${unit.path}${unit.startLine ? `:${unit.startLine}` : ""}${unit.name ? ` name=${unit.name.replace(/\s+/g, " ").slice(0, 80)}` : ""} files=${files.length}${size === undefined ? " path not readable" : ` bytes=${size}`}`,
