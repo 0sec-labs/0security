@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { type RuntimeResult, type NativeContentBlock } from "../types.js";
 import { type WireBlock } from "../prompt-cache.js";
 
@@ -12,6 +13,16 @@ export const NATIVE_COMPLETION_TOKEN_LIMIT = 8192;
 export const MAX_COMPLETION_TOKEN_LIMIT = 131_072;
 
 const warnedInvalidCompletionLimits = new Set<string>();
+const completionCap = new AsyncLocalStorage<number>();
+
+/**
+ * Run `fn` (and everything it awaits) with a tighter output cap than the runtime's own: every request it makes asks the
+ * provider for at most `cap` tokens. The cap can only lower the limit. For a caller that must bound the cost of one call.
+ */
+export function withCompletionCap<T>(cap: number, fn: () => T): T {
+  if (!Number.isSafeInteger(cap) || cap < 1) throw new Error("A completion cap is a positive whole number of tokens.");
+  return completionCap.run(cap, fn);
+}
 
 /**
  * Effective completion-token cap. Read per call so `config.env` overrides and
@@ -34,7 +45,8 @@ export function completionTokenLimit(env: Readonly<Record<string, string | undef
     }
   }
   if (modelMax !== undefined && Number.isSafeInteger(modelMax) && modelMax > 0) limit = Math.min(limit, modelMax);
-  return limit;
+  const scoped = completionCap.getStore();
+  return scoped === undefined ? limit : Math.min(limit, scoped);
 }
 
 /** Test hook: forget which warnings were already emitted. */

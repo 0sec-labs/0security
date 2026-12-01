@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { planBatchedScan } from "./scan-batched.js";
 import { runBatches, type BatchOutcome } from "./scan-batches.js";
+import { orderBatches, recordSkips, type TriageDecision } from "./scan-triage.js";
 import { mergeScanFindings, rescanPlan, selectRescanUnits, validateRescan } from "./scan-rescan.js";
 import { scanJson, toScanReport, type ScanOutcome } from "./scan-report.js";
 import { unitEvidence, unitRecord } from "./scan-unit-results.js";
@@ -39,6 +40,17 @@ describe("unit results from runBatches", () => {
     await runBatches({ batches: [toBatches(units)[1]!], ledger, scanId: scan.id, budgetUsd: 5, deadline: Infinity, concurrency: 1, record: unitRecord("model-b", {}), run: async () => ok("t3", [finding("f3", "lib/c.js", 3)]) });
     expect(ledger.unitResults(scan.id).slice(0, 3)).toEqual(JSON.parse(before));
     expect(ledger.unitResults(scan.id, "u3").map(row => [row.attempt, row.model, row.outcome])).toEqual([[1, "model-a", "failed"], [2, "model-b", "reviewed"]]);
+    ledger.close();
+  });
+
+  it("writes no result row for a unit triage skipped: it stays skipped in the ledger, with its score and model", async () => {
+    const ledger = new CoverageLedger(join(tmp(), "db.sqlite"));
+    const scan = ledger.createScan({ folder: "/r", label: "r", batchSize: 8, budgetUsd: 5 }, units);
+    const decisions: TriageDecision[] = [{ unitId: "u2", kind: "http-route", path: "b.js", score: 0, model: "cheap", skipped: true }, { unitId: "u1", kind: "http-route", path: "a.js", score: 3, model: "cheap", skipped: false }, { unitId: "u3", kind: "exec", path: "lib/c.js", score: 2, model: "cheap", skipped: false }];
+    recordSkips(ledger, scan.id, decisions, 1);
+    await runBatches({ batches: orderBatches(toBatches(units), decisions), ledger, scanId: scan.id, budgetUsd: 5, deadline: Infinity, concurrency: 1, record: unitRecord("m", {}), run: async () => ok("t", []) });
+    expect(ledger.unitResults(scan.id).map(row => row.unitId).sort()).toEqual(["u1", "u3"]);
+    expect(ledger.units(scan.id).find(unit => unit.unitId === "u2")).toMatchObject({ status: "skipped", reason: expect.stringContaining("model cheap") });
     ledger.close();
   });
 
