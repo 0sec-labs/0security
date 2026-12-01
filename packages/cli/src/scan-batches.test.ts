@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchBudget, BATCH_CONCURRENCY_CEILING, CEILING_REASON, defaultBatchCeiling, DEFAULT_MAX_BATCH_CONCURRENCY, isRetryable, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, retryDelayMs, runBatches, type BatchOutcome, type LedgerPort } from "./scan-batches.js";
+import { TOO_SMALL_REASON, batchBudget, BATCH_CONCURRENCY_CEILING, CEILING_REASON, defaultBatchCeiling, DEFAULT_MAX_BATCH_CONCURRENCY, isRetryable, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, retryDelayMs, runBatches, type BatchOutcome, type LedgerPort } from "./scan-batches.js";
 
 const batches = (count: number) => Array.from({ length: count }, (_, index) => ({ index, units: [{ id: `u${index}`, kind: "http-route" as const, path: `f${index}.js`, startLine: 1 }] }));
 const ok = (cost = 0.1): BatchOutcome => ({ threadId: "t", reviewed: true, costUsd: cost, budgetExhausted: false, timedOut: false, failed: false });
@@ -270,6 +270,47 @@ describe("the ceiling bounds a batch over all its attempts", () => {
     expect(result.spentUsd).toBeLessThanOrEqual(2.1);
     expect(result.stopped === "budget" || result.stopped === "thread failed").toBe(true);
     expect(result.perBatch.every(item => (item.spentUsd ?? 0) <= 1.4 + 1e-9)).toBe(true);
+  });
+});
+
+describe("the caller's caps win over the internal floor", () => {
+  const common = { scanId: "s", deadline: Infinity, concurrency: 1, sleep: async () => {}, random: () => 0.5 };
+
+  it("a budget of 0.50 with a floor of 1.00 never spends above 0.50 and says so with the flags", async () => {
+    const { port, marks } = ledger();
+    const lines: string[] = [];
+    let calls = 0;
+    const result = await runBatches({ ...common, batches: batches(3), ledger: port, budgetUsd: 0.5, minBatchUsd: 1, log: line => lines.push(line), run: async () => { calls++; return ok(0.4); } });
+    expect(calls).toBe(0);
+    expect(result.spentUsd).toBe(0);
+    expect(result.tooSmall).toEqual({ batches: [1, 2, 3], capUsd: 0.5, floorUsd: 1 });
+    expect(marks.map(([, status, reason]) => `${status}:${reason}`)).toEqual(Array(3).fill(`pending:${TOO_SMALL_REASON}`));
+    expect(lines[0]).toBe("batch 1 of 3: not reviewed (budget too small for a batch: each batch may spend at most $0.5 (--budget $0.5) but needs at least $1; raise --budget or --batch-ceiling)");
+  });
+
+  it("--batch-ceiling 0.20 with a floor of 0.40 never lets a batch spend above 0.20 (no batch runs) and names both flags", async () => {
+    const { port } = ledger();
+    const lines: string[] = [];
+    const given: number[] = [];
+    const result = await runBatches({ ...common, batches: batches(2), ledger: port, budgetUsd: 10, batchCeilingUsd: 0.2, minBatchUsd: 0.4, log: line => lines.push(line), run: async (_batch, budget) => { given.push(budget); return ok(Math.min(budget, 5)); } });
+    expect(given).toEqual([]);
+    expect(result.perBatch).toEqual([]);
+    expect(result.spentUsd).toBe(0);
+    expect(result.batchCeilingUsd).toBe(0.2);
+    expect(lines[0]).toMatch(/at most \$0\.2 \(--budget \$10, --batch-ceiling \$0\.2\) but needs at least \$0\.4; raise --budget or --batch-ceiling\)/);
+  });
+
+  it("an explicit ceiling at or above the floor is honoured exactly, and a default ceiling is lifted to the floor but not above the budget", async () => {
+    const { port } = ledger();
+    const given: number[] = [];
+    await runBatches({ ...common, batches: batches(2), ledger: port, budgetUsd: 10, batchCeilingUsd: 0.4, minBatchUsd: 0.4, run: async (_b, budget) => { given.push(budget); return ok(0.1); } });
+    expect(given).toEqual([0.4, 0.4]);
+    const more: number[] = [];
+    const { port: second } = ledger();
+    const result = await runBatches({ ...common, batches: batches(1), ledger: second, budgetUsd: 0.3, minBatchUsd: 0.2, concurrency: 8, run: async (_b, budget) => { more.push(budget); return ok(0.1); } });
+    // The default ceiling (a quarter of 0.30) is lifted to the 0.20 floor, never above the budget.
+    expect(more).toEqual([0.2]);
+    expect(result.batchCeilingUsd).toBeLessThanOrEqual(0.3);
   });
 });
 

@@ -36,6 +36,11 @@ describe("resumeHint", () => {
     expect(ceiling.text).toContain("--batch-ceiling <usd>");
   });
 
+  it("names a budget or ceiling too small for a batch, with the numbers and both flags", () => {
+    const hint = resumeHint("/a", summary({ notReached: { "budget too small for a batch": 16 } }), { ...stop, budgetUsd: 0.5, tooSmall: { batches: [1, 2], capUsd: 0.2, floorUsd: 0.4 } })!;
+    expect(hint.stoppedBy).toBe("a budget too small for a batch: each batch may spend at most $0.2 (--budget $0.5) but needs at least $0.4; raise --budget or --batch-ceiling");
+  });
+
   it("names the time limit", () => expect(resumeHint("/a", summary(), { ...stop, timedOut: true, timeoutSeconds: 600 })!.stoppedBy).toBe("the 600s time limit"));
 
   it("names a failed batch with its reason, and counts several", () => {

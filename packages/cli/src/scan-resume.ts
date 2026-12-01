@@ -14,6 +14,8 @@ export interface StopFacts {
   failures: readonly string[];
   /** What the run spent of `budgetUsd`, so the text never says the budget stopped a scan that left some of it unspent. */
   spentUsd?: number;
+  /** Batches never run because the budget or ceiling the caller set is below what a batch needs. */
+  tooSmall?: { batches: readonly number[]; capUsd: number; floorUsd: number };
   /** Batches (1-based) that stopped at their own spending ceiling while the pool had budget left. */
   ceilingBatches?: readonly number[];
   batchCeilingUsd?: number;
@@ -44,6 +46,7 @@ export function resumeCommand(folder: string, scanId: string): string {
 const usd = (value: number): string => `$${Number(value.toFixed(4))}`;
 
 function stoppedBy(stop: StopFacts, summary: CoverageSummary): string {
+  if (stop.tooSmall) return `a budget too small for a batch: each batch may spend at most ${usd(stop.tooSmall.capUsd)} (--budget ${usd(stop.budgetUsd)}) but needs at least ${usd(stop.tooSmall.floorUsd)}; raise --budget or --batch-ceiling`;
   if (stop.budgetHit) {
     const spent = stop.spentUsd;
     // Spend below the total means the rest was too little to start another batch; say that instead of claiming all of it was used.

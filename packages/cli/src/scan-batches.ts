@@ -13,6 +13,8 @@ import type { FailureCause, ScanFailure } from "./scan-failure.js";
 
 /** The least a batch gets. Below this the scan stops and leaves the rest pending instead of starting threads that cannot finish. */
 export const MIN_BATCH_BUDGET_USD = 0.05;
+/** The ledger reason of units whose batch was never run because the caps the caller set leave less than a batch needs. */
+export const TOO_SMALL_REASON = "budget too small for a batch";
 /** Failed batches in a row after which the scan stops starting new ones. */
 const MAX_CONSECUTIVE_FAILURES = 3;
 
@@ -96,6 +98,8 @@ export interface RunBatchesInput {
   /** Epoch milliseconds after which no batch is started. */
   deadline: number;
   concurrency: number;
+  /** The least a batch needs to be worth running (default MIN_BATCH_BUDGET_USD). The caller's caps always win over it: a cap below it means no batch runs. */
+  minBatchUsd?: number;
   /** The most one batch may spend; the rest of the pool stays available to the others. Default: see defaultBatchCeiling. */
   batchCeilingUsd?: number;
   run(batch: Batch, budgetUsd: number): Promise<BatchOutcome>;
@@ -115,6 +119,8 @@ export interface RunBatchesResult {
   batchCeilingUsd: number;
   /** Spend and allowance of every batch that ran. */
   perBatch: BatchSpend[];
+  /** Batches (1-based) not run because the budget or the ceiling the caller set is below what a batch needs. */
+  tooSmall?: { batches: number[]; capUsd: number; floorUsd: number };
   /** Batches that stopped at their own ceiling while the pool still had budget; they stay pending. */
   ceilingHits: number[];
   stopped?: StopReason;
@@ -154,7 +160,10 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   const failures: BatchFailure[] = [];
   const perBatch: BatchSpend[] = [];
   const ceilingHits: number[] = [];
-  const ceiling = Math.max(MIN_BATCH_BUDGET_USD, input.batchCeilingUsd ?? defaultBatchCeiling(input.budgetUsd, input.concurrency));
+  const floor = input.minBatchUsd ?? MIN_BATCH_BUDGET_USD;
+  // An explicit ceiling is never raised to the floor and no ceiling passes the budget; only the default one is lifted to the floor.
+  const ceiling = Math.min(input.budgetUsd, input.batchCeilingUsd ?? Math.max(floor, defaultBatchCeiling(input.budgetUsd, input.concurrency)));
+  let tooSmall: RunBatchesResult["tooSmall"];
   const queue = [...input.batches];
   const outcomes: RunBatchesResult["outcomes"] = [];
   let spent = 0;
@@ -183,8 +192,20 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       // Another worker may have taken the last batch, or stopped the scan, while this one waited.
       if (stopped || !queue.length) return;
       if (now() > input.deadline) { stopped = "time limit"; timedOut = true; return; }
+      if (ceiling < floor && !tooSmall) {
+        // The caps the caller set leave less than a batch needs: running one would break a cap or waste the spend. Say so and stop.
+        const cap = ceiling;
+        tooSmall = { batches: [], capUsd: cap, floorUsd: floor };
+        for (const batch of queue.splice(0)) {
+          tooSmall.batches.push(batch.index + 1);
+          input.ledger.mark(input.scanId, batch.units.map(unit => unit.id), { status: "pending", reason: TOO_SMALL_REASON });
+          input.log?.(`batch ${batch.index + 1} of ${input.batches.length}: not reviewed (${TOO_SMALL_REASON}: each batch may spend at most $${Number(cap.toFixed(4))} (--budget $${Number(input.budgetUsd.toFixed(4))}${input.batchCeilingUsd !== undefined ? `, --batch-ceiling $${Number(input.batchCeilingUsd.toFixed(4))}` : ""}) but needs at least $${Number(floor.toFixed(4))}; raise --budget or --batch-ceiling)`);
+        }
+        stopped = "budget";
+        return;
+      }
       const available = input.budgetUsd - spent - reserved;
-      if (available < MIN_BATCH_BUDGET_USD) {
+      if (available < floor) {
         // Another batch may still be running and could free some budget; only stop when nothing else holds any.
         if (reserved > 0) { await new Promise(resolve => setTimeout(resolve, 50)); continue; }
         stopped = "budget";
@@ -230,19 +251,19 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         }
         const delay = retryDelayMs(rateLimited ? rateLimitStreak : attempts, random);
         if (rateLimited) slowDown(delay, label);
-        if (ceiling - batchCharged < MIN_BATCH_BUDGET_USD && input.budgetUsd - spent >= MIN_BATCH_BUDGET_USD) {
+        if (ceiling - batchCharged < floor && input.budgetUsd - spent >= floor) {
           ceilingStop = true;
           input.log?.(`${label}: ${attempts} attempt${attempts === 1 ? "" : "s"} used $${batchCharged.toFixed(4)} of its $${Number(ceiling.toFixed(4))} per-batch ceiling; not trying again`);
           break;
         }
-        if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < MIN_BATCH_BUDGET_USD) break;
+        if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < floor) break;
         input.log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${maxRetries}, $${spent.toFixed(4)} spent so far)`);
         await sleep(delay);
       }
       // The pool is dry only when what is left cannot start another batch. A thread that stopped at its own allowance
       // while the pool still had budget did not use up the budget: the report must not say it did.
       // A batch that was allowed everything the pool had, with nothing held by other batches, and stopped, used the pool up.
-      const poolDry = input.budgetUsd - spent < MIN_BATCH_BUDGET_USD || (outcome.budgetExhausted && !cappedByCeiling && reserved === 0);
+      const poolDry = input.budgetUsd - spent < floor || (outcome.budgetExhausted && !cappedByCeiling && reserved === 0);
       const ceilingHit = (outcome.budgetExhausted && !poolDry) || (ceilingStop && !outcome.reviewed);
       if (ceilingHit) ceilingHits.push(batch.index + 1);
       perBatch.push({ batch: batch.index + 1, spentUsd: batchSpent, allowedUsd: allowed, attempts, ceilingHit });
@@ -276,7 +297,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(input.concurrency, input.batches.length)) }, worker));
   if (queue.length && stopped) input.ledger.setPendingReason(input.scanId, stopped);
-  return { outcomes, spentUsd: spent, batchCeilingUsd: ceiling, perBatch, ceilingHits, ...(stopped ? { stopped } : {}), budgetHit, timedOut, retried, failures };
+  return { outcomes, spentUsd: spent, batchCeilingUsd: ceiling, perBatch, ceilingHits, ...(tooSmall ? { tooSmall } : {}), ...(stopped ? { stopped } : {}), budgetHit, timedOut, retried, failures };
 }
 
 /** A ledger row as an inventory unit, to batch what is still pending. */
