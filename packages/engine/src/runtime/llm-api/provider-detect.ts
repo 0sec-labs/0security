@@ -181,7 +181,8 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
       (configProvider !== undefined ? DEFAULT_PROVIDER_MODELS[provider] : undefined);
     if (model === undefined || model === "") {
       if (provider === "azure") throw new Error("Choose an Azure deployment model in Connections to finish setup.");
-      throw new Error(`${source} requires an explicit model`);
+      const example = provider === "openai" ? "gpt-6-luna" : "<model id for this provider>";
+      throw new Error(`${source}=${provider} requires an explicit model. Set ZERO_MODEL, for example ZERO_MODEL=${example}${configProvider !== undefined ? "" : " (or pass --model)"}.`);
     }
     if (configApiKey && provider === "chatgpt-codex") {
       throw new Error(`${source}=${provider} requires its own authentication, not RuntimeConfig.apiKey`);

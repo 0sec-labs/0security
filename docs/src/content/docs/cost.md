@@ -69,11 +69,30 @@ These are single runs with the model `gpt-6-luna`, priced from token usage. They
 | Full audit | A 3,964-line Keycloak package | about $0.023 | not measured |
 | Full audit | spring-petclinic, 4.3k lines | $0.105 | not measured |
 | Full audit | gson, 58.6k lines | $0.52 | not measured |
-| Full audit | WebGoat, 35,209 lines | about $1.79 | about 34 minutes at concurrency 3 |
+| Full audit, unfinished | WebGoat, 35,209 lines, default settings (2026-11-30) | $3.87 for 40 of 58 batches | stopped at 40 minutes |
 
-The full audits cost between $0.006 and $0.051 per 1,000 lines. Cost follows how many findings the model investigates, so a code base with fewer issues costs less per line.
+The small full audits cost between $0.006 and $0.051 per 1,000 lines. Cost follows how many findings the model investigates, so a code base with fewer issues costs less per line.
 
-Concurrency changes the time, not the cost. Three more runs of the same audit (2026-11-27, one each) took 30 minutes and did not finish at concurrency 3, 30 minutes with 4 batches failed on provider rate limits at concurrency 6, and 11.5 minutes at concurrency 8, for $1.49, $1.51 and $1.09. The machine was busier during the first run, so these do not prove that 8 is 2.6 times faster than 3. See [Running batches in parallel](/findings/#running-batches-in-parallel).
+### Plan with a range, not a single number
+
+For a full audit of a web application with the default settings, plan on about $1.1 to $1.3 and 11 to 13 minutes for each 10,000 lines. Treat that as a range for the conditions below, not a quote:
+
+- Model `gpt-6-luna` on OpenAI, measured on 2026-11-30.
+- Default settings, which means no `--budget` or `--concurrency` override.
+- Java and JavaScript web applications (WebGoat, Juice Shop). A project with many entry points costs more per line than one with few.
+
+The full-default WebGoat run did not finish. After 40 minutes and $3.87 it had reviewed 40 of 58 batches. An earlier statement on this page of about $1.79 and 34 minutes for the whole project was a single run on a quieter machine, and later runs did not reproduce it. Do not plan from it. Prices and speed change with the model, the provider's rate limits and the time of day, so measure one repository with `--plan` and a first run before you scale up.
+
+### How `--budget` and `--resume` work
+
+- `--budget <usd>` is the total for the scan, default $5. The scan divides it across batches, so each batch has a small share and a batch that needs more is stopped and marked not reviewed. A scan can therefore stop at its budget before the whole amount is spent. Raise `--budget` to cover more batches.
+- The scan keeps what it has found when it stops. It exits with code 3 and prints the command that continues it, for example `0security scan . --resume scan-f9e631c5`.
+- `--resume latest` (or a scan id) runs only the batches that were not reviewed. Batches already reviewed are not paid for again. Give `--budget` again: it applies to the resumed run.
+- `--timeout` limits the whole run in seconds. `--batch-timeout` limits one batch, default 900 seconds.
+- A budget is a soft limit: a request already running can pass it. Set a hard cap at your model provider.
+- If the model has no known price, the usage line says cost unknown and the budget cannot bound spend. Use `--timeout` and a provider limit instead.
+
+Concurrency changes the time more than the cost. Three earlier runs of the same audit (2026-11-27, one each) took 30 minutes and did not finish at concurrency 3, 30 minutes with 4 batches failed on provider rate limits at concurrency 6, and 11.5 minutes at concurrency 8, for $1.49, $1.51 and $1.09. The machine was busier during the first run, so these do not prove that 8 is 2.6 times faster than 3. See [Running batches in parallel](/findings/#running-batches-in-parallel).
 
 The WebGoat audit hit a 1,800-second timeout after 58 batches and $1.64. `--resume` finished the rest in 224 seconds for $0.15. All 327 entry points and 149 groups of other files were opened.
 

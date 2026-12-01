@@ -7,6 +7,11 @@
 #   stage 2 (toolbox):    ubuntu:26.04 + Node 24 + pentest/identity/Foxguard tooling
 #   stage 3 (runtime):    toolbox + CLI — the default target
 #
+# Platforms: linux/amd64 and linux/arm64. The published image is a multi-platform manifest built by
+# .github/workflows/docker-publish.yml with one native runner per platform. Nothing in this file is
+# architecture specific except AzureHound, which selects its pinned checksum from TARGETARCH.
+#   docker buildx build --platform linux/arm64 -f deploy/docker/Dockerfile .
+#
 #   docker build -f deploy/docker/Dockerfile --target toolbox   →  tooling only, no CLI (useful as smolvm image)
 #   docker build -f deploy/docker/Dockerfile                    →  full runtime image
 #

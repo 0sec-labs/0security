@@ -30,7 +30,7 @@ check_binary_install() {
 
     export HOME=/tmp/0-home
     export SHELL=/bin/bash
-    curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
+    curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash -s -- --modify-path
     # Use the saved shell configuration, rather than hiding PATH regressions
     # behind a test-only export.
     . "$HOME/.profile"

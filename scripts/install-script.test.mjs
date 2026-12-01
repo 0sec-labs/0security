@@ -36,11 +36,45 @@ cp "$FIXTURE/$asset" "$dest" 2>/dev/null || exit 22
   delete env.INSTALL_DIR;
   return { root, home, env };
 }
+test("by default the installer edits no shell startup file and prints the export line", () => {
+  const { root, home, env } = fixture();
+  try {
+    const installed = spawnSync("bash", ["install.sh"], { env, encoding: "utf8" });
+    assert.equal(installed.status, 0, installed.stderr);
+    for (const profile of [".profile", ".bashrc", ".zshrc", ".bash_profile"]) assert.equal(existsSync(join(home, profile)), false, profile);
+    assert.match(installed.stderr, /export PATH='.*\.0\/bin':"\$PATH"/);
+    assert.match(installed.stderr, /--modify-path/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("a scratch INSTALL_DIR leaves HOME untouched, even for zsh users", () => {
+  const { root, home, env } = fixture();
+  try {
+    const scratch = join(root, "scratch bin");
+    const installed = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_DIR: scratch, SHELL: "/bin/zsh" }, encoding: "utf8" });
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.equal(existsSync(join(scratch, "0security")), true);
+    assert.deepEqual(readdirSync(home), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("--modify-path with a custom INSTALL_DIR edits profiles; MODIFY_PATH=1 does the same; an unknown option fails", () => {
+  const { root, home, env } = fixture();
+  try {
+    const scratch = join(root, "bin");
+    const flagged = spawnSync("bash", ["install.sh", "--modify-path"], { env: { ...env, INSTALL_DIR: scratch, SHELL: "/bin/zsh" }, encoding: "utf8" });
+    assert.equal(flagged.status, 0, flagged.stderr);
+    assert.match(readFileSync(join(home, ".zshrc"), "utf8"), /# 0.security CLI/);
+    const viaEnv = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_DIR: scratch, MODIFY_PATH: "1" }, encoding: "utf8" });
+    assert.equal(viaEnv.status, 0, viaEnv.stderr);
+    assert.match(readFileSync(join(home, ".bashrc"), "utf8"), /# 0.security CLI/);
+    const bad = spawnSync("bash", ["install.sh", "--bogus"], { env, encoding: "utf8" });
+    assert.equal(bad.status, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 test("installer makes fresh shells usable, quotes paths, and does not duplicate profile entries", () => {
   const { root, home, env } = fixture();
   try {
     for (let i = 0; i < 2; i++) {
-      const installed = spawnSync("bash", ["install.sh"], { env, encoding: "utf8" });
+      const installed = spawnSync("bash", ["install.sh", "--modify-path"], { env, encoding: "utf8" });
       assert.equal(installed.status, 0, installed.stderr);
     }
     for (const profile of [".profile", ".bashrc"]) {
