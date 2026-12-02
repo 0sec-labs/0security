@@ -141,6 +141,15 @@ describe.skipIf(!live)("real Linux egress netns", () => {
       const external = fetchVia(netns.value, "http://1.1.1.1/", 1500);
       console.log("[netns-egress] external host:", external.detail || external.body);
       expect(external.ok).toBe(false);
+
+      // Blocked-attempt log: a denied packet should leave a kernel LOG line for this namespace.
+      const blocked = netns.value.readBlockedAttempts();
+      console.log("[netns-egress] blocked attempts:", blocked.map(b => b.dest).join(",") || "(none readable)");
+      if (blocked.length === 0) {
+        console.log(`[netns-egress] blocked-attempt log empty (kernel log may be unreadable); prefix=${JSON.stringify(netns.value.logPrefix)}`);
+      } else {
+        expect(blocked.some(b => b.dest.includes(hostIp!) || b.dest.startsWith("1.1.1.1"))).toBe(true);
+      }
     } finally {
       netns.value.destroy();
     }

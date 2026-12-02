@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { bwrapArgs } from "./bwrap.js";
 import { DEFAULT_DECL, describeSandbox, networkAllowHosts, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
-import { createEgressNetns, endpointsFromHosts, formatResolvedEgress, parseEgressAllowEnv } from "./netns-egress.js";
+import { createEgressNetns, endpointsFromHosts, formatResolvedEgress, parseEgressAllowEnv, resolveAgentRunEgressPolicy } from "./netns-egress.js";
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
@@ -136,7 +136,17 @@ export type SandboxPlan =
   | { kind: "unsandboxed"; status: string }
   | { kind: "refused"; error: string };
 
-export interface PlanOptions { env?: Readonly<Record<string, string | undefined>>; status?: SandboxStatus; scratchRoot?: string; nodeSupport?: NodePermissionSupport }
+export interface PlanOptions {
+  env?: Readonly<Record<string, string | undefined>>;
+  status?: SandboxStatus;
+  scratchRoot?: string;
+  nodeSupport?: NodePermissionSupport;
+  /**
+   * Agent-run egress. When set, a process with network on and no `network.hosts` gets the gateway-only
+   * default (or `ZERO_EGRESS_ALLOW`). The URL must come from operator config, never from repository content.
+   */
+  agentRun?: { gatewayUrl: string };
+}
 
 /** ZERO_SANDBOX_NODE_PERMISSION=off leaves node's permission flags out (an extension that needs a native addon, for example). */
 const nodePermissionWanted = (env: Readonly<Record<string, string | undefined>>): boolean => env.ZERO_SANDBOX_NODE_PERMISSION?.trim().toLowerCase() !== "off";
@@ -158,7 +168,12 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   const envAllow = parseEgressAllowEnv(env);
   if (!envAllow.ok) return { kind: "refused", error: envAllow.error };
   const declHosts = networkAllowHosts((req.decl ?? DEFAULT_DECL).network);
-  const allowlistAsked = declHosts !== null ? "the extension declares network.hosts" : envAllow.value ? "ZERO_EGRESS_ALLOW is set" : "";
+  const declNetwork = (req.decl ?? DEFAULT_DECL).network;
+  const agentGatewayDefault = Boolean(options.agentRun && declNetwork === true);
+  const allowlistAsked = declHosts !== null ? "the extension declares network.hosts"
+    : envAllow.value ? "ZERO_EGRESS_ALLOW is set"
+    : agentGatewayDefault ? "the agent-run default is gateway-only egress"
+    : "";
   const noEnforcer = (why: string): SandboxPlan => ({ kind: "refused", error: `cannot start ${req.label}: ${allowlistAsked} (a network host allowlist), but ${why}. Refusing instead of running with the full network` });
   if (m.mode === "off") return allowlistAsked ? noEnforcer("ZERO_SANDBOX=off applies no sandbox") : { kind: "unsandboxed", status: "sandbox: not applied (ZERO_SANDBOX=off)" };
   if (!req.decl && m.mode === "auto") return allowlistAsked ? noEnforcer("the extension has no sandbox block, so nothing would enforce it") : { kind: "unsandboxed", status: `sandbox: not applied (${req.label} declares no sandbox block; set ZERO_SANDBOX=require to sandbox it with the strict defaults)` };
@@ -177,7 +192,6 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   const childEnv: Record<string, string> = usesEnvNode && launch?.ok ? launch.env : { ...req.env };
   // Node's permission model: a layer for programs started with node, and the only one where no OS sandbox works.
   const nodeSupport = nodePermissionWanted(env) && program && path.isAbsolute(program) && isNodeProgram(program, real(program)) ? (options.nodeSupport ?? detectNodePermission(program)) : undefined;
-  const declNetwork = (req.decl ?? DEFAULT_DECL).network;
   if (!detected.backend) {
     const nodeOnly = nodeSupport?.supported === true;
     // require means every declared limit is enforced. Node's model cannot enforce "no network" or a host allowlist, so it only stands in when the network is fully on.
@@ -224,8 +238,13 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   const limitNote = policy.limits.cpuSeconds || policy.limits.memoryMb ? `, limits ${[policy.limits.cpuSeconds ? `${policy.limits.cpuSeconds}s cpu` : "", policy.limits.memoryMb ? `${policy.limits.memoryMb} MB memory` : ""].filter(Boolean).join(" ")}` : "";
 
   // Operator allowlist (ZERO_EGRESS_ALLOW) narrows a full network declaration; it never widens a tighter host list from the manifest.
+  // An agent run without a host list defaults to the model gateway only (issue #819).
   let allowHosts = policy.allowHosts;
-  if (allowHosts === null && policy.network && envAllow.value) {
+  if (allowHosts === null && policy.network && options.agentRun) {
+    const agentEgress = resolveAgentRunEgressPolicy({ gatewayUrl: options.agentRun.gatewayUrl, env });
+    if (!agentEgress.ok) { cleanup(); return { kind: "refused", error: `cannot start ${req.label}: ${agentEgress.error}` }; }
+    allowHosts = agentEgress.value.endpoints.map(e => `${e.host}:${e.port}`);
+  } else if (allowHosts === null && policy.network && envAllow.value) {
     allowHosts = envAllow.value.map(e => `${e.host}:${e.port}`);
   } else if (allowHosts && envAllow.value) {
     const envSet = new Set(envAllow.value.map(e => `${e.host}:${e.port}`));

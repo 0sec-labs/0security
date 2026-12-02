@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ExtensionRunPort } from "../../agent/types.js";
 import { BASE_ENV } from "./core/env.js";
-import { planSandbox, TRUSTED_INTERPRETER_NAMES, type TrustedInterpreter } from "../../sandbox/index.js";
+import { operatorGatewayUrl, planSandbox, TRUSTED_INTERPRETER_NAMES, type TrustedInterpreter } from "../../sandbox/index.js";
 import type { ConnectionSecrets, ExtensionStore } from "./ports.js";
 import { loadable, type LoadedExtension } from "./runtime.js";
 
@@ -260,10 +260,11 @@ export function createScriptRuns(options: {
       let canonicalDir: string;
       try { canonicalDir = fs.realpathSync(ext.dir); } catch { return { ok: false, error: `extension ${ext.name}: its folder cannot be resolved` }; }
       argv[extracted.index] = path.join(canonicalDir, match.relScript);
+      const gatewayUrl = operatorGatewayUrl(parent);
       const plan = planSandbox({
         decl: ext.manifest.sandbox, extensionDir: ext.dir, workspace: effectiveCwd, argv, interpreters: TRUSTED_INTERPRETER_NAMES,
         env: { PATH: parent.PATH ?? process.env.PATH ?? "" }, cwd: effectiveCwd, label: `script ${match.relScript} of extension ${ext.name}`,
-      }, { env: parent });
+      }, { env: parent, ...(gatewayUrl ? { agentRun: { gatewayUrl } } : {}) });
       if (plan.kind === "refused") return { ok: false, error: plan.error };
       if (plan.kind === "unsandboxed") return { ok: true, env, secrets, status: plan.status };
       return { ok: true, env: { ...env, TMPDIR: plan.env.TMPDIR ?? "", ZERO_SANDBOX_ACTIVE: "1" }, secrets, spawn: { file: plan.file, args: plan.args, cwd: plan.cwd }, status: plan.status, cleanup: plan.cleanup };

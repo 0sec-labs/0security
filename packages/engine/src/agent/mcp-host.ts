@@ -21,7 +21,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 
-import { DEFAULT_DECL, parseSandboxDecl, planSandbox, TRUSTED_INTERPRETER_NAMES, type SandboxDecl } from "../sandbox/index.js";
+import { DEFAULT_DECL, operatorGatewayUrl, parseSandboxDecl, planSandbox, TRUSTED_INTERPRETER_NAMES, type SandboxDecl } from "../sandbox/index.js";
 import type { ToolDefinition, ToolResult } from "./types.js";
 import {
   isSafeMcpServerId,
@@ -185,10 +185,12 @@ export class McpHost implements McpToolHost {
     let command = config.command; let args = [...(config.args ?? [])]; let env = config.env; let cwd = config.cwd;
     if (config.sandbox) {
       if (!config.cwd) throw new Error(`MCP server ${config.id}: sandbox needs a cwd (its read-only folder)`);
+      const parent = { ...process.env, ZERO_SANDBOX: "require" };
+      const gatewayUrl = operatorGatewayUrl(parent);
       const plan = planSandbox({
         decl: config.sandbox === true ? DEFAULT_DECL : config.sandbox, extensionDir: config.cwd, workspace: null, argv: [command, ...args],
         interpreters: TRUSTED_INTERPRETER_NAMES, env: { PATH: config.env?.PATH ?? process.env.PATH ?? "" }, cwd: config.cwd, label: `MCP server ${config.id}`,
-      }, { env: { ...process.env, ZERO_SANDBOX: "require" } });
+      }, { env: parent, ...(gatewayUrl ? { agentRun: { gatewayUrl } } : {}) });
       if (plan.kind === "refused") throw new Error(plan.error);
       if (plan.kind === "sandboxed") { command = plan.file; args = plan.args; cwd = plan.cwd; env = { ...(config.env ?? {}), TMPDIR: plan.env.TMPDIR ?? "" }; this.cleanups.push(plan.cleanup); }
     }

@@ -66,7 +66,23 @@ describe("egress netns command plan", () => {
     expect(c.every(x => !x.includes("ipv6") || x.includes("netns exec"))).toBe(true); // never touches the host's IPv6
     for (const chain of ["OUTPUT", "INPUT", "FORWARD"]) expect(c.some(x => x.includes("netns exec") && x.includes(`/sbin/ip6tables -P ${chain} DROP`))).toBe(true);
     for (const ip of ["203.0.113.5", "203.0.113.6"]) expect(c.some(x => x.includes(`/sbin/iptables -A OUTPUT -d ${ip} -p tcp --dport 443 -j ACCEPT`))).toBe(true);
-    if (r.ok) expect(r.value.allowed).toEqual([{ ip: "203.0.113.5", port: 443 }, { ip: "203.0.113.6", port: 443 }]);
+    const log = idx(c, "-A OUTPUT -j LOG --log-prefix");
+    expect(log).toBeGreaterThan(drop);
+    if (r.ok) {
+      expect(r.value.allowed).toEqual([{ ip: "203.0.113.5", port: 443 }, { ip: "203.0.113.6", port: 443 }]);
+      expect(r.value.logPrefix).toMatch(/^0egr.+: $/);
+      expect(c.some(x => x.includes(`--log-prefix ${r.value.logPrefix}`))).toBe(true);
+    }
+  });
+
+  it("readBlockedAttempts parses the injected kernel log for this namespace's prefix", () => {
+    let logText = "";
+    const r = create(fake(), { kernelLog: () => logText });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    logText = `[0] ${r.value.logPrefix}DST=203.0.113.9 PROTO=TCP DPT=80\n[1] other DST=1.1.1.1 DPT=9\n`;
+    expect(r.value.readBlockedAttempts()).toEqual([{ dest: "203.0.113.9:80" }]);
+    r.value.destroy();
   });
 
   it("fails closed when IPv6 cannot be turned off, and rolls back in reverse order", () => {
