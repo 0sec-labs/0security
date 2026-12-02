@@ -7,16 +7,34 @@ import { estimateCost, withCompletionCap } from "@0/engine";
 import { getRates, hasKnownPricing } from "@0/engine/shared";
 import type { BatchedSetup } from "./scan-batched.js";
 import { orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageModel, type TriageOptions } from "./scan-triage.js";
+import { loadGlobalSettings } from "./state/settings.js";
+import { resolveTriageModel, triageProviderNotice } from "./triage-model.js";
 
 /** The longest one triage call may take. */
 const CALL_TIMEOUT_MS = 120_000;
 
 interface StageDeps { err(text: string): void }
 
-/** The model for triage: `--triage <model>`, else ZERO_TRIAGE_MODEL, else whatever the scan would use (`scanModel`). */
-export function triageModelChoice(options: TriageOptions & { provider?: string | undefined }, scanModel: { model?: string }, scanLabel: string, env: NodeJS.ProcessEnv = process.env): { runtime: { model?: string; providerId?: string }; label: string } {
-  const chosen = typeof options.triage === "string" ? options.triage.trim() : env["ZERO_TRIAGE_MODEL"]?.trim();
-  if (chosen) return { runtime: { model: chosen, ...(options.provider ? { providerId: options.provider } : {}) }, label: chosen };
+/** Read the operator triageModel setting; missing or unreadable settings count as unset. */
+function triageModelSetting(): string | undefined {
+  try { return loadGlobalSettings().triageModel; } catch { return undefined; }
+}
+
+/**
+ * The model for triage: `--triage <model>`, else ZERO_TRIAGE_MODEL, else the operator `triageModel` setting,
+ * else whatever the scan would use (`scanModel`). The setting never turns triage on by itself.
+ */
+export function triageModelChoice(
+  options: TriageOptions & { provider?: string | undefined },
+  scanModel: { model?: string },
+  scanLabel: string,
+  env: NodeJS.ProcessEnv = process.env,
+  setting?: string,
+): { runtime: { model?: string; providerId?: string }; label: string } {
+  const resolved = resolveTriageModel({ flag: options.triage, setting, env });
+  if (resolved.kind === "chosen") {
+    return { runtime: { model: resolved.model, ...(options.provider ? { providerId: options.provider } : {}) }, label: resolved.model };
+  }
   return { runtime: { ...scanModel, ...(options.provider ? { providerId: options.provider } : {}) }, label: scanLabel };
 }
 
@@ -91,6 +109,8 @@ export interface StageInput {
   deadline?: number;
   /** Replaces the model call, for tests. */
   model?: TriageModel;
+  /** Replaces the operator triageModel setting, for tests. */
+  triageModelSetting?: string;
 }
 
 /**
@@ -102,7 +122,11 @@ export async function runTriageStage(input: StageInput): Promise<void> {
   if (options.triage === undefined) return;
   if (!setup) { deps.err("--triage applies to batched scans; this scan runs as one thread, so nothing was triaged"); return; }
   if (setup.resumed) { deps.err("--triage is not applied when resuming: the units still pending were already triaged by the scan that began them"); return; }
-  const choice = triageModelChoice(options, input.scanModel, input.scanLabel);
+  const choice = triageModelChoice(options, input.scanModel, input.scanLabel, process.env, input.triageModelSetting ?? triageModelSetting());
+  if (resolveTriageModel({ flag: options.triage, setting: input.triageModelSetting ?? triageModelSetting(), env: process.env }).kind === "chosen") {
+    const notice = triageProviderNotice({ smallModel: choice.label, mainModel: input.scanModel.model, provider: options.provider, env: process.env, receives: "the code of each unit it scores" });
+    if (notice) deps.err(notice);
+  }
   const model = input.model ?? directTriageModel(choice.runtime, choice.label, input.deadline);
   const min = triageMin(options);
   const budgetUsd = triageBudget(options, Number(options.budget));

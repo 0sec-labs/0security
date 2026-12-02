@@ -1600,6 +1600,9 @@ Options:
                                   (default: "3")
   --model <model>                 Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned
                                   provider's default when set)
+  --triage-model <model>          Optional small model tried first; unclear verdicts escalate to
+                                  --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting;
+                                  omit both to keep a single-model run
   --timeout <seconds>             Maximum seconds to wait for one thread (default: "600")
   --no-variants                   Do not hunt for the same bug at other sites after a true-positive
                                   verdict
@@ -2465,8 +2468,8 @@ Options:
                                for how likely it holds security-relevant code. Units below
                                --triage-min are skipped, the rest are scanned highest score first.
                                Optional value is the small model (default: ZERO_TRIAGE_MODEL, else
-                               the scan model). Batched scans only. Its effect on recall and cost is
-                               not benchmarked yet
+                               the triageModel setting, else the scan model). Batched scans only.
+                               Its effect on recall and cost is not benchmarked yet
   --triage-min <n>             With --triage: units scoring below this (0 to 3) are skipped; 0 skips
                                nothing and only reorders. Skipped units are listed in the coverage
                                ledger with their score and model (default: "1")

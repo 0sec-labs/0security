@@ -898,6 +898,14 @@ describe("thread and subagent settings", () => {
     expect(sanitizeOverrides({ archiveIdleDays: 1, titleInstructions: "Short" })).toEqual({ titleInstructions: "Short" });
   });
 
+  it("triageModel is operator-only, empty by default, and trims on load", () => {
+    expect(isOperatorSetting("triageModel")).toBe(true);
+    expect(DEFAULT_SETTINGS.triageModel).toBe("");
+    expect(sanitizeOverrides({ triageModel: "small-model" })).toEqual({});
+    expect(normalizeSettings({ triageModel: "  small-model  " }).triageModel).toBe("small-model");
+    expect(layered({ triageModel: "kept" }, { triageModel: "evil" }).settings.triageModel).toBe("kept");
+  });
+
   it("ignores toggling and describes the new kinds", () => {
     expect(toggleSetting(DEFAULT_SETTINGS, "subagentConcurrency")).toBe(DEFAULT_SETTINGS);
     expect(describeSetting(DEFAULT_SETTINGS, "titleInstructions")).toContain("Title instructions");
