@@ -3,6 +3,7 @@
  * inventory alone. `--min-coverage` turns the measurement into a refusal; without it the facts are only printed.
  */
 import { buildInventory, UNIT_KINDS, type Inventory } from "@0/engine";
+import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
 
 export interface CoverageFacts {
   sourceFiles: number;
@@ -80,10 +81,10 @@ export function coverageVerdict(facts: CoverageFacts, min: number | undefined): 
 }
 
 /** The gate itself: with --min-coverage, measure the folder, print the facts and say whether the scan may start. Returns true when it refused. */
-export function refuseBelowMinCoverage(folder: string, scope: readonly string[] | undefined, minCoverage: string | undefined, err: (text: string) => void): boolean {
+export function refuseBelowMinCoverage(folder: string, scope: readonly string[] | undefined, minCoverage: string | undefined, err: (text: string) => void, matchers?: MatcherFlags): boolean {
   const min = parseMinCoverage(minCoverage);
   if (min === undefined) return false;
-  const facts = coverageFacts(buildInventory(folder, scope ? { only: new Set(scope) } : {}));
+  const facts = coverageFacts(buildInventory(folder, inventoryOptions(scope, matchers)));
   err(coverageLine(facts));
   const refusal = coverageGateFailure(facts, min);
   if (refusal) err(refusal);

@@ -22,7 +22,7 @@ export function isSourceFileName(name: string): boolean {
 let cachedBuiltin: CompiledMatchers | undefined;
 export function loadBuiltinMatchers(): CompiledMatchers {
   if (!cachedBuiltin) {
-    cachedBuiltin = parseMatcherConfig(BUILTIN_MATCHERS_YAML, "yaml");
+    cachedBuiltin = parseMatcherConfig(BUILTIN_MATCHERS_YAML, "yaml", { trusted: true });
   }
   return cachedBuiltin;
 }
