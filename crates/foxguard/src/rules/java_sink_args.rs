@@ -361,8 +361,72 @@ pub(crate) fn is_digits_only_call(
         && matches!(name, "size" | "length")
         && receiver.is_some_and(|o| {
             o.kind() == "identifier"
+                && declared_once(o, src)
                 && types
                     .get(&src[o.byte_range()])
                     .is_some_and(|t| COUNTED.contains(&t.as_str()))
         })
+}
+
+/// The file declares this identifier exactly once (as a variable, parameter,
+/// loop variable, resource, catch or lambda parameter, or a pattern binding
+/// in `instanceof`, `switch` or a record pattern). The type map is
+/// file-wide and keyed by name, so with two declarations the entry belongs to
+/// whichever was seen last, which may not be the one in scope at the use.
+fn declared_once(ident: tree_sitter::Node, src: &str) -> bool {
+    let name = &src[ident.byte_range()];
+    let mut root = ident;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let mut count = 0;
+    crate::rules::java_primitives::walk(root, &mut |n| match n.kind() {
+        "variable_declarator"
+        | "formal_parameter"
+        | "spread_parameter"
+        | "catch_formal_parameter"
+        | "enhanced_for_statement"
+        | "resource"
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name) =>
+        {
+            count += 1;
+        }
+        // `x instanceof Foo name`
+        "instanceof_expression"
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name) =>
+        {
+            count += 1;
+        }
+        // Binding patterns in `instanceof`, `switch`/`case` and record
+        // deconstruction (`Pair(Foo name, var other)`): the binding is an
+        // identifier child of a pattern node.
+        k if k.contains("pattern") => {
+            let mut cursor = n.walk();
+            let hit = n
+                .named_children(&mut cursor)
+                .any(|c| c.kind() == "identifier" && &src[c.byte_range()] == name);
+            if hit {
+                count += 1;
+            }
+        }
+        "inferred_parameters" => {
+            let mut cursor = n.walk();
+            let hit = n
+                .named_children(&mut cursor)
+                .any(|c| &src[c.byte_range()] == name);
+            if hit {
+                count += 1;
+            }
+        }
+        "lambda_expression"
+            if n.child_by_field_name("parameters")
+                .is_some_and(|p| p.kind() == "identifier" && &src[p.byte_range()] == name) =>
+        {
+            count += 1;
+        }
+        _ => {}
+    });
+    count == 1
 }

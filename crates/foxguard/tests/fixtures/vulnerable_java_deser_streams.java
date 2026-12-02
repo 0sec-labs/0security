@@ -60,6 +60,45 @@ class Streams {
         }
     }
 
+    // Vacuous tests: every class passes.
+    static class NullCheckStream extends ObjectInputStream {
+        NullCheckStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (desc.getName() != null) {
+                return super.resolveClass(desc);
+            }
+            throw new java.io.InvalidClassException("denied", desc.getName());
+        }
+    }
+
+    static class EmptyPrefixStream extends ObjectInputStream {
+        EmptyPrefixStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (!desc.getName().startsWith("")) {
+                throw new java.io.InvalidClassException("denied", desc.getName());
+            }
+            return super.resolveClass(desc);
+        }
+    }
+
+    Object nullCheck(InputStream in) throws Exception {
+        return new NullCheckStream(in).readObject(); // FLAG
+    }
+
+    Object emptyPrefix(InputStream in) throws Exception {
+        return new EmptyPrefixStream(in).readObject(); // FLAG
+    }
+
     Object unrelatedThrow(InputStream in) throws Exception {
         return new UnrelatedThrowStream(in).readObject(); // FLAG
     }
@@ -142,6 +181,25 @@ class Streams {
         new ObjectInputStream(in)
                 .setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
         ObjectInputStream ois = new ObjectInputStream(in);
+        return ois.readObject(); // FLAG
+    }
+
+    // Java processes \u escapes before lexing: this pattern is "*;!*".
+    Object unicodeEscapedCatchAll(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("\u002a;!*"));
+        return ois.readObject(); // FLAG
+    }
+
+    Object octalEscapedCatchAll(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("\052;!*"));
+        return ois.readObject(); // FLAG
+    }
+
+    Object filterOnReassignedParameter(ObjectInputStream ois, InputStream in) throws Exception {
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
+        ois = new ObjectInputStream(in);
         return ois.readObject(); // FLAG
     }
 

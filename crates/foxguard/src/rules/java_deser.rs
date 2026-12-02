@@ -259,6 +259,37 @@ fn mentions(node: Node, src: &str, name: &str) -> bool {
     found
 }
 
+/// The condition really compares the requested class against something: it
+/// calls `startsWith`, `equals`, `contains`, `matches`, ... with the class
+/// (name) involved, and no argument is an empty literal. `getName() != null`
+/// holds for every class and proves nothing.
+fn is_class_name_test(cond: Node, src: &str, param: &str) -> bool {
+    let mut found = false;
+    walk(cond, &mut |n| {
+        if n.kind() != "method_invocation" {
+            return;
+        }
+        let test = n.child_by_field_name("name").is_some_and(|m| {
+            matches!(
+                text(m, src),
+                "startsWith"
+                    | "equals"
+                    | "equalsIgnoreCase"
+                    | "contains"
+                    | "matches"
+                    | "containsKey"
+            )
+        });
+        let vacuous = args_of(n).iter().any(|a| {
+            a.kind() == "string_literal" && matches!(text(*a, src), "\"\"" | "\".*\"" | "\"*\"")
+        });
+        if test && !vacuous && mentions(n, src, param) {
+            found = true;
+        }
+    });
+    found
+}
+
 /// `!x` or `!a && !b ...`: true when the condition holds only for classes that
 /// are not on some list.
 fn is_negated_test(cond: Node, src: &str) -> bool {
@@ -353,7 +384,7 @@ fn resolve_method_is_allowlist(method: Node, src: &str) -> bool {
             }
             if p.kind() == "if_statement"
                 && p.child_by_field_name("condition")
-                    .is_some_and(|c| mentions(c, src, param) && !is_negated_test(c, src))
+                    .is_some_and(|c| is_class_name_test(c, src, param) && !is_negated_test(c, src))
                 && p.child_by_field_name("consequence").is_some_and(|c| {
                     c.start_byte() <= n.start_byte() && n.end_byte() <= c.end_byte()
                 })
@@ -372,7 +403,7 @@ fn is_guard_throw(s: Node, src: &str, param: &str) -> bool {
     s.kind() == "if_statement"
         && s.child_by_field_name("alternative").is_none()
         && s.child_by_field_name("condition")
-            .is_some_and(|c| mentions(c, src, param) && is_negated_test(c, src))
+            .is_some_and(|c| is_class_name_test(c, src, param) && is_negated_test(c, src))
         && s.child_by_field_name("consequence")
             .is_some_and(branch_throws)
 }
@@ -478,7 +509,14 @@ fn filter_arg_restricts(arg: Node, src: &str) -> bool {
         && args_of(arg)
             .first()
             .filter(|a| a.kind() == "string_literal")
-            .is_some_and(|lit| pattern_is_allowlist(text(*lit, src).trim_matches('"')))
+            .is_some_and(|lit| {
+                let raw = text(*lit, src);
+                // An escape (`\u002a`, `\052`, `\*`) can spell a different
+                // pattern than the one that reads; a text block is not plain.
+                !raw.contains('\\')
+                    && !raw.starts_with("\"\"\"")
+                    && pattern_is_allowlist(raw.trim_matches('"'))
+            })
 }
 
 /// Filter patterns are matched first-match-wins. The pattern is an allowlist
@@ -552,7 +590,20 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
         });
     // The filter must be on the stream that is read: the variable is never
     // reassigned (a replaced stream has no filter).
-    variable_writes(scope, src, name) <= 1 && filter_call_before(scope, src, name, call, validating)
+    // A parameter already holds the caller's stream, so any assignment to it
+    // replaces that stream; a local may be assigned once (its creation).
+    let mut is_parameter = false;
+    walk(scope, &mut |n| {
+        if matches!(n.kind(), "formal_parameter" | "spread_parameter")
+            && n.child_by_field_name("name")
+                .is_some_and(|id| text(id, src) == name)
+        {
+            is_parameter = true;
+        }
+    });
+    let allowed_writes = if is_parameter { 0 } else { 1 };
+    variable_writes(scope, src, name) <= allowed_writes
+        && filter_call_before(scope, src, name, call, validating)
 }
 
 /// Declarations with an initialiser plus assignments to `name` under `scope`.
