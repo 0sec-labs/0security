@@ -1352,7 +1352,7 @@ impl<'a> Interp<'a> {
         self.record(node, &args);
         let all_safe = args.iter().all(Val::is_safe);
 
-        if self.html && HTML_ENCODERS.contains(&name) {
+        if self.html && HTML_ENCODERS.contains(&name) && !self.method_declared_in_file(name) {
             return Val::Safe;
         }
         if self.html && self.returns_non_html(node, name, obj_node, &args, env) {

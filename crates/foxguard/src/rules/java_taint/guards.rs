@@ -649,39 +649,14 @@ fn xxe_unhardened(sink: Node<'_>, source: &str) -> bool {
 
 // ─── Open redirect: dominating allow-list check ───────────────────────────
 
-const ALLOW_LIST_NAME_HINTS: &[&str] = &[
-    "allow",
-    "whitelist",
-    "permit",
-    "trusted",
-    "approved",
-    "valid",
-];
-
-fn is_allow_list_receiver(receiver: Node<'_>, source: &str) -> bool {
-    let text = node_text(receiver, source);
-    let lower = text.to_ascii_lowercase();
-    if ["set.of(", "list.of(", "arrays.aslist(", "immutableset.of("]
-        .iter()
-        .any(|p| lower.starts_with(p))
-    {
-        return true;
-    }
-    let last = lower
-        .trim_end_matches("()")
-        .rsplit('.')
-        .next()
-        .unwrap_or("")
-        .to_string();
-    ALLOW_LIST_NAME_HINTS.iter().any(|h| last.contains(h))
-}
-
-/// Whether `cond == truth` implies `allow-list.contains(name)`.
-fn implies_allowed(cond: Node<'_>, name: &str, truth: bool, source: &str) -> bool {
+/// Whether `cond == truth` implies `allow-list.contains(name)` where
+/// `allow-list` is a fixed literal collection (inline or a `static final`
+/// `UPPER_SNAKE` field of this file with read-only uses).
+fn implies_allowed(cond: Node<'_>, name: &str, truth: bool, source: &str, root: Node<'_>) -> bool {
     match cond.kind() {
         "parenthesized_expression" => cond
             .named_child(0)
-            .is_some_and(|i| implies_allowed(i, name, truth, source)),
+            .is_some_and(|i| implies_allowed(i, name, truth, source, root)),
         "unary_expression" => {
             let is_not = cond
                 .child_by_field_name("operator")
@@ -689,7 +664,7 @@ fn implies_allowed(cond: Node<'_>, name: &str, truth: bool, source: &str) -> boo
             is_not
                 && cond
                     .child_by_field_name("operand")
-                    .is_some_and(|i| implies_allowed(i, name, !truth, source))
+                    .is_some_and(|i| implies_allowed(i, name, !truth, source, root))
         }
         "binary_expression" => {
             let op = cond
@@ -703,8 +678,8 @@ fn implies_allowed(cond: Node<'_>, name: &str, truth: bool, source: &str) -> boo
             };
             match (op, truth) {
                 ("&&", true) | ("||", false) => {
-                    implies_allowed(l, name, truth, source)
-                        || implies_allowed(r, name, truth, source)
+                    implies_allowed(l, name, truth, source, root)
+                        || implies_allowed(r, name, truth, source, root)
                 }
                 _ => false,
             }
@@ -717,7 +692,7 @@ fn implies_allowed(cond: Node<'_>, name: &str, truth: bool, source: &str) -> boo
                 )
                 && cond
                     .child_by_field_name("object")
-                    .is_some_and(|o| is_allow_list_receiver(o, source))
+                    .is_some_and(|o| is_fixed_collection(o, source, root))
                 && call_arguments(cond)
                     .and_then(|a| a.named_child(0))
                     .is_some_and(|a| node_text(a, source) == name)
@@ -795,12 +770,22 @@ fn allow_list_guards(
     let Some(scope) = enclosing_scope(sink) else {
         return false;
     };
+    let mut root = scope;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
     names
         .iter()
-        .all(|name| name_is_checked(sink, scope, name, source))
+        .all(|name| name_is_checked(sink, scope, root, name, source))
 }
 
-fn name_is_checked(sink: Node<'_>, scope: Node<'_>, name: &str, source: &str) -> bool {
+fn name_is_checked(
+    sink: Node<'_>,
+    scope: Node<'_>,
+    root: Node<'_>,
+    name: &str,
+    source: &str,
+) -> bool {
     // `if (allowed.contains(name)) { ...sink... }`
     let mut up = sink.parent();
     let mut child = sink;
@@ -812,7 +797,7 @@ fn name_is_checked(sink: Node<'_>, scope: Node<'_>, name: &str, source: &str) ->
             && p.child_by_field_name("consequence")
                 .is_some_and(|c| c.id() == child.id())
             && p.child_by_field_name("condition")
-                .is_some_and(|c| implies_allowed(c, name, true, source))
+                .is_some_and(|c| implies_allowed(c, name, true, source, root))
             && !assigned_between(scope, name, p.start_byte(), sink.start_byte(), source)
         {
             return true;
@@ -831,7 +816,7 @@ fn name_is_checked(sink: Node<'_>, scope: Node<'_>, name: &str, source: &str) ->
             .is_some_and(block_exits);
         let negative = n
             .child_by_field_name("condition")
-            .is_some_and(|c| implies_allowed(c, name, false, source));
+            .is_some_and(|c| implies_allowed(c, name, false, source, root));
         if exits
             && negative
             && dominates(n, sink, scope, source)
@@ -1321,8 +1306,9 @@ fn is_fixed_collection(receiver: Node<'_>, source: &str, root: Node<'_>) -> bool
                 if parent
                     .child_by_field_name("object")
                     .is_some_and(|o| same(o, node))
-                    && call_method_name(parent, source)
-                        .is_some_and(|m| matches!(m, "contains" | "isEmpty" | "size")) => {}
+                    && call_method_name(parent, source).is_some_and(|m| {
+                        matches!(m, "contains" | "containsKey" | "isEmpty" | "size")
+                    }) => {}
             _ => return false,
         }
     }
@@ -1346,6 +1332,7 @@ fn is_literal_collection(expr: Node<'_>, source: &str) -> bool {
             let known = matches!(
                 (receiver, method),
                 ("Set" | "List", "of" | "copyOf")
+                    | ("ImmutableSet" | "ImmutableList" | "Map", "of")
                     | ("Arrays", "asList")
                     | (
                         "Collections",

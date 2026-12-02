@@ -162,4 +162,14 @@ class XssVulnerable {
     String contains(String s) {
         return s;
     }
+
+    // UNSAFE TWIN of the HTML-encoder rule: a same-file method named like an encoder may return
+    // its input unchanged instead of encoding it.
+    void sameFileFakeEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(escapeHtml(request.getParameter("name")));
+    }
+
+    String escapeHtml(String s) {
+        return s;
+    }
 }

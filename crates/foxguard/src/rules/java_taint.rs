@@ -603,6 +603,10 @@ fn unsafe_deserialization_spec() -> TaintSpec {
                 method: "load".into(),
                 description: "Yaml.load() with tainted data".into(),
             },
+            NodeMatcher::MethodName {
+                method: "loadAs".into(),
+                description: "Yaml.loadAs() with tainted data".into(),
+            },
         ],
         sanitizers: vec![],
     }
@@ -2719,7 +2723,8 @@ fn matcher_matches_call(matcher: &NodeMatcher, node: Node<'_>, source: &str) -> 
             node.kind() == "method_invocation"
                 && call_method_name(node, source).is_some_and(|actual| actual == method)
                 && (method != "execute" || is_plausible_jdbc_execute(node, source))
-                && (method != "load" || is_plausible_yaml_load(node, source))
+                && (!matches!(method.as_str(), "load" | "loadAs")
+                    || is_plausible_yaml_load(node, source))
                 && (method != "exchange" || is_plausible_rest_exchange(node))
         }
         NodeMatcher::Call { canonical, .. } if node.kind() == "method_invocation" => {
@@ -3216,6 +3221,25 @@ class C {
     void b(HttpServletRequest request) { ServiceLoader.load(request.getParameter("c")); }
     void c(HttpServletRequest request, Config config) { config.load(request.getParameter("p")); }
     void d(HttpServletRequest request) { load(request.getParameter("p")); }
+}
+"#;
+        let findings = analyze(other, &unsafe_deserialization_spec());
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn load_as_is_a_deserialization_sink_only_on_yaml_receivers() {
+        let yaml = r#"
+class C {
+    void a(HttpServletRequest request) { new Yaml().loadAs(request.getParameter("d"), Object.class); }
+    void b(HttpServletRequest request) { Yaml y = new Yaml(); y.loadAs(request.getParameter("d"), Config.class); }
+}
+"#;
+        let findings = analyze(yaml, &unsafe_deserialization_spec());
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        let other = r#"
+class C {
+    void a(HttpServletRequest request, ConfigLoader loader) { loader.loadAs(request.getParameter("p"), Config.class); }
 }
 "#;
         let findings = analyze(other, &unsafe_deserialization_spec());

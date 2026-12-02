@@ -128,4 +128,33 @@ class RedirectVulnerable {
         }
         response.sendRedirect(request.getParameter("next"));
     }
+
+    // UNSAFE TWIN: local collection named `allowed` built from request data.
+    void allowedBuiltFromRequest(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String next = request.getParameter("next");
+        java.util.Set<String> allowed = new java.util.HashSet<>();
+        allowed.add(request.getParameter("allow"));
+        if (!allowed.contains(next)) {
+            return;
+        }
+        response.sendRedirect(next);
+    }
+
+    // UNSAFE TWIN: inline Set.of(...) containing request data instead of literals.
+    void inlineTaintedAllowList(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String next = request.getParameter("next");
+        if (!Set.of(request.getParameter("allow")).contains(next)) {
+            return;
+        }
+        response.sendRedirect(next);
+    }
+
+    // UNSAFE TWIN: caller-controlled parameter named `trusted`.
+    void trustedParameter(HttpServletRequest request, HttpServletResponse response, Set<String> trusted) throws Exception {
+        String next = request.getParameter("next");
+        if (!trusted.contains(next)) {
+            return;
+        }
+        response.sendRedirect(next);
+    }
 }

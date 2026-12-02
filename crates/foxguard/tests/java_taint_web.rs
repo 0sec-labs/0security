@@ -55,7 +55,7 @@ fn xxe_taint_and_creation_rules_both_flag_the_unhardened_twin() {
 #[test]
 fn xss_flags_every_unencoded_write_and_each_unsafe_twin() {
     let l = lines("vulnerable_java_taint_xss.java", "java/taint-xss");
-    assert_eq!(l.len(), 26, "{l:?}");
+    assert_eq!(l.len(), 27, "{l:?}");
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn open_redirect_flags_every_sink_and_each_unsafe_twin() {
         "vulnerable_java_taint_redirect.java",
         "java/taint-open-redirect",
     );
-    assert_eq!(l.len(), 17, "{l:?}");
+    assert_eq!(l.len(), 20, "{l:?}");
 }
 
 #[test]
