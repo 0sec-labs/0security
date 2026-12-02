@@ -52,8 +52,8 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument(
         "--llm",
         default="mock",
-        help="triage backend: mock (no key) | gateway (an OpenAI-compatible gateway such as LiteLLM at LLM_GATEWAY_URL) | "
-        "auto | claude | glm | openai | codex.",
+        help="triage backend: mock (no key) | gateway (an OpenAI-compatible gateway such as LiteLLM, "
+        "at LLM_GATEWAY_URL) | auto | claude | glm | openai | codex.",
     )
     p_run.add_argument(
         "--model",
