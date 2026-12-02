@@ -349,7 +349,7 @@ Added matchers are off unless you type a flag:
 |---|---|
 | `--matchers <file>` | A file you name, usually outside the checkout. |
 | `--repo-matchers` | `.0/matchers.yaml`, `.0/matchers.yml` or `.0/matchers.json` in the scanned folder. Prints a warning: whoever can change the folder (a pull request under review) can change which code the scan looks at. In CI, keep the file outside the checkout and use `--matchers`. |
-| `--propose-matchers` | Writes `.0/matchers.proposed.yaml` for review and exits. That file is never loaded on its own, including with `--repo-matchers`. Move it to `.0/matchers.yaml` or pass it with `--matchers`. |
+| `--propose-matchers` | Builds path-matcher proposals from inventory files no built-in matcher hit, writes `.0/matchers.proposed.yaml`, and exits. That file is never loaded on its own, including with `--repo-matchers`. Move it to `.0/matchers.yaml` or pass it with `--matchers`. |
 
 Nothing else turns them on: not a file in the scanned folder, not a project or user configuration file, not an environment variable. `.0/matchers.proposed.yaml` is never an exception to that. A link is never followed: no part of the `.0/matchers.*` path below the folder may be a symbolic link, and the file named with `--matchers` must not be one. A file larger than 256 KB is refused. A file that is invalid is a usage error before anything starts. The flags apply to `scan`, `scan --plan` and `--min-coverage`; `threat-model` uses the built-in matchers only.
 
