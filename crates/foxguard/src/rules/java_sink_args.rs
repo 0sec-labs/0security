@@ -36,9 +36,7 @@ fn is_constant_like(node: tree_sitter::Node, src: &str) -> bool {
             let name = &src[node.byte_range()];
             is_upper_snake(name) && !declared_as_variable(node, src, name)
         }
-        "field_access" => node
-            .child_by_field_name("field")
-            .is_some_and(|f| is_upper_snake(&src[f.byte_range()])),
+        "field_access" => crate::rules::java_flow::is_static_final_field_access(node, src),
         _ => is_literal(node),
     }
 }
@@ -365,4 +363,50 @@ pub(crate) fn is_digits_only_call(
                     .get(&src[o.byte_range()])
                     .is_some_and(|t| COUNTED.contains(&t.as_str()))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_java(src: &str) -> tree_sitter::Tree {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_java::LANGUAGE.into())
+            .expect("java grammar");
+        parser.parse(src, None).expect("parse")
+    }
+
+    fn first_field_access(node: tree_sitter::Node) -> Option<tree_sitter::Node> {
+        let mut found = None;
+        crate::rules::java_primitives::walk(node, &mut |n| {
+            if found.is_none() && n.kind() == "field_access" {
+                found = Some(n);
+            }
+        });
+        found
+    }
+
+    #[test]
+    fn upper_case_field_access_requires_static_final_constant() {
+        let safe = "class Config { static final String REMOTE_URL = \"https://example.com\"; } class T { void m() { fetch(Config.REMOTE_URL); } }";
+        let tree = parse_java(safe);
+        let fa = first_field_access(tree.root_node()).expect("field_access");
+        assert!(is_constant_like(fa, safe));
+
+        let non_final = "class Config { static String REMOTE_URL = \"https://example.com\"; } class T { void m() { fetch(Config.REMOTE_URL); } }";
+        let tree = parse_java(non_final);
+        let fa = first_field_access(tree.root_node()).expect("field_access");
+        assert!(!is_constant_like(fa, non_final));
+
+        let non_static = "class Config { final String REMOTE_URL = \"https://example.com\"; } class T { void m() { fetch(Config.REMOTE_URL); } }";
+        let tree = parse_java(non_static);
+        let fa = first_field_access(tree.root_node()).expect("field_access");
+        assert!(!is_constant_like(fa, non_static));
+
+        let non_const_init = "class Config { static final String REMOTE_URL = System.getenv(\"URL\"); } class T { void m() { fetch(Config.REMOTE_URL); } }";
+        let tree = parse_java(non_const_init);
+        let fa = first_field_access(tree.root_node()).expect("field_access");
+        assert!(!is_constant_like(fa, non_const_init));
+    }
 }

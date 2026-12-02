@@ -60,6 +60,35 @@ fn current_project_index() -> Option<Arc<JavaProjectIndex>> {
     PROJECT_INDEX.with(|p| p.borrow().clone())
 }
 
+/// True when a `field_access` node (`Config.REMOTE_URL`, `this.ROOT_DIR`)
+/// resolves to a `static final` (or interface/enum) field initialised from a
+/// constant expression, either in this file or in the project index.
+pub(crate) fn is_static_final_field_access(node: Node<'_>, src: &str) -> bool {
+    let Some(f) = node.child_by_field_name("field").map(|n| &src[n.byte_range()]) else {
+        return false;
+    };
+    if !is_constant_name(f) {
+        return false;
+    }
+    let Some(o) = node.child_by_field_name("object") else {
+        return false;
+    };
+    let mut root = node;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let mut interp = Interp::new(src, root, false, None);
+    if o.kind() == "this" {
+        return interp.resolve_field(node, f, None) == Some(Val::Safe);
+    }
+    let text = interp.text(o);
+    let last = text.rsplit('.').next().unwrap_or("");
+    if interp.class_declared_in_file(last) {
+        return interp.resolve_field(node, f, Some(last)) == Some(Val::Safe);
+    }
+    interp.project_qualified(text, f) == Some(Val::Safe)
+}
+
 /// Output encoders whose result is safe inside an HTML response.
 const HTML_ENCODERS: &[&str] = &[
     "encodeForHTML",
