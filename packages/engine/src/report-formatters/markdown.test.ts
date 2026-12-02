@@ -33,4 +33,13 @@ describe("markdown report", () => {
     expect(markdown).toContain("## No Findings");
     expect(markdown).toContain("is not proof that the code is safe.");
   });
+
+  it("lists the scans that found a finding with a rescan chain, and only that finding", () => {
+    const base = { description: "The handler joins the user path.", severity: "high", category: "path-traversal", status: "verified", evidence: { request: "", response: "" } };
+    const chained = { ...base, id: "F-1", title: "Chained", foundInScans: ["scan-a", "scan-b"], scansTotal: 3, rescanStatus: "already-known" } as unknown as Finding;
+    const plain = { ...base, id: "F-2", title: "Plain" } as unknown as Finding;
+    const markdown = formatMarkdown({ ...report, findings: [chained, plain], summary: { ...report.summary, totalFindings: 2, high: 2 } });
+    expect(markdown).toContain("- **Found in scans:** scan-a, scan-b \\(2 of 3\\), already-known");
+    expect(markdown.match(/Found in scans/g)).toHaveLength(1);
+  });
 });

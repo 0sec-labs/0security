@@ -43,6 +43,9 @@ export function renderScanList(options: ScanListOptions): void {
     const place = finding.reviewAnnotation;
     console.log(`  ${chalk.gray(shortFindingId(finding.id))}  ${chalk.gray(finding.category)}${place ? `  ${chalk.gray(`${place.path}:${place.startLine}`)}` : chalk.gray("  no file and line")}`);
     if (finding.mergedFrom?.length) console.log(`  ${chalk.gray(`also reported as: ${finding.mergedFrom.map(item => `${shortFindingId(item.id)} ${item.title}`).join("; ")}`)}`);
+    if (finding.foundInScans?.length) {
+      console.log(`  ${chalk.gray(`found in scans: ${finding.foundInScans.join(", ")} (${finding.foundInScans.length} of ${finding.scansTotal ?? finding.foundInScans.length})`)}${finding.rescanStatus ? chalk.gray(`  ${finding.rescanStatus}`) : ""}`);
+    }
     console.log("");
   }
   if (all.length > shown.length) console.log(chalk.gray(`  ${all.length - shown.length} more; raise --limit to list them.`));

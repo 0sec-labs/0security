@@ -18,6 +18,7 @@ import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "
 import { UsageError, errorLine } from "./output.js";
 import { foldSimilarGroups } from "./findings-dedupe.js";
 import { renderScanList } from "./findings-list-scan.js";
+import { rescanFieldsForFinding } from "../scan-snapshot.js";
 import { parseFindingBusinessContext, compareFindingsByBusinessContext } from "@0/engine/shared";
 import { appendSuppression, buildSuppression, type SuppressWriteFlags } from "./findings-suppress-write.js";
 import { adjustmentFor, contextScore, describeAdjustment, findingPath } from "../business-context.js";
@@ -408,6 +409,7 @@ export function registerFindingsCommand(program: Command): void {
         }
 
         const related = finding.fingerprint ? db.getRelatedFindings(finding.fingerprint) as FindingRow[] : [finding];
+        const rescan = rescanFieldsForFinding({ id: finding.id, scanId: finding.scanId }, selectedDbPath);
 
         if (opts.json) {
           const { modelVerification: _raw, liveVerification: _rawLive, reproduction: _rawRepro, executedPoc: _rawExec, rootCause: _rawCause, variantOf: _rawVariantOf, ...plain } = finding as FindingRow & { reproduction?: unknown; executedPoc?: unknown };
@@ -418,7 +420,7 @@ export function registerFindingsCommand(program: Command): void {
           const stored = rowVerification(finding);
           const proofRecord = rowReproduction(finding as { reproduction?: unknown; pocSteps?: unknown });
           const why = context ? adjustmentFor(context.context, findingPath((finding as { reviewAnnotation?: unknown }).reviewAnnotation), context.repository) : undefined;
-          console.log(JSON.stringify({ ...plain, ...(why?.tags.length ? { ranking: { shift: why.shift, tags: why.tags, notes: why.notes } } : {}), ...(stored ? { verification: stored } : {}), ...(rowLive(finding) ? { live: rowLive(finding) } : {}), ...(proofRecord ? { reproduction: proofRecord } : {}), ...(executedRecord ? { executedPoc: executedRecord } : {}), ...(rootCause ? { rootCause } : {}), ...(variantOf ? { variantOf } : {}), ...(variants.length ? { variants } : {}), related: related.map((row) => ({ id: row.id, scanId: row.scanId, status: row.status, triage: row.triageStatus ?? "new" })) }, null, 2));
+          console.log(JSON.stringify({ ...plain, ...(rescan ?? {}), ...(why?.tags.length ? { ranking: { shift: why.shift, tags: why.tags, notes: why.notes } } : {}), ...(stored ? { verification: stored } : {}), ...(rowLive(finding) ? { live: rowLive(finding) } : {}), ...(proofRecord ? { reproduction: proofRecord } : {}), ...(executedRecord ? { executedPoc: executedRecord } : {}), ...(rootCause ? { rootCause } : {}), ...(variantOf ? { variantOf } : {}), ...(variants.length ? { variants } : {}), related: related.map((row) => ({ id: row.id, scanId: row.scanId, status: row.status, triage: row.triageStatus ?? "new" })) }, null, 2));
           return;
         }
         console.log("");
@@ -434,6 +436,9 @@ export function registerFindingsCommand(program: Command): void {
         console.log("");
         console.log(`  ${chalk.gray("ID:")}         ${finding.id}`);
         console.log(`  ${chalk.gray("Scan:")}       ${finding.scanId}`);
+        if (rescan?.foundInScans?.length) {
+          console.log(`  ${chalk.gray("Found in:")}   ${rescan.foundInScans.join(", ")} (${rescan.foundInScans.length} of ${rescan.scansTotal ?? rescan.foundInScans.length})${rescan.rescanStatus ? `  ${rescan.rescanStatus}` : ""}`);
+        }
         console.log(`  ${chalk.gray("Template:")}   ${finding.templateId}`);
         console.log(`  ${chalk.gray("Fingerprint:")} ${(finding.fingerprint ?? finding.id)}`);
         console.log(`  ${chalk.gray("Family size:")} ${related.length}`);

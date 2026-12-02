@@ -23,6 +23,13 @@ export interface FindingPresentation {
   action?: string;
   deployment?: { label: string; note: string; sources?: Array<{ label: string; url: string }> };
 }
+/** "scan-a, scan-b (2 of 3), already-known" for a finding with a rescan chain; undefined for any other finding. */
+export function foundInScansLine(finding: Finding): string | undefined {
+  const scans = finding.foundInScans;
+  if (!scans?.length) return undefined;
+  return `${scans.join(", ")} (${scans.length} of ${finding.scansTotal ?? scans.length})${finding.rescanStatus ? `, ${finding.rescanStatus}` : ""}`;
+}
+
 export function findingPresentation(finding: Finding): FindingPresentation {
   const edited = (finding as Finding & { presentation?: FindingPresentation }).presentation;
   if (edited) return edited;

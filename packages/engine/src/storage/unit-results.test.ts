@@ -40,6 +40,8 @@ describe("unit results", () => {
     expect(ledger.rescanLink(first.id)).toBeUndefined();
     expect(ledger.scanChain(second.id).map(scan => scan.id)).toEqual([first.id, second.id]);
     expect(ledger.scanChain(first.id).map(scan => scan.id)).toEqual([first.id]);
+    expect(ledger.nextRescan(first.id)).toBe(second.id);
+    expect(ledger.nextRescan(second.id)).toBeUndefined();
     ledger.close();
   });
 

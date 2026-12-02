@@ -224,6 +224,12 @@ export class CoverageLedger {
 
   rescanLink(scanId: string): RescanLink | undefined { return readRescanLink(this.#db, scanId); }
 
+  /** The newest scan that records `scanId` as the scan it rescans. Absent when nothing rescans it. */
+  nextRescan(scanId: string): string | undefined {
+    const row = this.#db.prepare("SELECT scanId FROM coverage_rescans WHERE previousScanId = ? ORDER BY createdAt DESC").all(scanId)[0] as { scanId?: unknown } | undefined;
+    return typeof row?.scanId === "string" ? row.scanId : undefined;
+  }
+
   /** The scans a rescan builds on, oldest first, ending with the scan itself. A scan that is not a rescan is a chain of one. */
   scanChain(scanId: string): LedgerScan[] {
     const chain: LedgerScan[] = [];

@@ -238,6 +238,11 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   };
   if (synthetic) result.properties["syntheticLocation"] = true;
   if (finding.mergedFrom?.length) { result.properties["mergedFindingIds"] = finding.mergedFrom.map(item => item.id); result.properties["mergedFrom"] = finding.mergedFrom; }
+  if (finding.foundInScans?.length) {
+    result.properties["foundInScans"] = finding.foundInScans;
+    if (finding.scansTotal !== undefined) result.properties["scansTotal"] = finding.scansTotal;
+    if (finding.rescanStatus) result.properties["rescanStatus"] = finding.rescanStatus;
+  }
   if (finding.scope) result.properties["scope"] = finding.scope;
   if (finding.scopeReason) result.properties["scopeReason"] = finding.scopeReason;
   if (finding.scopeSource) result.properties["scopeSource"] = finding.scopeSource;

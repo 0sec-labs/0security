@@ -280,9 +280,8 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
   const { shaped: shapedFindings, known } = shapeFindings(outcome, stored.findings);
   const findings = byRank(shapedFindings.map(shaped => {
     const found = (shaped as MergedFinding).foundInPasses;
-    // The exporters have no field for it, so say it where every format shows it.
-    const scans = (shaped as MergedFinding).foundInScans;
-    const note = scans?.length ? `Found in scans ${scans.join(", ")} (${scans.length} of ${(shaped as MergedFinding).scansTotal}).` : total > 1 && found ? `Found in ${found} of ${total} scan passes.` : undefined;
+    // Rescan fields stay on the finding (JSON + SARIF properties). Only multi-pass still appends a description note.
+    const note = total > 1 && found ? `Found in ${found} of ${total} scan passes.` : undefined;
     return note ? { ...shaped, description: `${shaped.description}\n\n${note}` } : shaped;
   }));
   const totals = findingTotals(findings);
@@ -401,7 +400,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
       // With several passes: how many of them found this flaw. A flaw only one pass found is real but less certain.
       ...((finding as MergedFinding).foundInPasses !== undefined ? { foundInPasses: (finding as MergedFinding).foundInPasses } : {}),
       // With a rescan: which scans found it, out of how many, and whether an earlier scan already had it.
-      ...((finding as MergedFinding).foundInScans ? { foundInScans: (finding as MergedFinding).foundInScans, scansTotal: (finding as MergedFinding).scansTotal, rescanStatus: (finding as MergedFinding).rescanStatus } : {}),
+      ...(finding.foundInScans ? { foundInScans: finding.foundInScans, scansTotal: finding.scansTotal, rescanStatus: finding.rescanStatus } : {}),
       ...(isReportableFinding(finding) ? {} : { dismissed: true }),
       ...(finding.mergedFrom?.length ? { alsoReportedAs: finding.mergedFrom, mergedFindingIds: finding.mergedFrom.map(item => item.id) } : {}),
       description: finding.description || finding.evidence.analysis || "",

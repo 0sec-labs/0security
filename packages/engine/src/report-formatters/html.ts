@@ -1,7 +1,7 @@
 import { businessContextLabel } from "../shared/business-context.js";
 import type { Finding, Severity } from "../shared/index.js";
 import { executedPocFor, executedPocLine, describeAttackerImpact, compareFindingsByBusinessContext, orderByScope, isOutOfScope, reproductionFor } from "../shared/index.js";
-import { findingPresentation, targetLabel, reportDate, safeHttpUrl } from "./presentation.js";
+import { findingPresentation, foundInScansLine, targetLabel, reportDate, safeHttpUrl } from "./presentation.js";
 import { renderOverview, type ReportWithOverview } from "./overview.js";
 
 const severities: Severity[] = ["critical", "high", "medium", "low", "info"];
@@ -26,6 +26,7 @@ function renderFinding(f: Finding, i: number, deploymentNote?: string): string {
       ${f.title !== copy.title ? `<details class="source-title"><summary>Original finding title</summary><p>${e(f.title)}</p></details>` : ""}
       ${deploymentNote ? '<p class="original-context">Original source-review evidence follows. Its deployment assumptions have not been validated.</p>' : ""}
       ${block("Technical context", f.description)}
+      ${foundInScansLine(f) ? `<p class="original-context">Found in scans: ${e(foundInScansLine(f)!)}</p>` : ""}
       ${block("Analysis & remediation", f.evidence.analysis)}
       ${!f.description && !f.evidence.analysis ? '<p class="empty-note">No additional narrative was recorded. See the evidence for source references.</p>' : ""}
     </div>
