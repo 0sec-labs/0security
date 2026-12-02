@@ -1,9 +1,11 @@
 /**
- * What `unit_results` records when a batch finishes: which model and settings produced the result, and the findings and cost
- * of each unit. Pure, so it is tested without a console.
+ * What `unit_results` records when a batch finishes an attempt: which model and settings produced the result, the findings
+ * and cost of each unit, and when the attempt failed, its failure class and redacted error. Pure, so it is tested without a
+ * console.
  */
 import { createHash } from "node:crypto";
 import type { NewUnitResult, UnitOutcome } from "@0/engine/storage";
+import { scrubFailureText } from "./scan-failure.js";
 import { repoRelativePath } from "./scan-report.js";
 
 /** The model and settings a scan runs with; every unit result written by it carries them. */
@@ -30,7 +32,7 @@ export function unitEvidence(pass: { stored: { findings: ReadonlyArray<{ id: str
 interface FinishedBatch {
   scanId: string;
   units: ReadonlyArray<{ id: string; path: string; files?: readonly string[] }>;
-  outcome: { threadId?: string; reviewed: boolean; costUsd?: number; budgetExhausted: boolean; timedOut: boolean; batchTimedOut?: boolean; failure?: { cause: string }; notOpenedUnitIds?: readonly string[]; evidence?: BatchEvidence };
+  outcome: { threadId?: string; reviewed: boolean; costUsd?: number; budgetExhausted: boolean; timedOut: boolean; batchTimedOut?: boolean; error?: string; failure?: { cause: string; message: string }; notOpenedUnitIds?: readonly string[]; evidence?: BatchEvidence };
   record: UnitRecord;
   startedAt: string;
   finishedAt: string;
@@ -42,9 +44,28 @@ const outcomeOf = (batch: FinishedBatch, unitId: string): UnitOutcome => {
   return outcome.failure?.cause === "provider_refusal" ? "refused" : outcome.budgetExhausted ? "budget" : outcome.timedOut ? "time limit" : outcome.batchTimedOut ? "timeout" : "failed";
 };
 
+const CAUSE_OF_OUTCOME: Partial<Record<UnitOutcome, string>> = {
+  failed: "unknown",
+  refused: "provider_refusal",
+  budget: "budget",
+  "time limit": "timeout",
+  timeout: "batch_timeout",
+};
+
+/** The failure class and redacted final error for a unit that this attempt did not review. */
+export function unitFailureFields(outcome: FinishedBatch["outcome"], unitOutcome: UnitOutcome): { failureCause?: string; error?: string } {
+  if (unitOutcome === "reviewed" || unitOutcome === "not-opened") return {};
+  const failureCause = outcome.failure?.cause
+    ?? (outcome.budgetExhausted ? "budget" : outcome.timedOut ? "timeout" : outcome.batchTimedOut ? "batch_timeout" : CAUSE_OF_OUTCOME[unitOutcome]);
+  const raw = outcome.failure?.message ?? outcome.error;
+  const error = raw ? scrubFailureText(raw) : undefined;
+  return { ...(failureCause ? { failureCause } : {}), ...(error ? { error } : {}) };
+}
+
 /**
- * One row per unit of a finished batch. A thread reviews its units together, so its cost and tokens are shared evenly and
- * each finding goes to the unit whose files it cites; a finding that cites none of them goes to the batch's first unit.
+ * One row per unit of a finished batch attempt. A thread reviews its units together, so its cost and tokens are shared
+ * evenly and each finding goes to the unit whose files it cites; a finding that cites none of them goes to the batch's
+ * first unit. A failed attempt carries its failure class and a redacted error.
  */
 export function unitResultRows(batch: FinishedBatch): NewUnitResult[] {
   const { units, outcome, record } = batch;
@@ -57,9 +78,12 @@ export function unitResultRows(batch: FinishedBatch): NewUnitResult[] {
   }
   const share = (total: number | undefined): number | undefined => (total === undefined ? undefined : total / units.length);
   const input = share(outcome.evidence?.tokens?.input), output = share(outcome.evidence?.tokens?.output), cost = share(outcome.costUsd);
-  return units.map(unit => ({
-    scanId: batch.scanId, unitId: unit.id, ...(outcome.threadId ? { threadId: outcome.threadId } : {}), model: record.model, settingsHash: record.settingsHash, settings: record.settings, findingIds: byUnit.get(unit.id)!,
-    ...(cost !== undefined ? { costUsd: cost } : {}), ...(input !== undefined ? { inputTokens: Math.round(input) } : {}), ...(output !== undefined ? { outputTokens: Math.round(output) } : {}),
-    batchUnits: units.length, startedAt: batch.startedAt, finishedAt: batch.finishedAt, outcome: outcomeOf(batch, unit.id),
-  }));
+  return units.map(unit => {
+    const unitOutcome = outcomeOf(batch, unit.id);
+    return {
+      scanId: batch.scanId, unitId: unit.id, ...(outcome.threadId ? { threadId: outcome.threadId } : {}), model: record.model, settingsHash: record.settingsHash, settings: record.settings, findingIds: byUnit.get(unit.id)!,
+      ...(cost !== undefined ? { costUsd: cost } : {}), ...(input !== undefined ? { inputTokens: Math.round(input) } : {}), ...(output !== undefined ? { outputTokens: Math.round(output) } : {}),
+      batchUnits: units.length, startedAt: batch.startedAt, finishedAt: batch.finishedAt, outcome: unitOutcome, ...unitFailureFields(outcome, unitOutcome),
+    };
+  });
 }
