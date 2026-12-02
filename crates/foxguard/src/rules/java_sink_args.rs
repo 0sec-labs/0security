@@ -369,7 +369,8 @@ pub(crate) fn is_digits_only_call(
 }
 
 /// The file declares this identifier exactly once (as a variable, parameter,
-/// loop variable, resource, catch or lambda parameter). The type map is
+/// loop variable, resource, catch or lambda parameter, or a pattern binding
+/// in `instanceof`, `switch` or a record pattern). The type map is
 /// file-wide and keyed by name, so with two declarations the entry belongs to
 /// whichever was seen last, which may not be the one in scope at the use.
 fn declared_once(ident: tree_sitter::Node, src: &str) -> bool {
@@ -390,6 +391,25 @@ fn declared_once(ident: tree_sitter::Node, src: &str) -> bool {
                 .is_some_and(|id| &src[id.byte_range()] == name) =>
         {
             count += 1;
+        }
+        // `x instanceof Foo name`
+        "instanceof_expression"
+            if n.child_by_field_name("name")
+                .is_some_and(|id| &src[id.byte_range()] == name) =>
+        {
+            count += 1;
+        }
+        // Binding patterns in `instanceof`, `switch`/`case` and record
+        // deconstruction (`Pair(Foo name, var other)`): the binding is an
+        // identifier child of a pattern node.
+        k if k.contains("pattern") => {
+            let mut cursor = n.walk();
+            let hit = n
+                .named_children(&mut cursor)
+                .any(|c| c.kind() == "identifier" && &src[c.byte_range()] == name);
+            if hit {
+                count += 1;
+            }
         }
         "inferred_parameters" => {
             let mut cursor = n.walk();

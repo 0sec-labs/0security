@@ -10,6 +10,22 @@ import javax.servlet.jsp.JspWriter;
 // Every line marked FLAG must be reported by the rule named in the marker
 // comment (java/no-path-traversal, java/no-ssrf or java/no-xss).
 class PatternSinks {
+    record Pair(Note first, Object second) { }
+
+    static class NoteResource implements AutoCloseable {
+        String size() {
+            return "<script>";
+        }
+
+        public void close() { }
+    }
+
+    static class NoteException extends RuntimeException {
+        String size() {
+            return "<script>";
+        }
+    }
+
     void paths(File dir, String name, String path) throws IOException {
         new File(dir, name).delete(); // FLAG
         new File("/srv/data", name).delete(); // FLAG
@@ -73,6 +89,88 @@ class PatternSinks {
 
     void listItems(HttpServletResponse response, List<String> items) throws IOException {
         response.getWriter().println(items.size()); // FLAG
+    }
+
+    void counted_p1(HttpServletResponse response, List<String> p1) throws IOException {
+        response.getWriter().println(p1.size()); // FLAG
+    }
+
+    void counted_p2(HttpServletResponse response, List<String> p2) throws IOException {
+        response.getWriter().println(p2.size()); // FLAG
+    }
+
+    void counted_p3(HttpServletResponse response, List<String> p3) throws IOException {
+        response.getWriter().println(p3.size()); // FLAG
+    }
+
+    void counted_p4(HttpServletResponse response, List<String> p4) throws IOException {
+        response.getWriter().println(p4.size()); // FLAG
+    }
+
+    void counted_p5(HttpServletResponse response, List<String> p5) throws IOException {
+        response.getWriter().println(p5.size()); // FLAG
+    }
+
+    void counted_p6(HttpServletResponse response, List<String> p6) throws IOException {
+        response.getWriter().println(p6.size()); // FLAG
+    }
+
+    void counted_p7(HttpServletResponse response, List<String> p7) throws IOException {
+        response.getWriter().println(p7.size()); // FLAG
+    }
+
+    void counted_p8(HttpServletResponse response, List<String> p8) throws IOException {
+        response.getWriter().println(p8.size()); // FLAG
+    }
+
+    // Binding forms that reuse a name declared (as a JDK list) elsewhere in the file.
+    void patternInstanceof(HttpServletResponse response, Object o) throws IOException {
+        if (o instanceof Note p1) {
+            response.getWriter().println(p1.size()); // FLAG
+        }
+    }
+
+    void patternSwitch(HttpServletResponse response, Object o) throws IOException {
+        switch (o) {
+            case Note p2 -> response.getWriter().println(p2.size()); // FLAG
+            default -> { }
+        }
+    }
+
+    void patternRecord(HttpServletResponse response, Object o) throws IOException {
+        if (o instanceof Pair(Note p3, var other)) {
+            response.getWriter().println(p3.size()); // FLAG
+        }
+    }
+
+    void patternWithAnd(HttpServletResponse response, Object o, boolean on) throws IOException {
+        if (o instanceof Note p4 && on) {
+            response.getWriter().println(p4.size()); // FLAG
+        }
+    }
+
+    void patternForEach(HttpServletResponse response, List<Note> notes) throws IOException {
+        for (Note p5 : notes) {
+            response.getWriter().println(p5.size()); // FLAG
+        }
+    }
+
+    void patternResource(HttpServletResponse response) throws Exception {
+        try (NoteResource p6 = new NoteResource()) {
+            response.getWriter().println(p6.size()); // FLAG
+        }
+    }
+
+    void patternCatch(HttpServletResponse response) throws IOException {
+        try {
+            response.flushBuffer();
+        } catch (NoteException p7) {
+            response.getWriter().println(p7.size()); // FLAG
+        }
+    }
+
+    void patternLambda(HttpServletResponse response, List<Note> notes) throws IOException {
+        notes.forEach(p8 -> response.getWriter().println(p8.size())); // FLAG
     }
 
     void jsp(JspWriter out, String x) throws IOException {
