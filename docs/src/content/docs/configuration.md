@@ -54,11 +54,14 @@ Change the setup later:
 0security config doctor workbench configure --provider none                           # revoke provider grants
 0security config doctor workbench configure --current-workspace                       # drop a fixed workspace
 0security config doctor workbench configure --clear-sandbox-images
+0security config doctor workbench configure --allow-local-upstream                    # opt in to a gateway on a private or loopback address
+0security config doctor workbench configure --no-allow-local-upstream                 # back to public upstreams only
 0security config doctor workbench disable                                             # return to local; keeps image and state
 ```
 
 - Your choices live in `~/.0/workbench.json`, readable only by you. It holds no credential values.
 - The guest sees only the providers you grant. Your home folder, SSH keys, Docker sockets and other environment variables are not forwarded.
+- A model gateway on a loopback or private address (for example a local LiteLLM set through `OPENAI_BASE_URL`) is refused unless you run `configure --allow-local-upstream`. That is an operator choice the guest cannot make: model traffic, including the key the host injects, then leaves the sandbox for the private address you chose. Redirects stay refused and the broker connects only to the address it checked. See [doctor workbench configure](/commands/#doctor-workbench-configure).
 - If the runtime, image or admission check fails, 0 refuses to launch. It never falls back to the host.
 - Project settings cannot change the profile. A change applies at the next launch.
 - `0security config doctor workbench status` is read-only and downloads nothing.

@@ -128,4 +128,21 @@ describe("the SARIF log", () => {
     expect(result.properties.mergedFindingIds).toEqual(["m2"]);
     expect(new TextDecoder().decode((await exportReport(input, "markdown")).body)).toContain("Also reported as:** Same thing, other title (m2)");
   });
+
+  it("is valid SARIF 2.1.0 when a rescan finding carries foundInScans on result properties", () => {
+    const rescanned = finding("r", {
+      reviewAnnotation: { path: "src/a.ts", startLine: 4 },
+      foundInScans: ["scan-old", "scan-new"],
+      scansTotal: 2,
+      rescanStatus: "already-known",
+      description: "The handler joins the user path to the storage root.",
+    });
+    const text = formatSarif(report("source:jscan", [rescanned]));
+    const parsed = JSON.parse(text);
+    expect(validate(parsed), problems().join("; ")).toBe(true);
+    const result = results(text)[0]!;
+    expect(result.properties).toMatchObject({ foundInScans: ["scan-old", "scan-new"], scansTotal: 2, rescanStatus: "already-known" });
+    expect(result.message.text).not.toContain("Found in scans");
+    expect(text).not.toContain("Found in scans");
+  });
 });

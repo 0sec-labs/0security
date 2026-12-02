@@ -49,7 +49,7 @@ describe("isolated console result import", () => {
     expect(existsSync(dbPath)).toBe(false);
     expect(fixture.broker).toHaveBeenCalledWith({
       provider: "chatgpt-codex", models: ["primary", "review"], resolveCredentials: credentialResolver,
-      baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses",
+      baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses", allowLocalUpstream: false,
     });
     expect(credentialResolver).not.toHaveBeenCalled();
     expect(input.config).not.toHaveProperty("runtime");

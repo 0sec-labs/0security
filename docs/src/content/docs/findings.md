@@ -339,6 +339,52 @@ One thread cannot review every entry point of a big repository, and it cannot te
 5. A batch that fails because the connection dropped, the console could not start its session or thread, the provider timed out, was rate limited or returned a server error runs again, up to 2 times (`--retries`), after a wait that doubles each time with some jitter. Retries are counted apart from the budget: the number of attempts is limited by `--retries`, and the report lists the attempts of every batch. A refused or invalid API key (401, 403), a missing model and other permanent errors are not retried: the report names the provider as an authentication error and says how to fix it. The failed attempt's findings are kept and its cost counts against the budget. A batch that runs past 900 seconds (`--batch-timeout`) is cancelled and stays pending with the reason `timeout`. The next batch still runs.
 6. A batch counts as reviewed for the units whose files its thread opened. If the thread skipped files, 0 asks it in the same thread to open them once (`--coverage-rounds`). A unit whose files stay unopened stays pending with the reason `not opened`, and `--resume` runs it again.
 
+### Entry-point matchers
+
+The built-in patterns that find entry points are data: `packages/engine/src/inventory/matchers.yaml`. You can add patterns for a framework 0 does not know, in a YAML or JSON file of your own. An added matcher only adds units; it cannot remove or change a built-in one.
+
+Added matchers are off unless you type a flag:
+
+| Flag | Reads |
+|---|---|
+| `--matchers <file>` | A file you name, usually outside the checkout. |
+| `--repo-matchers` | `.0/matchers.yaml`, `.0/matchers.yml` or `.0/matchers.json` in the scanned folder. Prints a warning: whoever can change the folder (a pull request under review) can change which code the scan looks at. In CI, keep the file outside the checkout and use `--matchers`. |
+
+Nothing else turns them on: not a file in the scanned folder, not a project or user configuration file, not an environment variable. A link is never followed: no part of the `.0/matchers.*` path below the folder may be a symbolic link, and the file named with `--matchers` must not be one. A file larger than 256 KB is refused. A file that is invalid is a usage error before anything starts. The flags apply to `scan`, `scan --plan` and `--min-coverage`; `threat-model` uses the built-in matchers only.
+
+```yaml
+version: 1
+# Adds to the built-in webhook name pattern; it never replaces it.
+webhookNamePattern: "payhook"
+webhookNameExamples: { match: ["POST /payhook/x"], noMatch: ["GET /users"] }
+lineMatchers:
+  - kind: http-route               # http-route, webhook, queue-consumer, cron, cli-main, deserialization, file-upload, exec
+    exts: [ts, js]                 # optional: file extensions
+    pathPattern: "^src/api/"       # optional: only files whose path matches
+    linePattern: "defineEndpoint\\(\"([^\"]+)\""
+    stopPattern: "^// end"         # optional: stop reading the file at the first match
+    perFile: 25                    # optional: most units per file, up to 50
+    nameTemplate: "ENDPOINT ${1}"  # ${n}, ${n:upper}, ${n|fallback}
+    examples:
+      match: ["defineEndpoint(\"/orders\")"]
+      noMatch: ["defineEndpoint(name)"]
+pathMatchers:
+  - kind: webhook
+    pathPattern: "^hooks/"
+    name: hook
+    examples: { match: ["hooks/a.ts"], noMatch: ["src/a.ts"] }
+```
+
+Rules, checked when the file loads:
+
+- Every matcher needs `examples.match` and `examples.noMatch`, at least one each (at most 10, 300 characters each). `match` lines must match the pattern and `noMatch` lines must not, or the file is refused. Line matchers are tested on a line, path matchers on a relative path. The built-in file follows the same rule.
+- Patterns use a small, strict syntax and the flags `i`, `m`, `u` only. Accepted: literals and escapes, character classes, `.`, anchors and `\b`, plain `(...)` and `(?:...)` groups, `|`, and the quantifiers `?`, `*`, `+`, `{n}`, `{n,m}` with a count of at most 100.
+- A quantified group may hold only literals, classes, `.` and escapes: no quantifier, alternation or other group inside it. So `(?:ab){3}` and `(?:get|post)\(` are fine, `(a+)+`, `(?:a|b)+` and `(?:a?){100}` are refused. A pattern has at most 8 quantifiers, at most 2 of them unbounded (`*`, `+`, `{n,}`), and their ranges and the branch counts of alternations may not multiply past about a million ways to match a 500-character line (eight `{0,100}` in a row, or twenty-one `(?:a|aa)`, are refused); paths longer than 500 characters are skipped by added path patterns too and share the time budget, and two neighbouring unbounded quantifiers may not overlap (`\w+\w+`).
+- Refused: backreferences (`\1`, `\k<name>`), lookahead and lookbehind, named groups, inline flags, lazy quantifiers, a pattern that can match the empty string, and a catch-all such as `.*`.
+- Added matchers run isolated, with a time limit. Their patterns match in a separate worker thread that has no environment variables, a small memory limit and only the text it is given. When a matcher takes more than 1 second on one file or path, the worker is stopped, that matcher is disabled for the rest of the scan and the scan summary says so; the built-in matchers and the other added ones keep running. They are also bounded: one matcher gives at most 500 units in total, lines and paths longer than 500 characters are skipped (the summary counts them), and all added matchers together get 3 seconds of matching time; the examples of one file get 3 seconds together when it loads. The time bound depends on the machine, so a scan that reaches it can give different units on another run. The built-in matchers run in the scan itself and never in the worker. A build that cannot start the worker refuses `--matchers` and `--repo-matchers` with a usage error that names the cause (use the npm or native build, or leave the flags out); it never matches added patterns in the scan itself, and scans without the flags are unaffected.
+
+The bundled file may use constructs an added file may not (it has its own tests). The `exec` matchers avoid lookbehind: `(?:^|[^.\w])exec\(` matches exactly the lines the lookbehind version `(?<![.\w])exec\(` matched, so `re.exec(` and `child.exec(` are not reported.
+
 ### Running batches in parallel
 
 `--concurrency <n>` runs several batches at once. The default is 1. It accepts up to 8, and `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16. `--passes` keeps its own limit of 3.
@@ -473,11 +519,13 @@ A finding is counted when it is in the list after the dedupe, is not dismissed (
 | `merged` | Findings folded into another by the dedupe | Named on the survivor (`alsoReportedAs`, `mergedFindingIds`, "Also reported as") |
 | `unlocated` | Counted findings that cite no file and line | In the list; left out of SARIF unless `--sarif-unlocated repo-root`; counted, not annotated, by Code Insights |
 
+The `findings` array of the scan JSON and of the export JSON holds the counted findings and the dismissed records (each dismissed one with `dismissed: true`), so its length is `totals.total` plus `totals.dismissed`; the merged ones are not rows, they are named on their survivor. A finding a thread stores after the scan has read it (a batch retried on another thread leaves the first one running) is still part of the scan: the scan reads the stored rows again when it finishes, as `findings export --scan` does. The markdown export's duration is the clock time from the first batch's start to the last batch's end.
+
 Findings labelled out of scope are listed apart (`outOfScopeCounts`) and in none of these numbers. The scan JSON has the block as `totals`, SARIF as `runs[0].properties.totals`, the export JSON as `totals`, and the scan prints it as one line, for example `7 findings (2 high, 4 medium, 1 low); 1 dismissed, 3 merged, 1 without a location`. Code Insights reports the same totals and `unlocatedFindings`; it annotates only findings that have a file and a line, and it does not dedupe again. `--no-dedupe` keeps every finding, so `merged` is 0.
 
 #### Findings that look like the same flaw
 
-A scan merges two findings only when all of these hold: the same file, overlapping or identical lines, the same category and (when both have one) a shared CWE, alike titles (at least 0.5 similarity with a shared CWE, 0.6 without), and no different parameter or place named after "via", "in" or "through". The place alone never merges two findings, and a different category or CWE never does. Two more rules find one root cause that two runs worded differently; both still need the same file, overlapping lines and no different "via", "in" or "through" tail. The same site: the very same cited lines (at most 60), the same category and a shared CWE merge whatever the titles say, so one disabled CSRF filter reported for two routes is one finding. The same sink: the same category, or two categories of one family (a hardcoded secret, weak randomness and crypto misuse), at least two title words in common and at least three code identifiers in common (names such as `path.resolve` or `SECRETS.length` that the findings quote), so one hardcoded signing key filed twice under two categories is one finding. The finding that is kept lists the ones it absorbed: `alsoReportedAs` and `mergedFindingIds` in JSON, "Also reported as" in the SARIF message and markdown, and `mergedFindingIds` in the SARIF result properties. `scan --no-dedupe` and `findings export --no-dedupe` keep every finding.
+A scan merges two findings only when all of these hold: the same file, overlapping or identical lines, the same category and (when both have one) a shared CWE, alike titles (at least 0.5 similarity with a shared CWE, 0.6 without), and no different parameter or place named after "via", "in" or "through". The place alone never merges two findings, and a different category or CWE never does. Two more rules find one root cause that two runs worded differently; both still need the same file, overlapping lines and no different "via", "in" or "through" tail. The same site: the very same cited lines (at most 60), the same category and a shared CWE merge whatever the titles say, so one disabled CSRF filter reported for two routes is one finding. The same sink: the same category, or two categories of one family (a hardcoded secret, weak randomness and crypto misuse), at least two title words in common and at least three code identifiers in common (names such as `path.resolve` or `SECRETS.length` that the findings quote), so one hardcoded signing key filed twice under two categories is one finding. The overlapping site: overlapping (not identical) lines, the same category, a shared CWE and at least two title words in common (with no CWE on one side: the very same lines and three words), so one redirect reported three ways is one finding. Two categories of one access family (access control, authentication, information disclosure) merge when their titles are nearly the same. Titles that name different routes (`/cia/quiz`, `/northstar/go`) or products (`WebGoat`, `WebWolf`) never merge, and a route or name only one title carries must appear in the other finding's file path, description or evidence. The finding that is kept lists the ones it absorbed: `alsoReportedAs` and `mergedFindingIds` in JSON, "Also reported as" in the SARIF message and markdown, and `mergedFindingIds` in the SARIF result properties. `scan --no-dedupe` and `findings export --no-dedupe` keep every finding.
 
 ### Label findings by declared scope
 

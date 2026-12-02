@@ -1,3 +1,5 @@
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createWorkbenchProviderBroker,
@@ -465,6 +467,91 @@ describe("Azure api-version query", () => {
       resolveCredentials: async () => ({ accessToken: "wire-secret-token-value" }), fetchImpl: fetchImpl as typeof fetch });
     await (await broker.request({ provider: "azure", model: "gpt-5-deployment", body: JSON.stringify(RESPONSES_BODY("gpt-5-deployment")) })).text();
     expect(fetchImpl.mock.calls[0]![0]).toBe("https://example.openai.azure.com/openai/deployments/gpt-5-deployment/responses?api-version=2025-04-01-preview");
+    await broker.close();
+  });
+});
+
+describe("operator-approved local gateway", () => {
+  const key = "local-gateway-secret-key";
+  const body = JSON.stringify(CHAT_BODY("gpt-4o"));
+  const servers: Server[] = [];
+  afterEach(async () => { await Promise.all(servers.splice(0).map(server => new Promise(done => { server.closeAllConnections(); server.close(done); }))); });
+  async function listen(handler: (req: IncomingMessage, res: import("node:http").ServerResponse) => void) {
+    const server = createServer(handler); servers.push(server);
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    return (server.address() as AddressInfo).port;
+  }
+  const make = (baseUrl: string, extra: Partial<WorkbenchProviderBrokerOptions> = {}) =>
+    createWorkbenchProviderBroker({ provider: "openai", models: ["gpt-4o"], baseUrl, resolveCredentials: async () => ({ accessToken: key }), ...extra });
+  const send = (broker: ReturnType<typeof make>) => broker.request({ provider: "openai", model: "gpt-4o", body });
+
+  it("refuses a loopback, private or http upstream when the operator has not opted in", () => {
+    for (const url of ["http://127.0.0.1:4000/v1", "https://127.0.0.1:4000/v1", "http://10.0.0.5/v1", "https://10.0.0.5/v1", "http://localhost:4000/v1"]) {
+      expect(() => make(url)).toThrow();
+      expect(() => make(url, { allowLocalUpstream: false })).toThrow();
+    }
+  });
+
+  it("with the opt-in, reaches only the configured host over plain http and pins the validated address", async () => {
+    const seen: { host?: string; auth?: string; url?: string }[] = [];
+    const port = await listen((req, res) => { seen.push({ host: req.headers.host, auth: req.headers.authorization, url: req.url }); res.end("data: ok\n\n"); });
+    // The name has no DNS record: the request can only arrive by connecting to the address that was resolved and checked.
+    const resolveHost = vi.fn(async () => ["127.0.0.1"]);
+    const broker = make(`http://gateway.corp.test:${port}/v1`, { allowLocalUpstream: true, resolveHost });
+    expect(await (await send(broker)).text()).toContain("ok");
+    expect(resolveHost).toHaveBeenCalledOnce();
+    expect(seen).toEqual([{ host: `gateway.corp.test:${port}`, auth: `Bearer ${key}`, url: "/v1/chat/completions" }]);
+    await broker.close();
+  });
+
+  it("with the opt-in, refuses cleartext http to a public address and to a name that resolves to one", async () => {
+    expect(() => make("http://93.184.216.34/v1", { allowLocalUpstream: true })).toThrow();
+    const fetchImpl = vi.fn(async () => new Response("x"));
+    const broker = make("http://gateway.corp.test/v1", { allowLocalUpstream: true, resolveHost: async () => ["10.0.0.5", "93.184.216.34"], fetchImpl: fetchImpl as typeof fetch });
+    await expect(send(broker)).rejects.toThrow("Host provider request failed");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await broker.close();
+  });
+
+  it("with the opt-in, a guest cannot steer the request to another private host", async () => {
+    const other = await listen((_req, res) => res.end("data: other\n\n"));
+    const configured = await listen((_req, res) => res.end("data: configured\n\n"));
+    const broker = make(`http://127.0.0.1:${configured}/v1`, { allowLocalUpstream: true });
+    const hostile = JSON.stringify({ ...CHAT_BODY("gpt-4o"), url: `http://127.0.0.1:${other}/v1`, base_url: `http://127.0.0.1:${other}` });
+    await expect(broker.request({ provider: "openai", model: "gpt-4o", body: hostile })).rejects.toThrow();
+    await expect(broker.request({ provider: "openai", model: "gpt-4o", body, baseUrl: `http://127.0.0.1:${other}` } as unknown as WorkbenchProviderRequest)).rejects.toThrow();
+    expect(await (await send(broker)).text()).toContain("configured");
+    await broker.close();
+  });
+
+  it("refuses a rebinding answer on a later request: the name now resolves to metadata or a mixed set", async () => {
+    const port = await listen((_req, res) => res.end("data: ok\n\n"));
+    const answers = [["127.0.0.1"], ["169.254.169.254"], ["127.0.0.1", "169.254.169.254"], ["127.0.0.1"]];
+    const resolveHost = vi.fn(async () => answers.shift()!);
+    const broker = make(`http://rebind.corp.test:${port}/v1`, { allowLocalUpstream: true, resolveHost });
+    expect(await (await send(broker)).text()).toContain("ok");
+    await expect(send(broker)).rejects.toThrow("Host provider request failed");
+    await expect(send(broker)).rejects.toThrow("Host provider request failed");
+    expect(await (await send(broker)).text()).toContain("ok");
+    await broker.close();
+  });
+
+  it("refuses a redirect to another host and never forwards the credential to it", async () => {
+    const hits: string[] = [];
+    const target = await listen((req, res) => { hits.push(String(req.headers.authorization)); res.end("data: stolen\n\n"); });
+    const port = await listen((_req, res) => { res.writeHead(307, { location: `http://127.0.0.1:${target}/v1/chat/completions` }); res.end(); });
+    const broker = make(`http://127.0.0.1:${port}/v1`, { allowLocalUpstream: true });
+    await expect(send(broker)).rejects.toThrow("Host provider request failed");
+    expect(hits).toEqual([]);
+    await broker.close();
+  });
+
+  it("never lets an upstream that echoes the key hand it to the guest", async () => {
+    const port = await listen((req, res) => res.end(`data: ${req.headers.authorization}\n\n`));
+    const broker = make(`http://127.0.0.1:${port}/v1`, { allowLocalUpstream: true });
+    const text = await (await send(broker)).text();
+    expect(text).not.toContain(key);
+    expect(text).toContain("[redacted]");
     await broker.close();
   });
 });

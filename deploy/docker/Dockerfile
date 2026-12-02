@@ -58,7 +58,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY scripts ./scripts
 COPY packages ./packages
 COPY enterprise ./enterprise
-COPY assets ./assets
+COPY docs/assets ./docs/assets
 COPY vendor ./vendor
 
 # Pull in any other workspace files referenced by package.json globs

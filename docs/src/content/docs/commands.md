@@ -198,6 +198,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--policy <file-or-folder>` | — | Check the code against these Markdown policies (a file or a folder of .md files) and report pass or fail for each; repeat for several. Runs the policy-check skill |
 | `--org-policy <folder>` | — | An organisation's policy folder: evaluated first, and wins when a --policy says otherwise or uses the same id; repeat for several |
 | `--scope <file>` | — | Read the declared scope from the '## Scope' section of this Markdown file (usually SECURITY.md). Findings that match a vector it lists as out of scope are labelled, listed apart and left out of the counts, --fail-on and the exit code; none are removed. In CI pass the base branch's copy |
+| `--matchers <file>` | — | Add entry-point matchers from this YAML or JSON file to the built-in ones (see Entry-point matchers under Large repositories). The file's patterns are checked for unsafe constructs, every matcher needs examples that must hold, and a file's matchers are capped in total units, line length and time. A webhook name pattern adds to the built-in one |
+| `--repo-matchers` | — | Also read .0/matchers.yaml (or .yml, .json) from the scanned folder as extra entry-point matchers. Off by default: a change under review can edit that file and decide which code the scan looks at; in CI keep the file outside the checkout and pass it with --matchers |
 | `--suppressions <file>` | — | Read committed suppressions (accepted risks with a reason, approver and expiry of at most 90 days) from this YAML file. Covered findings stay in the report with their reason and are left out of the counts, --fail-on and the exit code. In CI pass the base branch's copy |
 | `--suppressions-ref <ref>` | — | Read .0security/suppressions.yaml at this git ref of the scanned folder instead, for example origin/main. Never read from the working tree: a change under review could edit it |
 | `--repo-scope` | — | Read SECURITY.md from the scanned folder as the declared scope. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --scope instead |
@@ -237,7 +239,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--known <sarif>` | — | SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several |
 | `--only-new` | — | With --known: leave findings that match a known item out of the report |
 | `--timeout <seconds>` | — | Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (three minutes per batch, counted as if they ran one at a time). --batch-timeout limits each batch |
-| `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
+| `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
 | `--triage-min <n>` | `1` | With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model |
 | `--triage-budget <usd>` | — | With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). Every call has a hard output-token limit, and is started only if its worst-case cost (input plus that limit, at the model's known prices) fits what is left; a model with no known price or output limit is refused. Units not yet scored are kept |
 | `--triage-skip-high-risk` | — | With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped |
@@ -305,7 +307,8 @@ On a large repository, `--triage [model]` adds a scoring pass before the full sc
 0security scan ~/code/app --triage --triage-min 0            # score and reorder only, skip nothing
 ```
 
-- The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the model the scan itself would use.
+- The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the operator `triageModel` setting, else the model the scan itself would use.
+- A model id is sent to its own provider when you have already configured credentials for that provider (otherwise to the provider the scan uses), so a triage model from another provider sends unit code there; the scan prints one line naming the provider and model when it differs from the scan model's provider. The same applies to `findings verify --triage-model`, the `ZERO_TRIAGE_MODEL` variable and the `triageModel` setting.
 - Each scoring call is a direct model call from this machine, using your configured provider credentials: no thread, no tools, no file access and no repository instructions, because the text it reads comes from the scanned repository. If no provider can be reached from here, triage fails and the scan runs on every unit.
 - Triage has its own cap, `--triage-budget` (default 5% of `--budget`). The scan budget is not reduced by it. The cap is enforced, not estimated: every scoring call carries a hard output-token limit (24 tokens per unit plus a fixed margin), and a call is started only if its worst-case cost (input tokens, counted as one per byte of the prompt, at the model's input price plus that output limit at its output price) fits what is left of the cap. A model with no known price (including one reached through a router such as OpenRouter, whose price is the router's), or a provider route that cannot enforce an output limit (such as the ChatGPT plan), is refused: triage does not run and the scan covers every unit. After each call the real usage is charged (its worst case when no usage is reported); when no further call fits, units not yet scored are kept and scanned.
 - Triage counts against the scan's `--timeout`: no scoring call starts after it, a running call is cut at it, and units not scored are kept and scanned.
@@ -431,7 +434,7 @@ Every time a batch finishes, the ledger appends one row per unit to an append-on
 0security scan ~/code/app --rescan scan-1f3a9c --rescan-units 'src/api/**'
 ```
 
-The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and the description of exported reports ends with `Found in scans scan-a, scan-b (2 of 2).` The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
+The report merges the findings of the scans with the same similarity-based deduplication as batches and passes, so an earlier finding is never lost and a newer model's extra findings are visible. Each finding says which scans found it: the JSON has `foundInScans` (scan ids), `scansTotal` and `rescanStatus` (`new` when only the latest scan found it, `already-known` when an earlier scan had it too), and SARIF puts the same three fields on each result's `properties`. `findings list --scan` and `findings show` print them for a rescan. The fields are only present for a rescan. `--coverage` prints the link to the earlier scan and the result log, and `--format json` adds `rescan` and `unitResults`.
 
 #### Set the effort per repository
 
@@ -1297,6 +1300,10 @@ Replace integration grants or operator-approved sibling image references.
 | `--current-workspace` | — | Mount each invocation's current directory instead of a fixed saved workspace |
 | `--sandbox-image <reference=archive>` | — | Add or replace an operator-approved immutable sandbox image reference; repeat for multiple images |
 | `--clear-sandbox-images` | — | Revoke all explicit sandbox image-reference grants |
+| `--allow-local-upstream` | — | Let the host broker reach a model gateway on a loopback or private address you configured (traffic leaves the sandbox for that address) |
+| `--no-allow-local-upstream` | — | Revoke the local-gateway grant (public upstreams only) |
+
+By default the broker refuses a model gateway on a loopback or private address, and refuses plain http. `--allow-local-upstream` is an explicit choice you make on the host, saved in `~/.0/workbench.json`; the guest cannot set it. It does not change which gateway is used: that is still the base URL from your host provider settings (for example `OPENAI_BASE_URL`), and the guest never supplies a URL. With it set, plain http is accepted only when every address the host name resolves to is loopback or private. The broker resolves the name once per request, checks every answer and connects to that address, so a name that later answers differently is refused. Redirects are always refused, and link-local and cloud-metadata addresses stay blocked. Understand the trade-off before enabling it: model traffic, including your prompts and the key the host injects, leaves the sandbox for a private address you chose, and the broker no longer guarantees that address is a public model provider.
 
 #### doctor workbench disable
 
@@ -3010,6 +3017,8 @@ The verdict is stored next to the finding by its id. [findings list](#findings-l
 
 A true-positive verdict also stores the finding's root cause and starts a hunt for variants, the same bug at other sites ([findings variants](#findings-variants)). `--no-variants` turns that off and `--variant-budget` caps each hunt.
 
+`--triage-model` (else `ZERO_TRIAGE_MODEL`, else the `triageModel` setting) runs a small model first and escalates unclear verdicts to `--model`; if the budget left cannot cover the escalation, the finding keeps the small model's unclear answer (recorded as uncertain, or at the confidence it gave), is never escalated or counted as a confident verdict, and `--apply` does not act on it. A model id goes to its own provider when you have already configured credentials for it (otherwise to the provider the main model uses), so a triage model from another provider sends the finding text and the code the thread reads there; verify prints one line naming that provider and model when it differs from the main model's provider.
+
 Verify reads files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
 With `--live <url> --targets <file>` no model runs. Each finding that has a replay recipe (`--recipe <file>` attaches one) gets a baseline, an attack and a control request through the scoped fetch, limited by the listed target's `requestBudget` and `rateLimit`, and a live verdict (`confirmed`, `not-reproduced` or `blocked`) stored apart from the code-based verdict. The URL must match an origin in the targets file exactly; a public host needs `--acknowledge-host` with the typed host for this run; a `production` target needs `--allow-production` with the typed host. Exit code 1 when any finding is blocked. See [Replay a finding against a running preview](/findings/#replay-a-finding-against-a-running-preview).
@@ -3037,6 +3046,7 @@ Exit codes:
 | `--per-finding <usd>` | `0.3` | Spend cap for one finding, in USD |
 | `--max-consecutive-failures <n>` | `3` | Stop after this many checks in a row that return no verdict |
 | `--model <model>` | — | Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--triage-model <model>` | — | Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant hunt, in USD |

@@ -681,6 +681,10 @@ Options:
   --sandbox-image <reference=archive>  Add or replace an operator-approved immutable sandbox image
                                        reference; repeat for multiple images
   --clear-sandbox-images               Revoke all explicit sandbox image-reference grants
+  --allow-local-upstream               Let the host broker reach a model gateway on a loopback or
+                                       private address you configured (traffic leaves the sandbox
+                                       for that address)
+  --no-allow-local-upstream            Revoke the local-gateway grant (public upstreams only)
   -h, --help                           display help for command
 
 ### 0security doctor workbench console-agent (hidden)
@@ -1596,6 +1600,9 @@ Options:
                                   (default: "3")
   --model <model>                 Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned
                                   provider's default when set)
+  --triage-model <model>          Optional small model tried first; unclear verdicts escalate to
+                                  --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting;
+                                  omit both to keep a single-model run
   --timeout <seconds>             Maximum seconds to wait for one thread (default: "600")
   --no-variants                   Do not hunt for the same bug at other sites after a true-positive
                                   verdict
@@ -2328,6 +2335,16 @@ Options:
                                out of scope are labelled, listed apart and left out of the counts,
                                --fail-on and the exit code; none are removed. In CI pass the base
                                branch's copy
+  --matchers <file>            Add entry-point matchers from this YAML or JSON file to the built-in
+                               ones (see Entry-point matchers under Large repositories). The file's
+                               patterns are checked for unsafe constructs, every matcher needs
+                               examples that must hold, and a file's matchers are capped in total
+                               units, line length and time. A webhook name pattern adds to the
+                               built-in one
+  --repo-matchers              Also read .0/matchers.yaml (or .yml, .json) from the scanned folder
+                               as extra entry-point matchers. Off by default: a change under review
+                               can edit that file and decide which code the scan looks at; in CI
+                               keep the file outside the checkout and pass it with --matchers
   --suppressions <file>        Read committed suppressions (accepted risks with a reason, approver
                                and expiry of at most 90 days) from this YAML file. Covered findings
                                stay in the report with their reason and are left out of the counts,
@@ -2452,8 +2469,8 @@ Options:
                                for how likely it holds security-relevant code. Units below
                                --triage-min are skipped, the rest are scanned highest score first.
                                Optional value is the small model (default: ZERO_TRIAGE_MODEL, else
-                               the scan model). Batched scans only. Its effect on recall and cost is
-                               not benchmarked yet
+                               the triageModel setting, else the scan model). Batched scans only.
+                               Its effect on recall and cost is not benchmarked yet
   --triage-min <n>             With --triage: units scoring below this (0 to 3) are skipped; 0 skips
                                nothing and only reorders. Skipped units are listed in the coverage
                                ledger with their score and model (default: "1")

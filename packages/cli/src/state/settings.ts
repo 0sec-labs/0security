@@ -165,12 +165,18 @@ export interface TuiSettings {
   findingsContext: string;
   /** Digest-pinned image (name@sha256:...) that turns on the executed PoC for high and critical findings. Operator-only; `ZERO_POC_IMAGE` and `scan --poc-image` win. */
   executedPocImage: string;
+  /**
+   * Default small model for `0 scan --triage` and `0 findings verify` when those commands escalate.
+   * Operator-only. Empty keeps the choice unset (triage stays off unless `--triage` / env / `--triage-model`).
+   * `--triage` / `--triage-model` and `ZERO_TRIAGE_MODEL` win.
+   */
+  triageModel: string;
 }
 
 /** Keys of `TuiSettings` holding a bounded integer. */
 type NumberKey = "subagentConcurrency" | "subagentMaxDepth" | "subagentFanOut" | "archiveIdleDays";
 /** Keys of `TuiSettings` holding free text. */
-type TextKey = "titleInstructions" | "findingsContext" | "executedPocImage";
+type TextKey = "titleInstructions" | "findingsContext" | "executedPocImage" | "triageModel";
 export const MAX_TITLE_INSTRUCTIONS = 500;
 /** Higher values are the sensitive direction: a project checkout may only lower these. */
 const LIMIT_KEYS: readonly NumberKey[] = ["subagentConcurrency", "subagentMaxDepth", "subagentFanOut"];
@@ -472,6 +478,15 @@ const DEFS: readonly TuiSettingDef[] = [
     group: "Findings",
   },
   {
+    key: "triageModel",
+    label: "Triage model",
+    description: "Default small model for scan --triage and findings verify when a triage model is used. Empty leaves it unset: scan still needs --triage, and verify does not run a small-model pass. --triage / --triage-model and ZERO_TRIAGE_MODEL win. Global only.",
+    kind: "text",
+    default: "",
+    maxLength: 100,
+    group: "Findings",
+  },
+  {
     key: "archiveIdleDays",
     label: "Archive idle conversations",
     description: "At startup, archive saved conversations idle for more than this many days. Set to 0 to keep everything. Applies to this computer.",
@@ -520,6 +535,7 @@ export const DEFAULT_SETTINGS: TuiSettings = {
   archiveIdleDays: 0,
   findingsContext: "",
   executedPocImage: "",
+  triageModel: "",
 };
 
 /** Basename of the settings file inside the 0 state directory. */
@@ -687,6 +703,7 @@ export function isOperatorSetting(key: keyof TuiSettings): boolean {
     || key === "archiveIdleDays"
     || key === "findingsContext"
     || key === "executedPocImage"
+    || key === "triageModel"
     || key === "modelPreference"
     || key === "workflows";
 }
@@ -858,6 +875,7 @@ export function normalizeSettings(raw: unknown): TuiSettings {
     archiveIdleDays: numberAt(raw, "archiveIdleDays"),
     findingsContext: strictValueAt(raw, "findingsContext") ?? DEFAULT_SETTINGS.findingsContext,
     executedPocImage: strictValueAt(raw, "executedPocImage") ?? DEFAULT_SETTINGS.executedPocImage,
+    triageModel: strictValueAt(raw, "triageModel") ?? DEFAULT_SETTINGS.triageModel,
   };
 }
 

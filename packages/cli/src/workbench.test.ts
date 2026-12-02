@@ -41,6 +41,10 @@ describe("workbench authority boundary", () => {
     expect(() => normalizeWorkbenchConfig({ ...choices, github: true })).toThrow("GitHub credential forwarding");
     expect(normalizeWorkbenchConfig({ ...choices, providers: ["openai"] }).providers).toEqual(["openai"]);
     expect(() => normalizeWorkbenchConfig({ ...choices, providers: ["chatgpt-plan"] })).toThrow("host-brokered provider grants");
+    expect(normalizeWorkbenchConfig(choices)).not.toHaveProperty("allowLocalUpstream");
+    expect(normalizeWorkbenchConfig({ ...choices, allowLocalUpstream: true }).allowLocalUpstream).toBe(true);
+    expect(normalizeWorkbenchConfig({ ...choices, allowLocalUpstream: false })).not.toHaveProperty("allowLocalUpstream");
+    expect(() => normalizeWorkbenchConfig({ ...choices, allowLocalUpstream: "yes" })).toThrow("Invalid workbench operator choices");
   });
 
   it("never broadens saved consent and keeps privacy opt-outs separate from VM network policy", () => {

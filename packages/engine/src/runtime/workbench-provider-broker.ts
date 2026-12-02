@@ -1,4 +1,5 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
@@ -63,8 +64,12 @@ export interface WorkbenchProviderBrokerOptions {
   limits?: Partial<WorkbenchProviderLimits>;
   signal?: AbortSignal;
   /**
-   * Explicit operator opt-in to an https gateway on a loopback or private
-   * network (for example a local LiteLLM). Off by default. Link-local and
+   * Explicit operator opt-in, from host-side config only, to a gateway on a
+   * loopback or private network (for example a local LiteLLM). Off by default.
+   * It widens nothing but the address class of the one configured `baseUrl`:
+   * plain http is accepted only for such a host (every resolved address must
+   * be loopback or private, never public), the connection is pinned to the
+   * address that was checked, redirects stay refused, and link-local and
    * cloud-metadata addresses are refused even with this set.
    */
   allowLocalUpstream?: boolean;
@@ -138,8 +143,10 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-function assertHttpsUpstream(url: URL, provider: WorkbenchBrokerProvider): void {
-  if (url.protocol !== "https:" || url.username || url.password || url.hash) {
+function assertHttpsUpstream(url: URL, provider: WorkbenchBrokerProvider, allowLocal: boolean): void {
+  // Plain http carries the key in the clear: only an operator-approved local host may use it (checked per address later).
+  const scheme = url.protocol === "https:" || (allowLocal && url.protocol === "http:");
+  if (!scheme || url.username || url.password || url.hash) {
     throw new Error("Provider broker upstream must be a fixed https host URL");
   }
   if (provider === "chatgpt-codex" && (url.origin + url.pathname) !== CODEX_API_ENDPOINT) {
@@ -154,10 +161,15 @@ function checkAddress(address: string, allowLocal: boolean): void {
   }
 }
 
+/** Cleartext http is only for a local gateway: a public address over http would expose the key on the internet. */
+function requireLocalAddress(address: string): void {
+  if (classifyAddress(address) === "public") throw new Error("Provider broker upstream over http must be a loopback or private host");
+}
+
 /** Literal-host check, run at grant time. Names are resolved per request by `assertResolvedUpstream`. */
 function assertPublicLiteralHost(url: URL, allowLocal: boolean): void {
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
-  if (isIP(host)) { checkAddress(host, allowLocal); return; }
+  if (isIP(host)) { checkAddress(host, allowLocal); if (url.protocol === "http:") requireLocalAddress(host); return; }
   if (!allowLocal && (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal"))) {
     throw new Error("Provider broker upstream must not be a private, loopback, link-local or metadata host");
   }
@@ -169,7 +181,7 @@ async function assertResolvedUpstream(url: URL, allowLocal: boolean, resolve: (h
   if (isIP(host)) return host; // already judged at grant time
   const addresses = await resolve(host);
   if (!addresses.length) throw new Error("Provider upstream did not resolve");
-  for (const address of addresses) checkAddress(address, allowLocal);
+  for (const address of addresses) { checkAddress(address, allowLocal); if (url.protocol === "http:") requireLocalAddress(address); }
   return addresses[0]!;
 }
 
@@ -181,12 +193,14 @@ function pinnedFetch(address: string): typeof fetch {
   return (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const hostname = url.hostname.replace(/^\[|\]$/g, "");
+    const secure = url.protocol === "https:";
+    const httpRequestFor = secure ? httpsRequest : httpRequest;
     const body = typeof init.body === "string" ? Buffer.from(init.body) : undefined;
     const headers = Object.fromEntries(new Headers(init.headers)); delete headers["host"];
     return new Promise<Response>((resolve, reject) => {
-      const outgoing = httpsRequest({
-        hostname: address, port: url.port || 443, path: url.pathname + url.search, method: init.method ?? "POST", agent: false, family: isIP(address),
-        servername: isIP(hostname) ? undefined : hostname,
+      const outgoing = httpRequestFor({
+        hostname: address, port: url.port || (secure ? 443 : 80), path: url.pathname + url.search, method: init.method ?? "POST", agent: false, family: isIP(address),
+        ...(secure && !isIP(hostname) ? { servername: hostname } : {}),
         headers: { ...headers, host: url.host, ...(body ? { "content-length": String(body.length) } : {}) },
         ...(init.signal ? { signal: init.signal } : {}),
       }, message => {
@@ -209,7 +223,7 @@ function resolveUpstreamUrl(provider: WorkbenchBrokerProvider, baseUrl: string |
   if (!baseUrl || typeof baseUrl !== "string") throw new Error("Host provider broker requires a captured upstream base URL");
   let root: URL;
   try { root = new URL(baseUrl); } catch { throw new Error("Invalid host provider upstream URL"); }
-  assertHttpsUpstream(root, provider);
+  assertHttpsUpstream(root, provider, allowLocal);
   assertPublicLiteralHost(root, allowLocal);
   // Set the path and keep the query (Azure's ?api-version=) separate.
   const suffix = wire === "anthropic_messages" && provider === "opencode" ? "/messages" : SUFFIX[wire];

@@ -50,6 +50,8 @@ const terminalSettings = new Set([
   "findingsContext",
   // Names the image that runs a finding's PoC; a web or team session must not choose what runs. Set it with `0security config set executedPocImage <image@sha256:...>`.
   "executedPocImage",
+  // Small-model id for scan --triage / findings verify; set with `0security config set triageModel <model>`.
+  "triageModel",
 ]);
 const browserSettings = new Set(["web-theme", "web-color-theme", "web-accent", "web-font-size", "web-motion"]);
 export function settingSurface(key: string): "shared" | "browser" | "terminal" | "unsupported" {

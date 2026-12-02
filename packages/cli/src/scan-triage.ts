@@ -49,7 +49,7 @@ export const maxOutputTokens = (units: number): number => units * OUT_TOKENS_PER
 const PROMPT_OVERHEAD_TOKENS = 300;
 
 export const TRIAGE_FLAG_HELP = {
-  triage: "Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet",
+  triage: "Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet",
   min: "With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model",
   budget: "With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). Every call has a hard output-token limit, and is started only if its worst-case cost (input plus that limit, at the model's known prices) fits what is left; a model with no known price or output limit is refused. Units not yet scored are kept",
   skipHighRisk: "With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped",

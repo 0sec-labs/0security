@@ -1,5 +1,6 @@
 import { businessContextLabel } from "../shared/business-context.js";
 import { executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, orderByScope, splitByScope } from "../shared/index.js";
+import { foundInScansLine } from "./presentation.js";
 import type { ScanReport, Finding, FindingRemediation, PocStep } from "../shared/index.js";
 
 /**
@@ -295,6 +296,8 @@ function formatFinding(finding: Finding): string {
   const business = businessContextLabel(finding.businessContext);
   if (business) lines.push(`- **Business priority:** ${inline(business)}`);
   lines.push(`- **Description:** ${finding.description}`);
+  const rescanLine = foundInScansLine(finding);
+  if (rescanLine) lines.push(`- **Found in scans:** ${inline(rescanLine)}`);
   lines.push("");
 
   if (finding.evidence.analysis) {

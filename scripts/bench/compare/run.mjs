@@ -108,7 +108,7 @@ export async function runUnit(o, scannerId, dataset, unit, seq) {
   const result = {
     scanner: scannerId, label: o.label ?? s.label, dataset, unit, split: prep.split ?? null, date: new Date().toISOString(),
     status: r.status, attempts: r.attempts, seconds: r.seconds, buildSeconds: r.buildSeconds, tokens: r.tokens ?? null, costUsd: r.costUsd ?? null,
-    tool: r.tool, model: r.model, coverage: r.coverage, warnings: r.warnings, notes: r.notes, modelMismatch: r.modelMismatch, rateLimited: r.rateLimited,
+    tool: r.tool, model: r.model, coverage: r.coverage, coverageFailures: r.coverageFailures ?? null, coverageRetries: r.coverageRetries ?? null, unitResults: r.unitResults ?? null, warnings: r.warnings, notes: r.notes, modelMismatch: r.modelMismatch, rateLimited: r.rateLimited,
     dataset_pin: dataset === "owasp" ? { repo: OWASP.repo, tag: OWASP.tag, sha: OWASP.sha, csvSha256: OWASP.csvSha256 } : dataset === "apps" ? { repo: prep.answer?.repo, sha: prep.answer?.sha } : { repoCommit: "this repository, frozen fixtures" },
     findings: keepFindings(dataset, r.findings),
   };

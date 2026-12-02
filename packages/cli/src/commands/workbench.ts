@@ -109,6 +109,7 @@ export async function workbenchStatus(home: string = process.env.HOME || homedir
     imageDigest: config?.imageDigest ?? null,
     resources: config ? { cpus: config.cpus, memoryMb: config.memoryMb, storageGb: config.storageGb } : null,
     approvedImages: config?.approvedImages ?? [],
+    allowLocalUpstream: config?.allowLocalUpstream === true,
     networkEnabled: workbenchNetworkEnabled(),
     privacy: { analyticsLevel: guestSettings.analyticsLevel, diagnosticReporting: guestSettings.diagnosticReporting },
     brokerLimits: DEFAULT_WORKBENCH_BROKER_LIMITS,
@@ -174,7 +175,9 @@ export function registerWorkbenchCommand(program: Command): void {
     .option("--current-workspace", "Mount each invocation's current directory instead of a fixed saved workspace")
     .option("--sandbox-image <reference=archive>", "Add or replace an operator-approved immutable sandbox image reference; repeat for multiple images", (selection: string, selections: string[] = []) => [...selections, selection])
     .option("--clear-sandbox-images", "Revoke all explicit sandbox image-reference grants")
-    .action(async (options: { provider?: string; github?: boolean; currentWorkspace?: boolean; sandboxImage?: string[]; clearSandboxImages?: boolean }) => {
+    .option("--allow-local-upstream", "Let the host broker reach a model gateway on a loopback or private address you configured (traffic leaves the sandbox for that address)")
+    .option("--no-allow-local-upstream", "Revoke the local-gateway grant (public upstreams only)")
+    .action(async (options: { provider?: string; github?: boolean; currentWorkspace?: boolean; sandboxImage?: string[]; clearSandboxImages?: boolean; allowLocalUpstream?: boolean }) => {
       try {
         const config = loadWorkbenchConfig();
         if (!config) throw new Error("No workbench is configured. Run 0security config doctor workbench setup first.");
@@ -182,6 +185,8 @@ export function registerWorkbenchCommand(program: Command): void {
         if (options.github !== undefined) config.github = options.github;
         if (options.currentWorkspace) delete config.workspaceRoot;
         if (options.clearSandboxImages) delete config.approvedImages;
+        if (options.allowLocalUpstream === true) config.allowLocalUpstream = true;
+        if (options.allowLocalUpstream === false) delete config.allowLocalUpstream;
         if (options.sandboxImage) {
           config.approvedImages = await approveWorkbenchSandboxImages(options.sandboxImage, config.stateRoot, config.approvedImages);
         }

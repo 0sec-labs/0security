@@ -132,6 +132,10 @@ export class CoverageLedger {
     const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
     if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
     this.#db.exec(UNIT_RESULTS_SQL);
+    // A ledger written before unit results carried a failure cause or error gets the columns.
+    const unitColumns = (this.#db.prepare("PRAGMA table_info(unit_results)").all() as Row[]).map(column => String(column["name"]));
+    if (!unitColumns.includes("failureCause")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN failureCause TEXT");
+    if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
   }
 
   createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
@@ -219,6 +223,12 @@ export class CoverageLedger {
   linkRescan(link: Omit<RescanLink, "createdAt">, now = new Date()): void { insertRescanLink(this.#db, { ...link, createdAt: now.toISOString() }); }
 
   rescanLink(scanId: string): RescanLink | undefined { return readRescanLink(this.#db, scanId); }
+
+  /** The newest scan that records `scanId` as the scan it rescans. Absent when nothing rescans it. */
+  nextRescan(scanId: string): string | undefined {
+    const row = this.#db.prepare("SELECT scanId FROM coverage_rescans WHERE previousScanId = ? ORDER BY createdAt DESC").all(scanId)[0] as { scanId?: unknown } | undefined;
+    return typeof row?.scanId === "string" ? row.scanId : undefined;
+  }
 
   /** The scans a rescan builds on, oldest first, ending with the scan itself. A scan that is not a rescan is a chain of one. */
   scanChain(scanId: string): LedgerScan[] {

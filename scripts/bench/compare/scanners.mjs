@@ -213,6 +213,10 @@ const zeroModel = {
       costUsd: report?.costUsd ?? metrics.costUsd ?? null,
       model: { provider: MODEL.provider, model: MODEL.model, observedModels: models, observedProviders: providers, reasoning: ctx.reasoning ?? "engine default (not overridden)", observedReasoning: observedReasoning(home), prepass: "auto (foxguard leads)" },
       coverage: report?.coverage?.statement ?? null,
+      // Per-unit failure class, redacted error and attempt count from the scan report (issue #934).
+      coverageFailures: report?.coverage?.failures ?? null,
+      coverageRetries: report?.coverage?.retries ?? null,
+      unitResults: report?.coverage?.unitResults ?? null,
       warnings: (report?.warnings ?? []).slice(0, 5),
       tool: { name: "0 scan", version: version(process.execPath, [defaultCli, "--version"]), command: `0 scan <folder> --provider ${MODEL.provider} --model ${MODEL.model} --budget ${ctx.budgetUsd} --timeout ${ctx.timeoutSeconds} --concurrency ${ctx.concurrency ?? 1}` },
       modelMismatch: !modelOk,

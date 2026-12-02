@@ -303,13 +303,17 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       let outcome!: BatchOutcome; // the loop below runs at least once and assigns it before it breaks
       const causes: FailureCause[] = [];
       let attempts = 0;
-      const startedAt = new Date(now()).toISOString();
       let batchSpent: number | null = 0;
       let allowed = 0;
       let cappedByCeiling = false;
       // What this batch has been charged in this run over all its attempts, failed ones included. The ceiling bounds this total.
       let batchCharged = 0;
       let ceilingStop = false;
+      const recordAttempt = (attemptOutcome: BatchOutcome, startedAt: string): void => {
+        if (!(input.record && input.ledger.appendUnitResults)) return;
+        try { input.ledger.appendUnitResults(unitResultRows({ scanId: input.scanId, units: batch.units, outcome: attemptOutcome, record: input.record, startedAt, finishedAt: new Date(now()).toISOString() })); }
+        catch (error) { log?.(`${label}: could not record the unit results: ${error instanceof Error ? error.message : String(error)}`); }
+      };
       for (;;) {
         await holdForRateLimit();
         // The room checked before the wait for a free slot, the rate-limit pause or the retry delay may have been taken by batches that
@@ -325,9 +329,14 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         cappedByCeiling = share < room;
         if (share < floor) {
           // On a retry the earlier failure stays the batch's outcome; a batch that never ran is simply not reviewed for want of budget.
-          if (attempts === 0) { outcome = { reviewed: false, budgetExhausted: true, timedOut: false, failed: false }; attempts++; }
+          if (attempts === 0) {
+            outcome = { reviewed: false, budgetExhausted: true, timedOut: false, failed: false };
+            attempts++;
+            recordAttempt(outcome, new Date(now()).toISOString());
+          }
           break;
         }
+        const startedAt = new Date(now()).toISOString();
         reserved += share;
         try { outcome = await input.run(batch, share); }
         catch (error) { outcome = { reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error: error instanceof Error ? error.message : String(error) }; }
@@ -342,6 +351,8 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         if (outcome.threadId) input.ledger.addThread(input.scanId, outcome.threadId);
         if (outcome.costUsd !== undefined) input.ledger.addSpend(input.scanId, outcome.costUsd);
         if (outcome.failure && !outcome.reviewed) causes.push(outcome.failure.cause);
+        // Every finished attempt is a ledger row so retries show as attempt 2, 3, ... and keep their failure class.
+        recordAttempt(outcome, startedAt);
         if (outcome.interrupted) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
@@ -374,10 +385,6 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       if (attempts > 1) retried.push({ batch: batch.index + 1, attempts, causes, recovered: outcome.reviewed });
       const ids = batch.units.map(unit => unit.id);
       const threadId = outcome.threadId;
-      if (input.record && input.ledger.appendUnitResults) {
-        try { input.ledger.appendUnitResults(unitResultRows({ scanId: input.scanId, units: batch.units, outcome, record: input.record, startedAt, finishedAt: new Date(now()).toISOString() })); }
-        catch (error) { log?.(`${label}: could not record the unit results: ${error instanceof Error ? error.message : String(error)}`); }
-      }
       if (outcome.reviewed) {
         // A thread that ended normally has reviewed the units whose files it opened; the others wait for a resume.
         const skipped = new Set(outcome.notOpenedUnitIds ?? []);

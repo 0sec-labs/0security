@@ -61,6 +61,7 @@ describe("findings list --scan", () => {
     for (const item of shown) expect(text).toContain(item.title);
     expect(text).toContain("2 findings (1 high, 1 medium); 1 merged");
     expect(text).toContain("also reported as");
+    expect(text).not.toContain("found in scans");
   });
   it("maps the id of one batch thread to its whole scan, as the export does", async () => {
     const text = await list("--scan", "thread-1", "--limit", "5000");
@@ -76,4 +77,49 @@ describe("findings list --scan", () => {
   it("names the valid ids for an unknown scan instead of saying there are no findings", async () => {
     await expect(list("--scan", "scan-nope")).rejects.toThrow(/No scan or thread 'scan-nope'/);
   });
+
+  it("prints foundInScans for a rescan chain on list and show", async () => {
+    const path = join(directory, "findings.db");
+    const db = new osecDB(path);
+    try {
+      db.createScan({ target: "repo", depth: "deep", format: "json" }, "t-old");
+      db.saveFinding("t-old", finding("oldsame1", "SQL injection in user lookup", "src/a.ts", 1));
+      db.completeScan("t-old", { target: "repo" } as never);
+      db.createScan({ target: "repo", depth: "deep", format: "json" }, "t-new");
+      db.saveFinding("t-new", finding("newsame1", "SQL injection in user lookup", "src/a.ts", 1));
+      db.saveFinding("t-new", finding("newextra1", "Command injection in exec call", "lib/c.ts", 3));
+      db.completeScan("t-new", { target: "repo" } as never);
+    } finally { db.close(); }
+    const ledger = new CoverageLedger(path);
+    let firstId: string;
+    let secondId: string;
+    try {
+      firstId = ledger.createScan({ folder: "/work/repo", label: "repo", batchSize: 10, budgetUsd: 3 }, []).id;
+      ledger.addThread(firstId, "t-old");
+      secondId = ledger.createScan({ folder: "/work/repo", label: "repo", batchSize: 10, budgetUsd: 3 }, []).id;
+      ledger.addThread(secondId, "t-new");
+      ledger.linkRescan({ scanId: secondId, previousScanId: firstId, model: "m2", settingsHash: "h2" });
+    } finally { ledger.close(); }
+
+    const listed = await list("--scan", secondId, "--limit", "5000");
+    expect(listed).toContain(`found in scans: ${firstId}, ${secondId} (2 of 2)  already-known`);
+    expect(listed).toContain(`found in scans: ${secondId} (1 of 2)  new`);
+
+    const shown = await show("oldsame1", "--db-path", path);
+    expect(shown).toContain(`Found in:   ${firstId}, ${secondId} (2 of 2)  already-known`);
+    const json = JSON.parse(await show("newsame1", "--json", "--db-path", path)) as { foundInScans?: string[]; scansTotal?: number; rescanStatus?: string; description?: string };
+    expect(json).toMatchObject({ foundInScans: [firstId, secondId], scansTotal: 2, rescanStatus: "already-known" });
+    expect(json.description).not.toContain("Found in scans");
+    const plain = JSON.parse(await show("aaa11111", "--json", "--db-path", path)) as { foundInScans?: string[] };
+    expect(plain.foundInScans).toBeUndefined();
+  });
 });
+
+async function show(...args: string[]): Promise<string> {
+  const lines: string[] = [];
+  vi.spyOn(console, "log").mockImplementation((...parts: unknown[]) => { lines.push(parts.join(" ")); });
+  const program = new Command().exitOverride();
+  registerFindingsCommand(program);
+  await program.parseAsync(["node", "0", "findings", "show", ...args]);
+  return lines.join("\n").replace(/\u001b\[[0-9;]*m/g, "");
+}

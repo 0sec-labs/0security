@@ -55,4 +55,14 @@ describe("reports say what an attacker can do, and rank by severity", () => {
     expect(html).not.toMatch(/href\s*=\s*"\s*data:/i);
     expect(html).toContain('href="https://docs.example.com/deployment"');
   });
+
+  it("shows the scans that found a rescan-chain finding and nothing for a plain one", () => {
+    const base = { description: "Joins the user path.", severity: "high", category: "path-traversal", status: "verified", evidence: { request: "", response: "", analysis: "" } };
+    const chained = { ...base, id: "c1", title: "Chained", foundInScans: ["scan-a", "scan-b"], scansTotal: 3, rescanStatus: "already-known" };
+    const plain = { ...base, id: "p1", title: "Plain" };
+    const rep = { target: "source:app", scanDepth: "quick", startedAt: "2026-11-01T00:00:00Z", completedAt: "2026-11-01T00:01:00Z", durationMs: 1, warnings: [], summary: { totalAttacks: 0, totalFindings: 2, critical: 0, high: 2, medium: 0, low: 0, info: 0 }, findings: [chained, plain] } as unknown as Parameters<typeof formatHtml>[0];
+    const html = formatHtml(rep);
+    expect(html).toContain("Found in scans: scan-a, scan-b (2 of 3), already-known");
+    expect(html.match(/Found in scans:/g)).toHaveLength(1);
+  });
 });

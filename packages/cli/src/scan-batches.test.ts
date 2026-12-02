@@ -7,12 +7,16 @@ const ok = (cost = 0.1): BatchOutcome => ({ threadId: "t", reviewed: true, costU
 function ledger() {
   const marks: Array<[string[], string, string | undefined]> = [];
   const threads: string[] = [];
+  const results: Array<{ unitId: string; outcome: string; failureCause?: string; error?: string }> = [];
   const port: LedgerPort = {
     mark: (_scan, ids, update) => { marks.push([[...ids], update.status, update.reason]); },
     addSpend: () => {}, addThread: (_scan, id) => { threads.push(id); }, setPendingReason: (_scan, reason) => { marks.push([["*"], "pending", reason]); },
+    appendUnitResults: rows => { for (const row of rows) results.push({ unitId: row.unitId, outcome: row.outcome, ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}) }); },
   };
-  return { port, marks, threads };
+  return { port, marks, threads, results };
 }
+
+const record = { model: "stub", settingsHash: "h", settings: { model: "stub" }, roots: [] as string[] };
 
 describe("batchBudget", () => {
   it("lets a batch use whatever the pool has left, up to the per-batch ceiling", () => {
@@ -166,6 +170,30 @@ describe("retrying a failed batch", () => {
     expect(marks.map(([, status]) => status)).toEqual(["reviewed", "reviewed"]);
     expect(result.retried).toEqual([{ batch: 1, attempts: 2, causes: ["provider_connection"], recovered: true }]);
     expect(threads).toEqual(["t", "t", "t"]);
+  });
+
+  it("records a unit result for a transport reset that recovers on attempt 2", async () => {
+    const { port, results } = ledger();
+    let calls = 0;
+    await runBatches({
+      ...common, batches: batches(1), ledger: port, budgetUsd: 10, record, sleep: async () => {},
+      run: async () => (++calls === 1 ? transient() : ok()),
+    });
+    expect(results.map(row => [row.outcome, row.failureCause])).toEqual([
+      ["failed", "provider_connection"],
+      ["reviewed", undefined],
+    ]);
+  });
+
+  it("records the failure cause on every attempt when a batch fails three times", async () => {
+    const { port, results } = ledger();
+    await runBatches({
+      ...common, batches: batches(1), ledger: port, budgetUsd: 10, retries: 2, record, sleep: async () => {},
+      run: async () => transient(0.1),
+    });
+    expect(results).toHaveLength(3);
+    expect(results.every(row => row.outcome === "failed" && row.failureCause === "provider_connection")).toBe(true);
+    expect(results.every(row => row.error === "The model provider dropped the connection")).toBe(true);
   });
 
   it("counts the cost of failed attempts against the total budget", async () => {

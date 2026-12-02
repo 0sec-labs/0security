@@ -158,7 +158,7 @@ describe("merging scans", () => {
     const { ledger, first, second, reports } = setup();
     const loaded: string[] = [];
     const { merged, stored } = await mergeScanFindings({ ledger, scan: ledger.getScan(second.id)!, known: new Map([["t-new", { stored: reports["t-new"]! }]]), load: async id => { loaded.push(id); return reports[id]!; }, roots: ["/r"], dedupe: true, err: () => {} });
-    expect(loaded).toEqual(["t-old"]);
+    expect(loaded.sort()).toEqual(["t-new", "t-old"]);
     expect(stored).toEqual([reports["t-new"]]);
     expect(merged).toHaveLength(3);
     const by = (title: RegExp) => merged.find(item => title.test(item.title))!;
@@ -169,7 +169,20 @@ describe("merging scans", () => {
     ledger.close();
   });
 
-  it("says in the JSON and the exported description which scans found a finding", async () => {
+  it("counts what a thread stored after its pass ended: the store is read again, the pass's own copy is only a fallback", async () => {
+    const { ledger, second, reports } = setup();
+    // The pass of t-new took its report early; its thread went on and stored one more finding (a batch retried on another thread).
+    const early = report([finding("new-same", "a.js", 1)]);
+    const { merged } = await mergeScanFindings({ ledger, scan: ledger.getScan(second.id)!, known: new Map([["t-new", { stored: early }]]), load: async id => reports[id]!, roots: ["/r"], dedupe: true, err: () => {} });
+    expect(merged).toHaveLength(3);
+    expect(merged.map(item => item.id)).toContain("new-extra");
+    const errors: string[] = [];
+    const fallback = await mergeScanFindings({ ledger, scan: ledger.getScan(second.id)!, known: new Map([["t-new", { stored: early }]]), load: async id => { if (id === "t-new") throw new Error("gone"); return reports[id]!; }, roots: ["/r"], dedupe: true, err: text => errors.push(text) });
+    expect(fallback.stored).toEqual([early]);
+    expect(errors).toEqual([]);
+  });
+
+  it("says in the JSON which scans found a finding and keeps that out of the exported description", async () => {
     const { ledger, first, second, reports } = setup();
     const { merged } = await mergeScanFindings({ ledger, scan: ledger.getScan(second.id)!, known: new Map(), load: async id => reports[id]!, roots: ["/r"], dedupe: true, err: () => {} });
     const outcome: ScanOutcome = { target: "r", threadId: "t-new", startedAt: "2026-01-01T00:00:00.000Z", completedAt: "2026-01-01T00:01:00.000Z", budgetUsd: 5, budgetExhausted: false, failed: false, summary: "" };
@@ -177,7 +190,9 @@ describe("merging scans", () => {
     const sql = json.findings.find(item => /SQL/.test(String(item["title"])))!;
     expect(sql).toMatchObject({ foundInScans: [first.id, second.id], scansTotal: 2, rescanStatus: "already-known" });
     const exported = toScanReport(outcome, { ...report(merged), summary: {} } as unknown as ScanReport);
-    expect(exported.findings.find(item => /SQL/.test(item.title))!.description).toContain(`Found in scans ${first.id}, ${second.id} (2 of 2).`);
+    const finding = exported.findings.find(item => /SQL/.test(item.title))!;
+    expect(finding).toMatchObject({ foundInScans: [first.id, second.id], scansTotal: 2, rescanStatus: "already-known" });
+    expect(finding.description).not.toContain("Found in scans");
     ledger.close();
   });
 

@@ -1,21 +1,26 @@
 version: 1
 webhookNamePattern: "webhook|/hooks?(?:/|$)|callback"
 webhookNameFlags: "i"
+webhookNameExamples: { match: ["POST /stripe/webhook","GET /hooks/x","POST /oauth/callback"], noMatch: ["GET /users","POST /hookup"] }
 
 pathMatchers:
   - kind: http-route
     pathPattern: "(^|/)app/.*route\\.(?:ts|js|tsx|jsx|mjs)$"
     name: route handler
+    examples: { match: ["app/api/users/route.ts","src/app/route.js"], noMatch: ["app/api/users/page.tsx","lib/route.ts"] }
   - kind: http-route
     pathPattern: "(^|/)pages/api/"
     name: api route
+    examples: { match: ["pages/api/users.ts","web/pages/api/x/y.js"], noMatch: ["pages/index.tsx","src/pages/apiary.ts"] }
   - kind: http-route
     pathPattern: "(^|/)middleware\\.(?:ts|js)$"
     name: middleware
+    examples: { match: ["middleware.ts","src/middleware.js"], noMatch: ["middleware.test.ts","src/middlewares.ts"] }
   - kind: webhook
     pathPattern: "(^|/)webhooks?(/|\\.[a-z]+$)"
     pathFlags: "i"
     name: webhook
+    examples: { match: ["src/webhooks/stripe.ts","webhook.py","Webhooks/x.rb"], noMatch: ["src/hooks/useThing.ts","webhookless/x.ts"] }
 
 lineMatchers:
   # HTTP routes
@@ -23,176 +28,215 @@ lineMatchers:
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "\\b[A-Za-z_$][\\w$]*\\.(get|post|put|patch|delete|all|head|options|use)\\(\\s*['\"`](/[^'\"`]*|\\*)"
     nameTemplate: "${1:upper} ${2}"
+    examples: { match: ["app.get('/users/:id', handler)","router.post(\"/a\", h)"], noMatch: ["const x = map.get(key)","app.get(name)"] }
   - kind: http-route
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "\\.route\\(\\s*(?:['\"`]([^'\"`]*)['\"`]|\\{)"
     nameTemplate: "ROUTE ${1|(options)}"
+    examples: { match: ["router.route('/items')","app.route({ method: 'GET' })"], noMatch: ["this.router = createRouter()","route('/x')"] }
   - kind: http-route
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "^\\s*@(Get|Post|Put|Patch|Delete|All|Controller|Sse|MessagePattern|EventPattern)\\("
     nameTemplate: "@${1}"
+    examples: { match: ["@Get('/items')","  @Controller('cats')"], noMatch: ["const x = Get(1)","// @Get('x')"] }
   - kind: http-route
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "^\\s*['\"]use server['\"]"
     perFile: 1
     nameTemplate: server actions
+    examples: { match: ["'use server'","  \"use server\";"], noMatch: ["const s = 'use server'","use server"] }
   - kind: http-route
     exts: [py]
     linePattern: "^\\s*@[\\w.]+\\.(route|get|post|put|patch|delete|websocket|api_route)\\(\\s*['\"]([^'\"]*)"
     nameTemplate: "${1} ${2}"
+    examples: { match: ["@app.route('/items')","@router.post(\"/upload\")"], noMatch: ["app.route('/items')","@property"] }
   - kind: http-route
     exts: [py]
     pathPattern: "(^|/)urls?\\.py$"
     linePattern: "\\b(?:re_path|path|url)\\(\\s*r?['\"]([^'\"]*)"
     nameTemplate: "path ${1}"
+    examples: { match: ["    path('items/', views.items)","re_path(r\"^a/$\", v)"], noMatch: ["path = compute(x)","base_path = get(x)"] }
   - kind: http-route
     exts: [py]
     linePattern: "^class\\s+(\\w+)\\((?:[\\w.]*\\.)?(?:\\w*View|\\w*ViewSet|\\w*APIView|\\w*Resource|\\w*Handler)\\)"
     nameTemplate: "${1}"
+    examples: { match: ["class ItemView(View):","class Items(generics.APIView):"], noMatch: ["class Item(models.Model):","class Item(Base):"] }
   - kind: http-route
     exts: [py]
     pathPattern: "(^|/)views?(\\.py|/)"
     linePattern: "^(?:async\\s+)?def\\s+(\\w+)\\(\\s*(?:self,\\s*)?request\\b"
     nameTemplate: "${1}"
+    examples: { match: ["def items(request):","async def get(self, request, pk):"], noMatch: ["def helper(value):","def f(requested):"] }
   - kind: http-route
     exts: [go]
     linePattern: "\\b(?:HandleFunc|Handle|Handler)\\(\\s*\"([^\"]*)\""
     nameTemplate: "handle ${1}"
+    examples: { match: ["mux.HandleFunc(\"/ping\", serve)","http.Handle(\"/static/\", fs)"], noMatch: ["HandleFunc(path, fn)","handler := NewHandler()"] }
   - kind: http-route
     exts: [go]
     linePattern: "\\b\\w+\\.(GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|Group)\\(\\s*\"(/[^\"]*)\""
     nameTemplate: "${1:upper} ${2}"
+    examples: { match: ["r.GET(\"/users\", list)","api.Group(\"/v1\")"], noMatch: ["r.GET(path, h)","client.Get(\"http://x\")"] }
   - kind: http-route
     exts: [go]
     linePattern: "^func\\s+(?:\\([^)]*\\)\\s*)?(\\w+)\\([^)]*(?:http\\.ResponseWriter|\\*gin\\.Context|echo\\.Context|\\*fiber\\.Ctx)"
     nameTemplate: "${1}"
+    examples: { match: ["func serve(w http.ResponseWriter, r *http.Request) {","func (s *Server) list(c *gin.Context) {"], noMatch: ["func add(a int, b int) int {","func main() {"] }
   - kind: http-route
     exts: [java, kt, kts, scala]
     linePattern: "^\\s*@(Get|Post|Put|Delete|Patch|Request)Mapping\\b(?:\\(\\s*(?:value\\s*=\\s*|path\\s*=\\s*)?\\{?\\s*\"([^\"]*)\")?"
     nameTemplate: "${1:upper} ${2|}"
+    examples: { match: ["@GetMapping(\"/a\")","    @RequestMapping(value = \"/b\")"], noMatch: ["@Autowired","// @GetMapping(\"/a\")"] }
   - kind: http-route
     exts: [java, kt, kts, scala]
     linePattern: "^\\s*@(Path|GET|POST|PUT|DELETE|PATCH)\\b(?:\\(\\s*\"([^\"]*)\")?"
     nameTemplate: "${1} ${2|}"
+    examples: { match: ["@Path(\"/users\")","  @GET"], noMatch: ["@Pathology","import javax.ws.rs.Path;"] }
   - kind: http-route
     exts: [rb]
     pathPattern: "(^|/)config/routes(/.*)?\\.rb$"
     linePattern: "^\\s*(get|post|put|patch|delete|match|resources?|namespace|mount|root|scope)\\b\\s*:?['\"]?([\\w/:.-]*)"
+    examples: { match: ["  get '/items', to: 'items#index'","resources :users"], noMatch: ["# get '/items'","forget_it(1)"] }
   - kind: http-route
     exts: [rb]
     pathPattern: "(^|/)app/controllers/"
     linePattern: "^\\s*def\\s+(\\w+[?!]?)"
     stopPattern: "^\\s*(private|protected)\\s*$"
     nameTemplate: "action ${1}"
+    examples: { match: ["  def index","def show!"], noMatch: ["# def index","x = 1"] }
   - kind: http-route
     exts: [php]
     linePattern: "\\bRoute::(get|post|put|patch|delete|any|match|resource|apiResource|group)\\(\\s*(?:['\"]([^'\"]*)['\"])?"
     nameTemplate: "${1:upper} ${2|}"
+    examples: { match: ["Route::get('/users', [C::class, 'i']);","Route::resource('photos', P::class);"], noMatch: ["Router::get('/x');","route('x')"] }
   - kind: http-route
     exts: [php]
     linePattern: "\\$\\w+->(get|post|put|patch|delete|any|map)\\(\\s*['\"]([^'\"]*)"
     nameTemplate: "${1:upper} ${2}"
+    examples: { match: ["$app->get('/users', fn)","$router->map(\"/x\", h)"], noMatch: ["$request->get_all()","$user->get($id)"] }
   - kind: http-route
     exts: [php]
     linePattern: "\\$_(GET|POST|REQUEST|COOKIE|SERVER)\\["
     perFile: 1
     nameTemplate: "reads $_${1}"
+    examples: { match: ["$id = $_GET['id'];","$_POST[\"x\"]"], noMatch: ["$_ENV['HOME']","$GET['x']"] }
 
   # Queue consumers, scheduled work
   - kind: queue-consumer
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "\\b(?:new\\s+(?:Worker|Consumer)|\\w*[Qq]ueue\\.process|consumer\\.(?:run|subscribe)|channel\\.consume|\\.on\\(\\s*['\"]message['\"])\\s*\\("
     nameTemplate: consumer
+    examples: { match: ["new Worker('emails', processor)","emailQueue.process(async job => {})","consumer.subscribe({ topic })"], noMatch: ["const q = new Queue('x')","worker.postMessage(1)"] }
   - kind: queue-consumer
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "(?:exports\\.handler\\s*=|export\\s+(?:async\\s+)?(?:function|const)\\s+handler\\b)"
     perFile: 1
     nameTemplate: handler
+    examples: { match: ["exports.handler = async (event) => {","export const handler = async () => {}"], noMatch: ["const handlerMap = {}","export function handlerFor() {}"] }
   - kind: queue-consumer
     exts: [py]
     linePattern: "^\\s*@(?:shared_task|[\\w.]+\\.task|[\\w.]+\\.consumer|[\\w.]+\\.subscriber)\\b|^def\\s+lambda_handler\\b"
     nameTemplate: task
+    examples: { match: ["@shared_task","def lambda_handler(event, context):"], noMatch: ["@staticmethod","def helper():"] }
   - kind: queue-consumer
     exts: [java, kt, kts, scala]
     linePattern: "^\\s*@(KafkaListener|RabbitListener|SqsListener|JmsListener|StreamListener|EventListener)\\b"
     nameTemplate: "@${1}"
+    examples: { match: ["@KafkaListener(topics = \"t\")","  @SqsListener(\"q\")"], noMatch: ["@Component","KafkaListener listener = null;"] }
   - kind: queue-consumer
     exts: [go]
     linePattern: "\\b(?:Consume|Subscribe|QueueSubscribe|ReceiveMessage)\\("
     nameTemplate: consumer
+    examples: { match: ["msgs, err := ch.Consume(q, \"\", true)","sub.Subscribe(\"topic\", h)"], noMatch: ["consumer := New()","Consumed(x)"] }
   - kind: cron
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "\\b(?:cron\\.schedule|scheduleJob|new\\s+CronJob|agenda\\.define)\\("
     nameTemplate: job
+    examples: { match: ["cron.schedule('* * * * *', run)","new CronJob('0 0 * * *', f)"], noMatch: ["const schedule = 1","scheduler.stop()"] }
   - kind: cron
     exts: [java, kt, kts, scala, py, rb, go, php]
     linePattern: "^\\s*@(Scheduled)\\b|\\bcron\\.(?:New|AddFunc)\\b|\\b(?:schedule\\.every|crontab\\()|\\$schedule->(?:command|call|job)"
     nameTemplate: scheduled job
+    examples: { match: ["@Scheduled(fixedRate = 5000)","schedule.every(10).minutes.do(job)","$schedule->command('x')"], noMatch: ["schedule_report = 1","# nothing here"] }
 
   # Program entry points
   - kind: cli-main
     exts: [go]
     linePattern: "^func\\s+main\\(\\)"
     nameTemplate: main
+    examples: { match: ["func main() {","func main(){"], noMatch: ["func mainLoop() {","func Main() {"] }
   - kind: cli-main
     exts: [py]
     linePattern: "^if\\s+__name__\\s*==\\s*['\"]__main__['\"]|^@click\\.(?:command|group)\\b|\\bargparse\\.ArgumentParser\\("
     perFile: 3
     nameTemplate: main
+    examples: { match: ["if __name__ == '__main__':","@click.command()","parser = argparse.ArgumentParser("], noMatch: ["if __name__ == 'other':","import argparse"] }
   - kind: cli-main
     exts: [java, kt, kts, scala]
     linePattern: "\\bstatic\\s+void\\s+main\\(|^\\s*fun\\s+main\\("
     nameTemplate: main
+    examples: { match: ["public static void main(String[] args) {","fun main() {"], noMatch: ["static void mainframe()","void run() {}"] }
   - kind: cli-main
     exts: [rs]
     linePattern: "^\\s*(?:async\\s+)?fn\\s+main\\(\\)"
     nameTemplate: main
+    examples: { match: ["fn main() {","async fn main() {"], noMatch: ["fn main_loop() {}","// fn main() {"] }
   - kind: cli-main
     exts: [cs]
     linePattern: "\\bstatic\\s+(?:async\\s+)?(?:void|int|Task)\\s+Main\\("
     nameTemplate: Main
+    examples: { match: ["static void Main(string[] args)","public static async Task Main()"], noMatch: ["static void Mainline()","void Main()"] }
   - kind: cli-main
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "\\bprocess\\.argv\\b|\\b(?:program|yargs)\\.(?:command|parse)\\(|^#!/usr/bin/env\\s+node"
     perFile: 1
     nameTemplate: cli
+    examples: { match: ["const args = process.argv.slice(2);","#!/usr/bin/env node","program.parse(process.argv)"], noMatch: ["const argv = parse(args)","#!/bin/sh"] }
 
   # Places where hostile data becomes code or a file
   - kind: deserialization
     linePattern: "\\b(?:pickle|cPickle|dill|marshal|shelve|jsonpickle)\\.(?:loads?|decode)\\(|\\byaml\\.(?:load|unsafe_load)\\(|\\bYAML\\.load\\(|\\btorch\\.load\\(|\\bObjectInputStream\\b|\\breadObject\\(|\\bunserialize\\(|\\bMarshal\\.load\\b|\\bXMLDecoder\\b|\\bBinaryFormatter\\b|\\bnode-serialize\\b|\\bgob\\.NewDecoder\\(|\\bXStream\\b|\\bSerializationUtils\\.deserialize\\b"
     perFile: 5
     nameTemplate: deserialization
+    examples: { match: ["obj = pickle.loads(data)","data = yaml.load(f)"], noMatch: ["yaml.safe_load(f)","json.loads(s)"] }
   - kind: file-upload
     linePattern: "\\b(?:multer|formidable|busboy|multipart)\\b|\\b(?:req|request)\\.files?\\b|\\$_FILES|\\bMultipartFile\\b|\\bFormFile\\(|\\bParseMultipartForm\\(|\\bUploadedFile\\b|\\bFileUpload\\b|\\.save\\(\\s*\\w*[Ff]ilename"
     perFile: 5
     nameTemplate: file upload
+    examples: { match: ["const upload = multer({ dest: 'u/' })","$f = $_FILES['a'];"], noMatch: ["const x = require('express')","app.use(express.json())"] }
   - kind: exec
     exts: [js, jsx, mjs, cjs, ts, tsx, mts, cts, vue, svelte]
     linePattern: "\\b(?:child_process|execSync|spawnSync|execFile(?:Sync)?)\\b|(?:^|[^.\\w])exec\\(|\\beval\\(|new\\s+Function\\(|\\bvm\\.run\\w*\\("
     perFile: 5
     nameTemplate: command or code execution
+    examples: { match: ["const cp = require('child_process');","exec(cmd)","  exec(cmd, cb)","eval(input)"], noMatch: ["re.exec(input)","const m = pattern.exec(line)","child.exec(cmd)"] }
   - kind: exec
     exts: [py]
     linePattern: "\\bsubprocess\\.\\w+\\(|\\bos\\.(?:system|popen)\\(|(?:^|[^.\\w])(?:eval|exec)\\("
     perFile: 5
     nameTemplate: command or code execution
+    examples: { match: ["subprocess.run(cmd)","eval(user)","  exec(code)","os.system(cmd)"], noMatch: ["re.exec(x)","pattern.eval(x)","engine.exec(sql)"] }
   - kind: exec
     exts: [go]
     linePattern: "\\bexec\\.Command(?:Context)?\\("
     perFile: 5
     nameTemplate: command execution
+    examples: { match: ["out, _ := exec.Command(\"ls\").Output()","exec.CommandContext(ctx, \"ls\")"], noMatch: ["cmd := Command(\"ls\")","os.Exec(x)"] }
   - kind: exec
     exts: [java, kt, kts, scala]
     linePattern: "\\bRuntime\\.getRuntime\\(\\)\\.exec\\(|\\bProcessBuilder\\b|\\bScriptEngine\\b"
     perFile: 5
     nameTemplate: command execution
+    examples: { match: ["Runtime.getRuntime().exec(cmd);","new ProcessBuilder(\"ls\")"], noMatch: ["executor.submit(task)","Runtime.version()"] }
   - kind: exec
     exts: [php]
     linePattern: "\\b(?:shell_exec|passthru|proc_open|popen|system|exec|eval|assert)\\("
     perFile: 5
     nameTemplate: command or code execution
+    examples: { match: ["shell_exec($cmd);","eval($code);"], noMatch: ["execute($sql)","$x = systematic(1)"] }
   - kind: exec
     exts: [rb, ex, exs]
     linePattern: "\\b(?:system|exec|spawn|eval|instance_eval|class_eval|send)\\(|\\bOpen3\\.|\\bKernel\\.system|\\bPort\\.open\\("
     perFile: 5
     nameTemplate: command or code execution
+    examples: { match: ["system(\"ls #{dir}\")","Open3.capture2(cmd)"], noMatch: ["systemd_unit = 1","resend(x)"] }

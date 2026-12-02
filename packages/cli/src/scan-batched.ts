@@ -3,6 +3,7 @@
  * The thread running stays in `commands/scan.ts`; the orchestration is in `scan-batches.ts`.
  */
 import { buildInventory, inventorySummaryText, javaModuleResolver, planBatches, type Batch, type Inventory, type InventoryUnit } from "@0/engine";
+import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
 import { coverageSentence, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
 import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
@@ -64,6 +65,8 @@ export interface PlanInput {
   /** The scan has a reason to stay one thread (another skill, policies). */
   singleThread: boolean;
   scope?: readonly string[];
+  /** The operator's matcher flags (--matchers, --repo-matchers): the inventory is built with them. */
+  matchers?: MatcherFlags;
   dbPath?: string;
   openLedger: (dbPath?: string) => CoverageLedger;
   gitHead: (folder: string) => Promise<string | undefined>;
@@ -81,8 +84,8 @@ export const BATCHABLE_SKILLS: ReadonlySet<string> = new Set(["scan", "seedless-
 export const keepsOneThread = (skill: string): boolean => !BATCHABLE_SKILLS.has(skill);
 
 /** What a report says when the skill kept one thread on a folder that `--batches auto` would have split; undefined when nothing was lost. */
-export function unbatchedNote(input: { folder: string; skill: string; batchSize: number; scope?: readonly string[] }): string | undefined {
-  const inventory = buildInventory(input.folder, input.scope ? { only: new Set(input.scope) } : {});
+export function unbatchedNote(input: { folder: string; skill: string; batchSize: number; scope?: readonly string[]; matchers?: MatcherFlags }): string | undefined {
+  const inventory = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
   if (!shouldBatch(inventory, input.batchSize) || !inventory.units.length) return undefined;
   return `--skill ${input.skill} runs as one thread, so this folder (${inventorySummaryText(inventory.summary)}) was not reviewed in batches and the report has no batch coverage statement. Add --batches on to review it in batches with this skill.`;
 }
@@ -98,7 +101,7 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
   const resuming = input.resume !== undefined;
   if (input.rescan !== undefined) return planRescan(input, ownersOf);
   if (!resuming && (input.mode === "off" || (input.mode === "auto" && (input.passes > 1 || input.singleThread)))) return undefined;
-  const inventory = buildInventory(input.folder, input.scope ? { only: new Set(input.scope) } : {});
+  const inventory = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
   const summaryText = inventorySummaryText(inventory.summary);
   const head = await input.gitHead(input.folder);
 
@@ -157,7 +160,7 @@ function earlierScan(ledger: CoverageLedger, input: PlanInput, wanted: string, v
 
 /** A rescan: a new scan, linked to the earlier one, holding all of its units or the selected ones. The earlier scan is not changed. */
 async function planRescan(input: PlanInput, ownersOf: ReturnType<typeof ownersOfFile>): Promise<BatchedSetup> {
-  const inventory = buildInventory(input.folder, input.scope ? { only: new Set(input.scope) } : {});
+  const inventory = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
   const head = await input.gitHead(input.folder);
   const ledger = input.openLedger(input.dbPath);
   try {
@@ -182,7 +185,10 @@ const where = (unit: LedgerUnit): string => (unit.startLine ? `${unit.path}:${un
 /** What a ledger holds beyond the unit rows: the scan this one rescans and the append-only result log. */
 export interface CoverageExtra { rescan?: RescanLink | undefined; results?: readonly UnitResult[] }
 
-const resultLine = (result: UnitResult): string => `  ${result.unitId} attempt ${result.attempt}: ${result.outcome}, model ${result.model}, settings ${result.settingsHash}, ${result.findingIds.length} finding${result.findingIds.length === 1 ? "" : "s"}${result.costUsd !== undefined ? `, $${result.costUsd.toFixed(4)}` : ""}`;
+const resultLine = (result: UnitResult): string => {
+  const failure = result.failureCause ? `, ${result.failureCause}${result.error ? `: ${result.error}` : ""}` : result.error ? `, ${result.error}` : "";
+  return `  ${result.unitId} attempt ${result.attempt}: ${result.outcome}${failure}, model ${result.model}, settings ${result.settingsHash}, ${result.findingIds.length} finding${result.findingIds.length === 1 ? "" : "s"}${result.costUsd !== undefined ? `, $${result.costUsd.toFixed(4)}` : ""}`;
+};
 
 /** The ledger of one scan as text, one line per unit that is not reviewed first. */
 export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[], extra: CoverageExtra = {}): string {

@@ -40,6 +40,8 @@ describe("unit results", () => {
     expect(ledger.rescanLink(first.id)).toBeUndefined();
     expect(ledger.scanChain(second.id).map(scan => scan.id)).toEqual([first.id, second.id]);
     expect(ledger.scanChain(first.id).map(scan => scan.id)).toEqual([first.id]);
+    expect(ledger.nextRescan(first.id)).toBe(second.id);
+    expect(ledger.nextRescan(second.id)).toBeUndefined();
     ledger.close();
   });
 
@@ -55,6 +57,38 @@ describe("unit results", () => {
     expect(ledger.unitResults("scan-old")).toEqual([]);
     ledger.appendUnitResults([{ scanId: "scan-old", unitId: "a", ...base, findingIds: [] }]);
     expect(ledger.unitResults("scan-old")).toHaveLength(1);
+    ledger.close();
+  });
+
+  it("stores and reads a failure class and redacted error on a failed attempt", () => {
+    const ledger = new CoverageLedger(dbPath());
+    const scan = ledger.createScan({ folder: "/r", label: "r", batchSize: 8, budgetUsd: 1 }, units);
+    ledger.appendUnitResults([{
+      scanId: scan.id, unitId: "a", ...base, outcome: "failed", findingIds: [],
+      failureCause: "provider_connection", error: "The model provider dropped the connection: [UND_ERR_SOCKET]",
+    }]);
+    expect(ledger.unitResults(scan.id, "a")[0]).toMatchObject({
+      attempt: 1, outcome: "failed", failureCause: "provider_connection",
+      error: "The model provider dropped the connection: [UND_ERR_SOCKET]",
+    });
+    ledger.close();
+  });
+
+  it("adds failureCause and error columns to a unit_results table written before they existed", () => {
+    const path = dbPath();
+    const old = createShimmedDatabase(path);
+    old.exec(SCHEMA_TABLES_SQL);
+    old.exec(`CREATE TABLE unit_results (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, scanId TEXT NOT NULL, unitId TEXT NOT NULL, attempt INTEGER NOT NULL,
+      threadId TEXT, model TEXT NOT NULL, settingsHash TEXT NOT NULL, settings TEXT, findingIds TEXT NOT NULL,
+      costUsd REAL, inputTokens INTEGER, outputTokens INTEGER, batchUnits INTEGER NOT NULL DEFAULT 1,
+      startedAt TEXT NOT NULL, finishedAt TEXT NOT NULL, outcome TEXT NOT NULL, UNIQUE(scanId, unitId, attempt)
+    )`);
+    old.close();
+    const ledger = new CoverageLedger(path);
+    const scan = ledger.createScan({ folder: "/r", label: "r", batchSize: 8, budgetUsd: 1 }, units);
+    ledger.appendUnitResults([{ scanId: scan.id, unitId: "a", ...base, outcome: "failed", findingIds: [], failureCause: "provider_server", error: "server error" }]);
+    expect(ledger.unitResults(scan.id, "a")[0]).toMatchObject({ failureCause: "provider_server", error: "server error" });
     ledger.close();
   });
 });
