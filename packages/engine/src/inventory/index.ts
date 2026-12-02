@@ -19,7 +19,7 @@ export { isEntryPointKind, UNIT_KINDS, type UnitKind } from "./matchers.js";
 export { parseGitignore, isIgnored } from "./gitignore.js";
 export { javaModuleResolver, javaPackageOf, type BuildModule, type ModuleKind } from "./modules.js";
 export { compileSafeRegex, formatProposedMatchersYaml, parseMatcherConfig, type CompiledMatchers, type MatcherConfigSpec, type MatcherProposal } from "./schema.js";
-export { loadMatcherFile, loadRepoMatchers } from "./matcher-files.js";
+export { loadMatcherFile, loadRepoMatchers, PROPOSED_MATCHERS_REL } from "./matcher-files.js";
 
 export interface InventoryUnit {
   /** A hash of the kind, path, line and name: the same code gives the same id. */

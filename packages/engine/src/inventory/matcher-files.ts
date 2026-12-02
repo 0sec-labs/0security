@@ -79,6 +79,9 @@ export function loadMatcherFile(filePath: string): CompiledMatchers {
   return parseMatcherConfig(text, formatOf(name));
 }
 
+/** Reviewable proposal from `--propose-matchers`. Never in `REPO_MATCHER_CANDIDATES`; load only via `--matchers` or after a rename to `.0/matchers.yaml`. */
+export const PROPOSED_MATCHERS_REL = ".0/matchers.proposed.yaml";
+
 const REPO_MATCHER_CANDIDATES = [".0/matchers.yaml", ".0/matchers.yml", ".0/matchers.json"] as const;
 
 /**
