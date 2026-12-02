@@ -3,16 +3,37 @@
  * back). Both sit next to the finding in one column and never touch the static `modelVerification` verdict: a live miss
  * must not overwrite a code-based true-positive.
  *
- * A recipe is data, not a script. Methods are GET, HEAD and OPTIONS only, the path is relative to the target origin,
- * and the matcher is one of three deterministic kinds. Everything is bounded, so a model-drafted recipe cannot smuggle
- * in another host, another header line or a large payload.
+ * A recipe is data, not a script. The path is relative to the target origin and the matcher is one of three
+ * deterministic kinds. Safe methods (GET, HEAD, OPTIONS) run by default; mutating methods (POST, PUT, PATCH, DELETE)
+ * may be stored on a recipe but the live runner refuses them unless the operator opts in with a typed-host guard.
+ * Everything is bounded, so a model-drafted recipe cannot smuggle in another host, another header line or a large payload.
  */
 import { z } from "zod";
 import { parseJsonObjectColumn } from "./finding-helpers.js";
 
-export const REPLAY_METHODS = ["GET", "HEAD", "OPTIONS"] as const;
+/** Methods that never change server state under HTTP semantics. Live verify sends these without an opt-in. */
+export const SAFE_REPLAY_METHODS = ["GET", "HEAD", "OPTIONS"] as const;
+/** Methods that may change server state. Live verify refuses them unless `--allow-mutating <host>` authorises the run. */
+export const MUTATING_REPLAY_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const;
+export const REPLAY_METHODS = [...SAFE_REPLAY_METHODS, ...MUTATING_REPLAY_METHODS] as const;
+export type SafeReplayMethod = typeof SAFE_REPLAY_METHODS[number];
+export type MutatingReplayMethod = typeof MUTATING_REPLAY_METHODS[number];
+export type ReplayMethod = typeof REPLAY_METHODS[number];
 export const LIVE_VERDICTS = ["confirmed", "not-reproduced", "blocked"] as const;
 export type LiveVerdict = typeof LIVE_VERDICTS[number];
+
+export function isMutatingReplayMethod(method: string): method is MutatingReplayMethod {
+  return (MUTATING_REPLAY_METHODS as readonly string[]).includes(method);
+}
+
+/** Every method a recipe asks to send: the attack, and optional baseline and control. */
+export function recipeMethods(recipe: { method: string; baseline?: { method: string }; control?: { method: string } }): string[] {
+  return [recipe.method, ...(recipe.baseline ? [recipe.baseline.method] : []), ...(recipe.control ? [recipe.control.method] : [])];
+}
+
+export function recipeUsesMutatingMethod(recipe: { method: string; baseline?: { method: string }; control?: { method: string } }): boolean {
+  return recipeMethods(recipe).some(isMutatingReplayMethod);
+}
 
 export const MAX_RECIPE_PATH = 2048;
 export const MAX_RECIPE_HEADERS = 20;

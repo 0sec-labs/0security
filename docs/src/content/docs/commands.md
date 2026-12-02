@@ -3050,10 +3050,11 @@ Exit codes:
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant hunt, in USD |
-| `--live <url>` | — | Instead of the code check, replay each finding's recipe against this running preview (GET, HEAD, OPTIONS only; no model) and record a live verdict; needs --targets |
+| `--live <url>` | — | Instead of the code check, replay each finding's recipe against this running preview (no model) and record a live verdict; needs --targets. GET, HEAD and OPTIONS run by default; POST, PUT, PATCH and DELETE need --allow-mutating |
 | `--targets <file>` | — | With --live: the targets.yaml listing the origins you may test, each tagged preview, staging, local or production |
 | `--allow-production <host>` | — | With --live: name a production target for this run by typing its exact host; production is refused otherwise |
 | `--acknowledge-host <host>` | — | With --live: type the exact host being tested. A public host is refused without it, even when the targets file lists it; local and private hosts need no flag |
+| `--allow-mutating <host>` | — | With --live: opt in to POST, PUT, PATCH or DELETE for this run by typing the exact host; only preview and local targets, refused otherwise. Off by default |
 | `--skip-ownership-proof` | — | With --live: run against a public preview or staging host that has no proof entry in the targets file (weaker: nothing shows you control the host). Never waives the proof for production; local needs none |
 | `--recipe <file>` | — | With --live and one finding: attach this JSON replay recipe to the finding first |
 | `--dry-run` | — | List what would be checked and skipped; change nothing |
