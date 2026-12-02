@@ -259,6 +259,37 @@ fn mentions(node: Node, src: &str, name: &str) -> bool {
     found
 }
 
+/// The condition really compares the requested class against something: it
+/// calls `startsWith`, `equals`, `contains`, `matches`, ... with the class
+/// (name) involved, and no argument is an empty literal. `getName() != null`
+/// holds for every class and proves nothing.
+fn is_class_name_test(cond: Node, src: &str, param: &str) -> bool {
+    let mut found = false;
+    walk(cond, &mut |n| {
+        if n.kind() != "method_invocation" {
+            return;
+        }
+        let test = n.child_by_field_name("name").is_some_and(|m| {
+            matches!(
+                text(m, src),
+                "startsWith"
+                    | "equals"
+                    | "equalsIgnoreCase"
+                    | "contains"
+                    | "matches"
+                    | "containsKey"
+            )
+        });
+        let vacuous = args_of(n).iter().any(|a| {
+            a.kind() == "string_literal" && matches!(text(*a, src), "\"\"" | "\".*\"" | "\"*\"")
+        });
+        if test && !vacuous && mentions(n, src, param) {
+            found = true;
+        }
+    });
+    found
+}
+
 /// `!x` or `!a && !b ...`: true when the condition holds only for classes that
 /// are not on some list.
 fn is_negated_test(cond: Node, src: &str) -> bool {
@@ -353,7 +384,7 @@ fn resolve_method_is_allowlist(method: Node, src: &str) -> bool {
             }
             if p.kind() == "if_statement"
                 && p.child_by_field_name("condition")
-                    .is_some_and(|c| mentions(c, src, param) && !is_negated_test(c, src))
+                    .is_some_and(|c| is_class_name_test(c, src, param) && !is_negated_test(c, src))
                 && p.child_by_field_name("consequence").is_some_and(|c| {
                     c.start_byte() <= n.start_byte() && n.end_byte() <= c.end_byte()
                 })
@@ -372,7 +403,7 @@ fn is_guard_throw(s: Node, src: &str, param: &str) -> bool {
     s.kind() == "if_statement"
         && s.child_by_field_name("alternative").is_none()
         && s.child_by_field_name("condition")
-            .is_some_and(|c| mentions(c, src, param) && is_negated_test(c, src))
+            .is_some_and(|c| is_class_name_test(c, src, param) && is_negated_test(c, src))
         && s.child_by_field_name("consequence")
             .is_some_and(branch_throws)
 }

@@ -60,6 +60,45 @@ class Streams {
         }
     }
 
+    // Vacuous tests: every class passes.
+    static class NullCheckStream extends ObjectInputStream {
+        NullCheckStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (desc.getName() != null) {
+                return super.resolveClass(desc);
+            }
+            throw new java.io.InvalidClassException("denied", desc.getName());
+        }
+    }
+
+    static class EmptyPrefixStream extends ObjectInputStream {
+        EmptyPrefixStream(InputStream in) throws java.io.IOException {
+            super(in);
+        }
+
+        @Override
+        protected Class<?> resolveClass(java.io.ObjectStreamClass desc)
+                throws java.io.IOException, ClassNotFoundException {
+            if (!desc.getName().startsWith("")) {
+                throw new java.io.InvalidClassException("denied", desc.getName());
+            }
+            return super.resolveClass(desc);
+        }
+    }
+
+    Object nullCheck(InputStream in) throws Exception {
+        return new NullCheckStream(in).readObject(); // FLAG
+    }
+
+    Object emptyPrefix(InputStream in) throws Exception {
+        return new EmptyPrefixStream(in).readObject(); // FLAG
+    }
+
     Object unrelatedThrow(InputStream in) throws Exception {
         return new UnrelatedThrowStream(in).readObject(); // FLAG
     }
