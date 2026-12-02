@@ -51,6 +51,7 @@ import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
+import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
 import { trapInterrupts, type Interrupt } from "../scan-interrupt.js";
 import { interruptLine, stopStatusOf } from "../scan-stop.js";
 export { waitForThread };
@@ -517,6 +518,8 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   const costUsd = typeof done.usage.costUsd === "number" ? done.usage.costUsd : undefined;
   const budgetExhausted = asJson(done.session).costCeilingExceeded === true;
   const batchTimedOut = timedOut && limit < deadline;
+  // A batch thread that stopped at its cost ceiling or failed is done for this scan, but its helper threads can keep running in the console (the thread's file was still written minutes after the batch was recorded). Cancel it so nothing runs on, and spends or holds the provider, after the batch is closed.
+  if (extra.batch && (budgetExhausted || done.failed) && !timedOut && !waited.interrupted) await client.request("POST", `${path}/cancel`, {}).catch(() => undefined);
   let failure = waited.interrupted ? undefined : threadFailure(done, budgetExhausted, timedOut);
   if (!failure && !waited.interrupted && extra.batch && !done.failed && !budgetExhausted && !timedOut && !batchTimedOut) {
     failure = detectOutputRefusalFailure(lastAssistantText(snapshot), expected.length - unopened.length, stored.findings.length, { provider: scanProviderOf(options), model: scanModelLabel(options) });
@@ -718,8 +721,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   };
 
   let run = await runBatches({
-    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...(setup.resumed ? { label: (batch: Batch, total: number) => `run batch ${batch.index + 1} of ${total} (this run of the resumed scan)` } : {}), shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
-    run: (batch, batchBudget) => runOneBatch(ctx, batch, count, batchBudget),
+    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
+    run: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget),
   });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
   if (count && !ran.size && run.outcomes.length) throw new Error(`No batch could run${firstError ? `: ${firstError}` : "."}`);
@@ -734,7 +737,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   if (fallback && remainingBudget >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
     const ownersOf = ownersOfFile(options.codeowners);
     const fallbackCtx: PassContext = { ...ctx, options: { ...options, model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) } };
-    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), retries: retryCount(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, totalBatches, batchBudget) => runOneBatch(fallbackCtx, batch, totalBatches, batchBudget) });
+    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), retries: retryCount(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
     if (result) {
       refusedRerun = result.refusedRerun;
       refusedBatches = result.refusedBatches;
@@ -753,14 +756,15 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));
   const summaryBatches = { total: batchIds.size, reviewed: batchIds.size - new Set(units.filter(unit => unit.status === "pending").map(unit => unit.batch)).size };
-  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, resumed: setup.resumed, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } });
+  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } });
   const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: retryCount(options), budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
     ...(children ? { children: childTotals(children) } : {}),
     batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),
   };
   // Findings of every thread of this scan, including the threads an earlier run started and partial batches.
   const threadIds = ledger.getScan(scan.id)?.threadIds ?? [...ran.keys()];
-  const { stored, merged } = await mergeScanFindings({ ledger, scan, known: ran, load: id => deps.loadReport(client, id), roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err });
+  let readThreads = 0;
+  const { stored, merged } = await withHeartbeat(deps.err, () => `reading the findings of the scan's threads (${readThreads} read of ${threadIds.length})`, () => mergeScanFindings({ ledger, scan, known: ran, load: id => { readThreads++; return deps.loadReport(client, id); }, roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err }));
   const changedError = await unexpectedChanges(deps, resolved.folder, before);
   if (changedError) deps.err(changedError);
 
@@ -792,7 +796,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   deps.err(`${totalsLine(scanTotals(outcome, merged))}; ${statement}${hint ? `\n${hint.text}` : ""}\nUsage: ${count} batch${count === 1 ? "" : "es"} in this run, cost ${costKnown ? `$${cost.toFixed(4)}` : "unknown"}${childLine(children)}`);
   const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
   if (code !== 0) process.exitCode = code;
-  deps.err(`Spent $${run.spentUsd.toFixed(4)} of the $${Number(budget.toFixed(4))} budget; ${summaryBatches.reviewed} of ${summaryBatches.total} batches reviewed.${code === 3 ? ` Exit 3 = partial: the scan did not fail, but ${summaryBatches.total - summaryBatches.reviewed} of ${summaryBatches.total} batches are not reviewed, so the findings cover only the reviewed part.` : ""}`);
+  deps.err(spendLine({ commandUsd: run.spentUsd, budgetUsd: budget, scanUsd: ledger.getScan(scan.id)?.spentUsd, reviewed: summaryBatches.reviewed, total: summaryBatches.total, elapsedSeconds: (deps.now().getTime() - Date.parse(startedAt)) / 1000, exit: exitMeaning({ code: run.interrupted ? 0 : code, signal: run.interrupted ? ctx.interrupt?.signal() : undefined, notReviewed: summaryBatches.total - summaryBatches.reviewed, total: summaryBatches.total }) }));
   const status = stopStatusOf({ complete: summary.complete, interrupted: run.interrupted, budgetHit: run.budgetHit, tooSmall: run.tooSmall !== undefined, timedOut: run.timedOut, ceilingBatches: run.ceilingHits, failures });
   try { ledger.setStatus(scan.id, status); } catch { /* the ledger status is a label; the report already carries it */ }
   // Last line of the run, printed once the console is gone: what happened and the exact next command.
@@ -1035,7 +1039,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = !keepsOneThread(options.skill) ? reviewScopeFiles(resolved.folder, scope) : [];
-    const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1, concurrency: Number(options.concurrency ?? 1) });
+    const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1 });
     const ctx: PassContext = { scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), client, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
     await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline }); if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
@@ -1115,7 +1119,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
 export function registerScanCommand(program: Command, deps: ScanDeps = defaultScanDeps): void {
   consoleTransportOptions(program.command("scan [target]")
     .description("Scan a folder or git repository for security bugs; prints the findings as a report")
-    .option("--budget <usd>", "Stop when the estimated spend reaches this many USD; partial findings are kept", String(DEFAULT_BUDGET_USD))
+    .option("--budget <usd>", "Stop when the estimated spend reaches this many USD; partial findings are kept. The budget is for this command only: a --resume command gets its own", String(DEFAULT_BUDGET_USD))
     .option("--format <format>", `Report format: ${FORMATS.join(", ")}`, "md")
     .option("-o, --output <file>", "Write the report to a file instead of stdout")
     .option("--fail-on <severity>", "Exit 1 when a finding is at or above this severity (critical, high, medium, low, info)")
@@ -1171,7 +1175,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--fail-on-skip", "Exit 1 when the tier map skips this scan (default: exit 0, with the skip stated in the report)")
     .option("--known <sarif>", "SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several", (value: string, previous: string[] = []) => [...previous, value])
     .option("--only-new", "With --known: leave findings that match a known item out of the report")
-    .option("--timeout <seconds>", "Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (about two minutes per batch divided by --concurrency). --batch-timeout limits each batch") .option("--triage [model]", TRIAGE_FLAG_HELP.triage) .option("--triage-min <n>", TRIAGE_FLAG_HELP.min, "1") .option("--triage-budget <usd>", TRIAGE_FLAG_HELP.budget) .option("--triage-skip-high-risk", TRIAGE_FLAG_HELP.skipHighRisk))
+    .option("--timeout <seconds>", "Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (three minutes per batch, counted as if they ran one at a time). --batch-timeout limits each batch") .option("--triage [model]", TRIAGE_FLAG_HELP.triage) .option("--triage-min <n>", TRIAGE_FLAG_HELP.min, "1") .option("--triage-budget <usd>", TRIAGE_FLAG_HELP.budget) .option("--triage-skip-high-risk", TRIAGE_FLAG_HELP.skipHighRisk))
     .addHelpText("after", "\nExit codes: 0 done, 1 findings at or above --fail-on, the scan failed or the model provider refused a batch (policy or safety block), 2 usage error, 3 partial: the scan did not fail but stopped before it reviewed every batch (budget, a batch ceiling, time limit, or entry points not reached), so findings cover only the reviewed part; continue with --resume; --allow-partial exits 0 or 1 instead.\nThe scan is a thread: follow it with `0security threads list`.")
     .action(async (target: string, options: ScanOptions, command: Command) => {
       // Precedence: a flag you typed (or set in the environment) > the tier map > the operator's workflow defaults > the built-in default.

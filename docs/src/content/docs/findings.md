@@ -310,7 +310,7 @@ To make a scan weigh business logic and authorization, give it a reviewed threat
 | `-o, --output <file>` | Write the report to a file instead of stdout. |
 | `--fail-on <severity>` | Exit 1 when a finding is at or above this severity. |
 | `--passes <n>` | Scan up to 5 times and merge the findings (default 1). `--budget` is the total, split evenly between the passes. |
-| `--timeout <seconds>` | Cancel the scan after this long, used exactly as given, and print what was found. Default: one hour, or more for a scan of many batches (about two minutes per batch divided by `--concurrency`). |
+| `--timeout <seconds>` | Cancel the scan after this long, used exactly as given, and print what was found. Default: one hour, or more for a scan of many batches (three minutes per batch, counted as if they ran one at a time). |
 | `--model <model>` | Model for the scan (default `gpt-6-luna`). |
 | `--skill <id>` | Skill that holds the scan method (default `scan`). |
 | `--batches <mode>` | `auto` (default) reviews a large folder in batches, `on` always does, `off` keeps one thread. See [Large repositories](#large-repositories). |

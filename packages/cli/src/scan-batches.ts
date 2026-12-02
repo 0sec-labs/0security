@@ -105,8 +105,10 @@ export interface RunBatchesInput {
   /** Epoch milliseconds after which no batch is started. */
   deadline: number;
   concurrency: number;
-  /** What labels a batch in the log lines; default "batch N of M" of this run. A resumed run plans its own batches, so its numbers are labelled as this run's. */
-  label?: (batch: Batch, runTotal: number) => string;
+  /** The batches of the whole scan, for "batch N of M" (N is the scan's own number, the same in every run). Default: the batches of this run. */
+  total?: number;
+  /** Milliseconds of silence after which a line says the run is still working (default 60 s, 0 turns it off). */
+  heartbeatMs?: number;
   /** True once the operator interrupted the scan: no batch starts and the pending ones are marked interrupted. */
   shouldStop?: () => boolean;
   /** The least a batch needs to be worth running (default MIN_BATCH_BUDGET_USD). The caller's caps always win over it: a cap below it means no batch runs. */
@@ -169,11 +171,18 @@ export function retryAfterMs(text: string | undefined): number | undefined {
   return Math.min(MAX_RETRY_AFTER_MS, Math.round(ms));
 }
 
-/** Transient failures among the last attempts that make the scan run one batch fewer at a time. */
-export const SLOWDOWN_FAILURES = 3;
-export const SLOWDOWN_WINDOW = 6;
-/** Reviewed batches in a row that bring one batch of concurrency back. */
-export const RESTORE_AFTER_SUCCESSES = 4;
+/**
+ * Batches that ended unreviewed because of a transient failure, among the last batches that ended, that make the scan run one
+ * batch fewer at a time. A drop that the batch's retry got past does not count: the retry worked, so the network is not down.
+ */
+export const SLOWDOWN_FAILURES = 2;
+export const SLOWDOWN_WINDOW = 4;
+/** Reviewed batches in a row that bring one batch of concurrency back (a batch that needed a retry and then succeeded counts). */
+export const RESTORE_AFTER_SUCCESSES = 2;
+/** A reviewed batch this long after the last failed one brings one batch of concurrency back, whatever the streak. */
+export const CALM_RESTORE_MS = 120_000;
+/** How often a run that prints nothing says it is still working. */
+export const HEARTBEAT_MS = 60_000;
 
 /** A failed batch is tried again only when the cause is transient, and never after budget, timeout or cancellation. */
 export function isRetryable(outcome: BatchOutcome): boolean {
@@ -210,7 +219,13 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   let budgetHit = false;
   let timedOut = false;
   let interrupted = false;
-  const labelOf = (batch: Batch): string => input.label?.(batch, input.batches.length) ?? `batch ${batch.index + 1} of ${input.batches.length}`;
+  const total = Math.max(input.total ?? 0, input.batches.length, ...input.batches.map(batch => batch.index + 1));
+  const labelOf = (batch: Batch): string => `batch ${batch.index + 1} of ${total}`;
+  // Heartbeat: a batch can run for minutes and a retry wait is silent, so say now and then that the run is alive.
+  const startedAtMs = now();
+  let lastLogAt = startedAtMs;
+  const say = (text: string): void => { lastLogAt = now(); input.log?.(text); };
+  const log = input.log ? say : undefined;
   // Adaptive concurrency: a burst of transient failures (dropped connections, rate limits) lowers how many batches run at once; a run of reviewed batches raises it again.
   let limit = Math.max(1, Math.min(input.concurrency, input.batches.length || 1));
   const configured = limit;
@@ -218,21 +233,25 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   let active = 0;
   const recent: boolean[] = [];
   let successStreak = 0;
-  const noteAttempt = (outcome: BatchOutcome, label: string): void => {
-    const transientFailure = !outcome.reviewed && outcome.failure?.transient === true;
-    recent.push(transientFailure);
+  let lastFailureAt = Number.NEGATIVE_INFINITY;
+  // Called once per batch, when it has ended for good. A drop that a retry got past is not a failed batch: counting it would
+  // slow the scan down for a network that works, and the slow run then needs many calm batches to speed up again.
+  const noteBatch = (outcome: BatchOutcome, label: string): void => {
+    const failedBatch = !outcome.reviewed && outcome.failure?.transient === true;
+    recent.push(failedBatch);
     if (recent.length > SLOWDOWN_WINDOW) recent.shift();
     successStreak = outcome.reviewed ? successStreak + 1 : 0;
+    if (failedBatch) lastFailureAt = now();
     if (limit > 1 && recent.filter(Boolean).length >= SLOWDOWN_FAILURES) {
       limit--;
       lowest = Math.min(lowest, limit);
       recent.length = 0;
       successStreak = 0;
-      input.log?.(`${label}: ${SLOWDOWN_FAILURES} transient failures in the last ${SLOWDOWN_WINDOW} attempts; running ${limit} batch${limit === 1 ? "" : "es"} at a time until the network settles`);
-    } else if (limit < configured && successStreak >= RESTORE_AFTER_SUCCESSES) {
+      log?.(`${label}: ${SLOWDOWN_FAILURES} of the last ${SLOWDOWN_WINDOW} batches ended unreviewed after their retries (the network keeps dropping); running ${limit} batch${limit === 1 ? "" : "es"} at a time until it settles`);
+    } else if (limit < configured && outcome.reviewed && (successStreak >= RESTORE_AFTER_SUCCESSES || now() - lastFailureAt >= CALM_RESTORE_MS)) {
       limit++;
       successStreak = 0;
-      input.log?.(`${label}: ${RESTORE_AFTER_SUCCESSES} batches in a row reviewed; running ${limit} batch${limit === 1 ? "" : "es"} at a time again`);
+      log?.(`${label}: the network looks calm again (${RESTORE_AFTER_SUCCESSES} batches in a row reviewed, or ${Math.round(CALM_RESTORE_MS / 1000)}s without a failed batch); running ${limit} batch${limit === 1 ? "" : "es"} at a time again`);
     }
   };
   // The provider's limit is shared by every batch: when one batch is turned away, none of them starts new work for a while.
@@ -242,7 +261,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
     const until = now() + ms;
     if (until <= pausedUntil) return;
     pausedUntil = until;
-    input.log?.(`${label}: the model provider rate limit was hit; no batch starts for ${Math.max(1, Math.round(ms / 1000))}s`);
+    log?.(`${label}: the model provider rate limit was hit; no batch starts for ${Math.max(1, Math.round(ms / 1000))}s`);
   };
   const holdForRateLimit = async (): Promise<void> => {
     const left = pausedUntil - now();
@@ -265,7 +284,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         for (const batch of queue.splice(0)) {
           tooSmall.batches.push(batch.index + 1);
           input.ledger.mark(input.scanId, batch.units.map(unit => unit.id), { status: "pending", reason: TOO_SMALL_REASON });
-          input.log?.(`${labelOf(batch)}: not reviewed (${TOO_SMALL_REASON}: each batch may spend at most $${Number(cap.toFixed(4))} (--budget $${Number(input.budgetUsd.toFixed(4))}${input.batchCeilingUsd !== undefined ? `, --batch-ceiling $${Number(input.batchCeilingUsd.toFixed(4))}` : ""}) but needs at least $${Number(floor.toFixed(4))}; raise --budget or --batch-ceiling)`);
+          log?.(`${labelOf(batch)}: not reviewed (${TOO_SMALL_REASON}: each batch may spend at most $${Number(cap.toFixed(4))} (--budget $${Number(input.budgetUsd.toFixed(4))}${input.batchCeilingUsd !== undefined ? `, --batch-ceiling $${Number(input.batchCeilingUsd.toFixed(4))}` : ""}) but needs at least $${Number(floor.toFixed(4))}; raise --budget or --batch-ceiling)`);
         }
         stopped = "budget";
         return;
@@ -323,7 +342,6 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         if (outcome.threadId) input.ledger.addThread(input.scanId, outcome.threadId);
         if (outcome.costUsd !== undefined) input.ledger.addSpend(input.scanId, outcome.costUsd);
         if (outcome.failure && !outcome.reviewed) causes.push(outcome.failure.cause);
-        noteAttempt(outcome, label);
         if (outcome.interrupted) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
@@ -337,13 +355,14 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         if (rateLimited) slowDown(delay, label);
         if (ceiling - batchCharged < floor && input.budgetUsd - spent >= floor) {
           ceilingStop = true;
-          input.log?.(`${label}: ${attempts} attempt${attempts === 1 ? "" : "s"} used $${batchCharged.toFixed(4)} of its $${Number(ceiling.toFixed(4))} per-batch ceiling; not trying again`);
+          log?.(`${label}: ${attempts} attempt${attempts === 1 ? "" : "s"} used $${batchCharged.toFixed(4)} of its $${Number(ceiling.toFixed(4))} per-batch ceiling; not trying again`);
           break;
         }
         if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < floor) break;
-        input.log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${maxRetries}, $${spent.toFixed(4)} spent so far)`);
+        log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${maxRetries}, $${spent.toFixed(4)} spent so far)`);
         await sleep(delay);
       }
+      if (!outcome.interrupted) noteBatch(outcome, label);
       // The pool is dry only when what is left cannot start another batch. A thread that stopped at its own allowance
       // while the pool still had budget did not use up the budget: the report must not say it did.
       // A batch that was allowed everything the pool had, with nothing held by other batches, and stopped, used the pool up.
@@ -357,7 +376,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       const threadId = outcome.threadId;
       if (input.record && input.ledger.appendUnitResults) {
         try { input.ledger.appendUnitResults(unitResultRows({ scanId: input.scanId, units: batch.units, outcome, record: input.record, startedAt, finishedAt: new Date(now()).toISOString() })); }
-        catch (error) { input.log?.(`${label}: could not record the unit results: ${error instanceof Error ? error.message : String(error)}`); }
+        catch (error) { log?.(`${label}: could not record the unit results: ${error instanceof Error ? error.message : String(error)}`); }
       }
       if (outcome.reviewed) {
         // A thread that ended normally has reviewed the units whose files it opened; the others wait for a resume.
@@ -382,10 +401,18 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
       active--;
       const why = ceilingHit ? "per-batch ceiling" : outcome.interrupted ? "interrupted" : outcome.budgetExhausted ? "budget" : outcome.timedOut ? "time limit" : outcome.batchTimedOut ? "timeout" : "failed";
       const detail = outcome.failure?.message ?? (outcome.failed && outcome.error ? outcome.error.slice(0, 200) : "");
-      input.log?.(`${label}: ${outcome.reviewed ? `reviewed${attempts > 1 ? ` (after ${attempts - 1} ${attempts === 2 ? "retry" : "retries"})` : ""}` : `not reviewed (${why}${detail ? `: ${detail}` : ""}${attempts > 1 ? `; ${attempts - 1} ${attempts === 2 ? "retry" : "retries"} used` : ""})`}`);
+      log?.(`${label}: ${outcome.reviewed ? `reviewed${attempts > 1 ? ` (after ${attempts - 1} ${attempts === 2 ? "retry" : "retries"})` : ""}` : `not reviewed (${why}${detail ? `: ${detail}` : ""}${attempts > 1 ? `; ${attempts - 1} ${attempts === 2 ? "retry" : "retries"} used` : ""})`}`);
     }
   };
-  await Promise.all(Array.from({ length: configured }, worker));
+  const beat = input.heartbeatMs ?? HEARTBEAT_MS;
+  const timer = beat > 0 && input.log ? setInterval(() => {
+    if (now() - lastLogAt < beat) return;
+    const minutes = Math.floor((now() - startedAtMs) / 60_000);
+    const waiting = pausedUntil > now() ? "; waiting out the provider's rate limit" : "";
+    say(`still working: ${active} batch${active === 1 ? "" : "es"} running, ${outcomes.filter(item => item.outcome.reviewed).length} of ${input.batches.length} reviewed in this run, ${minutes} min elapsed${waiting}`);
+  }, beat) : undefined;
+  timer?.unref?.();
+  try { await Promise.all(Array.from({ length: configured }, worker)); } finally { if (timer) clearInterval(timer); }
   if (queue.length && stopped) input.ledger.setPendingReason(input.scanId, stopped);
   return { outcomes, spentUsd: spent, batchCeilingUsd: ceiling, perBatch, ceilingHits, ...(tooSmall ? { tooSmall } : {}), ...(stopped ? { stopped } : {}), budgetHit, timedOut, interrupted, concurrency: { configured, lowest }, retried, failures };
 }

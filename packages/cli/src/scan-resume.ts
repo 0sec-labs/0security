@@ -25,8 +25,8 @@ export interface StopFacts {
   /** The batches this run reviewed, of those it was asked to run: set on a resume so run numbers are not read as scan numbers. */
   run?: { reviewed: number; total: number };
   interrupted?: boolean;
-  /** The batch numbers in `ceilingBatches` are numbers of a resumed run, not of the scan. */
-  resumed?: boolean;
+  /** What every run of the scan has spent together; `spentUsd` is only this command. */
+  scanSpentUsd?: number | undefined;
   /** Every batch this run started failed: the scan failed, not merely stopped early. */
   failedAll?: boolean;
   signal?: string;
@@ -67,7 +67,7 @@ function stoppedBy(status: StopStatus, stop: StopFacts, summary: CoverageSummary
       return reasons.length ? reasons.join(", ") : "an earlier run";
     }
   }
-  return stopReasonText(status, { budgetUsd: stop.budgetUsd, ...(stop.spentUsd !== undefined ? { spentUsd: stop.spentUsd } : {}), timeoutSeconds: stop.timeoutSeconds, ...(stop.timeoutExplicit !== undefined ? { timeoutExplicit: stop.timeoutExplicit } : {}), ...(stop.tooSmall ? { tooSmall: stop.tooSmall } : {}), ...(stop.ceilingBatches ? { ceilingBatches: stop.ceilingBatches } : {}), ...(stop.resumed ? { runRelative: true } : {}), ...(stop.batchCeilingUsd !== undefined ? { batchCeilingUsd: stop.batchCeilingUsd } : {}), failures: stop.failures, ...(stop.signal ? { signal: stop.signal } : {}) });
+  return stopReasonText(status, { budgetUsd: stop.budgetUsd, ...(stop.spentUsd !== undefined ? { spentUsd: stop.spentUsd } : {}), timeoutSeconds: stop.timeoutSeconds, ...(stop.timeoutExplicit !== undefined ? { timeoutExplicit: stop.timeoutExplicit } : {}), ...(stop.tooSmall ? { tooSmall: stop.tooSmall } : {}), ...(stop.ceilingBatches ? { ceilingBatches: stop.ceilingBatches } : {}), ...(stop.batchCeilingUsd !== undefined ? { batchCeilingUsd: stop.batchCeilingUsd } : {}), failures: stop.failures, ...(stop.signal ? { signal: stop.signal } : {}) });
 }
 
 /** How much is left: entry points first, then groups of other files. */
@@ -91,10 +91,10 @@ export function resumeHint(folder: string, summary: CoverageSummary, stop: StopF
   const raisedCeiling = status === "ceiling_stop" && stop.batchCeilingUsd !== undefined ? Number(Math.min(stop.budgetUsd, stop.batchCeilingUsd * 2).toFixed(4)) : undefined;
   const command = `${resumeCommand(folder, summary.scanId)}${raisedCeiling !== undefined ? ` --batch-ceiling ${raisedCeiling}` : ""}`;
   const refusedMore = summary.notReached["refused by the model provider"] ? "\nThe same model refuses these units again: resume with --model <provider/model>, or add --fallback-model <model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run the refused batches on it." : "";
-  const more = status === "budget_exhausted" ? "\nAdd --budget <usd> to allow more spend." : status === "ceiling_stop" ? "\nThe command after it lifts the per-batch ceiling (--batch-ceiling <usd>)." : status === "timed_out" ? "\nAdd --timeout <seconds> to allow more time." : refusedMore;
+  const more = status === "budget_exhausted" ? "\nThe next command gets a budget of its own: --budget is per command, not for the whole scan, so the money left of this one is not carried over. Add --budget <usd> to set it." : status === "ceiling_stop" ? "\nThe command after it lifts the per-batch ceiling (--batch-ceiling <usd>)." : status === "timed_out" ? "\nAdd --timeout <seconds> to allow more time." : refusedMore;
   const remaining = stop.batches ? stop.batches.total - stop.batches.reviewed : 0;
   const thisRun = stop.run ? ` (this run: ${stop.run.reviewed} of ${stop.run.total})` : "";
   const progress = stop.batches ? `${stop.batches.reviewed} of ${stop.batches.total} batches reviewed${thisRun}${status === "timed_out" ? `, ${remaining} remaining` : ""}. ` : "";
-  const sentence = `${progress}Stopped (${status}) by ${by}; ${left}.`;
-  return { command, status, left, stoppedBy: by, sentence, text: `${sentence}${more}\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)` };
+  const sentence = `${progress}${status === "partial" ? `Stopped early, not everything was reached: ${by}` : `Stopped because of ${by}`}; ${left}.`;
+  return { command, status, left, stoppedBy: by, sentence, text: `${sentence}${more}\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again; --budget is for that command alone${stop.scanSpentUsd !== undefined ? `, the scan has spent ${usd(stop.scanSpentUsd)} so far` : ""})` };
 }
