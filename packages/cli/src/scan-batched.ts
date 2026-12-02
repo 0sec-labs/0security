@@ -117,7 +117,7 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
         input.err(`warning: continuing scan ${scan.id} although the git HEAD changed (${short(scan.gitHead)}, now ${short(head)}); some units may no longer match the code`);
       }
       const pending = ledger.units(scan.id, "pending");
-      return { ledger, scan, inventory, summaryText, resumed: true, batches: planBatches(pending.map(unitFromLedger), scan.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) }) };
+      return { ledger, scan, inventory, summaryText, resumed: true, batches: pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) }) };
     } catch (error) { ledger.close(); throw error; }
   }
 
@@ -131,6 +131,23 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
     const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
     return { ledger, scan, inventory, summaryText, resumed: false, batches };
   } catch (error) { ledger.close(); throw error; }
+}
+
+/**
+ * The batches a resume runs: the pending units grouped by the batch of the scan they were planned in, each keeping that
+ * batch's own number. Batch 18 is batch 18 in every run, so the log, the report and the count of batches left agree; the
+ * units are not planned again into new batches that would be numbered from 1 and drift from the scan's count.
+ */
+export function pendingBatches(pending: readonly LedgerUnit[], options: Parameters<typeof planBatches>[2] = {}): Batch[] {
+  const groups = new Map<number, LedgerUnit[]>();
+  for (const unit of pending) groups.set(unit.batch, [...(groups.get(unit.batch) ?? []), unit]);
+  return [...groups.keys()].sort((a, b) => a - b).map(index => {
+    const units = groups.get(index)!.map(unitFromLedger);
+    // A batch never mixes shards, so one plan of its units says which module and owners it belongs to.
+    const planned = planBatches(units, Math.max(1, units.length), options);
+    const meta = planned.length === 1 ? planned[0]! : undefined;
+    return { index, units, ...(meta?.module ? { module: meta.module } : {}), ...(meta?.owners ? { owners: meta.owners } : {}) };
+  });
 }
 
 /** The earlier scan a resume or rescan names: an id, a thread id, or latest. Throws UsageError when there is none or it is of another folder. */

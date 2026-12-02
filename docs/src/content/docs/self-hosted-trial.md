@@ -153,7 +153,7 @@ Step 1: check the size of the work. `--plan` lists the entry points, the batches
 0security scan . --plan
 ```
 
-Step 2: the first command. It uses `--concurrency 1` because in v0.47.0 a run with `--concurrency 3` failed some batches with `Invalid console request payload.`; a fix for higher concurrency is in progress. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 120 seconds divided by `--concurrency`, so a first run of this size is not cut off while it makes progress. With `--concurrency` above 1, the scan lowers the concurrency by one after 3 transient failures among the last 6 attempts, and raises it again after 4 reviewed batches in a row.
+Step 2: the first command. It uses `--concurrency 1` because in v0.47.0 a run with `--concurrency 3` failed some batches with `Invalid console request payload.`; a fix for higher concurrency is in progress. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 180 seconds as if they ran one at a time, so a first run of this size is not cut off while it makes progress, even when the network drops connections and the scan slows itself down. With `--concurrency` above 1, the scan lowers the concurrency by one after 3 transient failures among the last 6 attempts, and raises it again after 4 reviewed batches in a row.
 
 ```bash
 0security scan . --batches on --concurrency 1 --budget 6 --format json -o first.json

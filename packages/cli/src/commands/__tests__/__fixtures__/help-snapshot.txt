@@ -2284,7 +2284,8 @@ Scan a folder or git repository for security bugs; prints the findings as a repo
 
 Options:
   --budget <usd>               Stop when the estimated spend reaches this many USD; partial findings
-                               are kept (default: "5")
+                               are kept. The budget is for this command only: a --resume command
+                               gets its own (default: "5")
   --format <format>            Report format: json, md, sarif, html, pdf (default: "md")
   -o, --output <file>          Write the report to a file instead of stdout
   --fail-on <severity>         Exit 1 when a finding is at or above this severity (critical, high,
@@ -2462,8 +2463,8 @@ Options:
   --timeout <seconds>          Maximum seconds for the whole scan, used exactly as given; what it
                                reviewed so far is reported as partial (timed_out) with the command
                                that continues it. Default: one hour, or more for a scan of many
-                               batches (about two minutes per batch divided by --concurrency).
-                               --batch-timeout limits each batch
+                               batches (three minutes per batch, counted as if they ran one at a
+                               time). --batch-timeout limits each batch
   --triage [model]             Opt in: before the full scan, a cheap model scores every unit 0 to 3
                                for how likely it holds security-relevant code. Units below
                                --triage-min are skipped, the rest are scanned highest score first.

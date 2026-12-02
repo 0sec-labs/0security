@@ -165,9 +165,11 @@ export function scanFailure(input: { failed: boolean; changedError?: string | un
   // A batch failure already has its plain message; it is carried over as it is.
   const carried = first ? { cause: first.cause, transient: false, message: first.message } : undefined;
   if (input.failed) return carried ?? classifyFailure(input.hardError);
-  if (carried) return carried;
+  // The cause names why the scan stopped. Network drops of batches that stayed unreviewed are a separate count (coverage.retries,
+  // coverage.failures); they never sit next to a budget, time limit or ceiling stop as if they were its cause. A refusal always stays.
+  if (carried?.cause === "provider_refusal") return carried;
   if (input.budgetExhausted) return classifyFailure(undefined, "budget");
   if (input.timedOut) return classifyFailure(undefined, "timeout");
   if (input.ceilingHits?.length) return classifyFailure(undefined, "batch_ceiling");
-  return undefined;
+  return carried;
 }

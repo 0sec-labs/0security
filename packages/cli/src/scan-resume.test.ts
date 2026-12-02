@@ -23,14 +23,14 @@ describe("resumeHint", () => {
     expect(hint.left).toBe("16 of 57 entry points not reached");
     expect(hint.stoppedBy).toBe("the $0.1 budget");
     expect(hint.command).toBe("0security scan /code/app --resume scan-abc123");
-    expect(hint.text).toBe("Stopped (budget_exhausted) by the $0.1 budget; 16 of 57 entry points not reached.\nAdd --budget <usd> to allow more spend.\nContinue with: 0security scan /code/app --resume scan-abc123  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)");
+    expect(hint.text).toBe("Stopped because of the $0.1 budget; 16 of 57 entry points not reached.\nThe next command gets a budget of its own: --budget is per command, not for the whole scan, so the money left of this one is not carried over. Add --budget <usd> to set it.\nContinue with: 0security scan /code/app --resume scan-abc123  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again; --budget is for that command alone)");
     expect(hint.status).toBe("budget_exhausted");
   });
 
   it("states the spend and never claims the budget was used when it was not", () => {
     const used = resumeHint("/a", summary(), { ...stop, budgetHit: true, budgetUsd: 3, spentUsd: 2.99, batches: { reviewed: 12, total: 22 } })!;
     expect(used.stoppedBy).toBe("the $3 budget ($2.99 spent; the $0.01 left is too little for another batch)");
-    expect(used.text).toMatch(/^12 of 22 batches reviewed\. Stopped \(budget_exhausted\) by the \$3 budget/);
+    expect(used.text).toMatch(/^12 of 22 batches reviewed\. Stopped because of the \$3 budget/);
     const ceiling = resumeHint("/a", summary({ notReached: { "batch ceiling": 3 } }), { ...stop, budgetUsd: 3, spentUsd: 1.2, ceilingBatches: [4, 9], batchCeilingUsd: 1.5 })!;
     expect(ceiling.stoppedBy).toBe("batches 4, 9 reaching the per-batch ceiling of $1.5; the budget was not used up ($1.2 of $3 spent)");
     expect(ceiling.stoppedBy).not.toMatch(/the \$3 budget \(/);
@@ -70,7 +70,7 @@ describe("resumeHint: one status, one reason", () => {
   it("blames the clock, not the per-batch ceiling or the budget, when time stopped a run that also had a ceiling hit (WebGoat resume run)", () => {
     const hint = resumeHint("/wg", summary(), { ...stop, budgetUsd: 3, spentUsd: 2.9849, timedOut: true, timeoutSeconds: 1800, timeoutExplicit: true, ceilingBatches: [18], batchCeilingUsd: 1, batches: { reviewed: 49, total: 58 } })!;
     expect(hint.status).toBe("timed_out");
-    expect(hint.sentence).toBe("49 of 58 batches reviewed, 9 remaining. Stopped (timed_out) by the whole-scan time limit of 1800s (--timeout), not the budget; 16 of 57 entry points not reached.");
+    expect(hint.sentence).toBe("49 of 58 batches reviewed, 9 remaining. Stopped because of the whole-scan time limit of 1800s (--timeout), not the budget; 16 of 57 entry points not reached.");
     expect(hint.text).not.toMatch(/ceiling|not used up/);
     expect(hint.text).toContain("Add --timeout <seconds> to allow more time.");
   });
@@ -80,9 +80,16 @@ describe("resumeHint: one status, one reason", () => {
     expect(hint.sentence).toMatch(/^49 of 58 batches reviewed \(this run: 14 of 23\)\. Stopped/);
   });
 
-  it("calls a ceiling batch of a resumed run a batch of this run", () => {
-    const hint = resumeHint("/wg", summary(), { ...stop, budgetUsd: 3, ceilingBatches: [4], batchCeilingUsd: 1, resumed: true })!;
-    expect(hint.stoppedBy).toContain("batch 4 of this run reaching the per-batch ceiling");
+  it("names a ceiling batch by the scan's own number, also in a resumed run", () => {
+    const hint = resumeHint("/wg", summary(), { ...stop, budgetUsd: 3, ceilingBatches: [4], batchCeilingUsd: 1 })!;
+    expect(hint.stoppedBy).toContain("batch 4 reaching the per-batch ceiling");
+    expect(hint.stoppedBy).not.toContain("this run");
+  });
+
+  it("says what the scan has spent in all runs, and that --budget is for one command", () => {
+    const hint = resumeHint("/wg", summary(), { ...stop, budgetHit: true, budgetUsd: 1, spentUsd: 1, scanSpentUsd: 2.3456 })!;
+    expect(hint.text).toContain("--budget is per command, not for the whole scan");
+    expect(hint.text).toContain("--budget is for that command alone, the scan has spent $2.3456 so far");
   });
 
   it("gives every status the same word in status and sentence", () => {
@@ -97,7 +104,9 @@ describe("resumeHint: one status, one reason", () => {
     for (const [status, facts] of cases) {
       const hint = resumeHint("/a", summary(), facts)!;
       expect(hint.status).toBe(status);
-      expect(hint.sentence).toContain(`Stopped (${status}) by ${hint.stoppedBy}`);
+      // Plain words: no status enum in the sentence a person reads (the status stays in the JSON field).
+      expect(hint.sentence).toContain(status === "partial" ? `Stopped early, not everything was reached: ${hint.stoppedBy}` : `Stopped because of ${hint.stoppedBy}`);
+      expect(hint.sentence).not.toMatch(/budget_exhausted|ceiling_stop|timed_out|\(partial\)|\(failed\)|\(interrupted\)/);
     }
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { causeOf, classifyFailure, failureJson, scrubFailureText, threadRefusal } from "./scan-failure.js";
+import { causeOf, classifyFailure, failureJson, scanFailure, scrubFailureText, threadRefusal } from "./scan-failure.js";
 
 describe("causeOf", () => {
   it.each([
@@ -97,5 +97,23 @@ describe("a provider refusal", () => {
   it("adds no refusal record to any other failure", () => {
     expect(failureJson(classifyFailure("OpenAI API error 429: Rate limit reached"))).toEqual({ cause: "provider_rate_limit", message: expect.any(String) });
     expect(threadRefusal("OpenAI API error 401: Incorrect API key")).toBeUndefined();
+  });
+});
+
+describe("scanFailure: the cause names why the scan stopped", () => {
+  const drop = [{ batch: 5, cause: "provider_connection" as const, message: "The model provider dropped the connection" }];
+  const base = { failed: false, budgetExhausted: false, timedOut: false, batchFailures: drop };
+  it("does not put a network drop next to a budget stop, a time limit or a ceiling stop", () => {
+    expect(scanFailure({ ...base, budgetExhausted: true })?.cause).toBe("budget");
+    expect(scanFailure({ ...base, timedOut: true })?.cause).toBe("timeout");
+    expect(scanFailure({ ...base, ceilingHits: [3] })?.cause).toBe("batch_ceiling");
+  });
+  it("reports the failed batch only when failure is why the scan stopped", () => {
+    expect(scanFailure(base)?.cause).toBe("provider_connection");
+    expect(scanFailure({ ...base, failed: true })?.cause).toBe("provider_connection");
+  });
+  it("keeps a provider refusal whatever else stopped the scan, because it comes again", () => {
+    const refusal = [{ batch: 2, cause: "provider_refusal" as const, message: "The model provider refused the request" }];
+    expect(scanFailure({ ...base, batchFailures: refusal, budgetExhausted: true })?.cause).toBe("provider_refusal");
   });
 });

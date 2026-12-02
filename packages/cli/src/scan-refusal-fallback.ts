@@ -70,6 +70,8 @@ export async function rerunRefusedBatches(input: {
   remainingBudget: number;
   deadline: number;
   concurrency: number;
+  /** The batches of the whole scan, so a re-run batch reads as batch N of M like every other. */
+  total?: number;
   retries: number;
   sleep: (ms: number) => Promise<void>;
   log: (text: string) => void;
@@ -102,6 +104,7 @@ export async function rerunRefusedBatches(input: {
     budgetUsd: input.remainingBudget,
     deadline: input.deadline,
     concurrency: input.concurrency,
+    ...(input.total !== undefined ? { total: input.total } : {}),
     log: input.log,
     retries: input.retries,
     sleep: input.sleep,
