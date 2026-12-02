@@ -1297,6 +1297,10 @@ Replace integration grants or operator-approved sibling image references.
 | `--current-workspace` | — | Mount each invocation's current directory instead of a fixed saved workspace |
 | `--sandbox-image <reference=archive>` | — | Add or replace an operator-approved immutable sandbox image reference; repeat for multiple images |
 | `--clear-sandbox-images` | — | Revoke all explicit sandbox image-reference grants |
+| `--allow-local-upstream` | — | Let the host broker reach a model gateway on a loopback or private address you configured (traffic leaves the sandbox for that address) |
+| `--no-allow-local-upstream` | — | Revoke the local-gateway grant (public upstreams only) |
+
+By default the broker refuses a model gateway on a loopback or private address, and refuses plain http. `--allow-local-upstream` is an explicit choice you make on the host, saved in `~/.0/workbench.json`; the guest cannot set it. It does not change which gateway is used: that is still the base URL from your host provider settings (for example `OPENAI_BASE_URL`), and the guest never supplies a URL. With it set, plain http is accepted only when every address the host name resolves to is loopback or private. The broker resolves the name once per request, checks every answer and connects to that address, so a name that later answers differently is refused. Redirects are always refused, and link-local and cloud-metadata addresses stay blocked. Understand the trade-off before enabling it: model traffic, including your prompts and the key the host injects, leaves the sandbox for a private address you chose, and the broker no longer guarantees that address is a public model provider.
 
 #### doctor workbench disable
 

@@ -34,6 +34,11 @@ export interface WorkbenchConfig {
   storageGb: number;
   /** Host-only image-reference grants for brokered isolated container actions. */
   approvedImages?: SmolvmWorkbenchApprovedImage[];
+  /**
+   * Operator opt-in: the host broker may reach the configured model gateway on a loopback or private address.
+   * The address still comes from host provider settings, never from the guest. Unset means public upstreams only.
+   */
+  allowLocalUpstream?: boolean;
 }
 
 export function workbenchConfigPath(home: string = process.env.HOME || homedir()): string {
@@ -76,6 +81,7 @@ export function normalizeWorkbenchConfig(raw: unknown): WorkbenchConfig {
       approvedImages.push({ reference: image.reference, archive: image.archive, digest: image.digest });
     }
   }
+  if (config.allowLocalUpstream !== undefined && typeof config.allowLocalUpstream !== "boolean") throw new Error("Invalid workbench operator choices.");
   if (config.schemaVersion !== 1 || typeof config.image !== "string" || !isAbsolute(config.image)
     || typeof config.imageDigest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(config.imageDigest)
     || typeof config.stateRoot !== "string" || !isAbsolute(config.stateRoot)
@@ -97,6 +103,7 @@ export function normalizeWorkbenchConfig(raw: unknown): WorkbenchConfig {
     memoryMb: config.memoryMb,
     storageGb: config.storageGb,
     ...(approvedImages.length ? { approvedImages } : {}),
+    ...(config.allowLocalUpstream === true ? { allowLocalUpstream: true } : {}),
   };
 }
 
@@ -184,7 +191,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   const broker = createWorkbenchProviderBroker({ provider: providerId,
     models: [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])],
     resolveCredentials: runtime.workbenchCredentialResolver(),
-    baseUrl: route.baseUrl, wireApi: route.wireApi,
+    baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: config.allowLocalUpstream === true,
   });
   const network = workbenchNetworkEnabled();
   const controller = new AbortController();

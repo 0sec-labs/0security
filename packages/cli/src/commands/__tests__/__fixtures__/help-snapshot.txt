@@ -681,6 +681,10 @@ Options:
   --sandbox-image <reference=archive>  Add or replace an operator-approved immutable sandbox image
                                        reference; repeat for multiple images
   --clear-sandbox-images               Revoke all explicit sandbox image-reference grants
+  --allow-local-upstream               Let the host broker reach a model gateway on a loopback or
+                                       private address you configured (traffic leaves the sandbox
+                                       for that address)
+  --no-allow-local-upstream            Revoke the local-gateway grant (public upstreams only)
   -h, --help                           display help for command
 
 ### 0security doctor workbench console-agent (hidden)

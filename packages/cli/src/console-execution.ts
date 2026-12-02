@@ -49,7 +49,7 @@ export function createIsolatedConsoleSession(
   const models = [...new Set([model, ...Object.values(routing?.agentModels ?? {}).filter(value => value !== "auto")])];
   if (!runtime.workbenchCredentialResolver || !runtime.workbenchBrokerRoute) throw new Error("The selected runtime cannot bind its account to the host provider broker.");
   const route = runtime.workbenchBrokerRoute();
-  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi });
+  const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: workbench.allowLocalUpstream === true });
   const { runtime: _runtime, ...guestConfig } = config;
   const approvedWorkspace = realpathSync(workbench.workspaceRoot ?? options.workspaceRoot ?? config.workspaceRoot ?? process.cwd());
   const scanId = config.scanId ?? `console-${randomUUID()}`;
