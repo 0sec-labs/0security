@@ -46,7 +46,7 @@ const publicRoots = [
   "deploy/docker/Dockerfile.workbench",
   "LICENSE-APACHE",
   "LICENSE-MIT",
-  "NOTICE",
+  "docs/legal/NOTICE",
   "README.md",
   ".github/SECURITY.md",
   "docs/assets/0-icon.gif",
