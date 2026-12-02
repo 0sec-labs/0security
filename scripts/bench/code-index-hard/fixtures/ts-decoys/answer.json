@@ -1,0 +1,24 @@
+{
+  "fixture": "ts-decoys",
+  "skill": null,
+  "cleanPaths": [
+    "src/decoys/sqlDecoy.ts",
+    "src/decoys/pathDecoy.ts",
+    "src/decoys/ssrfDecoy.ts",
+    "src/decoys/xssDecoy.ts"
+  ],
+  "bugs": [
+    {
+      "id": "sql-injection-orders",
+      "file": "src/routes/plantedVulns.ts",
+      "cwe": ["CWE-89"],
+      "description": "Unsanitized term interpolated into SQL LIKE query in searchOrdersUnsafe"
+    },
+    {
+      "id": "path-traversal-reports",
+      "file": "src/routes/plantedVulns.ts",
+      "cwe": ["CWE-22"],
+      "description": "Unsanitized fileName joined with /srv/reports in downloadReportUnsafe"
+    }
+  ]
+}
