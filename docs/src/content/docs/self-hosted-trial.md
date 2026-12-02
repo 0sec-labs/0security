@@ -139,7 +139,7 @@ This is the path for a security engineer who wants to judge 0 on a repository of
 Prerequisites:
 
 - A machine sized as above, with 0 installed (a [signed, pinned install](/#install-a-specific-version); see [Verify a release](/self-hosting/#verify-a-release)) and a model provider set up from one of the sections above. The [smoke test](#run-the-smoke-test) must pass.
-- A model budget of about $6 for a 40,000-line repository, and a spending cap at your provider.
+- A model budget of about $8 for each command on a 40,000-line repository (the budget applies per command), and a spending cap at your provider.
 - A checkout of the repository on a clean branch. Use a public project such as WebGoat at a pinned commit (35,209 Java lines) if you do not want to use your own code yet:
 
 ```bash
@@ -153,18 +153,18 @@ Step 1: check the size of the work. `--plan` lists the entry points, the batches
 0security scan . --plan
 ```
 
-Step 2: the first command. It uses `--concurrency 1` because in v0.47.0 a run with `--concurrency 3` failed some batches with `Invalid console request payload.`; a fix for higher concurrency is in progress. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 180 seconds as if they ran one at a time, so a first run of this size is not cut off while it makes progress, even when the network drops connections and the scan slows itself down. With `--concurrency` above 1, the scan lowers the concurrency by one after 3 transient failures among the last 6 attempts, and raises it again after 4 reviewed batches in a row.
+Step 2: the first command. It uses `--concurrency 1` because in v0.47.0 a run with `--concurrency 3` failed some batches with `Invalid console request payload.`; a fix for higher concurrency is in progress. It prints the whole-scan time limit at the start. Without `--timeout`, the limit is the larger of 3600 seconds and the number of batches times 180 seconds counted at concurrency 1 (58 batches get 10440 seconds). A first run on a flaky network may still need a resume. With `--concurrency` above 1, the scan lowers the concurrency by one when 2 of the last 4 batches end unreviewed after their retries, and raises it again after 2 reviewed batches in a row or 120 seconds without a failed batch.
 
 ```bash
-0security scan . --batches on --concurrency 1 --budget 6 --format json -o first.json
+0security scan . --batches on --concurrency 1 --budget 8 --format json -o first.json
 ```
 
-Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 means the scan did not fail but covers only the batches it reviewed. The last line of a partial batched scan is the exact command that continues it; copy it. Exit code 130 (SIGINT) or 143 (SIGTERM) means you interrupted the scan: it wrote a partial report and printed one `scan interrupted ... resume with: <command>` line. Any other non-zero exit code is a failure. The line before says why it stopped: the time limit, the budget, a batch ceiling, a failed batch or an interrupt. See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
+Step 3: find out whether it finished. Read the last line and the exit code. Exit code 0 means every batch was reviewed. Exit code 3 means the scan did not fail but covers only the batches it reviewed. The last line of a partial batched scan is the exact resume command, not the `Spent` line; copy it. `--budget` applies to each command, and the `Spent` line shows the scan total. Exit code 130 (SIGINT) or 143 (SIGTERM) means you interrupted the scan: it wrote a partial report and printed one `scan interrupted ... resume with: <command>` line. Any other non-zero exit code is a failure. The line before says why it stopped: the time limit, the budget, a batch ceiling, a failed batch or an interrupt. See [When a run stops](/cost/#when-a-run-stops) for what to do for each.
 
 Step 4: the resume command, if the last line gave you one. A first run of 35,000 to 40,000 lines may need none or one:
 
 ```bash
-0security scan . --resume latest --batches on --concurrency 1 --budget 6 --format json -o second.json
+0security scan . --resume latest --batches on --concurrency 1 --budget 8 --format json -o second.json
 ```
 
 Batches already reviewed are not run or paid for again. Repeat until the exit code is 0 or you are happy with the coverage. Entry points are reviewed first, so a partial result already covers the most exposed code.
@@ -172,7 +172,7 @@ Batches already reviewed are not run or paid for again. Repeat until the exit co
 Step 5: export SARIF for your tools. Ask the scan for it:
 
 ```bash
-0security scan . --resume latest --batches on --concurrency 1 --budget 6 --format sarif -o scan.sarif
+0security scan . --resume latest --batches on --concurrency 1 --budget 8 --format sarif -o scan.sarif
 ```
 
 Batches already reviewed are not run again, so this only writes the report. In v0.47.0, `findings export --scan` does not accept the scan id (`scan-0d2a7c47`) or `latest`: it prints `Scan not found.` It takes a thread id and exports only that thread's findings, not the whole batched scan. A later change on `main` makes `--scan` accept a scan id and merge all its batches; use it only after you upgrade to a release that has it.
@@ -181,7 +181,7 @@ Batches already reviewed are not run again, so this only writes the report. In v
 
 ### What to expect
 
-Measured on 2026-12-01 with `gpt-6-luna`, one run each, so treat these as rough. A small sample of 19 files (about 1,500 lines of WebGoat) took 8 minutes 26 seconds at `--concurrency 1` and cost $0.09. The whole of WebGoat (35,209 lines) took about 12 to 30 minutes at `--concurrency` 3 to 8 and cost about $1 to $1.8. `--plan` shows the cost range for your own repository before you spend anything, and the time depends mostly on the rate limit of your model endpoint. At `--concurrency 1` expect a longer run than those larger-concurrency figures. See [Plan the cost of a large estate](/cost/) for the conditions and a table for choosing a budget. Bedrock costs and speed differ.
+Measured on 2026-12-01 with `gpt-6-luna`, one run each on one network on one day, so treat these as rough and not guaranteed. A small sample of 19 files (about 1,500 lines of WebGoat) took 8 minutes 26 seconds at `--concurrency 1` and cost $0.09. The whole of WebGoat (35,209 lines, 58 batches) was measured on a flaky network with 13 connection drops at `--concurrency 1`: 34 of 58 batches in 60 minutes for $1.79, then 52 of 58 after the second command at 108 minutes and $5.96 in total. That was before the adaptation and time-limit fixes, so a first run may still need a resume. Earlier single runs at `--concurrency` 3 to 8 took about 12 to 30 minutes for $1 to $1.8; they were single runs and were not repeated. `--plan` shows the cost range for your own repository before you spend anything, and the time depends mostly on the rate limit of your model endpoint. At `--concurrency 1` expect a longer run than those larger-concurrency figures. See [Plan the cost of a large estate](/cost/) for the conditions and a table for choosing a budget. Bedrock costs and speed differ.
 
 ### How to judge the results
 
@@ -199,9 +199,11 @@ On random samples from deliberately vulnerable repositories we measured 76 to 96
 - Bitbucket support has not been verified against a live Bitbucket instance.
 - A single-thread scan (without `--batches on`) that stops partway has no resume command. Use `--batches on` for a large repository.
 - `findings export` of a single-thread scan reads stored rows and does not deduplicate them.
-- Adaptive concurrency uses fixed thresholds that have not been tuned.
-- Real interrupt signals against a live console, and a full 40,000-line scan from end to end, have not been verified. The tests call no model.
-- A run on a large repository can still be partial on the first command, for example at the budget. That is normal, but check it as in step 3.
+- Adaptive concurrency uses fixed thresholds that have not been tuned (2 of the last 4 batches unreviewed; restore after 2 reviewed or 120 seconds).
+- Real interrupt signals against a live console, and a real full-size run after the latest time-limit and adaptation fixes, have not been verified. The tests call no model.
+- Totals come from one definition and should agree across outputs. A late result from a retried batch thread was a known cause of disagreement and is fixed, but real scans after the fix are not yet verified.
+- Duplicates can still survive when category labels differ. Some pairs, such as a hardcoded JWT secret reported under two CWEs, stay separate on purpose.
+- A run on a large repository can still be partial on the first command, for example at the budget or the time limit. That is normal, but check it as in step 3.
 
 ## Limits
 
