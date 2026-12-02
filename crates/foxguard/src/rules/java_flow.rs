@@ -28,8 +28,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::Node;
 
+mod constants;
 mod values;
 use values::*;
+
+pub(crate) use constants::is_static_final_field_access;
 
 thread_local! {
     /// The index of the project being scanned, installed by the scanner around
@@ -1536,9 +1539,12 @@ impl<'a> Interp<'a> {
         let mut scopes = Vec::new();
         match class {
             Some(ty) => walk(self.root, &mut |n| {
-                if n.kind() == "class_declaration"
-                    && n.child_by_field_name("name")
-                        .is_some_and(|x| self.text(x) == ty)
+                if matches!(
+                    n.kind(),
+                    "class_declaration" | "interface_declaration" | "enum_declaration"
+                ) && n
+                    .child_by_field_name("name")
+                    .is_some_and(|x| self.text(x) == ty)
                 {
                     scopes.push(n);
                 }

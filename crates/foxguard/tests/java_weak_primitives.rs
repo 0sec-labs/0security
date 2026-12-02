@@ -224,6 +224,27 @@ fn upper_snake_parameters_are_request_data_but_static_final_constants_are_not() 
 }
 
 #[test]
+fn field_access_is_a_constant_only_when_it_resolves_to_a_fixed_static_final_field() {
+    let vulnerable = "vulnerable_java_field_access_constants.java";
+    let expected: Vec<u64> = std::fs::read_to_string(fixture(vulnerable))
+        .expect("fixture")
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("// FLAG"))
+        .map(|(i, _)| (i + 1) as u64)
+        .collect();
+    assert_eq!(expected.len(), 5);
+    let f = scan(vulnerable);
+    assert_eq!(lines(&f, "java/no-path-traversal"), expected, "{f:?}");
+    let f = scan("safe_java_field_access_constants.java");
+    assert_eq!(
+        lines(&f, "java/no-path-traversal"),
+        Vec::<u64>::new(),
+        "{f:?}"
+    );
+}
+
+#[test]
 fn project_helper_in_another_file_is_not_assumed_safe_but_same_file_helper_is_read() {
     let output = Command::new(env!("CARGO_BIN_EXE_foxguard"))
         .args(["--config", "/dev/null", "-f", "json"])
