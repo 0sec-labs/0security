@@ -294,6 +294,8 @@ When the log reaches 50,000 events, the oldest are removed. A rotation checkpoin
 
 The check proves the log is consistent. It does not prove the log is honest: someone who can rewrite the whole database can rewrite the chain too. Copy the head hash that the command prints, or send the log to a SIEM, to keep a record they cannot reach. Removing the newest events with no new event after them is caught only when the database still records that they existed.
 
+To keep a record outside the database, get an RFC 3161 timestamp for the head hash from a time-stamp authority you name: `0security config audit-anchor --tsa-url <url> -o receipt.json` (needs the `audit-anchor` feature; no authority is built in). Check the receipt anywhere, offline and free, with `0security config audit-verify --anchor receipt.json`. It shows the token is for that head hash, with the authority's time. It does not yet check the authority's signature or certificate chain. Agent events (`0security config audit-ingest`) go into the same chain; see [Agent action ledger](/cra-evidence/#agent-action-ledger).
+
 
 ### Keep the audit log for a set time
 

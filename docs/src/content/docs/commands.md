@@ -748,7 +748,7 @@ Inspect, export, and import the two-level console configuration
 0security config
 ```
 
-Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [team](#config-team) · [db](#config-db) · [github](#config-github).
+Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [team](#config-team) · [db](#config-db) · [github](#config-github).
 
 #### config show
 
@@ -1134,6 +1134,7 @@ Check that the audit log was not edited, reordered or cut. Each event stores a h
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--file <file>` | — | Check an export made with --with-proof, or a retention archive, instead of the live log |
+| `--anchor <receipt>` | — | Check a timestamp anchor receipt made by audit-anchor (offline, free) |
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
@@ -1192,6 +1193,46 @@ Write audit events older than a time to a new archive file, then remove them fro
 | `--older-than <time>` | — | Events older than this: a duration (365d) or a date |
 | `--archive <file>` | — | New file that receives the old events before they are removed |
 | `--yes` | — | Do it. Without it the command only reports what it would remove |
+
+### config audit-ingest
+
+Record an agent trace in the audit chain. The file is JSONL: each line is a honeypot trace call (`seq`, `tool`, `privilege`, `args`, as written by `redteam honeypot`) or an event with an `action` of `agent.tool_call`, `agent.tool_result`, `agent.model_call` or `agent.decision`. Each line becomes one chained event with the actor `agent:<id>`. Arguments, prompts and output are stored as `sha256` hashes only, never as text. Lines that cannot be read are listed and skipped. Running it twice on one file records the events twice. Free. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
+
+```text
+0security config audit-ingest [options] <file>
+```
+
+```bash
+0security config audit-ingest trace.jsonl --agent support-bot
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--agent <id>` **required** | — | Agent id that becomes the actor (agent:&lt;id&gt;) |
+| `--session <id>` | — | Session id recorded on every event |
+| `--json` | — | Print JSON |
+| `--format <format>` | — | Output: text or json Choices: text, json. |
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `file` | Yes | JSONL trace file |
+
+### config audit-anchor
+
+Send the audit chain head to an RFC 3161 time-stamp authority and store the receipt. Needs an enterprise license with the `audit-anchor` feature; without one the command stops with a message and exits 2. There is no default authority: pass `--tsa-url` or set `ZERO_AUDIT_TSA_URL`. Only a SHA-256 digest of the head hash leaves the machine. A broken chain is not anchored. Check the receipt offline, with no license, using `config audit-verify --anchor`. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
+
+```text
+0security config audit-anchor [options]
+```
+
+```bash
+0security config audit-anchor --tsa-url https://tsa.example/ts -o anchor-1042.json
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--tsa-url <url>` | — | The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default |
+| `-o, --output <file>` | — | Write the receipt to this new file instead of stdout |
 
 ### config audit-export
 
