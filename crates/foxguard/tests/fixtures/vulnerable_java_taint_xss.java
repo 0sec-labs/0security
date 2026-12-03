@@ -203,4 +203,13 @@ class XssVulnerable {
         response.getWriter().println(org.example.helpers.Utils.encodeForHTML(bar));
         response.getWriter().println(Strings.escapeHtml4(bar));
     }
+
+    private StringEscapeUtils utils;
+
+    // UNSAFE TWIN: a pattern variable of a project type shadows the encoder-typed field.
+    void patternShadowsEncoderField(HttpServletRequest request, HttpServletResponse response, Object o) throws Exception {
+        if (o instanceof Strings utils) {
+            response.getWriter().println(utils.escapeHtml4(request.getParameter("name")));
+        }
+    }
 }

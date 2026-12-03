@@ -320,6 +320,96 @@ class Streams {
         }
     }
 
+    private final ObjectInputFilter fieldAllow =
+        ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
+    // The restrictive field is shadowed by a caller-supplied parameter of the same name.
+    Object parameterShadowsField(InputStream in, ObjectInputFilter fieldAllow) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(fieldAllow);
+        return ois.readObject(); // FLAG
+    }
+
+    // A restrictive local in another method does not cover this one.
+    void restrictiveLocalElsewhere() {
+        ObjectInputFilter other = ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+    }
+
+    Object localOfAnotherMethod(InputStream in, ObjectInputFilter other) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(other);
+        return ois.readObject(); // FLAG
+    }
+
+    // An inherited field is not declared here: it may hold any filter.
+    static class InheritedFilter extends Base {
+        Object read(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(fieldAllow);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    static class Base {
+        protected ObjectInputFilter fieldAllow = null;
+    }
+
+    Object lambdaParameter(InputStream in) {
+        java.util.function.Function<ObjectInputFilter, Object> f = fieldAllow -> {
+            try {
+                ObjectInputStream ois = new ObjectInputStream(in);
+                ois.setObjectInputFilter(fieldAllow);
+                return ois.readObject(); // FLAG
+            } catch (Exception e) {
+                return null;
+            }
+        };
+        return f.apply(null);
+    }
+
+    Object patternVariable(InputStream in, Object o) throws Exception {
+        if (o instanceof ObjectInputFilter fieldAllow) {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(fieldAllow);
+            return ois.readObject(); // FLAG
+        }
+        return null;
+    }
+
+    Object switchPatternVariable(InputStream in, Object o) throws Exception {
+        switch (o) {
+            case ObjectInputFilter fieldAllow -> {
+                ObjectInputStream ois = new ObjectInputStream(in);
+                ois.setObjectInputFilter(fieldAllow);
+                return ois.readObject(); // FLAG
+            }
+            default -> {
+                return null;
+            }
+        }
+    }
+
+    record Wrap(ObjectInputFilter f) {}
+
+    Object recordPatternVariable(InputStream in, Object o) throws Exception {
+        if (o instanceof Wrap(ObjectInputFilter fieldAllow)) {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(fieldAllow);
+            return ois.readObject(); // FLAG
+        }
+        return null;
+    }
+
+    // A pattern variable shadows a field typed ObjectInputStream: its type is the pattern's.
+    private ObjectInputStream shadowed;
+
+    Object patternShadowsStreamField(Object o) throws Exception {
+        if (o instanceof ObjectInputStream shadowed) {
+            return shadowed.readObject(); // FLAG
+        }
+        return null;
+    }
+
     static class Holder {
         Object readObject() {
             return null;

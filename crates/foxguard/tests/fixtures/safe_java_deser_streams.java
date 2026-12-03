@@ -142,6 +142,16 @@ class SafeStreams {
         }
     }
 
+    // A pattern variable of a harmless type shadows a stream-typed field: not a stream.
+    private ObjectInputStream shadowedStream;
+
+    Object patternShadowsStreamField(Object o) throws Exception {
+        if (o instanceof Holder shadowedStream) {
+            return shadowedStream.readObject();
+        }
+        return null;
+    }
+
     static class Holder {
         Object readObject() {
             return null;

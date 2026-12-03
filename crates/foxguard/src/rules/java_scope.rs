@@ -36,20 +36,152 @@ fn in_parameter(p: Node, name: &str, src: &str) -> Option<String> {
     )
 }
 
+/// A pattern variable (`x instanceof T name`, `case T name`, a record component) named `name`
+/// that starts before byte `limit` inside `stmt`: its type. A pattern variable can shadow a field.
+fn pattern_binding(stmt: Node, limit: usize, name: &str, src: &str) -> Option<String> {
+    let mut hit = None;
+    walk_tree(stmt, src, &mut |n, s| {
+        if n.start_byte() >= limit {
+            return;
+        }
+        let found = match n.kind() {
+            "instanceof_expression" => n
+                .child_by_field_name("name")
+                .filter(|id| txt(*id, s) == name)
+                .map(|_| {
+                    n.child_by_field_name("right")
+                        .map(|t| type_text_base(txt(t, s)))
+                        .unwrap_or_else(|| "?".to_string())
+                }),
+            "type_pattern" | "record_pattern_component" => {
+                let mut c = n.walk();
+                let kids: Vec<Node> = n.named_children(&mut c).collect();
+                match kids.as_slice() {
+                    [t, id] if id.kind() == "identifier" && txt(*id, s) == name => {
+                        Some(type_text_base(txt(*t, s)))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if found.is_some() {
+            hit = found;
+        }
+    });
+    hit
+}
+
 fn in_block(block: Node, before: Node, name: &str, src: &str) -> Option<String> {
     let mut c = block.walk();
     let mut hit = None;
     for child in block.children(&mut c) {
-        if child.end_byte() > before.start_byte() {
+        if child.start_byte() > before.start_byte() {
             break;
         }
-        if child.kind() == "local_variable_declaration" {
+        if child.end_byte() <= before.start_byte() && child.kind() == "local_variable_declaration" {
             if let Some(t) = in_declaration(child, name, src) {
                 hit = Some(t);
+                continue;
             }
+        }
+        if let Some(t) = pattern_binding(child, before.end_byte(), name, src) {
+            hit = Some(t);
         }
     }
     hit
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .any(|w| w == word)
+}
+
+fn declarator_value<'t>(decl: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    let mut c = decl.walk();
+    let found = decl
+        .children(&mut c)
+        .find(|d| {
+            d.kind() == "variable_declarator"
+                && d.child_by_field_name("name")
+                    .is_some_and(|n| txt(n, src) == name)
+        })
+        .and_then(|d| d.child_by_field_name("value"));
+    found
+}
+
+/// The initialiser of the variable `name` as bound at `at`, only when that binding is a local
+/// declared in an enclosing block before the use and never assigned there, or a `final` field
+/// of an enclosing class. A parameter, lambda, catch, loop, resource or pattern binding, a
+/// field that is not final, a name no enclosing class declares (an inherited field) and a
+/// class with a superclass that does not declare it all give `None`.
+pub(crate) fn trusted_initializer_at<'t>(at: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
+    let mut prev = at;
+    let mut cur = at.parent();
+    while let Some(a) = cur {
+        match a.kind() {
+            "block" | "constructor_body" | "switch_block_statement_group" | "switch_block" => {
+                let mut c = a.walk();
+                let mut local: Option<Option<Node>> = None;
+                for child in a.children(&mut c) {
+                    if child.start_byte() >= at.start_byte() {
+                        break;
+                    }
+                    if child.end_byte() <= at.start_byte()
+                        && child.kind() == "local_variable_declaration"
+                        && in_declaration(child, name, src).is_some()
+                    {
+                        local = Some(declarator_value(child, name, src));
+                    } else if pattern_binding(child, at.start_byte(), name, src).is_some() {
+                        return None;
+                    }
+                }
+                if let Some(value) = local {
+                    let mut assigned = false;
+                    walk_tree(a, src, &mut |n, s| {
+                        if n.kind() == "assignment_expression"
+                            && n.child_by_field_name("left")
+                                .is_some_and(|l| txt(l, s) == name)
+                        {
+                            assigned = true;
+                        }
+                    });
+                    return if assigned { None } else { value };
+                }
+            }
+            "class_body" => {
+                let mut c = a.walk();
+                let field = a
+                    .children(&mut c)
+                    .filter(|f| f.kind() == "field_declaration")
+                    .find(|f| in_declaration(*f, name, src).is_some());
+                if let Some(f) = field {
+                    let mut c2 = f.walk();
+                    let is_final = f
+                        .children(&mut c2)
+                        .any(|m| m.kind() == "modifiers" && has_word(txt(m, src), "final"));
+                    return if is_final {
+                        declarator_value(f, name, src)
+                    } else {
+                        None
+                    };
+                }
+                if a.parent().is_some_and(|p| {
+                    p.kind() == "class_declaration" && p.child_by_field_name("superclass").is_some()
+                }) {
+                    return None;
+                }
+            }
+            _ => {
+                if in_scope_node(a, prev, name, src).is_some() {
+                    return None;
+                }
+            }
+        }
+        prev = a;
+        cur = a.parent();
+    }
+    None
 }
 
 fn in_scope_node(a: Node, prev: Node, name: &str, src: &str) -> Option<String> {
