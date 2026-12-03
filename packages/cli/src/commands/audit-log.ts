@@ -1,10 +1,10 @@
 // `0 config get audit` — the local append-only log of privileged actions, as on the web Settings > Audit log page.
-import { chmodSync, closeSync, openSync, readFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, openSync, readFileSync, statSync, writeSync } from "node:fs";
 import { hostname } from "node:os";
 import type { Command } from "commander";
 import { VERSION } from "@0/engine/shared";
-import { AUDIT_EXPORT_FORMATS, auditCheckpointHashAt, checkAuditChainFile, formatAuditChainFile, formatAuditEvent, listAudit, parseAuditTime, planAuditPrune, pruneAuditLog, queryAuditChainRows, queryAuditEvents, resolveOsecDbPath, verifyAuditLog, type AuditChainRow, type AuditEvent, type AuditExportFormat, type AuditRangeQuery } from "@0/engine/storage";
-import { AuditRequestError, auditExportRefusal, auditProofExport, auditPrune, type AuditChainSource } from "../enterprise-bridge.js";
+import { AUDIT_EXPORT_FORMATS, auditCheckpointHashAt, auditHashAtId, ingestAgentTrace, requestAnchor, verifyAnchorReceipt, checkAuditChainFile, formatAuditChainFile, formatAuditEvent, listAudit, parseAuditTime, planAuditPrune, pruneAuditLog, queryAuditChainRows, queryAuditEvents, resolveOsecDbPath, verifyAuditLog, type AuditChainRow, type AuditEvent, type AuditExportFormat, type AuditRangeQuery } from "@0/engine/storage";
+import { AuditRequestError, auditAnchorRefusal, auditExportRefusal, auditProofExport, auditPrune, type AuditChainSource } from "../enterprise-bridge.js";
 import { printJson, renderTable, sinks, UsageError, type ConsoleCommandDeps, type JsonOption } from "./console-support.js";
 
 export interface AuditLogOptions extends JsonOption { q?: string; limit?: string; before?: string }
@@ -152,7 +152,8 @@ export async function runAuditExport(options: AuditExportOptions, deps: AuditExp
 }
 
 /** Checks the audit log hash chain offline. Free: no license. Exit 0 intact, 1 broken or unreadable, 2 usage. */
-export function runAuditVerify(options: JsonOption & { file?: string }, deps: ConsoleCommandDeps = {}): void {
+export function runAuditVerify(options: JsonOption & { file?: string; anchor?: string }, deps: ConsoleCommandDeps = {}): void {
+  if (options.anchor) { runAuditVerifyAnchor(options.anchor, options, deps); return; }
   if (options.file) { runAuditVerifyFile(options.file, options, deps); return; }
   const io = sinks(deps);
   try {
@@ -176,6 +177,89 @@ export function runAuditVerify(options: JsonOption & { file?: string }, deps: Co
     const message = error instanceof Error ? error.message : "Could not read the audit log.";
     io.err(options.json ? JSON.stringify({ error: message }) : `error: ${message}`);
     io.exit(1);
+  }
+}
+
+/** Checks a timestamp anchor receipt offline (free, no network). Exit 0 receipt matches, 1 does not or unreadable, 2 usage. */
+function runAuditVerifyAnchor(file: string, options: JsonOption, deps: ConsoleCommandDeps): void {
+  const io = sinks(deps);
+  try {
+    let text: string;
+    try { text = readFileSync(file, "utf8"); } catch { throw new UsageError(`Cannot read '${file}'.`); }
+    const target = { dbPath: resolveOsecDbPath(deps.dbPath) };
+    const check = verifyAnchorReceipt(text, id => auditHashAtId(id, target));
+    if (options.json) printJson(io, check);
+    else if (check.ok) {
+      io.out(`Anchor receipt matches: the TSA stamped chain head ${check.headHash} (row ${check.lastId}) at ${check.genTime}.`);
+      io.out(check.liveLog === "match" ? "The live log has the same hash at that row." : "The live log was not compared (that row is no longer there, or the log is another one).");
+      io.out("Checked: the token is a granted RFC 3161 response whose imprint is this head hash and whose nonce matches. NOT checked: the TSA's signature and certificate chain. To check those, run openssl ts -verify on the token in the receipt against your TSA's certificate.");
+    } else io.out(`Anchor receipt NOT valid: ${check.reason}.`);
+    io.exit(check.ok ? 0 : 1);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not read the receipt.";
+    io.err(options.json ? JSON.stringify({ error: message }) : `error: ${message}`);
+    io.exit(error instanceof UsageError ? 2 : 1);
+  }
+}
+
+export interface AuditAnchorOptions { tsaUrl?: string; output?: string }
+export interface AuditAnchorDeps extends ConsoleCommandDeps { fetchImpl?: typeof fetch; now?: () => Date }
+
+/**
+ * Sends the audit chain head to an RFC 3161 time-stamp authority and stores the receipt. Needs the audit-anchor license.
+ * No TSA is built in: pass --tsa-url or set ZERO_AUDIT_TSA_URL. The log is checked first; a broken chain is not anchored.
+ */
+export async function runAuditAnchor(options: AuditAnchorOptions, deps: AuditAnchorDeps = {}): Promise<void> {
+  const io = sinks(deps);
+  try {
+    const refusal = auditAnchorRefusal();
+    if (refusal) throw new UsageError(`${refusal} Checking a receipt (audit-verify --anchor) stays free.`);
+    const tsaUrl = options.tsaUrl ?? (deps.env ?? process.env).ZERO_AUDIT_TSA_URL;
+    if (!tsaUrl) throw new UsageError("No time-stamp authority: pass --tsa-url or set ZERO_AUDIT_TSA_URL. 0security has no default.");
+    const report = verifyAuditLog({ dbPath: resolveOsecDbPath(deps.dbPath) });
+    if (!report.ok) throw new Error(`The audit log chain is broken (${report.firstBreak?.reason}); not anchoring it.`);
+    if (!report.headHash || report.lastId === null) throw new Error("The audit log has no chained events to anchor.");
+    let receipt;
+    try { receipt = await requestAnchor({ tsaUrl, headHash: report.headHash, lastId: report.lastId, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), ...(deps.now ? { now: deps.now } : {}) }); }
+    catch (error) { throw new UsageError(error instanceof Error ? error.message : "The time-stamp request failed."); }
+    const text = `${JSON.stringify(receipt, null, 2)}\n`;
+    if (options.output) {
+      const fd = openSync(options.output, "wx", 0o644);
+      try { writeSync(fd, text); } finally { closeSync(fd); }
+      io.err(`Wrote the anchor receipt for row ${receipt.lastId} to ${options.output}. Check it offline with: 0security config audit-verify --anchor ${options.output}`);
+    } else io.out(text.trimEnd());
+    io.exit(0);
+  } catch (error) {
+    io.err(`error: ${error instanceof Error ? error.message : "Could not anchor the audit log."}`);
+    io.exit(error instanceof UsageError ? 2 : 1);
+  }
+}
+
+export interface AuditIngestOptions extends JsonOption { agent?: string; session?: string }
+const INGEST_MAX_BYTES = 64 * 1024 * 1024;
+
+/** Writes a JSONL agent trace (for example a redteam honeypot trace) into the audit chain as agent events. Free. Exit 0 ok, 1 failure, 2 usage. */
+export function runAuditIngest(file: string, options: AuditIngestOptions, deps: ConsoleCommandDeps = {}): void {
+  const io = sinks(deps);
+  try {
+    if (!options.agent) throw new UsageError("--agent <id> is required: the id that becomes the actor of these events.");
+    let text: string;
+    try {
+      if (statSync(file).size > INGEST_MAX_BYTES) throw new UsageError(`'${file}' is larger than ${INGEST_MAX_BYTES / 1024 / 1024} MiB.`);
+      text = readFileSync(file, "utf8");
+    } catch (error) { throw error instanceof UsageError ? error : new UsageError(`Cannot read '${file}'.`); }
+    const report = ingestAgentTrace(text, { agentId: options.agent, ...(options.session ? { sessionId: options.session } : {}) }, { dbPath: resolveOsecDbPath(deps.dbPath) });
+    if (options.json) printJson(io, report);
+    else {
+      io.out(`Recorded ${report.ingested} agent event${report.ingested === 1 ? "" : "s"} in the audit chain as agent:${options.agent}. Payloads are not stored, only their hashes.`);
+      for (const skip of report.skipped.slice(0, 20)) io.out(`Skipped line ${skip.line}: ${skip.reason}.`);
+      if (report.skipped.length > 20) io.out(`${report.skipped.length - 20} more lines skipped.`);
+      io.out("Ingesting the same file again records the events again.");
+    }
+    io.exit(0);
+  } catch (error) {
+    io.err(`error: ${error instanceof Error ? error.message : "Could not ingest the trace."}`);
+    io.exit(error instanceof UsageError ? 2 : 1);
   }
 }
 
@@ -262,8 +346,19 @@ export function registerAuditLogCommand(program: Command, deps: ConsoleCommandDe
     .action((o: AuditExportOptions) => runAuditExport(o, deps));
   program.command("audit-verify").description("Check offline that the audit log was not edited, reordered or cut (hash chain)")
     .option("--file <file>", "Check an export made with --with-proof, or a retention archive, instead of the live log")
+    .option("--anchor <receipt>", "Check a timestamp anchor receipt made by audit-anchor (offline, free)")
     .option("--json", "Print JSON")
-    .action((o: JsonOption & { file?: string }) => runAuditVerify(o, deps));
+    .action((o: JsonOption & { file?: string; anchor?: string }) => runAuditVerify(o, deps));
+  program.command("audit-ingest").description("Record an agent trace (JSONL, for example a redteam honeypot trace) in the audit chain; payloads are stored as hashes only")
+    .argument("<file>", "JSONL trace file")
+    .requiredOption("--agent <id>", "Agent id that becomes the actor (agent:<id>)")
+    .option("--session <id>", "Session id recorded on every event")
+    .option("--json", "Print JSON")
+    .action((file: string, o: AuditIngestOptions) => runAuditIngest(file, o, deps));
+  program.command("audit-anchor").description("Get an RFC 3161 timestamp for the audit chain head from a time-stamp authority you name (needs an enterprise license)")
+    .option("--tsa-url <url>", "The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default")
+    .option("-o, --output <file>", "Write the receipt to this new file instead of stdout")
+    .action((o: AuditAnchorOptions) => runAuditAnchor(o, deps));
   program.command("audit-prune").description("Archive audit events older than a date to a file, then remove them (retention)")
     .option("--older-than <time>", "Events older than this: a duration (365d) or a date")
     .option("--archive <file>", "New file that receives the old events before they are removed")

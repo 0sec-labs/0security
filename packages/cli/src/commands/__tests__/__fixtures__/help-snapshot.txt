@@ -366,6 +366,17 @@ Commands:
   doctor [options] [checks...]  Check this machine and the engine, then suggest the next command
   help [command]                display help for command
 
+### 0security config audit-anchor (hidden)
+Usage: 0security config audit-anchor [options]
+
+Get an RFC 3161 timestamp for the audit chain head from a time-stamp authority you name (needs an
+enterprise license)
+
+Options:
+  --tsa-url <url>      The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default
+  -o, --output <file>  Write the receipt to this new file instead of stdout
+  -h, --help           display help for command
+
 ### 0security config audit-export (hidden)
 Usage: 0security config audit-export [options]
 
@@ -383,6 +394,21 @@ Options:
   --with-proof         Write NDJSON rows with their chain hashes and a trailer, checkable with
                        audit-verify --file (needs an enterprise license)
   -h, --help           display help for command
+
+### 0security config audit-ingest (hidden)
+Usage: 0security config audit-ingest [options] <file>
+
+Record an agent trace (JSONL, for example a redteam honeypot trace) in the audit chain; payloads are
+stored as hashes only
+
+Arguments:
+  file               JSONL trace file
+
+Options:
+  --agent <id>       Agent id that becomes the actor (agent:<id>)
+  --session <id>     Session id recorded on every event
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
 
 ### 0security config audit-log (hidden)
 Usage: 0security config audit-log [options]
@@ -413,10 +439,11 @@ Usage: 0security config audit-verify [options]
 Check offline that the audit log was not edited, reordered or cut (hash chain)
 
 Options:
-  --file <file>      Check an export made with --with-proof, or a retention archive, instead of the
-                     live log
-  --format <format>  Output: text or json (choices: "text", "json")
-  -h, --help         display help for command
+  --file <file>       Check an export made with --with-proof, or a retention archive, instead of the
+                      live log
+  --anchor <receipt>  Check a timestamp anchor receipt made by audit-anchor (offline, free)
+  --format <format>   Output: text or json (choices: "text", "json")
+  -h, --help          display help for command
 
 ### 0security config db (hidden)
 Usage: 0security config db [options] [command]

@@ -588,6 +588,19 @@
       "disable": "Leave ZERO_AUDIT_SINK_URL unset."
     },
     {
+      "id": "audit-anchor-tsa",
+      "class": "operator",
+      "destinations": [
+        "the https RFC 3161 time-stamp authority you set with --tsa-url or ZERO_AUDIT_TSA_URL"
+      ],
+      "files": [
+        "packages/engine/src/storage/audit-anchor.ts"
+      ],
+      "when": "`0security config audit-anchor`, only when the license has the audit-anchor feature and you name a TSA. There is no default TSA and nothing runs in the background. Plain http is refused except to this machine; redirects are refused.",
+      "sent": "One RFC 3161 TimeStampReq: a SHA-256 digest of the audit chain head hash (not the head hash, not any event) and a random nonce. No credentials, no event content.",
+      "disable": "Do not run `config audit-anchor`. Checking a receipt is offline."
+    },
+    {
       "id": "redteam-decoy-alert",
       "class": "operator",
       "destinations": [

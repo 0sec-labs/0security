@@ -18,7 +18,11 @@ export const AUDIT_DETAIL_KEYS: ReadonlySet<string> = new Set([
   "key", "keys", "old", "new", "scope", "enabled", "approved", "decision", "fingerprint", "name", "transport", "envKeys", "headerKeys",
   "callerKind", "route", "method", "status", "code", "kind", "id", "sentinelId", "triggerId", "trigger", "reason", "role", "autonomy",
   "expires", "seed", "preset", "count", "source", "repo", "sessionId", "decisionId", "path", "version", "client",
+  // Agent action ledger (agent-events.ts): hashes of payloads, never the payloads.
+  "tool", "model", "privilege", "seq", "argKeys", "inputHash", "outputHash", "payloadRef", "tokensIn", "tokensOut", "agentSchema",
 ]);
+/** A payload hash written by agent-events.ts. 64 hex characters would otherwise look like a secret to the value scrubber. */
+const PAYLOAD_HASH = /^sha256:[0-9a-f]{64}$/;
 const SECRET_KEY = /secret|token|passw|api[-_]?key|authorization|credential|private[-_]?key|cookie|bearer|session[-_]?key/i;
 const SECRET_VALUE: readonly RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{12,}/g, /\bgh[pousr]_[A-Za-z0-9]{16,}/g, /\bgithub_pat_[A-Za-z0-9_]{20,}/g, /\bxox[abprs]-[A-Za-z0-9-]{10,}/g,
@@ -51,6 +55,7 @@ export function redactAuditDetail(detail: Record<string, unknown> | undefined): 
   for (const [name, raw] of Object.entries(detail)) {
     if (!AUDIT_DETAIL_KEYS.has(name)) continue;
     if ((name === "old" || name === "new") && secretSubject && typeof raw !== "boolean") { out[name] = "[redacted]"; continue; }
+    if (name.endsWith("Hash") && typeof raw === "string" && PAYLOAD_HASH.test(raw)) { out[name] = raw; continue; }
     if (Array.isArray(raw)) {
       const items = raw.slice(0, 20).map(scalar).filter(item => item !== undefined);
       out[name] = items;
@@ -262,6 +267,16 @@ export function pruneAuditLog(before: string, archive: (rows: AuditChainRow[]) =
     rotate(db, last.id);
     return { pruned: rows.length, throughId: last.id, throughHash: last.hash };
   }).immediate();
+}
+
+/** The chain hash of row `id`, or of the rotated-out row a checkpoint covers; null when neither is known. Used to check an anchor receipt against the live log. */
+export function auditHashAtId(id: number, target?: AuditTarget): string | null {
+  try {
+    const { db } = open(resolvePath(target));
+    const row = db.prepare("SELECT hash FROM audit_events WHERE id = ?").get(id) as { hash?: string | null } | undefined;
+    if (row?.hash) return row.hash;
+    return auditCheckpointHashAt(id, target);
+  } catch { return null; }
 }
 
 /** The hash of the last row that rotation or retention removed, by row id; null when no checkpoint covers it. */
