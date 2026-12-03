@@ -58,6 +58,10 @@ on:
         description: "Build and smoke every native binary without publishing"
         type: boolean
         default: false
+      overwrite_pipe:
+        description: "Allow the Bitbucket Pipe job to overwrite an existing X.Y.Z image tag"
+        type: boolean
+        default: false
 
 # Least privilege: jobs that publish say so themselves.
 permissions:
@@ -363,6 +367,81 @@ jobs:
               --notes-file release-notes.md \
               --verify-tag
           fi
+
+  bitbucket-pipe:
+    name: Publish Bitbucket Pipe
+    # The Dockerfile installs the checksummed binaries from the completed release.
+    needs: release
+    if: ${{ github.repository == '0sec-labs/0security' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      IMAGE: ghcr.io/0sec-labs/0security-pipe
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Get the release version
+        id: release
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - name: Refuse to overwrite an existing version tag
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          OVERWRITE: ${{ inputs.overwrite_pipe && 'true' || 'false' }}
+        run: |
+          set -uo pipefail
+          # Authenticated on purpose: a still-private package must not look absent.
+          if out="$(docker buildx imagetools inspect "$IMAGE:$VERSION" 2>&1)"; then
+            if [ "$OVERWRITE" = "true" ]; then
+              echo "::warning::$IMAGE:$VERSION exists and will be overwritten (overwrite_pipe=true)."
+              exit 0
+            fi
+            echo "::error::$IMAGE:$VERSION is already published. Rerunning would silently move that tag. Re-dispatch with overwrite_pipe=true only if replacing it is intended."
+            exit 1
+          fi
+          if printf '%s' "$out" | grep -qiE 'not found|manifest unknown|name unknown'; then
+            echo "$IMAGE:$VERSION is not published yet."
+            exit 0
+          fi
+          echo "::error::Could not tell whether $IMAGE:$VERSION exists: $out"
+          exit 1
+      - name: Set up Docker Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build and push the release image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: ci/bitbucket-pipe/Dockerfile
+          platforms: linux/amd64
+          builder: ${{ steps.buildx.outputs.name }}
+          build-args: VERSION=${{ steps.release.outputs.version }}
+          tags: ${{ env.IMAGE }}:${{ steps.release.outputs.version }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          push: true
+      - name: Verify anonymous pull and show the Bitbucket pin
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          pin="$IMAGE@$DIGEST"
+          if ! docker --config "$(mktemp -d)" pull "$pin"; then
+            echo "::error::Anonymous pull of $pin failed. If this is the first publish, the GHCR package is still private: a maintainer must open github.com/orgs/0sec-labs/packages/container/0security-pipe/settings, set visibility to Public, then re-run this job with overwrite_pipe=true (the tag now exists)."
+            exit 1
+          fi
+          printf 'Bitbucket Pipe for `%s` (linux/amd64):\n\n```yaml\n- pipe: docker://%s\n```\n' "$TAG" "$pin" >> "$GITHUB_STEP_SUMMARY"
 
   npm-publish:
     name: publish npm packages
