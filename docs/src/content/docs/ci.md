@@ -656,6 +656,29 @@ pipelines:
             - ZEROCI_UPLOAD_TO=bitbucket-cloud sh "$tools/0-ci-publish.sh"
 ```
 
+When there is no pull request, replace the `pull-requests` block with a `branches` pipeline and set `ZEROCI_BASE_BRANCH` to the branch you compare with (for example `main`):
+
+```yaml
+pipelines:
+  branches:
+    "**":
+      - step:
+          name: 0 security scan
+          script:
+            - *install
+            - ZEROCI_BASE_BRANCH=main ZEROCI_COMMIT="$BITBUCKET_COMMIT" sh "$tools/0-ci-scan.sh"
+          artifacts:
+            - scan.json
+            - scan.exit
+            - scan.commit
+      - step:
+          name: Publish report
+          deployment: security-report
+          script:
+            - *install
+            - ZEROCI_UPLOAD_TO=bitbucket-cloud sh "$tools/0-ci-publish.sh"
+```
+
 ### Jenkins
 
 A declarative pipeline for a multibranch job. Define it in a trusted place (see above). Store the Bitbucket token and model key as separate Jenkins credentials and bind each in its own stage. Single-quoted `sh` strings keep secrets out of Groovy interpolation. Use `ZEROCI_UPLOAD_TO=bitbucket-cloud` for Bitbucket Cloud.
