@@ -617,12 +617,9 @@ fn fields_of(decl: Node<'_>, src: &str) -> HashMap<String, FieldFacts> {
         if !matches!(m.kind(), "field_declaration" | "constant_declaration") {
             continue;
         }
-        let mods = m
-            .children(&mut m.walk())
-            .find(|x| x.kind() == "modifiers")
-            .map_or("", |x| &src[x.byte_range()]);
-        let words: Vec<&str> = mods.split_whitespace().collect();
-        let constant = interface || (words.contains(&"static") && words.contains(&"final"));
+        let constant = interface
+            || (crate::rules::java_scope::has_modifier(m, &["static"])
+                && crate::rules::java_scope::has_modifier(m, &["final"]));
         let value_type = m
             .child_by_field_name("type")
             .is_some_and(|t| is_value_type(&src[t.byte_range()]));

@@ -212,4 +212,15 @@ class XssVulnerable {
             response.getWriter().println(utils.escapeHtml4(request.getParameter("name")));
         }
     }
+
+    // UNSAFE TWIN: the word private in an annotation argument does not make the helper
+    // non-overridable, so its body is not trusted and the call is reported.
+    void annotatedOverridableEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(encodeForHTML(request.getParameter("name")));
+    }
+
+    @SuppressWarnings("private static final")
+    String encodeForHTML(String s) {
+        return HtmlUtils.htmlEscape(s);
+    }
 }

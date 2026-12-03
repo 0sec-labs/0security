@@ -158,4 +158,14 @@ class XssSafe {
     private String htmlEscape(String s) {
         return HtmlUtils.htmlEscape(s);
     }
+
+    // A really private helper with an annotation is still read and trusted.
+    void annotatedPrivateEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(escapeHtml3(request.getParameter("name")));
+    }
+
+    @SuppressWarnings("unused")
+    private String escapeHtml3(String s) {
+        return HtmlUtils.htmlEscape(s);
+    }
 }

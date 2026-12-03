@@ -23,6 +23,15 @@ public class SafeFieldAccessConstants {
         new File(Mode.READ);
     }
 
+    static class AnnotatedConstant {
+        @SuppressWarnings("unused")
+        static final String ANNOTATED_ROOT = "/srv/annotated";
+    }
+
+    void annotatedStaticFinal() {
+        new File(AnnotatedConstant.ANNOTATED_ROOT);
+    }
+
     void staticFinal() {
         new File(Config.ROOT_DIR);
         new File(Config.LOG_DIR);

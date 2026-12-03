@@ -165,19 +165,25 @@ fn walk_continues_past(body: Node) -> bool {
         && !body_may_inherit(body)
 }
 
-/// True when the declaration's `modifiers` carry the `final` keyword token. Annotation text
-/// (`@Value("${x.final}")`) is not a modifier, so only the anonymous keyword node counts.
-fn has_final_keyword(decl: Node) -> bool {
+/// True when the declaration's `modifiers` carry any of the keyword tokens `keywords`
+/// (`final`, `static`, `private`, ...). They are anonymous nodes in tree-sitter-java; annotation
+/// text (`@Value("a static final b")`) is not a modifier, so only the keyword tokens count.
+/// This is the single definition of "is declared final/static" for the Java rules.
+pub(crate) fn has_modifier(decl: Node, keywords: &[&str]) -> bool {
     let mut c = decl.walk();
     let found = decl
         .children(&mut c)
         .filter(|m| m.kind() == "modifiers")
         .any(|m| {
             let mut c2 = m.walk();
-            let any_final = m.children(&mut c2).any(|k| k.kind() == "final");
-            any_final
+            let any = m.children(&mut c2).any(|k| keywords.contains(&k.kind()));
+            any
         });
     found
+}
+
+fn has_final_keyword(decl: Node) -> bool {
+    has_modifier(decl, &["final"])
 }
 
 fn declarator_value<'t>(decl: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {

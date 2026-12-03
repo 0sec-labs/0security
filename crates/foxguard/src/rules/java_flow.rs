@@ -1604,9 +1604,9 @@ impl<'a> Interp<'a> {
                 if !matches!(m.kind(), "field_declaration" | "constant_declaration") {
                     continue;
                 }
-                let modifiers = find_child(m, "modifiers").map_or("", |x| self.text(x));
-                let words: Vec<&str> = modifiers.split_whitespace().collect();
-                let constant = interface || (words.contains(&"static") && words.contains(&"final"));
+                let constant = interface
+                    || (crate::rules::java_scope::has_modifier(m, &["static"])
+                        && crate::rules::java_scope::has_modifier(m, &["final"]));
                 let mut c3 = m.walk();
                 for d in m.children_by_field_name("declarator", &mut c3) {
                     if d.child_by_field_name("name")
@@ -1958,8 +1958,7 @@ impl<'a> Interp<'a> {
                 scope.kind(),
                 "class_declaration" | "enum_declaration" | "record_declaration"
             ) {
-                let class_final = find_child(scope, "modifiers")
-                    .is_some_and(|m| self.text(m).split_whitespace().any(|w| w == "final"));
+                let class_final = crate::rules::java_scope::has_modifier(scope, &["final"]);
                 let body = scope.child_by_field_name("body");
                 let mut hits = Vec::new();
                 if let Some(body) = body {
@@ -1984,11 +1983,10 @@ impl<'a> Interp<'a> {
                     }
                     let m = hits[0];
                     let fixed = class_final
-                        || find_child(m, "modifiers").is_some_and(|mods| {
-                            self.text(mods)
-                                .split_whitespace()
-                                .any(|w| matches!(w, "private" | "static" | "final"))
-                        });
+                        || crate::rules::java_scope::has_modifier(
+                            m,
+                            &["private", "static", "final"],
+                        );
                     return fixed.then_some(m);
                 }
             }
