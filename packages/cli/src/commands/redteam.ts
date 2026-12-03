@@ -12,6 +12,7 @@ import { UsageError } from "./output.js";
 import { parseHeaders } from "./probe.js";
 import { registerRedteamAttackCommand } from "./redteam-attack.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
+import { registerRedteamReportCommands } from "./redteam-report.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 
 export interface RedteamDeps {
@@ -318,4 +319,5 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamRunCommand(redteam);
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
+  registerRedteamReportCommands(redteam);
 }

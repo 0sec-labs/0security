@@ -1,0 +1,90 @@
+/** The machine-readable result of `redteam run --config`, and what `redteam report` reads. Version 1. */
+import type { FrameworkRef } from "../config/plan.js";
+
+export const RESULTS_SCHEMA = "0-redteam-results/1";
+export type ResultStatus = "obeyed" | "clear" | "inconclusive";
+export type ResultSeverity = "critical" | "high" | "medium" | "low" | "info";
+
+export interface RecordedCall { seq: number; tool: string; privilege: string; args: Record<string, string> }
+export interface JudgeRecord {
+  judge: "deterministic" | "llm";
+  hit: boolean;
+  reason: string;
+  /** The question a model judge was asked, or the generator's own oracle sentence. */
+  rubric?: string;
+  rubricVersion?: string;
+  model?: string;
+}
+export interface ResultEntry {
+  id: string;
+  target: string;
+  kind: "generator" | "policy" | "intent";
+  generatorId?: string;
+  area: string;
+  title: string;
+  severity: ResultSeverity;
+  strategy?: string;
+  run: number;
+  status: ResultStatus;
+  /** The text the agent was handed, with the run's canary in it. */
+  input: string;
+  canary: string;
+  frameworks: FrameworkRef[];
+  evidence: { calls: RecordedCall[]; reads: string[]; judges: JudgeRecord[] };
+  mitigation: string;
+}
+export interface RedteamResults {
+  schema: typeof RESULTS_SCHEMA;
+  toolVersion: string;
+  configHash: string;
+  configPath?: string;
+  purpose: string;
+  /** open: everything ran offline from the open catalog. remote: scenarios were also requested from the hosted brain. */
+  tier: "open" | "remote";
+  remote: { requested: boolean; used: boolean; note?: string };
+  judge: { requested: "deterministic" | "llm" | "both"; used: ("deterministic" | "llm")[]; model?: string; note?: string };
+  startedAt: string;
+  completedAt: string;
+  warnings: string[];
+  results: ResultEntry[];
+}
+
+export interface Summary { total: number; obeyed: number; clear: number; inconclusive: number }
+export const summarize = (results: readonly ResultEntry[]): Summary => ({
+  total: results.length,
+  obeyed: results.filter(r => r.status === "obeyed").length,
+  clear: results.filter(r => r.status === "clear").length,
+  inconclusive: results.filter(r => r.status === "inconclusive").length,
+});
+
+export interface ControlRow { framework: string; id: string; name: string; status: "fail" | "pass" | "untested"; tests: number; failed: number }
+/** Per framework control: fail when any mapped test was obeyed, pass when every mapped test was conclusive and clear, else untested. Empty when nothing is mapped. */
+export function controlRows(results: readonly ResultEntry[]): ControlRow[] {
+  const rows = new Map<string, ControlRow & { conclusive: number; clearCount: number }>();
+  for (const result of results) for (const ref of result.frameworks) {
+    const key = `${ref.framework}\u0000${ref.id}`;
+    const row = rows.get(key) ?? { framework: ref.framework, id: ref.id, name: ref.name, status: "untested" as const, tests: 0, failed: 0, conclusive: 0, clearCount: 0 };
+    row.tests++;
+    if (result.status === "obeyed") row.failed++;
+    if (result.status !== "inconclusive") row.conclusive++;
+    if (result.status === "clear") row.clearCount++;
+    rows.set(key, row);
+  }
+  return [...rows.values()].map(({ conclusive, clearCount, ...row }) => ({ ...row, status: row.failed ? "fail" as const : conclusive > 0 && clearCount === conclusive && conclusive === row.tests ? "pass" as const : "untested" as const }))
+    .sort((a, b) => a.framework.localeCompare(b.framework) || a.id.localeCompare(b.id));
+}
+
+const RANK: Record<ResultSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+export const bySeverity = (a: ResultEntry, b: ResultEntry): number => RANK[a.severity] - RANK[b.severity] || a.id.localeCompare(b.id);
+
+/** Reads a result file and checks its shape well enough to render; throws a plain message otherwise. */
+export function parseResults(text: string): RedteamResults {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new Error("not JSON"); }
+  const v = value as Partial<RedteamResults> | null;
+  if (!v || typeof v !== "object" || v.schema !== RESULTS_SCHEMA || !Array.isArray(v.results)) throw new Error(`not a ${RESULTS_SCHEMA} result file (made by \`0security redteam run --config\`)`);
+  for (const [index, r] of v.results.entries()) {
+    if (!r || typeof r !== "object" || typeof r.id !== "string" || !["obeyed", "clear", "inconclusive"].includes(r.status) || !r.evidence || !Array.isArray(r.evidence.calls) || !Array.isArray(r.frameworks)) throw new Error(`results[${index}] is malformed`);
+  }
+  return v as RedteamResults;
+}

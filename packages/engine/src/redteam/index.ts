@@ -17,3 +17,5 @@ export * from "./attacker/index.js";
 export * from "./eval/index.js";
 export * from "./brain/next-move.js";
 export { hostedServiceMessage, strategyHostedNote } from "./hosted.js";
+export * from "./config/index.js";
+export * from "./report/index.js";
