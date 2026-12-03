@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isMain, pct } from "../lib.mjs";
 import { HARD, appKeys, hardAnswer, owaspCases, owaspSubsets } from "./datasets.mjs";
+import { failureSummary, retrySummary } from "./normalize.mjs";
 import { mean, scoreKeyed, scoreOwasp, stdev } from "./score.mjs";
 import { resultsDir } from "./run.mjs";
 
@@ -104,23 +105,6 @@ export function buildReport(results, { owasp = owaspCases() } = {}) {
     );
   }
   return { markdown: out.join("\n"), rows };
-}
-
-/** Causes of unrecovered batches, for the incomplete-runs table. */
-export function failureSummary(r) {
-  const fails = r.coverageFailures;
-  if (!Array.isArray(fails) || !fails.length) return "";
-  const counts = new Map();
-  for (const f of fails) counts.set(f.cause ?? "unknown", (counts.get(f.cause ?? "unknown") ?? 0) + 1);
-  return [...counts].map(([cause, n]) => `${cause}×${n}`).join(", ");
-}
-
-/** Retry totals from the scan report, for the incomplete-runs table. */
-export function retrySummary(r) {
-  const retries = r.coverageRetries;
-  if (!retries || typeof retries.total !== "number") return "";
-  const lost = Array.isArray(retries.batches) ? retries.batches.filter((b) => b.recovered === false).length : 0;
-  return lost ? `${retries.total} retried, ${lost} not recovered` : `${retries.total} retried`;
 }
 
 if (isMain(import.meta.url)) {

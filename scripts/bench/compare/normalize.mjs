@@ -79,13 +79,15 @@ export function fromZeroReport(report) {
   }));
 }
 
+const noCoverage = { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null };
+
 /**
  * Flat coverage fields the compare harness stores from a 0 scan report.
  * `coverage` stays the statement string so older result JSON keeps working.
  */
 export function coverageFields(report) {
   const c = report?.coverage;
-  if (!c) return { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null };
+  if (!c) return { ...noCoverage };
   return {
     coverage: c.statement ?? null,
     stopStatus: c.stopStatus ?? null,
@@ -93,6 +95,40 @@ export function coverageFields(report) {
     coverageRetries: c.retries ?? null,
     unitResults: c.unitResults ?? null,
   };
+}
+
+const causeCounts = (items, pick) => {
+  const counts = new Map();
+  for (const item of items) {
+    const cause = pick(item) || "unknown";
+    counts.set(cause, (counts.get(cause) ?? 0) + 1);
+  }
+  return [...counts].map(([cause, n]) => `${cause}×${n}`).join(", ");
+};
+
+const failedUnits = (r) => (Array.isArray(r.unitResults) ? r.unitResults.filter((u) => u.failureCause) : []);
+
+const attemptText = (units) => {
+  const attempts = [...new Set(units.map((u) => u.attempt).filter((n) => Number.isInteger(n)))].sort((a, b) => a - b);
+  if (!attempts.length) return "";
+  return attempts.length === 1 ? ` attempt ${attempts[0]}` : ` attempts ${attempts.join(", ")}`;
+};
+
+/** Batch failure causes, then unit failure causes and their attempt numbers. Empty when neither is present. */
+export function failureSummary(r) {
+  const parts = [];
+  if (Array.isArray(r.coverageFailures) && r.coverageFailures.length) parts.push(causeCounts(r.coverageFailures, (f) => f.cause));
+  const units = failedUnits(r);
+  if (units.length) parts.push(`units ${causeCounts(units, (u) => u.failureCause)}${attemptText(units)}`);
+  return parts.join("; ");
+}
+
+/** How many batches were retried, and how many of those retries stayed failed. */
+export function retrySummary(r) {
+  const retries = r.coverageRetries;
+  if (!retries || typeof retries.total !== "number") return "";
+  const lost = Array.isArray(retries.batches) ? retries.batches.filter((b) => b.recovered === false).length : 0;
+  return lost ? `${retries.total} retried, ${lost} not recovered` : `${retries.total} retried`;
 }
 
 /** Minimal RFC 4180 parser: quoted fields, doubled quotes, CR LF. */

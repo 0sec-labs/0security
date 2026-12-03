@@ -3,10 +3,10 @@ import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { coverageFields, fromCsv, fromSarif, fromZeroReport, parseCsv, relativeTo, words } from "./normalize.mjs";
+import { coverageFields, failureSummary, fromCsv, fromSarif, fromZeroReport, parseCsv, relativeTo, retrySummary, words } from "./normalize.mjs";
 import { aboutCategory, heldOutOwasp, scoreKeyed, scoreOwasp, scoreOwaspDetected, stratifiedSample, withFamilies } from "./score.mjs";
 import { buildKey, derive, parseChallenges } from "./derive-juice-key.mjs";
-import { buildReport, failureSummary, retrySummary } from "./report.mjs";
+import { buildReport } from "./report.mjs";
 import { parseArgs, plan } from "./run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -160,20 +160,48 @@ const partialScanReport = {
   },
 };
 
+const noCoverage = { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null };
+
 test("coverageFields copies stopStatus, failures, retries and unit attempt/cause from a scan report", () => {
-  assert.deepEqual(coverageFields(undefined), { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null });
-  assert.deepEqual(coverageFields({}), { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null });
+  assert.deepEqual(coverageFields(null), noCoverage);
+  assert.deepEqual(coverageFields(undefined), noCoverage);
+  assert.deepEqual(coverageFields({}), noCoverage);
+  assert.deepEqual(coverageFields({ coverage: { stopStatus: "timed_out" } }), { ...noCoverage, stopStatus: "timed_out" });
   const fields = coverageFields(partialScanReport);
   assert.equal(fields.coverage, partialScanReport.coverage.statement);
   assert.equal(fields.stopStatus, "partial");
   assert.equal(fields.coverageFailures.length, 2);
   assert.equal(fields.coverageFailures[0].cause, "provider_connection");
+  assert.equal(fields.coverageFailures[1].cause, "provider_connection");
   assert.equal(fields.coverageRetries.total, 3);
+  assert.equal(fields.coverageRetries.allowed, 2);
+  assert.equal(fields.coverageRetries.batches[0].attempts, 2);
   assert.equal(fields.coverageRetries.batches[2].attempts, 3);
   assert.equal(fields.coverageRetries.batches[2].recovered, false);
   const failed = fields.unitResults.find((u) => u.unitId === "u-fail");
   assert.equal(failed.attempt, 3);
   assert.equal(failed.failureCause, "provider_connection");
+  assert.equal(fields.unitResults.find((u) => u.unitId === "u-ok").failureCause, undefined);
+});
+
+test("failure and retry summaries count causes, attempts and unrecovered batches", () => {
+  const result = {
+    coverageFailures: partialScanReport.coverage.failures,
+    coverageRetries: partialScanReport.coverage.retries,
+    unitResults: partialScanReport.coverage.unitResults,
+  };
+  assert.equal(failureSummary(result), "provider_connection×2; units provider_connection×1 attempt 3");
+  assert.equal(retrySummary(result), "3 retried, 1 not recovered");
+  assert.equal(failureSummary({}), "");
+  assert.equal(retrySummary({}), "");
+  assert.equal(retrySummary({ coverageRetries: { total: 2, batches: [{ recovered: true }, { attempts: 2 }] } }), "2 retried");
+  assert.equal(failureSummary({
+    unitResults: [
+      { unitId: "a", attempt: 1, failureCause: "provider_connection" },
+      { unitId: "b", attempt: 3, failureCause: "provider_server" },
+      { unitId: "c", attempt: 1, outcome: "reviewed" },
+    ],
+  }), "units provider_connection×1, provider_server×1 attempts 1, 3");
 });
 
 test("report incomplete-runs table shows stopStatus, failure causes and retry totals", () => {
@@ -192,12 +220,8 @@ test("report incomplete-runs table shows stopStatus, failure causes and retry to
     tokens: 1,
     costUsd: 0.01,
   };
-  assert.equal(failureSummary(result), "provider_connection×2");
-  assert.equal(retrySummary(result), "3 retried, 1 not recovered");
   const { markdown } = buildReport([result], { owasp: [] });
-  assert.match(markdown, /Runs that did not complete/);
-  assert.match(markdown, /stopStatus/);
-  assert.match(markdown, /partial/);
-  assert.match(markdown, /provider_connection×2/);
-  assert.match(markdown, /3 retried, 1 not recovered/);
+  const row = `| zero-model | hard | ts-workspace-r1 | partial | partial | ${partialScanReport.coverage.statement} | provider_connection×2; units provider_connection×1 attempt 3 | 3 retried, 1 not recovered |`;
+  assert.ok(markdown.includes("## Runs that did not complete"));
+  assert.ok(markdown.includes(row), markdown);
 });

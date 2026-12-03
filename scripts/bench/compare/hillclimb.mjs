@@ -8,11 +8,12 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isMain } from "../lib.mjs";
+import { failureSummary, retrySummary } from "./normalize.mjs";
 import { mean, stdev } from "./score.mjs";
 
 export const f1 = (recall, precision) => (recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0);
 
-/** Read every zero-model result in a folder: { dataset, fixture, repeat, status, score, tokens, seconds, stop/failure fields }. */
+/** One row per `zero-model__*.json` in `dir`, including stopStatus and the coverage failure fields when the file has them. */
 export function readRuns(dir) {
   return readdirSync(dir).filter((n) => /^zero-model__.*\.json$/.test(n)).map((n) => {
     const r = JSON.parse(readFileSync(join(dir, n), "utf8"));
@@ -61,7 +62,6 @@ export function summarise(runs, { fixtures = TUNING_FIXTURES, completeOnly = fal
   }
   const owasp = runs.filter((r) => r.dataset === "owasp");
   primary.runs = { hard: hardAll.length, scored: hard.length, notComplete, failedNoReport };
-  // Incomplete hard runs with stop/failure fields, so a hill-climb JSON or markdown can explain a partial without the raw scan report.
   const partialRuns = hardAll.filter((r) => r.status !== "complete").map((r) => ({
     fixture: r.fixture, repeat: r.repeat, status: r.status, stopStatus: r.stopStatus ?? null,
     coverageFailures: r.coverageFailures ?? null, coverageRetries: r.coverageRetries ?? null,
@@ -83,11 +83,8 @@ export function render(summary) {
   if (summary.partialRuns?.length) {
     lines.push("", "### Partial / failed hard runs", "", "| fixture | repeat | status | stopStatus | failures | retries |", "|---|---|---|---|---|---|");
     for (const r of summary.partialRuns) {
-      const fails = Array.isArray(r.coverageFailures) ? r.coverageFailures.map((f) => f.cause).filter(Boolean).join(",") : "";
-      const retries = r.coverageRetries && typeof r.coverageRetries.total === "number"
-        ? `${r.coverageRetries.total} (lost ${Array.isArray(r.coverageRetries.batches) ? r.coverageRetries.batches.filter((b) => !b.recovered).length : 0})`
-        : "";
-      lines.push(`| ${r.fixture} | ${r.repeat} | ${r.status} | ${r.stopStatus ?? ""} | ${fails} | ${retries} |`);
+      const failures = failureSummary({ coverageFailures: r.coverageFailures, unitResults: r.unitFailures });
+      lines.push(`| ${r.fixture} | ${r.repeat} | ${r.status} | ${r.stopStatus ?? ""} | ${failures} | ${retrySummary(r)} |`);
     }
   }
   return lines.join("\n");
