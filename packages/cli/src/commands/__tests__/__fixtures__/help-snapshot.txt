@@ -3675,6 +3675,12 @@ Options:
                              latest scan of the folder from the last 30 days is used when there is
                              one
   --scan-budget <usd>        With --scan: the most the scan may spend (default: 3)
+  --matchers <file>          With --scan: add entry-point matchers from this YAML or JSON file to
+                             the built-in ones for the scan estimate and the scan, as for `0security
+                             scan --matchers`
+  --repo-matchers            With --scan: also read .0/matchers.yaml from the folder as extra
+                             entry-point matchers. Off by default: a change under review can edit
+                             that file and decide which code the scan looks at
   --output <path>            Where to write the threat model, relative to the folder, a .md file
                              (default: .0/threat-model.md); for example THREAT_MODEL.md
   --format <format>          json prints the outcome as JSON

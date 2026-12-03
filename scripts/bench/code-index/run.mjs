@@ -165,7 +165,7 @@ async function scanRun(fx, arm, rep, o) {
   const result = {
     kind: "scan", fixture: fx.name, arm, repeat: rep + 1, status: report?.status ?? `no-report (exit ${proc.status})`, seconds, costUsd: report?.costUsd ?? metrics.costUsd ?? null,
     tokens: metrics.tokens ?? null, threads: sessions.threads, turns: sessions.turns, toolCalls: sessions.tools, indexToolCalls: INDEX_TOOLS.reduce((n, t) => n + (sessions.tools[t] ?? 0), 0),
-    provider: sessions.providers, model: sessions.models, coverage: report?.coverage?.statement ?? null,
+    provider: sessions.providers, model: sessions.models, coverage: report?.coverage?.statement ?? null, coverageFailures: report?.coverage?.failures ?? null, unitResults: report?.coverage?.unitResults ?? null,
     // From the report itself: its token total includes helper threads; `children` lists them (absent in reports of older builds).
     reportTokens: report?.tokens ?? null, children: report?.children?.count ?? 0, childTurns: report?.children?.turns ?? 0, childTokens: report?.children ? (report.children.inputTokens ?? 0) + (report.children.outputTokens ?? 0) : 0, warnings: report?.warnings ?? [],
     score: slim(score), authz: authzOf(fx.answer, score), loose: (({ found, foundIds, falsePositives }) => ({ found, foundIds, falsePositives }))(scoreFindings(looseKey(fx.answer), report?.findings ?? [])),

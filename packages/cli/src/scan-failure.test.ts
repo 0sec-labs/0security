@@ -73,6 +73,19 @@ describe("scrubFailureText", () => {
     expect(text).toContain("host.example");
   });
 
+  it("replaces absolute home and workspace paths and keeps the cause readable", () => {
+    const text = scrubFailureText("ENOENT: no such file '/Users/ann/work/app/src/db.ts' at /home/runner/work/repo/repo/x.js:12:3 via file:///private/var/tmp/a/b.ts; C:\\Users\\ann\\p\\q.ts; ~/code/z.ts");
+    expect(text).not.toMatch(/ann|runner|private|Users|\/home/);
+    expect(text).toContain("ENOENT: no such file");
+    expect(text).toContain("[path]/db.ts");
+    expect(text).toContain("[path]/x.js:12:3");
+    expect(text).toContain("[path]/z.ts");
+  });
+
+  it("does not touch URLs or API routes", () => {
+    expect(scrubFailureText("POST https://api.example.com/data/v1/x failed at /v1/chat/completions")).toBe("POST https://api.example.com/data/v1/x failed at /v1/chat/completions");
+  });
+
   it("leaves nothing a pull request comment would act on", () => {
     expect(scrubFailureText("ping @someone, see #123 <img src=x>")).not.toMatch(/@\w|#\d|[<>]/);
   });

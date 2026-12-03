@@ -39,9 +39,23 @@ import { PROVIDER_REFUSAL_ADVICE, classifyProviderRefusal, parseProviderRefusal,
 
 const MAX_MESSAGE = 240;
 
+/**
+ * Absolute paths under a home, workspace, temp or build directory (and `~/`, `file://` and Windows drive paths). The directory
+ * part is replaced with `[path]` and the last segment is kept, so `/Users/ann/work/app/src/db.ts` reads `[path]/db.ts`.
+ * Only well-known roots are touched, so an API route such as `/v1/chat/completions` stays readable.
+ */
+const ROOTS = "Users|home|root|tmp|var|private|opt|workspaces?|app|srv|mnt|Volumes|builds?|runner|__w|github|data|usr|etc";
+const ABSOLUTE_PATH = new RegExp(`(?<![\\w/.:~-])(?:file://)?(?:~|/(?:${ROOTS})\\b|[A-Za-z]:\\\\(?:Users|Documents and Settings)\\b)(?:[/\\\\][^\\s/\\\\:'"\`,;()\\[\\]{}<>|]+)*`, "g");
+export function scrubPaths(text: string): string {
+  return text.replace(ABSOLUTE_PATH, match => {
+    const segments = match.split(/[/\\]/).filter(Boolean);
+    return segments.length > 2 ? `[path]/${segments[segments.length - 1]}` : "[path]";
+  });
+}
+
 /** Remove what must not reach a terminal, a report or a pull request comment: keys, tokens, URL credentials. */
 export function scrubFailureText(text: string): string {
-  return text
+  return scrubPaths(text)
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]")
     .replace(/\b(sk|pk|rk|ghp|gho|ghs|github_pat|xox[abprs]|AIza|AKIA|ASIA|glpat|hf|r8|gsk|nvapi|fw)[-_][A-Za-z0-9_-]{12,}/g, "[redacted]")
@@ -58,7 +72,7 @@ export function scrubFailureText(text: string): string {
 }
 
 /** The same text, shortened at a word boundary with a trailing dot kept off. */
-function shorten(text: string, limit = MAX_MESSAGE): string {
+export function shorten(text: string, limit = MAX_MESSAGE): string {
   if (text.length <= limit) return text;
   const cut = text.slice(0, limit);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), limit - 40))}...`;

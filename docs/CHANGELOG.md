@@ -12,9 +12,19 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Added
+
+- `0security threat-model --interview --scan` takes `--matchers <file>` and `--repo-matchers`, the same opt-in flags as `scan`, for its cost estimate and the scan it runs. Both are off by default, so built-in matchers stay the default; `--repo-matchers` prints the same trust warning and a bad matcher file is a usage error before any model call. (#960)
+- The code-index benchmark result JSON now carries `coverageFailures` and `unitResults` (failure class, redacted error and attempt per unit). Additive keys only. (#934)
+
 ### Changed
 
+- The stored and reported failure text of a scan unit that has no failure class is now capped at the same length as a classified one. (#934)
 - **BREAKING:** an extension script or MCP server that declares sandbox `network: true` now reaches only the model gateway when a gateway is configured in the operator environment (`ZERO_EGRESS_GATEWAY`, or a provider `*_BASE_URL` such as `OPENAI_BASE_URL`). Who is affected: anyone with such a base URL set and a `network: true` extension script or MCP server. On Linux, connections to any other host now fail; list the hosts with `ZERO_EGRESS_ALLOW=host:port,...`. On macOS, Windows and Linux hosts without a network namespace the default cannot be enforced, so that script or server is refused instead of started (`ZERO_SANDBOX=off` is refused too). Opt out with `ZERO_EGRESS_DEFAULT=off` in the host environment to keep the old full-network behaviour. Processes with `network: false`, a `network.hosts` list, or no configured gateway are unchanged (#819, #965).
+
+### Fixed
+
+- Absolute file paths (home, workspace, temp and build directories, `file://` and Windows drive paths) are replaced with `[path]/<file>` in the failure error text stored in `unit_results` and shown in reports; the cause stays readable. (#934)
 
 ## [0.48.0] - 2026-12-03
 

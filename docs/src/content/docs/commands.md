@@ -547,6 +547,8 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--scan` | — | With --interview: run a scan of the folder first and ask about the classes of vulnerability it finds. Shows the estimated cost and asks before it runs |
 | `--from-scan <report>` | — | With --interview: ask about the classes in this saved report (from 0security scan --format json). Without --scan or --from-scan, the latest scan of the folder from the last 30 days is used when there is one |
 | `--scan-budget <usd>` | — | With --scan: the most the scan may spend (default: 3) |
+| `--matchers <file>` | — | With --scan: add entry-point matchers from this YAML or JSON file to the built-in ones for the scan estimate and the scan, as for `0security scan --matchers` |
+| `--repo-matchers` | — | With --scan: also read .0/matchers.yaml from the folder as extra entry-point matchers. Off by default: a change under review can edit that file and decide which code the scan looks at |
 | `--output <path>` | — | Where to write the threat model, relative to the folder, a .md file (default: .0/threat-model.md); for example THREAT_MODEL.md |
 | `--format <format>` | — | json prints the outcome as JSON |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
