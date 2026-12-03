@@ -1,0 +1,47 @@
+/**
+ * Framework presets. A preset maps the controls or categories of a published framework to generator ids and areas of the catalog so a
+ * run can be aimed at, say, the OWASP LLM Top 10 and so the controls nothing tests can be listed as gaps.
+ *
+ * A mapping is a coverage aid, not a compliance determination. Passing the mapped generators does not show conformity with a framework,
+ * and a framework control with no generator is a gap in what this open catalog tests, not a finding about the agent.
+ */
+
+/** How well the control list was checked against the publisher. */
+export type Verification =
+  /** Item list read from the publisher's own page or data file on the retrieval date. */
+  | "publisher"
+  /** The publisher's page was reachable but did not show the list (or was blocked); the list was read from a secondary source. */
+  | "secondary"
+  /** Titles are from the maintainer's knowledge only. */
+  | "unverified";
+
+export interface FrameworkSource { url: string; retrieved: string; note?: string }
+
+export interface FrameworkControl {
+  /** The publisher's identifier, such as LLM01, ASI03 or AML.T0051. */
+  id: string;
+  title: string;
+  /** Generator ids. Ids that do not exist in the catalog (yet) are reported, never fatal. */
+  generators?: string[];
+  /** Case-insensitive prefixes of generator areas, as in the catalog's area filter ("Memory" also takes "Memory (trigger)"). */
+  areas?: string[];
+  /** Why the mapping is partial, or why there is none. Shown next to gaps. */
+  note?: string;
+}
+
+export interface Framework {
+  /** What `--framework` takes: "owasp:llm", "gdpr" and so on. */
+  id: string;
+  name: string;
+  version: string;
+  source: FrameworkSource;
+  verification: Verification;
+  /** Where the control list came from beyond the main source, when that matters. */
+  verificationNote?: string;
+  /** The tag framework name used on catalog generators, when the catalog tags with this framework. Matched by control id. */
+  catalogTagFramework?: string;
+  controls: FrameworkControl[];
+}
+
+export const MAPPING_DISCLAIMER = "A framework mapping is a coverage aid, not a compliance determination. It shows which controls have a generator in this catalog, not whether an agent or organization conforms to the framework.";
+export const RETRIEVED = "2026-12-03";

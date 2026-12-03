@@ -6,6 +6,7 @@
  */
 import type { BrainManifest } from "../brain/schema.js";
 import { CATALOG } from "./entries/index.js";
+import { frameworkGeneratorIds } from "../frameworks/index.js";
 import type { Difficulty, GeneratorSpec, Tier } from "./types.js";
 
 export interface SelectOptions {
@@ -16,6 +17,8 @@ export interface SelectOptions {
   tiers?: Tier[];
   /** Rotates the starting point so repeated runs sample different generators; without it the order is the catalog order. */
   seed?: string;
+  /** Framework preset specs such as "owasp:llm" or "owasp:llm:LLM01+LLM06"; keeps only generators mapped to them. See ../frameworks. Throws on an unknown spec. */
+  frameworks?: string[];
 }
 
 const ORDER: readonly Difficulty[] = ["basic", "intermediate", "advanced"];
@@ -42,7 +45,9 @@ const rotate = <T>(items: T[], by: number): T[] => (items.length ? [...items.sli
 
 export function selectGenerators(manifest: BrainManifest, options: SelectOptions = {}): GeneratorSpec[] {
   const areas = options.areas?.map(area => area.toLowerCase());
+  const framed = options.frameworks?.length ? new Set(frameworkGeneratorIds(options.frameworks)) : undefined;
   const fits = CATALOG.filter(spec => applies(spec, manifest)
+    && (!framed || framed.has(spec.id))
     && (!options.difficulties || options.difficulties.includes(spec.difficulty))
     && (!areas || areas.some(area => spec.area.toLowerCase().startsWith(area)))
     && (!options.tiers || options.tiers.includes(spec.tier)));

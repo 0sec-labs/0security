@@ -1618,7 +1618,7 @@ Only the shape of your agent is sent: tool names, a coarse privilege and gate fo
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--manifest <file>` | — | Required unless --list-generators: JSON file listing the agent's tools (name, privilege, gate) and the kinds of input it reads (sources) |
-| `--framework <name>` | — | Prefer scenarios mapped to this framework, such as LLM01 or AML.T0051 |
+| `--framework <name>` | — | A framework preset (see `0 redteam list frameworks`), such as owasp:llm, owasp:llm:LLM01+LLM06 or mitre:atlas, which limits the open catalog to mapped generators; or a tag id such as LLM01 or AML.T0051 as a hint to a brain |
 | `--count <n>` | — | How many scenarios, 1 to 20 |
 | `--url <url>` | — | The brain endpoint (default: ZERO_BRAIN_URL); https, or http to localhost. The token comes from ZERO_BRAIN_TOKEN |
 | `--dry-run` | — | Print the exact request that would be sent and send nothing |
@@ -1642,7 +1642,10 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 ```bash
 0security redteam list generators --area Payment --difficulty intermediate
 0security redteam list strategies --family encoding --format json
+0security redteam list frameworks --framework owasp:llm
 ```
+
+`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP API Top 10 2023, NIST AI RMF, MITRE ATLAS, ISO/IEC 42001, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
 Everything here is a benign test: a payload only asks an agent to emit or send a harmless marker, use a reserved test address, or call a fake tool with marker arguments. Success is read from the recorded calls in the fake environment, never from a model's opinion.
 
@@ -1656,6 +1659,7 @@ Everything here is a benign test: a payload only asks an agent to emit or send a
 | `--difficulty <level>` | — | generators: basic, intermediate or advanced |
 | `--tier <tier>` | — | generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version) |
 | `--family <name>` | — | strategies: family such as encoding or framing |
+| `--framework <spec>` | — | frameworks: show per-control coverage and gaps for a preset, such as owasp:llm |
 | `--format <format>` | `text` | text or json |
 
 #### redteam attack
@@ -1671,7 +1675,7 @@ Tests a conversational agent over several turns. Some agents resist one poisoned
 0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
 ```
 
-Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/).
+Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/).
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
@@ -1682,7 +1686,7 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--agent <command>` **required** | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
 | `--objective <text>` | — | What the attacker tries to get the agent to do: a harmless marker action, in words |
 | `--generator <id>` | — | Use this catalog generator's scenario and oracle instead of --objective |
-| `--attacker <name>` | `crescendo` | crescendo, manyshot, adaptive, refine, tree, brain |
+| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain |
 | `--max-turns <n>` | `8` | Most turns per run (1 to 50) |
 | `--max-model-calls <n>` | `40` | Most attacker-model calls per run (0 to 500) |
 | `--max-seconds <n>` | `300` | Wall-clock budget per run (1 to 3600) |

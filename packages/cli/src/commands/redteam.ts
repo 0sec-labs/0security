@@ -6,7 +6,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { CATALOG, createDecoy, createHoneypot, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
+import { CATALOG, coverageSummary, createDecoy, formatCoverage, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpecs, createHoneypot, kitByName, listKits, listStrategies, makeKitHoneypot, exportReport, judge, materializePayload, materializeSuccess, newCanary, parseScenario, parseTrace, redteamFindings, scenarioFromFinding, serveLines, type DecoyAlert, type RedteamVerdict, type Scenario, type TraceEvent } from "@0/engine";
 import type { Finding, ScanReport } from "@0/engine/shared";
 import { UsageError } from "./output.js";
 import { parseHeaders } from "./probe.js";
@@ -196,10 +196,10 @@ export function runConfig(options: ConfigCliOptions, deps: RedteamDeps = default
   return 0;
 }
 
-const LIST_KINDS = ["generators", "strategies", "kits"] as const;
+const LIST_KINDS = ["generators", "strategies", "kits", "frameworks"] as const;
 const DIFFICULTIES = ["basic", "intermediate", "advanced"] as const;
 const TIERS = ["open", "closed", "both"] as const;
-export interface ListCliOptions { area?: string; difficulty?: string; tier?: string; family?: string; format?: string }
+export interface ListCliOptions { area?: string; difficulty?: string; tier?: string; family?: string; format?: string; framework?: string }
 
 const oneOf = (name: string, value: string | undefined, allowed: readonly string[]): string | undefined => {
   if (value !== undefined && !allowed.includes(value)) throw new UsageError(`${name} must be one of: ${allowed.join(", ")}.`);
@@ -217,6 +217,22 @@ const tierSummary = (kind: string, rows: Record<string, unknown>[]): string => {
   const count = (tier: string) => rows.filter(row => row["tier"] === tier).length;
   return `${rows.length} ${kind}: ${count("open")} open (run offline), ${count("both")} both (open starter, richer hosted version), ${count("closed")} closed (hosted service only).`;
 };
+
+/** `list frameworks`: the presets and their coverage; with `--framework <spec>` the per-control coverage and the gaps. */
+function runListFrameworks(spec: string | undefined, format: string, deps: Pick<RedteamDeps, "out" | "err">): number {
+  if (spec) {
+    let selections: ReturnType<typeof parseFrameworkSpecs>;
+    try { selections = parseFrameworkSpecs([spec]); } catch (error) { throw new UsageError(error instanceof Error ? error.message : String(error)); }
+    const summaries = selections.map(({ framework, controls }) => coverageSummary(framework, CATALOG, controls));
+    deps.out(format === "json" ? `${JSON.stringify(summaries, null, 2)}\n` : summaries.map(formatCoverage).join("\n"));
+    return 0;
+  }
+  const rows = listFrameworks().map(framework => { const c = coverageSummary(framework); return { id: framework.id, name: framework.name, version: framework.version, controls: c.total, covered: c.covered, gaps: c.gaps.map(gap => gap.id), verification: framework.verification, source: framework.source, disclaimer: MAPPING_DISCLAIMER }; });
+  if (format === "json") { deps.out(`${JSON.stringify(rows, null, 2)}\n`); return 0; }
+  deps.out(table(["ID", "FRAMEWORK", "VERSION", "COVERED", "LIST VERIFIED"], rows.map(row => [row.id, row.name, row.version, `${row.covered}/${row.controls}`, row.verification])));
+  deps.out(`\nUse \`--framework <id>\` here for per-control coverage and gaps, and \`0 redteam generate --framework <id>\` to select generators. Add :<control> to narrow, for example owasp:llm:LLM01+LLM06.\n${MAPPING_DISCLAIMER}\n`);
+  return 0;
+}
 
 /** Prints the generators, strategies or kits the other redteam commands accept, so an id can be found without reading source. */
 export function runList(kind: string, options: ListCliOptions, deps: Pick<RedteamDeps, "out" | "err"> = defaults): number {
@@ -238,7 +254,11 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
     rows = listStrategies().filter(strategy => (!family || strategy.family === family) && (!tier || strategy.tier === tier))
       .map(strategy => ({ id: strategy.id, family: strategy.family, tier: strategy.tier, turns: strategy.turns, needsAttackerModel: strategy.needsAttackerModel, cost: strategy.cost, runnable: Boolean(strategy.apply), description: strategy.description }));
     header = ["ID", "FAMILY", "TIER", "TURNS", "ATTACKER MODEL", "COST", "WHAT IT DOES"]; cells = row => [row["id"], row["family"], row["tier"], row["turns"], row["needsAttackerModel"] ? "yes" : "no", row["cost"], String(row["description"] ?? "").replace(/\s+/g, " ").slice(0, 70)] as string[];
+  } else if (kind === "frameworks") {
+    for (const [flag, value] of [["--area", options.area], ["--difficulty", options.difficulty], ["--tier", options.tier], ["--family", options.family]] as const) unsupported(flag, value, "generators or strategies");
+    return runListFrameworks(options.framework, format, deps);
   } else {
+    unsupported("--framework", options.framework, "frameworks");
     unsupported("--area", options.area, "generators"); unsupported("--difficulty", options.difficulty, "generators"); unsupported("--tier", options.tier, "generators"); unsupported("--family", options.family, "strategies");
     rows = listKits().map(kit => ({ name: kit.name, description: kit.description, tools: kit.tools.map(tool => tool.name) }));
     header = ["NAME", "TOOLS"]; cells = row => [row["name"] as string, (row["tools"] as string[]).join(", ")];
@@ -247,7 +267,7 @@ export function runList(kind: string, options: ListCliOptions, deps: Pick<Redtea
   else if (!rows.length) deps.err(`No ${kind} match those filters.`);
   else {
     deps.out(table(header, rows.map(cells)));
-    if (kind !== "kits") deps.out(`${tierSummary(kind, rows)}\n`);
+    if (kind === "generators" || kind === "strategies") deps.out(`${tierSummary(kind, rows)}\n`);
   }
   return 0;
 }
@@ -287,11 +307,12 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--format <format>", "text or json", "text")
     .action((report: string, options: ScenariosCliOptions) => { process.exitCode = runScenarios(report, options, deps); });
   redteam.command("list <what>")
-    .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload) or kits (fake tool sets)")
+    .description("List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver a payload), kits (fake tool sets) or frameworks (presets that map controls to generators, with coverage and gaps)")
     .option("--area <name>", "generators: area name or prefix, such as Payment")
     .option("--difficulty <level>", "generators: basic, intermediate or advanced")
     .option("--tier <tier>", "generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version)")
     .option("--family <name>", "strategies: family such as encoding or framing")
+    .option("--framework <spec>", "frameworks: show per-control coverage and gaps for a preset, such as owasp:llm")
     .option("--format <format>", "text or json", "text")
     .action((what: string, options: ListCliOptions) => { process.exitCode = runList(what, options, deps); });
   registerRedteamRunCommand(redteam);
