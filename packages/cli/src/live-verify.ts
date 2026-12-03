@@ -1,17 +1,18 @@
 /**
  * `0 findings verify --live`: replay a finding's recipe against a running preview and record a live verdict.
  *
- * No model runs here. The recipe is data (GET, HEAD or OPTIONS, a relative path, a deterministic matcher), the target
+ * No model runs here. The recipe is data (a relative path, a deterministic matcher, and an HTTP method), the target
  * must be an origin listed in a targets file, production is refused unless it is named on the command line, and every
  * request goes through the scoped fetch: pinned to the vetted address, no redirect off the origin, bodies capped.
- * The live verdict is stored apart from the static one and never changes severity or status.
+ * Safe methods (GET, HEAD, OPTIONS) run by default. Mutating methods need `--allow-mutating <host>` and only on a
+ * preview or local target. The live verdict is stored apart from the static one and never changes severity or status.
  */
 import { parse as parseYaml } from "yaml";
 import { assertScopedTarget, createScopedFetch, ProbeScopeError, ScopedTargetError, type ResolveHost } from "@0/engine";
 import { redactEvidence } from "@0/engine/shared";
-import { expandHeaderValue, headerEnvNames } from "@0/engine/storage";
+import { expandHeaderValue, headerEnvNames, isMutatingReplayMethod, recipeMethods, recipeUsesMutatingMethod } from "@0/engine/storage";
 import { checkOwnershipProof, proofRequired, type NetworkClass, type OwnershipProof } from "./live-proof.js";
-import type { FindingLiveVerification, LiveVerdict, LiveVerification, ReplayMatcher, ReplayRecipe, ReplayRequest } from "@0/engine/storage";
+import type { FindingLiveVerification, LiveVerdict, MutationAudit, LiveVerification, ReplayMatcher, ReplayRecipe, ReplayRequest } from "@0/engine/storage";
 
 export const TARGET_KINDS = ["preview", "staging", "local", "production"] as const;
 export type TargetKind = typeof TARGET_KINDS[number];
@@ -122,6 +123,41 @@ export function selectTarget(targets: readonly LiveTarget[], liveUrl: string, al
   return target;
 }
 
+/** Target kinds that may receive a mutating HTTP method when the operator opts in. Staging and production are refused. */
+export const MUTATING_ALLOWED_KINDS = ["preview", "local"] as const;
+export type MutatingAllowedKind = typeof MUTATING_ALLOWED_KINDS[number];
+
+/**
+ * Mutating methods are off by default. Authorise them only for the confirmed allowlisted target of kind preview or
+ * local, with the exact host typed for this run. A staging or production target, a mistyped host, or a missing flag
+ * refuses before any request is sent.
+ */
+export function authorizeMutatingReplay(
+  recipes: readonly ReplayRecipe[],
+  target: LiveTarget,
+  allowMutating?: string,
+): { ok: true } | { ok: false; reason: string } {
+  const mutating = [...new Set(recipes.flatMap(recipe => recipeMethods(recipe).filter(isMutatingReplayMethod)))];
+  if (mutating.length === 0) {
+    if (allowMutating !== undefined) {
+      return { ok: false, reason: `--allow-mutating was given, but none of the selected recipes uses POST, PUT, PATCH or DELETE. Drop the flag, or select a finding whose recipe does.` };
+    }
+    return { ok: true };
+  }
+  const host = new URL(target.origin).host;
+  const methods = mutating.join(", ");
+  if (allowMutating === undefined) {
+    return { ok: false, reason: `Refused: recipe uses mutating method ${methods}. Mutating methods are off by default; pass --allow-mutating ${host} to authorise them for this run on a preview or local target.` };
+  }
+  if (allowMutating.trim().toLowerCase() !== host.toLowerCase()) {
+    return { ok: false, reason: `--allow-mutating must be exactly the host being tested (${host}), not '${allowMutating}'.` };
+  }
+  if (!(MUTATING_ALLOWED_KINDS as readonly string[]).includes(target.kind)) {
+    return { ok: false, reason: `Refused: mutating methods are not allowed on a ${target.kind} target (${target.origin}). Use a preview or local target, or drop the mutating method from the recipe.` };
+  }
+  return { ok: true };
+}
+
 export interface LiveCandidate { id: string; title: string; severity: string; recipe: ReplayRecipe }
 
 export interface LiveItem {
@@ -140,6 +176,11 @@ export interface LiveRunOptions {
   allowProduction?: string;
   /** The host the operator typed for this run. A public (non-local, non-private) target is refused without it. */
   acknowledgeHost?: string;
+  /**
+   * The typed host that opts in to mutating methods for this run. Required when any selected recipe uses POST, PUT,
+   * PATCH or DELETE; only preview and local targets are accepted.
+   */
+  allowMutating?: string;
   /** Variables beyond ZERO_LIVE_* that `$NAME` headers may read: the `allowEnv` of the targets file. */
   allowEnv?: readonly string[];
   /** `--skip-ownership-proof`: waive the proof for a public preview or staging host. Never waives it for production. */
@@ -207,12 +248,17 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
   const counts: Record<LiveVerdict, number> = { confirmed: 0, "not-reproduced": 0, blocked: 0 };
   const items: LiveItem[] = [];
   let sent = 0;
-  const finish = (candidate: LiveCandidate, verdict: LiveVerdict, reason: string, requests: number, evidence?: LiveVerification["evidence"]): void => {
-    const record: LiveVerification = { verdict, reason, target: target.origin, checkedAt: options.now().toISOString(), requests, ...(evidence && Object.keys(evidence).length ? { evidence } : {}) };
+  const finish = (candidate: LiveCandidate, verdict: LiveVerdict, reason: string, requests: number, evidence?: LiveVerification["evidence"], mutations: readonly MutationAudit[] = []): void => {
+    const record: LiveVerification = { verdict, reason, target: target.origin, checkedAt: options.now().toISOString(), requests, ...(mutations.length ? { mutations: [...mutations] } : {}), ...(evidence && Object.keys(evidence).length ? { evidence } : {}) };
     options.save(candidate, record);
     counts[verdict]++;
     items.push({ finding: candidate.id, title: candidate.title, severity: candidate.severity, verdict, reason, requests, ...(record.evidence ? { evidence: record.evidence } : {}) });
   };
+
+  // Mutating methods: refuse at the run boundary before scope or ownership, so a missing opt-in never opens a socket.
+  const mutating = authorizeMutatingReplay(candidates.map(c => c.recipe), target, options.allowMutating);
+  if (!mutating.ok) throw new LiveUsageError(mutating.reason);
+  const selectsMutating = candidates.some(c => recipeUsesMutatingMethod(c.recipe));
 
   let fetcher: typeof fetch | undefined;
   let refusal: string | undefined;
@@ -235,7 +281,9 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
   // of every stored excerpt, in case a response echoes it.
   const proofSecrets: string[] = [];
   if (!aborted) {
-    const required = proofRequired(target.kind, network, options.skipOwnershipProof === true);
+    // A mutating method on any non-local host needs a configured, valid proof; --skip-ownership-proof does not waive it.
+    const mutatingNeedsProof = selectsMutating && target.kind !== "local" && network !== "loopback";
+    const required = mutatingNeedsProof || proofRequired(target.kind, network, options.skipOwnershipProof === true);
     if (target.proof) {
       const token = (options.env ?? process.env)[target.proof.tokenEnv];
       if (token) proofSecrets.push(token, token.trim());
@@ -243,7 +291,9 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
       sent += result.ok ? 1 : result.requests;
       if (!result.ok) aborted = result.reason;
     } else if (required) {
-      aborted = target.kind === "production"
+      aborted = mutatingNeedsProof
+        ? `ownership proof required: mutating methods on ${target.origin} need a proof (proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }) in the targets file; --skip-ownership-proof does not waive it`
+        : target.kind === "production"
         ? "ownership proof required: a production target needs a proof (proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }) in the targets file; --skip-ownership-proof does not waive it"
         : `ownership proof required: ${target.origin} is a public ${target.kind} host. Add proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> } to its targets entry, or pass --skip-ownership-proof for this run (weaker: nothing shows you control the host)`;
     }
@@ -259,6 +309,7 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
     const evidence: NonNullable<LiveVerification["evidence"]> = {};
     const secrets = new Set<string>(proofSecrets);
     const held: Partial<Record<"baseline" | "attack" | "control", boolean>> = {};
+    const audit: MutationAudit[] = [];
     let requests = 0;
     try {
       for (const step of steps) {
@@ -287,6 +338,8 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
         let body = "";
         try {
           response = await fetcher!(dest, { method: step.request.method, headers, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+          // Audit trail for state-changing requests: method, host, path without the query, status. Never body or headers.
+          if (isMutatingReplayMethod(step.request.method)) audit.push({ at: options.now().toISOString(), method: step.request.method, host: dest.host, path: dest.pathname, status: response.status });
           body = step.request.method === "HEAD" ? "" : await response.text();
         } catch (error) {
           if (error instanceof ProbeScopeError) throw new Blocked(error.message);
@@ -303,13 +356,13 @@ export async function runLiveVerification(candidates: LiveCandidate[], options: 
     } catch (error) {
       if (!(error instanceof Blocked)) throw error;
       if (error.fatal) aborted = error.message;
-      finish(candidate, "blocked", error.message, requests, evidence);
+      finish(candidate, "blocked", error.message, requests, evidence, audit);
       continue;
     }
-    if (!held.attack) finish(candidate, "not-reproduced", `the attack request returned ${evidence.attackStatus} and the expected match did not hold; the preview may lack the data, auth or config`, requests, evidence);
-    else if (held.baseline) finish(candidate, "not-reproduced", "the expected match also holds on the baseline request, so it does not show the finding", requests, evidence);
-    else if (held.control) finish(candidate, "not-reproduced", "the expected match also holds on the control request, so it does not show the finding", requests, evidence);
-    else finish(candidate, "confirmed", `the expected match held on the attack request${candidate.recipe.control ? " and not on the control" : ""}${candidate.recipe.baseline ? " or the baseline" : ""}`, requests, evidence);
+    if (!held.attack) finish(candidate, "not-reproduced", `the attack request returned ${evidence.attackStatus} and the expected match did not hold; the preview may lack the data, auth or config`, requests, evidence, audit);
+    else if (held.baseline) finish(candidate, "not-reproduced", "the expected match also holds on the baseline request, so it does not show the finding", requests, evidence, audit);
+    else if (held.control) finish(candidate, "not-reproduced", "the expected match also holds on the control request, so it does not show the finding", requests, evidence, audit);
+    else finish(candidate, "confirmed", `the expected match held on the attack request${candidate.recipe.control ? " and not on the control" : ""}${candidate.recipe.baseline ? " or the baseline" : ""}`, requests, evidence, audit);
   }
   return { mode: "live", target: target.origin, kind: target.kind, selected: candidates.length, requestsSent: sent, requestBudget: target.requestBudget, counts, items };
 }

@@ -1,8 +1,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { validateReplayRecipe, type FindingLiveVerification, type ReplayRecipe } from "@0/engine/storage";
-import { parseTargets } from "../../live-verify.js";
+import { parseFindingLiveVerification, validateReplayRecipe, type FindingLiveVerification, type ReplayRecipe } from "@0/engine/storage";
+import { authorizeMutatingReplay, parseTargets, type LiveTarget } from "../../live-verify.js";
 import { runVerifyLive, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
 
 let server: Server;
@@ -33,7 +33,7 @@ const cand = (id: string, live?: FindingLiveVerification): VerifyCandidate => ({
   scanId: "s1", status: "discovered", triage: "new", timestamp: 1, ...(live ? { live } : {}),
 });
 
-function harness(candidates: VerifyCandidate[], extra: { targets?: string; env?: NodeJS.ProcessEnv; files?: Record<string, string>; resolve?: VerifyDeps["liveResolve"] } = {}) {
+function harness(candidates: VerifyCandidate[], extra: { targets?: string; env?: NodeJS.ProcessEnv; files?: Record<string, string>; resolve?: VerifyDeps["liveResolve"]; transport?: VerifyDeps["liveTransport"] } = {}) {
   const saved: Array<[string, FindingLiveVerification]> = [];
   const sleeps: number[] = [];
   const deps = {
@@ -41,7 +41,7 @@ function harness(candidates: VerifyCandidate[], extra: { targets?: string; env?:
     loadCandidates: () => candidates, save: () => { throw new Error("the static verdict must not be written"); },
     saveLive: (c: VerifyCandidate, patch: FindingLiveVerification) => { saved.push([c.id, patch]); },
     readText: (path: string) => { const files: Record<string, string> = { "targets.yaml": extra.targets ?? targetsFile(), ...extra.files }; if (!(path in files)) throw new Error("ENOENT"); return files[path]!; },
-    now: () => new Date("2026-11-30T00:00:00Z"), ...(extra.env ? { env: extra.env } : {}), ...(extra.resolve ? { liveResolve: extra.resolve } : {}),
+    now: () => new Date("2026-11-30T00:00:00Z"), ...(extra.env ? { env: extra.env } : {}), ...(extra.resolve ? { liveResolve: extra.resolve } : {}), ...(extra.transport ? { liveTransport: extra.transport } : {}),
   } as unknown as VerifyDeps;
   return { deps, saved, sleeps };
 }
@@ -124,11 +124,34 @@ describe("findings verify --live", () => {
     expect(report.counts.confirmed).toBe(1);
     await expect(runVerifyLive(["a"], options(), harness([cand("a")]).deps)).rejects.toThrow(/no replay recipe/);
     const before = hits.length;
-    for (const bad of [{ method: "POST" }, { path: "http://evil.test/x" }, { path: "//evil.test/x" }, { headers: { "X-A": "v\r\nX-B: 1" } }, { headers: { Host: "evil.test" } }, { path: `/${"a".repeat(3000)}` }, { headers: { "X-A": "a".repeat(2000) } }, { extra: 1 }]) {
+    for (const bad of [{ path: "http://evil.test/x" }, { path: "//evil.test/x" }, { headers: { "X-A": "v\r\nX-B: 1" } }, { headers: { Host: "evil.test" } }, { path: `/${"a".repeat(3000)}` }, { headers: { "X-A": "a".repeat(2000) } }, { extra: 1 }]) {
       const files = { "r.json": JSON.stringify({ ...JSON.parse(good), ...bad }) };
       await expect(runVerifyLive(["a"], options({ recipe: "r.json" }), harness([cand("a")], { files }).deps)).rejects.toThrow(/Invalid replay recipe|Unrecognized|unknown/i);
     }
     expect(hits.length).toBe(before);
+  });
+
+  it("refuses a mutating recipe by default, refuses when the guard fails, and allows it only with --allow-mutating on a preview or local target", async () => {
+    const host = new URL(origin).host;
+    const post = cand("a", { recipe: recipe({ method: "POST", path: "/vuln", control: { method: "GET", path: "/safe" } }) });
+    const before = hits.length;
+    await expect(runVerifyLive([], options(), harness([post]).deps)).rejects.toThrow(/mutating method POST|--allow-mutating/);
+    await expect(runVerifyLive([], options({ allowMutating: "wrong.example" }), harness([post]).deps)).rejects.toThrow(/exactly the host/);
+    const staging = harness([post], { targets: `targets:\n  - origin: ${origin}\n    kind: staging\n` });
+    await expect(runVerifyLive([], options({ allowMutating: host }), staging.deps)).rejects.toThrow(/not allowed on a staging/);
+    const production = harness([post], { targets: `targets:\n  - origin: ${origin}\n    kind: production\n` });
+    await expect(runVerifyLive([], options({ allowProduction: host, allowMutating: host }), production.deps)).rejects.toThrow(/not allowed on a production/);
+    expect(hits.length).toBe(before);
+
+    const allowed = harness([post]);
+    const report = await runVerifyLive([], options({ allowMutating: host }), allowed.deps);
+    expect(report.counts.confirmed).toBe(1);
+    expect(hits.slice(before)).toEqual(["POST /vuln", "GET /safe"]);
+
+    // Safe methods stay unchanged: no --allow-mutating, GET still confirms.
+    const safe = harness([cand("b", { recipe: recipe() })]);
+    expect((await runVerifyLive([], options(), safe.deps)).counts.confirmed).toBe(1);
+    expect(hits.slice(-2)).toEqual(["GET /vuln?x=1", "GET /safe"]);
   });
 });
 
@@ -222,12 +245,25 @@ describe("live verification safety", () => {
 });
 
 describe("recipe and targets validation", () => {
-  it("accepts only GET, HEAD and OPTIONS and a relative path", () => {
-    for (const method of ["GET", "HEAD", "OPTIONS"]) expect(validateReplayRecipe({ method, path: "/a", expect: { type: "status", equals: 200 } }).method).toBe(method);
-    for (const method of ["POST", "PUT", "PATCH", "DELETE", "get"]) expect(() => validateReplayRecipe({ method, path: "/a", expect: { type: "status", equals: 200 } })).toThrow(/method/);
+  it("accepts safe and mutating methods and a relative path, and refuses unknown methods", () => {
+    for (const method of ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]) expect(validateReplayRecipe({ method, path: "/a", expect: { type: "status", equals: 200 } }).method).toBe(method);
+    for (const method of ["get", "TRACE", "CONNECT"]) expect(() => validateReplayRecipe({ method, path: "/a", expect: { type: "status", equals: 200 } })).toThrow(/method/);
     expect(() => validateReplayRecipe({ path: "/a b", expect: { type: "status", equals: 200 } })).toThrow(/whitespace/);
     expect(() => validateReplayRecipe({ path: "/a", expect: { type: "script", code: "x" } })).toThrow();
     expect(() => validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 }, baseline: { path: "http://x" } })).toThrow(/baseline/);
+  });
+
+  it("authorises mutating methods only with the typed host on a preview or local target", () => {
+    const recipe = validateReplayRecipe({ method: "DELETE", path: "/a", expect: { type: "status", equals: 200 } });
+    const local: LiveTarget = { origin: "http://127.0.0.1:9", kind: "local", rateLimit: 5, requestBudget: 10 };
+    const preview: LiveTarget = { origin: "https://pr-1.preview.test", kind: "preview", rateLimit: 5, requestBudget: 10 };
+    const staging: LiveTarget = { origin: "https://stage.example.test", kind: "staging", rateLimit: 5, requestBudget: 10 };
+    expect(authorizeMutatingReplay([recipe], local)).toMatchObject({ ok: false });
+    expect(authorizeMutatingReplay([recipe], local, "127.0.0.1:9")).toEqual({ ok: true });
+    expect(authorizeMutatingReplay([recipe], preview, "pr-1.preview.test")).toEqual({ ok: true });
+    expect(authorizeMutatingReplay([recipe], staging, "stage.example.test").ok).toBe(false);
+    expect(authorizeMutatingReplay([validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 } })], local)).toEqual({ ok: true });
+    expect(authorizeMutatingReplay([validateReplayRecipe({ path: "/a", expect: { type: "status", equals: 200 } })], local, "127.0.0.1:9").ok).toBe(false);
   });
 
   it("parses a targets file strictly", () => {
@@ -280,5 +316,69 @@ describe("live verification never leaves a finding row except as the redacted vi
     const finding = findingFromRow({ id: "f1", templateId: "t", title: "t", description: "d", severity: "high", category: "c", status: "open", timestamp: 1, evidenceRequest: "", evidenceResponse: "", liveVerification: stored } as never);
     expect(leaks(JSON.stringify(finding))).toEqual([]);
     expect(JSON.stringify(finding)).not.toContain("liveVerification");
+  });
+});
+
+describe("live verification: mutating methods on a non-local host", () => {
+  const host = "pr-1.preview.test";
+  const resolve = async () => ["93.184.216.34"];
+  const proofTargets = `targets:\n  - origin: https://${host}\n    kind: preview\n    proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_PR1 }\n`;
+  const noProofTargets = `targets:\n  - origin: https://${host}\n    kind: preview\n`;
+  const env = { ZERO_LIVE_PROOF_PR1: "proof-token-abcdef123456" };
+  const post = () => cand("a", { recipe: recipe({ method: "POST", path: "/vuln?apikey=sekrit-query-1234", expect: { type: "status", equals: 201 }, control: undefined }) });
+  // A fake transport: nothing leaves the machine. It records what would have been sent.
+  const fake = () => {
+    const sent: string[] = [];
+    const transport: VerifyDeps["liveTransport"] = () => (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(String(input));
+      sent.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`);
+      if (url.pathname === "/.well-known/0security-live-verify.txt") return new Response(env.ZERO_LIVE_PROOF_PR1);
+      return new Response("created", { status: 201 });
+    }) as typeof fetch;
+    return { sent, transport };
+  };
+  const opts = (extra: Partial<VerifyOptions> = {}) => options({ live: `https://${host}`, acknowledgeHost: host, allowMutating: host, ...extra });
+
+  it("refuses without a proof entry, even with --skip-ownership-proof, and sends nothing", async () => {
+    const t = fake();
+    for (const skipOwnershipProof of [false, true]) {
+      const h = harness([post()], { targets: noProofTargets, resolve, transport: t.transport, env });
+      const report = await runVerifyLive([], opts({ skipOwnershipProof }), h.deps);
+      expect(report.items[0]).toMatchObject({ verdict: "blocked", requests: 0 });
+      expect(report.items[0]!.reason).toMatch(/mutating methods.*need a proof.*does not waive/);
+    }
+    expect(t.sent).toEqual([]);
+  });
+
+  it("refuses when the configured proof is wrong, and still sends no mutating request", async () => {
+    const sent: string[] = [];
+    const transport: VerifyDeps["liveTransport"] = () => (async (input: string | URL | Request, init?: RequestInit) => { sent.push(`${init?.method} ${new URL(String(input)).pathname}`); return new Response("not the token"); }) as typeof fetch;
+    const report = await runVerifyLive([], opts({ skipOwnershipProof: true }), harness([post()], { targets: proofTargets, resolve, transport, env }).deps);
+    expect(report.items[0]!.verdict).toBe("blocked");
+    expect(sent.every(line => line.startsWith("GET /.well-known"))).toBe(true);
+  });
+
+  it("allows it with a valid proof and records an audit entry without body, headers or query", async () => {
+    const t = fake();
+    const h = harness([post()], { targets: proofTargets, resolve, transport: t.transport, env: { ...env, ZERO_LIVE_TOKEN: "Bearer live-secret-token" } });
+    const withAuth = cand("a", { recipe: recipe({ method: "POST", path: "/vuln?apikey=sekrit-query-1234", expect: { type: "status", equals: 201 }, control: undefined, headers: { Authorization: "$ZERO_LIVE_TOKEN" } }) });
+    const h2 = harness([withAuth], { targets: proofTargets, resolve, transport: t.transport, env: { ...env, ZERO_LIVE_TOKEN: "Bearer live-secret-token" } });
+    expect((await runVerifyLive([], opts(), h.deps)).counts.confirmed).toBe(1);
+    expect((await runVerifyLive([], opts(), h2.deps)).counts.confirmed).toBe(1);
+    expect(t.sent).toContain("POST /vuln?apikey=sekrit-query-1234");
+    const live = h2.saved[0]![1].live!;
+    expect(live.mutations).toEqual([{ at: "2026-11-30T00:00:00.000Z", method: "POST", host, path: "/vuln", status: 201 }]);
+    const stored = JSON.stringify(h2.saved);
+    for (const secret of ["sekrit-query-1234", "live-secret-token", "proof-token-abcdef123456"]) expect(stored).not.toContain(secret);
+    // The stored record survives a round trip through the storage parser.
+    expect(parseFindingLiveVerification(JSON.stringify(h2.saved[0]![1]))?.live?.mutations).toHaveLength(1);
+  });
+
+  it("does not require a proof on a loopback target, and safe methods write no audit entry", async () => {
+    const h = harness([cand("a", { recipe: recipe({ method: "POST", path: "/vuln", control: { method: "GET", path: "/safe" } }) })]);
+    expect((await runVerifyLive([], options({ allowMutating: new URL(origin).host }), h.deps)).counts.confirmed).toBe(1);
+    const safe = harness([cand("b", { recipe: recipe() })]);
+    await runVerifyLive([], options(), safe.deps);
+    expect(safe.saved[0]![1].live).not.toHaveProperty("mutations");
   });
 });

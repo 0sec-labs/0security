@@ -50,7 +50,13 @@ export {
   type CredentialKindDB,
 } from "./schema.js";
 export { MODEL_VERDICTS, MODEL_VERDICT_CONFIDENCES, type ModelVerdictConfidence, parseFindingModelVerification, type FindingModelVerification, type ModelVerdict } from "./finding-helpers.js";
-export { LIVE_VERDICTS, REPLAY_METHODS, RecipeError, validateReplayRecipe, headerEnvNames, expandHeaderValue, parseFindingLiveVerification, type FindingLiveVerification, type LiveVerdict, type LiveVerification, type ReplayRecipe, type ReplayRequest, type ReplayMatcher } from "./live-verification.js";
+export {
+  LIVE_VERDICTS, SAFE_REPLAY_METHODS, MUTATING_REPLAY_METHODS, REPLAY_METHODS,
+  RecipeError, validateReplayRecipe, headerEnvNames, expandHeaderValue, parseFindingLiveVerification,
+  isMutatingReplayMethod, recipeMethods, recipeUsesMutatingMethod,
+  type FindingLiveVerification, type MutationAudit, type LiveVerdict, type LiveVerification, type ReplayRecipe, type ReplayRequest, type ReplayMatcher,
+  type SafeReplayMethod, type MutatingReplayMethod, type ReplayMethod,
+} from "./live-verification.js";
 export type {
   FindingReviewAnnotation,
   PersistedFindingReviewFields,
