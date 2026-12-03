@@ -1,17 +1,17 @@
 {
   "aggregate": {
-    "false_positive": 34,
-    "labeled": 55,
-    "reviewed": 55,
-    "reviewed_noise_rate": 0.6182,
-    "reviewed_precision": 0.3818,
-    "total": 55,
+    "false_positive": 31,
+    "labeled": 52,
+    "reviewed": 52,
+    "reviewed_noise_rate": 0.5962,
+    "reviewed_precision": 0.4038,
+    "total": 52,
     "true_positive": 21,
     "unsure": 0
   },
   "evaluator_digest": "sha256:d741263b746f128c70f6ebb901b42e8d034d1c3c2d968e1df5d28736d4fb6efc",
   "generated_by": "benchmarks/precision/precision.py",
-  "negative_control_corpus_digest": "sha256:05da1b9f9dc946994550f365f01917463f073d202762b0cbcf1d2df152861824",
+  "negative_control_corpus_digest": "sha256:fe0af0abefd9d6ef90fc4f0e990706230d721561ad592577f73fef341d9993ff",
   "repos": {
     "echo": {
       "false_positive": 2,
@@ -64,12 +64,12 @@
       "unsure": 0
     },
     "owasp-benchmark-java": {
-      "false_positive": 14,
-      "labeled": 14,
-      "reviewed": 14,
+      "false_positive": 11,
+      "labeled": 11,
+      "reviewed": 11,
       "reviewed_noise_rate": 1.0,
       "reviewed_precision": 0.0,
-      "total": 14,
+      "total": 11,
       "true_positive": 0,
       "unsure": 0
     }
@@ -126,12 +126,12 @@
       "unsure": 0
     },
     "java/no-path-traversal": {
-      "false_positive": 12,
-      "labeled": 12,
-      "reviewed": 12,
+      "false_positive": 8,
+      "labeled": 8,
+      "reviewed": 8,
       "reviewed_noise_rate": 1.0,
       "reviewed_precision": 0.0,
-      "total": 12,
+      "total": 8,
       "true_positive": 0,
       "unsure": 0
     },
@@ -142,6 +142,16 @@
       "reviewed_noise_rate": 1.0,
       "reviewed_precision": 0.0,
       "total": 2,
+      "true_positive": 0,
+      "unsure": 0
+    },
+    "java/no-xxe": {
+      "false_positive": 1,
+      "labeled": 1,
+      "reviewed": 1,
+      "reviewed_noise_rate": 1.0,
+      "reviewed_precision": 0.0,
+      "total": 1,
       "true_positive": 0,
       "unsure": 0
     },
