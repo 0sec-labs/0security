@@ -8,6 +8,7 @@ import test from "node:test";
 
 const script = join(import.meta.dirname, "stage-release-assets.sh");
 const platforms = ["darwin-arm64", "linux-x64", "linux-arm64", "windows-x64.exe"];
+const ciScripts = ["install.sh", "0-ci-scan.sh", "0-ci-publish.sh"];
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
 function staged(skip, skipFox) {
@@ -23,15 +24,30 @@ test("each binary is copied to the 0security name and checksums.txt lists both s
     const run = spawnSync("bash", [script, dir], { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     const names = platforms.flatMap((p) => [`0-${p}`, `0security-${p}`, `foxguard-${p}`]);
-    assert.deepEqual(readdirSync(dir).sort(), [...names, "checksums.txt"].sort());
+    assert.deepEqual(readdirSync(dir).sort(), [...names, ...ciScripts, "checksums.txt"].sort());
     const lines = readFileSync(join(dir, "checksums.txt"), "utf8").trim().split("\n");
-    assert.equal(lines.length, names.length); // one checksum line per staged binary
+    assert.equal(lines.length, names.length + ciScripts.length);
     for (const p of platforms) {
       const oldBytes = readFileSync(join(dir, `0-${p}`));
       assert.deepEqual(readFileSync(join(dir, `0security-${p}`)), oldBytes);
       for (const name of [`0-${p}`, `0security-${p}`]) {
         assert.ok(lines.some((l) => l.startsWith(`${sha(oldBytes)} `) && l.endsWith(` ${name}`)), name);
       }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the release manifest includes the checksums of the CI scripts from the checkout", () => {
+  const dir = staged();
+  try {
+    const run = spawnSync("bash", [script, dir], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    const lines = readFileSync(join(dir, "checksums.txt"), "utf8").trim().split("\n");
+    for (const name of ciScripts) {
+      const source = join(import.meta.dirname, "..", name === "install.sh" ? "" : "ci/scripts", name);
+      const bytes = readFileSync(source);
+      assert.deepEqual(readFileSync(join(dir, name)), bytes);
+      assert.ok(lines.includes(`${sha(bytes)}  ${name}`), name);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

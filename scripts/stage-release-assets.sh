@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage the release binaries and write checksums.txt.
+# Stage the release binaries and CI scripts and write checksums.txt.
 #
 # Usage: scripts/stage-release-assets.sh <dir>
 #
@@ -8,11 +8,12 @@
 # rebuilt, to 0security-<platform> so both names carry identical bytes. The old
 # 0-<platform> names stay published because installed copies update through them.
 # checksums.txt covers every name in both sets and every foxguard binary, so one
-# attested manifest verifies everything the installer fetches. Fails if a binary
-# is missing.
+# attested manifest verifies everything the installer fetches. It also covers the
+# installer and the two scripts downloaded by the CI templates.
 set -euo pipefail
 
 dir="${1:?usage: stage-release-assets.sh <dir>}"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PLATFORMS="darwin-arm64 linux-x64 linux-arm64 windows-x64.exe"
 
 if command -v sha256sum >/dev/null 2>&1; then
@@ -31,4 +32,6 @@ for p in $PLATFORMS; do
   fox+=("foxguard-$p")
   new+=("0security-$p")
 done
+cp "$root/install.sh" "$root/ci/scripts/0-ci-scan.sh" "$root/ci/scripts/0-ci-publish.sh" .
 sum "${old[@]}" "${new[@]}" "${fox[@]}" > checksums.txt
+sum install.sh 0-ci-scan.sh 0-ci-publish.sh >> checksums.txt

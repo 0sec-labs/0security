@@ -40,6 +40,8 @@ on:
       - "scripts/bundle-cli.mjs"
       - "scripts/ensure-rust.sh"
       - "scripts/stage-release-assets.sh"
+      - "ci/scripts/0-ci-scan.sh"
+      - "ci/scripts/0-ci-publish.sh"
       - "install.sh"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -217,7 +219,7 @@ jobs:
           bash scripts/stage-release-assets.sh dist-bin
           cat dist-bin/checksums.txt
           (cd dist-bin && sha256sum --check checksums.txt)
-          test "$(wc -l < dist-bin/checksums.txt)" -eq 12
+          test "$(wc -l < dist-bin/checksums.txt)" -eq 15
           for p in darwin-arm64 linux-x64 linux-arm64 windows-x64.exe; do
             cmp "dist-bin/0-$p" "dist-bin/0security-$p"
             grep -q " foxguard-$p\$" dist-bin/checksums.txt
@@ -271,7 +273,7 @@ jobs:
           bash src/scripts/stage-release-assets.sh dist-bin
           cat dist-bin/checksums.txt
           (cd dist-bin && sha256sum --check checksums.txt)
-          test "$(wc -l < dist-bin/checksums.txt)" -eq 12
+          test "$(wc -l < dist-bin/checksums.txt)" -eq 15
       - name: Generate release notes from docs/CHANGELOG.md
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
@@ -309,11 +311,14 @@ jobs:
             dist-bin/foxguard-linux-x64
             dist-bin/foxguard-linux-arm64
             dist-bin/foxguard-windows-x64.exe
+            dist-bin/install.sh
+            dist-bin/0-ci-scan.sh
+            dist-bin/0-ci-publish.sh
             dist-bin/checksums.txt
             dist-bin/0-sbom.cdx.json
       # Keyless Sigstore signatures with the workflow's OIDC identity: no signing
       # key or secret exists. The signature covers checksums.txt, which lists every
-      # binary's SHA-256, and the SBOM. Each .sigstore.json bundle holds the
+      # binary and CI script by SHA-256, and the SBOM. Each .sigstore.json bundle holds the
       # signature, the short-lived certificate and the transparency-log proof.
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -341,6 +346,9 @@ jobs:
             dist-bin/foxguard-linux-x64
             dist-bin/foxguard-linux-arm64
             dist-bin/foxguard-windows-x64.exe
+            dist-bin/install.sh
+            dist-bin/0-ci-scan.sh
+            dist-bin/0-ci-publish.sh
             dist-bin/checksums.txt
             dist-bin/0-sbom.cdx.json
             dist-bin/checksums.txt.sigstore.json
