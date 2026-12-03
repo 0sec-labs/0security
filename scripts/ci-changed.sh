@@ -8,6 +8,7 @@
 #   docker   Docker image + server-mode smoke
 #   deps     dependency manifests changed (advisory audit)
 #   rust     crates/, the Cargo workspace or the Rust toolchain pin changed (Foxguard tests)
+#   netns    the sandbox / egress-netns code or its tests changed (live Linux namespace job)
 #
 # Safe by construction: on tags, for new branches (no base), when the
 # diff cannot be computed, or when the workflow itself changed, everything runs.
@@ -15,7 +16,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps rust"
+KEYS="code engine docs docker deps rust netns"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -48,6 +49,9 @@ while IFS= read -r f; do
   case "$f" in
     crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;
     scripts/bench/compare/owasp-guard.*|scripts/bench/compare/score.mjs|scripts/bench/compare/normalize.mjs|scripts/bench/compare/datasets.mjs) rust=true ;;  # the OWASP precision guard runs in the rust group
+  esac
+  case "$f" in
+    packages/engine/src/sandbox/*|packages/engine/src/plugins/extensions/*|scripts/ci-netns-live.sh) netns=true ;;
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;

@@ -77,9 +77,9 @@ const push = (job, s, env) => {
   seen.add(s.run);
   out.push({ job, name: s.name, run: s.run, env: { ...env, ...(s.env || {}) } });
 };
-// `changes` (path selection) and `verify` (aggregate) have nothing to replay; `foxguard` and `rust` build Rust.
+// `changes` (path selection) and `verify` (aggregate) have nothing to replay; `foxguard` and `rust` build Rust; `netns-live` changes host namespaces and iptables with sudo (hosted runners only).
 for (const [jobName, job] of Object.entries(doc.jobs)) {
-  if (jobName === "changes" || jobName === "verify" || jobName === "foxguard" || jobName === "rust") continue;
+  if (jobName === "changes" || jobName === "verify" || jobName === "foxguard" || jobName === "rust" || jobName === "netns-live") continue;
   for (const s of job.steps || []) {
     if (s.uses && s.uses.startsWith("./")) {          // local composite action
       const action = parse(fs.readFileSync(s.uses.replace(/\/?$/, "/") + "action.yml", "utf8"));
