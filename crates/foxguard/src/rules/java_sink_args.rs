@@ -219,12 +219,12 @@ fn derived_from_fixed_local(arg: tree_sitter::Node, src: &str, types: &Types) ->
     let root = leftmost_root(arg);
     root.kind() == "identifier"
         && types
-            .get(&src[root.byte_range()])
-            .is_some_and(|t| is_location_type(t))
+            .get_at(root, &src[root.byte_range()])
+            .is_some_and(is_location_type)
         && is_fixed_local(root, src)
 }
 
-type Types = std::collections::HashMap<String, String>;
+type Types = crate::rules::java::DeclaredTypes;
 
 /// The argument of `new URL(..)` that can redirect the request, if any. In
 /// `new URL(context, spec)` both decide the host: an absolute `spec` replaces
@@ -252,7 +252,7 @@ pub(crate) fn writer_reaches_response(
     receiver: tree_sitter::Node,
     src: &str,
     root: tree_sitter::Node,
-    types: &std::collections::HashMap<String, String>,
+    types: &crate::rules::java::DeclaredTypes,
 ) -> bool {
     let text = &src[receiver.byte_range()];
     if text.contains("response")
@@ -265,7 +265,7 @@ pub(crate) fn writer_reaches_response(
     if receiver.kind() != "identifier" {
         return false;
     }
-    let ty = types.get(text).map(String::as_str);
+    let ty = types.get_at(receiver, text);
     if ty == Some("JspWriter") {
         return true;
     }
@@ -315,7 +315,7 @@ pub(crate) fn writer_reaches_response(
 pub(crate) fn is_digits_only_call(
     node: tree_sitter::Node,
     src: &str,
-    types: &std::collections::HashMap<String, String>,
+    types: &crate::rules::java::DeclaredTypes,
 ) -> bool {
     let name = node
         .child_by_field_name("name")
@@ -361,8 +361,8 @@ pub(crate) fn is_digits_only_call(
             o.kind() == "identifier"
                 && declared_once(o, src)
                 && types
-                    .get(&src[o.byte_range()])
-                    .is_some_and(|t| COUNTED.contains(&t.as_str()))
+                    .get_at(o, &src[o.byte_range()])
+                    .is_some_and(|t| COUNTED.contains(&t))
         })
 }
 

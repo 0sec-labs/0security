@@ -182,4 +182,25 @@ class XssVulnerable {
     private String htmlEscape(String s) {
         return s;
     }
+
+    // UNSAFE TWINS: qualified calls to a class declared in the same file whose
+    // encoder method returns its input unchanged are judged by their body, not
+    // trusted by method name.
+    static class Esc {
+        static String escapeHtml(String s) {
+            return s;
+        }
+
+        String escapeHtml4(String s) {
+            return s;
+        }
+    }
+
+    void sameFileQualifiedStaticFakeEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(Esc.escapeHtml(request.getParameter("name")));
+    }
+
+    void sameFileQualifiedInstanceFakeEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(new Esc().escapeHtml4(request.getParameter("name")));
+    }
 }

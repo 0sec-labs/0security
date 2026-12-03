@@ -260,4 +260,24 @@ class Streams {
         yaml = new Yaml();
         return yaml.load(text); // FLAG
     }
+
+    Object readUnsharedLocal(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        return ois.readUnshared(); // FLAG
+    }
+
+    Object readUnsharedInline(InputStream in) throws Exception {
+        return new ObjectInputStream(in).readUnshared(); // FLAG
+    }
+
+    // Same-name local in a later method must not overwrite this method's declared type.
+    Object scopedTypeFirst(InputStream in) throws Exception {
+        ObjectInputStream stream = new ObjectInputStream(in);
+        return stream.readObject(); // FLAG
+    }
+
+    String scopedTypeLaterShadow() {
+        String stream = "safe";
+        return stream;
+    }
 }

@@ -13,12 +13,10 @@
 use tree_sitter::Node;
 
 use crate::rules::common::make_finding;
-use crate::rules::java::collect_declared_types;
+use crate::rules::java::{collect_declared_types, DeclaredTypes};
 use crate::rules::java_primitives::{args_of, enclosing_scope, simple_name, text, walk};
 use crate::rules::Rule;
 use crate::{Finding, Language, Severity};
-
-type DeclaredTypes = std::collections::HashMap<String, String>;
 
 // ─── Shared object-tracking engine ───────────────────────────────────────────
 
@@ -63,6 +61,13 @@ impl Acc<'_> {
 /// it: `f.newSAXParser().getXMLReader()` gives (`f`, [`getXMLReader`,
 /// `newSAXParser`]). A `this.x` or `Type.x` field access gives `x`.
 pub(super) fn chain_root<'a>(start: Node<'_>, src: &'a str) -> Option<(String, Vec<&'a str>)> {
+    chain_root_with_node(start, src).map(|(root, names, _)| (root, names))
+}
+
+fn chain_root_with_node<'t, 'a>(
+    start: Node<'t>,
+    src: &'a str,
+) -> Option<(String, Vec<&'a str>, Node<'t>)> {
     let mut names = Vec::new();
     let mut n = start;
     loop {
@@ -73,11 +78,12 @@ pub(super) fn chain_root<'a>(start: Node<'_>, src: &'a str) -> Option<(String, V
                 names.push(text(n.child_by_field_name("name")?, src));
                 n = n.child_by_field_name("object")?;
             }
-            "identifier" => return Some((text(n, src).to_string(), names)),
+            "identifier" => return Some((text(n, src).to_string(), names, n)),
             "field_access" => {
                 return Some((
                     text(n.child_by_field_name("field")?, src).to_string(),
                     names,
+                    n,
                 ))
             }
             _ => return None,
@@ -496,13 +502,13 @@ fn is_request_derived(
                 .map(|n| text(n, src))
                 .unwrap_or("");
             if REQUEST_READERS.contains(&name) {
-                if let Some((root, _)) = node
+                if let Some((root, _, root_node)) = node
                     .child_by_field_name("object")
-                    .and_then(|o| chain_root(o, src))
+                    .and_then(|o| chain_root_with_node(o, src))
                 {
                     if types
-                        .get(&root)
-                        .is_some_and(|t| REQUEST_TYPES.contains(&t.as_str()))
+                        .get_at(root_node, &root)
+                        .is_some_and(|t| REQUEST_TYPES.contains(&t))
                     {
                         return true;
                     }
@@ -512,8 +518,8 @@ fn is_request_derived(
         "identifier" => {
             let name = text(node, src);
             if types
-                .get(name)
-                .is_some_and(|t| REQUEST_TYPES.contains(&t.as_str()))
+                .get_at(node, name)
+                .is_some_and(|t| REQUEST_TYPES.contains(&t))
             {
                 return true;
             }
@@ -596,8 +602,8 @@ fn unmarshal_findings(
         let obj_text = text(obj, src);
         let is_jaxb_static = simple_name(obj_text) == "JAXB";
         let is_unmarshaller = obj_text.contains("createUnmarshaller")
-            || chain_root(obj, src)
-                .and_then(|(r, _)| types.get(&r).cloned())
+            || chain_root_with_node(obj, src)
+                .and_then(|(r, _, root_node)| types.get_at(root_node, &r))
                 .is_some_and(|t| t == "Unmarshaller");
         if !is_jaxb_static && !is_unmarshaller {
             return;
@@ -609,8 +615,8 @@ fn unmarshal_findings(
                 .child_by_field_name("type")
                 .is_some_and(|t| RAW_SOURCES.contains(&simple_name(text(t, src)))),
             "identifier" => types
-                .get(text(*first, src))
-                .is_some_and(|t| RAW_SOURCES.contains(&t.as_str())),
+                .get_at(*first, text(*first, src))
+                .is_some_and(|t| RAW_SOURCES.contains(&t)),
             "method_invocation" => first.child_by_field_name("name").is_some_and(|m| {
                 matches!(text(m, src), "getInputStream" | "getReader" | "openStream")
             }),

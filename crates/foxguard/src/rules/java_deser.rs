@@ -200,7 +200,7 @@ impl Rule for InsecureDeserializerConfig {
                         let on_kryo = node.child_by_field_name("object").is_some_and(|o| {
                             let ot = text(o, src);
                             ot.to_ascii_lowercase().contains("kryo")
-                                || types.get(ot).is_some_and(|t| t == "Kryo")
+                                || types.get_at(o, ot).is_some_and(|t| t == "Kryo")
                         });
                         if false_arg && on_kryo {
                             findings.push(self.finding(
@@ -581,7 +581,7 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
     }
     // `accept(..)` is an allowlist only on a commons-io validating stream.
     let validating = collect_declared_types(root, src)
-        .get(name)
+        .get_at(obj, name)
         .is_some_and(|t| t == "ValidatingObjectInputStream")
         || single_initializer(scope, src, name).is_some_and(|i| {
             i.kind() == "object_creation_expression"

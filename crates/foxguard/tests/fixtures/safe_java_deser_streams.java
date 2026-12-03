@@ -101,4 +101,10 @@ class SafeStreams {
     Object yamlSafeInline(String text) {
         return new Yaml(new SafeConstructor()).load(text);
     }
+
+    Object filterSetReadUnshared(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
+        return ois.readUnshared();
+    }
 }

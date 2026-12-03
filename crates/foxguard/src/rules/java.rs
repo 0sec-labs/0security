@@ -86,50 +86,133 @@ fn has_string_concat(node: tree_sitter::Node, src: &str) -> bool {
     false
 }
 
-/// Collect a map of local-variable / parameter / field names to their declared
-/// type text (e.g. `ois` -> `ObjectInputStream`). Used to apply type-aware
-/// checks to bare identifier receivers (e.g. `ois.readObject()`).
-pub(crate) fn collect_declared_types(
-    node: tree_sitter::Node,
-    src: &str,
-) -> std::collections::HashMap<String, String> {
+/// Scoped map of declared local-variable / parameter / resource / field names
+/// to their declared type text (e.g. `ois` -> `ObjectInputStream`). Keyed by
+/// `(enclosing_scope_node_id, name)` so lookups resolve lexically at the use
+/// site instead of colliding across methods or classes.
+pub(crate) struct DeclaredTypes {
+    decls: std::collections::HashMap<(usize, String), Vec<(usize, String)>>,
+}
+
+impl DeclaredTypes {
+    /// Look up the declared type of `name` visible at `use_node`, walking
+    /// upward from innermost to outermost enclosing scope.
+    pub(crate) fn get_at(&self, use_node: tree_sitter::Node, name: &str) -> Option<&str> {
+        let use_start = use_node.start_byte();
+        let mut cur = Some(use_node);
+        while let Some(scope) = cur {
+            if let Some(entries) = self.decls.get(&(scope.id(), name.to_string())) {
+                if matches!(scope.kind(), "class_body" | "enum_body" | "interface_body") {
+                    if let Some((_, ty)) = entries.last() {
+                        return Some(ty.as_str());
+                    }
+                } else if let Some((_, ty)) = entries
+                    .iter()
+                    .rev()
+                    .find(|(decl_start, _)| *decl_start <= use_start)
+                {
+                    return Some(ty.as_str());
+                }
+            }
+            cur = scope.parent();
+        }
+        None
+    }
+}
+
+fn enclosing_decl_scope_id(mut n: tree_sitter::Node, kinds: &[&str]) -> Option<usize> {
+    while let Some(p) = n.parent() {
+        if kinds.contains(&p.kind()) {
+            return Some(p.id());
+        }
+        n = p;
+    }
+    None
+}
+
+/// Collect a lexically scoped map of local-variable / parameter / resource /
+/// field names to their declared base type text (e.g. `ois` ->
+/// `ObjectInputStream`). Used to apply type-aware checks to bare identifier
+/// receivers (e.g. `ois.readObject()`).
+pub(crate) fn collect_declared_types(node: tree_sitter::Node, src: &str) -> DeclaredTypes {
     use std::collections::HashMap;
-    let mut map: HashMap<String, String> = HashMap::new();
-    walk_tree(node, src, &mut |n, s| {
-        match n.kind() {
-            // local_variable_declaration / field_declaration both have a `type`
-            // field and one or more `variable_declarator` children with `name`.
-            "local_variable_declaration" | "field_declaration" => {
-                if let Some(type_node) = n.child_by_field_name("type") {
-                    let type_text = type_text_base(&s[type_node.byte_range()]);
-                    let mut cursor = n.walk();
-                    for child in n.children(&mut cursor) {
-                        if child.kind() == "variable_declarator" {
-                            if let Some(name_node) = child.child_by_field_name("name") {
-                                map.insert(
-                                    s[name_node.byte_range()].to_string(),
-                                    type_text.clone(),
-                                );
-                            }
+    const LOCAL_SCOPES: &[&str] = &[
+        "block",
+        "constructor_body",
+        "method_declaration",
+        "constructor_declaration",
+        "lambda_expression",
+        "switch_block",
+        "switch_rule",
+        "for_statement",
+        "enhanced_for_statement",
+        "try_statement",
+        "try_with_resources_statement",
+        "program",
+    ];
+    const FIELD_SCOPES: &[&str] = &["class_body", "enum_body", "interface_body"];
+    const PARAM_SCOPES: &[&str] = &[
+        "method_declaration",
+        "constructor_declaration",
+        "lambda_expression",
+        "catch_clause",
+    ];
+
+    let mut decls: HashMap<(usize, String), Vec<(usize, String)>> = HashMap::new();
+    walk_tree(node, src, &mut |n, s| match n.kind() {
+        "local_variable_declaration" | "field_declaration" => {
+            let scopes = if n.kind() == "field_declaration" {
+                FIELD_SCOPES
+            } else {
+                LOCAL_SCOPES
+            };
+            if let (Some(type_node), Some(scope_id)) = (
+                n.child_by_field_name("type"),
+                enclosing_decl_scope_id(n, scopes),
+            ) {
+                let type_text = type_text_base(&s[type_node.byte_range()]);
+                let mut cursor = n.walk();
+                for child in n.children(&mut cursor) {
+                    if child.kind() == "variable_declarator" {
+                        if let Some(name_node) = child.child_by_field_name("name") {
+                            decls
+                                .entry((scope_id, s[name_node.byte_range()].to_string()))
+                                .or_default()
+                                .push((child.start_byte(), type_text.clone()));
                         }
                     }
                 }
             }
-            // formal parameters: `void m(ObjectInputStream ois)`
-            "formal_parameter" => {
-                if let (Some(type_node), Some(name_node)) =
-                    (n.child_by_field_name("type"), n.child_by_field_name("name"))
-                {
-                    map.insert(
-                        s[name_node.byte_range()].to_string(),
-                        type_text_base(&s[type_node.byte_range()]),
-                    );
-                }
-            }
-            _ => {}
         }
+        // formal parameters: `void m(ObjectInputStream ois)`
+        "formal_parameter" => {
+            if let (Some(type_node), Some(name_node), Some(scope_id)) = (
+                n.child_by_field_name("type"),
+                n.child_by_field_name("name"),
+                enclosing_decl_scope_id(n, PARAM_SCOPES),
+            ) {
+                decls
+                    .entry((scope_id, s[name_node.byte_range()].to_string()))
+                    .or_default()
+                    .push((n.start_byte(), type_text_base(&s[type_node.byte_range()])));
+            }
+        }
+        // try-with-resources: `try (ObjectInputStream ois = ...)`
+        "resource" => {
+            if let (Some(type_node), Some(name_node), Some(scope_id)) = (
+                n.child_by_field_name("type"),
+                n.child_by_field_name("name"),
+                enclosing_decl_scope_id(n, &["try_with_resources_statement"]),
+            ) {
+                decls
+                    .entry((scope_id, s[name_node.byte_range()].to_string()))
+                    .or_default()
+                    .push((n.start_byte(), type_text_base(&s[type_node.byte_range()])));
+            }
+        }
+        _ => {}
     });
-    map
+    DeclaredTypes { decls }
 }
 
 /// Normalize a declared type to its simple base name, stripping generics and
@@ -201,7 +284,7 @@ fn invokes_named_method(node: tree_sitter::Node, method: &str, src: &str) -> boo
 fn chain_root_is_http_security(
     node: tree_sitter::Node,
     src: &str,
-    declared_types: &std::collections::HashMap<String, String>,
+    declared_types: &DeclaredTypes,
 ) -> bool {
     // Descend through `object` fields to the base receiver.
     let mut current = node;
@@ -214,7 +297,7 @@ fn chain_root_is_http_security(
     }
     // Bare identifier root: check declared type and conventional names.
     if current.kind() == "identifier" {
-        if let Some(ty) = declared_types.get(root_text) {
+        if let Some(ty) = declared_types.get_at(current, root_text) {
             if ty == "HttpSecurity" {
                 return true;
             }
@@ -457,8 +540,9 @@ impl_rule! {
                 if let Some(name) = node.child_by_field_name("name") {
                     let name_text = &src[name.byte_range()];
 
-                    // ObjectInputStream.readObject() or XMLDecoder.readObject()
-                    if name_text == "readObject" {
+                    // ObjectInputStream.readObject()/readUnshared() or XMLDecoder.readObject()
+                    if matches!(name_text, "readObject" | "readUnshared") {
+                        let allow_xml_decoder = name_text == "readObject";
                         if let Some(obj) = node.child_by_field_name("object") {
                             let obj_text = &src[obj.byte_range()];
                             // Receiver references the dangerous type directly (e.g.
@@ -467,12 +551,12 @@ impl_rule! {
                             // identifier whose declared type is one of the unsafe
                             // deserialization classes.
                             let receiver_is_unsafe = obj_text.contains("ObjectInputStream")
-                                || obj_text.contains("XMLDecoder")
+                                || (allow_xml_decoder && obj_text.contains("XMLDecoder"))
                                 || declared_types
-                                    .get(obj_text)
+                                    .get_at(obj, obj_text)
                                     .map(|ty| {
                                         ty == "ObjectInputStream"
-                                            || ty == "XMLDecoder"
+                                            || (allow_xml_decoder && ty == "XMLDecoder")
                                             || java_deser::is_same_file_ois_subclass(
                                                 tree.root_node(),
                                                 src,
@@ -499,7 +583,7 @@ impl_rule! {
                                     _self.id(),
                                     _self.severity(),
                                     _self.cwe(),
-                                    "readObject() on untrusted data can lead to remote code execution — use allowlist-based deserialization",
+                                    &format!("{name_text}() on untrusted data can lead to remote code execution — use allowlist-based deserialization"),
                                     node,
                                     src,
                                 ));
@@ -514,7 +598,7 @@ impl_rule! {
                             let obj_text = &src[obj.byte_range()];
                             let yaml_receiver = obj_text.contains("Yaml")
                                 || obj_text.contains("yaml")
-                                || declared_types.get(obj_text).is_some_and(|t| t == "Yaml");
+                                || declared_types.get_at(obj, obj_text).is_some_and(|t| t == "Yaml");
                             if yaml_receiver && !java_deser::yaml_receiver_is_safe(node, src) {
                                 findings.push(make_finding(
                                     _self.id(),
@@ -594,7 +678,7 @@ impl_rule! {
                             let receiver_is_rest_template = obj_text.contains("RestTemplate")
                                 || obj_text == "restTemplate"
                                 || declared_types
-                                    .get(obj_text)
+                                    .get_at(obj, obj_text)
                                     .map(|ty| ty == "RestTemplate")
                                     .unwrap_or(false);
                             if receiver_is_rest_template {
@@ -1197,7 +1281,7 @@ const HTML_ENCODER_METHODS: &[&str] = &[
 fn is_encoded_or_constant_output(
     node: tree_sitter::Node,
     src: &str,
-    types: &std::collections::HashMap<String, String>,
+    types: &DeclaredTypes,
 ) -> bool {
     match node.kind() {
         "parenthesized_expression" => node

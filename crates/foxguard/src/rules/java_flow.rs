@@ -1355,14 +1355,24 @@ impl<'a> Interp<'a> {
         self.record(node, &args);
         let all_safe = args.iter().all(Val::is_safe);
 
-        // A qualified call (`HtmlUtils.htmlEscape(x)`) keeps the library-name
-        // trust; an unqualified or `this.` call to a method declared in this
-        // file is judged by its body.
-        let own_call = obj_node.is_none_or(|o| self.text(o) == "this");
-        if self.html
-            && HTML_ENCODERS.contains(&name)
-            && !(own_call && self.method_declared_in_file(name))
-        {
+        // External/library encoder calls (`HtmlUtils.htmlEscape(x)`,
+        // `Utils.encodeForHTML(x)`) keep library-name trust; calls targeting a
+        // method or class declared in this file (unqualified, `this.`,
+        // `new LocalClass().`, or `LocalClass.`) are judged by their body.
+        let same_file_encoder = match obj_node {
+            None => self.method_declared_in_file(name),
+            Some(o) if self.text(o) == "this" => self.method_declared_in_file(name),
+            Some(o) if o.kind() == "object_creation_expression" => o
+                .child_by_field_name("type")
+                .is_some_and(|t| self.class_declared_in_file(self.text(t))),
+            Some(o) if self.is_static_type_ref(o, env) => self
+                .text(o)
+                .rsplit('.')
+                .next()
+                .is_some_and(|last| self.class_declared_in_file(last)),
+            _ => false,
+        };
+        if self.html && HTML_ENCODERS.contains(&name) && !same_file_encoder {
             return Val::Safe;
         }
         if self.html && self.returns_non_html(node, name, obj_node, &args, env) {

@@ -55,7 +55,7 @@ fn xxe_taint_and_creation_rules_both_flag_the_unhardened_twin() {
 #[test]
 fn xss_flags_every_unencoded_write_and_each_unsafe_twin() {
     let l = lines("vulnerable_java_taint_xss.java", "java/taint-xss");
-    assert_eq!(l.len(), 28, "{l:?}");
+    assert_eq!(l.len(), 30, "{l:?}");
 }
 
 #[test]
