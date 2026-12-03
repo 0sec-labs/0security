@@ -229,7 +229,7 @@ export function checkEnterpriseBoundary(root, allowedBridges = ALLOWED_BRIDGES) 
   for (const name of ["LICENSE-MIT", "LICENSE-APACHE"]) {
     const p = join(root, name);
     if (existsSync(p) && /enterprise/i.test(readFileSync(p, "utf8"))) {
-      errors.push(`${name}: must not mention enterprise/. Put the carve-out in NOTICE and enterprise/LICENSE so GitHub keeps detecting the license.`);
+      errors.push(`${name}: must not mention enterprise/. Put the carve-out in docs/legal/NOTICE and enterprise/LICENSE so GitHub keeps detecting the license.`);
     }
   }
   // 6. No environment variable adds a trust anchor.

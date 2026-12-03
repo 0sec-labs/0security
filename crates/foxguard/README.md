@@ -219,4 +219,4 @@ Rules live in `rules/` and native rules in `src/rules/`. Run `cargo test -p foxg
 
 ## License
 
-MIT OR Apache-2.0, see `LICENSE` and `LICENSE-APACHE` in this folder and the repository `NOTICE`.
+MIT OR Apache-2.0, see `LICENSE` and `LICENSE-APACHE` in this folder and the repository `docs/legal/NOTICE`.

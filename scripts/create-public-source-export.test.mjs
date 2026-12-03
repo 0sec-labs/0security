@@ -30,7 +30,7 @@ test("public source export contains build inputs and excludes private material",
 
     for (const required of [
       "LICENSE-APACHE",
-      "NOTICE",
+      "docs/legal/NOTICE",
       "README.md",
       "package.json",
       "packages/engine",
