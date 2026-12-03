@@ -6,7 +6,7 @@ pr:
     include: [main]
 
 variables:
-  VERSION: 0.47.0 # Pin the CLI
+  VERSION: 0.48.0 # Pin the CLI
 
 pool:
   vmImage: ubuntu-latest
@@ -20,8 +20,8 @@ steps:
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh de830d7fb45f6ac90a1e0b7bfaa7df8305f3b924f64ecd4f4afbe8ae99baebe4
-      fetch ci/scripts/0-ci-scan.sh e01abf1732d721397fa0dbda6d4d6a8721ba05be243e2568978894d165bab1c9
+      fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
+      fetch ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
       base="${TARGET_BRANCH#refs/heads/}"
       ZEROCI_BASE_BRANCH="$base" ZEROCI_OUT_DIR="$BUILD_ARTIFACTSTAGINGDIRECTORY" sh "$tools/0-ci-scan.sh"
@@ -35,8 +35,8 @@ steps:
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh de830d7fb45f6ac90a1e0b7bfaa7df8305f3b924f64ecd4f4afbe8ae99baebe4
-      fetch ci/scripts/0-ci-publish.sh bc3452fe981ba85f7a7e377cf49126d813839a7e75362e36fd7827aeb85d2762
+      fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
+      fetch ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
       ZEROCI_OUT_DIR="$BUILD_ARTIFACTSTAGINGDIRECTORY" ZEROCI_UPLOAD_TO=bitbucket-cloud sh "$tools/0-ci-publish.sh"
     displayName: Publish report
