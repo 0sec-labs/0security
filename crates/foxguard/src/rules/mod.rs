@@ -20,6 +20,7 @@ pub mod java_hardening;
 pub mod java_index;
 pub mod java_pathguard;
 pub mod java_primitives;
+pub mod java_scope;
 pub mod java_sink_args;
 pub mod java_taint;
 #[cfg(test)]

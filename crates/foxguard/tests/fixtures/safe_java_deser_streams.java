@@ -101,4 +101,35 @@ class SafeStreams {
     Object yamlSafeInline(String text) {
         return new Yaml(new SafeConstructor()).load(text);
     }
+
+    // The name `feed` is a plain holder here; an ObjectInputStream of the same name in another
+    // method must not make this read look like deserialization.
+    Object holderBeforeAStreamOfTheSameName(Holder feed) {
+        return feed.readObject();
+    }
+
+    Object streamWithTheSameName(InputStream in) throws Exception {
+        ObjectInputStream feed = new ObjectInputStream(in);
+        feed.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.model.*;!*"));
+        return feed.readUnshared();
+    }
+
+    Object parserBeforeAYamlOfTheSameName(Holder parser, String text) {
+        return parser.load(text);
+    }
+
+    Object yamlWithTheSameName(String text) {
+        Yaml parser = new Yaml(new SafeConstructor());
+        return parser.load(text);
+    }
+
+    static class Holder {
+        Object readObject() {
+            return null;
+        }
+
+        Object load(String text) {
+            return null;
+        }
+    }
 }

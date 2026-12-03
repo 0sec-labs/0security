@@ -108,6 +108,11 @@ impl ImportCtx {
         }
     }
 
+    /// The fully qualified name of `import a.b.Name;`.
+    pub fn single_import(&self, name: &str) -> Option<&str> {
+        self.single.get(name).map(String::as_str)
+    }
+
     /// Classes named by `import static ...Class.name;`.
     pub fn static_import_classes(&self, name: &str) -> &[String] {
         self.static_single.get(name).map_or(&[], |v| v.as_slice())

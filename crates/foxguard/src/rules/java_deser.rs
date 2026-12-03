@@ -580,8 +580,7 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
         return true;
     }
     // `accept(..)` is an allowlist only on a commons-io validating stream.
-    let validating = collect_declared_types(root, src)
-        .get(name)
+    let validating = crate::rules::java_scope::declared_type_at(call, name, src)
         .is_some_and(|t| t == "ValidatingObjectInputStream")
         || single_initializer(scope, src, name).is_some_and(|i| {
             i.kind() == "object_creation_expression"

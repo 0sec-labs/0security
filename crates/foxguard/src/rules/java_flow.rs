@@ -29,6 +29,7 @@ use std::sync::Arc;
 use tree_sitter::Node;
 
 mod constants;
+mod encoders;
 mod values;
 use values::*;
 
@@ -1355,13 +1356,15 @@ impl<'a> Interp<'a> {
         self.record(node, &args);
         let all_safe = args.iter().all(Val::is_safe);
 
-        // A qualified call (`HtmlUtils.htmlEscape(x)`) keeps the library-name
-        // trust; an unqualified or `this.` call to a method declared in this
-        // file is judged by its body.
+        // A qualified call keeps the library-name trust only on a known encoder
+        // library (`HtmlUtils.htmlEscape(x)`); an unqualified or `this.` call to a
+        // method declared in this file, or a call on a project class, is judged
+        // by its body.
         let own_call = obj_node.is_none_or(|o| self.text(o) == "this");
         if self.html
             && HTML_ENCODERS.contains(&name)
             && !(own_call && self.method_declared_in_file(name))
+            && self.encoder_receiver_trusted(obj_node)
         {
             return Val::Safe;
         }

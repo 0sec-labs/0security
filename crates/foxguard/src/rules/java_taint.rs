@@ -2806,7 +2806,10 @@ fn read_object_receiver_taint(
     if node.kind() != "method_invocation" {
         return None;
     }
-    if call_method_name(node, source) != Some("readObject") {
+    if !matches!(
+        call_method_name(node, source),
+        Some("readObject" | "readUnshared")
+    ) {
         return None;
     }
     let receiver = node.child_by_field_name("object")?;

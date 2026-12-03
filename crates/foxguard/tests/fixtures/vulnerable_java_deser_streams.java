@@ -260,4 +260,42 @@ class Streams {
         yaml = new Yaml();
         return yaml.load(text); // FLAG
     }
+
+    // readUnshared reads the same untrusted stream as readObject.
+    Object readUnsharedPlain(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        return ois.readUnshared(); // FLAG
+    }
+
+    Object readUnsharedChained(InputStream in) throws Exception {
+        return new ObjectInputStream(in).readUnshared(); // FLAG
+    }
+
+    // The stream is read here; a later method reuses the name for an unrelated type, which must
+    // not hide this read.
+    Object shadowedByALaterLocal(InputStream in) throws Exception {
+        ObjectInputStream feed = new ObjectInputStream(in);
+        return feed.readObject(); // FLAG
+    }
+
+    Object laterMethodReusesTheName(Holder h) {
+        Holder feed = h;
+        return feed.readObject();
+    }
+
+    Object shadowedYaml(String text) {
+        Yaml parser = new Yaml();
+        return parser.load(text); // FLAG
+    }
+
+    Object laterParserIsSafe(String text) {
+        Yaml parser = new Yaml(new SafeConstructor());
+        return parser.load(text);
+    }
+
+    static class Holder {
+        Object readObject() {
+            return null;
+        }
+    }
 }
