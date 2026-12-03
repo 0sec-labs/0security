@@ -23,7 +23,7 @@ export function nest(parent: Command, group: string, registrars: readonly Regist
 export const NEW_HOME: Readonly<Record<string, string>> = {
   reports: "findings",
   connections: "models", usage: "models",
-  "audit-log": "config", "audit-export": "config", "audit-verify": "config", "audit-prune": "config", team: "config", db: "config", github: "config",
+  "audit-log": "config", "audit-export": "config", "audit-verify": "config", "audit-prune": "config", "audit-ingest": "config", "audit-anchor": "config", team: "config", db: "config", github: "config",
   upgrade: "doctor", workbench: "doctor",
 };
 
@@ -108,7 +108,9 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   "findings context check": ["0security findings context check context.json", "0security findings context check context.json --repository acme/api --json"],
   evidence: ["0security evidence verify ./evidence --pub evidence-key.pub.pem"],
   "config audit-prune": ["0security config audit-prune --older-than 365d --archive audit-2025.ndjson", "0security config audit-prune --older-than 365d --archive audit-2025.ndjson --yes"],
-  "config audit-verify": ["0security config audit-verify", "0security config audit-verify --file audit-2025.ndjson"],
+  "config audit-verify": ["0security config audit-verify", "0security config audit-verify --file audit-2025.ndjson", "0security config audit-verify --anchor anchor-1042.json"],
+  "config audit-ingest": ["0security config audit-ingest trace.jsonl --agent support-bot"],
+  "config audit-anchor": ["0security config audit-anchor --tsa-url https://tsa.example/ts -o anchor-1042.json"],
   "evidence verify": ["0security evidence verify ./evidence --pub evidence-key.pub.pem", "0security evidence verify ./evidence --pub evidence-key.pub.pem --json"],
   "findings evidence": ["0security findings evidence ./evidence --repo .", "0security findings evidence ./evidence --repo . --sign evidence-key.pem", "0security findings evidence ./evidence --repo . --check-advisories"],
   "findings export-fixes": ["0security findings export-fixes", "0security findings export-fixes --check-merged -o ./fix-report", "0security findings export-fixes --repo . --since 2026-01-01 --format json"],

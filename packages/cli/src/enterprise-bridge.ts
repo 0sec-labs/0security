@@ -1,6 +1,6 @@
 // The only file in packages/cli that imports the key-gated enterprise package (see scripts/check-enterprise-boundary.mjs).
 import { readFileSync } from "node:fs";
-import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
+import { bitbucketNativeRefusal as licenseBitbucketNativeRefusal, AuditRequestError, auditExportRefusal as enterpriseAuditExportRefusal, auditAnchorRefusal as enterpriseAuditAnchorRefusal, siemPushRefusal as enterpriseSiemPushRefusal, buildAuditProofExport, pruneAuditWithArchive, EvidenceKeyError, SamlError, SamlServiceProvider, formatLicenseStatus, featureMode as licenseFeatureMode, hasFeature as licenseHasFeature, licenseStatus, loadLicense, seatDenial, teamSeats, parseIdpMetadata, requireFeature, signEvidenceStatement, type AuditChainSource, type DsseEnvelope, type EnterpriseFeature, type ProofExport, type ProofExportRequest, type PruneOutcome, type PruneRequest, type FeatureMode, type LicenseStatus, type TeamSeats, type SamlIdentity } from "@0/enterprise";
 
 export { SamlError, SamlServiceProvider, parseIdpMetadata };
 export type { SamlIdentity };
@@ -132,4 +132,9 @@ export function auditExportRefusal(): string | null {
 /** The SIEM push (siem-push entitlement). Null when it may run, else the message to show. Asked again on every poll, so an expiry stops a running push. Never throws; the caller must not fail on it. */
 export function siemPushRefusal(): string | null {
   return enterpriseSiemPushRefusal(process.env, new Date());
+}
+
+/** Timestamp anchoring of the audit chain head (audit-anchor entitlement). Null when allowed, else the message to show. Checking a receipt is free and never asks. */
+export function auditAnchorRefusal(): string | null {
+  return enterpriseAuditAnchorRefusal(process.env, new Date());
 }

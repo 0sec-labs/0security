@@ -40,6 +40,7 @@ export const FEATURE_REGISTRY = [
   { name: "brain", label: "hosted attack generation", gates: "Calls to the hosted attack-generation service.", honouredBy: ["brain"], limits: ["callsPerDay", "callsPerWindow", "brainCallsPerMonth", "maxBodyBytes", "nextMoveMaxBodyBytes"] },
   { name: "audit-export", label: "audit log export", gates: "Audit log export as NDJSON, CEF or syslog (the audit export command). Verifying a log or an export stays free.", honouredBy: ["cli"], limits: [] },
   { name: "siem-push", label: "the SIEM push", gates: "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.", honouredBy: ["cli"], limits: [] },
+  { name: "audit-anchor", label: "audit timestamp anchoring", gates: "Requesting an RFC 3161 timestamp for the audit chain head from a time-stamp authority you configure (`0security config audit-anchor`). Verifying a receipt stays free and offline.", honouredBy: ["cli"], limits: [] },
 ] as const;
 
 export type EnterpriseFeature = (typeof FEATURE_REGISTRY)[number]["name"];
