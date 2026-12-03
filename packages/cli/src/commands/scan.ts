@@ -53,6 +53,7 @@ import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
 import { checkMatchers, inventoryOptions, matcherFlags } from "../inventory-options.js";
+import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
 import { trapInterrupts, type Interrupt } from "../scan-interrupt.js";
 import { interruptLine, stopStatusOf } from "../scan-stop.js";
 export { waitForThread };
@@ -158,7 +159,7 @@ export interface ScanDeps {
   /** The hint line for the end of a scan (findings in classes with no declared scope), or undefined. Prints only on a terminal. */
   scopeHint?(findings: ReadonlyArray<{ category: string }>, entries: ReadonlyArray<{ category?: string | undefined }>, folder: string | undefined, jsonToStdout: boolean): string | undefined;
   /** The URL of the folder's `origin` remote, or undefined. Used to find the folder's tier. */
-  gitRemote?(folder: string): Promise<string | undefined>;
+  gitRemote?(folder: string): Promise<string | undefined>; proposeMatchers?: MatcherProposer;
 }
 /** One finding's declared-scope label, as stored. */
 export interface ScopeLabelRow { id: string; scope: "in-scope" | "out-of-scope"; reason: string; source: string }
@@ -255,7 +256,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   codeowners?: string;
   businessContext?: string; repository?: string;
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; repoIgnores?: boolean;
-  scope?: string; repoScope?: boolean; scopeSarif?: string; suppressions?: string; suppressionsRef?: string; matchers?: string; repoMatchers?: boolean;
+  scope?: string; repoScope?: boolean; scopeSarif?: string; suppressions?: string; suppressionsRef?: string; matchers?: string; repoMatchers?: boolean; proposeMatchers?: boolean;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
   batches?: string; batchSize?: string; concurrency?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
   fallbackModel?: string; rerunRefused?: boolean;
@@ -334,8 +335,8 @@ function validate(target: string | undefined, options: ScanOptions): void {
     if (options.format !== "md" && options.format !== "json") throw new UsageError("--plan prints text, or JSON with --format json.");
     if (options.output) throw new UsageError("--plan prints to the terminal; drop -o.");
   }
-  try { parseMinCoverage(options.minCoverage); } catch (error) { throw new UsageError((error as Error).message); } validateTriageFlags(options);
-  if (!target?.trim() && !options.plan) throw new UsageError("Supply a folder or a git URL to scan.");
+  checkProposeMatchersFlags(options, target, GIT_TARGET); try { parseMinCoverage(options.minCoverage); } catch (error) { throw new UsageError((error as Error).message); } validateTriageFlags(options);
+  if (!target?.trim() && !options.plan && !options.proposeMatchers) throw new UsageError("Supply a folder or a git URL to scan.");
   if (options.overwriteSheet && !options.evaluationSheet) throw new UsageError("--overwrite-sheet needs --evaluation-sheet <folder>.");
   if (options.evaluationSheet !== undefined) {
     if (options.plan || options.coverage !== undefined) throw new UsageError("--evaluation-sheet records a scan; drop --plan and --coverage.");
@@ -954,8 +955,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
     // The operator's tier map decides budget, batches and skill unless a flag was typed, and may skip the scan.
     let tier: ResolvedTier | undefined;
-    if (options.coverage === undefined) {
-      tier = await pickTier(resolved, target?.trim() ? target : ".", options, deps);
+    if (options.coverage === undefined && !options.proposeMatchers) {
+      tier = await pickTier(resolved, target?.trim() || ".", options, deps);
       if (tier) {
         const applied = applyTierSettings(options, tier, explicitFlags(options));
         options = options.centralGuard ? options.centralGuard(applied.options) : applied.options;
@@ -970,6 +971,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       const sheet = real(options.evaluationSheet), root = real(resolved.folder);
       if (sheet === root || sheet.startsWith(`${root}/`) || sheet.startsWith(`${root}\\`)) throw new UsageError("Choose an evaluation sheet folder outside the scanned folder.");
     }
+    if (options.proposeMatchers) { await runProposeMatchers(resolved.folder, deps.proposeMatchers, deps.err); return; }
     if (options.plan) { await printPlan(resolved, options, deps, tier); return; }
     if (options.coverage !== undefined) { await printCoverage(resolved, options, deps); return; }
     const known: KnownSet | undefined = options.known?.length ? loadKnown(options.known, resolved.roots) : undefined;
@@ -1150,6 +1152,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--scope <file>", "Read the declared scope from the '## Scope' section of this Markdown file (usually SECURITY.md). Findings that match a vector it lists as out of scope are labelled, listed apart and left out of the counts, --fail-on and the exit code; none are removed. In CI pass the base branch's copy")
     .option("--matchers <file>", "Add entry-point matchers from this YAML or JSON file to the built-in ones (see Entry-point matchers under Large repositories). The file's patterns are checked for unsafe constructs, every matcher needs examples that must hold, and a file's matchers are capped in total units, line length and time. A webhook name pattern adds to the built-in one")
     .option("--repo-matchers", "Also read .0/matchers.yaml (or .yml, .json) from the scanned folder as extra entry-point matchers. Off by default: a change under review can edit that file and decide which code the scan looks at; in CI keep the file outside the checkout and pass it with --matchers")
+    .option("--propose-matchers", PROPOSE_MATCHERS_OPTION)
     .option("--suppressions <file>", "Read committed suppressions (accepted risks with a reason, approver and expiry of at most 90 days) from this YAML file. Covered findings stay in the report with their reason and are left out of the counts, --fail-on and the exit code. In CI pass the base branch's copy")
     .option("--suppressions-ref <ref>", "Read .0security/suppressions.yaml at this git ref of the scanned folder instead, for example origin/main. Never read from the working tree: a change under review could edit it")
     .option("--repo-scope", "Read SECURITY.md from the scanned folder as the declared scope. Off by default: a change under review can edit that file; in CI pass the base branch's copy with --scope instead")

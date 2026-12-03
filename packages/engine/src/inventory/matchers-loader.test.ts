@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildInventory, compileSafeRegex, formatProposedMatchersYaml, loadMatcherFile, loadRepoMatchers, parseMatcherConfig, type Inventory } from "./index.js";
+import { buildInventory, compileSafeRegex, formatProposedMatchersYaml, loadMatcherFile, loadRepoMatchers, parseMatcherConfig, PROPOSED_MATCHERS_REL, type Inventory } from "./index.js";
 import { LINE_MATCHERS, loadBuiltinMatchers, WEBHOOK_NAME } from "./matchers.js";
 import { BUILTIN_MATCHERS_YAML } from "./matchers.generated.js";
 import { MAX_TOTAL_MATCHES_PER_MATCHER } from "./schema.js";
@@ -254,6 +254,13 @@ describe("opt-in loading", () => {
     const root = repo();
     expect(names(buildInventory(root)).some(item => item.includes("ENDPOINT /custom"))).toBe(false);
     expect(names(buildInventory(root, { includeRepoMatchers: true })).some(item => item.includes("ENDPOINT /custom"))).toBe(true);
+  });
+
+  it("does not load .0/matchers.proposed.yaml, even with includeRepoMatchers", () => {
+    const root = tree({ [PROPOSED_MATCHERS_REL]: CUSTOM, "api.ts": "defineEndpoint(\"/custom\");\n" });
+    expect(names(buildInventory(root)).some(item => item.includes("ENDPOINT /custom"))).toBe(false);
+    expect(names(buildInventory(root, { includeRepoMatchers: true })).some(item => item.includes("ENDPOINT /custom"))).toBe(false);
+    expect(loadRepoMatchers(root)).toBeUndefined();
   });
 
   it("loads an operator file with matchersFile, from any folder, in addition to the built-ins", () => {

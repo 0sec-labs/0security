@@ -11,7 +11,7 @@ import { unitRecord } from "./scan-unit-results.js";
 /** A finding of a merged rescan: the scans that found it, out of all the scans in the chain. */
 export type ScanMergedFinding = MergedFinding;
 
-interface RescanOptions { rescan?: string | undefined; rescanUnits?: string | undefined; resume?: string | undefined; batches?: string | undefined; diff?: string | undefined; passes: string; coverage?: string | boolean | undefined; plan?: boolean | undefined }
+interface RescanOptions { rescan?: string | undefined; rescanUnits?: string | undefined; resume?: string | undefined; batches?: string | undefined; diff?: string | undefined; passes: string; coverage?: string | boolean | undefined; plan?: boolean | undefined; proposeMatchers?: boolean | undefined }
 
 /** The flag combinations a rescan refuses, before any work starts. */
 export function validateRescan(options: RescanOptions, target: string | undefined, isGitTarget: RegExp): void {
@@ -20,7 +20,7 @@ export function validateRescan(options: RescanOptions, target: string | undefine
   if (options.resume !== undefined) throw new UsageError("--rescan starts a new scan and --resume continues one; use one of them.");
   if (options.batches === "off") throw new UsageError("--rescan re-runs the units of a batched scan; drop --batches off.");
   if (options.diff) throw new UsageError("--rescan re-runs the units of an earlier scan; drop --diff.");
-  if (options.coverage !== undefined || options.plan) throw new UsageError("--rescan starts a scan; drop --coverage and --plan.");
+  if (options.coverage !== undefined || options.plan || options.proposeMatchers) throw new UsageError("--rescan starts a scan; drop --coverage, --plan and --propose-matchers.");
   if (Number(options.passes) > 1) throw new UsageError("--passes cannot be combined with --rescan; a rescan is the next pass.");
   if (isGitTarget.test((target ?? "").trim())) throw new UsageError("--rescan works on a folder on this machine, not a git URL.");
 }
