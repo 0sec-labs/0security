@@ -410,6 +410,79 @@ class Streams {
         return null;
     }
 
+    private final ObjectInputFilter outerFilter =
+        ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+    private final org.apache.commons.io.serialization.ValidatingObjectInputStream validatingObjectInputStream = null;
+
+    interface Consts {
+        ObjectInputFilter outerFilter = null;
+    }
+
+    static class BaseElsewhere {
+        protected ObjectInputFilter outerFilter;
+        protected ObjectInputStream validatingObjectInputStream;
+    }
+
+    // Inherited from a supertype that is not in this file: the outer final field is not it.
+    Object anonymousSubclass(InputStream in) throws Exception {
+        return new BaseElsewhere() {
+            Object go() throws Exception {
+                ObjectInputStream ois = new ObjectInputStream(in);
+                ois.setObjectInputFilter(outerFilter);
+                return ois.readObject(); // FLAG
+            }
+        }.go();
+    }
+
+    class ImplementsConstants implements Consts {
+        Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    enum WithBody {
+        A {
+            Object go(InputStream in) throws Exception {
+                ObjectInputStream ois = new ObjectInputStream(in);
+                ois.setObjectInputFilter(outerFilter);
+                return ois.readObject(); // FLAG
+            }
+        };
+
+        abstract Object go(InputStream in) throws Exception;
+    }
+
+    record RecordImplements(int x) implements Consts {
+        Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    Object localClassWithSuperclass(InputStream in) throws Exception {
+        class Local extends BaseElsewhere {
+            Object go() throws Exception {
+                ObjectInputStream ois = new ObjectInputStream(in);
+                ois.setObjectInputFilter(outerFilter);
+                return ois.readObject(); // FLAG
+            }
+        }
+        return new Local().go();
+    }
+
+    // The same shape for the receiver type: an inherited member hides the outer typed field.
+    Object anonymousInheritedValidating(InputStream in) throws Exception {
+        return new BaseElsewhere() {
+            Object go() throws Exception {
+                validatingObjectInputStream.accept(String.class);
+                return validatingObjectInputStream.readObject(); // FLAG
+            }
+        }.go();
+    }
+
     static class Holder {
         Object readObject() {
             return null;

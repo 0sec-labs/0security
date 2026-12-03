@@ -92,6 +92,27 @@ fn in_block(block: Node, before: Node, name: &str, src: &str) -> Option<String> 
     hit
 }
 
+/// True when a simple name not declared in this class body may still resolve to an inherited
+/// member, so the lookup must not continue to an outer class: the owner has a supertype
+/// (`extends`, `implements`, an interface's `extends`), or it is an anonymous class or an enum
+/// constant body, whose supertype may live in another file.
+pub(crate) fn body_may_inherit(body: Node) -> bool {
+    let Some(p) = body.parent() else {
+        return false;
+    };
+    if matches!(p.kind(), "object_creation_expression" | "enum_constant") {
+        return true;
+    }
+    let mut c = p.walk();
+    let found = p.children(&mut c).any(|k| {
+        matches!(
+            k.kind(),
+            "superclass" | "super_interfaces" | "extends_interfaces" | "interfaces"
+        )
+    });
+    found
+}
+
 fn has_word(text: &str, word: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|w| w == word)
@@ -114,7 +135,8 @@ fn declarator_value<'t>(decl: Node<'t>, name: &str, src: &str) -> Option<Node<'t
 /// declared in an enclosing block before the use and never assigned there, or a `final` field
 /// of an enclosing class. A parameter, lambda, catch, loop, resource or pattern binding, a
 /// field that is not final, a name no enclosing class declares (an inherited field) and a
-/// class with a superclass that does not declare it all give `None`.
+/// class body that may inherit a member (see `body_may_inherit`) and does not declare it all
+/// give `None`.
 pub(crate) fn trusted_initializer_at<'t>(at: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
     let mut prev = at;
     let mut cur = at.parent();
@@ -166,9 +188,7 @@ pub(crate) fn trusted_initializer_at<'t>(at: Node<'t>, name: &str, src: &str) ->
                         None
                     };
                 }
-                if a.parent().is_some_and(|p| {
-                    p.kind() == "class_declaration" && p.child_by_field_name("superclass").is_some()
-                }) {
+                if body_may_inherit(a) {
                     return None;
                 }
             }
@@ -251,6 +271,9 @@ pub(crate) fn declared_type_at(at: Node, name: &str, src: &str) -> Option<String
     while let Some(a) = cur {
         if let Some(t) = in_scope_node(a, prev, name, src) {
             return Some(t);
+        }
+        if a.kind() == "class_body" && body_may_inherit(a) {
+            return None;
         }
         prev = a;
         cur = a.parent();

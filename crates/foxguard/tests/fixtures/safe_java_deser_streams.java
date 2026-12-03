@@ -152,6 +152,21 @@ class SafeStreams {
         return null;
     }
 
+    private final ObjectInputFilter plainOuter =
+        ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
+    // A plain nested class has no supertype: the outer final field applies.
+    static class PlainNested {
+        Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(OUTER_PLAIN);
+            return ois.readObject();
+        }
+    }
+
+    private static final ObjectInputFilter OUTER_PLAIN =
+        ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
     static class Holder {
         Object readObject() {
             return null;
