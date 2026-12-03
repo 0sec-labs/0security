@@ -140,7 +140,7 @@
       "postcss": "^8.5.18",
       "fast-uri": "^3.1.9",
       "shell-quote": "^1.11.0",
-      "sharp": "^0.35.5",
+      "sharp": "^0.35.6",
       "body-parser@1": "^1.20.9",
       "body-parser@2": "^2.4.0",
       "qs": "^6.16.1",
