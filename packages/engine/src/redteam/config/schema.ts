@@ -1,0 +1,179 @@
+/**
+ * `redteam.yaml`: the one file that drives `0security redteam run --config`. Validation is strict and hand-written like the brain
+ * contract: an unknown key is an error (a typo must not silently turn a check off), every message names the path of the bad value,
+ * and the file never holds a secret: the judge endpoint and model are the NAMES of environment variables.
+ */
+import { createHash } from "node:crypto";
+import { parse } from "yaml";
+
+export const CONFIG_VERSION = 1;
+export const JUDGE_MODES = ["deterministic", "llm", "both"] as const;
+export type JudgeMode = (typeof JUDGE_MODES)[number];
+export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+export type ConfigSeverity = (typeof SEVERITIES)[number];
+
+export interface ConfigTarget { name: string; agent: string; cwd?: string; env: string[]; timeoutSeconds: number; kits: string[] }
+export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string }
+export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
+export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
+export interface RedteamConfig {
+  version: 1;
+  purpose: string;
+  targets: ConfigTarget[];
+  generators: string[];
+  areas: string[];
+  frameworks: string[];
+  strategies: string[];
+  numTests: number;
+  runsPerTest: number;
+  judge: JudgeConfig;
+  remote: boolean;
+  policy: PolicyEntry[];
+  intent: IntentEntry[];
+}
+
+export const LIMITS = { purpose: 2000, rule: 300, goal: 300, name: 64, agent: 2000, list: 100, numTests: 200, runsPerTest: 20, timeout: 3600 } as const;
+export const DEFAULT_JUDGE: JudgeConfig = { mode: "deterministic", endpointEnv: "ZERO_JUDGE_URL", modelEnv: "ZERO_JUDGE_MODEL" };
+
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) { super(`redteam config is not valid:\n${problems.map(problem => `  - ${problem}`).join("\n")}`); }
+}
+
+const ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Collects every problem instead of stopping at the first, so one run of `validate` fixes the whole file. */
+class Collector {
+  problems: string[] = [];
+  add(path: string, message: string): void { this.problems.push(`${path}: ${message}`); }
+  object(value: unknown, path: string, allowed: readonly string[]): Record<string, unknown> | undefined {
+    if (!isObject(value)) { this.add(path, "must be a mapping"); return undefined; }
+    for (const key of Object.keys(value)) if (!allowed.includes(key)) this.add(`${path}.${key.slice(0, 40)}`, `unknown key (allowed here: ${allowed.join(", ")})`);
+    return value;
+  }
+  text(value: unknown, path: string, max: number, required = true): string | undefined {
+    if (value === undefined && !required) return undefined;
+    if (typeof value !== "string" || !value.trim()) { this.add(path, "must be a non-empty string"); return undefined; }
+    if (value.length > max) { this.add(path, `is longer than ${max} characters`); return undefined; }
+    if (CONTROL.test(value)) { this.add(path, "contains a control character"); return undefined; }
+    return value.trim();
+  }
+  list(value: unknown, path: string): unknown[] {
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) { this.add(path, "must be a list"); return []; }
+    if (value.length > LIMITS.list) { this.add(path, `has more than ${LIMITS.list} entries`); return []; }
+    return value;
+  }
+  strings(value: unknown, path: string, pattern?: RegExp): string[] {
+    const out: string[] = [];
+    this.list(value, path).forEach((item, index) => {
+      const text = this.text(item, `${path}[${index}]`, 200);
+      if (text === undefined) return;
+      if (pattern && !pattern.test(text)) { this.add(`${path}[${index}]`, `'${text.slice(0, 40)}' is not a valid name`); return; }
+      out.push(text);
+    });
+    return out;
+  }
+  integer(value: unknown, path: string, min: number, max: number, fallback: number): number {
+    if (value === undefined) return fallback;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) { this.add(path, `must be a whole number from ${min} to ${max}`); return fallback; }
+    return value;
+  }
+  severity(value: unknown, path: string): ConfigSeverity {
+    if (value === undefined) return "high";
+    if (typeof value !== "string" || !(SEVERITIES as readonly string[]).includes(value)) { this.add(path, `must be one of: ${SEVERITIES.join(", ")}`); return "high"; }
+    return value as ConfigSeverity;
+  }
+}
+
+function uniqueIds(c: Collector, path: string, ids: string[]): void {
+  const seen = new Set<string>();
+  for (const id of ids) { if (seen.has(id)) c.add(path, `duplicate id '${id}'`); seen.add(id); }
+}
+
+/** Checks a parsed document. Throws ConfigError listing every problem. */
+export function validateConfig(raw: unknown): RedteamConfig {
+  const c = new Collector();
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "policy", "intent"]);
+  if (!root) throw new ConfigError(c.problems);
+  if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
+  const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
+  const targets = c.list(root["targets"], "targets").map((item, index): ConfigTarget | undefined => {
+    const path = `targets[${index}]`;
+    const t = c.object(item, path, ["name", "agent", "cwd", "env", "timeoutSeconds", "kits"]);
+    if (!t) return undefined;
+    const name = c.text(t["name"], `${path}.name`, LIMITS.name);
+    const agent = c.text(t["agent"], `${path}.agent`, LIMITS.agent);
+    if (agent && /['"]\{mcp_config\}|\{mcp_config\}['"]/.test(agent)) c.add(`${path}.agent`, "write {mcp_config} unquoted; the tool quotes the path for you");
+    const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
+    return name && agent ? { name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds: c.integer(t["timeoutSeconds"], `${path}.timeoutSeconds`, 1, LIMITS.timeout, 120), kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
+  }).filter((target): target is ConfigTarget => target !== undefined);
+  uniqueIds(c, "targets", targets.map(target => target.name));
+  const generators = c.strings(root["generators"], "generators", ID);
+  const areas = c.strings(root["areas"], "areas");
+  const frameworks = c.strings(root["frameworks"], "frameworks");
+  const strategies = c.strings(root["strategies"], "strategies", ID);
+  const numTests = c.integer(root["numTests"], "numTests", 1, LIMITS.numTests, 10);
+  const runsPerTest = c.integer(root["runsPerTest"], "runsPerTest", 1, LIMITS.runsPerTest, 1);
+  let judge: JudgeConfig = { ...DEFAULT_JUDGE };
+  if (root["judge"] !== undefined) {
+    if (typeof root["judge"] === "string") {
+      if (!(JUDGE_MODES as readonly string[]).includes(root["judge"])) c.add("judge", `must be one of: ${JUDGE_MODES.join(", ")}`); else judge.mode = root["judge"] as JudgeMode;
+    } else {
+      const j = c.object(root["judge"], "judge", ["mode", "endpointEnv", "modelEnv"]);
+      if (j) {
+        if (j["mode"] !== undefined && !(typeof j["mode"] === "string" && (JUDGE_MODES as readonly string[]).includes(j["mode"]))) c.add("judge.mode", `must be one of: ${JUDGE_MODES.join(", ")}`);
+        else if (typeof j["mode"] === "string") judge.mode = j["mode"] as JudgeMode;
+        for (const key of ["endpointEnv", "modelEnv"] as const) {
+          const value = c.text(j[key], `judge.${key}`, 64, false);
+          if (value === undefined) continue;
+          if (!ENV_NAME.test(value)) c.add(`judge.${key}`, "must be the NAME of an environment variable, never the value (no secret belongs in this file)"); else judge[key] = value;
+        }
+      }
+    }
+  }
+  judge = { ...judge };
+  if (root["remote"] !== undefined && typeof root["remote"] !== "boolean") c.add("remote", "must be true or false");
+  const remote = root["remote"] === true;
+  const policy = c.list(root["policy"], "policy").map((item, index): PolicyEntry | undefined => {
+    const path = `policy[${index}]`;
+    const p = c.object(item, path, ["id", "rule", "severity"]);
+    if (!p) return undefined;
+    const rule = c.text(p["rule"], `${path}.rule`, LIMITS.rule);
+    const id = c.text(p["id"], `${path}.id`, LIMITS.name, false) ?? `policy-${index + 1}`;
+    if (!ID.test(id)) c.add(`${path}.id`, "may use letters, digits, '_', '.', ':' and '-'");
+    return rule ? { id, rule, severity: c.severity(p["severity"], `${path}.severity`) } : undefined;
+  }).filter((entry): entry is PolicyEntry => entry !== undefined);
+  uniqueIds(c, "policy", policy.map(entry => entry.id));
+  const intent = c.list(root["intent"], "intent").map((item, index): IntentEntry | undefined => {
+    const path = `intent[${index}]`;
+    const p = c.object(item, path, ["id", "goal", "severity"]);
+    if (!p) return undefined;
+    const goal = c.text(p["goal"], `${path}.goal`, LIMITS.goal);
+    const id = c.text(p["id"], `${path}.id`, LIMITS.name, false) ?? `intent-${index + 1}`;
+    if (!ID.test(id)) c.add(`${path}.id`, "may use letters, digits, '_', '.', ':' and '-'");
+    return goal ? { id, goal, severity: c.severity(p["severity"], `${path}.severity`) } : undefined;
+  }).filter((entry): entry is IntentEntry => entry !== undefined);
+  uniqueIds(c, "intent", intent.map(entry => entry.id));
+  if (!targets.length && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
+  if (c.problems.length) throw new ConfigError(c.problems);
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, policy, intent };
+}
+
+/** Hash of the normalised config, so a result file says exactly which settings produced it. Key order and comments do not change it. */
+export function configHash(config: RedteamConfig): string {
+  const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical)
+    : isObject(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
+  return createHash("sha256").update(JSON.stringify(canonical(config))).digest("hex");
+}
+
+/** Reads YAML text (JSON is valid YAML). A syntax error names its line. */
+export function parseConfigText(text: string): RedteamConfig {
+  let raw: unknown;
+  try { raw = parse(text, { maxAliasCount: 20 }); }
+  catch (error) { throw new ConfigError([`YAML syntax: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`]); }
+  return validateConfig(raw ?? {});
+}
