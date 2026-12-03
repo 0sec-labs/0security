@@ -10,6 +10,7 @@ const here = join(repoRoot, "scripts/bench/code-index-hard");
 const fixtures = [
   ["fixtures/ts-workspace", "ts-workspace"],
   ["fixtures/java-ledger", "java-ledger"],
+  ["fixtures/ts-decoys", "ts-decoys"],
   ["variants/variants-tenant", "variants-tenant"],
 ];
 
