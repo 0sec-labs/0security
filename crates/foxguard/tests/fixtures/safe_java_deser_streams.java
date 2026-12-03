@@ -123,6 +123,25 @@ class SafeStreams {
         return parser.load(text);
     }
 
+    private static final ObjectInputFilter ONLY_SESSION =
+        ObjectInputFilter.Config.createFilter("app.Session;java.lang.String;!*");
+
+    // An allowlist kept in a final field, as the session-cookie fix does.
+    static Object decodeSession(byte[] data) throws Exception {
+        try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(data))) {
+            in.setObjectInputFilter(ONLY_SESSION);
+            return in.readObject();
+        }
+    }
+
+    static Object localFilterVariable(byte[] data) throws Exception {
+        ObjectInputFilter only = ObjectInputFilter.Config.createFilter("app.Session;!*");
+        try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(data))) {
+            in.setObjectInputFilter(only);
+            return in.readObject();
+        }
+    }
+
     static class Holder {
         Object readObject() {
             return null;

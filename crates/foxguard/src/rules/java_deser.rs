@@ -534,7 +534,42 @@ fn pattern_is_allowlist(pattern: &str) -> bool {
         .all(|e| e.is_empty() || e.starts_with('!') || e.contains('=') || !e.starts_with('*'))
 }
 
-fn filter_call_before(scope: Node, src: &str, name: &str, read: Node, validating: bool) -> bool {
+/// A filter variable (`private static final ObjectInputFilter F =
+/// ObjectInputFilter.Config.createFilter("...;!*")`) resolves to its single
+/// initialiser when it is a local, or a `final` field, declared once in the
+/// file and never assigned; anything else may hold another filter by the read.
+fn filter_variable_restricts(arg: Node, src: &str, root: Node) -> bool {
+    if arg.kind() != "identifier" {
+        return false;
+    }
+    let name = text(arg, src);
+    let mut non_final_field = false;
+    walk(root, &mut |n| {
+        if n.kind() == "field_declaration"
+            && !text(n, src).split('=').next().is_some_and(|h| {
+                h.split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == "final")
+            })
+            && n.child_by_field_name("declarator").is_some_and(|d| {
+                d.child_by_field_name("name")
+                    .is_some_and(|id| text(id, src) == name)
+            })
+        {
+            non_final_field = true;
+        }
+    });
+    !non_final_field
+        && single_initializer(root, src, name).is_some_and(|i| filter_arg_restricts(i, src))
+}
+
+fn filter_call_before(
+    scope: Node,
+    src: &str,
+    name: &str,
+    read: Node,
+    validating: bool,
+    root: Node,
+) -> bool {
     let mut ok = false;
     walk(scope, &mut |n| {
         if n.kind() != "method_invocation"
@@ -551,7 +586,9 @@ fn filter_call_before(scope: Node, src: &str, name: &str, read: Node, validating
         let args = args_of(n);
         if !is_conditional(n, scope)
             && ((m == "setObjectInputFilter"
-                && args.first().is_some_and(|a| filter_arg_restricts(*a, src)))
+                && args.first().is_some_and(|a| {
+                    filter_arg_restricts(*a, src) || filter_variable_restricts(*a, src, root)
+                }))
                 || (validating && m == "accept"))
         {
             ok = true;
@@ -602,7 +639,7 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
     });
     let allowed_writes = if is_parameter { 0 } else { 1 };
     variable_writes(scope, src, name) <= allowed_writes
-        && filter_call_before(scope, src, name, call, validating)
+        && filter_call_before(scope, src, name, call, validating, root)
 }
 
 /// Declarations with an initialiser plus assignments to `name` under `scope`.

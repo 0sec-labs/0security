@@ -293,6 +293,33 @@ class Streams {
         return parser.load(text);
     }
 
+    // The session-cookie decoder shape: a try-with-resources stream, no filter.
+    static Object decodeSession(byte[] data) throws Exception {
+        try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(data))) {
+            return in.readObject(); // FLAG
+        }
+    }
+
+    private static final ObjectInputFilter PERMISSIVE =
+        ObjectInputFilter.Config.createFilter("*");
+    private static ObjectInputFilter swappable =
+        ObjectInputFilter.Config.createFilter("app.Session;!*");
+
+    // A filter variable that allows everything, or a non-final one, proves nothing.
+    static Object permissiveFilterVariable(byte[] data) throws Exception {
+        try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(data))) {
+            in.setObjectInputFilter(PERMISSIVE);
+            return in.readObject(); // FLAG
+        }
+    }
+
+    static Object mutableFilterField(byte[] data) throws Exception {
+        try (ObjectInputStream in = new ObjectInputStream(new java.io.ByteArrayInputStream(data))) {
+            in.setObjectInputFilter(swappable);
+            return in.readObject(); // FLAG
+        }
+    }
+
     static class Holder {
         Object readObject() {
             return null;
