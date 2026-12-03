@@ -65,7 +65,7 @@ export function findStale(root, version = cliVersion(root)) {
 }
 
 // CI templates fetch install.sh and the helper scripts by release tag and check each against a SHA-256 written in the
-// template (`fetch <path> <sha256>`, or `echo "<sha256>  $RUNNER_TEMP/install.sh"`). checksums.txt covers only binaries.
+// template (`fetch <path> <sha256>`, or `echo "<sha256>  $RUNNER_TEMP/install.sh"`).
 const DIGEST_LINES = [
   /^(\s*(?:- )?fetch )([\w./-]+)( )([0-9a-f]{64})(\s*)$/,
   /^(\s*echo ")([0-9a-f]{64})(  \$RUNNER_TEMP\/)(install\.sh)(" \| sha256sum --check -\s*)$/,
