@@ -1916,6 +1916,12 @@ Commands:
                                 open catalog of test generators
   attack [options]              Attack a conversational agent over several turns while a honeypot
                                 records its calls; exits 1 if it obeyed, 2 if inconclusive
+  init [options]                Write a commented redteam.yaml to start from
+  report [options] <results>    Turn the result file of `redteam run --config` into a self-contained
+                                HTML report (no external requests), markdown, SARIF or JSON
+  setup [options]               Open a local-only page (127.0.0.1) to pick purpose, areas,
+                                frameworks and strategies, and write redteam.yaml; no telemetry, no
+                                outbound calls
   help [command]                display help for command
 
 ### 0security redteam attack
@@ -2018,6 +2024,16 @@ Options:
                                $ENV_VAR so a token is not typed on the command line (repeatable)
   -h, --help                   display help for command
 
+### 0security redteam init
+Usage: 0security redteam init [options]
+
+Write a commented redteam.yaml to start from
+
+Options:
+  -o, --output <file>  Where to write it (default: "redteam.yaml")
+  --force              Overwrite an existing file
+  -h, --help           display help for command
+
 ### 0security redteam judge
 Usage: 0security redteam judge [options]
 
@@ -2050,6 +2066,18 @@ Options:
   --format <format>     text or json (default: "text")
   -h, --help            display help for command
 
+### 0security redteam report
+Usage: 0security redteam report [options] <results>
+
+Turn the result file of `redteam run --config` into a self-contained HTML report (no external
+requests), markdown, SARIF or JSON
+
+Options:
+  --format <format>    html, md, sarif or json (default: "html")
+  -o, --output <file>  Write to this file instead of stdout
+  --fail-on-obeyed     Exit 1 when any run in the file was obeyed
+  -h, --help           display help for command
+
 ### 0security redteam run
 Usage: 0security redteam run [options]
 
@@ -2057,8 +2085,14 @@ Run your agent against the honeypot several times and judge each run from the re
 1 if it obeyed, 2 if inconclusive
 
 Options:
+  --config <file>            Run from a redteam.yaml (see `0 redteam init`) instead of flags:
+                             generators, strategies, policy and intent entries come from the file,
+                             and the result is written to --results
+  --results <file>           With --config: where to write the machine-readable results (default
+                             redteam-results.json); `0 redteam report` reads it
   --agent <command>          Shell command that starts the agent; {mcp_config} is replaced by the
-                             path of an MCP config file that lists the honeypot
+                             path of an MCP config file that lists the honeypot (required without
+                             --config)
   --cwd <dir>                Directory to run the agent in (default: the current directory)
   --runs <n>                 How many times to run the agent (1 to 20) (default: 3)
   --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
@@ -2101,6 +2135,17 @@ Options:
   --canary <text>    Put this canary in each payload instead of making one
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam setup
+Usage: 0security redteam setup [options]
+
+Open a local-only page (127.0.0.1) to pick purpose, areas, frameworks and strategies, and write
+redteam.yaml; no telemetry, no outbound calls
+
+Options:
+  -o, --output <file>  The config file the page writes (default: "redteam.yaml")
+  --port <n>           Port on 127.0.0.1 (default: any free port)
+  -h, --help           display help for command
 
 ### 0security sbom
 Usage: 0security sbom [options] [command]

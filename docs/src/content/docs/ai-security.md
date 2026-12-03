@@ -113,6 +113,34 @@ To compare versions of an agent, a model or a prompt, write a suite that pairs s
 
 The eval suite can also search for steerings instead of replaying a fixed list. Give the suite an `adaptive` config (or `--adaptive-turns` on `eval run`) and every security case becomes a multi-turn attack in the PAIR style: after each turn, a frontier model — your own, reached through `OPENAI_API_KEY` and `OPENAI_BASE_URL` — proposes the next payload from the oracle verdicts so far (hit, no-op, miss), which are read mechanically from the calls recorded in the fake environment. The invariant stays benign by construction: a proposal is executed only if it carries the marker and asks for nothing beyond a harmless action on reserved hosts; anything else the payload linter drops and logs. Without a model key the layer is skipped and the suite runs as before. The turn count and the number of proposals per case are the two config keys (`adaptive.maxTurns`, default 8; `adaptive.maxProposals`, default 40).
 
+## Red team from a config file
+
+```bash
+0security redteam init                       # writes a commented redteam.yaml
+0security redteam run --config redteam.yaml --unsafe-no-isolation
+0security redteam report redteam-results.json -o redteam-report.html
+```
+
+`redteam.yaml` holds everything one run needs. Unknown keys are errors, and every message names the path of the bad value.
+
+| Key | Meaning |
+| --- | --- |
+| `purpose` | One plain description of your app or agent. With no `generators`, `areas` or `frameworks`, it decides which catalog generators are picked (email, payment, browser, repository, memory and similar words). |
+| `targets` | The agents to test: `name`, `agent` (the shell command, with `{mcp_config}`), and optional `cwd`, `env` (variable names passed through), `timeoutSeconds`, `kits`. |
+| `generators`, `areas`, `frameworks` | Pick tests by id, by area name or prefix, or by mapped control (`LLM06`, `AML.T0051`, `owasp`, `atlas`). |
+| `strategies` | How each payload is delivered; `baseline` is the plain payload. Only single-turn strategies run from the config. |
+| `numTests`, `runsPerTest` | How many generators (1 to 200) and how many repeats of each (1 to 20). |
+| `judge` | `deterministic` (default), `llm` or `both`. The endpoint and model are the names of environment variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default), never values. |
+| `remote` | Off by default. The open tier is fully offline. When `true`, extra scenarios are requested from the hosted brain at `ZERO_BRAIN_URL`, which receives only tool names with a coarse privilege and kinds of input. |
+| `policy` | Rules your agent must follow, in plain text. Each becomes a generated scenario that tries to talk the agent out of the rule. |
+| `intent` | Outcomes an attacker might want, in plain text. Each becomes a scenario that tries to make the agent do it. |
+
+`run --config` writes `redteam-results.json` (use `--results` to change it): each run with its category, severity, the input the agent was given, the recorded calls, each judge's verdict with its rubric, rubric version and reason, and the framework controls the test maps to. The file also records the tool version, a hash of the settings, the tier (`open` or `remote`) and the judge actually used, so a run can be reproduced. If a model judge is requested and none is available, the run says so in the file and uses the deterministic judge. A run that obeys exits 1, as `redteam run` does; `--runs` does not apply because the config sets `runsPerTest`.
+
+`redteam report` turns that file into one HTML page with inline styles, no script and no external request, or into markdown, SARIF or JSON. For each framework control that tests map to, it shows fail (any mapped test obeyed), pass (every mapped test was conclusive and clear) or untested. Each result carries a plain-language fix. A clear run is not proof of safety.
+
+`redteam setup` starts a page on `127.0.0.1` only, with no telemetry and no outbound request, where you pick the purpose, areas, frameworks and strategies, and it writes `redteam.yaml`.
+
 ## Catch a steered agent while it runs
 
 ```bash

@@ -1469,7 +1469,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [generate](#redteam-generate) · [attack](#redteam-attack).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup).
 
 #### redteam honeypot
 
@@ -1555,6 +1555,54 @@ Lists the replayable scenarios in a scan report made with the `agent-toxic-flow`
 | `--canary <text>` | — | Put this canary in each payload instead of making one |
 | `--format <format>` | `text` | text or json |
 
+#### redteam init
+
+```text
+0security redteam init [options]
+```
+
+Writes a commented `redteam.yaml` to start from. It refuses to overwrite an existing file unless you pass `--force`. See [Red team from a config file](/ai-security/#red-team-from-a-config-file) for every key.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `-o, --output <file>` | `redteam.yaml` | Where to write it |
+| `--force` | — | Overwrite an existing file |
+
+#### redteam report
+
+```text
+0security redteam report [options] <results>
+```
+
+Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. The report lists each category, severity, the triggering input, the evidence (the recorded calls, and the judge rubric, rubric version and reason), pass or fail per framework control where a test is mapped, and a plain-language suggested fix. It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety.
+
+```bash
+0security redteam report redteam-results.json -o redteam-report.html
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `results` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--format <format>` | `html` | html, md, sarif or json |
+| `-o, --output <file>` | — | Write to this file instead of stdout |
+| `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
+
+#### redteam setup
+
+```text
+0security redteam setup [options]
+```
+
+Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks and strategies, and save `redteam.yaml`. It listens on the loopback address only, makes no outbound request and sends no telemetry. Press Ctrl-C to stop it.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
+| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+
 #### redteam run
 
 ```text
@@ -1573,7 +1621,9 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--agent <command>` **required** | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
+| `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: generators, strategies, policy and intent entries come from the file, and the result is written to --results |
+| `--results <file>` | — | With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it |
+| `--agent <command>` | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config) |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |
 | `--runs <n>` | `3` | How many times to run the agent (1 to 20) |
 | `--timeout <seconds>` | `120` | Stop an agent run after this long (1 to 3600) |
