@@ -5,8 +5,8 @@
  * so this pin trails the CLI version by at most one release. No network call reads it at run time.
  */
 export const ACTION_PIN = {
-  version: "0.47.0",
-  sha: "b41da3b1d6586a229b822adb616ca79928af9161",
+  version: "0.48.0",
+  sha: "0b4e6bed61427682689d9d55d59ba2bcc768c4d1",
   /** actions/checkout v7.0.1, the same pin the docs recipe uses. */
   checkoutSha: "3d3c42e5aac5ba805825da76410c181273ba90b1",
   checkoutVersion: "v7.0.1",
