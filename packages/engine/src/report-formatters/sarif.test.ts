@@ -25,17 +25,17 @@ function physicalLocation(reviewAnnotation?: Finding["reviewAnnotation"], target
 describe("formatSarif", () => {
   it("locates a source-review finding at its cited file and lines", () => {
     expect(physicalLocation({ path: "src/routes/download.ts", startLine: 42, endLine: 44 })).toEqual({
-      artifactLocation: { uri: "src/routes/download.ts" },
+      artifactLocation: { uri: "src/routes/download.ts", uriBaseId: "%SRCROOT%" },
       region: { startLine: 42, endLine: 44 },
     });
   });
 
   it("keeps the cited file but drops an invalid cited line range", () => {
     expect(physicalLocation({ path: "src/routes/download.ts", startLine: 0 })).toEqual({
-      artifactLocation: { uri: "src/routes/download.ts" },
+      artifactLocation: { uri: "src/routes/download.ts", uriBaseId: "%SRCROOT%" },
     });
     expect(physicalLocation({ path: "src/routes/download.ts", startLine: 42, endLine: 40 })).toEqual({
-      artifactLocation: { uri: "src/routes/download.ts" },
+      artifactLocation: { uri: "src/routes/download.ts", uriBaseId: "%SRCROOT%" },
       region: { startLine: 42 },
     });
   });
@@ -56,7 +56,34 @@ describe("formatSarif", () => {
     ["https://example.test/repository.git", "src/auth.ts", "src/auth.ts"],
     ["/checkout/packages/api", "/checkout/packages/api/src/auth.ts", "src/auth.ts"],
   ])("writes a repo-relative uri for the target %s, never the checkout location", (target, path, uri) => {
-    expect(physicalLocation({ path, startLine: 42 }, target)).toEqual({ artifactLocation: { uri }, region: { startLine: 42 } });
+    expect(physicalLocation({ path, startLine: 42 }, target)).toEqual({ artifactLocation: { uri, uriBaseId: "%SRCROOT%" }, region: { startLine: 42 } });
+  });
+
+  it("declares %SRCROOT% as ./ on the run and on every artifact location", () => {
+    const report: ScanReport = {
+      target: "/home/runner/work/app/app", scanDepth: "quick", startedAt: "2026-11-08T04:00:00.000Z", completedAt: "2026-11-08T04:01:00.000Z", durationMs: 60_000, warnings: [],
+      summary: { totalAttacks: 1, totalFindings: 1, critical: 0, high: 1, medium: 0, low: 0, info: 0 },
+      findings: [{
+        id: "finding-1", templateId: "0:path-traversal", title: "t", description: "d", severity: "high", category: "path-traversal", status: "confirmed",
+        evidence: { request: "", response: "", analysis: "" }, timestamp: 1,
+        reviewAnnotation: { path: "src/a.ts", startLine: 4 },
+      }],
+      reviewChecks: [{ id: "c1", name: "Check", status: "issue", reason: "r", fix: "f" }],
+    };
+    const log = JSON.parse(formatSarif(report));
+    expect(log.runs[0].originalUriBaseIds).toEqual({ "%SRCROOT%": { uri: "./" } });
+    expect(log.runs[0].results[0].locations[0].physicalLocation.artifactLocation).toEqual({ uri: "src/a.ts", uriBaseId: "%SRCROOT%" });
+    expect(log.runs[0].results[1]).toMatchObject({
+      ruleId: "review-check/c1",
+      locations: [{ physicalLocation: { artifactLocation: { uri: "README.md", uriBaseId: "%SRCROOT%" }, region: { startLine: 1 } } }],
+      properties: { syntheticLocation: true },
+    });
+    const anchored = JSON.parse(formatSarif(report, { anchorPath: "SECURITY.md" }));
+    expect(anchored.runs[0].results[1].locations[0].physicalLocation).toEqual({
+      artifactLocation: { uri: "SECURITY.md", uriBaseId: "%SRCROOT%" },
+      region: { startLine: 1 },
+    });
+    expect(anchored.runs[0].originalUriBaseIds["%SRCROOT%"].uri).toBe("./");
   });
 
   it.each(["../secret.ts", "/outside.ts", "C:\\outside.ts", "https://outside.test/a.ts"])("locates nothing for the invalid persisted annotation path %s", path => {
@@ -91,6 +118,8 @@ describe("formatSarif custom rules", () => {
       findings: [{ ...base, id: "a", templateId: "path-traversal", reviewAnnotation: { path: "src/a.ts", startLine: 4 }, foundInScans: ["scan-a", "scan-b"], scansTotal: 2, rescanStatus: "already-known" }] } as unknown as ScanReport;
     const result = JSON.parse(formatSarif(report)).runs[0].results[0];
     expect(result.properties).toMatchObject({ foundInScans: ["scan-a", "scan-b"], scansTotal: 2, rescanStatus: "already-known" });
+    expect(result.locations[0].physicalLocation.artifactLocation).toEqual({ uri: "src/a.ts", uriBaseId: "%SRCROOT%" });
+    expect(JSON.parse(formatSarif(report)).runs[0].originalUriBaseIds).toEqual({ "%SRCROOT%": { uri: "./" } });
     expect(result.message.text).not.toContain("Found in scans");
   });
 
@@ -140,7 +169,7 @@ describe("formatSarif custom rules", () => {
     expect(result.properties.fixExplanation).toBe("Pass name as a bound parameter so it is never read as SQL.");
     expect(result.fixes).toEqual([{
       description: { text: "Pass name as a bound parameter so it is never read as SQL." },
-      artifactChanges: [{ artifactLocation: { uri: "db.py" }, replacements: [{ deletedRegion: { startLine: 2, endLine: 3 }, insertedContent: { text: "run(query, [name])\n" } }] }],
+      artifactChanges: [{ artifactLocation: { uri: "db.py", uriBaseId: "%SRCROOT%" }, replacements: [{ deletedRegion: { startLine: 2, endLine: 3 }, insertedContent: { text: "run(query, [name])\n" } }] }],
     }]);
     delete report.findings[0]!.reviewAnnotation!.fixExplanation;
     expect(JSON.parse(formatSarif(report)).runs[0].results[0].fixes).toBeUndefined();
