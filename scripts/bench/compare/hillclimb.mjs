@@ -12,12 +12,15 @@ import { mean, stdev } from "./score.mjs";
 
 export const f1 = (recall, precision) => (recall + precision > 0 ? (2 * recall * precision) / (recall + precision) : 0);
 
-/** Read every zero-model result in a folder: { dataset, fixture, repeat, status, score, tokens, seconds }. */
+/** Read every zero-model result in a folder: { dataset, fixture, repeat, status, score, tokens, seconds, stop/failure fields }. */
 export function readRuns(dir) {
   return readdirSync(dir).filter((n) => /^zero-model__.*\.json$/.test(n)).map((n) => {
     const r = JSON.parse(readFileSync(join(dir, n), "utf8"));
     const m = /^(.*)-r(\d+)$/.exec(r.unit) ?? [null, r.unit, "1"];
-    return { dataset: r.dataset, fixture: m[1], repeat: Number(m[2]), status: r.status, score: r.score, tokens: r.tokens, seconds: r.seconds, costUsd: r.costUsd, file: n };
+    return {
+      dataset: r.dataset, fixture: m[1], repeat: Number(m[2]), status: r.status, score: r.score, tokens: r.tokens, seconds: r.seconds, costUsd: r.costUsd, file: n,
+      stopStatus: r.stopStatus ?? null, coverage: r.coverage ?? null, coverageFailures: r.coverageFailures ?? null, coverageRetries: r.coverageRetries ?? null, unitResults: r.unitResults ?? null,
+    };
   });
 }
 
@@ -58,7 +61,13 @@ export function summarise(runs, { fixtures = TUNING_FIXTURES, completeOnly = fal
   }
   const owasp = runs.filter((r) => r.dataset === "owasp");
   primary.runs = { hard: hardAll.length, scored: hard.length, notComplete, failedNoReport };
-  return { primary, byFixture, apps, owasp: owasp.map((r) => ({ unit: `${r.fixture}-r${r.repeat}`, tpr: r.score.total.tpr, fpr: r.score.total.fpr, tokens: r.tokens, seconds: r.seconds })) };
+  // Incomplete hard runs with stop/failure fields, so a hill-climb JSON or markdown can explain a partial without the raw scan report.
+  const partialRuns = hardAll.filter((r) => r.status !== "complete").map((r) => ({
+    fixture: r.fixture, repeat: r.repeat, status: r.status, stopStatus: r.stopStatus ?? null,
+    coverageFailures: r.coverageFailures ?? null, coverageRetries: r.coverageRetries ?? null,
+    unitFailures: Array.isArray(r.unitResults) ? r.unitResults.filter((u) => u.failureCause).map((u) => ({ unitId: u.unitId, attempt: u.attempt, failureCause: u.failureCause })) : null,
+  }));
+  return { primary, byFixture, apps, owasp: owasp.map((r) => ({ unit: `${r.fixture}-r${r.repeat}`, tpr: r.score.total.tpr, fpr: r.score.total.fpr, tokens: r.tokens, seconds: r.seconds })), partialRuns };
 }
 
 const pm = (s, scale = 1, digits = 2) => (s.n === 0 ? "-" : `${((s.mean ?? 0) * scale).toFixed(digits)}${s.sd === null ? "" : ` ± ${(s.sd * scale).toFixed(digits)}`} (n=${s.n})`);
@@ -71,6 +80,16 @@ export function render(summary) {
   for (const [name, f] of Object.entries(summary.byFixture)) lines.push(`| ${name} | ${pm(f.recall)} | ${pm(f.precision)} | ${pm(f.f1)} | ${pm(f.findings, 1, 1)} | ${pm(f.decoy, 1, 1)} | ${pm(f.tokens, 1e-6, 2)} | ${pm(f.seconds, 1, 0)} |${f.partial ? ` (${f.partial} partial)` : ""}`);
   for (const [name, a] of Object.entries(summary.apps)) lines.push(`| app ${name} | ${pm(a.recall)} | unmatched ${pm(a.unmatched, 1, 1)} | | ${pm(a.findings, 1, 1)} | | ${pm(a.tokens, 1e-6, 2)} | ${pm(a.seconds, 1, 0)} |`);
   for (const o of summary.owasp) lines.push(`| owasp ${o.unit} | TPR ${(o.tpr * 100).toFixed(1)}% | FPR ${(o.fpr * 100).toFixed(1)}% | | | | ${((o.tokens ?? 0) / 1e6).toFixed(2)} | ${(o.seconds ?? 0).toFixed(0)} |`);
+  if (summary.partialRuns?.length) {
+    lines.push("", "### Partial / failed hard runs", "", "| fixture | repeat | status | stopStatus | failures | retries |", "|---|---|---|---|---|---|");
+    for (const r of summary.partialRuns) {
+      const fails = Array.isArray(r.coverageFailures) ? r.coverageFailures.map((f) => f.cause).filter(Boolean).join(",") : "";
+      const retries = r.coverageRetries && typeof r.coverageRetries.total === "number"
+        ? `${r.coverageRetries.total} (lost ${Array.isArray(r.coverageRetries.batches) ? r.coverageRetries.batches.filter((b) => !b.recovered).length : 0})`
+        : "";
+      lines.push(`| ${r.fixture} | ${r.repeat} | ${r.status} | ${r.stopStatus ?? ""} | ${fails} | ${retries} |`);
+    }
+  }
   return lines.join("\n");
 }
 

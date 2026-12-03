@@ -3,9 +3,10 @@ import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fromCsv, fromSarif, fromZeroReport, parseCsv, relativeTo, words } from "./normalize.mjs";
+import { coverageFields, fromCsv, fromSarif, fromZeroReport, parseCsv, relativeTo, words } from "./normalize.mjs";
 import { aboutCategory, heldOutOwasp, scoreKeyed, scoreOwasp, scoreOwaspDetected, stratifiedSample, withFamilies } from "./score.mjs";
 import { buildKey, derive, parseChallenges } from "./derive-juice-key.mjs";
+import { buildReport, failureSummary, retrySummary } from "./report.mjs";
 import { parseArgs, plan } from "./run.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -130,4 +131,73 @@ test("runner arguments and plan", () => {
   assert.deepEqual(plan("foxguard", "owasp", o), ["all"]);
   assert.deepEqual(plan("spotbugs", "hard", o), []);
   assert.ok(readdirSync(join(here, "splits")).includes("owasp-heldout.json"));
+});
+
+/** Synthetic scan report with the coverage fields a partial zero-model run writes (issue #921). */
+const partialScanReport = {
+  status: "partial",
+  findings: [],
+  coverage: {
+    statement: "reviewed 191 of 210 entry points; 19 not reached (thread failed)",
+    stopStatus: "partial",
+    failures: [
+      { batch: 21, cause: "provider_connection", message: "transport reset" },
+      { batch: 18, cause: "provider_connection", message: "transport reset" },
+    ],
+    retries: {
+      allowed: 2,
+      total: 3,
+      batches: [
+        { batch: 18, attempts: 2, causes: ["provider_connection"], recovered: true },
+        { batch: 20, attempts: 2, causes: ["provider_connection"], recovered: true },
+        { batch: 21, attempts: 3, causes: ["provider_connection", "provider_connection", "provider_connection"], recovered: false },
+      ],
+    },
+    unitResults: [
+      { unitId: "u-ok", attempt: 1, outcome: "reviewed", model: "gpt-6-luna", settingsHash: "abc", findingIds: [], startedAt: "t0", finishedAt: "t1" },
+      { unitId: "u-fail", attempt: 3, outcome: "failed", model: "gpt-6-luna", settingsHash: "abc", findingIds: [], failureCause: "provider_connection", error: "socket closed", startedAt: "t0", finishedAt: "t1" },
+    ],
+  },
+};
+
+test("coverageFields copies stopStatus, failures, retries and unit attempt/cause from a scan report", () => {
+  assert.deepEqual(coverageFields(undefined), { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null });
+  assert.deepEqual(coverageFields({}), { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null });
+  const fields = coverageFields(partialScanReport);
+  assert.equal(fields.coverage, partialScanReport.coverage.statement);
+  assert.equal(fields.stopStatus, "partial");
+  assert.equal(fields.coverageFailures.length, 2);
+  assert.equal(fields.coverageFailures[0].cause, "provider_connection");
+  assert.equal(fields.coverageRetries.total, 3);
+  assert.equal(fields.coverageRetries.batches[2].attempts, 3);
+  assert.equal(fields.coverageRetries.batches[2].recovered, false);
+  const failed = fields.unitResults.find((u) => u.unitId === "u-fail");
+  assert.equal(failed.attempt, 3);
+  assert.equal(failed.failureCause, "provider_connection");
+});
+
+test("report incomplete-runs table shows stopStatus, failure causes and retry totals", () => {
+  const result = {
+    scanner: "zero-model",
+    dataset: "hard",
+    unit: "ts-workspace-r1",
+    status: "partial",
+    stopStatus: "partial",
+    coverage: partialScanReport.coverage.statement,
+    coverageFailures: partialScanReport.coverage.failures,
+    coverageRetries: partialScanReport.coverage.retries,
+    unitResults: partialScanReport.coverage.unitResults,
+    findings: [],
+    seconds: 10,
+    tokens: 1,
+    costUsd: 0.01,
+  };
+  assert.equal(failureSummary(result), "provider_connection×2");
+  assert.equal(retrySummary(result), "3 retried, 1 not recovered");
+  const { markdown } = buildReport([result], { owasp: [] });
+  assert.match(markdown, /Runs that did not complete/);
+  assert.match(markdown, /stopStatus/);
+  assert.match(markdown, /partial/);
+  assert.match(markdown, /provider_connection×2/);
+  assert.match(markdown, /3 retried, 1 not recovered/);
 });

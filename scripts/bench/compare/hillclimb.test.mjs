@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decide, f1, summarise } from "./hillclimb.mjs";
+import { decide, f1, render, summarise } from "./hillclimb.mjs";
 
 const run = (fixture, repeat, recall, precisionStrict, findings, tokens = 1e6) => ({ dataset: "hard", fixture, repeat, status: "complete", tokens, seconds: 100, score: { recall, precisionStrict, findings, decoyHits: 1, cleanHits: 1 } });
 
@@ -34,4 +34,28 @@ test("the held-out fixture never enters the primary metric, and complete-only dr
   assert.deepEqual(all.primary.runs, { hard: 2, scored: 2, notComplete: 1, failedNoReport: 1 });
   const complete = summarise(runs, { completeOnly: true });
   assert.equal(complete.primary.f1.n, 1);
+});
+
+test("summarise keeps stopStatus, failure causes and retry counts on partial hard runs", () => {
+  const partial = {
+    ...run("ts-workspace", 1, 0.5, 0.5, 5),
+    status: "partial",
+    stopStatus: "partial",
+    coverageFailures: [{ batch: 21, cause: "provider_connection", message: "reset" }],
+    coverageRetries: { allowed: 2, total: 1, batches: [{ batch: 21, attempts: 3, causes: ["provider_connection"], recovered: false }] },
+    unitResults: [
+      { unitId: "u1", attempt: 3, outcome: "failed", failureCause: "provider_connection" },
+      { unitId: "u2", attempt: 1, outcome: "reviewed" },
+    ],
+  };
+  const s = summarise([partial, run("ts-workspace", 2, 1, 1, 10)], { fixtures: ["ts-workspace"] });
+  assert.equal(s.partialRuns.length, 1);
+  assert.equal(s.partialRuns[0].stopStatus, "partial");
+  assert.equal(s.partialRuns[0].coverageFailures[0].cause, "provider_connection");
+  assert.equal(s.partialRuns[0].coverageRetries.batches[0].attempts, 3);
+  assert.deepEqual(s.partialRuns[0].unitFailures, [{ unitId: "u1", attempt: 3, failureCause: "provider_connection" }]);
+  const md = render(s);
+  assert.match(md, /Partial \/ failed hard runs/);
+  assert.match(md, /provider_connection/);
+  assert.match(md, /1 \(lost 1\)/);
 });

@@ -92,9 +92,35 @@ export function buildReport(results, { owasp = owaspCases() } = {}) {
   }
   out.push("");
   if (bad.length) {
-    out.push("## Runs that did not complete", "", "Partial runs are included in the tables above; failed runs are not.", "", "| scanner | dataset | unit | status | coverage |", "|---|---|---|---|---|", ...bad.map((r) => `| ${nameOf(r)} | ${r.dataset} | ${r.unit} | ${String(r.status).slice(0, 120)} | ${r.coverage ?? ""} |`), "");
+    out.push(
+      "## Runs that did not complete",
+      "",
+      "Partial runs are included in the tables above; failed runs are not.",
+      "",
+      "| scanner | dataset | unit | status | stopStatus | coverage | failures | retries |",
+      "|---|---|---|---|---|---|---|---|",
+      ...bad.map((r) => `| ${nameOf(r)} | ${r.dataset} | ${r.unit} | ${String(r.status).slice(0, 120)} | ${r.stopStatus ?? ""} | ${r.coverage ?? ""} | ${failureSummary(r)} | ${retrySummary(r)} |`),
+      "",
+    );
   }
   return { markdown: out.join("\n"), rows };
+}
+
+/** Causes of unrecovered batches, for the incomplete-runs table. */
+export function failureSummary(r) {
+  const fails = r.coverageFailures;
+  if (!Array.isArray(fails) || !fails.length) return "";
+  const counts = new Map();
+  for (const f of fails) counts.set(f.cause ?? "unknown", (counts.get(f.cause ?? "unknown") ?? 0) + 1);
+  return [...counts].map(([cause, n]) => `${cause}×${n}`).join(", ");
+}
+
+/** Retry totals from the scan report, for the incomplete-runs table. */
+export function retrySummary(r) {
+  const retries = r.coverageRetries;
+  if (!retries || typeof retries.total !== "number") return "";
+  const lost = Array.isArray(retries.batches) ? retries.batches.filter((b) => b.recovered === false).length : 0;
+  return lost ? `${retries.total} retried, ${lost} not recovered` : `${retries.total} retried`;
 }
 
 if (isMain(import.meta.url)) {

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { defaultCli, isolatedEnv, repoRoot, run } from "../lib.mjs";
 import { readMetrics, sessionTotals } from "../code-index/run.mjs";
 import { SEMGREP_RULES, here, pinnedClone, cacheDir, owaspDir } from "./datasets.mjs";
-import { fromSarif, fromZeroReport, readFindingsFile, relativeTo } from "./normalize.mjs";
+import { coverageFields, fromSarif, fromZeroReport, readFindingsFile, relativeTo } from "./normalize.mjs";
 
 // The model tier is pinned. Anything else fails the run: no silent fallback (decision recorded in the design doc).
 export const MODEL = { provider: "chatgpt-codex", model: "gpt-6-luna" };
@@ -212,11 +212,7 @@ const zeroModel = {
       tokens: report?.tokens ?? metrics.tokens ?? null,
       costUsd: report?.costUsd ?? metrics.costUsd ?? null,
       model: { provider: MODEL.provider, model: MODEL.model, observedModels: models, observedProviders: providers, reasoning: ctx.reasoning ?? "engine default (not overridden)", observedReasoning: observedReasoning(home), prepass: "auto (foxguard leads)" },
-      coverage: report?.coverage?.statement ?? null,
-      // Per-unit failure class, redacted error and attempt count from the scan report (issue #934).
-      coverageFailures: report?.coverage?.failures ?? null,
-      coverageRetries: report?.coverage?.retries ?? null,
-      unitResults: report?.coverage?.unitResults ?? null,
+      ...coverageFields(report),
       warnings: (report?.warnings ?? []).slice(0, 5),
       tool: { name: "0 scan", version: version(process.execPath, [defaultCli, "--version"]), command: `0 scan <folder> --provider ${MODEL.provider} --model ${MODEL.model} --budget ${ctx.budgetUsd} --timeout ${ctx.timeoutSeconds} --concurrency ${ctx.concurrency ?? 1}` },
       modelMismatch: !modelOk,

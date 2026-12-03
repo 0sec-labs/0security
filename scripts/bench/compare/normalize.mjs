@@ -79,6 +79,22 @@ export function fromZeroReport(report) {
   }));
 }
 
+/**
+ * Flat coverage fields the compare harness stores from a 0 scan report.
+ * `coverage` stays the statement string so older result JSON keeps working.
+ */
+export function coverageFields(report) {
+  const c = report?.coverage;
+  if (!c) return { coverage: null, stopStatus: null, coverageFailures: null, coverageRetries: null, unitResults: null };
+  return {
+    coverage: c.statement ?? null,
+    stopStatus: c.stopStatus ?? null,
+    coverageFailures: c.failures ?? null,
+    coverageRetries: c.retries ?? null,
+    unitResults: c.unitResults ?? null,
+  };
+}
+
 /** Minimal RFC 4180 parser: quoted fields, doubled quotes, CR LF. */
 export function parseCsv(text) {
   const rows = []; let row = []; let cell = ""; let quoted = false;
