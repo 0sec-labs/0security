@@ -1,0 +1,161 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { LEASE_EXPIRED_REASON } from "./batch-lease.js";
+import { CoverageLedger } from "./coverage-ledger.js";
+import { LedgerCoordinator } from "./ledger-coordinator.js";
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+const units = [
+  { id: "a", kind: "http-route", path: "a.js", startLine: 1, batch: 0 },
+  { id: "b", kind: "http-route", path: "b.js", startLine: 2, batch: 0 },
+  { id: "c", kind: "exec", path: "c.js", startLine: 3, batch: 1 },
+  { id: "d", kind: "exec", path: "d.js", startLine: 4, batch: 1 },
+  { id: "e", kind: "other", path: "lib", files: ["lib/x.js"], batch: 2 },
+];
+
+function setup(leaseTtlMs = 60_000) {
+  const dir = mkdtempSync(join(tmpdir(), "coord-"));
+  dirs.push(dir);
+  const ledger = new CoverageLedger(join(dir, "db.sqlite"));
+  const scan = ledger.createScan({ folder: "/repo", label: "/repo", gitHead: "abc", batchSize: 8, budgetUsd: 10 }, units);
+  const coordinator = new LedgerCoordinator(ledger, { leaseTtlMs });
+  return { ledger, scan, coordinator };
+}
+
+/** Fake worker: claim → optional renew → result, never opens the DB itself. */
+async function fakeWorker(
+  coordinator: LedgerCoordinator,
+  scanId: string,
+  work: (claim: NonNullable<ReturnType<LedgerCoordinator["claim"]>>) => { costUsd: number; threadId: string; findings?: unknown; reviewed?: boolean },
+  opts: { gitHead?: string; nowMs?: number } = {},
+) {
+  const claim = coordinator.claim({ scanId, gitHead: opts.gitHead ?? "abc", nowMs: opts.nowMs });
+  if (!claim) return null;
+  const out = work(claim);
+  return coordinator.result({
+    scanId,
+    batch: claim.batch,
+    nowMs: opts.nowMs,
+    result: {
+      leaseId: claim.leaseId,
+      reviewed: out.reviewed ?? true,
+      costUsd: out.costUsd,
+      threadId: out.threadId,
+      findings: out.findings ?? [{ title: `finding-${claim.batch}` }],
+    },
+  });
+}
+
+describe("LedgerCoordinator", () => {
+  it("does not double-claim the same batch to two workers", () => {
+    const { coordinator, scan, ledger } = setup();
+    const first = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 1_000 });
+    const second = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 1_001 });
+    expect(first?.batch).toBe(0);
+    expect(second?.batch).toBe(1);
+    expect(first!.leaseId).not.toBe(second!.leaseId);
+    expect(ledger.units(scan.id, "claimed").map(unit => unit.unitId).sort()).toEqual(["a", "b", "c", "d"]);
+    const third = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 1_002 });
+    expect(third?.batch).toBe(2);
+    expect(coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 1_003 })).toBeNull();
+    ledger.close();
+  });
+
+  it("expires a lease and re-queues the batch for another worker", () => {
+    const { coordinator, scan, ledger } = setup(1_000);
+    const claim = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 10_000 })!;
+    expect(claim.batch).toBe(0);
+    expect(coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 10_500 })?.batch).toBe(1);
+
+    const expired = coordinator.expireLeases(scan.id, 11_000);
+    expect(expired).toEqual([{ leaseId: claim.leaseId, batch: 0, unitIds: ["a", "b"] }]);
+    expect(ledger.units(scan.id, "pending").filter(unit => unit.batch === 0).every(unit => unit.reason === LEASE_EXPIRED_REASON)).toBe(true);
+    expect(ledger.activeLease(claim.leaseId)).toBeUndefined();
+
+    const again = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 11_001 })!;
+    expect(again.batch).toBe(0);
+    expect(again.leaseId).not.toBe(claim.leaseId);
+    ledger.close();
+  });
+
+  it("keeps late results after lease expiry without double-marking reviewed units", () => {
+    const { coordinator, scan, ledger } = setup(1_000);
+    const claim = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 20_000 })!;
+    coordinator.expireLeases(scan.id, 21_000);
+    // Another worker takes the batch.
+    const other = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 21_100 })!;
+    expect(other.batch).toBe(0);
+
+    const late = coordinator.result({
+      scanId: scan.id,
+      batch: claim.batch,
+      nowMs: 21_200,
+      result: {
+        leaseId: claim.leaseId,
+        reviewed: true,
+        costUsd: 0.4,
+        threadId: "late-thread",
+        findings: [{ title: "late-finding" }],
+      },
+    });
+    expect(late.accepted).toBe("late");
+    expect(late.unitsMarkedReviewed).toBe(false);
+    // Units stay claimed by the other lease, not reviewed by the late result.
+    expect(ledger.units(scan.id).filter(unit => unit.batch === 0).every(unit => unit.status === "claimed")).toBe(true);
+    expect(ledger.batchFindings(scan.id, 0).some(row => row.late && JSON.stringify(row.findings).includes("late-finding"))).toBe(true);
+    expect(ledger.getScan(scan.id)?.spentUsd).toBe(0.4);
+    expect(ledger.getScan(scan.id)?.threadIds).toContain("late-thread");
+
+    // Live worker finishes without losing its own spend/thread either.
+    coordinator.result({
+      scanId: scan.id,
+      batch: other.batch,
+      nowMs: 21_300,
+      result: { leaseId: other.leaseId, reviewed: true, costUsd: 0.25, threadId: "live-thread", findings: [{ title: "live" }] },
+    });
+    expect(ledger.getScan(scan.id)?.spentUsd).toBeCloseTo(0.65);
+    expect(ledger.getScan(scan.id)?.threadIds).toEqual(["late-thread", "live-thread"]);
+    expect(ledger.units(scan.id, "reviewed").map(unit => unit.unitId).sort()).toEqual(["a", "b"]);
+    ledger.close();
+  });
+
+  it("records spend and threads for complete results and never drops them", async () => {
+    const { coordinator, scan, ledger } = setup();
+    const one = await fakeWorker(coordinator, scan.id, claim => ({ costUsd: 0.11, threadId: `t-${claim.batch}` }), { nowMs: 30_000 });
+    const two = await fakeWorker(coordinator, scan.id, claim => ({ costUsd: 0.22, threadId: `t-${claim.batch}` }), { nowMs: 30_100 });
+    expect(one?.accepted).toBe("complete");
+    expect(two?.accepted).toBe("complete");
+    expect(ledger.getScan(scan.id)?.spentUsd).toBeCloseTo(0.33);
+    expect(ledger.getScan(scan.id)?.threadIds).toEqual(["t-0", "t-1"]);
+    expect(ledger.units(scan.id, "reviewed")).toHaveLength(4);
+    ledger.close();
+  });
+
+  it("renews a live lease and refuses a foreign lease id", () => {
+    const { coordinator, scan, ledger } = setup(5_000);
+    const claim = coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 40_000 })!;
+    const renewed = coordinator.renew({ scanId: scan.id, batch: claim.batch, leaseId: claim.leaseId, nowMs: 41_000 });
+    expect(renewed.expiresAtMs).toBe(41_000 + 5_000);
+    expect(() => coordinator.renew({ scanId: scan.id, batch: claim.batch, leaseId: "lease-nope", nowMs: 41_100 })).toThrow(/not found|expired/i);
+    ledger.close();
+  });
+
+  it("refuses a worker on a different git HEAD", () => {
+    const { coordinator, scan, ledger } = setup();
+    expect(() => coordinator.claim({ scanId: scan.id, gitHead: "other", nowMs: 1 })).toThrow(/git HEAD/);
+    ledger.close();
+  });
+
+  it("shows claimed units as pending in coverage summaries", () => {
+    const { coordinator, scan, ledger } = setup();
+    coordinator.claim({ scanId: scan.id, gitHead: "abc", nowMs: 1 });
+    const summary = ledger.summary(scan.id);
+    expect(summary.entryPoints.pending).toBeGreaterThan(0);
+    expect(summary.complete).toBe(false);
+    ledger.close();
+  });
+});

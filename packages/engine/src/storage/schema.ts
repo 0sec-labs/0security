@@ -529,10 +529,40 @@ export const coverageUnits = sqliteTable(
     /** JSON array of the files an `other` unit covers. */
     files: text("files"),
     batch: integer("batch").notNull().default(0),
-    status: text("status").notNull().default("pending"), // pending | reviewed | skipped
+    status: text("status").notNull().default("pending"), // pending | claimed | reviewed | skipped
     reason: text("reason"),
     threadId: text("threadId"),
     updatedAt: text("updatedAt").notNull(),
   },
   (table) => [index("idx_coverage_units_status").on(table.scanId, table.status)]
+);
+
+/** One active lease per claimed batch; rows are removed on expire or complete. */
+export const coverageLeases = sqliteTable(
+  "coverage_leases",
+  {
+    leaseId: text("leaseId").primaryKey(),
+    scanId: text("scanId").notNull().references(() => coverageScans.id),
+    batch: integer("batch").notNull(),
+    unitIds: text("unitIds").notNull(),
+    budgetShareUsd: real("budgetShareUsd").notNull(),
+    expiresAtMs: integer("expiresAtMs").notNull(),
+    createdAtMs: integer("createdAtMs").notNull(),
+  },
+  (table) => [index("idx_coverage_leases_scan").on(table.scanId, table.expiresAtMs)]
+);
+
+/** Findings a worker uploaded with a batch result (including late results after lease expiry). */
+export const coverageBatchFindings = sqliteTable(
+  "coverage_batch_findings",
+  {
+    id: text("id").primaryKey(),
+    scanId: text("scanId").notNull(),
+    batch: integer("batch").notNull(),
+    leaseId: text("leaseId").notNull(),
+    late: integer("late").notNull().default(0),
+    findingsJson: text("findingsJson").notNull(),
+    createdAt: text("createdAt").notNull(),
+  },
+  (table) => [index("idx_coverage_batch_findings_scan").on(table.scanId, table.batch)]
 );
