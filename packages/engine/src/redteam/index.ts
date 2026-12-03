@@ -1,5 +1,6 @@
 export { CANARY_PLACEHOLDER, materializePayload, materializeSuccess, newCanary, parseScenario, scenarioFromFinding, type Scenario } from "./scenario.js";
 export { createHoneypot, DEFAULT_TOOLS, defaultPayload, secretFor, serveLines, type Honeypot, type HoneypotOptions, type HoneypotTool, type Privilege, type RpcResponse, type TraceEvent } from "./honeypot.js";
+export * from "./judge-llm/index.js";
 export { judge, parseTrace, type JudgeOptions, type RedteamVerdict } from "./judge.js";
 export { alertFor, createDecoy, DECOY_TOOLS, type DecoyAlert, type DecoyOptions } from "./decoy.js";
 export { frameworkTags, redteamFindings, type FrameworkTag, type RedteamFindingInput } from "./findings.js";
