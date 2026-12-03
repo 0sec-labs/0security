@@ -60,6 +60,7 @@ jobs:
       docker: ${{ steps.diff.outputs.docker }}
       deps: ${{ steps.diff.outputs.deps }}
       rust: ${{ steps.diff.outputs.rust }}
+      netns: ${{ steps.diff.outputs.netns }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -520,9 +521,49 @@ jobs:
         # positives fall below, the recorded limits in scripts/bench/compare/owasp-guard.json.
         run: node scripts/bench/compare/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/target/release/foxguard" --check
 
+  netns-live:
+    name: live egress netns
+    # The only lane that runs the real `ip`/`iptables`/`sysctl` egress-netns code (#819); everywhere else it is
+    # plan-level tests against a fake. GitHub-hosted runner only: it uses sudo to create namespaces, so it never
+    # runs on the self-hosted pool. Gated by path (scripts/ci-changed.sh `netns`), and always on tags.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.netns == 'true')) }}
+    runs-on: ubuntu-latest
+    # Advisory until it has passed a few real runs: a failure here shows red on this job but does not fail `verify`.
+    # Remove this line once it is stable.
+    continue-on-error: true
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Bootstrap pnpm
+        env:
+          ZERO_CI_CACHE_MAINTENANCE: "0"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci-runner-bootstrap.sh"
+      - name: Install bubblewrap, iproute2 and iptables
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap iproute2 iptables
+      - name: Allow bubblewrap user namespaces on this disposable runner
+        # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor, which makes bwrap unusable.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || echo "::warning::could not relax the AppArmor userns restriction; the bwrap wrap check may skip"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the live netns tests and assert the host state is unchanged
+        env:
+          ZERO_NETNS_LIVE_DISPOSABLE: "1"
+        run: bash scripts/ci-netns-live.sh
+
   verify:
     name: verify
-    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust]
+    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, netns-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

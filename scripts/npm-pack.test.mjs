@@ -201,7 +201,7 @@ test("packages.json lists every package in publish order for the workflow", () =
 });
 
 test("the repository holds no package.json for the published packages", () => {
-  assert.equal(existsSync(join(ROOT, "packaging/npm/package.json")), false);
+  assert.equal(existsSync(join(ROOT, "deploy/npm/package.json")), false);
 });
 
 // The launcher, run against a fake node_modules tree with a stub binary for this machine.
@@ -211,7 +211,7 @@ const launcherTest = isWindows || !hostPlatform ? { skip: "no stub binary for th
 function launcherTree({ withPlatformPackage = true } = {}) {
   const tree = mkdtempSync(join(tmpdir(), "npm-launcher-"));
   mkdirSync(join(tree, "node_modules", "0security", "bin"), { recursive: true });
-  copyFileSync(join(ROOT, "packaging/npm/launcher.cjs"), join(tree, "node_modules", "0security", "bin", "0.js"));
+  copyFileSync(join(ROOT, "deploy/npm/launcher.cjs"), join(tree, "node_modules", "0security", "bin", "0.js"));
   if (withPlatformPackage) {
     const dir = join(tree, "node_modules", "@0security", `cli-${hostPlatform.id}`, "bin");
     mkdirSync(dir, { recursive: true });
@@ -270,7 +270,7 @@ test("launcher: an unsupported platform points at the install script and the doc
 });
 
 test("launcher: imports only child_process and fs, so nothing reaches the network or runs install scripts", () => {
-  const source = readFileSync(join(ROOT, "packaging/npm/launcher.cjs"), "utf8");
+  const source = readFileSync(join(ROOT, "deploy/npm/launcher.cjs"), "utf8");
   const imports = [...source.matchAll(/require\("([^"]+)"\)/g)].map((match) => match[1]).sort();
   assert.deepEqual(imports, ["node:child_process", "node:fs"]);
   for (const forbidden of ["fetch(", "postinstall", "execSync", "exec(", "execFile"]) {

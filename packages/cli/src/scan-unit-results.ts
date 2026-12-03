@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import type { NewUnitResult, UnitOutcome } from "@0/engine/storage";
-import { scrubFailureText } from "./scan-failure.js";
+import { scrubFailureText, shorten } from "./scan-failure.js";
 import { repoRelativePath } from "./scan-report.js";
 
 /** The model and settings a scan runs with; every unit result written by it carries them. */
@@ -58,7 +58,7 @@ export function unitFailureFields(outcome: FinishedBatch["outcome"], unitOutcome
   const failureCause = outcome.failure?.cause
     ?? (outcome.budgetExhausted ? "budget" : outcome.timedOut ? "timeout" : outcome.batchTimedOut ? "batch_timeout" : CAUSE_OF_OUTCOME[unitOutcome]);
   const raw = outcome.failure?.message ?? outcome.error;
-  const error = raw ? scrubFailureText(raw) : undefined;
+  const error = raw ? shorten(scrubFailureText(raw)) : undefined;
   return { ...(failureCause ? { failureCause } : {}), ...(error ? { error } : {}) };
 }
 

@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const source = resolve(process.env.ZERO_0VERSE_ROOT || join(root, '0verse'));
+const source = resolve(process.env.ZERO_0VERSE_ROOT || join(root, 'packages', '0verse'));
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: source, encoding: 'utf8', ...options });
   if (result.error || result.status !== 0) throw new Error(`${command} failed: ${result.error?.message || result.stderr || result.stdout}`);

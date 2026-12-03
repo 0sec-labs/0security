@@ -83,3 +83,38 @@ describe("judge the code, not the claim (issue 774; not yet measured)", () => {
     expect(bad).toEqual({ finding: "f-1", verdict: "fixed", reasoning: "r" });
   });
 });
+
+describe("environment variables as a channel to exec sinks (PR 958, issue 774; not yet measured)", () => {
+  const skill = readFileSync(new URL("../agent/skills/techniques/verify-finding.yaml", import.meta.url), "utf8");
+  const generated = readFileSync(new URL("../agent/skills/skills.generated.ts", import.meta.url), "utf8");
+  const clause = "An environment variable is an attacker-controlled channel to a command execution sink only when the code you read shows the value coming from request input";
+
+  // Documented examples (no offline verifier fixture format exists; verdicts need a funded model run).
+  const requestControlledEnvp = `String[] envp = { "LANG=" + request.getParameter("lang") };
+Runtime.getRuntime().exec(new String[] {"/bin/sh", "-c", "report.sh"}, envp);`; // valid channel
+  const fixedDeployEnv = `pb.environment().put("REPORT_DIR", System.getenv("REPORT_DIR")); // fixed at deploy time
+pb.environment().put("MODE", "batch");`; // not attacker-controlled
+
+  it("states the attacker-controlled-env clause and the explicit negative clause, in source and generated manifest", () => {
+    for (const text of [skill, generated]) {
+      expect(text).toContain(clause);
+      expect(text).toContain("`ProcessBuilder.environment().put(name, value)`");
+      expect(text).toContain("`envp` array passed to `Runtime.exec`");
+      expect(text).toContain("read from the existing process environment, set from a constant or fixed at deploy time is not attacker-controlled");
+      expect(text).toContain("the verdict must name the entry point and the environment variable");
+    }
+  });
+
+  it("keeps the pre-existing safeguards", () => {
+    for (const text of [skill, generated]) {
+      expect(text).toContain("Never answer `true-positive` only because the pattern looks dangerous. Show the attack.");
+      expect(text).toContain("Never answer `false-positive` because the code looks like a demo");
+      expect(text).toContain("A false positive without a citation is not allowed");
+    }
+  });
+
+  it("examples: the request-controlled envp has a request source, the fixed env does not", () => {
+    expect(requestControlledEnvp).toMatch(/request\.getParameter/);
+    expect(fixedDeployEnv).not.toMatch(/request\.|getParameter|getHeader|getCookie/);
+  });
+});

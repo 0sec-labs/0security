@@ -42,9 +42,9 @@ managed lane.
 
 ## Local 0 harness integration
 
-0verse lives under `0verse/` in this monorepo but is a separate Python 3.11+
+0verse lives under `packages/0verse/` in this monorepo but is a separate Python 3.11+
 package. The standalone installer does not install it.
-From `0verse/`, run `uv sync --frozen` for the core package; install the selected
+From `packages/0verse/`, run `uv sync --frozen` for the core package; install the selected
 backend separately (see [Ghidra setup](GHIDRA-SETUP.md)). Make `.venv/bin/0verse`
 available on the launching process's `PATH`, for example by activating that
 virtual environment before starting 0.
@@ -151,7 +151,7 @@ imply a hosted scan service.
 ## CI: the PoV-reproduction gate (#9)
 
 The exported monorepo's current workflow is
-[`../../.github/workflows/0verse.yml`](../../.github/workflows/0verse.yml).
+[`../../../../.github/workflows/0verse.yml`](../../../../.github/workflows/0verse.yml).
 It runs on relevant main pushes and same-repository pull requests, on a
 self-hosted Linux x64 runner with Python 3.11 and `uv` 0.11.2. Fork checkouts
 are not executed. It syncs `--frozen --extra dev`, runs Ruff, strict mypy and

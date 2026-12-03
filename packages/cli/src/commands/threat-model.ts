@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Command } from "commander";
 import { buildInventory, untrustedGitConfig } from "@0/engine";
+import { checkMatchers, inventoryOptions, matcherFlags, type MatcherFlags } from "../inventory-options.js";
 import { parseScope, THREAT_MODEL_PATH, threatModelPrompt } from "@0/engine/shared";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, defaultScanDeps, registerScanCommand, waitForThread, type ScanDeps } from "./scan.js";
@@ -68,9 +69,9 @@ export interface ThreatModelDeps extends Pick<ScanDeps, "open" | "err" | "sleep"
   /** The latest scan of the folder in the findings database, newer than 30 days. Tests give their own. */
   latestScan?(folder: string, now: Date): ScanSnapshot | undefined;
   /** A rough cost range for a scan of the folder, from its files alone. Calls no model. */
-  estimateScan?(folder: string, budgetUsd: number): { lowUsd: number; highUsd: number };
+  estimateScan?(folder: string, budgetUsd: number, matchers?: MatcherFlags): { lowUsd: number; highUsd: number };
   /** Run a scan of the folder as `0 scan --format json` and return its report text. */
-  runScan?(folder: string, options: { budget: number; model?: string; timeout: string; client?: ConsoleClient }): Promise<{ text?: string; costUsd?: number; note?: string }>;
+  runScan?(folder: string, options: { budget: number; model?: string; timeout: string; client?: ConsoleClient; matchers?: MatcherFlags }): Promise<{ text?: string; costUsd?: number; note?: string }>;
 }
 
 /** Lines typed at the terminal, one per question. Prompts and notes go to standard error so standard output stays for the result. */
@@ -109,8 +110,8 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
   openTerminal: openStdioTerminal,
   now: () => new Date(),
   latestScan: (folder, now) => latestScanFindings(folder, { now }),
-  estimateScan: (folder, budgetUsd) => {
-    const { estimate } = planScan(buildInventory(folder), { folder, batchSize: DEFAULT_BATCH_SIZE, batchesMode: "auto", budgetUsd });
+  estimateScan: (folder, budgetUsd, matchers) => {
+    const { estimate } = planScan(buildInventory(folder, inventoryOptions(undefined, matchers)), { folder, batchSize: DEFAULT_BATCH_SIZE, batchesMode: "auto", budgetUsd });
     return { lowUsd: estimate.lowUsd, highUsd: estimate.highUsd };
   },
   async runScan(folder, options) {
@@ -123,7 +124,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
       const shared = options.client;
       const scanClient: ConsoleClient | undefined = shared && { request: (method, path, body) => shared.request(method, path, body), dispose: () => {} };
       registerScanCommand(program, { ...defaultScanDeps, scopeHint: () => undefined, ...(scanClient ? { open: async () => scanClient } : {}) });
-      await program.parseAsync(["scan", folder, "--budget", String(options.budget), "--format", "json", "--output", out, "--timeout", options.timeout, ...(options.model ? ["--model", options.model] : [])], { from: "user" });
+      await program.parseAsync(["scan", folder, "--budget", String(options.budget), "--format", "json", "--output", out, "--timeout", options.timeout, ...(options.model ? ["--model", options.model] : []), ...(options.matchers?.matchers !== undefined ? ["--matchers", options.matchers.matchers] : []), ...(options.matchers?.repoMatchers ? ["--repo-matchers"] : [])], { from: "user" });
       const failed = process.exitCode === 2 || process.exitCode === 1 && !existsSync(out);
       if (!existsSync(out)) return { note: failed ? "the scan failed before it wrote a report" : "the scan wrote no report" };
       const text = readFileSync(out, "utf8");
@@ -141,7 +142,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
 };
 
 export interface ThreatModelOptions extends ConsoleTransportOptions {
-  base?: string; budget: string; model?: string; timeout: string; pr?: boolean; format?: string; interview?: boolean; interviewBudget?: string; output?: string; scan?: boolean; fromScan?: string; scanBudget?: string;
+  base?: string; budget: string; model?: string; timeout: string; pr?: boolean; format?: string; interview?: boolean; interviewBudget?: string; output?: string; scan?: boolean; fromScan?: string; scanBudget?: string; matchers?: string; repoMatchers?: boolean;
 }
 
 export interface ThreatModelOutcome {
@@ -268,8 +269,11 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     const scanBudget = Number(options.scanBudget ?? DEFAULT_SCAN_BUDGET_USD);
     if (!Number.isFinite(scanBudget) || scanBudget <= 0) throw new UsageError("--scan-budget must be a positive number of USD.");
     if (options.interview && !(deps.isTTY?.() ?? false)) throw new UsageError("0security threat-model --interview asks questions on the terminal. Run it in a terminal.");
+    if ((options.matchers !== undefined || options.repoMatchers) && !options.scan) throw new UsageError("--matchers and --repo-matchers apply to --scan.");
     const folder = resolve(folderArg ?? ".");
     if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new UsageError(`${folderArg ?? "."} is not a folder.`);
+    const matchers = matcherFlags(options);
+    checkMatchers(folder, matchers, deps.err);
     const rel = resolveOutputPath(folder, options.output);
     let workFolder = folder;
     let fileRel = rel;
@@ -349,13 +353,13 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
         catch (error) { throw new UsageError(`--from-scan: ${error instanceof Error ? error.message : String(error)}`); }
       } else if (options.scan) {
         const io = openTerminal();
-        const estimate = deps.estimateScan?.(folder, scanBudget) ?? { lowUsd: 0, highUsd: scanBudget };
+        const estimate = deps.estimateScan?.(folder, scanBudget, matchers) ?? { lowUsd: 0, highUsd: scanBudget };
         io.say(`Scan first: about $${estimate.lowUsd.toFixed(2)} to $${estimate.highUsd.toFixed(2)} for the scan (stops at $${Number(scanBudget.toFixed(4))}), plus up to $${Number(budget.toFixed(4))} for the threat model and $${Number(interviewBudget.toFixed(4))} for the interview. This is a rough estimate, not a quote.`);
         const go = ((await io.ask("Run the scan now? [y/N]: ")) ?? "n").trim().toLowerCase();
         if (go === "y" || go === "yes") {
           try { const connected = await connect(options, deps); stopConsole = connected.stop; client = connected.client; }
           catch (error) { deps.err(`could not reach a console for the scan: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 200)}`); }
-          const ran = (await deps.runScan?.(folder, { budget: scanBudget, ...(options.model ? { model: options.model } : {}), timeout: options.timeout, ...(client ? { client } : {}) })) ?? { note: "no scan runner" };
+          const ran = (await deps.runScan?.(folder, { budget: scanBudget, ...(options.model ? { model: options.model } : {}), timeout: options.timeout, matchers, ...(client ? { client } : {}) })) ?? { note: "no scan runner" };
           scanCost = ran.costUsd ?? 0;
           if (ran.text) {
             try { snapshot = { findings: findingsFromReport(ran.text, folder), source: "new", label: "the scan that just ran" }; }
@@ -515,6 +519,8 @@ export function registerThreatModelCommand(program: Command, deps: ThreatModelDe
     .option("--scan", "With --interview: run a scan of the folder first and ask about the classes of vulnerability it finds. Shows the estimated cost and asks before it runs")
     .option("--from-scan <report>", "With --interview: ask about the classes in this saved report (from 0security scan --format json). Without --scan or --from-scan, the latest scan of the folder from the last 30 days is used when there is one")
     .option("--scan-budget <usd>", `With --scan: the most the scan may spend (default: ${DEFAULT_SCAN_BUDGET_USD})`)
+    .option("--matchers <file>", "With --scan: add entry-point matchers from this YAML or JSON file to the built-in ones for the scan estimate and the scan, as for `0security scan --matchers`")
+    .option("--repo-matchers", "With --scan: also read .0/matchers.yaml from the folder as extra entry-point matchers. Off by default: a change under review can edit that file and decide which code the scan looks at")
     .option("--output <path>", `Where to write the threat model, relative to the folder, a .md file (default: ${THREAT_MODEL_PATH}); for example THREAT_MODEL.md`)
     .option("--format <format>", "json prints the outcome as JSON")
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD", String(DEFAULT_BUDGET_USD))

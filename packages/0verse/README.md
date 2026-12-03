@@ -24,7 +24,7 @@
 > evidence* (a reproducing crash), not to run autonomously at fleet scale yet.
 > Read the capabilities below as research maturity unless stated otherwise, and
 > the honest misses in [Honest limitations](#honest-limitations). Apache-2.0,
-> shipped in this repo under `0verse/`.
+> shipped in this repo under `packages/0verse/`.
 
 ## What it is
 
@@ -54,7 +54,7 @@ this gate is not a universal zero-false-positive guarantee.
 
 ## Quickstart
 
-Use **Python 3.11+** and `uv` from the **`0verse/` directory** of this repository.
+Use **Python 3.11+** and `uv` from the **`packages/0verse/` directory** of this repository.
 This is a separate Python package: installing the 0 CLI (binary installer, Docker image or source build) does not
 install 0verse, Ghidra, or a dynamic executor.
 The core install has no runtime dependencies and supports format triage.
@@ -134,7 +134,7 @@ uv run --frozen --extra mcp python -m zeroverse.mcp
 
 The local agent tool `analyze_binary` is **off by default**. Put the installed
 `0verse` executable on the launching process's `PATH` (for example, activate
-`0verse/.venv`), then launch 0 with `ZERO_FEATURE_ZEROVERSE=1` and an authorized
+`packages/0verse/.venv`), then launch 0 with `ZERO_FEATURE_ZEROVERSE=1` and an authorized
 local source scope. The tool accepts only a regular file confined to that scope;
 its arguments are `binary_path`, `bug_class`, `backend`, and `timeout_s`.
 
@@ -164,7 +164,7 @@ See [Firmware Scout safety](docs/FIRMWARE-SCOUT-SAFETY.md).
 ## Capability matrix
 
 For the combined source-review and binary-analysis inventory, see
-[Code and binary analysis](../docs/src/content/docs/code-and-binary-analysis.md).
+[Code and binary analysis](../../docs/src/content/docs/code-and-binary-analysis.md).
 It distinguishes implemented backends, optional dependencies and runtime proof.
 
 Read a row as **implemented / fixture-proven** unless a higher maturity is

@@ -19,6 +19,15 @@ describe("unitFailureFields", () => {
     expect(fields.error).toMatch(/\[redacted\]/);
   });
 
+  it("scrubs file paths and caps a raw error that has no failure class", () => {
+    const raw = `ENOENT: open '/Users/ann/work/app/src/db.ts' ${"detail ".repeat(100)}`;
+    const fields = unitFailureFields({ reviewed: false, budgetExhausted: false, timedOut: false, error: raw }, "failed");
+    expect(fields.error).not.toMatch(/ann|\/Users/);
+    expect(fields.error).toContain("[path]/db.ts");
+    expect(fields.error!.length).toBeLessThanOrEqual(240 + 3);
+    expect(fields.error).toMatch(/\.\.\.$/);
+  });
+
   it("omits failure fields when the unit was reviewed", () => {
     expect(unitFailureFields({
       reviewed: true, budgetExhausted: false, timedOut: false,

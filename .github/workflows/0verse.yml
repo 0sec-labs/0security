@@ -1,13 +1,13 @@
 name: "0verse: Main"
 
 # 0verse is the binary-native research engine exported into this repository
-# under 0verse/ (ADR-094). Repository branch pushes validate trusted changes
+# under packages/0verse/ (ADR-094). Repository branch pushes validate trusted changes
 # before merge. Fork PRs use the protected public-PR policy-only workflow.
 
 on:
   push:
     branches: ["**"]
-    paths: ["0verse/**", ".github/workflows/0verse.yml"]
+    paths: ["packages/0verse/**", ".github/workflows/0verse.yml"]
   # Weekly: the locked Python and Rust dependencies are audited for new advisories
   # (moved here from the retired Dependency Security workflow).
   schedule:
@@ -38,7 +38,7 @@ jobs:
       - name: Install audit tooling
         run: python -m pip install uv==0.11.2 pip-audit==2.10.1
       - name: Export every locked Python extra
-        run: uv export --directory 0verse --frozen --all-extras --no-emit-project --output-file "$RUNNER_TEMP/0verse-audit.txt"
+        run: uv export --directory packages/0verse --frozen --all-extras --no-emit-project --output-file "$RUNNER_TEMP/0verse-audit.txt"
       - name: Audit pinned Python dependencies
         # Audit metadata without installing or executing optional binary engines.
         run: pip-audit --strict --require-hashes --disable-pip -r "$RUNNER_TEMP/0verse-audit.txt"
@@ -78,7 +78,7 @@ jobs:
     timeout-minutes: 25
     defaults:
       run:
-        working-directory: 0verse
+        working-directory: packages/0verse
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:

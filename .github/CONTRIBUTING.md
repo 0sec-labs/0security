@@ -78,9 +78,9 @@ For documentation changes, use `pnpm docs:check` and `pnpm build:docs`.
 If CLI declarations changed, regenerate the command reference with
 `pnpm docs:sync` and review the resulting diff.
 
-The independent Python project in [`0verse/`](../0verse/README.md) uses its own
+The independent Python project in [`packages/0verse/`](../packages/0verse/README.md) uses its own
 `pyproject.toml`, `uv.lock`, and Makefile; root pnpm checks do not replace
-its checks. Run its commands from `0verse/`, with Python 3.11+ and `uv`.
+its checks. Run its commands from `packages/0verse/`, with Python 3.11+ and `uv`.
 
 ## Main runs may be superseded
 

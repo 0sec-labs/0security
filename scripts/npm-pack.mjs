@@ -165,9 +165,9 @@ export function buildPackages({ distDir, outDir, version, currentLatest = null }
 
   const mainDir = join(outDir, MAIN_PACKAGE);
   mkdirSync(join(mainDir, "bin"), { recursive: true });
-  copyFileSync(join(ROOT, "packaging/npm/launcher.cjs"), join(mainDir, "bin/0.js"));
+  copyFileSync(join(ROOT, "deploy/npm/launcher.cjs"), join(mainDir, "bin/0.js"));
   chmodSync(join(mainDir, "bin/0.js"), 0o755);
-  copyFileSync(join(ROOT, "packaging/npm/README.md"), join(mainDir, "README.md"));
+  copyFileSync(join(ROOT, "deploy/npm/README.md"), join(mainDir, "README.md"));
   copyLicenses(mainDir);
   writeJson(join(mainDir, "package.json"), {
     name: MAIN_PACKAGE,
