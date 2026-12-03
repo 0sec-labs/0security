@@ -54,6 +54,15 @@ test("a workflow cannot push another image name or an unpinned action", () => {
   assert.ok(checkWorkflows({ ...real, "docker-publish.yml": refusal }).some((e) => /refusal guard/.test(e)));
 });
 
+test("the Pipe image and push permission are limited to its release job", () => {
+  const wrongJob = real["release.yml"].replace("  bitbucket-pipe:", "  another-publisher:");
+  const errors = checkWorkflows({ ...real, "release.yml": wrongJob });
+  assert.ok(errors.some((e) => e.includes("image ghcr.io/0sec-labs/0security-pipe")));
+  assert.ok(errors.some((e) => e.includes("only docker-publish.yml may push")));
+  const wrongImage = real["release.yml"].replace("IMAGE: ghcr.io/0sec-labs/0security-pipe", "IMAGE: ghcr.io/0sec-labs/0security");
+  assert.ok(checkWorkflows({ ...real, "release.yml": wrongImage }).some((e) => e.includes("the Pipe job may publish only")));
+});
+
 test("the image must stay multi-platform, with the post-publish manifest check", () => {
   const amd64Only = real["docker-publish.yml"].replaceAll("linux/arm64", "linux/other");
   assert.ok(checkWorkflows({ ...real, "docker-publish.yml": amd64Only }).some((e) => /linux\/amd64 and linux\/arm64/.test(e)));
