@@ -483,6 +483,75 @@ class Streams {
         }.go();
     }
 
+    record RecordReader(ObjectInputFilter outerFilter) {
+        Object recordComponentShadowsField(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    enum EnumOwn {
+        A;
+
+        private ObjectInputFilter outerFilter = null;
+
+        Object enumFieldShadowsOuterFinal(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    enum EnumPermissive {
+        A;
+
+        private final ObjectInputFilter outerFilter = ObjectInputFilter.Config.createFilter("*");
+
+        Object permissiveEnumField(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    interface ConstantHolder {
+        ObjectInputFilter outerFilter = ObjectInputFilter.Config.createFilter("*");
+
+        default Object interfaceConstantShadowsOuterFinal(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    // A body that does not declare the name stops the walk when it is an enum or interface.
+    enum EnumWithoutField {
+        A;
+
+        Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    interface InterfaceWithoutField {
+        default Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(outerFilter);
+            return ois.readObject(); // FLAG
+        }
+    }
+
+    // The same stop for the receiver type: a record component hides the outer typed field.
+    record ValidatingComponent(ObjectInputStream validatingObjectInputStream) {
+        Object go() throws Exception {
+            validatingObjectInputStream.accept(String.class);
+            return validatingObjectInputStream.readObject(); // FLAG
+        }
+    }
+
     static class Holder {
         Object readObject() {
             return null;

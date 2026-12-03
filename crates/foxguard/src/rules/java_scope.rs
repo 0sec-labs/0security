@@ -113,6 +113,58 @@ pub(crate) fn body_may_inherit(body: Node) -> bool {
     found
 }
 
+/// Type bodies a simple name can resolve in: each is a boundary of the outward walk.
+fn is_type_body(k: &str) -> bool {
+    matches!(
+        k,
+        "class_body" | "enum_body" | "interface_body" | "annotation_type_body"
+    )
+}
+
+/// The `field_declaration`/`constant_declaration` members of a type body (an enum's live inside
+/// `enum_body_declarations`).
+fn body_members<'t>(body: Node<'t>) -> Vec<Node<'t>> {
+    let mut out = Vec::new();
+    let mut c = body.walk();
+    for k in body.children(&mut c) {
+        match k.kind() {
+            "field_declaration" | "constant_declaration" => out.push(k),
+            "enum_body_declarations" => {
+                let mut c2 = k.walk();
+                out.extend(
+                    k.children(&mut c2).filter(|m| {
+                        matches!(m.kind(), "field_declaration" | "constant_declaration")
+                    }),
+                );
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A record component named `name` of the record that owns `body`: its type.
+fn record_component(body: Node, name: &str, src: &str) -> Option<String> {
+    let owner = body.parent().filter(|p| p.kind() == "record_declaration")?;
+    let ps = owner.child_by_field_name("parameters")?;
+    let mut c = ps.walk();
+    let found = ps
+        .children(&mut c)
+        .filter(|p| matches!(p.kind(), "formal_parameter" | "spread_parameter"))
+        .find_map(|p| in_parameter(p, name, src));
+    found
+}
+
+/// True when the walk may continue from a type body that does not declare the name to the
+/// enclosing class: only a plain class (no supertype, not anonymous, not an enum constant body).
+fn walk_continues_past(body: Node) -> bool {
+    body.kind() == "class_body"
+        && body
+            .parent()
+            .is_some_and(|p| p.kind() == "class_declaration")
+        && !body_may_inherit(body)
+}
+
 fn has_word(text: &str, word: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .any(|w| w == word)
@@ -136,7 +188,8 @@ fn declarator_value<'t>(decl: Node<'t>, name: &str, src: &str) -> Option<Node<'t
 /// of an enclosing class. A parameter, lambda, catch, loop, resource or pattern binding, a
 /// field that is not final, a name no enclosing class declares (an inherited field) and a
 /// class body that may inherit a member (see `body_may_inherit`) and does not declare it all
-/// give `None`.
+/// give `None`; so does a record component, and every enum, interface, annotation or record
+/// body that does not declare the name.
 pub(crate) fn trusted_initializer_at<'t>(at: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
     let mut prev = at;
     let mut cur = at.parent();
@@ -171,24 +224,25 @@ pub(crate) fn trusted_initializer_at<'t>(at: Node<'t>, name: &str, src: &str) ->
                     return if assigned { None } else { value };
                 }
             }
-            "class_body" => {
-                let mut c = a.walk();
-                let field = a
-                    .children(&mut c)
-                    .filter(|f| f.kind() == "field_declaration")
+            k if is_type_body(k) => {
+                if record_component(a, name, src).is_some() {
+                    return None;
+                }
+                let field = body_members(a)
+                    .into_iter()
                     .find(|f| in_declaration(*f, name, src).is_some());
                 if let Some(f) = field {
                     let mut c2 = f.walk();
-                    let is_final = f
-                        .children(&mut c2)
-                        .any(|m| m.kind() == "modifiers" && has_word(txt(m, src), "final"));
+                    let is_final = f.kind() == "constant_declaration"
+                        || f.children(&mut c2)
+                            .any(|m| m.kind() == "modifiers" && has_word(txt(m, src), "final"));
                     return if is_final {
                         declarator_value(f, name, src)
                     } else {
                         None
                     };
                 }
-                if body_may_inherit(a) {
+                if !walk_continues_past(a) {
                     return None;
                 }
             }
@@ -253,10 +307,11 @@ fn in_scope_node(a: Node, prev: Node, name: &str, src: &str) -> Option<String> {
                 .collect();
             res.into_iter().find_map(|r| in_parameter(r, name, src))
         }
-        "class_body" => a
-            .children(&mut c)
-            .filter(|f| f.kind() == "field_declaration")
-            .find_map(|f| in_declaration(f, name, src)),
+        k if is_type_body(k) => record_component(a, name, src).or_else(|| {
+            body_members(a)
+                .into_iter()
+                .find_map(|f| in_declaration(f, name, src))
+        }),
         _ => None,
     }
 }
@@ -272,7 +327,7 @@ pub(crate) fn declared_type_at(at: Node, name: &str, src: &str) -> Option<String
         if let Some(t) = in_scope_node(a, prev, name, src) {
             return Some(t);
         }
-        if a.kind() == "class_body" && body_may_inherit(a) {
+        if is_type_body(a.kind()) && !walk_continues_past(a) {
             return None;
         }
         prev = a;

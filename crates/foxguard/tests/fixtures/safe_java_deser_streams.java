@@ -167,6 +167,30 @@ class SafeStreams {
     private static final ObjectInputFilter OUTER_PLAIN =
         ObjectInputFilter.Config.createFilter("com.acme.*;!*");
 
+    // An enum's own legitimate final allowlist is still honoured.
+    enum EnumOwnFinal {
+        A;
+
+        private static final ObjectInputFilter ENUM_ALLOW =
+            ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
+        Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(ENUM_ALLOW);
+            return ois.readObject();
+        }
+    }
+
+    interface InterfaceOwnConstant {
+        ObjectInputFilter IFACE_ALLOW = ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
+        default Object go(InputStream in) throws Exception {
+            ObjectInputStream ois = new ObjectInputStream(in);
+            ois.setObjectInputFilter(IFACE_ALLOW);
+            return ois.readObject();
+        }
+    }
+
     static class Holder {
         Object readObject() {
             return null;
