@@ -35,7 +35,7 @@ The judge speaks the OpenAI-compatible chat completions protocol, so it works wi
 The URL must be `https`, or `http` to this machine. It may not contain credentials. The judged output and prompt are sent to this endpoint, so use a model you are allowed to show them to.
 
 ```ts
-import { createOpenAiCompatibleJudge, judgeConfigFromEnv, llmJudge } from "@0security/engine";
+import { createOpenAiCompatibleJudge, judgeConfigFromEnv, llmJudge } from "@0/engine";
 
 const config = judgeConfigFromEnv();
 if (config) {
