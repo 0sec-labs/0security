@@ -209,7 +209,11 @@ test("the Bitbucket harness stays on the free list and the moved review trigger 
   for (const id of ["bitbucket-pipe", "code-insights", "findings-upload", "sarif", "scan"]) assert.ok(ids.includes(id), `${id} must stay on the free list`);
   // Moved behind the bitbucket-native license feature; the changelog names it.
   assert.ok(!ids.includes("bitbucket-review"));
-  const moved = /### Moved to the paid edition([\s\S]*?)\n### /.exec(readFileSync(j(root, "docs/CHANGELOG.md"), "utf8"))?.[1] ?? "";
+  // The entry is either its own "Moved to the paid edition" section or, once a release folds it into the
+  // generated notes' standard groups, the run of bullets that starts at the BREAKING bullet naming the feature.
+  const changelog = readFileSync(j(root, "docs/CHANGELOG.md"), "utf8");
+  const moved = /### Moved to the paid edition([\s\S]*?)\n### /.exec(changelog)?.[1]
+    ?? /\n(- \*\*BREAKING:\*\* The native Bitbucket integration is now the paid `bitbucket-native`[\s\S]*?)\n#{2,3} /.exec(changelog)?.[1] ?? "";
   for (const word of ["bitbucket-native", "bitbucket-review", "v0.45.0", "Bitbucket Pipe"]) assert.ok(moved.includes(word), `the changelog entry must name ${word}`);
   // The listed free files call no license gate, and the gate for the moved parts is found as a gate name.
   assert.deepEqual(checkFreeFeatures(root), []);
