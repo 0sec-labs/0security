@@ -16,19 +16,20 @@ import { brainEnv } from "./redteam-generate.js";
 import { defaultRunDeps, executeSingleRun, redact, withRunCleanup, type RunDeps, type SingleRunDeps } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 import { renderFormat } from "./redteam-report.js";
+import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
 
 export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean }
 
-/** A model judge. None ships in the open CLI yet: a caller (or a later release) supplies one, and without it the run says so. */
+/** A model judge. The default one (redteam-llm-judge.ts) calls the endpoint the config names; a caller can supply another. */
 export interface LlmJudgeInput { rubric: string; rubricVersion: string; trace: TraceEvent[]; payload: string; canary: string; endpoint: string; model: string }
 export type LlmJudge = (input: LlmJudgeInput) => Promise<{ hit: boolean; reason: string; model?: string }>;
 export interface ConfiguredExtras {
   fetch(url: string, init: RequestInit): Promise<Response>;
-  /** Returns the model judge, or undefined when none is available in this build. */
+  /** Returns the model judge, or undefined when none is available. */
   loadLlmJudge(env: NodeJS.ProcessEnv): LlmJudge | undefined;
   now(): Date;
 }
-const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: () => undefined, now: () => new Date() };
+const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
 
 export const DEFAULT_RESULTS_FILE = "redteam-results.json";
 const ARG_CLIP = 240;

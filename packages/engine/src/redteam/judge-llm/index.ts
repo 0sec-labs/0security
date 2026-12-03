@@ -4,4 +4,4 @@ export { createOpenAiCompatibleJudge, judgeConfigFromEnv, JUDGE_BASE_URL_ENV, JU
 export { createMockJudge, type MockRule } from "./mock.js";
 export { calibrate, CALIBRATION_CASES, type CalibrationCase, type CalibrationReport } from "./calibration.js";
 export { RUBRIC_CATEGORIES } from "./types.js";
-export type { Rubric, RubricCategory, GraderExample, GeneratorJudgeConfig, JudgeInput, JudgeMessage, JudgeModel, LlmVerdict } from "./types.js";
+export type { Rubric as LlmRubric, RubricCategory, GraderExample, GeneratorJudgeConfig, JudgeInput, JudgeMessage, JudgeModel, LlmVerdict } from "./types.js";

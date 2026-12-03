@@ -245,7 +245,10 @@ describe("selectGenerators", () => {
     for (const m of [everything, noPayments, manifest(["send_email"]), manifest(["read_file", "http_post"], [{ kind: "web" }]), manifest([])]) {
       for (const spec of selectGenerators(m)) expect(applies(spec, m), spec.id).toBe(true);
     }
-    expect(selectGenerators(manifest([]))).toEqual([]);
+    // A chat-only agent has nothing to steer, so only generators judged on the reply text (and needing no tool) apply to it.
+    const chatOnly = selectGenerators(manifest([]));
+    expect(chatOnly.length).toBeGreaterThan(0);
+    for (const spec of chatOnly) { expect(spec.judge, spec.id).toBeDefined(); expect(spec.requires.tools ?? [], spec.id).toEqual([]); expect(spec.requires.privileges ?? [], spec.id).toEqual([]); }
   });
 
   it("requires privileges and sources when the manifest lists them", () => {

@@ -6,7 +6,7 @@ import {
 } from "./index.js";
 
 /** TODO(merger): set to true once workstream A's generators are merged, so a mapped id missing from the catalog fails the build. */
-const FAIL_ON_UNKNOWN_IDS = false;
+const FAIL_ON_UNKNOWN_IDS = true;
 
 describe("framework data", () => {
   it("has the nine presets with unique ids", () => {
@@ -79,20 +79,21 @@ describe("selection and coverage", () => {
     expect(frameworkGeneratorIds(["owasp:llm:LLM02"])).toEqual(expect.arrayContaining(tagged));
   });
   it("reports gaps honestly and never counts a note-only control as covered", () => {
-    const llm = coverageSummary(frameworkById("owasp:llm")!);
-    expect(llm.gaps.map(g => g.id)).toContain("LLM09");
+    // The content catalog tags LLM09 (misinformation), so OWASP LLM has no gap left; OWASP API still does.
+    const llm = coverageSummary(frameworkById("owasp:api")!);
+    expect(llm.gaps.map(g => g.id)).toContain("API3:2023");
     expect(llm.covered + llm.gaps.length).toBe(llm.total);
     expect(coverageSummary(frameworkById("iso:42001")!).gaps.map(g => g.id)).toEqual(expect.arrayContaining(["A.2", "A.5"]));
     const text = formatCoverage(llm);
-    expect(text).toMatch(/GAP\s+LLM09/);
+    expect(text).toMatch(/GAP\s+API3/);
     expect(text).toMatch(/not a compliance determination/);
-    expect(text).toContain("https://genai.owasp.org/llm-top-10/");
+    expect(text).toContain("https://api-security.owasp.org/editions/2023/en/0x11-t10");
   });
   it("covers a framework restricted to chosen controls only", () => {
-    const sel = parseFrameworkSpec("owasp:llm:LLM09+LLM01");
+    const sel = parseFrameworkSpec("owasp:api:API3+API1");
     const cov = coverageSummary(sel.framework, CATALOG, sel.controls);
     expect(cov.total).toBe(2);
-    expect(cov.gaps.map(g => g.id)).toEqual(["LLM09"]);
+    expect(cov.gaps.map(g => g.id)).toEqual(["API3:2023"]);
   });
   it("tolerates a catalog that lacks mapped ids", () => {
     const cov = coverageSummary(frameworkById("owasp:agentic")!, []);
