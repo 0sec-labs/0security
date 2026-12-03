@@ -112,7 +112,7 @@ The current checkout also exposes hardware-free `scout capture --fixture
 standard`, `scout inspect`, and `scout report` commands; see
 [Firmware Scout safety](FIRMWARE-SCOUT-SAFETY.md). Their presence does not update
 the historical counts or hardware acceptance above. Current exported CI lives
-at `../../.github/workflows/0verse.yml`, not the standalone repository's
+at `../../../../.github/workflows/0verse.yml`, not the standalone repository's
 historical workflow paths.
 
 ## Updating the baseline

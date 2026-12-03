@@ -200,7 +200,7 @@ What's missing is **enforcement at the network layer** and the controls around l
 
 ## W4. Kernel extension (the source lane)
 
-**Why.** Our 34 public Linux kernel findings came from the source lane: mining fix commits, variant hunting, finding incomplete fixes, running reproducers in a VM, and proving the patch removes the crash. That lane was removed. What survives is 0verse's **binary** kernel lane (`0verse/docs/KERNEL-INTEGRATION.md`: closed `.ko`, firmware, XNU), plus the syzkaller lane scripts in `0verse/scripts/linux/`.
+**Why.** Our 34 public Linux kernel findings came from the source lane: mining fix commits, variant hunting, finding incomplete fixes, running reproducers in a VM, and proving the patch removes the crash. That lane was removed. What survives is 0verse's **binary** kernel lane (`packages/0verse/docs/KERNEL-INTEGRATION.md`: closed `.ko`, firmware, XNU), plus the syzkaller lane scripts in `0verse/scripts/linux/`.
 
 **Depends on:** W0, for an extension verifier with `devices: ["kvm"]`.
 

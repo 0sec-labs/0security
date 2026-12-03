@@ -7,8 +7,9 @@ import { McpHost, connectMcpServers, parseMcpConfig, sanitizedEnv, type McpServe
 function findZeroverse(start: string): string | undefined {
   let directory = resolve(start);
   for (;;) {
-    const candidate = join(directory, "0verse");
-    if (existsSync(join(candidate, "src/zeroverse/mcp.py"))) return candidate;
+    for (const candidate of [join(directory, "packages", "0verse"), join(directory, "0verse")]) {
+      if (existsSync(join(candidate, "src/zeroverse/mcp.py"))) return candidate;
+    }
     const parent = dirname(directory); if (parent === directory) return undefined;
     directory = parent;
   }

@@ -89,8 +89,8 @@ test("non-private package and publishing fields are rejected", () => {
 
 test("a checked-in manifest for the published packages is rejected", () => {
   const root = repo({ "r.yml": "a: b\n" });
-  mkdirSync(join(root, "packaging/npm"), { recursive: true });
-  writeFileSync(join(root, "packaging/npm/package.json"), "{}");
+  mkdirSync(join(root, "deploy/npm"), { recursive: true });
+  writeFileSync(join(root, "deploy/npm/package.json"), "{}");
   assert.ok(checkNoNpmPublish(root).some((e) => e.includes("generated, not checked in")));
 });
 
