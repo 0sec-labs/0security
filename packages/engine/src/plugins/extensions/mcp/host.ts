@@ -17,7 +17,7 @@ import type { ToolDefinition, ToolResult } from "../../../agent/types.js";
 import type { McpLazyView, McpOperatorChannel, McpToolGateFlags, McpToolHost } from "../../../agent/mcp-host.js";
 import { parseMcpToolName } from "../../../agent/mcp-adapt.js";
 import type { LoadedExtension } from "../runtime.js";
-import { planSandbox, TRUSTED_INTERPRETER_NAMES } from "../../../sandbox/index.js";
+import { operatorGatewayUrl, planSandbox, TRUSTED_INTERPRETER_NAMES } from "../../../sandbox/index.js";
 import { buildDefinitions, indexDefinition, indexEntry, indexName, serverId } from "./core/definitions.js";
 import { launchFor, launchHookInput } from "./core/launch.js";
 import { safeText } from "./core/sanitize.js";
@@ -171,7 +171,9 @@ export class ExtensionMcpHost implements McpToolHost {
       if (still && !still.ok) { const r = `its files changed since they were approved (${still.error})`; this.#block(server, token, r); return fail(r); }
       let started = launch; let cleanup: (() => void) | undefined; this.#sandboxStatus.delete(server.id);
       if (launch.kind === "stdio") {
-        const sb = planSandbox({ decl: ext.manifest.sandbox, extensionDir: ext.dir, workspace: operator?.cwd ?? null, argv: [launch.command, ...launch.args], interpreters: TRUSTED_INTERPRETER_NAMES, env: launch.env, cwd: launch.cwd, label: `MCP server ${decl.name} of extension ${ext.name}` }, { env: this.#o.parentEnv ?? process.env });
+        const parentEnv = this.#o.parentEnv ?? process.env;
+        const gatewayUrl = operatorGatewayUrl(parentEnv);
+        const sb = planSandbox({ decl: ext.manifest.sandbox, extensionDir: ext.dir, workspace: operator?.cwd ?? null, argv: [launch.command, ...launch.args], interpreters: TRUSTED_INTERPRETER_NAMES, env: launch.env, cwd: launch.cwd, label: `MCP server ${decl.name} of extension ${ext.name}` }, { env: parentEnv, ...(gatewayUrl ? { agentRun: { gatewayUrl } } : {}) });
         if (sb.kind === "refused") { this.#block(server, token, sb.error); return fail(sb.error); }
         this.#sandboxStatus.set(server.id, sb.status);
         if (sb.kind === "sandboxed") { started = { ...launch, command: sb.file, args: sb.args, cwd: sb.cwd, env: sb.env }; cleanup = sb.cleanup; }

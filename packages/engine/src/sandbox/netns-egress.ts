@@ -23,6 +23,18 @@ import path from "node:path";
 /** One allowlisted destination: host (name or IPv4) and a TCP port. A port is required: the rule allows TCP to that port only. */
 export interface EgressEndpoint { host: string; port: number }
 
+/**
+ * Egress policy for an agent run. Built only from operator config (gateway URL and `ZERO_*` env), never from
+ * repository content. `gateway-only` is the default: the configured model endpoint. `allowlist` is an explicit
+ * operator list (`ZERO_EGRESS_ALLOW`).
+ */
+export type AgentEgressPolicy =
+  | { mode: "gateway-only"; endpoints: readonly [EgressEndpoint, ...EgressEndpoint[]] }
+  | { mode: "allowlist"; endpoints: readonly [EgressEndpoint, ...EgressEndpoint[]] };
+
+/** One blocked outbound attempt from the kernel log for this namespace. */
+export interface BlockedEgressAttempt { dest: string }
+
 export interface EgressNetns {
   name: string;
   /** Host-side veth address (the "gateway" from inside the netns). */
@@ -31,8 +43,12 @@ export interface EgressNetns {
   peer: string;
   /** Resolved destinations that iptables allows. */
   allowed: ReadonlyArray<{ ip: string; port: number }>;
+  /** iptables LOG prefix used for denied packets (for matching `readBlockedAttempts`). */
+  logPrefix: string;
   /** Wrap a program so it starts inside this netns. */
   wrap(file: string, args: readonly string[]): { file: string; args: string[] };
+  /** Denied destinations logged since setup (kernel log). Empty when the log is unavailable. */
+  readBlockedAttempts(): BlockedEgressAttempt[];
   /** Tear down the netns, veth and NAT rule. Best-effort. */
   destroy(): void;
 }
@@ -112,6 +128,85 @@ export function parseEgressAllowEnv(env: Readonly<Record<string, string | undefi
   return { ok: true, value: out };
 }
 
+/**
+ * Turn a model gateway base URL into a single TCP endpoint. https → 443, http → 80 when the URL has no port.
+ * Refuses credentials in the URL, non-http(s) schemes and anything that is not a host:port after parsing.
+ */
+export function endpointFromGatewayUrl(raw: string): { ok: true; value: EgressEndpoint } | { ok: false; error: string } {
+  const s = raw.trim();
+  if (!s) return { ok: false, error: "model gateway URL is empty" };
+  // Bare host:port from ZERO_EGRESS_GATEWAY.
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    const asEndpoint = parseEgressEndpoint(s.includes(":") ? s : `${s}:443`);
+    if (asEndpoint.ok) return asEndpoint;
+    return { ok: false, error: `model gateway ${JSON.stringify(raw)} must be an http(s) URL or host:port` };
+  }
+  let url: URL;
+  try { url = new URL(s); } catch { return { ok: false, error: `model gateway ${JSON.stringify(raw)} is not a valid URL` }; }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, error: `model gateway ${JSON.stringify(raw)} must be http or https` };
+  if (url.username || url.password) return { ok: false, error: `model gateway ${JSON.stringify(raw)} must not embed credentials` };
+  const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
+  if (!host) return { ok: false, error: `model gateway ${JSON.stringify(raw)} has no host` };
+  const port = url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80;
+  return parseEgressEndpoint(`${host}:${port}`);
+}
+
+/**
+ * Operator-configured model gateway for agent-run egress. Prefers `ZERO_EGRESS_GATEWAY`, then common provider
+ * base-URL env vars. Reads only the supplied env object (never workspace files).
+ */
+export function operatorGatewayUrl(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
+  for (const key of ["ZERO_EGRESS_GATEWAY", "OPENAI_BASE_URL", "AZURE_OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENROUTER_BASE_URL", "OPENCODE_BASE_URL", "DEEPSEEK_BASE_URL", "XAI_BASE_URL", "TOGETHER_BASE_URL", "Z_AI_BASE_URL", "KIMI_BASE_URL", "QWEN_BASE_URL"]) {
+    const v = env[key]?.trim();
+    if (v) return v;
+  }
+  return null;
+}
+
+/** `ZERO_EGRESS_DEFAULT=off` in the host environment opts out of the agent-run gateway-only default (the old behaviour). */
+export function egressDefaultOff(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return env.ZERO_EGRESS_DEFAULT?.trim().toLowerCase() === "off";
+}
+
+/**
+ * Resolve the egress policy for an agent run. Default is gateway-only (the configured model endpoint).
+ * `ZERO_EGRESS_ALLOW` replaces that with an explicit operator allowlist. Never reads repository content.
+ */
+export function resolveAgentRunEgressPolicy(input: {
+  gatewayUrl: string;
+  env?: Readonly<Record<string, string | undefined>>;
+}): { ok: true; value: AgentEgressPolicy } | { ok: false; error: string } {
+  const env = input.env ?? process.env;
+  const allow = parseEgressAllowEnv(env);
+  if (!allow.ok) return allow;
+  if (allow.value?.length) {
+    const [first, ...rest] = allow.value;
+    return { ok: true, value: { mode: "allowlist", endpoints: [first!, ...rest] } };
+  }
+  const gw = endpointFromGatewayUrl(input.gatewayUrl);
+  if (!gw.ok) return gw;
+  return { ok: true, value: { mode: "gateway-only", endpoints: [gw.value] } };
+}
+
+const BLOCKED_DST_RE = /\bDST=([0-9.]+)(?:\b.*?DPT=(\d+))?/i;
+
+/** Parse iptables LOG lines that carry `prefix` into blocked-attempt records. */
+export function parseBlockedEgressLog(text: string, prefix: string): BlockedEgressAttempt[] {
+  if (!prefix || !text) return [];
+  const out: BlockedEgressAttempt[] = [];
+  const seen = new Set<string>();
+  for (const line of text.split("\n")) {
+    if (!line.includes(prefix)) continue;
+    const m = BLOCKED_DST_RE.exec(line);
+    if (!m) continue;
+    const dest = m[2] ? `${m[1]}:${m[2]}` : m[1]!;
+    if (seen.has(dest)) continue;
+    seen.add(dest);
+    out.push({ dest });
+  }
+  return out;
+}
+
 const which = (name: string, pathEnv = process.env.PATH ?? ""): string | null => {
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir || !path.isAbsolute(dir)) continue;
@@ -128,6 +223,20 @@ const run = (file: string, args: readonly string[], timeout = 8_000): { ok: bool
   const stderr = (r.stderr || r.error?.message || "").toString().trim();
   const stdout = (r.stdout || "").toString().trim();
   return { ok: r.status === 0, status: r.status, stderr, stdout };
+};
+
+const readKernelLog = (): string => {
+  const dmesg = which("dmesg") ?? "/usr/bin/dmesg";
+  if (fs.existsSync(dmesg)) {
+    const r = run(dmesg, ["-T"], 3_000);
+    if (r.ok || r.stdout) return r.stdout;
+    const viaSudo = which("sudo");
+    if (viaSudo) {
+      const s = run(viaSudo, ["-n", dmesg, "-T"], 3_000);
+      if (s.ok || s.stdout) return s.stdout;
+    }
+  }
+  return "";
 };
 
 const withRunner = (runner: Runner, args: readonly string[]): { file: string; args: string[] } =>
@@ -259,6 +368,8 @@ export interface CreateEgressNetnsOptions {
   random?: () => number;
   /** Skip the once-per-process sweep of leftovers from crashed runs. */
   sweep?: boolean;
+  /** Injected for tests: kernel log text for `readBlockedAttempts`. */
+  kernelLog?(): string;
 }
 
 const makeBinFinder = (options: { env?: Readonly<Record<string, string | undefined>>; bins?: Partial<Record<BinName, string | null>> }) => {
@@ -389,6 +500,8 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
     foundForward = cur.stdout.trim();
   }
   const name = `${NETNS_PREFIX}${process.pid}-${Math.floor((options.random ?? Math.random)() * 0xffffff).toString(16).padStart(6, "0")}${Date.now().toString(16).slice(-4)}-f${foundForward === "0" ? 0 : 1}`;
+  // iptables --log-prefix is capped at 29 characters; keep a short unique tag from the namespace name.
+  const logPrefix = `0egr${name.slice(-10)}: `;
   const { host: vethHost, peer: vethPeer } = vethNames(name);
   const comment = ["-m", "comment", "--comment", name];
 
@@ -521,6 +634,9 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
       r = inNs(iptablesBin, ["-A", "OUTPUT", "-d", a.ip, "-p", "tcp", "--dport", String(a.port), "-j", "ACCEPT"], `allow-${a.ip}:${a.port}`);
       if (!r.ok) return fail(r);
     }
+    // Non-terminating LOG, then the chain policy DROP: denied packets appear in the kernel log for the operator.
+    // Best-effort: a host without xt_LOG still gets the allowlist; readBlockedAttempts then returns nothing.
+    inNs(iptablesBin, ["-A", "OUTPUT", "-j", "LOG", "--log-prefix", logPrefix, "--log-level", "4"], "log-deny");
     // Belt and braces for IPv6: a DROP policy where ip6tables exists. The sysctl above is what must succeed.
     if (ip6tablesBin) for (const chain of ["OUTPUT", "INPUT", "FORWARD"]) inNs(ip6tablesBin, ["-P", chain, "DROP"], "ip6-drop");
   } catch (e) {
@@ -537,7 +653,10 @@ export function createEgressNetns(options: CreateEgressNetnsOptions): { ok: true
     return { file: ipBin, args: ["netns", "exec", name, ...drop] };
   };
 
-  return { ok: true, value: { name, gateway, peer, allowed, wrap, destroy: teardown } };
+  const readBlockedAttempts = (): BlockedEgressAttempt[] =>
+    parseBlockedEgressLog((options.kernelLog ?? readKernelLog)(), logPrefix);
+
+  return { ok: true, value: { name, gateway, peer, allowed, logPrefix, wrap, readBlockedAttempts, destroy: teardown } };
 }
 
 /** Stable string for status lines and approval keys. */

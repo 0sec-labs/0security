@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING:** an extension script or MCP server that declares sandbox `network: true` now reaches only the model gateway when a gateway is configured in the operator environment (`ZERO_EGRESS_GATEWAY`, or a provider `*_BASE_URL` such as `OPENAI_BASE_URL`). Who is affected: anyone with such a base URL set and a `network: true` extension script or MCP server. On Linux, connections to any other host now fail; list the hosts with `ZERO_EGRESS_ALLOW=host:port,...`. On macOS, Windows and Linux hosts without a network namespace the default cannot be enforced, so that script or server is refused instead of started (`ZERO_SANDBOX=off` is refused too). Opt out with `ZERO_EGRESS_DEFAULT=off` in the host environment to keep the old full-network behaviour. Processes with `network: false`, a `network.hosts` list, or no configured gateway are unchanged (#819, #965).
+
 ## [0.48.0] - 2026-12-03
 
 ### Changed
