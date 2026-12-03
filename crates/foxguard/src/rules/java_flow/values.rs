@@ -52,7 +52,7 @@ impl<'a> Interp<'a> {
         false
     }
 
-    fn method_declared_in_file(&self, name: &str) -> bool {
+    pub(super) fn method_declared_in_file(&self, name: &str) -> bool {
         let mut found = false;
         walk(self.root, &mut |n| {
             if !found

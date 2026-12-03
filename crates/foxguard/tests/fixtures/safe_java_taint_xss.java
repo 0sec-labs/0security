@@ -134,4 +134,16 @@ class XssSafe {
     private static long lookup(String id) {
         return 42L;
     }
+
+    // A same-file wrapper that carries the library's name and really encodes: it is judged by its
+    // body (which encodes), and a qualified library call keeps the library-name trust.
+    void ownEncoderWrapper(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(htmlEscape(request.getParameter("name")));
+        response.getWriter().println(this.htmlEscape(request.getParameter("q")));
+        response.getWriter().println(HtmlUtils.htmlEscape(request.getParameter("r")));
+    }
+
+    private String htmlEscape(String s) {
+        return HtmlUtils.htmlEscape(s);
+    }
 }

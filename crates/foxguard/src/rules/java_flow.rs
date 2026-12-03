@@ -1355,7 +1355,14 @@ impl<'a> Interp<'a> {
         self.record(node, &args);
         let all_safe = args.iter().all(Val::is_safe);
 
-        if self.html && HTML_ENCODERS.contains(&name) {
+        // A qualified call (`HtmlUtils.htmlEscape(x)`) keeps the library-name
+        // trust; an unqualified or `this.` call to a method declared in this
+        // file is judged by its body.
+        let own_call = obj_node.is_none_or(|o| self.text(o) == "this");
+        if self.html
+            && HTML_ENCODERS.contains(&name)
+            && !(own_call && self.method_declared_in_file(name))
+        {
             return Val::Safe;
         }
         if self.html && self.returns_non_html(node, name, obj_node, &args, env) {

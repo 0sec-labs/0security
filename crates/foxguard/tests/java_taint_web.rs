@@ -55,7 +55,7 @@ fn xxe_taint_and_creation_rules_both_flag_the_unhardened_twin() {
 #[test]
 fn xss_flags_every_unencoded_write_and_each_unsafe_twin() {
     let l = lines("vulnerable_java_taint_xss.java", "java/taint-xss");
-    assert_eq!(l.len(), 26, "{l:?}");
+    assert_eq!(l.len(), 28, "{l:?}");
 }
 
 #[test]
@@ -70,11 +70,25 @@ fn open_redirect_flags_every_sink_and_each_unsafe_twin() {
         "vulnerable_java_taint_redirect.java",
         "java/taint-open-redirect",
     );
-    assert_eq!(l.len(), 17, "{l:?}");
+    assert_eq!(l.len(), 20, "{l:?}");
 }
 
 #[test]
 fn open_redirect_ignores_allow_listed_fixed_and_unrelated_values() {
     let l = lines("safe_java_taint_redirect.java", "java/taint-open-redirect");
+    assert!(l.is_empty(), "{l:?}");
+}
+
+#[test]
+fn yaml_load_flags_unsafe_receivers_and_skips_safe_constructor() {
+    let l = lines(
+        "vulnerable_java_taint_yaml.java",
+        "java/taint-unsafe-deserialization",
+    );
+    assert_eq!(l.len(), 4, "{l:?}");
+    let l = lines(
+        "safe_java_taint_yaml.java",
+        "java/taint-unsafe-deserialization",
+    );
     assert!(l.is_empty(), "{l:?}");
 }
