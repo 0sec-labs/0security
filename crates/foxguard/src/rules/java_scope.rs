@@ -165,9 +165,19 @@ fn walk_continues_past(body: Node) -> bool {
         && !body_may_inherit(body)
 }
 
-fn has_word(text: &str, word: &str) -> bool {
-    text.split(|c: char| !c.is_alphanumeric() && c != '_')
-        .any(|w| w == word)
+/// True when the declaration's `modifiers` carry the `final` keyword token. Annotation text
+/// (`@Value("${x.final}")`) is not a modifier, so only the anonymous keyword node counts.
+fn has_final_keyword(decl: Node) -> bool {
+    let mut c = decl.walk();
+    let found = decl
+        .children(&mut c)
+        .filter(|m| m.kind() == "modifiers")
+        .any(|m| {
+            let mut c2 = m.walk();
+            let any_final = m.children(&mut c2).any(|k| k.kind() == "final");
+            any_final
+        });
+    found
 }
 
 fn declarator_value<'t>(decl: Node<'t>, name: &str, src: &str) -> Option<Node<'t>> {
@@ -232,10 +242,7 @@ pub(crate) fn trusted_initializer_at<'t>(at: Node<'t>, name: &str, src: &str) ->
                     .into_iter()
                     .find(|f| in_declaration(*f, name, src).is_some());
                 if let Some(f) = field {
-                    let mut c2 = f.walk();
-                    let is_final = f.kind() == "constant_declaration"
-                        || f.children(&mut c2)
-                            .any(|m| m.kind() == "modifiers" && has_word(txt(m, src), "final"));
+                    let is_final = f.kind() == "constant_declaration" || has_final_keyword(f);
                     return if is_final {
                         declarator_value(f, name, src)
                     } else {

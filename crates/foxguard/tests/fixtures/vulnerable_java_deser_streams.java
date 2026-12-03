@@ -552,6 +552,21 @@ class Streams {
         }
     }
 
+    @SuppressWarnings("final")
+    private ObjectInputFilter annotatedNotFinal =
+        ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
+    void swapAnnotatedFilter(ObjectInputFilter other) {
+        annotatedNotFinal = other;
+    }
+
+    // The word "final" in an annotation argument does not make the field final.
+    Object annotationMentionsFinal(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(annotatedNotFinal);
+        return ois.readObject(); // FLAG
+    }
+
     static class Holder {
         Object readObject() {
             return null;

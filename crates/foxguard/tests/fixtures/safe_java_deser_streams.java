@@ -191,6 +191,16 @@ class SafeStreams {
         }
     }
 
+    @SuppressWarnings("unused")
+    private final ObjectInputFilter annotatedFinal =
+        ObjectInputFilter.Config.createFilter("com.acme.*;!*");
+
+    Object annotatedFinalField(InputStream in) throws Exception {
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(annotatedFinal);
+        return ois.readObject();
+    }
+
     static class Holder {
         Object readObject() {
             return null;
