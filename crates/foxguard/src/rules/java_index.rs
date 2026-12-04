@@ -335,6 +335,30 @@ impl JavaProjectIndex {
         self.classes.contains_key(&cur).then_some(cur)
     }
 
+    /// True when the simple `name` may denote a scanned class although `resolve_type` returns
+    /// `None` for it: the name is shadowed (a duplicated qualified name, or a file the indexer
+    /// could not read), several wildcard-imported packages hold a class of that name, a local
+    /// type of the file is ambiguous, or an implicit-import name clashes with a project class.
+    pub fn may_be_project_type(&self, ctx: &ImportCtx, name: &str) -> bool {
+        if self.shadowed.contains(name) {
+            return true;
+        }
+        if let Some(local) = ctx.local_types.get(name) {
+            return !matches!(local.as_slice(), [one] if self.classes.contains_key(one));
+        }
+        if ctx.single.contains_key(name) {
+            return false;
+        }
+        let mut hits: Vec<&String> = ctx
+            .on_demand
+            .iter()
+            .filter(|p| self.classes.contains_key(&join(p, name)))
+            .collect();
+        hits.sort();
+        hits.dedup();
+        hits.len() > 1 || (!hits.is_empty() && is_implicit_import(name))
+    }
+
     fn resolve_simple(&self, ctx: &ImportCtx, name: &str) -> Option<String> {
         if let Some(local) = ctx.local_types.get(name) {
             return match local.as_slice() {

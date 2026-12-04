@@ -83,6 +83,29 @@ fn xss_trusts_an_encoder_by_its_exact_qualified_name_only() {
 }
 
 #[test]
+fn xss_does_not_trust_a_simple_encoder_name_the_index_cannot_resolve() {
+    // An ambiguous wildcard pair, a duplicated class and an unreadable project file named like
+    // a library encoder may all be project classes: each marked line is reported.
+    for dir in [
+        "java_xss_encoder_ambiguous_vulnerable",
+        "java_xss_encoder_duplicated_vulnerable",
+        "java_xss_encoder_unreadable_vulnerable",
+    ] {
+        let page =
+            std::fs::read_to_string(fixture(&format!("{dir}/app/Page.java"))).expect("fixture");
+        let expected: Vec<u64> = page
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.contains("// FLAG"))
+            .map(|(i, _)| (i + 1) as u64)
+            .collect();
+        assert_eq!(expected.len(), 1);
+        let l = lines(dir, "java/taint-xss");
+        assert_eq!(l, expected, "{dir}: {l:?}");
+    }
+}
+
+#[test]
 fn xss_ignores_encoded_constant_replaced_helper_encoded_and_file_writers() {
     let l = lines("safe_java_taint_xss.java", "java/taint-xss");
     assert!(l.is_empty(), "{l:?}");

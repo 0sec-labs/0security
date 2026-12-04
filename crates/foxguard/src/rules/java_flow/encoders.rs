@@ -99,7 +99,9 @@ impl<'a> Interp<'a> {
             return false;
         }
         if let Some(index) = &self.index {
-            if index.resolve_type(self.import_ctx(), simple).is_some() {
+            if index.resolve_type(self.import_ctx(), simple).is_some()
+                || index.may_be_project_type(self.import_ctx(), simple)
+            {
                 return false;
             }
         }
