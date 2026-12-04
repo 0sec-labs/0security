@@ -15,10 +15,10 @@ const isSafeBranch = (value: string): boolean => isSafeGitRef(value, { maxLength
 const PUSH_EVENT = 'push';
 
 /** Events the webhook accepts besides `pull_request` and `ping`. Anything else is ignored before its body is parsed. */
-export const GITHUB_EVENT_ALLOWLIST: ReadonlySet<string> = new Set(["release", PUSH_EVENT, "check_run", "check_suite"]);
+export const GITHUB_EVENT_ALLOWLIST: ReadonlySet<string> = new Set(["release", PUSH_EVENT, "check_run", "check_suite", "deployment_status"]);
 
 export interface GithubEvent {
-  kind: "release" | "check-completed";
+  kind: "release" | "check-completed" | "deployment-status";
   repo: string;
   /** Stable per cause (tag, check run); the idempotency key and the poll cursor key are built from it. */
   key: string;
@@ -29,6 +29,10 @@ export interface GithubEvent {
   branch?: string;
   checkName?: string;
   conclusion?: string;
+  /** Deployment-status trigger only. */
+  environment?: string;
+  state?: string;
+  targetUrl?: string;
   sha?: string;
   pr?: number;
   /** What the run sees: short neutralised strings. */
@@ -67,13 +71,34 @@ export function checkEvent(input: { repo: string; id: number; name?: string; con
   };
 }
 
+export function deploymentStatusEvent(input: { repo: string; id: number; state: string; environment?: unknown; sha: string; targetUrl?: unknown }): GithubEvent | undefined {
+  if (!REPO_SHAPE.test(input.repo) || !SHA_SHAPE.test(input.sha) || !/^[a-z_]{1,30}$/.test(input.state)) return undefined;
+  const environment = typeof input.environment === "string" ? cleanField(input.environment, 100) : undefined;
+  const targetUrl = typeof input.targetUrl === "string" && /^https:\/\/[A-Za-z0-9_.:/#?=&%-]{1,300}$/.test(input.targetUrl) ? input.targetUrl : undefined;
+  return {
+    kind: "deployment-status", repo: input.repo, key: String(input.id), ...(environment ? { environment } : {}), state: input.state, ...(targetUrl ? { targetUrl } : {}), sha: input.sha,
+    fields: compact({ event: "deployment status", repo: input.repo, environment, state: input.state, commit: input.sha, url: targetUrl }),
+  };
+}
+
 export type ParsedGithubEvent = { ok: true; event: GithubEvent } | { ok: false; reason: string };
 
-/** A `release`, `push`, `check_run` or `check_suite` webhook body, reduced to what is needed. */
+/** A `release`, `push`, `check_run`, `check_suite` or `deployment_status` webhook body, reduced to what is needed. */
 export function parseGithubWebhook(eventName: string, payload: unknown): ParsedGithubEvent {
   const body = record(payload);
   const repo = record(body?.["repository"])?.["full_name"];
   if (typeof repo !== "string" || !REPO_SHAPE.test(repo)) return { ok: false, reason: "payload_shape" };
+  if (eventName === "deployment_status") {
+    const status = record(body?.["deployment_status"]);
+    const deployment = record(body?.["deployment"]);
+    if (body?.["action"] !== "created" || !status || !deployment) return { ok: false, reason: "action_not_allowed" };
+    const id = positiveInt(status["id"]);
+    const state = typeof status["state"] === "string" ? status["state"] : "";
+    const sha = typeof deployment["sha"] === "string" ? deployment["sha"] : "";
+    if (!id || !state || !sha) return { ok: false, reason: "payload_shape" };
+    const event = deploymentStatusEvent({ repo, id, state, environment: deployment["environment"], sha, targetUrl: status["environment_url"] ?? status["target_url"] });
+    return event ? { ok: true, event } : { ok: false, reason: "payload_shape" };
+  }
   if (eventName === "release") {
     const release = record(body?.["release"]);
     if (body?.["action"] !== "published" || !release) return { ok: false, reason: "action_not_allowed" };
