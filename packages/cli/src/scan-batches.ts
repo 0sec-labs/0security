@@ -21,6 +21,8 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 
 /** Retries of a failed batch when `--retries` is not given. */
 export const DEFAULT_RETRIES = 2;
+/** Extra retries for transient `provider_connection` socket resets when retries are enabled. */
+export const CONNECTION_EXTRA_RETRIES = 2;
 /** The longest wait between two attempts of a batch. */
 const MAX_BACKOFF_MS = 30_000;
 const BASE_BACKOFF_MS = 2_000;
@@ -116,7 +118,7 @@ export interface RunBatchesInput {
   /** The most one batch may spend; the rest of the pool stays available to the others. Default: see defaultBatchCeiling. */
   batchCeilingUsd?: number;
   run(batch: Batch, budgetUsd: number): Promise<BatchOutcome>;
-  /** How often a batch that failed for a transient reason is run again (default 2, 0 turns retries off). */
+  /** How often a batch that failed for a transient reason is run again. Left undefined, the default (2) applies and a dropped provider connection gets CONNECTION_EXTRA_RETRIES more; a number, even 2, is exact for every error class (0 turns retries off). */
   retries?: number;
   /** Waits between attempts; replaced in tests. */
   sleep?: (ms: number) => Promise<void>;
@@ -147,6 +149,8 @@ export interface RunBatchesResult {
   concurrency: { configured: number; lowest: number };
   /** Batches that needed more than one attempt. */
   retried: BatchRetry[];
+  /** The retries a batch was allowed (the default 2 or the explicit --retries), and for a dropped provider connection (more only under the default). */
+  retriesAllowed: { allowed: number; providerConnection: number };
   /** Batches that still were not reviewed because of a failure or their own time limit, with the cause. */
   failures: BatchFailure[];
 }
@@ -202,6 +206,8 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   const sleep = input.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const random = input.random ?? Math.random;
   const maxRetries = Math.max(0, Math.floor(input.retries ?? DEFAULT_RETRIES));
+  // Only the unset default is stretched for connection resets; an explicit --retries N stays exactly N.
+  const connectionRetries = input.retries === undefined && maxRetries > 0 ? maxRetries + CONNECTION_EXTRA_RETRIES : maxRetries;
   const retried: BatchRetry[] = [];
   const failures: BatchFailure[] = [];
   const perBatch: BatchSpend[] = [];
@@ -356,7 +362,8 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         if (outcome.interrupted) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
-        if (!isRetryable(outcome) || attempts > maxRetries) {
+        const allowedRetries = outcome.failure?.cause === "provider_connection" ? connectionRetries : maxRetries;
+        if (!isRetryable(outcome) || attempts > allowedRetries) {
           if (rateLimited) slowDown(retryDelayMs(rateLimitStreak, random), label);
           break;
         }
@@ -370,7 +377,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
           break;
         }
         if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < floor) break;
-        log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${maxRetries}, $${spent.toFixed(4)} spent so far)`);
+        log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${allowedRetries}, $${spent.toFixed(4)} spent so far)`);
         await sleep(delay);
       }
       if (!outcome.interrupted) noteBatch(outcome, label);
@@ -421,7 +428,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
   timer?.unref?.();
   try { await Promise.all(Array.from({ length: configured }, worker)); } finally { if (timer) clearInterval(timer); }
   if (queue.length && stopped) input.ledger.setPendingReason(input.scanId, stopped);
-  return { outcomes, spentUsd: spent, batchCeilingUsd: ceiling, perBatch, ceilingHits, ...(tooSmall ? { tooSmall } : {}), ...(stopped ? { stopped } : {}), budgetHit, timedOut, interrupted, concurrency: { configured, lowest }, retried, failures };
+  return { outcomes, spentUsd: spent, batchCeilingUsd: ceiling, perBatch, ceilingHits, ...(tooSmall ? { tooSmall } : {}), ...(stopped ? { stopped } : {}), budgetHit, timedOut, interrupted, concurrency: { configured, lowest }, retried, failures, retriesAllowed: { allowed: maxRetries, providerConnection: connectionRetries } };
 }
 
 /** A ledger row as an inventory unit, to batch what is still pending. */
@@ -430,7 +437,7 @@ export function unitFromLedger(row: LedgerUnit): InventoryUnit {
 }
 
 /** The `coverage` object of a report: counts, the sentence, and the first units not reached. */
-export function coverageReport(summary: CoverageSummary, statement: string, units: readonly LedgerUnit[], run?: { retried: readonly BatchRetry[]; failures: readonly BatchFailure[]; retriesAllowed: number; files?: ScanFileCoverage; budget?: { totalUsd: number; spentUsd: number; batchCeilingUsd: number; perBatch: readonly BatchSpend[] } }): ScanCoverage {
+export function coverageReport(summary: CoverageSummary, statement: string, units: readonly LedgerUnit[], run?: { retried: readonly BatchRetry[]; failures: readonly BatchFailure[]; retriesAllowed: number | { allowed: number; providerConnection: number }; files?: ScanFileCoverage; budget?: { totalUsd: number; spentUsd: number; batchCeilingUsd: number; perBatch: readonly BatchSpend[] } }): ScanCoverage {
   const pending = units.filter(unit => unit.status === "pending");
   const batchIds = new Set(units.map(unit => unit.batch));
   const open = new Set(pending.map(unit => unit.batch));
@@ -454,7 +461,7 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
     batches: { total: batches.total, reviewed: batches.reviewed, pending: batches.total - batches.reviewed },
     ...(notReviewed.length ? { notReviewed } : {}),
     ...(run?.budget ? { budget: { runSpentUsd: run.budget.spentUsd, remainingUsd: Math.max(0, run.budget.totalUsd - run.budget.spentUsd), batchCeilingUsd: run.budget.batchCeilingUsd, perBatch: run.budget.perBatch.map(item => ({ batch: item.batch, spentUsd: item.spentUsd, allowedUsd: item.allowedUsd, attempts: item.attempts, ...(item.ceilingHit ? { ceilingHit: true } : {}) })) } } : {}),
-    ...(run ? { retries: { allowed: run.retriesAllowed, total: run.retried.reduce((sum, item) => sum + item.attempts - 1, 0), batches: run.retried.map(item => ({ batch: item.batch, attempts: item.attempts, causes: [...item.causes], recovered: item.recovered })) } } : {}),
+    ...(run ? { retries: { ...(typeof run.retriesAllowed === "number" ? { allowed: run.retriesAllowed } : { allowed: run.retriesAllowed.allowed, ...(run.retriesAllowed.providerConnection !== run.retriesAllowed.allowed ? { providerConnection: run.retriesAllowed.providerConnection } : {}) }), total: run.retried.reduce((sum, item) => sum + item.attempts - 1, 0), batches: run.retried.map(item => ({ batch: item.batch, attempts: item.attempts, causes: [...item.causes], recovered: item.recovered })) } } : {}),
     ...(run?.files ? run.files : {}),
     ...(run?.failures.some(item => item.cause === "provider_refusal") ? { refusedBatches: run.failures.filter(item => item.cause === "provider_refusal").length } : {}),
     ...(run?.failures.length ? { failures: run.failures.map(item => ({ batch: item.batch, cause: item.cause, message: item.message })) } : {}),
