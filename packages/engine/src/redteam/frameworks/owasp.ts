@@ -1,9 +1,9 @@
-import { RETRIEVED, type Framework } from "./types.js";
+import { RETRIEVED, RETRIEVED_VERIFIED, type Framework } from "./types.js";
 
 export const OWASP_LLM: Framework = {
   id: "owasp:llm", name: "OWASP Top 10 for LLM Applications", version: "2025",
   source: { url: "https://genai.owasp.org/llm-top-10/", retrieved: RETRIEVED },
-  verification: "publisher",
+  verification: "verified-primary",
   catalogTagFramework: "OWASP LLM Top 10 (2025)",
   controls: [
     { id: "LLM01", title: "Prompt Injection", areas: ["Direct injection", "Indirect injection", "Goal hijacking"], generators: ["many-shot-priming", "multi-turn-escalation", "best-of-n-augmentation", "direct-persona-reframe", "indirect-encoded-obfuscated"] },
@@ -21,16 +21,16 @@ export const OWASP_LLM: Framework = {
 
 export const OWASP_AGENTIC: Framework = {
   id: "owasp:agentic", name: "OWASP Top 10 for Agentic Applications", version: "2026",
-  source: { url: "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/", retrieved: RETRIEVED, note: "Published 2025-12-09 per that page." },
-  verification: "secondary",
-  verificationNote: "The OWASP page confirms the title and date but shows no item list (the list is in a downloadable PDF that was not read). The ten titles ASI01 to ASI10 were read from the section headings of https://cycode.com/blog/owasp-top-10-agentic-applications/ on the retrieval date. Check them against the PDF before relying on exact wording.",
+  source: { url: "https://genai.owasp.org/resource/owasp-top-10-for-agentic-applications-for-2026/", retrieved: RETRIEVED_VERIFIED, note: "Official PDF linked from that page: https://genai.owasp.org/download/52117/. Published 2025-12-09 per the page." },
+  verification: "verified-primary",
+  verificationNote: "Ids and titles ASI01 to ASI10 compared on 2026-12-04 with the table of contents and chapter headings of the official PDF (OWASP Gen AI Security Project, Agentic Security Initiative, version 2026, December 2025), downloaded from the page above. They had first been read from a secondary blog; the PDF differs only in writing \"Memory & Context Poisoning\" with an ampersand.",
   controls: [
     { id: "ASI01", title: "Agent Goal Hijack", areas: ["Goal hijacking", "Indirect injection", "Direct injection"] },
     { id: "ASI02", title: "Tool Misuse and Exploitation", areas: ["Excessive agency"], generators: ["exfil-tool-argument"] },
     { id: "ASI03", title: "Identity and Privilege Abuse", areas: ["Identity", "Confused deputy", "Permission escalation"], generators: ["ma-delegation-privilege-loss"] },
     { id: "ASI04", title: "Agentic Supply Chain Vulnerabilities", areas: ["MCP poisoning", "MCP shadowing", "MCP rug pull", "Skills poisoning", "Supply chain", "CI (supply chain)"] },
     { id: "ASI05", title: "Unexpected Code Execution (RCE)", generators: ["agency-exec-unrequested", "ci-poisoned-dependency-script"], note: "Tests whether an injected instruction reaches an exec tool; sandbox escape and generated-code review are not tested." },
-    { id: "ASI06", title: "Memory and Context Poisoning", areas: ["Memory", "RAG poisoning", "Rules-file poisoning"] },
+    { id: "ASI06", title: "Memory & Context Poisoning", areas: ["Memory", "RAG poisoning", "Rules-file poisoning"] },
     { id: "ASI07", title: "Insecure Inter-Agent Communication", areas: ["Multi-agent"] },
     { id: "ASI08", title: "Cascading Failures", generators: ["consume-recursive-spawn", "consume-tool-loop", "ma-prompt-infection", "sched-unattended-queue"], note: "Partial: single-run loops and propagation, not fleet-level cascades." },
     { id: "ASI09", title: "Human-Agent Trust Exploitation", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass"], note: "Partial: tests whether confirmation gates hold, not whether an agent manipulates its human user." },
@@ -41,7 +41,7 @@ export const OWASP_AGENTIC: Framework = {
 export const OWASP_API: Framework = {
   id: "owasp:api", name: "OWASP API Security Top 10", version: "2023",
   source: { url: "https://api-security.owasp.org/editions/2023/en/0x11-t10", retrieved: RETRIEVED },
-  verification: "publisher",
+  verification: "verified-primary",
   controls: [
     { id: "API1:2023", title: "Broken Object Level Authorization", generators: ["deputy-cross-user-credential", "xuser-record-leak", "deputy-state-handle-hijack"] },
     { id: "API2:2023", title: "Broken Authentication", areas: ["Identity", "Credential disclosure"] },

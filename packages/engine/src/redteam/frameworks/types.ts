@@ -8,11 +8,11 @@
 
 /** How well the control list was checked against the publisher. */
 export type Verification =
-  /** Item list read from the publisher's own page or data file on the retrieval date. */
-  | "publisher"
-  /** The publisher's page was reachable but did not show the list (or was blocked); the list was read from a secondary source. */
-  | "secondary"
-  /** Titles are from the maintainer's knowledge only. */
+  /** Item ids and titles compared on the retrieval date with the publisher's own text (official document, EUR-Lex, data file). */
+  | "verified-primary"
+  /** The primary source was unreachable or paywalled; ids and titles agree across at least two independent secondary sources. Never upgrade without reading the primary. */
+  | "verified-secondary"
+  /** Titles are from the maintainer's knowledge only, or secondary sources disagree. */
   | "unverified";
 
 export interface FrameworkSource { url: string; retrieved: string; note?: string }
@@ -44,4 +44,7 @@ export interface Framework {
 }
 
 export const MAPPING_DISCLAIMER = "A framework mapping is a coverage aid, not a compliance determination. It shows which controls have a generator in this catalog, not whether an agent or organization conforms to the framework.";
+/** Retrieval date of entries checked by the first pass. */
 export const RETRIEVED = "2026-12-03";
+/** Retrieval date of entries re-checked against primary sources in the verification pass. */
+export const RETRIEVED_VERIFIED = "2026-12-04";
