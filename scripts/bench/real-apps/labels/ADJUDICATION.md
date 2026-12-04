@@ -1,5 +1,7 @@
 # Adjudication sheet for the #822 benchmark labels
 
+**Status 2026-12-04: every recommendation of this sheet was applied by the assistant on the maintainer's delegation (not by a second human); the result is in the frozen keys and `../FROZEN.md`. The checkboxes below were not ticked by a person. The scope numbers in this sheet are those of rule v1.**
+
 **This sheet is a decision aid, not a decision.** It lays the two independent draft label sets side by side and shows where
 they differ, with a recommendation for each. Every recommendation is a suggestion for the human adjudicator; nothing here
 changes a label, a range or a scope list. The files `open-webui.answer.json`, `flowise.answer.json`, the four label files

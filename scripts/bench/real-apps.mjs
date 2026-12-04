@@ -222,7 +222,7 @@ export function checkKey(key, dir) {
   return problems;
 }
 
-const SYNTHETIC_TITLE = { sqli: "SQL injection", "command-injection": "command injection", secret: "hardcoded secret", authz: "missing authorization", "weak-crypto": "weak md5 hash", xxe: "XXE", csrf: "CSRF", "open-redirect": "open redirect", redos: "ReDoS", "vuln-dependency": "vulnerable dependency", authn: "session fixation", transport: "cleartext http", misconfig: "stack trace", "rate-limit": "rate limiting", "mass-assignment": "mass assignment", xss: "XSS", deserialization: "unsafe deserialization", ssrf: "SSRF" };
+const SYNTHETIC_TITLE = { sqli: "SQL injection", "command-injection": "command injection", secret: "hardcoded secret", authz: "missing authorization", "weak-crypto": "weak md5 hash", xxe: "XXE", csrf: "CSRF", "open-redirect": "open redirect", redos: "ReDoS", "vuln-dependency": "vulnerable dependency", authn: "session fixation", transport: "cleartext http", misconfig: "stack trace", "rate-limit": "rate limiting", "mass-assignment": "mass assignment", xss: "XSS", deserialization: "unsafe deserialization", ssrf: "SSRF", "path-traversal": "path traversal", "resource-exhaustion": "resource exhaustion", "sandbox-escape": "sandbox escape", "session-revocation": "revoked user session not invalidated", "cors-origin": "missing origin check" };
 
 function dryRun(o) {
   let bad = 0;

@@ -1,7 +1,7 @@
 # Plan: public, reproducible benchmark on pre-fix commits with known CVEs (issue #822)
 
-Status: design plus model-free preparation (selection scripts, scope lists, matcher families, draft key skeletons; see
-section 12). No model calls made. The numbers below came from `gh api` on 2026-11-30 and were re-verified the same day
+Status: design plus model-free preparation (selection scripts, scope lists, matcher families, frozen answer keys; see
+sections 12 and 13). Keys and scope lists were frozen on 2026-12-04. No model calls made, nothing scanned. The numbers below came from `gh api` on 2026-11-30 and were re-verified the same day
 (section 12.1: two corrections, no change of targets). The labelers re-check them once more before the key is frozen.
 
 ## 1. Reused formats (in this repository)
@@ -272,7 +272,7 @@ Corrections to the plan above (already applied in the text):
 `scripts/bench/real-apps/select-open-webui.mjs` and `select-flowise.mjs` implement section 4 over a text-only clone and write
 `open-webui.scope.txt` and `flowise.scope.txt` next to the answer keys. They read the pre-fix tree only (no diff, no advisory
 text), are deterministic (two runs are byte-identical) and rank by route count plus sink keyword count with ties broken by
-path. Caps are constants in the scripts.
+path. Caps are constants in the scripts (the table shows the v1 caps; section 13 replaces them).
 
 | fixture | rule | considered | eligible | scope |
 |---|---|---|---|---|
@@ -300,4 +300,47 @@ Two model labelers per repo each produced an independent draft label file, commi
 (see the README there). Open WebUI: 18 and 19 items; Flowise: 24 and 27 items. They are unadjudicated, are not the frozen
 key, and were produced by models, not humans. `scripts/bench/real-apps/compare-labels.mjs` reports how the two drafts of a
 repo agree. A human adjudicates, freezes and hashes the key before any scored run (section 5). Scope lists are unchanged;
-whether to widen them is a human decision (several draft items sit outside them).
+whether to widen them was decided in section 13.
+
+## 13. Freeze and scope change (2026-12-04, no model calls, nothing scanned)
+
+### 13.1 Scope rule v2
+
+Section 12.2 shows the v1 caps dropped eligible files (84 to 40 backend, 188 to 50 server), which capped the in-scope recall
+(63-73% for Open WebUI, 79-85% for Flowise, measured on the draft labels). The rule was changed in a neutral way before any scan:
+every group of every repository is now cut at one fixed cap, `GROUP_CAP = 75` in `select-lib.mjs`, and a repository has two
+groups, so a scope holds at most 150 files. 150 is the stated maximum for scan cost; the cap is the same for both repositories and
+does not depend on any fix site (the selectors only read the pre-fix tree). Keywords, gates and ranking (route count plus sink
+count, ties by path) are unchanged. Two runs per repository produced byte-identical lists.
+
+| repository | eligible | v1 scope | v2 scope | file |
+|---|---|---|---|---|
+| Open WebUI | 84 backend, 81 frontend | 60 (40 + 20) | 150 (75 + 75) | `open-webui.scope.txt` |
+| Flowise | 188 server, 86 components | 80 (50 + 30) | 150 (75 + 75) | `flowise.scope.txt` |
+
+The v2 lists still do not contain every eligible file (the server group of Flowise keeps 75 of 188). The labelers saw the fix
+diffs before this change, so the change is recorded here as made after the draft labels existed and before any scan, as the
+adjudication sheet required. No file was added by hand.
+
+### 13.2 In-scope ceiling of the frozen keys (reported, not tuned)
+
+| key | items | scope | ceiling, any location | ceiling, primary only | advisories reachable |
+|---|---|---|---|---|---|
+| open-webui | 19 | 150 | 84.2% (16/19) | 73.7% (14/19) | 16 of 19 |
+| flowise | 26 | 150 | 88.5% (23/26) | 84.6% (22/26) | 27 of 30 |
+
+Both are under 90%. Items outside the scope count as misses for every arm, so every recall number is published next to its ceiling.
+
+### 13.3 What was frozen
+
+- Keys `open-webui.answer.json` (19 items, 19 advisories) and `flowise.answer.json` (26 items, 30 advisories) are no longer
+  drafts. They were built from the four draft label files by applying every recommendation of `labels/ADJUDICATION.md` (D1-D7,
+  F1-F13, the 19th advisory GHSA-q46m-r89w-j74p, the vm2 bump in `notCovered`, the one-granularity rule, evidence rule E,
+  unreported fixes reported separately and not scored). The decisions are listed in each key's `decisions`.
+- Provenance: two independent model labelers per repository; the adjudication was applied by the assistant on the maintainer's
+  delegation, not by a second human. This is not a human-labeled benchmark and no kappa was computed.
+- `scripts/bench/real-apps/FROZEN.md` holds the sha256 of both keys and both scope lists, the model (`gpt-6-luna`), the budget cap
+  ($60 total), runs per arm (3), the arms (A plain scan, B scan plus findings verify, C prepass-only) and the decisions. A test fails
+  when one of the four files changes without that note changing. Later corrections go to `mismatches` with a reason.
+- The dry-run synthetic findings now know the new families (`resource-exhaustion`, `sandbox-escape`, `session-revocation`,
+  `cors-origin`, `path-traversal`), so `--dry-run` credits every item.
