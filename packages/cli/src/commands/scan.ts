@@ -422,7 +422,7 @@ function measuredTokens(results: readonly PassResult[]): number | undefined {
 
 interface PassResult { threadId: string; done: FinishedThread; stored: ScanReport; budgetExhausted: boolean; timedOut: boolean; /** The batch's own time limit passed before the scan's. */ batchTimedOut: boolean; /** The operator interrupted the scan and the thread was cancelled. */ interrupted?: boolean; /** Why the thread failed, when it did and it was not the budget or a time limit. */ failure?: ScanFailure; /** What the thread's tool calls named, across every attempt (a continued thread keeps one transcript). */ toolCalls: string; /** The in-scope files this thread was to open, the ones it did not open, and the follow-up rounds sent. */ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number }; /** The thread was asked to continue once after a transient failure. */ resumed?: boolean; costUsd?: number; /** Helper threads it started with spawn_agent. */ children: ScanChildThread[] }
 
-const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES);
+const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES); const retryInput = (options: ScanOptions): { retries?: number } => options.retries === undefined ? {} : { retries: Number(options.retries) }; // runBatches applies the default itself
 export const coverageRounds = (options: Pick<ScanOptions, "coverageRounds">): number => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
 
 const RESUME_TEXT = "The connection to the model failed part way. Continue the scan from where you stopped. Do not record findings again that you already recorded.";
@@ -724,7 +724,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   };
 
   let run = await runBatches({
-    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
+    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, ...retryInput(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
     run: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget),
   });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
@@ -740,7 +740,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   if (fallback && remainingBudget >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
     const ownersOf = ownersOfFile(options.codeowners);
     const fallbackCtx: PassContext = { ...ctx, options: { ...options, model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) } };
-    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), retries: retryCount(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
+    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
     if (result) {
       refusedRerun = result.refusedRerun;
       refusedBatches = result.refusedBatches;
@@ -765,7 +765,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}), ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}),
     ...(row.threadId ? { threadId: row.threadId } : {}), startedAt: row.startedAt, finishedAt: row.finishedAt,
   }));
-  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: retryCount(options), budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
+  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
     ...(children ? { children: childTotals(children) } : {}),
     ...(unitResults.length ? { unitResults } : {}),
     batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),
@@ -1195,6 +1195,6 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
       // Precedence: a flag you typed (or set in the environment) > the tier map > the operator's workflow defaults > the built-in default.
       // Workflow defaults fill budget and model here; runScan lets a tier replace them unless the flag was typed.
       const typed = ["budget", "batches", "skill", "concurrency"].filter(name => ["cli", "env"].includes(String(command.getOptionValueSource(name))));
-      await runScan(target, await (await import("../central-policy/apply.js")).applyCentralPolicyToScan(target, { ...applyWorkflowDefaults("scan", options, command), explicit: typed }, deps), deps);
+      await runScan(target, await (await import("../central-policy/apply.js")).applyCentralPolicyToScan(target, { ...applyWorkflowDefaults("scan", command.getOptionValueSource("retries") === "default" ? { ...options, retries: undefined } : options, command), explicit: typed }, deps), deps);
     });
 }

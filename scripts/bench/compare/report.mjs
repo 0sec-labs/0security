@@ -7,6 +7,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isMain, pct } from "../lib.mjs";
 import { HARD, appKeys, hardAnswer, owaspCases, owaspSubsets } from "./datasets.mjs";
+import { failureSummary, retrySummary } from "./normalize.mjs";
 import { mean, scoreKeyed, scoreOwasp, stdev } from "./score.mjs";
 import { resultsDir } from "./run.mjs";
 
@@ -92,7 +93,16 @@ export function buildReport(results, { owasp = owaspCases() } = {}) {
   }
   out.push("");
   if (bad.length) {
-    out.push("## Runs that did not complete", "", "Partial runs are included in the tables above; failed runs are not.", "", "| scanner | dataset | unit | status | coverage |", "|---|---|---|---|---|", ...bad.map((r) => `| ${nameOf(r)} | ${r.dataset} | ${r.unit} | ${String(r.status).slice(0, 120)} | ${r.coverage ?? ""} |`), "");
+    out.push(
+      "## Runs that did not complete",
+      "",
+      "Partial runs are included in the tables above; failed runs are not.",
+      "",
+      "| scanner | dataset | unit | status | stopStatus | coverage | failures | retries |",
+      "|---|---|---|---|---|---|---|---|",
+      ...bad.map((r) => `| ${nameOf(r)} | ${r.dataset} | ${r.unit} | ${String(r.status).slice(0, 120)} | ${r.stopStatus ?? ""} | ${r.coverage ?? ""} | ${failureSummary(r)} | ${retrySummary(r)} |`),
+      "",
+    );
   }
   return { markdown: out.join("\n"), rows };
 }

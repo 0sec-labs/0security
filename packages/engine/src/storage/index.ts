@@ -32,6 +32,8 @@ export {
   trustGraphEdges,
   coverageScans,
   coverageUnits,
+  coverageLeases,
+  coverageBatchFindings,
   credentialKinds,
   findingStatuses,
   findingTriageStatuses,
@@ -71,6 +73,38 @@ export { WorkflowTriggerStore, nextWorkflowTriggerFire, TRIGGER_INTERVAL_MS, typ
 export * from "./learning.js";
 export type { NewUnitResult, RescanLink, UnitOutcome, UnitResult } from "./unit-results.js";
 export { CoverageLedger, coverageSentence, summarizeCoverage, type CoverageStatus, type CoverageSummary, type LedgerScan, type LedgerUnit, type NewLedgerUnit } from "./coverage-ledger.js";
+export {
+  DEFAULT_BATCH_TIMEOUT_SECONDS,
+  LEASE_EXPIRED_REASON,
+  LEASE_GRACE_SECONDS,
+  applyLeaseTransition,
+  defaultLeaseTtlMs,
+  isActiveLease,
+  leaseIsExpired,
+  type ActiveLease,
+  type BatchLease,
+  type CompletedLease,
+  type ExpiredLease,
+  type LeaseTransition,
+  type LeaseTransitionResult,
+} from "./batch-lease.js";
+export {
+  CoordinatorError,
+  DEFAULT_MAX_UNIT_ATTEMPTS,
+  LedgerCoordinator,
+  MAX_RESULT_FINDINGS,
+  MAX_RESULT_FINDINGS_BYTES,
+  type BatchResultInput,
+  type ClaimOutcome,
+  type ClaimRefusal,
+  type ClaimRequest,
+  type ClaimResponse,
+  type ExpiredSummary,
+  type LedgerCoordinatorOptions,
+  type RenewRequest,
+  type ResultRequest,
+  type ResultResponse,
+} from "./ledger-coordinator.js";
 export type { SecurityWorkflowVersion } from "./security-workflows.js";
 export { SENTINEL_CLAIM_STALE_MS, SentinelStore, SentinelStoreError, defaultSentinelFiles } from "./sentinels.js";
 

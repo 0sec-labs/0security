@@ -601,33 +601,52 @@ describe("batched scan failures", () => {
     const json = report(h);
     expect(h.created).toHaveLength(5);
     expect(json.status).toBe("complete");
-    expect(json.coverage.retries).toMatchObject({ allowed: 2, total: 1, batches: [{ batch: 2, attempts: 2, causes: ["provider_connection"], recovered: true }] });
+    expect(json.coverage.retries).toMatchObject({ allowed: 2, providerConnection: 4, total: 1, batches: [{ batch: 2, attempts: 2, causes: ["provider_connection"], recovered: true }] });
     expect(json.threadIds).toEqual(["t1", "t2", "t3", "t4", "t5"]);
     // The failed attempt's findings are in the report, and so is its cost (0.1 a thread).
     expect(h.loaded).toContain("t2");
     expect(json.costUsd).toBeCloseTo(0.5, 5);
     expect(json.failure).toBeUndefined();
-    expect(h.err.join("\n")).toMatch(/batch 2 of 4: The model provider dropped the connection.*trying again in \d+s \(retry 1 of 2/);
+    expect(h.err.join("\n")).toMatch(/batch 2 of 4: The model provider dropped the connection.*trying again in \d+s \(retry 1 of 4/);
     expect(process.exitCode).toBeUndefined();
+  });
+
+  it("through the registered command, the unset --retries gets the extended window and an explicit one stays exact", async () => {
+    const { Command } = await import("commander");
+    const { registerScanCommand } = await import("../scan.js");
+    for (const [args, threads] of [[[], 5], [["--retries", "2"], 3]] as const) {
+      const dir = app(1);
+      const db = join(temp(), "db.sqlite");
+      // Every thread of the only batch drops the connection.
+      const h = harness(db, () => dropped);
+      const program = new Command().exitOverride();
+      registerScanCommand(program, h.deps);
+      await program.parseAsync(["node", "0", "scan", dir, "--format", "json", "--budget", "5", "--db-path", db, "--coverage-rounds", "0", "--passes", "1", "--batches", "on", ...args]);
+      expect(report(h).coverage.retries.batches[0].attempts).toBe(threads);
+      const json = report(h);
+      expect(json.coverage.retries.allowed).toBe(2);
+      expect(json.coverage.retries.providerConnection).toBe(args.length ? undefined : 4);
+      process.exitCode = undefined;
+    }
   });
 
   it("leaves a batch pending with the cause after the retries are used, and names the cause in every format", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
-    const h = harness(db, n => (n >= 2 && n <= 4 ? dropped : "ok"));
+    const h = harness(db, n => (n >= 2 && n <= 6 ? dropped : "ok"));
     await runScan(dir, opts(db), h.deps);
     const json = report(h);
     expect(json.status).toBe("partial");
     expect(json.failure).toMatchObject({ cause: "provider_connection" });
     expect(json.failure.message).toMatch(/^The model provider dropped the connection/);
     expect(json.failure.message).not.toContain("Automatic replay");
-    expect(json.coverage.retries.batches[0]).toMatchObject({ batch: 2, attempts: 3, recovered: false });
+    expect(json.coverage.retries.batches[0]).toMatchObject({ batch: 2, attempts: 5, recovered: false });
     expect(json.coverage.failures).toEqual([{ batch: 2, cause: "provider_connection", message: json.failure.message }]);
     expect(json.coverage.pendingUnits[0].reason).toBe("thread failed");
     expect(h.err.join("\n")).toContain("scan stopped early: The model provider dropped the connection");
     expect(process.exitCode).toBe(3);
     process.exitCode = undefined;
-    const sarif = harness(db, n => (n >= 2 && n <= 4 ? dropped : "ok"));
+    const sarif = harness(db, n => (n >= 2 && n <= 6 ? dropped : "ok"));
     await runScan(dir, opts(join(temp(), "db.sqlite"), { format: "sarif" }), sarif.deps);
     expect(JSON.parse(sarif.out.join("")).runs[0].properties.failure.cause).toBe("provider_connection");
   });

@@ -1,0 +1,10 @@
+diff --git a/src/app/Gate.java b/src/app/Gate.java
+index f2b4753e0..2ad7abb0c 100644
+--- a/src/app/Gate.java
++++ b/src/app/Gate.java
+@@ -1,4 +1,4 @@
+ package app;
+ public class Gate {
+-  static boolean open() { return true; /* VULN_MARKER */ }
++  static boolean open() { return false; }
+ }
