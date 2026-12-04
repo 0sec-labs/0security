@@ -3,10 +3,10 @@ import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { aggregate, parseNumstat, patternRescan, renderFixMarkdown, renderReferenceMarkdown, rescanVerdict, scoreCase, summarizeCases } from "./fix-score-lib.mjs";
-import { parseArgs, runCasesWithBudget } from "./fix-score.mjs";
+import { checkCase, loadCases, parseArgs, runCasesWithBudget } from "./fix-score.mjs";
 
 const answer = { id: "sqli", expectedFiles: ["src/users.js"] };
 const numstat = parseNumstat("3\t1\tsrc/users.js\n10\t0\ttest/users.test.js\n-\t-\tlogo.png\n");
@@ -253,4 +253,35 @@ test("renderReferenceMarkdown says no model ran and lists every case", () => {
 test("--reference-table belongs to the dry run", () => {
   assert.throws(() => parseArgs(["--run", "--reference-table", "/tmp/x.md"]), /dry-run/);
   assert.ok(parseArgs(["--dry-run", "--reference-table", "/tmp/x.md"]).referenceTable);
+});
+
+const vul4jCaseDir = join(dirname(fileURLToPath(import.meta.url)), "vul4j-fixture", "case");
+
+test("--case-dir loads a Vul4J fixture outside fix-cases", () => {
+  const o = parseArgs(["--dry-run", "--case-dir", vul4jCaseDir]);
+  assert.equal(o.caseDir, vul4jCaseDir);
+  assert.throws(() => parseArgs(["--dry-run", "--case-dir", vul4jCaseDir, "--cases", "sqli"]), /cannot be combined/);
+  const cases = loadCases(undefined, vul4jCaseDir);
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].answer.kind, "vul4j");
+  assert.equal(cases[0].name, "vul4j-fixture");
+});
+
+test("checkCase for a Vul4J fixture fails proof tests before human.patch and passes after", () => {
+  const [c] = loadCases(undefined, vul4jCaseDir);
+  const { problems, facts } = checkCase(c);
+  assert.deepEqual(problems, []);
+  assert.equal(facts.testsBefore, false);
+  assert.equal(facts.testsAfter, true);
+  assert.equal(facts.exploitBefore, null);
+  assert.equal(facts.compilesBefore, null);
+});
+
+test("renderReferenceMarkdown shows n/a for Vul4J rows without an exploit check", () => {
+  const md = renderReferenceMarkdown([{
+    case: "vul4j-fixture", language: "java", category: "missing-validation",
+    testsBefore: false, testsAfter: true, compilesBefore: null, compilesAfter: null,
+    exploitBefore: null, exploitAfter: null, rescan: "n/a", problems: [],
+  }], { date: "2026-01-01" });
+  assert.match(md, /\| vul4j-fixture \| java \| missing-validation \| no \| yes \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| yes \|/);
 });

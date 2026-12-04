@@ -191,9 +191,12 @@ The synthetic key is a tiny local stand-in so CI and `--dry-run` exercise the ma
 ```bash
 node scripts/bench/vul4j.mjs --convert <vul4j checkout> --out <case folder>
 node scripts/bench/vul4j.mjs --validate <case folder>
+node scripts/bench/fix-score.mjs --dry-run --case-dir <case folder>
 ```
 
-It reads `VUL4J/vulnerability_info.json` and the human patch, and writes `repo/` (without `VUL4J/`), `answer.json`, `finding.sarif` (at the human patch's first changed line) and `human.patch`. The proof is different from the small Java cases: the project's own failing tests must fail on the vulnerable code and pass with the human patch, through Maven or Gradle. This script does not run them, and `fix-score.mjs` does not load these cases yet. The field names follow the dataset's published columns and were not checked against a real checkout; the tests use a made-up one. No Vul4J result exists. It needs the Vul4J dataset, a JDK of each project's version and the build tool with its dependencies, then a real fix run.
+It reads `VUL4J/vulnerability_info.json` and the human patch, and writes `repo/` (without `VUL4J/`), `answer.json`, `finding.sarif` (at the human patch's first changed line) and `human.patch`. A real Vul4J checkout JSON (from `Vulnerability.to_json`) uses `project` / `project_url` and `human_patch_url` instead of the CSV's `repo_slug` and `human_patch`; `normalizeInfo` maps both. The human patch may be a `*.patch`, `--patch`, or a diff built from `VUL4J/vulnerable` + `VUL4J/human_patch` + `paths.json`.
+
+The proof is different from the small Java cases: the project's own failing tests must fail on the vulnerable code and pass with the human patch. `fix-score.mjs --dry-run --case-dir` runs that check for `kind=vul4j` (no PoV, no javac). The synthetic fixture under `scripts/bench/vul4j-fixture/` is shaped like a real checkout and is not a new `fix-cases/` entry. A scored Vul4J result still needs the dataset, JDKs, Maven or Gradle, and a real `--run`. Refs #475.
 
 ## What it does not prove
 
