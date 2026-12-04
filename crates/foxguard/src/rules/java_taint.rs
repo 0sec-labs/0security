@@ -2609,8 +2609,42 @@ fn is_sanitizer_call(node: Node<'_>, source: &str, spec: &TaintSpec) -> bool {
             guards::is_numeric_accessor(node, source)
         } else {
             matcher_matches_call(matcher, node, source)
+                && html_encoder_call_is_library(matcher, node, source, spec)
         }
     })
+}
+
+/// An HTML-encoder sanitiser (`Encode.*`, `StringEscapeUtils.*`, `HtmlUtils.*`) matches its
+/// receiver loosely (`com.acme.web.Encode` contains `Encode`). For the reflected-XSS spec the
+/// walk never cleans a value with one: the flow veto at the sink knows the imports and the
+/// project index and decides whether the encoder is the real library, so a project class of
+/// that name, or one in a library's package, is judged by its body there. For the other specs
+/// the receiver must be the real library by name (`guards::html_encoder_receiver_is_library`).
+fn html_encoder_call_is_library(
+    matcher: &NodeMatcher,
+    node: Node<'_>,
+    source: &str,
+    spec: &TaintSpec,
+) -> bool {
+    let NodeMatcher::Call { canonical, .. } = matcher else {
+        return true;
+    };
+    let is_encoder = canonical
+        .split('.')
+        .next()
+        .is_some_and(|t| matches!(t, "Encode" | "StringEscapeUtils" | "HtmlUtils"));
+    if !is_encoder || node.kind() != "method_invocation" {
+        return true;
+    }
+    if spec
+        .sinks
+        .iter()
+        .any(|s| guards::is_xss_sink(s.description()))
+    {
+        return false;
+    }
+    call_receiver_text(node, source)
+        .is_none_or(|r| guards::html_encoder_receiver_is_library(r, source))
 }
 
 pub(crate) fn xxe_creation_unhardened(creation: Node<'_>, source: &str) -> bool {

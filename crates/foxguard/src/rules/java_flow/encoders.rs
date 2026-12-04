@@ -1,23 +1,32 @@
 //! Which receivers of an HTML-encoder call keep the library-name trust. A qualified call such
-//! as `Esc.escapeHtml(x)` is trusted only when the qualifier is a known encoder library;
+//! as `Esc.escapeHtml(x)` is trusted only when the qualifier is a known encoder class (exact fully qualified name);
 //! a class of this file or project is judged by its body. See `docs/precision.md`.
 
 use super::*;
 use crate::rules::java_scope::declared_type_at;
 
-/// Package prefixes of the encoder libraries.
-const ENCODER_PACKAGES: &[&str] = &[
-    "org.owasp.",
-    "org.apache.commons.",
-    "org.apache.taglibs.",
-    "org.apache.struts",
-    "org.springframework.",
-    "org.unbescape.",
-    "com.google.common.",
-    "com.google.gwt.",
-    "org.jsoup.",
-    "org.apache.wicket.",
-    "org.thymeleaf.",
+/// Exact fully qualified names of the encoder classes whose HTML/XML/JavaScript encoders are
+/// trusted by method name. A package prefix is not enough (a project may define a class in a
+/// library's package), and an import only vouches for the one simple name it binds.
+pub(crate) const ENCODER_FQNS: &[&str] = &[
+    "org.owasp.encoder.Encode",
+    "org.owasp.encoder.Encoders",
+    "org.owasp.esapi.ESAPI",
+    "org.owasp.esapi.Encoder",
+    "org.apache.commons.text.StringEscapeUtils",
+    "org.apache.commons.lang3.StringEscapeUtils",
+    "org.apache.commons.lang.StringEscapeUtils",
+    "org.apache.struts.util.ResponseUtils",
+    "org.apache.taglibs.standard.tag.common.core.Util",
+    "org.apache.wicket.util.string.Strings",
+    "org.springframework.web.util.HtmlUtils",
+    "org.springframework.web.util.JavaScriptUtils",
+    "org.unbescape.html.HtmlEscape",
+    "org.unbescape.xml.XmlEscape",
+    "com.google.common.html.HtmlEscapers",
+    "com.google.common.xml.XmlEscapers",
+    "com.google.gwt.safehtml.shared.SafeHtmlUtils",
+    "org.jsoup.nodes.Entities",
 ];
 
 /// Simple names of the encoder classes, trusted when no import or project class says otherwise.
@@ -65,8 +74,26 @@ impl<'a> Interp<'a> {
 
     fn encoder_type_trusted(&self, package: &str, simple: &str) -> bool {
         if !package.is_empty() {
-            let p = format!("{package}.");
-            return ENCODER_PACKAGES.iter().any(|lib| p.starts_with(lib));
+            // A fully qualified type is judged on its own name only, never on an import of
+            // the same simple name.
+            let fqn = format!("{package}.{simple}");
+            if !ENCODER_FQNS.contains(&fqn.as_str()) {
+                return false;
+            }
+            // A class of this file in that package, or of the scanned project with that exact
+            // name, shadows the library and is judged by its body.
+            if self.import_ctx().package == package
+                && (self.class_declared_in_file(simple)
+                    || self.interface_or_enum_declared_in_file(simple))
+            {
+                return false;
+            }
+            if let Some(index) = &self.index {
+                if index.resolve_type(self.import_ctx(), &fqn).is_some() {
+                    return false;
+                }
+            }
+            return true;
         }
         if self.class_declared_in_file(simple) || self.interface_or_enum_declared_in_file(simple) {
             return false;
@@ -77,8 +104,41 @@ impl<'a> Interp<'a> {
             }
         }
         match self.import_ctx().single_import(simple) {
-            Some(full) => ENCODER_PACKAGES.iter().any(|lib| full.starts_with(lib)),
+            Some(full) => ENCODER_FQNS.contains(&full),
             None => ENCODER_CLASSES.contains(&simple),
         }
+    }
+
+    /// `Class.encodeForHtml(x)` where `Class` is a scanned project class of another file: the value
+    /// of its single static method of that name and arity, read from that file. `None` when the
+    /// class, the method or the index is not there (the call then stays unknown).
+    pub(super) fn project_encoder_body(
+        &self,
+        obj: Option<Node<'a>>,
+        name: &str,
+        args: &[Val],
+        own_call: bool,
+    ) -> Option<Val> {
+        if !self.html || own_call || !HTML_ENCODERS.contains(&name) || self.depth >= MAX_DEPTH {
+            return None;
+        }
+        let index = self.index.clone()?;
+        let class = index.resolve_type(self.import_ctx(), self.text(obj?))?;
+        let parsed = index.class_file(&class).and_then(|f| index.load(f))?;
+        let simple = class.rsplit('.').next()?;
+        let mut sub = Interp::new(
+            &parsed.src,
+            parsed.tree.root_node(),
+            self.html,
+            self.trusted_helpers.clone(),
+        );
+        sub.index = Some(index.clone());
+        sub.depth = self.depth + 1;
+        let m = sub.unique_method_in(simple, name, args.len())?;
+        if !crate::rules::java_scope::has_modifier(m, &["static"]) {
+            return None;
+        }
+        let v = sub.call_helper(m, args.to_vec());
+        Some(if sub.aborted { Val::Maybe } else { v })
     }
 }

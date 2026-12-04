@@ -59,6 +59,30 @@ fn xss_flags_every_unencoded_write_and_each_unsafe_twin() {
 }
 
 #[test]
+fn xss_trusts_an_encoder_by_its_exact_qualified_name_only() {
+    // Fully qualified project types, split-package classes and look-alike library packages
+    // are reported; the real libraries (by import or fully qualified) are not.
+    let l = lines("java_xss_encoder_trust_vulnerable", "java/taint-xss");
+    let mut expected: Vec<u64> = ["app/Page.java", "app/Split.java"]
+        .iter()
+        .flat_map(|f| {
+            std::fs::read_to_string(fixture(&format!("java_xss_encoder_trust_vulnerable/{f}")))
+                .expect("fixture")
+                .lines()
+                .enumerate()
+                .filter(|(_, x)| x.contains("// FLAG"))
+                .map(|(i, _)| (i + 1) as u64)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(expected.len(), 4);
+    assert_eq!(l, expected, "{l:?}");
+    let l = lines("java_xss_encoder_trust_safe", "java/taint-xss");
+    assert!(l.is_empty(), "{l:?}");
+}
+
+#[test]
 fn xss_ignores_encoded_constant_replaced_helper_encoded_and_file_writers() {
     let l = lines("safe_java_taint_xss.java", "java/taint-xss");
     assert!(l.is_empty(), "{l:?}");

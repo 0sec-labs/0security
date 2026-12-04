@@ -28,8 +28,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::Node;
 
+use crate::rules::java_scope::has_modifier;
 mod constants;
-mod encoders;
+pub(crate) mod encoders;
 mod values;
 use values::*;
 
@@ -1368,6 +1369,10 @@ impl<'a> Interp<'a> {
         {
             return Val::Safe;
         }
+        // A project class's encoder-named static method is judged by its own body.
+        if let Some(v) = self.project_encoder_body(obj_node, name, &args, own_call) {
+            return v;
+        }
         if self.html && self.returns_non_html(node, name, obj_node, &args, env) {
             return Val::Safe;
         }
@@ -1604,9 +1609,8 @@ impl<'a> Interp<'a> {
                 if !matches!(m.kind(), "field_declaration" | "constant_declaration") {
                     continue;
                 }
-                let constant = interface
-                    || (crate::rules::java_scope::has_modifier(m, &["static"])
-                        && crate::rules::java_scope::has_modifier(m, &["final"]));
+                let constant =
+                    interface || (has_modifier(m, &["static"]) && has_modifier(m, &["final"]));
                 let mut c3 = m.walk();
                 for d in m.children_by_field_name("declarator", &mut c3) {
                     if d.child_by_field_name("name")
@@ -1958,7 +1962,7 @@ impl<'a> Interp<'a> {
                 scope.kind(),
                 "class_declaration" | "enum_declaration" | "record_declaration"
             ) {
-                let class_final = crate::rules::java_scope::has_modifier(scope, &["final"]);
+                let class_final = has_modifier(scope, &["final"]);
                 let body = scope.child_by_field_name("body");
                 let mut hits = Vec::new();
                 if let Some(body) = body {
@@ -1982,11 +1986,7 @@ impl<'a> Interp<'a> {
                         return None;
                     }
                     let m = hits[0];
-                    let fixed = class_final
-                        || crate::rules::java_scope::has_modifier(
-                            m,
-                            &["private", "static", "final"],
-                        );
+                    let fixed = class_final || has_modifier(m, &["private", "static", "final"]);
                     return fixed.then_some(m);
                 }
             }
