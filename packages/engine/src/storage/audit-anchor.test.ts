@@ -1,27 +1,33 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { AUDIT_ANCHOR_SCHEMA, anchorDigest, buildTimestampQuery, checkTsaUrl, parseTimestampResponse, requestAnchor, verifyAnchorReceipt, type AnchorReceipt } from "./audit-anchor.js";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { hasOpenssl, int, issue, tlv, makeCa, makeResponse, genTimeNow, type TestCert } from "./__fixtures__/test-tsa.js";
+import { AUDIT_ANCHOR_SCHEMA, anchorDigest, buildTimestampQuery, checkTsaUrl, parseTimestampResponse, requestAnchor, verifyAnchorReceipt, verifyTokenSignature, type AnchorReceipt } from "./audit-anchor.js";
 
-// A test TSA: builds a TimeStampResp with the same ASN.1 shape as a real one (the CMS signature is a placeholder).
-const len = (n: number) => n < 128 ? Buffer.from([n]) : n < 256 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 255]);
-const tlv = (t: number, ...parts: Buffer[]) => { const body = Buffer.concat(parts); return Buffer.concat([Buffer.from([t]), len(body.length), body]); };
-const int = (hex: string) => tlv(2, Buffer.from(hex.length % 2 ? `0${hex}` : hex, "hex"));
-const oid = (hex: string) => tlv(6, Buffer.from(hex, "hex"));
-const SHA256 = "608648016503040201";
-function response(opts: { digest: Buffer; nonceHex?: string | null; status?: number; genTime?: string }): Buffer {
-  const imprint = tlv(0x30, tlv(0x30, oid(SHA256), Buffer.from([5, 0])), tlv(4, opts.digest));
-  const tst = tlv(0x30, int("01"), oid("2a0304010101"), imprint, int("0a0b"), tlv(0x18, Buffer.from(opts.genTime ?? "20261203101112Z")),
-    ...(opts.nonceHex === null ? [] : [int(opts.nonceHex ?? "0102030405060708")]));
-  const signedData = tlv(0x30, int("03"), tlv(0x31, tlv(0x30, oid(SHA256))), tlv(0x30, oid("2a864886f70d0109100104"), tlv(0xa0, tlv(4, tst))), tlv(0x31));
-  const token = tlv(0x30, oid("2a864886f70d010702"), tlv(0xa0, signedData));
-  return tlv(0x30, tlv(0x30, int(`0${opts.status ?? 0}`)), ...(opts.status && opts.status > 1 ? [] : [token]));
-}
+// A test TSA: real CA and TSA certificates (openssl) and tokens signed for real (node:crypto); see __fixtures__/test-tsa.ts.
+const PKI = mkdtempSync(join(tmpdir(), "zero-tsa-pki-"));
+const withSsl = hasOpenssl();
+const root = withSsl ? { name: "root", ...makeCa(PKI, "root") } : undefined!;
+const otherRoot = withSsl ? makeCa(PKI, "other") : undefined!;
+const inter = withSsl ? { name: "inter", ...issue(PKI, "inter", root, { kind: "ec", ca: true }) } : undefined!;
+const tsaRsa = withSsl ? issue(PKI, "tsa-rsa", inter, { kind: "rsa" }) : undefined!;
+const tsaEc = withSsl ? issue(PKI, "tsa-ec", root, { kind: "ec" }) : undefined!;
+const tsaBadEku = withSsl ? issue(PKI, "tsa-eku", root, { kind: "ec", eku: "serverAuth" }) : undefined!;
+const tsaShort = withSsl ? issue(PKI, "tsa-short", root, { kind: "ec", days: 1 }) : undefined!;
+afterAll(() => rmSync(PKI, { recursive: true, force: true }));
+const response = (opts: { digest: Buffer; nonceHex?: string | null; genTime?: string; signer?: TestCert; embed?: TestCert[] }): Buffer => makeResponse({ signer: tsaRsa, embed: [tsaRsa, inter], ...opts });
+const sslIt = it.skipIf(!withSsl);
+const sslDescribe = describe.skipIf(!withSsl);
+const GEN = genTimeNow();
 const HEAD = createHash("sha256").update("head").digest("hex");
 const receiptFor = (over: Partial<AnchorReceipt> & { resp?: Buffer } = {}): AnchorReceipt => ({
-  schema: AUDIT_ANCHOR_SCHEMA, headHash: HEAD, lastId: 7, tsaUrl: "https://tsa.example/ts", requestedAt: "2026-12-03T10:11:12.000Z", nonce: "0102030405060708",
+  schema: AUDIT_ANCHOR_SCHEMA, headHash: HEAD, lastId: 7, tsaUrl: "https://tsa.example/ts", requestedAt: new Date().toISOString(), nonce: "0102030405060708",
   response: (over.resp ?? response({ digest: anchorDigest(HEAD) })).toString("base64"), ...over,
 });
-const check = (r: AnchorReceipt, live?: (id: number) => string | null) => verifyAnchorReceipt(JSON.stringify(r), live);
+const check = (r: AnchorReceipt, live?: (id: number) => string | null, trustAnchors?: string) => verifyAnchorReceipt(JSON.stringify(r), live, trustAnchors === undefined ? {} : { trustAnchors });
 
 describe("timestamp query", () => {
   it("is a DER TimeStampReq carrying the SHA-256 digest of the anchor data and the nonce", () => {
@@ -33,22 +39,73 @@ describe("timestamp query", () => {
   });
 });
 
-describe("parseTimestampResponse", () => {
+sslDescribe("parseTimestampResponse", () => {
   it("reads TSTInfo fields", () => {
-    const info = parseTimestampResponse(response({ digest: anchorDigest(HEAD) }));
-    expect(info).toMatchObject({ status: 0, policy: "1.2.3.4.1.1.1", serial: "0a0b", genTime: "2026-12-03T10:11:12.000Z", imprint: anchorDigest(HEAD).toString("hex"), nonce: "0102030405060708" });
+    const info = parseTimestampResponse(response({ digest: anchorDigest(HEAD), genTime: GEN }));
+    expect(info).toMatchObject({ status: 0, policy: "1.2.3.4.1.1.1", serial: "0a0b", genTime: new Date(Date.UTC(+GEN.slice(0,4), +GEN.slice(4,6)-1, +GEN.slice(6,8), +GEN.slice(8,10), +GEN.slice(10,12), +GEN.slice(12,14))).toISOString(), imprint: anchorDigest(HEAD).toString("hex"), nonce: "0102030405060708" });
   });
   it("refuses a rejected response, truncation and trailing bytes", () => {
-    expect(() => parseTimestampResponse(response({ digest: anchorDigest(HEAD), status: 2 }))).toThrow(/did not grant/);
+    expect(() => parseTimestampResponse(tlv(0x30, tlv(0x30, int("02"))))).toThrow(/did not grant/);
     expect(() => parseTimestampResponse(response({ digest: anchorDigest(HEAD) }).subarray(0, 40))).toThrow();
     expect(() => parseTimestampResponse(Buffer.concat([response({ digest: anchorDigest(HEAD) }), Buffer.from([0])]))).toThrow();
   });
 });
 
-describe("verifyAnchorReceipt", () => {
-  it("accepts a receipt bound to the head hash and says the signature was not checked", () => {
+sslDescribe("verifyAnchorReceipt", () => {
+  it("accepts a receipt, verifies the signature against the embedded certificate and reports the chain untrusted without an anchor", () => {
     const result = check(receiptFor());
-    expect(result).toMatchObject({ ok: true, headHash: HEAD, lastId: 7, genTime: "2026-12-03T10:11:12.000Z", signatureVerified: false, liveLog: "unknown" });
+    expect(result).toMatchObject({ ok: true, headHash: HEAD, lastId: 7, signatureVerified: true, chain: "untrusted", liveLog: "unknown", signer: { subject: expect.stringContaining("tsa-rsa") } });
+  });
+  it("reports the chain trusted when the signer chains (through an intermediate) to a supplied anchor", () => {
+    expect(check(receiptFor(), undefined, root.certPem)).toMatchObject({ ok: true, signatureVerified: true, chain: "trusted" });
+  });
+  it("verifies an ECDSA signer and accepts the signer certificate itself as the anchor", () => {
+    const resp = response({ digest: anchorDigest(HEAD), signer: tsaEc, embed: [tsaEc] });
+    expect(check(receiptFor({ resp }), undefined, root.certPem)).toMatchObject({ ok: true, chain: "trusted" });
+    expect(check(receiptFor({ resp }), undefined, tsaEc.certPem)).toMatchObject({ ok: true, chain: "trusted" });
+    expect(check(receiptFor({ resp })).chain).toBe("untrusted");
+  });
+  it("refuses a token whose signed content was altered", () => {
+    const resp = response({ digest: anchorDigest(HEAD), genTime: GEN });
+    const at = resp.indexOf(Buffer.from(GEN)); resp[at + 7] = resp[at + 7] === 0x31 ? 0x32 : 0x31;
+    expect(check(receiptFor({ resp })).reason).toMatch(/altered/);
+  });
+  it("refuses a token whose signature bytes were changed", () => {
+    const resp = response({ digest: anchorDigest(HEAD) });
+    resp[resp.length - 3] = resp[resp.length - 3]! ^ 0xff;
+    const result = check(receiptFor({ resp }));
+    expect(result).toMatchObject({ ok: false, signatureVerified: false });
+    expect(result.reason).toMatch(/signature does not verify/);
+  });
+  it("refuses a token signed by a key that is not the embedded certificate's", () => {
+    const resp = makeResponse({ digest: anchorDigest(HEAD), signer: { ...tsaEc, cert: tsaRsa.cert }, embed: [tsaRsa] });
+    expect(check(receiptFor({ resp })).reason).toMatch(/signature (does not verify|algorithm does not fit)/);
+  });
+  it("refuses a token with no certificate", () => {
+    expect(check(receiptFor({ resp: response({ digest: anchorDigest(HEAD), embed: [] }) })).reason).toMatch(/no certificate/);
+    expect(check(receiptFor({ resp: makeResponse({ digest: anchorDigest(HEAD) }) })).reason).toMatch(/exactly one signature/);
+  });
+  it("refuses a signer certificate that was expired (or not yet valid) at genTime", () => {
+    const late = makeResponse({ digest: anchorDigest(HEAD), signer: tsaShort, genTime: "20400101000000Z" });
+    expect(check(receiptFor({ resp: late }), undefined, root.certPem).reason).toMatch(/not valid at the time/);
+    const early = makeResponse({ digest: anchorDigest(HEAD), signer: tsaShort, genTime: "20000101000000Z" });
+    expect(check(receiptFor({ resp: early })).reason).toMatch(/not valid at the time/);
+  });
+  it("refuses a signer certificate without the time-stamping extended key usage", () => {
+    const resp = makeResponse({ digest: anchorDigest(HEAD), signer: tsaBadEku });
+    expect(check(receiptFor({ resp }), undefined, root.certPem).reason).toMatch(/id-kp-timeStamping/);
+  });
+  it("refuses a chain that does not reach the supplied anchor, and an unreadable anchor file", () => {
+    expect(check(receiptFor(), undefined, otherRoot.certPem)).toMatchObject({ ok: false, chain: "untrusted", reason: expect.stringMatching(/does not chain/) });
+    expect(check(receiptFor(), undefined, "not a certificate").reason).toMatch(/no PEM certificate/);
+    // Without the intermediate embedded, the leaf cannot reach the root.
+    const resp = response({ digest: anchorDigest(HEAD), embed: [tsaRsa] });
+    expect(check(receiptFor({ resp }), undefined, root.certPem).reason).toMatch(/does not chain/);
+  });
+  it("does not accept an intermediate that is not a CA", () => {
+    const leafAsIssuer = response({ digest: anchorDigest(HEAD), embed: [tsaRsa, tsaEc] });
+    expect(check(receiptFor({ resp: leafAsIssuer }), undefined, otherRoot.certPem).ok).toBe(false);
+    expect(() => verifyTokenSignature(Buffer.alloc(3), new Date())).toThrow();
   });
   it("rejects a token for another digest, a wrong nonce and a changed head hash", () => {
     expect(check(receiptFor({ resp: response({ digest: createHash("sha256").update("other").digest() }) })).reason).toMatch(/different digest/);
@@ -68,7 +125,23 @@ describe("verifyAnchorReceipt", () => {
   });
 });
 
-describe("requestAnchor", () => {
+sslDescribe("a token made by openssl ts -reply (independent signer)", () => {
+  it("verifies, trusted with the root and untrusted without it", () => {
+    writeFileSync(join(PKI, "ts.cnf"), "[tsa]\ndefault_tsa = c\n[c]\nserial = ./ts-serial\nsigner_cert = ./tsa-ec.pem\ncerts = ./tsa-ec.pem\nsigner_key = ./tsa-ec.key\nsigner_digest = sha256\ndefault_policy = 1.2.3.4.1\ndigests = sha256\nordering = no\ntsa_name = no\nother_policies = 1.2.3.4.1\ness_cert_id_alg = sha256\ness_cert_id_chain = no\n");
+    writeFileSync(join(PKI, "ts-serial"), "01\n"); writeFileSync(join(PKI, "ts-data"), "x");
+    execFileSync("openssl", ["ts", "-query", "-data", "ts-data", "-sha256", "-cert", "-out", "q.tsq"], { cwd: PKI, stdio: "pipe" });
+    execFileSync("openssl", ["ts", "-reply", "-config", "ts.cnf", "-section", "c", "-queryfile", "q.tsq", "-out", "r.tsr"], { cwd: PKI, stdio: "pipe" });
+    const der = readFileSync(join(PKI, "r.tsr"));
+    const genTime = new Date(parseTimestampResponse(der).genTime);
+    expect(verifyTokenSignature(der, genTime, root.certPem).chain).toBe("trusted");
+    expect(verifyTokenSignature(der, genTime).chain).toBe("untrusted");
+    expect(() => verifyTokenSignature(der, genTime, otherRoot.certPem)).toThrow(/does not chain/);
+    const bad = Buffer.from(der); bad[bad.length - 5] = bad[bad.length - 5]! ^ 1;
+    expect(() => verifyTokenSignature(bad, genTime)).toThrow();
+  });
+});
+
+sslDescribe("requestAnchor", () => {
   it("posts a timestamp query and returns a verified receipt", async () => {
     let seen: { url: string; type: string; body: Buffer } | undefined;
     const fetchImpl = (async (url: URL, init: RequestInit) => {

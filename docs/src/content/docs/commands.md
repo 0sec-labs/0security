@@ -1131,10 +1131,13 @@ Check that the audit log was not edited, reordered or cut. Each event stores a h
 0security config audit-verify
 ```
 
+With `--anchor`, the receipt is checked offline for the head hash, the nonce and the time-stamp authority signature. Give `--tsa-ca` (or set `ZERO_AUDIT_TSA_CA`) the CA certificate you trust for time-stamping; without it the output says the chain is untrusted. See [Agent action ledger](/cra-evidence/#agent-action-ledger) for what is and is not proven.
+
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--file <file>` | — | Check an export made with --with-proof, or a retention archive, instead of the live log |
-| `--anchor <receipt>` | — | Check a timestamp anchor receipt made by audit-anchor (offline, free) |
+| `--anchor <receipt>` | — | Check a timestamp anchor receipt made by audit-anchor (offline, free): imprint, nonce and the TSA signature |
+| `--tsa-ca <pem>` | — | With --anchor: PEM file of the CA certificate(s) you trust for time-stamping; the TSA must chain to it. Or set ZERO_AUDIT_TSA_CA. Without it the chain is reported untrusted |
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
@@ -1226,12 +1229,13 @@ Send the audit chain head to an RFC 3161 time-stamp authority and store the rece
 ```
 
 ```bash
-0security config audit-anchor --tsa-url https://tsa.example/ts -o anchor-1042.json
+0security config audit-anchor --tsa-url https://tsa.example/ts --tsa-ca tsa-ca.pem -o anchor-1042.json
 ```
 
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--tsa-url <url>` | — | The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default |
+| `--tsa-ca <pem>` | — | PEM file of the CA certificate(s) you trust for time-stamping; the response must chain to it. Or set ZERO_AUDIT_TSA_CA |
 | `-o, --output <file>` | — | Write the receipt to this new file instead of stdout |
 
 ### config audit-export

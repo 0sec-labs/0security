@@ -374,6 +374,8 @@ enterprise license)
 
 Options:
   --tsa-url <url>      The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default
+  --tsa-ca <pem>       PEM file of the CA certificate(s) you trust for time-stamping; the response
+                       must chain to it. Or set ZERO_AUDIT_TSA_CA
   -o, --output <file>  Write the receipt to this new file instead of stdout
   -h, --help           display help for command
 
@@ -441,7 +443,11 @@ Check offline that the audit log was not edited, reordered or cut (hash chain)
 Options:
   --file <file>       Check an export made with --with-proof, or a retention archive, instead of the
                       live log
-  --anchor <receipt>  Check a timestamp anchor receipt made by audit-anchor (offline, free)
+  --anchor <receipt>  Check a timestamp anchor receipt made by audit-anchor (offline, free):
+                      imprint, nonce and the TSA signature
+  --tsa-ca <pem>      With --anchor: PEM file of the CA certificate(s) you trust for time-stamping;
+                      the TSA must chain to it. Or set ZERO_AUDIT_TSA_CA. Without it the chain is
+                      reported untrusted
   --format <format>   Output: text or json (choices: "text", "json")
   -h, --help          display help for command
 

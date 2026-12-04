@@ -1,9 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 import { anchorDigest, closeAuditLog, listAudit, recordAudit, verifyAuditLog } from "@0/engine/storage";
+import { hasOpenssl, issue, makeCa, makeResponse } from "../../../../engine/src/storage/__fixtures__/test-tsa.js";
 import { runAuditAnchor, runAuditIngest, runAuditVerify } from "../audit-log.js";
 
 const dirs: string[] = [];
@@ -12,23 +13,20 @@ afterEach(() => { while (restores.length) restores.pop()!(); closeAuditLog(); fo
 const workdir = () => { const dir = mkdtempSync(join(tmpdir(), "zero-agent-ledger-")); dirs.push(dir); return dir; };
 const io = () => { const out: string[] = []; const err: string[] = []; const state = { code: -1 }; return { out, err, state, deps: { out: (l: string) => out.push(l), err: (l: string) => err.push(l), setExitCode: (c: number) => { state.code = c; } } }; };
 
-// Minimal fake TSA response (same ASN.1 shape as a real TimeStampResp; signature not present).
-const len = (n: number) => n < 128 ? Buffer.from([n]) : Buffer.from([0x81, n]);
-const tlv = (t: number, ...p: Buffer[]) => { const b = Buffer.concat(p); return Buffer.concat([Buffer.from([t]), len(b.length), b]); };
-const SHA256 = Buffer.from("608648016503040201", "hex");
-const tsaResponse = (digest: Buffer, nonce: Buffer) => {
-  const tst = tlv(0x30, tlv(2, Buffer.from([1])), tlv(6, Buffer.from("2a0304010101", "hex")), tlv(0x30, tlv(0x30, tlv(6, SHA256), Buffer.from([5, 0])), tlv(4, digest)), tlv(2, Buffer.from([9])), tlv(0x18, Buffer.from("20261203101112Z")), tlv(2, nonce[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), nonce]) : nonce));
-  const sd = tlv(0x30, tlv(2, Buffer.from([3])), tlv(0x31), tlv(0x30, tlv(6, Buffer.from("2a864886f70d0109100104", "hex")), tlv(0xa0, tlv(4, tst))), tlv(0x31));
-  return tlv(0x30, tlv(0x30, tlv(2, Buffer.from([0]))), tlv(0x30, tlv(6, Buffer.from("2a864886f70d010702", "hex")), tlv(0xa0, sd)));
-};
-// Answers like a TSA: reads the digest and nonce out of the DER request it was sent.
-const fakeTsa = (() => async (_url: URL, init: RequestInit) => {
+// A fake TSA with a real certificate chain: it reads the digest and nonce out of the DER request it was sent and answers with a signed token.
+const pki = mkdtempSync(join(tmpdir(), "zero-ledger-pki-"));
+afterAll(() => rmSync(pki, { recursive: true, force: true }));
+const haveSsl = hasOpenssl();
+const ca = haveSsl ? { name: "ca", ...makeCa(pki, "ca") } : undefined!;
+const tsa = haveSsl ? issue(pki, "tsa", ca, { kind: "ec" }) : undefined!;
+const caFile = join(pki, "ca.pem");
+const fakeTsa = (async (_url: URL, init: RequestInit) => {
   const q = Buffer.from(init.body as Uint8Array);
   const at = q.indexOf(Buffer.from([0x04, 0x20]));
   const digest = q.subarray(at + 2, at + 34);
   const nonce = q.subarray(at + 34 + 2, at + 34 + 2 + q[at + 34 + 1]!);
-  return new Response(new Uint8Array(tsaResponse(digest, nonce.length === 9 ? nonce.subarray(1) : nonce)), { status: 200 });
-})() as unknown as typeof fetch;
+  return new Response(new Uint8Array(makeResponse({ digest, signer: tsa, nonceHex: (nonce.length === 9 ? nonce.subarray(1) : nonce).toString("hex") })), { status: 200 });
+}) as unknown as typeof fetch;
 
 describe("0 config audit-ingest", () => {
   it("ingests a honeypot trace into the chain, hashes only", () => {
@@ -60,7 +58,7 @@ describe("0 config audit-anchor and audit-verify --anchor", () => {
     expect(r.state.code).toBe(2);
     expect(r.err.join("\n")).toMatch(/enterprise license/);
   });
-  it("with a license: needs a TSA URL, then anchors and the receipt verifies offline against the live log", async () => {
+  it.skipIf(!haveSsl)("with a license: needs a TSA URL, then anchors and the receipt verifies offline against the live log", async () => {
     restores.push(applyTestLicense(["audit-anchor"]));
     const dir = workdir(); const dbPath = join(dir, "a.db"); const receiptFile = join(dir, "receipt.json");
     recordAudit({ actor: "agent:a", action: "agent.tool_call", subject: "t" }, { dbPath });
@@ -81,7 +79,29 @@ describe("0 config audit-anchor and audit-verify --anchor", () => {
     runAuditVerify({ anchor: receiptFile }, { dbPath, ...v.deps });
     expect(v.state.code).toBe(0);
     expect(v.out.join("\n")).toMatch(/same hash at that row/);
-    expect(v.out.join("\n")).toMatch(/NOT checked: the TSA's signature/);
+    expect(v.out.join("\n")).toMatch(/chain UNTRUSTED/);
+    expect(v.out.join("\n")).toMatch(/embedded in the token only/);
+
+    const trusted = io();
+    runAuditVerify({ anchor: receiptFile, tsaCa: caFile }, { dbPath, ...trusted.deps });
+    expect(trusted.state.code).toBe(0);
+    expect(trusted.out.join("\n")).toMatch(/chains to the trust anchor you supplied/);
+    expect(trusted.out.join("\n")).not.toMatch(/UNTRUSTED/);
+
+    const fromEnv = io();
+    runAuditVerify({ anchor: receiptFile }, { dbPath, env: { ZERO_AUDIT_TSA_CA: caFile }, ...fromEnv.deps } as never);
+    expect(fromEnv.out.join("\n")).toMatch(/chains to the trust anchor/);
+
+    const other = makeCa(pki, "other");
+    writeFileSync(join(pki, "other-ca.pem"), other.certPem);
+    const wrongCa = io();
+    runAuditVerify({ anchor: receiptFile, tsaCa: join(pki, "other-ca.pem") }, { dbPath, ...wrongCa.deps });
+    expect(wrongCa.state.code).toBe(1);
+    expect(wrongCa.out.join("\n")).toMatch(/does not chain/);
+
+    const missing = io();
+    runAuditVerify({ anchor: receiptFile, tsaCa: join(pki, "nope.pem") }, { dbPath, ...missing.deps });
+    expect(missing.state.code).toBe(2);
 
     // Verification needs no license: it still works with none.
     while (restores.length) restores.pop()!();

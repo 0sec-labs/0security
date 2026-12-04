@@ -152,7 +152,7 @@ export async function runAuditExport(options: AuditExportOptions, deps: AuditExp
 }
 
 /** Checks the audit log hash chain offline. Free: no license. Exit 0 intact, 1 broken or unreadable, 2 usage. */
-export function runAuditVerify(options: JsonOption & { file?: string; anchor?: string }, deps: ConsoleCommandDeps = {}): void {
+export function runAuditVerify(options: JsonOption & { file?: string; anchor?: string; tsaCa?: string }, deps: ConsoleCommandDeps = {}): void {
   if (options.anchor) { runAuditVerifyAnchor(options.anchor, options, deps); return; }
   if (options.file) { runAuditVerifyFile(options.file, options, deps); return; }
   const io = sinks(deps);
@@ -180,19 +180,29 @@ export function runAuditVerify(options: JsonOption & { file?: string; anchor?: s
   }
 }
 
+/** Reads the PEM trust anchors named by --tsa-ca or ZERO_AUDIT_TSA_CA; undefined when none is named. */
+function readTsaCa(path: string | undefined, deps: ConsoleCommandDeps): string | undefined {
+  const file = path ?? (deps.env ?? process.env).ZERO_AUDIT_TSA_CA;
+  if (!file) return undefined;
+  try { return readFileSync(file, "utf8"); } catch { throw new UsageError(`Cannot read the TSA trust anchor file '${file}'.`); }
+}
+
 /** Checks a timestamp anchor receipt offline (free, no network). Exit 0 receipt matches, 1 does not or unreadable, 2 usage. */
-function runAuditVerifyAnchor(file: string, options: JsonOption, deps: ConsoleCommandDeps): void {
+function runAuditVerifyAnchor(file: string, options: JsonOption & { tsaCa?: string }, deps: ConsoleCommandDeps): void {
   const io = sinks(deps);
   try {
     let text: string;
     try { text = readFileSync(file, "utf8"); } catch { throw new UsageError(`Cannot read '${file}'.`); }
     const target = { dbPath: resolveOsecDbPath(deps.dbPath) };
-    const check = verifyAnchorReceipt(text, id => auditHashAtId(id, target));
+    const trustAnchors = readTsaCa(options.tsaCa, deps);
+    const check = verifyAnchorReceipt(text, id => auditHashAtId(id, target), trustAnchors === undefined ? {} : { trustAnchors });
     if (options.json) printJson(io, check);
     else if (check.ok) {
       io.out(`Anchor receipt matches: the TSA stamped chain head ${check.headHash} (row ${check.lastId}) at ${check.genTime}.`);
       io.out(check.liveLog === "match" ? "The live log has the same hash at that row." : "The live log was not compared (that row is no longer there, or the log is another one).");
-      io.out("Checked: the token is a granted RFC 3161 response whose imprint is this head hash and whose nonce matches. NOT checked: the TSA's signature and certificate chain. To check those, run openssl ts -verify on the token in the receipt against your TSA's certificate.");
+      io.out("Checked: the token is a granted RFC 3161 response whose imprint is this head hash and whose nonce matches; its CMS signature verifies with the certificate inside the token, which may time-stamp (id-kp-timeStamping) and was valid at the stated time.");
+      if (check.chain === "trusted") io.out(`The signer (${check.signer?.subject}) chains to the trust anchor you supplied. NOT checked: revocation, path length and name constraints.`);
+      else io.out(`WARNING: chain UNTRUSTED. The signature was verified against the certificate embedded in the token only (${check.signer?.subject}, issued by ${check.signer?.issuer}), which anyone could have made. This does not show who the TSA is. Pass --tsa-ca <pem> (or set ZERO_AUDIT_TSA_CA) with your TSA's CA certificate to check the chain.`);
     } else io.out(`Anchor receipt NOT valid: ${check.reason}.`);
     io.exit(check.ok ? 0 : 1);
   } catch (error) {
@@ -202,7 +212,7 @@ function runAuditVerifyAnchor(file: string, options: JsonOption, deps: ConsoleCo
   }
 }
 
-export interface AuditAnchorOptions { tsaUrl?: string; output?: string }
+export interface AuditAnchorOptions { tsaUrl?: string; output?: string; tsaCa?: string }
 export interface AuditAnchorDeps extends ConsoleCommandDeps { fetchImpl?: typeof fetch; now?: () => Date }
 
 /**
@@ -219,8 +229,9 @@ export async function runAuditAnchor(options: AuditAnchorOptions, deps: AuditAnc
     const report = verifyAuditLog({ dbPath: resolveOsecDbPath(deps.dbPath) });
     if (!report.ok) throw new Error(`The audit log chain is broken (${report.firstBreak?.reason}); not anchoring it.`);
     if (!report.headHash || report.lastId === null) throw new Error("The audit log has no chained events to anchor.");
+    const trustAnchors = readTsaCa(options.tsaCa, deps);
     let receipt;
-    try { receipt = await requestAnchor({ tsaUrl, headHash: report.headHash, lastId: report.lastId, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), ...(deps.now ? { now: deps.now } : {}) }); }
+    try { receipt = await requestAnchor({ tsaUrl, ...(trustAnchors === undefined ? {} : { trustAnchors }), headHash: report.headHash, lastId: report.lastId, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), ...(deps.now ? { now: deps.now } : {}) }); }
     catch (error) { throw new UsageError(error instanceof Error ? error.message : "The time-stamp request failed."); }
     const text = `${JSON.stringify(receipt, null, 2)}\n`;
     if (options.output) {
@@ -346,9 +357,10 @@ export function registerAuditLogCommand(program: Command, deps: ConsoleCommandDe
     .action((o: AuditExportOptions) => runAuditExport(o, deps));
   program.command("audit-verify").description("Check offline that the audit log was not edited, reordered or cut (hash chain)")
     .option("--file <file>", "Check an export made with --with-proof, or a retention archive, instead of the live log")
-    .option("--anchor <receipt>", "Check a timestamp anchor receipt made by audit-anchor (offline, free)")
+    .option("--anchor <receipt>", "Check a timestamp anchor receipt made by audit-anchor (offline, free): imprint, nonce and the TSA signature")
+    .option("--tsa-ca <pem>", "With --anchor: PEM file of the CA certificate(s) you trust for time-stamping; the TSA must chain to it. Or set ZERO_AUDIT_TSA_CA. Without it the chain is reported untrusted")
     .option("--json", "Print JSON")
-    .action((o: JsonOption & { file?: string; anchor?: string }) => runAuditVerify(o, deps));
+    .action((o: JsonOption & { file?: string; anchor?: string; tsaCa?: string }) => runAuditVerify(o, deps));
   program.command("audit-ingest").description("Record an agent trace (JSONL, for example a redteam honeypot trace) in the audit chain; payloads are stored as hashes only")
     .argument("<file>", "JSONL trace file")
     .requiredOption("--agent <id>", "Agent id that becomes the actor (agent:<id>)")
@@ -357,6 +369,7 @@ export function registerAuditLogCommand(program: Command, deps: ConsoleCommandDe
     .action((file: string, o: AuditIngestOptions) => runAuditIngest(file, o, deps));
   program.command("audit-anchor").description("Get an RFC 3161 timestamp for the audit chain head from a time-stamp authority you name (needs an enterprise license)")
     .option("--tsa-url <url>", "The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default")
+    .option("--tsa-ca <pem>", "PEM file of the CA certificate(s) you trust for time-stamping; the response must chain to it. Or set ZERO_AUDIT_TSA_CA")
     .option("-o, --output <file>", "Write the receipt to this new file instead of stdout")
     .action((o: AuditAnchorOptions) => runAuditAnchor(o, deps));
   program.command("audit-prune").description("Archive audit events older than a date to a file, then remove them (retention)")
