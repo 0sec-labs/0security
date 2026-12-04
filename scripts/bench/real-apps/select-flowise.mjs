@@ -9,15 +9,15 @@
 //       request data: auth, credentials, files, URLs, workspaces, queries (at least SINK_MIN sink keywords), or
 //   (c) in packages/components it runs code or reaches the network or the file system on behalf of a flow
 //       (NodeVM, vm2, Pyodide, eval, child_process, file writes, fetches of a variable URL).
-// Candidates are ranked by (route count + sink keyword count), ties by path, and cut at fixed caps. No hand picks.
+// Candidates are ranked by (route count + sink keyword count), ties by path, and cut at one fixed cap per group (GROUP_CAP, scope rule v2). No hand picks.
 import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../lib.mjs";
-import { count, emit, parseSelectArgs, read, topN, walk } from "./select-lib.mjs";
+import { GROUP_CAP, count, emit, parseSelectArgs, read, topN, walk } from "./select-lib.mjs";
 
-export const RULE = "flowise-v1 (routes + two-hop request handlers + code-running component files; caps 50 server, 30 components)";
-export const SERVER_CAP = 50;
-export const COMPONENTS_CAP = 30;
+export const RULE = "flowise-v2 (routes + two-hop request handlers + code-running component files; cap 75 per group, 2 groups, at most 150 files)";
+export const SERVER_CAP = GROUP_CAP;
+export const COMPONENTS_CAP = GROUP_CAP;
 export const SINK_MIN = 3;
 // A line that runs code counts this many times a line that only reaches the network, the disk or a database.
 export const CODE_WEIGHT = 5;
