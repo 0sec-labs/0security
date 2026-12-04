@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIGS, ITEM_SOURCES, loadKeys, parseArgs, readScope, scanArgs, scrubComments, summarize } from "./real-apps.mjs";
+import { CONFIGS, ITEM_SOURCES, KEYS_DIR, loadKeys, parseArgs, readScope, scanArgs, scrubComments, summarize } from "./real-apps.mjs";
 import { select as selectFlowise } from "./real-apps/select-flowise.mjs";
 import { select as selectOpenWebui } from "./real-apps/select-open-webui.mjs";
 import { validateAnswer } from "./match.mjs";
@@ -144,7 +145,7 @@ test("flowise selection follows imports two hops from a route and ranks code-run
 test("the frozen scope lists exist, are sorted and belong to their keys", () => {
   for (const key of loadKeys().filter((k) => k.scope)) {
     const scope = readScope(key);
-    assert.ok(scope.length >= 40 && scope.length <= 90, `${key.fixture}: ${scope.length} files`);
+    assert.ok(scope.length >= 100 && scope.length <= 150, `${key.fixture}: ${scope.length} files`);
     assert.deepEqual(scope, [...scope].sort(), key.fixture);
     assert.equal(new Set(scope).size, scope.length);
     assert.ok(scope.every((p) => !key.exclude.some((x) => p === x || p.startsWith(`${x}/`))), `${key.fixture}: scope names an excluded path`);
