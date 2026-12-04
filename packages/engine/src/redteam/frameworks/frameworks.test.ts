@@ -9,9 +9,9 @@ import {
 const FAIL_ON_UNKNOWN_IDS = true;
 
 describe("framework data", () => {
-  it("has the nine presets with unique ids", () => {
+  it("has the ten presets with unique ids", () => {
     const ids = listFrameworks().map(f => f.id);
-    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act"]);
+    expect(ids).toEqual(["default", "owasp:llm", "owasp:agentic", "owasp:api", "nist:ai-rmf", "nist:ai-600-1", "mitre:atlas", "iso:42001", "gdpr", "eu:ai-act"]);
     expect(new Set(ids).size).toBe(ids.length);
   });
   it("gives every framework a source URL, a retrieval date, controls and unique control ids", () => {
@@ -29,7 +29,13 @@ describe("framework data", () => {
     expect(frameworkById("owasp:api")!.controls).toHaveLength(10);
   });
   it("states the secondary-source frameworks as such and the disclaimer plainly", () => {
-    for (const id of ["owasp:agentic", "iso:42001"]) expect(frameworkById(id)!.verificationNote, id).toBeTruthy();
+    for (const f of listFrameworks()) expect(["verified-primary", "verified-secondary", "unverified"], f.id).toContain(f.verification);
+    for (const id of ["iso:42001"]) { expect(frameworkById(id)!.verification, id).toBe("verified-secondary"); expect(frameworkById(id)!.verificationNote, id).toBeTruthy(); }
+    // A framework read from a non-primary source must never carry the primary label.
+    for (const f of listFrameworks().filter(f => f.verification !== "verified-primary")) expect(f.verificationNote, f.id).toBeTruthy();
+    expect(frameworkById("owasp:agentic")!.controls.map(c => c.title)).toContain("Memory & Context Poisoning");
+    expect(frameworkById("eu:ai-act")!.controls.map(c => c.id)).toContain("Art. 12");
+    expect(frameworkById("nist:ai-600-1")!.controls).toHaveLength(12);
     expect(MAPPING_DISCLAIMER).toMatch(/not a compliance determination/);
   });
   it("mapped generator ids exist in the catalog (listed, not fatal, until the branches merge)", () => {
