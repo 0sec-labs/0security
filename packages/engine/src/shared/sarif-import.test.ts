@@ -9,6 +9,11 @@ const log = (results: unknown[], rules: unknown[] = [], extra: Record<string, un
 const at = (uri: string, startLine = 12, endLine?: number) => ({ physicalLocation: { artifactLocation: { uri }, region: { startLine, ...(endLine ? { endLine } : {}), snippet: { text: "db.query(sql)" } } } });
 
 describe("parseSarif", () => {
+  it("does not treat the placeholder location 0 writes (syntheticLocation) as a file", () => {
+    const parsed = parseSarif(log([{ ruleId: "review-check", level: "note", kind: "fail", message: { text: "Check." }, locations: [at("README.md", 1)], properties: { syntheticLocation: true } }]));
+    expect(parsed.findings[0]!.path).toBeUndefined();
+  });
+
   it("reads tool, rule, severity, message, location and CWE", () => {
     const parsed = parseSarif(log(
       [{ ruleId: "js/sql-injection", level: "error", message: { text: "Query built from user input." }, locations: [at("src/db.ts", 12, 14)], partialFingerprints: { primaryLocationLineHash: "abc:1" } }],

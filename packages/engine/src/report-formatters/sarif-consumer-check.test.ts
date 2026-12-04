@@ -40,10 +40,14 @@ describe("checkSarifForConsumers on 0's own output", () => {
     expect(result.warnings.join("\n")).toContain("no location");
   });
 
-  it("warns that review-check results carry no location", () => {
-    const result = check(report(".", located, { reviewChecks: [{ id: "c1", name: "Check", status: "issue", reason: "r", fix: "f" }] as unknown as ScanReport["reviewChecks"] }));
+  it("attaches a synthetic repo-root location to review-check results, so there is nothing to warn about", () => {
+    const input = report(".", located, { reviewChecks: [{ id: "c1", name: "Check", status: "issue", reason: "r", fix: "f" }] as unknown as ScanReport["reviewChecks"] });
+    const result = check(input);
     expect(result.errors).toEqual([]);
-    expect(result.warnings.filter((w) => w.includes("no location"))).toHaveLength(1);
+    expect(result.warnings).toEqual([]);
+    const review = JSON.parse(formatSarif(input)).runs[0].results.find((r: { ruleId: string }) => r.ruleId === "review-check/c1");
+    expect(review.locations[0].physicalLocation).toEqual({ artifactLocation: { uri: "README.md", uriBaseId: "%SRCROOT%" }, region: { startLine: 1 } });
+    expect(review.properties.syntheticLocation).toBe(true);
   });
 
   it("accepts a report with no findings", () => {

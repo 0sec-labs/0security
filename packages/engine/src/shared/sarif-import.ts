@@ -227,7 +227,7 @@ export function parseSarif(text: string, options: { tool?: string; roots?: reado
       const resultProperties = isObject(raw.properties) ? raw.properties : {};
       const strix = isObject(resultProperties.strix) ? resultProperties.strix : {};
       // A scanner that anchors a location-less finding to a placeholder file says so; that file is not where the problem is.
-      const synthetic = resultProperties.synthetic_location === true;
+      const synthetic = resultProperties.synthetic_location === true || resultProperties.syntheticLocation === true;
       const path = synthetic ? undefined : repoRelativePath(artifact?.uri, roots);
       const region = physical && isObject(physical.region) ? physical.region : undefined;
       const startLine = positive(region?.startLine);

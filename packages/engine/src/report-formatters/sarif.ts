@@ -3,13 +3,18 @@ import { executedPocFor, executedPocLine, attackerImpactSentence, describeAttack
 import type { PocStep, ScanReport, Finding, Severity } from "../shared/index.js";
 import { VERSION } from "../shared/index.js";
 
+/** Repo-relative artifact URIs point at this base; the run declares it as `./` so absolute scan paths never leak. */
+const SRCROOT = "%SRCROOT%";
+type ArtifactLocation = { uri: string; uriBaseId: typeof SRCROOT };
+const artifactLocation = (uri: string): ArtifactLocation => ({ uri, uriBaseId: SRCROOT });
+
 interface SarifResult {
   ruleId: string;
   level: "error" | "warning" | "note";
   message: { text: string };
   locations?: Array<{
     physicalLocation: {
-      artifactLocation: { uri: string };
+      artifactLocation: ArtifactLocation;
       region?: { startLine: number; endLine?: number };
     };
   }>;
@@ -27,7 +32,7 @@ interface SarifResult {
   }>;
   /** SARIF 2.1.0 section 3.27.23: an accepted risk or a dismissal recorded outside the code. */
   /** SARIF 2.1.0 section 3.27.30: a proposed change, described in words and as a replacement of the cited lines. */
-  fixes?: Array<{ description: { text: string }; artifactChanges: Array<{ artifactLocation: { uri: string }; replacements: Array<{ deletedRegion: { startLine: number; endLine?: number }; insertedContent: { text: string } }> }> }>;
+  fixes?: Array<{ description: { text: string }; artifactChanges: Array<{ artifactLocation: ArtifactLocation; replacements: Array<{ deletedRegion: { startLine: number; endLine?: number }; insertedContent: { text: string } }> }> }>;
   suppressions?: Array<{ kind: "external"; status: "accepted"; justification?: string; properties?: Record<string, unknown> }>;
   properties?: Record<string, unknown>;
 }
@@ -151,9 +156,9 @@ function findingLocation(finding: Finding, target: string): NonNullable<SarifRes
   const uri = annotationUri(path, target);
   if (!uri) return undefined;
   // A persisted annotation can carry a bad line. SARIF lines start at 1 and a consumer rejects huge ones, so keep only the file then.
-  if (!Number.isInteger(startLine) || startLine < 1 || startLine > MAX_SARIF_LINE) return { artifactLocation: { uri } };
+  if (!Number.isInteger(startLine) || startLine < 1 || startLine > MAX_SARIF_LINE) return { artifactLocation: artifactLocation(uri) };
   const end = endLine !== undefined && Number.isInteger(endLine) && endLine >= startLine && endLine <= MAX_SARIF_LINE ? { endLine } : {};
-  return { artifactLocation: { uri }, region: { startLine, ...end } };
+  return { artifactLocation: artifactLocation(uri), region: { startLine, ...end } };
 }
 
 /** How SARIF is written; `0 scan` and `0 findings export` pass these from their flags. */
@@ -165,8 +170,13 @@ export interface SarifOptions {
    * files, such as a red-team run) writes it without a locations array.
    */
   unlocated?: "skip" | "repo-root" | "keep";
-  /** The placeholder file for `repo-root` (default README.md). */
+  /** The placeholder file for `repo-root` findings and for review checks (default README.md). */
   anchorPath?: string;
+}
+
+/** Line 1 of the placeholder file. `repo-root` findings and review checks share it, because neither cites a source file. */
+function placeholderLocation(options: SarifOptions): { artifactLocation: ArtifactLocation; region: { startLine: 1 } } {
+  return { artifactLocation: artifactLocation(options.anchorPath ?? "README.md"), region: { startLine: 1 } };
 }
 
 /** The finding's description, else its title: a result needs a message. Findings it absorbed are named, so none disappears silently. */
@@ -182,7 +192,7 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   if (!place) {
     if (options.unlocated === "skip") return undefined;
     if (options.unlocated === "repo-root") {
-      place = { artifactLocation: { uri: options.anchorPath ?? "README.md" }, region: { startLine: 1 } };
+      place = placeholderLocation(options);
       synthetic = true;
     }
   }
@@ -225,7 +235,7 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   if (fixExplanation && replacement) {
     // A SARIF fix needs a concrete change; the explanation alone goes in the result properties below.
     if (place?.region) {
-      result.fixes = [{ description: { text: fixExplanation }, artifactChanges: [{ artifactLocation: { uri: place.artifactLocation.uri }, replacements: [{ deletedRegion: place.region, insertedContent: { text: replacement.endsWith("\n") ? replacement : `${replacement}\n` } }] }] }];
+      result.fixes = [{ description: { text: fixExplanation }, artifactChanges: [{ artifactLocation: place.artifactLocation, replacements: [{ deletedRegion: place.region, insertedContent: { text: replacement.endsWith("\n") ? replacement : `${replacement}\n` } }] }] }];
     }
   }
 
@@ -331,6 +341,7 @@ export function formatSarif(report: ScanReport, options: SarifOptions = {}): str
             rules: Array.from(rulesMap.values()),
           },
         },
+        originalUriBaseIds: { [SRCROOT]: { uri: "./" } },
         results: [
           ...results.filter((result): result is SarifResult => result !== undefined),
           ...(report.reviewChecks ?? []).map(check => ({
@@ -338,7 +349,8 @@ export function formatSarif(report: ScanReport, options: SarifOptions = {}): str
             kind: check.status === "pass" ? "pass" : check.status === "issue" ? "fail" : "open",
             level: "note",
             message: { text: `${check.name}: ${check.reason}${check.fix ? `\nSuggested fix: ${check.fix}` : ""}` },
-            properties: { advisory: true, reviewCheck: check },
+            locations: [{ physicalLocation: placeholderLocation(options) }],
+            properties: { advisory: true, reviewCheck: check, syntheticLocation: true },
           })),
         ],
         invocations: [
