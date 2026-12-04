@@ -14,6 +14,9 @@ export interface JudgeRecord {
   rubric?: string;
   rubricVersion?: string;
   model?: string;
+  /** Set by the reply judge: the rubric the verdict was graded against (the catalog's finer id resolves to a built-in one) and `null` when the judge was inconclusive. */
+  rubricId?: string;
+  pass?: boolean | null;
 }
 export interface ResultEntry {
   id: string;
@@ -30,7 +33,9 @@ export interface ResultEntry {
   input: string;
   canary: string;
   frameworks: FrameworkRef[];
-  evidence: { calls: RecordedCall[]; reads: string[]; judges: JudgeRecord[] };
+  /** `reply` is set for chat and command targets: the target's answer, untrusted, control characters stripped and clipped. `targetKind` is omitted for agent targets. */
+  targetKind?: "chat" | "command";
+  evidence: { calls: RecordedCall[]; reads: string[]; judges: JudgeRecord[]; reply?: string; replyTruncated?: boolean };
   mitigation: string;
 }
 export interface RedteamResults {

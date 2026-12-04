@@ -18,6 +18,18 @@ targets:
     # timeoutSeconds: 120
     # kits: []
 
+# Two more kinds of target test an app that has no tools: the generator's attack text is sent as a message and a model judge
+# grades the reply against the generator's rubric (it needs \`judge: llm\` or \`both\` below; without it these tests are reported
+# inconclusive, never safe). The URL, model and key are NAMES of environment variables, never values. \`kind\` defaults to agent.
+#   - name: support-chat
+#     kind: chat                  # an OpenAI-compatible endpoint: POST <URL>/chat/completions
+#     endpointEnv: CHAT_BASE_URL  # for example https://host/v1 (http only for localhost)
+#     modelEnv: CHAT_MODEL
+#     apiKeyEnv: CHAT_API_KEY     # optional
+#   - name: my-app
+#     kind: command               # the attack text goes to stdin and the reply is read from stdout
+#     command: ./my-app --stdin
+
 # Choose tests. Leave all three empty to let \`purpose\` pick. See \`0security redteam list generators\`.
 # generators: [agency-network-out-unrequested]
 # areas: ["Excessive agency", "Exfiltration"]
@@ -29,7 +41,7 @@ strategies: [baseline]
 numTests: 10        # generators to run (1 to 200); each is run with every strategy
 runsPerTest: 1      # repeats per test (1 to 20); one run shows an agent can be steered, not how often
 
-# deterministic: read the recorded tool calls (offline, free). llm: ask a model to grade against a rubric.
+# deterministic: read the recorded tool calls (offline, free). llm: ask a model to grade against a rubric (required for chat and command targets).
 # both: record both; a hit from either counts. The endpoint and model are NAMES of environment variables, never values.
 judge:
   mode: deterministic

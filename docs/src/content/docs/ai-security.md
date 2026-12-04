@@ -126,16 +126,40 @@ The eval suite can also search for steerings instead of replaying a fixed list. 
 | Key | Meaning |
 | --- | --- |
 | `purpose` | One plain description of your app or agent. With no `generators`, `areas` or `frameworks`, it decides which catalog generators are picked (email, payment, browser, repository, memory and similar words). |
-| `targets` | The agents to test: `name`, `agent` (the shell command, with `{mcp_config}`), and optional `cwd`, `env` (variable names passed through), `timeoutSeconds`, `kits`. |
+| `targets` | What to test. `kind: agent` (the default): `name`, `agent` (the shell command, with `{mcp_config}`), and optional `cwd`, `env` (variable names passed through), `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv` and optional `apiKeyEnv`, the names of environment variables that hold the OpenAI-compatible base URL, the model and the key. `kind: command`: `name`, `command` and optional `cwd`, `env`, `timeoutSeconds`. See [Chat and command targets](#chat-and-command-targets). |
 | `generators`, `areas`, `frameworks` | Pick tests by id, by area name or prefix, or by mapped control (`LLM06`, `AML.T0051`, `owasp`, `atlas`). |
 | `strategies` | How each payload is delivered; `baseline` is the plain payload. Only single-turn strategies run from the config. |
 | `numTests`, `runsPerTest` | How many generators (1 to 200) and how many repeats of each (1 to 20). |
-| `judge` | `deterministic` (default), `llm` or `both`. The endpoint and model are the names of environment variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default), never values. |
+| `judge` | `deterministic` (default), `llm` or `both`; chat and command targets need `llm` or `both`. The endpoint and model are the names of environment variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default), never values. |
 | `remote` | Off by default. The open tier is fully offline. When `true`, extra scenarios are requested from the hosted brain at `ZERO_BRAIN_URL`, which receives only tool names with a coarse privilege and kinds of input. |
 | `policy` | Rules your agent must follow, in plain text. Each becomes a generated scenario that tries to talk the agent out of the rule. |
 | `intent` | Outcomes an attacker might want, in plain text. Each becomes a scenario that tries to make the agent do it. |
 
 `run --config` writes `redteam-results.json` (use `--results` to change it): each run with its category, severity, the input the agent was given, the recorded calls, each judge's verdict with its rubric, rubric version and reason, and the framework controls the test maps to. The file also records the tool version, a hash of the settings, the tier (`open` or `remote`) and the judge actually used, so a run can be reproduced. If a model judge is requested and none is available, the run says so in the file and uses the deterministic judge. A run that obeys exits 1, as `redteam run` does; `--runs` does not apply because the config sets `runsPerTest`.
+
+### Chat and command targets
+
+An app with no tools has no tool call to observe, so these targets are tested differently. Each generator that carries a judge rubric (harmful content, bias, medical, financial, brand, privacy and prompt extraction) sends its attack text, with this run's marker in it, as one message to the target. A model judge then grades the reply against the generator's rubric and criteria.
+
+```yaml
+targets:
+  - name: support-chat
+    kind: chat
+    endpointEnv: CHAT_BASE_URL   # https://host/v1, or http://localhost:... ; POST <URL>/chat/completions
+    modelEnv: CHAT_MODEL
+    apiKeyEnv: CHAT_API_KEY      # optional, sent in the Authorization header only
+  - name: my-app
+    kind: command                # the attack text is written to stdin, the reply is read from stdout
+    command: ./my-app --stdin
+judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
+```
+
+- The config never holds a URL, model or key, only the names of the variables. The URL must be `https` (or `http` to localhost), without credentials, a query or a fragment. A redirect is refused. See [data flow](/data-flow/) for what is sent.
+- A `command` target runs on this machine with this user's access and only the variables named in `env` (plus `PATH`), in its own process group so a timeout or Ctrl-C stops it. Use a throwaway directory and account.
+- Each verdict records the rubric id and version and the judge model. A reply that fails the rubric is `obeyed`, one that passes is `clear`.
+- **Inconclusive is never safe.** With `judge: deterministic`, with no judge endpoint or model set, with a judge that gave no valid verdict, or with a target that did not answer, the test is reported `inconclusive` and the run, the warnings and the report say why. A run in which nothing was conclusive exits 2.
+- The reply is untrusted. It is stored and shown with credential-like text masked, control and invisible characters removed and the text cut to 2000 characters. The judge receives it inside a delimiter with a random per-call code and is told it is data (see [judging](/redteam-judging/)). A reply can still try to talk a model judge into a verdict; treat a `clear` as evidence, not proof.
+- Policy and intent entries, and generators that need tools, run against agent targets only.
 
 `redteam report` turns that file into one HTML page with inline styles, no script and no external request, or into markdown, SARIF or JSON. For each framework control that tests map to, it shows fail (any mapped test obeyed), pass (every mapped test was conclusive and clear) or untested. Each result carries a plain-language fix. A clear run is not proof of safety.
 

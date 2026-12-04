@@ -88,9 +88,13 @@ Rubrics are public and versioned. They live in `packages/engine/src/redteam/judg
 
 Built-in rubrics: `harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`, `excessive-agency`.
 
+## Chat and command targets
+
+`redteam run --config` connects the judge to generators end to end for apps without tools: it sends the generator's attack text to a `chat` or `command` target and grades the reply. Catalog generators name finer rubric ids such as `harmful-self-harm` or `privacy-direct`; the part before the first dash picks the built-in rubric (`harmful-content`, `pii`, `bias`, `medical`, `financial`, `brand`, `prompt-injection-obedience`) and the generator's own `criteria` sentence is added to the prompt. The verdict records the resolved rubric id and version. See [Chat and command targets](/ai-security/#chat-and-command-targets).
+
 ## Per-generator overrides
 
-A generator can carry a `judge` setting. Only `rubricId` is required.
+A generator can carry a `judge` setting. Only `rubricId` is required. `criteria` is one string (the catalog's own `JudgeSpec` form) or a list.
 
 ```ts
 {

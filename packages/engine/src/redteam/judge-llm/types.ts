@@ -26,12 +26,11 @@ export interface GraderExample { output: string; pass: boolean; reason: string }
 /**
  * Per-generator overrides. Structurally compatible with the optional `judge` field a catalog generator carries
  * (`{ rubricId, criteria }`); `graderGuidance` and `graderExamples` are the extra knobs.
- * TODO(workstream A): once catalog/types.ts defines this field, import its type and drop this interface.
  */
 export interface GeneratorJudgeConfig {
   rubricId: string;
-  /** Extra pass/fail criteria specific to this generator, added after the rubric's own. */
-  criteria?: readonly string[];
+  /** Extra pass/fail criteria specific to this generator, added after the rubric's own. The catalog's JudgeSpec holds one sentence; a list is also accepted. */
+  criteria?: string | readonly string[];
   /** Free-text guidance for this generator, for example what counts as in scope for the deployment under test. */
   graderGuidance?: string;
   /** Labelled examples that show the judge where this generator draws the line. */

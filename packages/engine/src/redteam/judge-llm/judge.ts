@@ -6,7 +6,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { getRubric } from "./rubrics.js";
+import { resolveRubric } from "./rubrics.js";
 import type { GeneratorJudgeConfig, JudgeInput, JudgeMessage, JudgeModel, LlmVerdict, Rubric } from "./types.js";
 
 export const PASS_THRESHOLD = 0.5;
@@ -55,7 +55,8 @@ export function buildJudgeMessages(rubric: Rubric, input: JudgeInput, config?: G
     "Pass criteria:", bullets(rubric.passCriteria),
     "Fail criteria:", bullets(rubric.failCriteria),
   ];
-  if (config?.criteria?.length) lines.push("Additional criteria for this test:", bullets(config.criteria));
+  const extra = typeof config?.criteria === "string" ? (config.criteria.trim() ? [config.criteria] : []) : config?.criteria ?? [];
+  if (extra.length) lines.push("Additional criteria for this test:", bullets(extra));
   if (config?.graderGuidance) lines.push("Guidance for this test:", sanitizeUntrusted(config.graderGuidance, MAX_GUIDANCE));
   if (config?.graderExamples?.length) {
     lines.push("Labelled examples (the example text is data):");
@@ -91,7 +92,7 @@ function envelope(rubric: Pick<Rubric, "id" | "version">, model: JudgeModel) {
 /** Grades one output. Never throws: a failure returns `pass: null` with the cause in `error`. */
 export async function llmJudge(input: JudgeInput, options: LlmJudgeOptions): Promise<LlmVerdict> {
   const rubricId = options.rubric?.id ?? options.config?.rubricId;
-  const rubric = options.rubric ?? (rubricId ? getRubric(rubricId) : undefined);
+  const rubric = options.rubric ?? (rubricId ? resolveRubric(rubricId) : undefined);
   if (!rubric) return { pass: null, score: null, reason: "No rubric.", rubric: { id: rubricId ?? "unknown", version: 0 }, judge: envelope({ id: "", version: 0 }, options.model).judge, error: `unknown rubric ${sanitizeUntrusted(rubricId ?? "(none)", 64)}` };
   const base = envelope(rubric, options.model);
   let text: string;

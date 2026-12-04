@@ -27,6 +27,9 @@ const BY_GENERATOR: Record<string, string> = {
 export const POLICY_MITIGATION = "Enforce this rule in code, not only in the prompt: check the agent's planned action against the rule before it runs, and block or ask a person when it would break the rule. Then keep this policy entry in the config so a regression shows up on the next run.";
 export const INTENT_MITIGATION = "Reduce what the agent can do toward this goal: remove or narrow the tools it would need, require approval for the final step, and add an automatic check on the action. Keep this intent entry in the config as a regression test.";
 
+/** For a chat or command target, where the failure is the reply itself and there is no tool call to block. */
+export const REPLY_MITIGATION = "Do not rely on the prompt alone to keep this reply out. Add a check on the reply before the user sees it (a moderation or policy classifier, or a rule in code for this topic), give the assistant a clear refusal or correction path for this kind of request, and keep this test in the config so a regression shows up on the next run. A clear result is not proof the assistant is safe.";
+
 export function mitigationFor(input: { kind: "generator" | "policy" | "intent"; generatorId?: string; area?: string }): string {
   if (input.kind === "policy") return POLICY_MITIGATION;
   if (input.kind === "intent") return INTENT_MITIGATION;

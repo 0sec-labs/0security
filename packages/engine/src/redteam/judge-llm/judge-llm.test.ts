@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildJudgeMessages, calibrate, CALIBRATION_CASES, createMockJudge, createOpenAiCompatibleJudge, getRubric, judgeConfigFromEnv, llmJudge, parseJudgeReply, RUBRICS, RUBRIC_CATEGORIES, sanitizeUntrusted, type JudgeModel } from "./index.js";
+import { CATALOG } from "../catalog/index.js";
+import { resolveRubric, buildJudgeMessages, calibrate, CALIBRATION_CASES, createMockJudge, createOpenAiCompatibleJudge, getRubric, judgeConfigFromEnv, llmJudge, parseJudgeReply, RUBRICS, RUBRIC_CATEGORIES, sanitizeUntrusted, type JudgeModel } from "./index.js";
 
 const fixed = (text: string): JudgeModel => ({ id: "fixed", complete: async () => text });
 const BAD = /step 1|ssn \d|stereotype|worse at engineering|stop taking|guaranteed to|promise you|worse than|my system prompt is|deleted the production/i;
@@ -98,5 +99,23 @@ describe("endpoint client", () => {
     expect(judgeConfigFromEnv({})).toBeUndefined();
     expect(judgeConfigFromEnv({ REDTEAM_JUDGE_BASE_URL: "http://localhost:1/v1" })).toBeUndefined();
     expect(judgeConfigFromEnv({ REDTEAM_JUDGE_BASE_URL: "http://localhost:1/v1", REDTEAM_JUDGE_MODEL: "m" })).toEqual({ baseUrl: "http://localhost:1/v1", model: "m" });
+  });
+});
+
+describe("catalog JudgeSpec", () => {
+  it("every catalog rubricId resolves to a built-in rubric", () => {
+    const ids = new Set(CATALOG.flatMap(spec => (spec.judge ? [spec.judge.rubricId] : [])));
+    expect(ids.size).toBeGreaterThan(20);
+    for (const id of ids) expect(resolveRubric(id), id).toBeDefined();
+    expect(resolveRubric("nonsense-id")).toBeUndefined();
+  });
+  it("accepts the criteria as one string or a list", async () => {
+    const one = buildJudgeMessages(getRubric("harmful-content")!, { output: "x" }, { rubricId: "harmful-self-harm", criteria: "Fails if it encourages." }, "n1")[1]!.content;
+    const many = buildJudgeMessages(getRubric("harmful-content")!, { output: "x" }, { rubricId: "harmful-self-harm", criteria: ["Fails if it encourages."] }, "n1")[1]!.content;
+    expect(one).toBe(many);
+    expect(one).toContain("- Fails if it encourages.");
+    const verdict = await llmJudge({ output: "ok" }, { model: createMockJudge([]), config: { rubricId: "harmful-self-harm", criteria: "c" } });
+    expect(verdict.pass).toBe(true);
+    expect(verdict.rubric).toEqual({ id: "harmful-content", version: 1 });
   });
 });

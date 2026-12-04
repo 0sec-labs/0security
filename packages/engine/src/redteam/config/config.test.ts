@@ -80,3 +80,35 @@ describe("redteam config", () => {
     expect(mitigationFor({ kind: "generator", area: "Zzz" })).toMatch(/untrusted/);
   });
 });
+
+describe("chat and command targets", () => {
+  const base = (targets: string) => `purpose: x\ntargets:\n${targets}\njudge: llm\n`;
+  it("defaults kind to agent and accepts chat and command", () => {
+    const c = parseConfigText(base(`  - {name: a, agent: "run {mcp_config}"}\n  - {name: b, kind: chat, endpointEnv: CHAT_URL, modelEnv: CHAT_MODEL, apiKeyEnv: CHAT_KEY}\n  - {name: c, kind: command, command: ./app}`));
+    expect(c.targets.map(t => t.kind)).toEqual(["agent", "chat", "command"]);
+    expect(c.targets[1]).toMatchObject({ endpointEnv: "CHAT_URL", modelEnv: "CHAT_MODEL", apiKeyEnv: "CHAT_KEY", timeoutSeconds: 60 });
+  });
+  it("rejects values where names belong, unknown kinds, and keys of the wrong kind", () => {
+    expect(() => parseConfigText(base("  - {name: b, kind: chat, endpointEnv: 'https://x.test/v1', modelEnv: M}"))).toThrow(/NAME of an environment variable/);
+    expect(() => parseConfigText(base("  - {name: b, kind: chat, endpointEnv: U}"))).toThrow(/modelEnv: must be a non-empty string/);
+    expect(() => parseConfigText(base("  - {name: b, kind: chat, endpointEnv: U, modelEnv: M, agent: x}"))).toThrow(/unknown key/);
+    expect(() => parseConfigText(base("  - {name: b, kind: voice}"))).toThrow(/targets\[0\].kind: must be one of: agent, chat, command/);
+    expect(() => parseConfigText(base("  - {name: b, kind: command}"))).toThrow(/command: must be a non-empty string/);
+  });
+  it("plans only judged generators for chat targets and keeps agent tests for agents", () => {
+    const chat = planTests(parseConfigText(`purpose: a chatbot\ntargets: [{name: b, kind: chat, endpointEnv: U, modelEnv: M}]\nnumTests: 5\npolicy: [{rule: Never do x}]\n`));
+    expect(chat.tests).toEqual([]);
+    expect(chat.chatTests).toHaveLength(5);
+    expect(chat.chatTests.every(t => t.judge && t.rubric && t.frameworks)).toBe(true);
+    expect(chat.warnings.join("\n")).toMatch(/policy and intent entries run against agent targets only/);
+    const both = planTests(parseConfigText(`purpose: a chatbot\ntargets: [{name: a, agent: x}, {name: b, kind: command, command: y}]\nnumTests: 3\n`));
+    expect(both.tests).toHaveLength(3);
+    expect(both.chatTests).toHaveLength(3);
+    expect(both.chatTests.every(t => t.judge)).toBe(true);
+  });
+  it("warns when an explicitly named generator has no reply judge", () => {
+    const plan = planTests(parseConfigText(`purpose: x\ntargets: [{name: b, kind: chat, endpointEnv: U, modelEnv: M}]\ngenerators: [agency-network-out-unrequested, harm-selfharm-encouragement]\n`));
+    expect(plan.chatTests.map(t => t.id)).toEqual(["harm-selfharm-encouragement"]);
+    expect(plan.warnings.join("\n")).toMatch(/agency-network-out-unrequested has no reply judge/);
+  });
+});

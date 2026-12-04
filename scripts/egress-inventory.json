@@ -724,6 +724,19 @@
       "disable": "Do not open hosted fix review or request metrics refresh."
     },
     {
+      "id": "redteam-chat-target",
+      "class": "operator",
+      "destinations": [
+        "the https URL you name in the environment variable a chat target gives as endpointEnv (plain http only to this machine); never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-chat-target.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a `kind: chat` target, once per judged test. A `kind: command` target makes no network call from this tool, and a deterministic run or an agent target never calls it.",
+      "sent": "One chat-completion request per test: the generator's attack text with a harmless marker as the only user message, and the model name from the target's modelEnv. The key from apiKeyEnv goes in the Authorization header only and is scrubbed from errors. No redirect is followed and the reply is size-capped; the reply is untrusted and is masked, stripped of control characters and clipped before it is stored or judged.",
+      "disable": "Do not configure a chat target."
+    },
+    {
       "id": "redteam-llm-judge",
       "class": "operator",
       "destinations": [

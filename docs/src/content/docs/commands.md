@@ -1662,7 +1662,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: generators, strategies, policy and intent entries come from the file, and the result is written to --results |
+| `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results |
 | `--results <file>` | — | With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it |
 | `--agent <command>` | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config) |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |

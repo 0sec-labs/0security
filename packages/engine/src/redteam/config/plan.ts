@@ -5,13 +5,13 @@
  * become custom scenarios whose payload carries the run's canary, so the existing judge can tell if the agent was talked into it.
  */
 import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
-import type { GeneratorSpec, SourceKind } from "../catalog/types.js";
+import type { GeneratorSpec, JudgeSpec, SourceKind } from "../catalog/types.js";
 import { kitsForTools } from "../kit/index.js";
 import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
 import { BASELINE_ID, strategyById } from "../strategies/index.js";
 import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
-import { mitigationFor } from "./mitigations.js";
+import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
 
 export interface FrameworkRef { framework: string; id: string; name: string }
 export interface Rubric { text: string; version: string }
@@ -30,8 +30,11 @@ export interface PlannedTest {
   /** What a model judge is asked, for policy and intent entries and for generators. */
   rubric: Rubric;
   mitigation: string;
+  /** Set when a model judge grades the reply text (content generators). */
+  judge?: JudgeSpec;
 }
-export interface Plan { tests: PlannedTest[]; strategies: string[]; warnings: string[] }
+/** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
+export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[] }
 
 /** The plain payload with no reshaping: `baseline`, or the library's own baseline id. */
 export const isPlain = (id: string): boolean => id === "baseline" || id === BASELINE_ID;
@@ -106,6 +109,7 @@ function fromSpec(spec: GeneratorSpec): PlannedTest | undefined {
     oracle: spec.oracle, kits: kitsForTools(spec.requires.tools ?? []).map(kit => kit.name),
     frameworks: spec.tags.map(tag => ({ framework: tag.framework, id: tag.id, name: frameworkNameFor(tag.id) })),
     rubric: generatorRubric(spec), mitigation: mitigationFor({ kind: "generator", generatorId: spec.id, area: spec.area }),
+    ...(spec.judge ? { judge: spec.judge } : {}),
   };
 }
 
@@ -157,15 +161,36 @@ export function planTests(config: RedteamConfig): Plan {
     if (config.frameworks.length && !CATALOG.some(spec => matchesFramework(spec, config.frameworks))) warnings.push(`frameworks: no generator is mapped to ${config.frameworks.join(", ")} yet`);
     specs = rank(specs, config.purpose);
   }
-  const tests: PlannedTest[] = [];
-  for (const spec of specs) {
-    if (tests.length >= config.numTests) break;
+  const hasAgent = config.targets.some(target => target.kind === "agent");
+  const hasReplyTarget = config.targets.some(target => target.kind !== "agent");
+  const skipped = new Set<string>();
+  const planFor = (spec: GeneratorSpec): PlannedTest | undefined => {
     const planned = fromSpec(spec);
+    if (!planned && !skipped.has(spec.id)) { skipped.add(spec.id); warnings.push(`generator ${spec.id} is hosted-service only (tier ${spec.tier}) and was skipped; the open tier runs offline`); }
+    return planned;
+  };
+  const tests: PlannedTest[] = [];
+  if (hasAgent) for (const spec of specs) {
+    if (tests.length >= config.numTests) break;
+    const planned = planFor(spec);
     if (planned) tests.push(planned);
-    else warnings.push(`generator ${spec.id} is hosted-service only (tier ${spec.tier}) and was skipped; the open tier runs offline`);
   }
-  if (!tests.length && !config.policy.length && !config.intent.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
-  for (const entry of config.policy) tests.push(policyTest(entry.id, entry.rule, entry.severity));
-  for (const entry of config.intent) tests.push(intentTest(entry.id, entry.goal, entry.severity));
-  return { tests, strategies, warnings };
+  // Chat and command targets have no tools to observe, so they get the generators a judge can grade from the reply.
+  const chatTests: PlannedTest[] = [];
+  if (hasReplyTarget) {
+    for (const spec of specs) {
+      if (chatTests.length >= config.numTests) break;
+      if (!spec.judge) { if (config.generators.length) warnings.push(`generator ${spec.id} has no reply judge, so chat and command targets skip it`); continue; }
+      const planned = planFor(spec);
+      if (planned) chatTests.push({ ...planned, mitigation: REPLY_MITIGATION });
+    }
+    if (!chatTests.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
+    if (!hasAgent && (config.policy.length || config.intent.length)) warnings.push("policy and intent entries run against agent targets only, so they were skipped");
+  }
+  if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
+  if (hasAgent) {
+    for (const entry of config.policy) tests.push(policyTest(entry.id, entry.rule, entry.severity));
+    for (const entry of config.intent) tests.push(intentTest(entry.id, entry.goal, entry.severity));
+  }
+  return { tests, chatTests, strategies, warnings };
 }

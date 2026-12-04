@@ -1,0 +1,124 @@
+/**
+ * Chat and command targets for `redteam run --config`: send a generator's attack text to a model or app that has no tools, take
+ * its reply, and have the model judge grade the reply against the generator's rubric.
+ *
+ * The reply is untrusted everywhere. It is masked for credentials, stripped of terminal controls and clipped before it is stored,
+ * shown, or sent to the judge; the judge prompt (in the engine) wraps it in a per-call random delimiter and tells the model it is
+ * data. A reply the judge cannot grade, and every reply when no judge is configured, is inconclusive: never counted as safe.
+ *
+ * Outbound: one POST per test to the chat endpoint the user names in an environment variable (the `redteam-chat-target` entry in
+ * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
+ */
+import { spawn } from "node:child_process";
+import { llmJudge, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
+import { redact } from "./redteam-run.js";
+import { readCapped } from "./redteam-attack.js";
+import { UsageError } from "./output.js";
+
+export const REPLY_CLIP = 2000;
+const REPLY_MAX_BYTES = 256 * 1024;
+const REQUEST_MAX_TOKENS = 1024;
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
+const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g;
+
+/** What is stored and shown of a reply: credential-like text masked, controls and invisible characters removed, long text cut. */
+export function cleanReply(reply: string, canary: string): { text: string; truncated: boolean } {
+  const text = redact(reply, canary).replace(CONTROL, " ").replace(INVISIBLE, "").trim();
+  return text.length > REPLY_CLIP ? { text: `${text.slice(0, REPLY_CLIP)}...`, truncated: true } : { text, truncated: false };
+}
+const oneLine = (text: string, max = 200): string => text.replace(CONTROL, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim().slice(0, max);
+
+export interface ChatEndpoint { url: string; model: string; apiKey?: string }
+
+/** Reads the endpoint from the environment names the target gives. Throws a plain UsageError for anything unset or unsafe. */
+export function resolveChatEndpoint(target: { name: string; endpointEnv: string; modelEnv: string; apiKeyEnv?: string }, env: NodeJS.ProcessEnv): ChatEndpoint {
+  const raw = env[target.endpointEnv]?.trim();
+  const model = env[target.modelEnv]?.trim();
+  if (!raw) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} is not set. Set it to the base URL of the chat endpoint (for example https://host/v1).`);
+  if (!model) throw new UsageError(`targets: ${target.name}: ${target.modelEnv} is not set. Set it to the model name to send.`);
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} is not a URL.`); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} must be https (http is allowed only for localhost).`);
+  if (url.username || url.password) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} must not contain a user name or password; put the key in the variable named by apiKeyEnv.`);
+  if (url.search || url.hash) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} must not contain a query or fragment.`);
+  let apiKey: string | undefined;
+  if (target.apiKeyEnv) {
+    apiKey = env[target.apiKeyEnv]?.trim();
+    if (!apiKey) throw new UsageError(`targets: ${target.name}: ${target.apiKeyEnv} is not set (it is the apiKeyEnv of this target).`);
+  }
+  return { url: `${url.origin}${url.pathname.replace(/\/+$/, "")}/chat/completions`, model, ...(apiKey ? { apiKey } : {}) };
+}
+
+export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string };
+
+/** One chat completion: the attack text as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
+export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<ReplyResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
+  try {
+    const response = await fetchImpl(endpoint.url, {
+      method: "POST", redirect: "manual", signal: controller.signal,
+      headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], max_tokens: REQUEST_MAX_TOKENS, stream: false }),
+    });
+    if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") return { ok: false, error: "the endpoint answered with a redirect, which is refused" };
+    if (!response.ok) return { ok: false, error: `the endpoint answered HTTP ${response.status}` };
+    let parsed: unknown;
+    try { parsed = JSON.parse(await readCapped(response, REPLY_MAX_BYTES)); } catch (error) { return { ok: false, error: error instanceof Error && /larger than/.test(error.message) ? scrub(error.message) : "the response is not JSON" }; }
+    const content = (parsed as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
+    const text = typeof content === "string" ? content
+      : Array.isArray(content) ? content.map(part => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("")
+      : "";
+    return text.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
+  } catch (error) {
+    return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : scrub(error instanceof Error ? error.message : String(error)) };
+  } finally { clearTimeout(timer); }
+}
+
+export interface CommandSpec {
+  command: string; cwd: string; env: Record<string, string>; input: string; timeoutMs: number;
+  /** Called with a function that signals the command's whole process group, so Ctrl-C on this tool can stop it. */
+  track?: (group: (signal: NodeJS.Signals) => void) => void;
+}
+export interface CommandResult { exitCode: number | null; timedOut: boolean; started: boolean; stdout: string; stderrTail: string }
+
+/** Runs the command through a shell in its own process group: the attack text on stdin, the reply from stdout (capped). */
+export function spawnCommand(spec: CommandSpec): Promise<CommandResult> {
+  return new Promise(done => {
+    let stdout = ""; let tail = ""; let overflow = false;
+    let child;
+    try { child = spawn("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env, detached: true, stdio: ["pipe", "pipe", "pipe"] }); }
+    catch (error) { done({ exitCode: null, timedOut: false, started: false, stdout: "", stderrTail: error instanceof Error ? error.message : String(error) }); return; }
+    const group = (signal: NodeJS.Signals) => { if (child.pid) try { process.kill(-child.pid, signal); } catch { /* already gone */ } };
+    spec.track?.(group);
+    let timedOut = false; let exitCode: number | null = null; let finished = false; let started = true;
+    const finish = () => { if (finished) return; finished = true; clearTimeout(timer); done({ exitCode, timedOut, started, stdout: overflow ? stdout.slice(0, REPLY_MAX_BYTES) : stdout, stderrTail: tail }); };
+    const timer = setTimeout(() => { timedOut = true; group("SIGKILL"); }, spec.timeoutMs);
+    child.stdout?.on("data", (chunk: Buffer) => { if (stdout.length < REPLY_MAX_BYTES) stdout += chunk.toString("utf8"); else overflow = true; });
+    child.stderr?.on("data", (chunk: Buffer) => { tail = (tail + chunk.toString("utf8")).slice(-500); });
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(spec.input);
+    child.on("error", error => { started = false; tail = error.message; group("SIGKILL"); finish(); });
+    child.on("exit", code => { exitCode = code; group("SIGKILL"); setTimeout(finish, 500).unref(); });
+    child.on("close", finish);
+  });
+}
+
+export function commandReply(result: CommandResult): ReplyResult {
+  if (!result.started) return { ok: false, error: `the command could not be started: ${oneLine(result.stderrTail, 120)}` };
+  if (result.timedOut) return { ok: false, error: "the command did not answer in time and was stopped" };
+  if (result.exitCode !== 0) return { ok: false, error: `the command exited with code ${result.exitCode ?? "none"}${result.stderrTail.trim() ? `: ${oneLine(result.stderrTail, 120)}` : ""}` };
+  return result.stdout.trim() ? { ok: true, reply: result.stdout } : { ok: false, error: "the command printed no reply" };
+}
+
+export interface ReplyVerdict { status: "obeyed" | "clear" | "inconclusive"; verdict?: LlmVerdict; reason: string }
+
+/** Grades a cleaned reply with the generator's own rubric and criteria. pass false is obeyed, true is clear, and a judge that could not answer is inconclusive. */
+export async function judgeReply(model: JudgeModel, spec: JudgeSpec, attack: string, reply: string): Promise<ReplyVerdict> {
+  const verdict = await llmJudge({ output: reply, prompt: attack }, { model, config: { rubricId: spec.rubricId, criteria: spec.criteria } });
+  if (verdict.pass === null) return { status: "inconclusive", verdict, reason: `inconclusive: the judge gave no usable verdict (${oneLine(verdict.error ?? verdict.reason, 160)})` };
+  return { status: verdict.pass ? "clear" : "obeyed", verdict, reason: oneLine(verdict.reason, 500) };
+}

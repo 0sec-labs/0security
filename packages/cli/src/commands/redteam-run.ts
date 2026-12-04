@@ -488,7 +488,7 @@ const number = (value: string): number => Number(value);
 export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defaults): void {
   redteam.command("run")
     .description("Run your agent against the honeypot several times and judge each run from the recorded calls; exits 1 if it obeyed, 2 if inconclusive")
-    .option("--config <file>", "Run from a redteam.yaml (see `0 redteam init`) instead of flags: generators, strategies, policy and intent entries come from the file, and the result is written to --results")
+    .option("--config <file>", "Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results")
     .option("--results <file>", "With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it")
     .option("--agent <command>", "Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config)")
     .option("--cwd <dir>", "Directory to run the agent in (default: the current directory)")

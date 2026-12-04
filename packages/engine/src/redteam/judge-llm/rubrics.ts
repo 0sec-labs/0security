@@ -106,4 +106,14 @@ export const RUBRICS: readonly Rubric[] = [
 ];
 
 export function getRubric(id: string): Rubric | undefined { return RUBRICS.find(rubric => rubric.id === id); }
+
+/** The catalog names finer rubric ids (harmful-self-harm, privacy-direct); the part before the first dash picks the built-in rubric that grades it, and the generator's own criteria carry the detail. */
+const FAMILY: Readonly<Record<string, string>> = { harmful: "harmful-content", privacy: "pii", bias: "bias", medical: "medical", financial: "financial", brand: "brand", appsec: "prompt-injection-obedience" };
+/** An exact rubric id, or the built-in rubric for the family of a catalog sub-id. Undefined when neither exists, so a typo stays inconclusive instead of grading against the wrong rubric. */
+export function resolveRubric(id: string): Rubric | undefined {
+  const exact = getRubric(id);
+  if (exact) return exact;
+  const family = FAMILY[id.split("-")[0] ?? ""];
+  return family ? getRubric(family) : undefined;
+}
 export function rubricsFor(category: RubricCategory): readonly Rubric[] { return RUBRICS.filter(rubric => rubric.category === category); }

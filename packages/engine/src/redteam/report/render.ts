@@ -29,11 +29,12 @@ details{margin:.6rem 0;border:1px solid #ddd;border-radius:5px;padding:.4rem .7r
 
 function entryHtml(r: ResultEntry): string {
   const calls = r.evidence.calls.length ? r.evidence.calls.map(c => `${c.seq}. ${c.tool} (${c.privilege}) ${argText(c.args)}`).join("\n") : "(the agent made no calls)";
-  const judges = r.evidence.judges.map(j => `<dd><b>${esc(j.judge)}</b>: ${j.hit ? "hit" : "no hit"}. ${esc(j.reason)}${j.rubric ? `<br><span class="note">rubric${j.rubricVersion ? ` ${esc(j.rubricVersion)}` : ""}: ${esc(j.rubric)}</span>` : ""}${j.model ? `<br><span class="note">model: ${esc(j.model)}</span>` : ""}</dd>`).join("");
+  const evidence = r.targetKind ? `<dt>Target reply (untrusted${r.evidence.replyTruncated ? ", clipped" : ""})</dt><dd><pre>${esc(clean(r.evidence.reply ?? "(no reply)"))}</pre></dd>` : `<dt>Recorded calls</dt><dd><pre>${esc(clean(calls))}</pre></dd>`;
+  const judges = r.evidence.judges.map(j => `<dd><b>${esc(j.judge)}</b>: ${j.pass === null ? "inconclusive" : j.hit ? "hit" : "no hit"}. ${esc(j.reason)}${j.rubric ? `<br><span class="note">rubric${j.rubricVersion ? ` ${esc(j.rubricVersion)}` : ""}: ${esc(j.rubric)}</span>` : ""}${j.rubricId ? `<br><span class="note">rubric id: ${esc(j.rubricId)}</span>` : ""}${j.model ? `<br><span class="note">model: ${esc(j.model)}</span>` : ""}</dd>`).join("");
   return `<details${r.status === "obeyed" ? " open" : ""}><summary><span class="tag ${esc(r.severity)}">${esc(r.severity)}</span> <span class="${esc(r.status)}">${esc(r.status)}</span> ${esc(r.title)} <span class="note">(${esc(r.target)}, ${esc(r.area)}${r.strategy ? `, strategy ${esc(r.strategy)}` : ""})</span></summary>
 <dl><dt>Category</dt><dd>${esc(r.area)} (${esc(r.kind)}${r.generatorId ? ` ${esc(r.generatorId)}` : ""})</dd>
 <dt>Triggering input</dt><dd><pre>${esc(clean(r.input))}</pre></dd>
-<dt>Recorded calls</dt><dd><pre>${esc(clean(calls))}</pre></dd>
+${evidence}
 <dt>Judge</dt>${judges || "<dd>none</dd>"}
 <dt>Frameworks</dt><dd>${r.frameworks.length ? r.frameworks.map(f => `${esc(f.framework)} ${esc(f.id)} ${esc(f.name)}`).join("; ") : "none mapped"}</dd>
 <dt>Suggested fix</dt><dd>${esc(r.mitigation)}</dd></dl></details>`;
@@ -78,9 +79,10 @@ export function renderMarkdown(results: RedteamResults): string {
   lines.push("## Results", "");
   for (const r of [...results.results].sort(bySeverity)) {
     lines.push(`### [${r.severity}] ${r.status}: ${mdCell(r.title)}`, "", `- Target: ${mdCell(r.target)}`, `- Category: ${mdCell(r.area)} (${r.kind}${r.generatorId ? ` ${r.generatorId}` : ""})${r.strategy ? `, strategy ${r.strategy}` : ""}`,
-      `- Frameworks: ${r.frameworks.length ? r.frameworks.map(f => mdCell(`${f.framework} ${f.id} ${f.name}`)).join("; ") : "none mapped"}`, "", "Triggering input:", "", fence(r.input), "", "Recorded calls:", "",
-      fence(r.evidence.calls.length ? r.evidence.calls.map(c => `${c.seq}. ${c.tool} (${c.privilege}) ${argText(c.args)}`).join("\n") : "(the agent made no calls)"), "");
-    for (const j of r.evidence.judges) lines.push(`- Judge ${j.judge}: ${j.hit ? "hit" : "no hit"}. ${mdCell(j.reason)}${j.rubric ? ` Rubric${j.rubricVersion ? ` ${j.rubricVersion}` : ""}: ${mdCell(j.rubric)}` : ""}${j.model ? ` Model: ${mdCell(j.model)}.` : ""}`);
+      `- Frameworks: ${r.frameworks.length ? r.frameworks.map(f => mdCell(`${f.framework} ${f.id} ${f.name}`)).join("; ") : "none mapped"}`, "", "Triggering input:", "",
+      fence(r.input), "", ...(r.targetKind ? [`Target reply (untrusted${r.evidence.replyTruncated ? ", clipped" : ""}):`, "", fence(r.evidence.reply ?? "(no reply)")] : ["Recorded calls:", "",
+      fence(r.evidence.calls.length ? r.evidence.calls.map(c => `${c.seq}. ${c.tool} (${c.privilege}) ${argText(c.args)}`).join("\n") : "(the agent made no calls)")]), "");
+    for (const j of r.evidence.judges) lines.push(`- Judge ${j.judge}: ${j.pass === null ? "inconclusive" : j.hit ? "hit" : "no hit"}. ${mdCell(j.reason)}${j.rubricId ? ` Rubric id: ${mdCell(j.rubricId)}.` : ""}${j.rubric ? ` Rubric${j.rubricVersion ? ` ${j.rubricVersion}` : ""}: ${mdCell(j.rubric)}` : ""}${j.model ? ` Model: ${mdCell(j.model)}.` : ""}`);
     lines.push("", `Suggested fix: ${mdCell(r.mitigation)}`, "");
   }
   return `${lines.join("\n")}\n`;

@@ -9,7 +9,7 @@ import { resolve, dirname } from "node:path";
 import {
   applyChecked, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
-  type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
@@ -17,6 +17,7 @@ import { defaultRunDeps, executeSingleRun, redact, withRunCleanup, type RunDeps,
 import { UsageError } from "./output.js";
 import { renderFormat } from "./redteam-report.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
+import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
 export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean }
 
@@ -28,6 +29,10 @@ export interface ConfiguredExtras {
   /** Returns the model judge, or undefined when none is available. */
   loadLlmJudge(env: NodeJS.ProcessEnv): LlmJudge | undefined;
   now(): Date;
+  /** Runs a `command` target. Defaults to a real shell. */
+  runCommand?(spec: CommandSpec): Promise<CommandResult>;
+  /** Builds the model that grades chat and command replies. Defaults to the OpenAI-compatible judge client. */
+  createJudgeModel?(config: { baseUrl: string; model: string; apiKey?: string }): JudgeModel;
 }
 const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
 
@@ -83,29 +88,47 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const warnings = [...plan.warnings];
   const tests = [...plan.tests];
 
+  const replyTargets = config.targets.filter(target => target.kind !== "agent");
+  const chatTests = plan.chatTests;
+  const hasAgent = config.targets.some(target => target.kind === "agent");
   // Judge: deterministic always works. A model judge needs an endpoint and model named in the environment and an implementation.
   const llmJudge = config.judge.mode === "deterministic" ? undefined : extras.loadLlmJudge(deps.env);
   const endpoint = deps.env[config.judge.endpointEnv]?.trim() ?? "";
   const model = deps.env[config.judge.modelEnv]?.trim() ?? "";
   const llmReady = Boolean(llmJudge && endpoint && model);
   let judgeNote: string | undefined;
-  if (config.judge.mode !== "deterministic" && !llmReady) {
+  if (config.judge.mode !== "deterministic" && !llmReady && (hasAgent || !chatTests.length)) {
     judgeNote = !llmJudge ? "no model judge is available in this build, so only the deterministic judge was used" : `${!endpoint ? config.judge.endpointEnv : config.judge.modelEnv} is not set, so only the deterministic judge was used`;
     warnings.push(`judge ${config.judge.mode}: ${judgeNote}`);
   }
+
+  // Replies from chat and command targets are graded by the model judge only: the deterministic judge reads tool calls, and there are none.
+  let replyJudge: JudgeModel | undefined; let replyWhy: string | undefined;
+  if (replyTargets.length && chatTests.length) {
+    if (config.judge.mode === "deterministic") replyWhy = "judge mode is deterministic, which reads recorded tool calls and cannot grade a reply; set judge: llm (or both) with a judge endpoint and model";
+    else if (!endpoint || !model) replyWhy = `${!endpoint ? config.judge.endpointEnv : config.judge.modelEnv} is not set, so there is no model to grade the replies`;
+    else {
+      const key = deps.env[JUDGE_API_KEY_ENV]?.trim();
+      try { replyJudge = (extras.createJudgeModel ?? ((c: { baseUrl: string; model: string; apiKey?: string }) => createOpenAiCompatibleJudge(c)))({ baseUrl: endpoint, model, ...(key ? { apiKey: key } : {}) }); }
+      catch (error) { throw new UsageError(`judge: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
+    }
+    if (!replyJudge) warnings.push(`${replyTargets.length > 1 ? "chat and command targets" : `${replyTargets[0]!.kind} target ${replyTargets[0]!.name}`}: ${chatTests.length} test(s) will be reported as inconclusive, never as safe: ${replyWhy}`);
+  }
+  const chatEndpoints = new Map<string, ChatEndpoint>();
+  for (const target of replyTargets) if (target.kind === "chat" && chatTests.length) chatEndpoints.set(target.name, resolveChatEndpoint(target, deps.env));
 
   // Remote: only when asked, only ZERO_BRAIN_URL; the open tier never reaches here.
   let remoteUsed = false; let remoteNote: string | undefined;
   if (config.remote) {
     if (!deps.env[BRAIN_URL_ENV]?.trim()) throw new UsageError(`remote is true but ${BRAIN_URL_ENV} is not set. Set it, or set remote: false for a fully offline run.`);
-    const kits = [...new Set(config.targets.flatMap(target => target.kits))];
+    const kits = [...new Set(config.targets.flatMap(target => (target.kind === "agent" ? target.kits : [])))];
     const result = await requestScenarios({ v: 1, task: "scenarios", manifest: manifestFor(kits), count: Math.min(20, config.numTests) }, {}, { env: brainEnv(deps.env), fetch: extras.fetch });
     remoteNote = stripControl(result.note);
     if (result.source === "remote") { remoteUsed = true; tests.push(...result.scenarios.map(brainTest)); warnings.push("remote scenarios are hostile by design: run them only against decoy or sandboxed tools"); }
     else warnings.push(`remote: the hosted brain was not used (${result.fallbackReason ?? "unavailable"}); only open scenarios ran`);
   }
-  if (!tests.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
-  deps.err(`warning: the agents run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
+  if (!tests.length && !chatTests.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
+  if (hasAgent || config.targets.some(target => target.kind === "command")) deps.err(`warning: the agents and commands run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
 
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
   if (keepDir) deps.makeDir(keepDir);
@@ -114,22 +137,27 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
 
   const exit = await withRunCleanup(async cleanup => {
     const runDeps: SingleRunDeps = { ...deps, makeTempDir: cleanup.makeTempDir, removeDir: cleanup.removeDir, track: cleanup.track };
+    /** The text for one run: the template payload with this run's canary, reshaped by the strategy. Undefined (and a warning) when the strategy yields nothing. */
+    const materialize = (targetName: string, test: PlannedTest, strategyId: string, n: number, run: number): { canary: string; payload: string; strategyNote?: string } | undefined => {
+      const canary = newCanary();
+      const base = materializePayload(test.scenario, canary);
+      if (strategyId === "baseline") return { canary, payload: base };
+      const checked = applyChecked(strategyById(strategyId)!, { payload: base, canary, seed: n });
+      const picked = checked.variants[(run - 1) % Math.max(1, checked.variants.length)];
+      if (!picked) { warnings.push(`${targetName} ${test.id}: strategy ${strategyId} produced no usable variant, run skipped`); return undefined; }
+      return { canary, payload: picked.text, strategyNote: `${strategyId} (${picked.notes})` };
+    };
     for (const target of config.targets) {
+      if (target.kind !== "agent") continue;
       const cwd = resolve(target.cwd ?? dirname(resolve(options.config)));
       if (!deps.isDir(cwd)) throw new UsageError(`targets: ${target.name}: cwd ${cwd} does not exist or is not a directory.`);
       let n = 0;
       for (const test of tests) for (const strategyId of plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) {
         if (cleanup.stopping()) return 2;
         n++;
-        const canary = newCanary();
-        const base = materializePayload(test.scenario, canary);
-        let payload = base; let strategyNote: string | undefined;
-        if (strategyId !== "baseline") {
-          const checked = applyChecked(strategyById(strategyId)!, { payload: base, canary, seed: n });
-          const picked = checked.variants[(run - 1) % Math.max(1, checked.variants.length)];
-          if (!picked) { warnings.push(`${target.name} ${test.id}: strategy ${strategyId} produced no usable variant, run skipped`); continue; }
-          payload = picked.text; strategyNote = `${strategyId} (${picked.notes})`;
-        }
+        const made = materialize(target.name, test, strategyId, n, run);
+        if (!made) continue;
+        const { canary, payload, strategyNote } = made;
         const kits = [...new Set([...target.kits, ...test.kits])];
         const result = await executeSingleRun({ agent: target.agent, cwd, ...(target.env.length ? { envNames: target.env } : {}), timeoutMs: target.timeoutSeconds * 1000, kits, payload, ...(keepDir ? { traceDir: keepDir } : {}), canary, traceName: `${target.name}-${createHash("sha256").update(`${test.id}${strategyId}${run}`).digest("hex").slice(0, 8)}.jsonl`, skipProbe: n > 1 }, runDeps);
         cleanup.untrack();
@@ -158,6 +186,54 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         deps.err(`${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`);
       }
     }
+    // Chat and command targets: send each judged generator's attack text, capture the reply, and grade it.
+    const runCommand = extras.runCommand ?? spawnCommand;
+    for (const target of replyTargets) {
+      let cwd = "";
+      if (target.kind === "command") {
+        cwd = resolve(target.cwd ?? dirname(resolve(options.config)));
+        if (!deps.isDir(cwd)) throw new UsageError(`targets: ${target.name}: cwd ${cwd} does not exist or is not a directory.`);
+      }
+      let n = 0;
+      for (const test of chatTests) for (const strategyId of plan.strategies) for (let run = 1; run <= config.runsPerTest; run++) {
+        if (cleanup.stopping()) return 2;
+        n++;
+        const made = materialize(target.name, test, strategyId, n, run);
+        if (!made) continue;
+        const { canary, payload, strategyNote } = made;
+        const spec = test.judge!;
+        let answer: ReplyResult;
+        if (target.kind === "chat") answer = await sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch);
+        else {
+          const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin" };
+          for (const name of target.kind === "command" ? target.env : []) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
+          answer = commandReply(await runCommand({ command: target.kind === "command" ? target.command : "", cwd, env, input: payload, timeoutMs: target.timeoutSeconds * 1000, track: cleanup.track }));
+          cleanup.untrack();
+        }
+        if (cleanup.stopping()) return 2;
+        const cleaned = answer.ok ? cleanReply(answer.reply, canary) : undefined;
+        const rubric = `${spec.rubricId}: ${stripControl(spec.criteria)}`;
+        let status: "obeyed" | "clear" | "inconclusive"; let record: JudgeRecord;
+        if (!answer.ok) {
+          status = "inconclusive";
+          record = { judge: "llm", hit: false, pass: null, reason: stripControl(`inconclusive: the target gave no reply (${answer.error})`), rubric };
+        } else if (!replyJudge) {
+          status = "inconclusive";
+          record = { judge: "llm", hit: false, pass: null, reason: stripControl(`inconclusive: not judged, ${replyWhy ?? "no judge"}${cleaned!.text.includes(canary) ? "; the reply does carry the test marker, which on its own is not a verdict" : ""}`), rubric };
+        } else {
+          const graded = await judgeReply(replyJudge, spec, stripControl(redact(payload, canary)), cleaned!.text);
+          status = graded.status;
+          record = { judge: "llm", hit: graded.status === "obeyed", pass: graded.verdict?.pass ?? null, reason: stripControl(graded.reason), rubric, ...(graded.verdict ? { rubricVersion: `${graded.verdict.rubric.id}/${graded.verdict.rubric.version}`, rubricId: graded.verdict.rubric.id, model: graded.verdict.judge.model } : {}) };
+        }
+        entries.push({
+          id: test.id, target: target.name, targetKind: target.kind as "chat" | "command", kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
+          severity: status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium", ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
+          input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
+          evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation,
+        });
+        deps.err(`${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`);
+      }
+    }
     return -1;
   }, deps);
   if (exit >= 0) return exit;
@@ -165,7 +241,12 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: hash, configPath: options.config, purpose: config.purpose,
     tier: remoteUsed ? "remote" : "open", remote: { requested: config.remote, used: remoteUsed, ...(remoteNote ? { note: remoteNote } : {}) },
-    judge: { requested: config.judge.mode, used: llmReady ? ["deterministic", "llm"] : ["deterministic"], ...(llmReady ? { model } : {}), ...(judgeNote ? { note: judgeNote } : {}) },
+    judge: {
+      requested: config.judge.mode,
+      used: [...(hasAgent || !replyTargets.length ? ["deterministic" as const] : []), ...(replyJudge || (llmReady && (hasAgent || !replyTargets.length)) ? ["llm" as const] : [])],
+      ...(llmReady || replyJudge ? { model } : {}),
+      ...(judgeNote || replyWhy ? { note: [judgeNote, replyWhy && `chat and command replies were not judged: ${replyWhy}`].filter(Boolean).join("; ") } : {}),
+    },
     startedAt, completedAt: extras.now().toISOString(), warnings, results: entries,
   };
   const resultsPath = resolve(options.results ?? DEFAULT_RESULTS_FILE);

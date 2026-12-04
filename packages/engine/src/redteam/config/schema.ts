@@ -12,7 +12,16 @@ export type JudgeMode = (typeof JUDGE_MODES)[number];
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type ConfigSeverity = (typeof SEVERITIES)[number];
 
-export interface ConfigTarget { name: string; agent: string; cwd?: string; env: string[]; timeoutSeconds: number; kits: string[] }
+export const TARGET_KINDS = ["agent", "chat", "command"] as const;
+export type TargetKind = (typeof TARGET_KINDS)[number];
+interface TargetBase { name: string; timeoutSeconds: number }
+/** A tool-calling agent run against the honeypot (the original and default kind). */
+export interface AgentTarget extends TargetBase { kind: "agent"; agent: string; cwd?: string; env: string[]; kits: string[] }
+/** A chat model or app behind an OpenAI-compatible endpoint. The endpoint, model and key are the NAMES of environment variables. No tools: its replies are judged. */
+export interface ChatTarget extends TargetBase { kind: "chat"; endpointEnv: string; modelEnv: string; apiKeyEnv?: string }
+/** Any app: the attack text goes to the command's stdin and the reply is read from its stdout. Its replies are judged. */
+export interface CommandTarget extends TargetBase { kind: "command"; command: string; cwd?: string; env: string[] }
+export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget;
 export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string }
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
 export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
@@ -103,13 +112,33 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
   const targets = c.list(root["targets"], "targets").map((item, index): ConfigTarget | undefined => {
     const path = `targets[${index}]`;
-    const t = c.object(item, path, ["name", "agent", "cwd", "env", "timeoutSeconds", "kits"]);
+    const kindRaw = isObject(item) ? item["kind"] : undefined;
+    if (kindRaw !== undefined && !(typeof kindRaw === "string" && (TARGET_KINDS as readonly string[]).includes(kindRaw))) { c.add(`${path}.kind`, `must be one of: ${TARGET_KINDS.join(", ")}`); return undefined; }
+    const kind = (kindRaw as TargetKind | undefined) ?? "agent";
+    const allowed = kind === "chat" ? ["kind", "name", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
+      : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
+      : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
+    const t = c.object(item, path, allowed);
     if (!t) return undefined;
     const name = c.text(t["name"], `${path}.name`, LIMITS.name);
+    const timeoutSeconds = c.integer(t["timeoutSeconds"], `${path}.timeoutSeconds`, 1, LIMITS.timeout, kind === "agent" ? 120 : 60);
+    if (kind === "chat") {
+      const envName = (key: "endpointEnv" | "modelEnv" | "apiKeyEnv", required: boolean): string | undefined => {
+        const value = c.text(t[key], `${path}.${key}`, 64, required);
+        if (value !== undefined && !ENV_NAME.test(value)) { c.add(`${path}.${key}`, "must be the NAME of an environment variable, never the value (no secret or URL belongs in this file)"); return undefined; }
+        return value;
+      };
+      const endpointEnv = envName("endpointEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false);
+      return name && endpointEnv && modelEnv ? { kind, name, endpointEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
+    }
+    const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
+    if (kind === "command") {
+      const command = c.text(t["command"], `${path}.command`, LIMITS.agent);
+      return name && command ? { kind, name, command, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds } : undefined;
+    }
     const agent = c.text(t["agent"], `${path}.agent`, LIMITS.agent);
     if (agent && /['"]\{mcp_config\}|\{mcp_config\}['"]/.test(agent)) c.add(`${path}.agent`, "write {mcp_config} unquoted; the tool quotes the path for you");
-    const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
-    return name && agent ? { name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds: c.integer(t["timeoutSeconds"], `${path}.timeoutSeconds`, 1, LIMITS.timeout, 120), kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
+    return name && agent ? { kind, name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds, kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
   }).filter((target): target is ConfigTarget => target !== undefined);
   uniqueIds(c, "targets", targets.map(target => target.name));
   const generators = c.strings(root["generators"], "generators", ID);
