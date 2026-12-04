@@ -57,11 +57,11 @@ importers:
         specifier: 1.65.1
         version: 1.65.1
       tree-sitter:
-        specifier: file:vendor/tree-sitter-0.21.1-node24.tgz
-        version: file:vendor/tree-sitter-0.21.1-node24.tgz
+        specifier: 0.22.4
+        version: 0.22.4
       tree-sitter-c:
-        specifier: 0.21.4
-        version: 0.21.4(tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz)
+        specifier: 0.23.4
+        version: 0.23.4(tree-sitter@0.22.4)
     devDependencies:
       '@types/node':
         specifier: ^26.6.11
@@ -174,11 +174,11 @@ importers:
         specifier: ^0.21.0
         version: 0.21.0
       tree-sitter:
-        specifier: file:../../vendor/tree-sitter-0.21.1-node24.tgz
-        version: file:vendor/tree-sitter-0.21.1-node24.tgz
+        specifier: 0.22.4
+        version: 0.22.4
       tree-sitter-c:
-        specifier: 0.21.4
-        version: 0.21.4(tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz)
+        specifier: 0.23.4
+        version: 0.23.4(tree-sitter@0.22.4)
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -4557,19 +4557,16 @@ packages:
     resolution: {integrity: sha512-FTxc8u8Kl2tz0Lat1u8ksvcy8bwHRyEMawwTWybo51JqaC6O7SvfuhAKg+Ld6VqyIe2QRJBzY9HA7y2WyFRT2w==}
     engines: {node: '>=16'}
 
-  tree-sitter-c@0.21.4:
-    resolution: {integrity: sha512-IahxFIhXiY15SUlrt2upBiKSBGdOaE1fjKLK1Ik5zxqGHf6T1rvr3IJrovbsE5sXhypx7Hnmf50gshsppaIihA==}
-    version: 0.21.4
+  tree-sitter-c@0.23.4:
+    resolution: {integrity: sha512-hp3xYuWbuTBanHEwrAxOBhDjdwiD1k3u2XpVmpFk5GdJJj7N2jrcF45hYrZPcwuAjNXdL01YFG7TSLdmPi2lyg==}
     peerDependencies:
-      tree-sitter: ^0.21.0
-      tree_sitter: '*'
+      tree-sitter: ^0.22.1
     peerDependenciesMeta:
-      tree_sitter:
+      tree-sitter:
         optional: true
 
-  tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz:
-    resolution: {integrity: sha512-jfxXRChUbmkmz9BIrxCKrnFRRphQTCkE4of2+gSC8I0HGS5GIVX4v76Ggec45JChTS6gxovdRh0kyFp2sxzPpg==, tarball: file:vendor/tree-sitter-0.21.1-node24.tgz}
-    version: 0.21.1
+  tree-sitter@0.22.4:
+    resolution: {integrity: sha512-usbHZP9/oxNsUY65MQUsduGRqDHQOou1cagUSwjhoSYAmSahjQDAVsh9s+SlZkn8X8+O1FULRGwHu7AFP3kjzg==}
 
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
@@ -9878,13 +9875,14 @@ snapshots:
       tldts: 7.6.4
     optional: true
 
-  tree-sitter-c@0.21.4(tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz):
+  tree-sitter-c@0.23.4(tree-sitter@0.22.4):
     dependencies:
       node-addon-api: 8.9.0
       node-gyp-build: 4.8.4
-      tree-sitter: file:vendor/tree-sitter-0.21.1-node24.tgz
+    optionalDependencies:
+      tree-sitter: 0.22.4
 
-  tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz:
+  tree-sitter@0.22.4:
     dependencies:
       node-addon-api: 8.9.0
       node-gyp-build: 4.8.4

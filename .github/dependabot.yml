@@ -20,7 +20,7 @@ updates:
       # accept 0.9; scripts/check-enterprise-boundary.mjs fails if the lockfile ever holds two xmldom lines.
       - dependency-name: "@xmldom/xmldom"
         update-types: [version-update:semver-minor, version-update:semver-major]
-      # Grammar ABI must match the vendored tree-sitter 0.21.1 runtime.
+      # Grammar ABI must match the tree-sitter runtime (0.22.x); tree-sitter-c 0.24 needs the 0.25 runtime.
       - dependency-name: tree-sitter-c
         update-types: [version-update:semver-minor, version-update:semver-major]
   - package-ecosystem: cargo

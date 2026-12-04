@@ -59,7 +59,6 @@ COPY scripts ./scripts
 COPY packages ./packages
 COPY enterprise ./enterprise
 COPY docs/assets ./docs/assets
-COPY vendor ./vendor
 
 # Pull in any other workspace files referenced by package.json globs
 COPY LICENSE-APACHE LICENSE-MIT README.md ./

@@ -37,11 +37,9 @@ COPY scripts ./scripts
 COPY packages ./packages
 COPY enterprise ./enterprise
 COPY docs/assets ./docs/assets
-COPY vendor ./vendor
 COPY LICENSE-APACHE LICENSE-MIT README.md ./
 RUN pnpm install --frozen-lockfile
-# Linux arm64 has no upstream parser prebuild: installation must compile the real
-# patched C++20 addon. Verify the exact parser/grammar API before bundling.
+# Verify the exact parser/grammar API (published N-API prebuilds) before bundling.
 RUN node -e 'const Parser=require("tree-sitter"); const parser=new Parser(); parser.setLanguage(require("tree-sitter-c")); const root=parser.parse("int main(void) { return 0; }").rootNode; if(root.hasError || root.namedChild(0)?.type!=="function_definition") process.exit(1); console.log("native C parser:", root.toString());'
 
 FROM native-deps AS builder
@@ -49,10 +47,8 @@ RUN pnpm --filter '@0/cli...' build \
     && pnpm --filter '@0/web...' build \
     && pnpm run build:bundle
 WORKDIR /app/dist
-# The published file dependency is included in dist/vendor. Do not skip its
-# install hook: the complete runtime must also work outside the workspace.
+# Do not skip install hooks: the complete runtime must also work outside the workspace.
 RUN npm ci --omit=dev --no-audit --no-fund \
-    && npm rebuild tree-sitter tree-sitter-c --build-from-source --no-audit --no-fund \
     && node -e 'const Parser=require("tree-sitter"); const parser=new Parser(); parser.setLanguage(require("tree-sitter-c")); const root=parser.parse("int workbench(void) { return 24; }").rootNode; if(root.hasError || root.namedChild(0)?.type!=="function_definition") process.exit(1); console.log("published native C parser:", root.toString());'
 
 FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS debian-base

@@ -37,7 +37,7 @@ Manage a deployed worker by its computer ID:
 
 The target must be Linux with `sudo`. The first deploy uses it to install Node 24 and a C compiler.
 
-0 copies its own bundle to the worker, so it must find `dist/0.js` and `vendor/`. In a source checkout, run `pnpm run build:bundle` once. An installed binary has no such files, so set `ZERO_WORKER_ASSETS` to a folder that has them, or use the container image.
+0 copies its own bundle to the worker, so it must find `dist/0.js`. In a source checkout, run `pnpm run build:bundle` once. An installed binary has no such files, so set `ZERO_WORKER_ASSETS` to a folder that has them, or use the container image.
 
 The browser app also deploys workers from its computer selector.
 
