@@ -27,6 +27,13 @@ describe("coverage facts", () => {
     expect(facts.emptyKinds).toContain("cron");
     expect(facts.emptyKinds).not.toContain("http-route");
   });
+  it("names the changed files a diff-scoped scan could not review", () => {
+    const dir = repo();
+    writeFileSync(join(dir, "Dockerfile"), "FROM x\n");
+    const facts = coverageFacts(buildInventory(dir, { only: new Set(["Dockerfile", "src/a.js"]) }));
+    expect(facts.changedNotReviewed).toEqual(["Dockerfile: changed but not reviewed: unsupported type"]);
+    expect(coverageFacts(buildInventory(dir, {})).changedNotReviewed).toBeUndefined();
+  });
   it("counts files past the unit limit and the walk limit", () => {
     const dir = repo();
     const limited = coverageFacts(buildInventory(dir, { maxEntryUnits: 1 }));

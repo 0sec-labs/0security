@@ -7,7 +7,7 @@
  * every source file belongs to some unit. The result is deterministic: the same folder gives the same units and ids.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { lstatSync, openSync, closeSync, readdirSync, readFileSync, readlinkSync, readSync } from "node:fs";
 import { extname, join } from "node:path";
 import { isIgnored, parseGitignore, type IgnoreRule } from "./gitignore.js";
 import { isEntryPointKind, isSourceFileName, LINE_MATCHERS, PATH_MATCHERS, UNIT_KINDS, WEBHOOK_NAME, type UnitKind } from "./matchers.js";
@@ -70,7 +70,9 @@ export interface InventorySummary {
     /** Counts the lists above cannot give: all too-large files (the list keeps 50), files past the entry-point limit, files past the read-bytes limit. */
     tooLargeCount?: number; unitLimitFiles?: number; byteLimitFiles?: number;
     /** Operator matchers that stopped early: one that reached its total cap, or all of them when their time budget ran out. */
-    extraMatcherLimits?: string[] };
+    extraMatcherLimits?: string[];
+    /** Only in a review of a change: changed paths the inventory could not review, each with the reason ("changed symlink: not followed (-> target)", "changed but not reviewed: unsupported type"). Never silent. */
+    changedNotReviewed?: string[] };
 }
 
 export interface Inventory { units: InventoryUnit[]; summary: InventorySummary }
@@ -103,10 +105,19 @@ function readText(path: string, maxBytes: number): string | undefined {
   } catch { return undefined; }
 }
 
+function readTarget(path: string): string {
+  try { return readlinkSync(path); } catch { return "unreadable"; }
+}
+
 interface Candidate { path: string; size: number }
 
 function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" | "maxFileBytes">> & Pick<InventoryOptions, "only">, summary: InventorySummary): Candidate[] {
   const found: Candidate[] = [];
+  // A review of a change (`only`) is not narrowed by the folder's .gitignore: Git keeps tracking a force-added file
+  // that .gitignore names, so a change could add code together with an ignore rule for it and hide it from review.
+  // Changed files, and the folders that hold them, are kept whatever the ignore rules say. Full scans are unchanged.
+  const changedDirs = new Set<string>();
+  for (const path of options.only ?? []) for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) changedDirs.add(path.slice(0, at));
   const visit = (dir: string, rel: string, inherited: readonly IgnoreRule[]): void => {
     if (summary.skipped.walkLimit) return;
     let entries;
@@ -119,15 +130,24 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
     }
     for (const entry of entries) {
       const path = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isSymbolicLink()) continue; // never follow a link out of the folder
+      if (entry.isSymbolicLink()) { // never follow a link out of the folder; a changed one is reported
+        if (options.only?.has(path)) summary.skipped.changedNotReviewed = [...(summary.skipped.changedNotReviewed ?? []), `${path}: changed symlink: not followed (-> ${readTarget(join(root, path))})`];
+        continue;
+      }
       if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name) || isIgnored(rules, path, true)) continue;
+        // A change may put code under vendor/ or dist/: the folders that hold changed files are walked (only the changed files are kept).
+        if ((SKIP_DIRS.has(entry.name) && !(changedDirs.has(path) && entry.name !== ".git")) || (isIgnored(rules, path, true) && !changedDirs.has(path))) continue;
         visit(dir, path, rules);
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!isSourceFileName(entry.name) || SKIP_FILE.test(entry.name) || isIgnored(rules, path, false)) continue;
       if (options.only && !options.only.has(path)) continue;
+      // A changed file is exempt from the generated/minified name filter (a change can smuggle code into app.min.js); size caps still apply.
+      if (!isSourceFileName(entry.name)) {
+        if (options.only) summary.skipped.changedNotReviewed = [...(summary.skipped.changedNotReviewed ?? []), `${path}: changed but not reviewed: unsupported type`];
+        continue;
+      }
+      if (!options.only && (SKIP_FILE.test(entry.name) || isIgnored(rules, path, false))) continue;
       if (found.length >= options.maxFiles) { summary.skipped.walkLimit = true; return; }
       let size = 0;
       try { size = lstatSync(join(root, path)).size; } catch { summary.skipped.unreadable++; continue; }

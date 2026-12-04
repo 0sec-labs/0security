@@ -148,6 +148,73 @@ describe("buildInventory", () => {
     const root = tree({ "a.js": "app.get('/a', h);\n", "b.js": "app.get('/b', h);\n" });
     expect(buildInventory(root, { only: new Set(["b.js"]) }).units.map(unit => unit.path)).toEqual(["b.js"]);
   });
+
+  it("reviews every changed file even when the change also lists it in a .gitignore", () => {
+    // Git keeps tracking a force-added file that .gitignore names, so a pull request can add code and an ignore
+    // rule for it in the same change. The rule is the change's own input: it must not hide the change from review.
+    const root = tree({
+      ".gitignore": "evil.js\nhidden/\n",
+      "src/.gitignore": "*\n",
+      "evil.js": "app.get('/run', h);\n",
+      "hidden/deep/a.js": "app.get('/a', h);\n",
+      "src/b.js": "app.get('/b', h);\n",
+      "untouched.js": "app.get('/u', h);\n",
+      "hidden/untouched.js": "app.get('/hu', h);\n",
+    });
+    const only = new Set([".gitignore", "src/.gitignore", "evil.js", "hidden/deep/a.js", "src/b.js"]);
+    const paths = buildInventory(root, { only }).units.flatMap(unit => unit.files ?? [unit.path]).sort();
+    expect(paths).toEqual(["evil.js", "hidden/deep/a.js", "src/b.js"]);
+    // A full scan still leaves ignored files out.
+    const full = buildInventory(root).units.flatMap(unit => unit.files ?? [unit.path]).sort();
+    expect(full).toEqual(["untouched.js"]);
+  });
+});
+
+describe("a change cannot hide its own files from review", () => {
+  const route = "app.get('/x', h);\n";
+  const reviewed = (root: string, only: string[]): string[] => buildInventory(root, { only: new Set(only) }).units.flatMap(unit => unit.files ?? [unit.path]).sort();
+
+  it.each([
+    ["a vendor dir", "vendor/lib/a.js"],
+    ["a dist dir", "dist/bundle.js"],
+    ["a node_modules dir", "node_modules/pkg/index.js"],
+    ["a .min.js file", "static/app.min.js"],
+    ["a .generated.js file", "src/api.generated.js"],
+    ["a .d.ts file", "types/index.d.ts"],
+  ])("reviews a changed file in %s, while a full scan still skips it", (_label, path) => {
+    const root = tree({ [path]: route, "src/other.js": route, "keep/untouched.js": route });
+    expect(reviewed(root, [path])).toEqual([path]);
+    expect(buildInventory(root).units.flatMap(unit => unit.files ?? [unit.path]).sort()).toEqual(["keep/untouched.js", "src/other.js"]);
+  });
+
+  it("walks only the changed files inside a skipped directory", () => {
+    const root = tree({ "vendor/a.js": route, "vendor/b.js": route, "vendor/deep/c.js": route });
+    expect(reviewed(root, ["vendor/deep/c.js"])).toEqual(["vendor/deep/c.js"]);
+  });
+
+  it("still lists a changed file as too large when the size cap hides it", () => {
+    const root = tree({ "dist/big.js": `${route}${"x".repeat(2000)}\n` });
+    const { summary } = buildInventory(root, { only: new Set(["dist/big.js"]), maxFileBytes: 100 });
+    expect(summary.skipped.tooLarge).toEqual(["dist/big.js"]);
+  });
+
+  it("reports a changed symlink and its target without following it", () => {
+    const outside = tree({ "secret.js": route });
+    const root = tree({ "a.js": route });
+    symlinkSync(join(outside, "secret.js"), join(root, "link.js"));
+    const { units, summary } = buildInventory(root, { only: new Set(["link.js"]) });
+    expect(units).toEqual([]);
+    expect(summary.skipped.changedNotReviewed).toEqual([`link.js: changed symlink: not followed (-> ${join(outside, "secret.js")})`]);
+    expect(buildInventory(root).summary.skipped.changedNotReviewed).toBeUndefined();
+  });
+
+  it.each([["a .yml file", ".github/workflows/ci.yml"], ["a Dockerfile", "Dockerfile"], ["a .map file", "dist/app.js.map"]])("lists a changed %s as not reviewed instead of skipping it silently", (_label, path) => {
+    const root = tree({ [path]: "x: 1\n", "a.js": route });
+    const { units, summary } = buildInventory(root, { only: new Set([path]) });
+    expect(units).toEqual([]);
+    expect(summary.skipped.changedNotReviewed).toEqual([`${path}: changed but not reviewed: unsupported type`]);
+    expect(buildInventory(root).summary.skipped.changedNotReviewed).toBeUndefined();
+  });
 });
 
 describe("gitignore", () => {
