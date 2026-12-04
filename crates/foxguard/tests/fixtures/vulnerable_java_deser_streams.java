@@ -567,6 +567,55 @@ class Streams {
         return ois.readObject(); // FLAG
     }
 
+    // A pattern variable is in scope only where the test definitely matched.
+    Object patternOnlyInsideBraces(Object o, InputStream in) throws Exception {
+        if (o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream scoped) {
+            scoped.accept(String.class);
+        }
+        ObjectInputStream scoped = new ObjectInputStream(in);
+        return scoped.readObject(); // FLAG
+    }
+
+    private ObjectInputStream branchField;
+    private ObjectInputStream caseField;
+    private ObjectInputStream negField;
+
+    Object patternInElseUsedInThen(Object o) throws Exception {
+        if (o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream branchField) {
+            branchField.accept(String.class);
+            return null;
+        } else {
+            return branchField.readObject(); // FLAG
+        }
+    }
+
+    Object patternInOneCaseUsedInAnother(Object o, int k) throws Exception {
+        switch (k) {
+            case 1:
+                if (o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream caseField) {
+                    caseField.accept(String.class);
+                    return null;
+                }
+                break;
+            default:
+                return caseField.readObject(); // FLAG
+        }
+        return null;
+    }
+
+    Object patternInLambdaUsedAfter(Object o, InputStream in) throws Exception {
+        java.util.function.Supplier<Object> s = () -> o instanceof Holder lam ? lam : null;
+        ObjectInputStream lam = new ObjectInputStream(in);
+        return lam.readObject(); // FLAG
+    }
+
+    Object negatedPatternWithoutReturn(Object o) throws Exception {
+        if (!(o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream negField)) {
+            System.out.println("not validating");
+        }
+        return negField.readObject(); // FLAG
+    }
+
     static class Holder {
         Object readObject() {
             return null;

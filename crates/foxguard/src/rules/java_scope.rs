@@ -76,20 +76,204 @@ fn in_block(block: Node, before: Node, name: &str, src: &str) -> Option<String> 
     let mut c = block.walk();
     let mut hit = None;
     for child in block.children(&mut c) {
-        if child.start_byte() > before.start_byte() {
+        if child.end_byte() > before.start_byte() {
             break;
         }
-        if child.end_byte() <= before.start_byte() && child.kind() == "local_variable_declaration" {
+        if child.kind() == "local_variable_declaration" {
             if let Some(t) = in_declaration(child, name, src) {
                 hit = Some(t);
-                continue;
             }
-        }
-        if let Some(t) = pattern_binding(child, before.end_byte(), name, src) {
-            hit = Some(t);
         }
     }
     hit
+}
+
+type Region = (usize, usize);
+
+/// True when `stmt` provably cannot complete normally: it ends in `return`, `throw`, `break`,
+/// `continue` or `yield`, or is a block whose last statement does, or an `if` with an `else`
+/// whose both branches do. Anything not proved is "can complete".
+fn cannot_complete(stmt: Node) -> bool {
+    match stmt.kind() {
+        "return_statement" | "throw_statement" | "break_statement" | "continue_statement"
+        | "yield_statement" => true,
+        "block" => {
+            let mut c = stmt.walk();
+            let last = stmt
+                .named_children(&mut c)
+                .filter(|n| !matches!(n.kind(), "line_comment" | "block_comment"))
+                .last();
+            last.is_some_and(cannot_complete)
+        }
+        "if_statement" => {
+            stmt.child_by_field_name("consequence")
+                .is_some_and(cannot_complete)
+                && stmt
+                    .child_by_field_name("alternative")
+                    .is_some_and(cannot_complete)
+        }
+        _ => false,
+    }
+}
+
+fn range(n: Node) -> Region {
+    (n.start_byte(), n.end_byte())
+}
+
+/// The byte regions in which the pattern variable declared at `b` is definitely matched, by
+/// Java's flow-scoping rules, kept conservative: the true branch of an `if`/ternary/`while`
+/// whose condition (or `&&` chain) holds the test, the operands to the right of that `&&`, the
+/// whole switch rule or statement group of a `case` pattern, and for a negated test the rest of
+/// the block after an `if` whose body provably cannot complete normally. Anything not proved
+/// gives no region.
+fn pattern_regions(b: Node) -> Vec<Region> {
+    let mut cur = b;
+    if b.kind() != "instanceof_expression" {
+        loop {
+            let Some(p) = cur.parent() else {
+                return vec![];
+            };
+            match p.kind() {
+                "record_pattern_body"
+                | "record_pattern"
+                | "record_pattern_component"
+                | "pattern"
+                | "type_pattern" => cur = p,
+                "switch_label" => return p.parent().map(|g| vec![range(g)]).unwrap_or_default(),
+                "instanceof_expression" => {
+                    cur = p;
+                    break;
+                }
+                _ => return vec![],
+            }
+        }
+    }
+    let mut polarity = true;
+    let mut regions: Vec<Region> = Vec::new();
+    loop {
+        let Some(q) = cur.parent() else {
+            return regions;
+        };
+        let is_cond = |field: &str| {
+            q.child_by_field_name(field)
+                .is_some_and(|c| c.id() == cur.id())
+        };
+        match q.kind() {
+            "parenthesized_expression" => cur = q,
+            "unary_expression"
+                if q.child_by_field_name("operator")
+                    .is_some_and(|o| o.kind() == "!") =>
+            {
+                polarity = !polarity;
+                cur = q;
+            }
+            "binary_expression" => {
+                let op = q.child_by_field_name("operator").map(|o| o.kind());
+                if (op == Some("&&") && polarity) || (op == Some("||") && !polarity) {
+                    if is_cond("left") {
+                        if let Some(r) = q.child_by_field_name("right") {
+                            regions.push(range(r));
+                        }
+                    }
+                    cur = q;
+                } else {
+                    return regions;
+                }
+            }
+            "if_statement" if is_cond("condition") => {
+                let then = q.child_by_field_name("consequence");
+                let other = q.child_by_field_name("alternative");
+                let (inside, outside) = if polarity {
+                    (then, other)
+                } else {
+                    (other, then)
+                };
+                if let Some(i) = inside {
+                    regions.push(range(i));
+                }
+                // The binding survives the `if` when the branch it is NOT in cannot complete.
+                if outside.is_some_and(cannot_complete) {
+                    if let Some(parent) = q
+                        .parent()
+                        .filter(|p| matches!(p.kind(), "block" | "constructor_body"))
+                    {
+                        regions.push((q.end_byte(), parent.end_byte()));
+                    }
+                }
+                return regions;
+            }
+            "while_statement" if is_cond("condition") => {
+                if polarity {
+                    if let Some(body) = q.child_by_field_name("body") {
+                        regions.push(range(body));
+                    }
+                }
+                return regions;
+            }
+            "ternary_expression" if is_cond("condition") => {
+                let branch = q.child_by_field_name(if polarity {
+                    "consequence"
+                } else {
+                    "alternative"
+                });
+                if let Some(br) = branch {
+                    regions.push(range(br));
+                }
+                return regions;
+            }
+            _ => return regions,
+        }
+    }
+}
+
+/// The type of the pattern variable `name` whose flow scope contains `at`, if any (the
+/// innermost such binding). A binding out of scope is ignored as if it did not exist.
+fn pattern_type_in_scope(at: Node, name: &str, src: &str) -> Option<String> {
+    let mut member = at;
+    while let Some(p) = member.parent() {
+        if matches!(
+            p.kind(),
+            "class_body" | "enum_body_declarations" | "interface_body" | "program"
+        ) {
+            break;
+        }
+        member = p;
+    }
+    let (a0, a1) = (at.start_byte(), at.end_byte());
+    let mut best: Option<(usize, String)> = None;
+    walk_tree(member, src, &mut |n, s| {
+        let ty = match n.kind() {
+            "instanceof_expression" => n
+                .child_by_field_name("name")
+                .filter(|id| txt(*id, s) == name)
+                .map(|_| {
+                    n.child_by_field_name("right")
+                        .map(|t| type_text_base(txt(t, s)))
+                        .unwrap_or_else(|| "?".to_string())
+                }),
+            "type_pattern" | "record_pattern_component" => {
+                let mut c = n.walk();
+                let kids: Vec<Node> = n.named_children(&mut c).collect();
+                match kids.as_slice() {
+                    [t, id] if id.kind() == "identifier" && txt(*id, s) == name => {
+                        Some(type_text_base(txt(*t, s)))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(ty) = ty {
+            if pattern_regions(n)
+                .iter()
+                .any(|(r0, r1)| *r0 <= a0 && a1 <= *r1)
+                && best.as_ref().is_none_or(|(st, _)| n.start_byte() >= *st)
+            {
+                best = Some((n.start_byte(), ty));
+            }
+        }
+    });
+    best.map(|(_, t)| t)
 }
 
 /// True when a simple name not declared in this class body may still resolve to an inherited
@@ -329,11 +513,15 @@ fn in_scope_node(a: Node, prev: Node, name: &str, src: &str) -> Option<String> {
     }
 }
 
-/// The base type of the variable `name` as declared at `at`: the innermost enclosing
+/// The base type of the variable `name` as declared at `at` (a pattern variable only inside its
+/// flow scope, see `pattern_regions`): the innermost enclosing
 /// declaration (a local before the use, a parameter, loop or catch variable, a resource, a
 /// field). A lambda or catch parameter gives `""`. When no declaration is in scope (an inherited
 /// field), a file-wide type is used only when every declaration of the name agrees.
 pub(crate) fn declared_type_at(at: Node, name: &str, src: &str) -> Option<String> {
+    if let Some(t) = pattern_type_in_scope(at, name, src) {
+        return Some(t);
+    }
     let mut prev = at;
     let mut cur = at.parent();
     while let Some(a) = cur {

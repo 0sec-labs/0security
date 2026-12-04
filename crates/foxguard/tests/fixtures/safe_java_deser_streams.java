@@ -201,6 +201,33 @@ class SafeStreams {
         return ois.readObject();
     }
 
+    // A pattern variable used inside its true branch, on a real validating stream.
+    Object patternInTrueBranch(Object o) throws Exception {
+        if (o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream checked) {
+            checked.accept(String.class);
+            return checked.readObject();
+        }
+        return null;
+    }
+
+    // A negated test whose body returns keeps the binding in scope after the if.
+    Object negatedPatternThenUse(Object o) throws Exception {
+        if (!(o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream guarded)) {
+            return null;
+        }
+        guarded.accept(String.class);
+        return guarded.readObject();
+    }
+
+    Object patternInAndChain(Object o) throws Exception {
+        if (o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream chain
+                && chain.hashCode() != 0) {
+            chain.accept(String.class);
+            return chain.readObject();
+        }
+        return null;
+    }
+
     static class Holder {
         Object readObject() {
             return null;
