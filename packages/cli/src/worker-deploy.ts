@@ -15,7 +15,7 @@ interface WorkerDeployOptions {
   /** Worker clones this repository into the engine workspace instead of staging the bundled demo target. */
   targetGit?: string;
   enginePort?: number;
-  /** Repo root containing dist/ and vendor/. */
+  /** Repo root containing dist/. */
   repoRoot?: string;
   /** Forward this machine's OPENAI_API_KEY to the worker engine (user-owned hosts only). */
   forwardProviderKey?: boolean;
@@ -52,8 +52,8 @@ const REMOTE_DEPS = {
   "node-sqlite3-wasm": "^0.8.55",
   "pdfkit": "^0.15.2",
   "playwright": "1.60.0",
-  "tree-sitter": `file:${REMOTE_DIR}/vendor/tree-sitter-0.21.1-node24.tgz`,
-  "tree-sitter-c": "0.21.4",
+  "tree-sitter": "0.22.4",
+  "tree-sitter-c": "0.23.4",
 };
 
 /** Commands stream over stdin (`bash -s`) so no quoting layer ever sees them. */
@@ -63,21 +63,28 @@ const TARGET_GIT_PATTERN = /^https:\/\/[^\s'"]+$/;
 const sq = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 
 const hasWorkerAssets = (directory: string) =>
-  (existsSync(join(directory, "dist/0.js")) || existsSync(join(directory, "0.js"))) && existsSync(join(directory, "vendor/tree-sitter-0.21.1-node24.tgz"));
+  (existsSync(join(directory, "dist/0.js")) || existsSync(join(directory, "0.js")));
 
-/** Walk up from `start` until a folder holding the engine bundle and vendor files is found. */
+/**
+ * Walk up from `start` until a folder holding the engine bundle is found. A source checkout or container
+ * (`dist/0.js`) wins over a published package (`0.js` at its root): a checkout's own `dist/` also holds a
+ * `0.js`, so that form is only taken when no ancestor has `dist/0.js`.
+ */
 function findWorkerAssets(start: string): string | undefined {
-  let directory = start;
-  while (true) {
-    if (hasWorkerAssets(directory)) return directory;
-    const parent = dirname(directory);
-    if (parent === directory) return undefined;
-    directory = parent;
+  for (const marker of ["dist/0.js", "0.js"]) {
+    let directory = start;
+    while (true) {
+      if (existsSync(join(directory, marker))) return directory;
+      const parent = dirname(directory);
+      if (parent === directory) break;
+      directory = parent;
+    }
   }
+  return undefined;
 }
 
 /**
- * Folder holding the engine bundle (`dist/0.js`) and `vendor/` that get copied to a remote computer.
+ * Folder holding the engine bundle (`dist/0.js`) that gets copied to a remote computer.
  * Looks from the running CLI's own files (source checkout, npm package, container image), then from
  * `ZERO_WORKER_ASSETS`, then next to the executable (compiled binary installs).
  */
@@ -89,10 +96,10 @@ export function resolveWorkerRepoRoot(moduleUrl = import.meta.url, env: NodeJS.P
   if (env.ZERO_WORKER_ASSETS && hasWorkerAssets(env.ZERO_WORKER_ASSETS)) return env.ZERO_WORKER_ASSETS;
   const fromExecutable = findWorkerAssets(dirname(execPath));
   if (fromExecutable) return fromExecutable;
-  // A source checkout that was compiled with `pnpm build` but never bundled has vendor/ but no dist/0.js.
+  // A source checkout that was compiled with `pnpm build` but never bundled has no dist/0.js.
   const sourceRoot = moduleDirectory ? findSourceCheckout(moduleDirectory) : undefined;
   if (sourceRoot) throw new Error("This source checkout has not been bundled yet, so there is nothing to copy to the remote computer. Run `pnpm run build:bundle` in the repository root, then try again.");
-  throw new Error("This installation of 0 does not include the files needed to set up a remote computer. Use a source checkout (`pnpm run build:bundle`), the 0security container image, or point ZERO_WORKER_ASSETS at a folder containing dist/0.js and vendor/.");
+  throw new Error("This installation of 0 does not include the files needed to set up a remote computer. Use a source checkout (`pnpm run build:bundle`), the 0security container image, or point ZERO_WORKER_ASSETS at a folder containing dist/0.js.");
 }
 
 function findSourceCheckout(start: string): string | undefined {
@@ -281,11 +288,10 @@ export async function deployWorker(options: WorkerDeployOptions, runner: WorkerR
     command=$(tr '\\000' ' ' < /proc/$pid/cmdline 2>/dev/null) || continue
     case "$command" in 'node dist/0.js web '*|'node /tmp/zero-engine/dist/0.js web '*|'node dist/0.js dashboard '*|'node /tmp/zero-engine/dist/0.js dashboard '*) kill "$pid" || true;; esac
   done`);
-  shell(`rm -rf ${REMOTE_DIR} && mkdir -p ${REMOTE_DIR}/vendor`);
+  shell(`rm -rf ${REMOTE_DIR} && mkdir -p ${REMOTE_DIR}`);
   say("Copying 0 to the computer...");
   runner.copy(join(staging, "bundle.tar.gz"), `${REMOTE_DIR}/bundle.tar.gz`);
   if (!options.targetGit) runner.copy(join(staging, "demo-target.tar.gz"), `${REMOTE_DIR}/demo-target.tar.gz`);
-  runner.copy(join(repoRoot, "vendor/tree-sitter-0.21.1-node24.tgz"), `${REMOTE_DIR}/vendor/tree-sitter-0.21.1-node24.tgz`);
   shell(`cd ${REMOTE_DIR} && tar -xzf bundle.tar.gz && ${options.targetGit ? "ls dist/0.js" : "tar -xzf demo-target.tar.gz && ls dist/0.js demo-target/src/decoder.c"}`);
 
   writeFileSync(join(staging, "package.json"), JSON.stringify({ name: "zero-engine-remote", private: true, dependencies: REMOTE_DEPS }, null, 2));
