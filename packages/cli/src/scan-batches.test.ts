@@ -232,8 +232,8 @@ describe("retrying a failed batch", () => {
     const { port } = ledger();
     const lines: string[] = [];
     await runBatches({ ...common, batches: batches(1), ledger: port, budgetUsd: 10, log: line => lines.push(line), run: async () => transient() });
-    expect(lines.filter(line => line.includes("trying again"))).toHaveLength(2);
-    expect(lines.at(-1)).toMatch(/not reviewed \(failed: The model provider dropped the connection; 2 retries used\)/);
+    expect(lines.filter(line => line.includes("trying again"))).toHaveLength(4);
+    expect(lines.at(-1)).toMatch(/not reviewed \(failed: The model provider dropped the connection; 4 retries used\)/);
   });
 
   it("leaves a batch that timed out pending with reason timeout and goes on to the next", async () => {

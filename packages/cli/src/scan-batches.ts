@@ -21,6 +21,8 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 
 /** Retries of a failed batch when `--retries` is not given. */
 export const DEFAULT_RETRIES = 2;
+/** Extra retries for transient `provider_connection` socket resets when retries are enabled. */
+export const CONNECTION_EXTRA_RETRIES = 2;
 /** The longest wait between two attempts of a batch. */
 const MAX_BACKOFF_MS = 30_000;
 const BASE_BACKOFF_MS = 2_000;
@@ -356,7 +358,8 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         if (outcome.interrupted) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
-        if (!isRetryable(outcome) || attempts > maxRetries) {
+        const allowedRetries = outcome.failure?.cause === "provider_connection" && input.retries === undefined ? maxRetries + CONNECTION_EXTRA_RETRIES : maxRetries;
+        if (!isRetryable(outcome) || attempts > allowedRetries) {
           if (rateLimited) slowDown(retryDelayMs(rateLimitStreak, random), label);
           break;
         }
@@ -370,7 +373,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
           break;
         }
         if (now() + delay > input.deadline || input.budgetUsd - spent - reserved < floor) break;
-        log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${maxRetries}, $${spent.toFixed(4)} spent so far)`);
+        log?.(`${label}: ${outcome.failure?.message ?? outcome.error ?? "failed"}; trying again in ${Math.max(1, Math.round(delay / 1000))}s (retry ${attempts} of ${allowedRetries}, $${spent.toFixed(4)} spent so far)`);
         await sleep(delay);
       }
       if (!outcome.interrupted) noteBatch(outcome, label);
