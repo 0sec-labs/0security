@@ -19,9 +19,10 @@ import { createEgressNetns, egressDefaultOff, endpointsFromHosts, formatResolved
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
+import { windowsSandboxArgs } from "./windows.js";
 
 export type SandboxMode = "auto" | "require" | "off";
-export type SandboxBackend = "seatbelt" | "bwrap";
+export type SandboxBackend = "seatbelt" | "bwrap" | "windows";
 
 export function sandboxMode(env: Readonly<Record<string, string | undefined>> = process.env): { ok: true; mode: SandboxMode } | { ok: false; error: string } {
   const raw = env.ZERO_SANDBOX?.trim().toLowerCase();
@@ -33,7 +34,7 @@ export function sandboxMode(env: Readonly<Record<string, string | undefined>> = 
 export interface ToolStatus { present: boolean; path?: string; usable?: boolean; detail: string }
 export interface SandboxStatus {
   platform: NodeJS.Platform;
-  seatbelt: ToolStatus; bwrap: ToolStatus; docker: ToolStatus;
+  seatbelt: ToolStatus; bwrap: ToolStatus; windows?: ToolStatus; docker: ToolStatus;
   /** The backend a run would use here, or null with the reason. */
   backend: SandboxBackend | null;
   reason: string;
@@ -81,11 +82,19 @@ export function detectSandbox(host?: DetectHost, env: Readonly<Record<string, st
     const r = truth ? h.probe(bwrapPath, ["--ro-bind", "/", "/", "--unshare-all", "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", truth]) : { ok: false, detail: "no true binary to probe with" };
     bwrap = { present: true, path: bwrapPath, usable: r.ok, detail: r.ok ? "works" : `present but not usable here (bwrap needs unprivileged user namespaces and a /proc mount): ${r.detail}` };
   }
+  let windows = missing(h.platform === "win32" ? "Windows: powershell.exe not found" : "Windows only");
+  const psPath = h.platform === "win32"
+    ? (whichIn("powershell.exe", h.pathEnv, h.exists) ?? (h.exists("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe") ? "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" : null))
+    : null;
+  if (psPath) {
+    const r = h.probe(psPath, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
+    windows = { present: true, path: psPath, usable: r.ok, detail: r.ok ? "works (Win32 Job Object: kill-on-close, process and memory limits)" : `Windows: powershell.exe present but not usable here: ${r.detail}` };
+  }
   const dockerPath = whichIn("docker", h.pathEnv, h.exists);
   const docker: ToolStatus = dockerPath ? { present: true, path: dockerPath, detail: "found (0 does not use it for extensions)" } : missing("docker not found");
-  const backend: SandboxBackend | null = seatbelt.usable ? "seatbelt" : bwrap.usable ? "bwrap" : null;
-  const reason = backend ? "" : h.platform === "win32" ? "Windows has no supported sandbox backend" : h.platform === "darwin" ? seatbelt.detail : h.platform === "linux" ? bwrap.detail : `no sandbox backend for ${h.platform}`;
-  const status: SandboxStatus = { platform: h.platform, seatbelt, bwrap, docker, backend, reason };
+  const backend: SandboxBackend | null = seatbelt.usable ? "seatbelt" : bwrap.usable ? "bwrap" : windows.usable ? "windows" : null;
+  const reason = backend ? "" : h.platform === "win32" ? windows.detail : h.platform === "darwin" ? seatbelt.detail : h.platform === "linux" ? bwrap.detail : `no sandbox backend for ${h.platform}`;
+  const status: SandboxStatus = { platform: h.platform, seatbelt, bwrap, windows, docker, backend, reason };
   if (!host) cached = status;
   return status;
 }
@@ -109,6 +118,9 @@ export function withLimits(file: string, args: readonly string[], limits: Resolv
 
 /** The file and arguments that run `argv` inside the policy on `backend`. */
 export function sandboxedCommand(backend: SandboxBackend, policy: ResolvedSandbox, argv: readonly string[], cwd: string, backendPath?: string): { file: string; args: string[] } {
+  if (backend === "windows") {
+    return { file: backendPath ?? "powershell.exe", args: windowsSandboxArgs(policy, argv, { cwd }) };
+  }
   const inner = backend === "seatbelt"
     ? { file: backendPath ?? "/usr/bin/sandbox-exec", args: [...seatbeltArgs(seatbeltProfile(policy)), ...argv] }
     : { file: backendPath ?? "bwrap", args: [...bwrapArgs(policy, { cwd }), ...argv] };

@@ -186,7 +186,7 @@ To run a refused form, start node directly, for example with an absolute path, o
 
 Flags and variables that would change node's own permissions are refused too. They are `--allow-*`, `--no-permission`, `--env-file` and the config file options, whether they come from the arguments, `NODE_OPTIONS`, or a variable set with `env`. Variable names are matched without regard to case, because Windows ignores case. `LD_*` and `DYLD_*` variables are refused too, because they load code before node starts. `--import` and `--require` are allowed, because node applies its permissions before it loads them. Only the node binary that 0 found is covered. A program that starts a second node itself needs `process`, and the child gets no layer of its own.
 
-Scripts started by `sh` or `python` get no Node layer. A Linux host without a working sandbox runs them unsandboxed, and 0 says so. Windows has no operating system backend.
+Scripts started by `sh` or `python` get no Node layer. A Linux host without a working sandbox runs them unsandboxed, and 0 says so. On Windows, 0 uses a Win32 Job Object (`powershell.exe`) for process-tree, child-count, and memory limits.
 
 Optional limits apply to sandboxed runs: `ZERO_SANDBOX_CPU_SECONDS` (macOS and Linux) and `ZERO_SANDBOX_MEMORY_MB` (Linux only; macOS does not enforce it). The timeout of the bash tool still applies.
 
@@ -226,7 +226,7 @@ Known limit: on Linux a connection to a host outside the list is dropped by the 
 - On macOS it uses `sandbox-exec` (Seatbelt). Apple marks it deprecated. It works today, and a future macOS can remove it. Reads under your home folder are denied, including whether a file exists. Outside it, a process can see that a file exists but cannot read it.
 - On Linux it uses `bwrap` (bubblewrap) and needs user namespaces. Without `process`, only the allowed program files are mounted, so nothing else can start. With `process`, the system program folders are mounted read-only, so any program there can start.
 - On macOS, `process` allows programs from `/bin`, `/usr/bin`, `/usr/local` and `/opt/homebrew`. The macOS profile always lets a process read `/opt/homebrew` and `/usr/local`, because interpreters from Homebrew load libraries from there.
-- Windows has no sandbox backend. `ZERO_SANDBOX=require` refuses to run extensions there.
+- On Windows, 0 uses a Win32 Job Object (`kill-on-close`, `ActiveProcessLimit=1` when `process` is off, and `ZERO_SANDBOX_MEMORY_MB` when set); it does not enforce OS-level network filtering or non-Node filesystem ACLs. If `powershell.exe` is unavailable, `ZERO_SANDBOX=require` refuses to run.
 - Filtering the network by host exists only on Linux, only for extension scripts and MCP servers (issue #819). Agent runs default to the model gateway when `network` is on and no host list is set. See [Network host allowlist (Linux)](#network-host-allowlist-linux). Everywhere else the network is all or nothing.
 - `programs` is enforced by the macOS and Linux sandboxes only. Where node's own permission layer is the only layer, such as on Windows, a run that declares `programs` is refused. Tested on macOS: a named program starts and another one is denied. Not tested on Linux.
 - The sandbox does not stop a script from misusing what you declared: a script with network access can send out anything it can read.
