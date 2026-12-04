@@ -1,6 +1,6 @@
 # Architecture
 
-foxguard is a Rust-native static analyzer with tree-sitter parsers for 12 source languages plus configuration formats (nginx, Apache, HAProxy, Dockerfile, package manifests). It runs at linter speed locally and ships as a CLI and an MCP server, built from `crates/foxguard` in the 0security repository.
+foxguard is a Rust-native static analyzer with tree-sitter parsers for 12 source languages plus configuration formats (nginx, Apache, HAProxy, Dockerfile, package manifests). It runs at linter speed locally and ships as a CLI and an MCP server, built from `packages/foxguard` in the 0security repository.
 
 ## Rule model: Rust core + bundled YAML + external YAML
 

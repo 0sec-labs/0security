@@ -12,17 +12,17 @@
 #   docker run --rm -it ghcr.io/0sec-labs/0-kali:latest bash
 
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS foxguard-builder
-# Foxguard is built from this repository (crates/foxguard), not downloaded. The
-# toolchain comes from rust-toolchain.toml through scripts/ensure-rust.sh, so the
+# Foxguard is built from this repository (packages/foxguard), not downloaded. The
+# toolchain comes from packages/foxguard/rust-toolchain.toml through scripts/ensure-rust.sh, so the
 # image, CI and the release binaries use the same compiler.
 ENV CARGO_BUILD_JOBS=2
 WORKDIR /build
-COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+COPY packages/foxguard/rust-toolchain.toml packages/foxguard/rust-toolchain.toml
 COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
 RUN bash scripts/ensure-rust.sh
-COPY crates/foxguard crates/foxguard
-RUN cargo build --locked --release -p foxguard --bin foxguard \
-    && install -D -m 0755 target/release/foxguard /out/foxguard
+COPY packages/foxguard packages/foxguard
+RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
+    && install -D -m 0755 packages/foxguard/target/release/foxguard /out/foxguard
 
 FROM kalilinux/kali-rolling
 
@@ -90,7 +90,7 @@ RUN apt-get update -qq && \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
-# Foxguard is built from crates/foxguard, as in the CLI image.
+# Foxguard is built from packages/foxguard, as in the CLI image.
 COPY --from=foxguard-builder /out/foxguard /usr/local/bin/foxguard
 
 # Create a non-root user for running pentesting commands

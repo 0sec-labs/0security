@@ -5,7 +5,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/rust-toolchain.toml")"
+channel="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/packages/foxguard/rust-toolchain.toml")"
 [ -n "$channel" ] || { echo "ensure-rust: no channel in rust-toolchain.toml" >&2; exit 1; }
 case "$channel" in [0-9]*.[0-9]*.[0-9]*) ;; *) echo "ensure-rust: rust-toolchain.toml must pin an exact version, found ${channel}" >&2; exit 1 ;; esac
 
@@ -30,4 +30,4 @@ if ! command -v rustup >/dev/null 2>&1; then
 fi
 rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy
 if [ -n "${GITHUB_PATH:-}" ]; then echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"; fi
-(cd "$root" && cargo --version && rustc --version)
+(cd "$root/packages/foxguard" && cargo --version && rustc --version)

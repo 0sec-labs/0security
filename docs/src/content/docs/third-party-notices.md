@@ -50,9 +50,9 @@ Logos and avatars are bundled with the app and served from the same origin. The 
 
 ## Foxguard
 
-The foxguard binary, built from `crates/foxguard`, is available under MIT OR Apache-2.0. It bundles tree-sitter grammars and Rust crates.
+The foxguard binary, built from `packages/foxguard`, is available under MIT OR Apache-2.0. It bundles tree-sitter grammars and Rust crates.
 
-The grammars are vendored in `crates/foxguard/vendor`. Each keeps its own MIT `LICENSE` file.
+The grammars are vendored in `packages/foxguard/vendor`. Each keeps its own MIT `LICENSE` file.
 
 | Grammar | Copyright | License |
 |---|---|---|
@@ -61,4 +61,4 @@ The grammars are vendored in `crates/foxguard/vendor`. Each keeps its own MIT `L
 | tree-sitter-javascript | Copyright (c) 2014 Max Brunsfeld | MIT |
 | tree-sitter-typescript (typescript and tsx) | Copyright (c) 2017 Max Brunsfeld | MIT |
 
-`crates/foxguard/THIRD-PARTY-LICENSES.md` lists every Rust crate built into the binary with its version, license and source. Regenerate it with `node scripts/generate-rust-notices.mjs` after a dependency change.
+`packages/foxguard/THIRD-PARTY-LICENSES.md` lists every Rust crate built into the binary with its version, license and source. Regenerate it with `node scripts/generate-rust-notices.mjs` after a dependency change.

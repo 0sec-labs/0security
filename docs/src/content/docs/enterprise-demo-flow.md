@@ -13,7 +13,7 @@ From a checkout of this repository, with `git`, `node`, `pnpm`, a Rust toolchain
 bash scripts/demo/enterprise-flow.sh --keep
 ```
 
-It builds the CLI from `packages/cli` and the scanner from `crates/foxguard` (through `scripts/build-foxguard.sh`), then works in a temporary folder with its own `HOME`, so nothing from your machine's findings or settings leaks in. `--keep` leaves the artifacts for you to open. `--workdir <empty folder>` chooses where. The released CLI does not have `findings rollup --since` or `findings upload` yet, so the script builds the CLI from the checkout; set `ZEROSEC_BIN` to use another build.
+It builds the CLI from `packages/cli` and the scanner from `packages/foxguard` (through `scripts/build-foxguard.sh`), then works in a temporary folder with its own `HOME`, so nothing from your machine's findings or settings leaks in. `--keep` leaves the artifacts for you to open. `--workdir <empty folder>` chooses where. The released CLI does not have `findings rollup --since` or `findings upload` yet, so the script builds the CLI from the checkout; set `ZEROSEC_BIN` to use another build.
 
 The only network use is fetching the pinned checkout from GitHub and the pinned SARIF schema from raw.githubusercontent.com.
 

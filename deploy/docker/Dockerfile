@@ -27,17 +27,17 @@
 
 # In-repo Foxguard scanner, built once and copied into the toolbox.
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS foxguard-builder
-# Foxguard is built from this repository (crates/foxguard), not downloaded. The
-# toolchain comes from rust-toolchain.toml through scripts/ensure-rust.sh, so the
+# Foxguard is built from this repository (packages/foxguard), not downloaded. The
+# toolchain comes from packages/foxguard/rust-toolchain.toml through scripts/ensure-rust.sh, so the
 # image, CI and the release binaries use the same compiler.
 ENV CARGO_BUILD_JOBS=2
 WORKDIR /build
-COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+COPY packages/foxguard/rust-toolchain.toml packages/foxguard/rust-toolchain.toml
 COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
 RUN bash scripts/ensure-rust.sh
-COPY crates/foxguard crates/foxguard
-RUN cargo build --locked --release -p foxguard --bin foxguard \
-    && install -D -m 0755 target/release/foxguard /out/foxguard
+COPY packages/foxguard packages/foxguard
+RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
+    && install -D -m 0755 packages/foxguard/target/release/foxguard /out/foxguard
 
 # Shared Node payload; the toolbox does not depend on application compilation.
 FROM node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-runtime
@@ -195,7 +195,7 @@ RUN set -eux; \
     chmod +x /usr/local/bin/azurehound; \
     rm -f /tmp/azurehound.zip
 
-# Foxguard — static scanner built from crates/foxguard (stage foxguard-builder).
+# Foxguard — static scanner built from packages/foxguard (stage foxguard-builder).
 COPY --from=foxguard-builder /out/foxguard /usr/local/bin/foxguard
 
 # Create the non-root runtime user and a writable work directory.

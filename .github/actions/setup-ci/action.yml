@@ -27,7 +27,7 @@ runs:
       with:
         name: foxguard-${{ github.run_id }}
         path: ${{ runner.temp }}/0-tools/bin
-    - name: Provide Foxguard (built from crates/foxguard)
+    - name: Provide Foxguard (built from packages/foxguard)
       shell: bash
       env:
         INSTALL_DIR: ${{ runner.temp }}/0-tools/bin

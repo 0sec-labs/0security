@@ -3,7 +3,7 @@
 Fast local security scanning for code, secrets, dependencies, and crypto risk.
 
 foxguard is the static analysis engine of [0security](https://github.com/0sec-labs/0security).
-It lives in this repository as `crates/foxguard`, and `0 scan` runs it first and hands
+It lives in this repository as `packages/foxguard`, and `0 scan` runs it first and hands
 its findings to the scan as leads. It also works on its own as a CLI and an MCP server.
 
 This directory is the one place where foxguard's scanner source, rules and tests are developed, and where its issues and pull requests are handled. The older repository [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) only keeps what lives outside the scanner for now (the GitHub App, the GitHub Action, the pre-commit hook, the VS Code extension and the standalone package publishing) and points here.
@@ -26,10 +26,11 @@ This directory is the one place where foxguard's scanner source, rules and tests
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 ```
 
-From a checkout (the Rust toolchain is pinned in the root `rust-toolchain.toml`):
+From a checkout (the Rust toolchain is pinned in `rust-toolchain.toml` next to this README):
 
 ```sh
-cargo build --release -p foxguard --bin foxguard   # target/release/foxguard
+cd packages/foxguard
+cargo build --release --bin foxguard   # target/release/foxguard
 ```
 
 Set `ZERO_FOXGUARD_PATH` to make `0 scan` use a specific binary. The MCP server is
@@ -215,7 +216,7 @@ Reproduce with `./benchmarks/run.sh`; results vary by machine. See [`benchmarks/
 
 ## Contributing
 
-Rules live in `rules/` and native rules in `src/rules/`. Run `cargo test -p foxguard` (a targeted `--test <name>` subset is fine locally; CI runs the full suite) and `cargo clippy -p foxguard --all-targets -- -D warnings`.
+Rules live in `rules/` and native rules in `src/rules/`. Run `cargo test` in `packages/foxguard` (a targeted `--test <name>` subset is fine locally; CI runs the full suite) and `cargo clippy --all-targets -- -D warnings`.
 
 ## License
 

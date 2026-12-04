@@ -38,7 +38,7 @@ const scratch = (p) => mkdtempSync(join(tmpdir(), `0-cmp-${p}-`));
 
 // ---- foxguard (ours, scanner only) ----------------------------------------------------------------------------------
 export function foxguardPath() {
-  return [process.env.ZERO_FOXGUARD_PATH, join(repoRoot, "target/foxguard-bin/foxguard"), join(repoRoot, "target/release/foxguard")].filter(Boolean).find((c) => existsSync(c));
+  return [process.env.ZERO_FOXGUARD_PATH, join(repoRoot, "target/foxguard-bin/foxguard"), join(repoRoot, "packages/foxguard/target/release/foxguard")].filter(Boolean).find((c) => existsSync(c));
 }
 
 const foxguard = {

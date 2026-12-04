@@ -1,7 +1,7 @@
 name: "0: Release"
 
 # Build the standalone `0` binary natively on each target OS, build the Foxguard
-# scanner from crates/foxguard next to it (same runner, same pinned toolchain),
+# scanner from packages/foxguard next to it (same runner, same pinned toolchain),
 # and publish all of them (+ checksums) to the GitHub Release. Native builds avoid `bun --compile`
 # cross-compilation, so native parser assets are verified for each platform.
 # Each binary is smoke-tested on its own runner
@@ -43,10 +43,7 @@ on:
       - "ci/scripts/0-ci-scan.sh"
       - "ci/scripts/0-ci-publish.sh"
       - "install.sh"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - "crates/foxguard/**"
+      - "packages/foxguard/**"
   schedule:
     - cron: "43 2 * * *"
   workflow_dispatch:
@@ -172,17 +169,17 @@ jobs:
           # install, first run and scan to the production project every time.
           ZERO_RELEASE_POSTHOG_KEY: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && secrets.ZERO_RELEASE_POSTHOG_KEY || '' }}
         run: bash scripts/bun-compile.sh "" "dist-bin/${{ matrix.asset }}"
-      - name: Build Foxguard from crates/foxguard
+      - name: Build Foxguard from packages/foxguard
         # The default scanner ships beside `0` as foxguard-<platform>, built from
-        # this commit with the toolchain pinned in rust-toolchain.toml.
+        # this commit with the toolchain pinned in packages/foxguard/rust-toolchain.toml.
         shell: bash
         run: |
           set -euo pipefail
           bash scripts/ensure-rust.sh
-          cargo build --release --locked -p foxguard --bin foxguard
+          (cd packages/foxguard && cargo build --release --locked --bin foxguard)
           ext=""; case "${{ matrix.asset }}" in *.exe) ext=".exe" ;; esac
           platform="${{ matrix.asset }}"; platform="${platform#0-}"
-          cp "target/release/foxguard${ext}" "dist-bin/foxguard-${platform}"
+          cp "packages/foxguard/target/release/foxguard${ext}" "dist-bin/foxguard-${platform}"
           "dist-bin/foxguard-${platform}" --version
       - name: Smoke the binary
         # Dashboard embed, host console worker, extension install and web setup.

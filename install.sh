@@ -233,7 +233,7 @@ else
 fi
 
 # Install the default static analyzer (Foxguard) next to `0`, so source reviews
-# do not require Node/npm. It is built from this repository's crates/foxguard by
+# do not require Node/npm. It is built from this repository's packages/foxguard by
 # the same release workflow as `0`, published as foxguard-<platform>, and listed
 # in the same checksums.txt, so the attestation and signature checks above cover
 # it. INSTALL_FOXGUARD=0 opts out for pre-provisioned hosts. A release or mirror
