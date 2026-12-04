@@ -148,6 +148,26 @@ describe("buildInventory", () => {
     const root = tree({ "a.js": "app.get('/a', h);\n", "b.js": "app.get('/b', h);\n" });
     expect(buildInventory(root, { only: new Set(["b.js"]) }).units.map(unit => unit.path)).toEqual(["b.js"]);
   });
+
+  it("reviews every changed file even when the change also lists it in a .gitignore", () => {
+    // Git keeps tracking a force-added file that .gitignore names, so a pull request can add code and an ignore
+    // rule for it in the same change. The rule is the change's own input: it must not hide the change from review.
+    const root = tree({
+      ".gitignore": "evil.js\nhidden/\n",
+      "src/.gitignore": "*\n",
+      "evil.js": "app.get('/run', h);\n",
+      "hidden/deep/a.js": "app.get('/a', h);\n",
+      "src/b.js": "app.get('/b', h);\n",
+      "untouched.js": "app.get('/u', h);\n",
+      "hidden/untouched.js": "app.get('/hu', h);\n",
+    });
+    const only = new Set([".gitignore", "src/.gitignore", "evil.js", "hidden/deep/a.js", "src/b.js"]);
+    const paths = buildInventory(root, { only }).units.flatMap(unit => unit.files ?? [unit.path]).sort();
+    expect(paths).toEqual(["evil.js", "hidden/deep/a.js", "src/b.js"]);
+    // A full scan still leaves ignored files out.
+    const full = buildInventory(root).units.flatMap(unit => unit.files ?? [unit.path]).sort();
+    expect(full).toEqual(["untouched.js"]);
+  });
 });
 
 describe("gitignore", () => {

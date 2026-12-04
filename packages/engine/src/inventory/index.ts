@@ -107,6 +107,11 @@ interface Candidate { path: string; size: number }
 
 function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" | "maxFileBytes">> & Pick<InventoryOptions, "only">, summary: InventorySummary): Candidate[] {
   const found: Candidate[] = [];
+  // A review of a change (`only`) is not narrowed by the folder's .gitignore: Git keeps tracking a force-added file
+  // that .gitignore names, so a change could add code together with an ignore rule for it and hide it from review.
+  // Changed files, and the folders that hold them, are kept whatever the ignore rules say. Full scans are unchanged.
+  const changedDirs = new Set<string>();
+  for (const path of options.only ?? []) for (let at = path.lastIndexOf("/"); at > 0; at = path.lastIndexOf("/", at - 1)) changedDirs.add(path.slice(0, at));
   const visit = (dir: string, rel: string, inherited: readonly IgnoreRule[]): void => {
     if (summary.skipped.walkLimit) return;
     let entries;
@@ -121,12 +126,12 @@ function walk(root: string, options: Required<Pick<InventoryOptions, "maxFiles" 
       const path = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) continue; // never follow a link out of the folder
       if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name) || isIgnored(rules, path, true)) continue;
+        if (SKIP_DIRS.has(entry.name) || (isIgnored(rules, path, true) && !changedDirs.has(path))) continue;
         visit(dir, path, rules);
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!isSourceFileName(entry.name) || SKIP_FILE.test(entry.name) || isIgnored(rules, path, false)) continue;
+      if (!isSourceFileName(entry.name) || SKIP_FILE.test(entry.name) || (isIgnored(rules, path, false) && !options.only?.has(path))) continue;
       if (options.only && !options.only.has(path)) continue;
       if (found.length >= options.maxFiles) { summary.skipped.walkLimit = true; return; }
       let size = 0;
