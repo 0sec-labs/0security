@@ -4,7 +4,7 @@
 // that reaches the run is copied field by field into short strings with control characters, angle brackets and backticks
 // removed, so the run sees data and never markup or instructions. Nothing here authorises anything: a payload only
 // LOCATES enabled triggers (repository, tag prefix, branch, check name); the trigger's own settings decide.
-import { isSafeGitRef, type SentinelCheckConfig, type SentinelReleaseConfig } from "@0/engine/shared";
+import { isSafeGitRef, type SentinelCheckConfig, type SentinelDeploymentStatusConfig, type SentinelReleaseConfig } from "@0/engine/shared";
 
 export const REPO_SHAPE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const SHA_SHAPE = /^[0-9a-f]{40}$/;
@@ -79,6 +79,12 @@ export function deploymentStatusEvent(input: { repo: string; id: number; state: 
     kind: "deployment-status", repo: input.repo, key: String(input.id), ...(environment ? { environment } : {}), state: input.state, ...(targetUrl ? { targetUrl } : {}), sha: input.sha,
     fields: compact({ event: "deployment status", repo: input.repo, environment, state: input.state, commit: input.sha, url: targetUrl }),
   };
+}
+
+export function matchesDeploymentStatus(config: SentinelDeploymentStatusConfig, event: GithubEvent): boolean {
+  if (event.kind !== "deployment-status" || event.repo.toLowerCase() !== config.repo.toLowerCase()) return false;
+  if (config.environment !== undefined && event.environment !== config.environment) return false;
+  return event.state !== undefined && (config.states as readonly string[]).includes(event.state);
 }
 
 export type ParsedGithubEvent = { ok: true; event: GithubEvent } | { ok: false; reason: string };

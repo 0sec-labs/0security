@@ -63,7 +63,7 @@ export const SentinelGithubPrConfigSchema = z.strictObject({
 });
 export type SentinelGithubPrConfig = z.output<typeof SentinelGithubPrConfigSchema>;
 
-export const DEPLOYMENT_STATES = ["success", "failure", "error", "inactive"] as const;
+export const DEPLOYMENT_STATES = ["success", "failure", "error", "inactive", "pending", "in_progress"] as const;
 export const SentinelDeploymentStatusConfigSchema = z.strictObject({
   repo: z.string().trim().regex(/^(?!\.{1,2}\/)[A-Za-z0-9_.-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/, "Use owner/name."),
   environment: z.string().trim().min(1).max(100).optional(),
@@ -180,12 +180,17 @@ export const SentinelTriggerCreateSchema = z.strictObject({
   check: SentinelCheckConfigSchema.optional(),
   webhook: SentinelWebhookConfigSchema.optional(),
   bitbucket: SentinelBitbucketPrConfigSchema.optional(),
+  deploymentStatus: SentinelDeploymentStatusConfigSchema.optional(),
   /** Most this trigger may spend per UTC day or month, in USD. Absent or null: no limit. */
   dailyBudgetUsd: budgetCapSchema.nullable().optional(),
   monthlyBudgetUsd: budgetCapSchema.nullable().optional(),
   runBudgetUsd: z.number().finite().min(0.01).max(100).optional(),
   runModel: z.object({ providerId: z.string().trim().min(1).max(128), model: z.string().trim().min(1).max(256), reasoning: z.string().trim().min(1).max(32).optional() }).strict().optional(),
   enabled: z.boolean().default(false),
+}).superRefine((value, ctx) => {
+  if (value.kind === "deployment-status" && !value.deploymentStatus) {
+    ctx.addIssue({ code: "custom", path: ["deploymentStatus"], message: "deploymentStatus config is required when kind is deployment-status." });
+  }
 });
 export type SentinelTriggerCreate = z.output<typeof SentinelTriggerCreateSchema>;
 
@@ -202,6 +207,7 @@ export interface SentinelTrigger {
   github?: SentinelGithubPrConfig;
   release?: SentinelReleaseConfig;
   check?: SentinelCheckConfig;
+  deploymentStatus?: SentinelDeploymentStatusConfig;
   webhook?: SentinelWebhookConfig;
   bitbucket?: SentinelBitbucketPrConfig;
   enabled: boolean;
