@@ -62,7 +62,7 @@ const messages: NativeMessage[] = [{ role: "user", content: [{ type: "text", tex
 beforeEach(() => {
   requests = [];
   for (const key of Object.keys(process.env)) {
-    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|AWS_|BEDROCK_)/.test(key)) vi.stubEnv(key, undefined);
+    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|GMI_|AWS_|BEDROCK_)/.test(key)) vi.stubEnv(key, undefined);
   }
   vi.stubEnv("ZERO_CODEX_AUTH_JSON_PATH", "/nonexistent/0-test/auth.json");
 });

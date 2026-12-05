@@ -106,6 +106,7 @@ describe("PROVIDERS", () => {
         "chatgpt-codex",
         "chatgpt-plan",
         "deepseek",
+        "gmi",
         "kimi",
         "openai",
         "opencode",
@@ -132,6 +133,22 @@ describe("Together AI provider", () => {
     expect(isProviderConfigured("together", { TOGETHER_API_KEY: "   " })).toBe(false);
     expect(isProviderConfigured("together", { OPENAI_API_KEY: "synthetic-other-key", XAI_API_KEY: "synthetic-other-key" })).toBe(false);
     expect(isProviderConfigured("openai", { TOGETHER_API_KEY: "synthetic-together-key" })).toBe(false);
+  });
+});
+
+describe("GMI Cloud provider", () => {
+  it("is an API-key provider read from GMI_API_KEY, with an actionable hint", () => {
+    const gmi = PROVIDERS.find((provider) => provider.id === "gmi");
+    expect(gmi).toMatchObject({ label: "GMI Cloud", methods: ["api-key"], auth: "api-key", envVars: ["GMI_API_KEY"] });
+    expect(gmi?.hint).toContain("GMI_API_KEY");
+    expect(gmi?.hint).toContain("GMI_BASE_URL");
+  });
+
+  it("is configured only by its own non-blank key", () => {
+    expect(isProviderConfigured("gmi", { GMI_API_KEY: "synthetic-gmi-key" })).toBe(true);
+    expect(isProviderConfigured("gmi", { GMI_API_KEY: "   " })).toBe(false);
+    expect(isProviderConfigured("gmi", { OPENAI_API_KEY: "synthetic-other-key", TOGETHER_API_KEY: "synthetic-other-key" })).toBe(false);
+    expect(isProviderConfigured("openai", { GMI_API_KEY: "synthetic-gmi-key" })).toBe(false);
   });
 });
 

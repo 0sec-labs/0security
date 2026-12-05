@@ -156,7 +156,7 @@ export function endpointFromGatewayUrl(raw: string): { ok: true; value: EgressEn
  * base-URL env vars. Reads only the supplied env object (never workspace files).
  */
 export function operatorGatewayUrl(env: Readonly<Record<string, string | undefined>> = process.env): string | null {
-  for (const key of ["ZERO_EGRESS_GATEWAY", "OPENAI_BASE_URL", "AZURE_OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENROUTER_BASE_URL", "OPENCODE_BASE_URL", "DEEPSEEK_BASE_URL", "XAI_BASE_URL", "TOGETHER_BASE_URL", "Z_AI_BASE_URL", "KIMI_BASE_URL", "QWEN_BASE_URL"]) {
+  for (const key of ["ZERO_EGRESS_GATEWAY", "OPENAI_BASE_URL", "AZURE_OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "OPENROUTER_BASE_URL", "OPENCODE_BASE_URL", "DEEPSEEK_BASE_URL", "XAI_BASE_URL", "TOGETHER_BASE_URL", "GMI_BASE_URL", "Z_AI_BASE_URL", "KIMI_BASE_URL", "QWEN_BASE_URL"]) {
     const v = env[key]?.trim();
     if (v) return v;
   }

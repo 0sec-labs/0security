@@ -8,7 +8,7 @@ import { REMOVED_PROVIDER_IDS } from "../state/provider-status.js";
 const BASE_URL_VARS: Readonly<Record<string, string>> = {
   deepseek: "DEEPSEEK_BASE_URL", anthropic: "ANTHROPIC_BASE_URL", azure: "AZURE_OPENAI_BASE_URL",
   openai: "OPENAI_BASE_URL", "z-ai": "Z_AI_BASE_URL", kimi: "KIMI_BASE_URL", qwen: "QWEN_BASE_URL",
-  bedrock: "BEDROCK_BASE_URL", xai: "XAI_BASE_URL", opencode: "OPENCODE_BASE_URL", together: "TOGETHER_BASE_URL",
+  bedrock: "BEDROCK_BASE_URL", xai: "XAI_BASE_URL", opencode: "OPENCODE_BASE_URL", together: "TOGETHER_BASE_URL", gmi: "GMI_BASE_URL",
 };
 export function connectionBaseUrlVar(providerId: string): string | undefined { return BASE_URL_VARS[providerId]; }
 interface ConnectionConfig { baseUrl?: string; model?: string; region?: string }

@@ -1,6 +1,6 @@
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
-import { BEDROCK_DEFAULT_MODEL, AZURE_FOUNDRY_DEPLOYMENT_IDS, TOGETHER_DEFAULT_MODEL, togetherBaseUrl, CODEX_API_ENDPOINT, CODEX_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL, isRemovedProvider, KIMI_DEFAULT_BASE_URL, KIMI_DEFAULT_MODEL, OPENCODE_DEFAULT_BASE_URL, OPENCODE_DEFAULT_MODEL, QWEN_DEFAULT_BASE_URL, QWEN_DEFAULT_MODEL, QWEN_TOKEN_PLAN_DEEPSEEK_MODEL, XAI_DEFAULT_BASE_URL, XAI_DEFAULT_MODEL, ZAI_DEFAULT_BASE_URL, ZAI_DEFAULT_MODEL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
+import { BEDROCK_DEFAULT_MODEL, AZURE_FOUNDRY_DEPLOYMENT_IDS, TOGETHER_DEFAULT_MODEL, togetherBaseUrl, GMI_DEFAULT_MODEL, gmiBaseUrl, CODEX_API_ENDPOINT, CODEX_DEFAULT_MODEL, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MODEL, DEFAULT_ANTHROPIC_MODEL, DEFAULT_OPENAI_MODEL, DEFAULT_OPENROUTER_MODEL, isRemovedProvider, KIMI_DEFAULT_BASE_URL, KIMI_DEFAULT_MODEL, OPENCODE_DEFAULT_BASE_URL, OPENCODE_DEFAULT_MODEL, QWEN_DEFAULT_BASE_URL, QWEN_DEFAULT_MODEL, QWEN_TOKEN_PLAN_DEEPSEEK_MODEL, XAI_DEFAULT_BASE_URL, XAI_DEFAULT_MODEL, ZAI_DEFAULT_BASE_URL, ZAI_DEFAULT_MODEL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { resolveFailoverProvider } from "./fallback.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
 import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled } from "./azure-entra.js";
@@ -50,6 +50,8 @@ export function providerForModel(model: string | undefined, env: Readonly<NodeJS
   // Together is explicit-prefix only: its `<org>/<model>` ids would otherwise
   // be claimed by the qwen / z-ai / deepseek family matches below.
   if (m.startsWith("together/")) return env.TOGETHER_API_KEY?.trim() ? "together" : undefined;
+  // GMI is explicit-prefix only for the same org/model collision reason.
+  if (m.startsWith("gmi/")) return env.GMI_API_KEY?.trim() ? "gmi" : undefined;
   if (m.startsWith("openrouter/")) return env.OPENROUTER_API_KEY ? "openrouter" : undefined;
   // GLM / Z.ai.
   if (m.startsWith("glm-") || m.startsWith("z-ai/") || m.includes("glm")) {
@@ -91,7 +93,7 @@ export const DEFAULT_PROVIDER_MODELS: Record<ApiProvider, string | undefined> = 
   openai: DEFAULT_OPENAI_MODEL, azure: undefined, deepseek: DEEPSEEK_DEFAULT_MODEL,
   "chatgpt-plan": undefined, "chatgpt-codex": CODEX_DEFAULT_MODEL, "z-ai": ZAI_DEFAULT_MODEL,
   kimi: KIMI_DEFAULT_MODEL, qwen: QWEN_DEFAULT_MODEL, xai: XAI_DEFAULT_MODEL,
-  together: TOGETHER_DEFAULT_MODEL, opencode: OPENCODE_DEFAULT_MODEL, bedrock: BEDROCK_DEFAULT_MODEL,
+  together: TOGETHER_DEFAULT_MODEL, gmi: GMI_DEFAULT_MODEL, opencode: OPENCODE_DEFAULT_MODEL, bedrock: BEDROCK_DEFAULT_MODEL,
 };
 
 /**
@@ -174,6 +176,17 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     }
     if (!configApiKey && !env.TOGETHER_API_KEY?.trim()) {
       throw new Error("Together model requires TOGETHER_API_KEY credentials. Connect Together AI in Connections.");
+    }
+  }
+  if (preferredModel && /^gmi\//i.test(preferredModel)) {
+    if (pinnedProviderRaw && pinnedProviderRaw !== "gmi") {
+      throw new Error("GMI model IDs require the GMI Cloud provider; choose the GMI Cloud connection.");
+    }
+    if (configApiKey && !pinnedProviderRaw) {
+      throw new Error("GMI model IDs with RuntimeConfig.apiKey require an explicit GMI Cloud provider.");
+    }
+    if (!configApiKey && !env.GMI_API_KEY?.trim()) {
+      throw new Error("GMI model requires GMI_API_KEY credentials. Connect GMI Cloud in Connections.");
     }
   }
   if (pinnedProviderRaw) {
@@ -275,6 +288,9 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     case "together":
       return { provider: "together", apiKey: env.TOGETHER_API_KEY as string,
         baseUrl: togetherBaseUrl(env), defaultModel: TOGETHER_DEFAULT_MODEL, wireApi: "chat_completions" };
+    case "gmi":
+      return { provider: "gmi", apiKey: env.GMI_API_KEY as string,
+        baseUrl: gmiBaseUrl(env), defaultModel: GMI_DEFAULT_MODEL, wireApi: "chat_completions" };
     case "opencode":
       return { provider: "opencode", apiKey: env.OPENCODE_API_KEY as string,
         baseUrl: env.OPENCODE_BASE_URL ?? OPENCODE_DEFAULT_BASE_URL, defaultModel: OPENCODE_DEFAULT_MODEL, wireApi: opencodeWireApiForModel(preferredModel) };
@@ -471,7 +487,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     };
   }
 
-  // Together AI — the very last ambient fallback, after Anthropic. It was added
+  // Together AI — late ambient fallback, after Anthropic. It was added
   // after the other providers, so a shell that exports TOGETHER_API_KEY next to
   // an existing provider key must keep resolving to that provider; Together is
   // then reached through ZERO_SELECTED_PROVIDER=together, the Connections
@@ -480,6 +496,13 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
     return { provider: "together", apiKey: env.TOGETHER_API_KEY,
       baseUrl: togetherBaseUrl(env),
       defaultModel: TOGETHER_DEFAULT_MODEL, wireApi: "chat_completions" };
+  }
+
+  // GMI Cloud — last ambient fallback, after Together, for the same reason.
+  if (env.GMI_API_KEY?.trim()) {
+    return { provider: "gmi", apiKey: env.GMI_API_KEY,
+      baseUrl: gmiBaseUrl(env),
+      defaultModel: GMI_DEFAULT_MODEL, wireApi: "chat_completions" };
   }
 
   // No key found — default to Anthropic (will fail at runtime with helpful message)

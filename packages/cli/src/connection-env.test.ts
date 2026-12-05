@@ -19,6 +19,17 @@ it("restores a saved Together key and its exact endpoint together without mutati
   expect(savedConnectionEnvPatch({ TOGETHER_API_KEY: "explicit-key", TOGETHER_BASE_URL: "https://explicit.fixture/api/v1" }, home)).toEqual({});
 });
 
+it("restores a saved GMI Cloud key and its exact endpoint together without mutating the caller", () => {
+  const home = mkdtempSync(join(tmpdir(), "0-connection-env-gmi-")); homes.push(home);
+  saveCredentials({ gmi: "synthetic-saved-gmi-key" }, home);
+  saveConnectionConfig("gmi", { baseUrl: "https://saved.gmi.fixture/api/v1" }, home);
+  const env = {};
+  expect(savedConnectionEnvPatch(env, home)).toEqual({ GMI_API_KEY: "synthetic-saved-gmi-key", GMI_BASE_URL: "https://saved.gmi.fixture/api/v1" });
+  expect(env).toEqual({});
+  expect(savedConnectionEnvPatch({ GMI_API_KEY: "explicit-key", GMI_BASE_URL: "https://explicit.fixture/api/v1" }, home)).toEqual({});
+});
+
+
 it("keeps removed-provider credentials and settings on disk across saves, without restoring them to the environment", () => {
   const home = mkdtempSync(join(tmpdir(), "0-connection-env-removed-")); homes.push(home);
   const dir = join(home, ".0"); mkdirSync(dir, { recursive: true });

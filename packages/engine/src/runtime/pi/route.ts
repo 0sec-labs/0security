@@ -124,7 +124,7 @@ function buildRouteInner(provider: ApiProvider | "google", conn: { apiKey: strin
       ? { zeroProvider: provider, piProvider: "openai", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS.openai! }
       : { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS["openai-compat"]! };
   }
-  // deepseek / xai / together / others speaking chat-completions with a key.
+  // deepseek / xai / together / gmi / others speaking chat-completions with a key.
   return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS["openai-compat"]! };
 }
 
