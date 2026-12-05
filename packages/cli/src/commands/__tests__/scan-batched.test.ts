@@ -310,7 +310,7 @@ describe("batched scan", () => {
   it("rejects bad batch options and resume on nothing", async () => {
     const dir = app(2);
     const db = join(temp(), "db.sqlite");
-    for (const [extra, message] of [[{ batches: "sometimes" }, /--batches must be/], [{ batchSize: "0" }, /--batch-size/], [{ concurrency: "17" }, /--concurrency must be a whole number from 1 to 8; set ZERO_SCAN_MAX_CONCURRENCY/], [{ batches: "on", passes: "2" }, /--passes cannot/], [{ force: true }, /--force only applies/], [{ resume: "latest", diff: "main" }, /drop --diff/]] as const) {
+    for (const [extra, message] of [[{ batches: "sometimes" }, /--batches must be/], [{ batchSize: "0" }, /--batch-size/], [{ concurrency: "17" }, /--concurrency must be a whole number from 1 to 8; set ZERO_SCAN_MAX_CONCURRENCY/], [{ batches: "on", passes: "2" }, /--passes cannot/], [{ force: true }, /--force only applies/], [{ resume: "latest", diff: "main" }, /drop --diff/], [{ workers: "0" }, /--workers must be a whole number from 1 to 16/], [{ workers: "17" }, /--workers must be a whole number from 1 to 16/], [{ workers: "abc" }, /--workers must be a whole number/], [{ serveLedger: true, batches: "off" }, /--serve-ledger and --workers need a batched scan/], [{ workers: "2", passes: "2" }, /--serve-ledger and --workers cannot be combined with --passes/]] as const) {
       const h = harness(db);
       await runScan(dir, opts(db, extra), h.deps);
       expect(h.err.join("\n")).toMatch(message);
@@ -320,6 +320,27 @@ describe("batched scan", () => {
     const none = harness(db);
     await runScan(dir, opts(db, { resume: "latest" }), none.deps);
     expect(none.err.join("\n")).toMatch(/No batched scan of .* to resume/);
+  });
+
+  it("drains a batched scan through the ledger coordinator with --workers", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(dir, opts(db, { workers: "3", serveLedger: true }), h.deps);
+    expect(h.err.join("\n")).toMatch(/serving the ledger with 3 workers/);
+    expect(h.created.length).toBeGreaterThan(1);
+    const json = report(h);
+    expect(json.coverage.complete).toBe(true);
+    expect(json.status).toBe("complete");
+  });
+
+  it("keeps the default path when --workers is absent", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(dir, opts(db), h.deps);
+    expect(h.err.join("\n")).not.toMatch(/serving the ledger/);
+    expect(report(h).coverage.complete).toBe(true);
   });
 
   it("exits 0 with --allow-partial, still says partial, and exits 1 by --fail-on", async () => {
