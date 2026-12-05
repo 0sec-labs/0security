@@ -119,7 +119,8 @@ export function withLimits(file: string, args: readonly string[], limits: Resolv
 /** The file and arguments that run `argv` inside the policy on `backend`. */
 export function sandboxedCommand(backend: SandboxBackend, policy: ResolvedSandbox, argv: readonly string[], cwd: string, backendPath?: string): { file: string; args: string[] } {
   if (backend === "windows") {
-    return { file: backendPath ?? "powershell.exe", args: windowsSandboxArgs(policy, argv, { cwd }) };
+    const defaultPs = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    return { file: backendPath ?? defaultPs, args: windowsSandboxArgs(policy, argv, { cwd }) };
   }
   const inner = backend === "seatbelt"
     ? { file: backendPath ?? "/usr/bin/sandbox-exec", args: [...seatbeltArgs(seatbeltProfile(policy)), ...argv] }
@@ -169,6 +170,11 @@ const NODE_WIDENING_FLAG = /^["']?--(?:allow[-_]|no[-_](?:experimental[-_])?perm
 const LOADER_ENV = /^(?:LD_|DYLD_)/i;
 
 const resolveProgram = (name: string, pathEnv: string): string => (name.includes("/") ? name : whichIn(name, pathEnv) ?? name);
+
+/** True when a sandbox declaration asks for something the Windows Job Object cannot enforce: network, programs, or process. */
+function policyNetworkNeedsEnforcement(decl: SandboxDecl): boolean {
+  return networkEnabled(decl.network) || decl.process || decl.programs.length > 0;
+}
 const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
 
 export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): SandboxPlan {
@@ -195,6 +201,15 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   if (m.mode === "off") return allowlistAsked ? noEnforcer("ZERO_SANDBOX=off applies no sandbox") : { kind: "unsandboxed", status: "sandbox: not applied (ZERO_SANDBOX=off)" };
   if (!req.decl && m.mode === "auto") return allowlistAsked ? noEnforcer("the extension has no sandbox block, so nothing would enforce it") : { kind: "unsandboxed", status: `sandbox: not applied (${req.label} declares no sandbox block; set ZERO_SANDBOX=require to sandbox it with the strict defaults)` };
   const detected = options.status ?? detectSandbox(undefined, env);
+  // Windows Job Object enforces kill-on-close, ActiveProcessLimit=1, and memory limits only.
+  // It does NOT enforce network filtering, filesystem ACLs, or declared programs.
+  // ZERO_SANDBOX=require must refuse on Windows when the policy needs any of those.
+  if (detected.backend === "windows" && m.mode === "require") {
+    const needsUnenforced = policyNetworkNeedsEnforcement(req.decl ?? DEFAULT_DECL);
+    if (needsUnenforced) {
+      return { kind: "refused", error: `ZERO_SANDBOX=require but Windows sandbox cannot enforce network filtering, filesystem ACLs, or declared programs. Refusing instead of running with a weaker sandbox. Set ZERO_SANDBOX=auto or narrow the sandbox declaration.` };
+    }
+  }
   if (allowlistAsked && detected.backend !== "bwrap") return noEnforcer(detected.backend === "seatbelt" ? "macOS Seatbelt only supports network on or off; the allowlist needs Linux bubblewrap with a network namespace" : `no sandbox backend is available (${detected.reason}); node's permission layer cannot enforce a host list`);
   const pathEnv = req.env.PATH ?? process.env.PATH ?? "";
   const rawProgram = resolveProgram(req.argv[0] ?? "", pathEnv);
@@ -238,7 +253,7 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   if (!resolved.ok) { cleanup(); return { kind: "refused", error: `cannot sandbox ${req.label}: ${resolved.error}` }; }
   const policy = resolved.value;
   const cwd = usesWorkspace && policy.workspace ? policy.workspace : policy.extensionDir;
-  const backendPath = detected.backend === "seatbelt" ? detected.seatbelt.path : detected.bwrap.path;
+  const backendPath = detected.backend === "seatbelt" ? detected.seatbelt.path : detected.backend === "windows" ? detected.windows?.path ?? undefined : detected.bwrap.path;
   let argv = [program, ...programArgs];
   let nodeNote = "";
   if (nodeSupport?.supported) {

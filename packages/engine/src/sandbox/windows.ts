@@ -14,19 +14,24 @@ import type { ResolvedSandbox } from "./policy.js";
 export function windowsSandboxArgs(
   policy: ResolvedSandbox,
   argv: readonly string[],
-  _options: { cwd?: string } = {},
+  options: { cwd?: string } = {},
 ): string[] {
   const restrictChildren = !policy.process && policy.programs.length === 0;
   const memoryBytes = policy.limits.memoryMb ? policy.limits.memoryMb * 1024 * 1024 : 0;
   const argvB64 = Buffer.from(JSON.stringify(argv), "utf8").toString("base64");
+  const scratchB64 = Buffer.from(policy.scratchDir, "utf8").toString("base64");
+  const cwdB64 = Buffer.from(options.cwd ?? "", "utf8").toString("base64");
 
   const ps = [
     "$ErrorActionPreference = 'Stop'",
-    `$env:TEMP = ${JSON.stringify(policy.scratchDir)}`,
-    `$env:TMP = ${JSON.stringify(policy.scratchDir)}`,
     "$raw = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[0]))",
     "$argv = ConvertFrom-Json -InputObject $raw",
     "if (-not $argv -or $argv.Count -lt 1) { exit 1 }",
+    "$scratch = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[1]))",
+    "$env:TEMP = $scratch",
+    "$env:TMP = $scratch",
+    "$cwd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[2]))",
+    "if ($cwd -eq '') { $cwd = $null }",
     "$code = @'",
     "using System;",
     "using System.Runtime.InteropServices;",
@@ -77,6 +82,8 @@ export function windowsSandboxArgs(
     "  public static extern bool TerminateProcess(IntPtr hProcess, uint uExitCode);",
     "  [DllImport(\"kernel32.dll\", SetLastError = true)]",
     "  public static extern bool CloseHandle(IntPtr hObject);",
+    "  [DllImport(\"kernel32.dll\", SetLastError = true)]",
+    "  public static extern IntPtr GetStdHandle(int nStdHandle);",
     "}",
     "'@",
     "Add-Type -TypeDefinition $code",
@@ -107,9 +114,13 @@ export function windowsSandboxArgs(
     "if (-not $ok) { [void][ZeroJob]::CloseHandle($job); exit 1 }",
     "$si = New-Object ZeroJob+STARTUPINFOW",
     "$si.cb = [System.Runtime.InteropServices.Marshal]::SizeOf($si)",
+    "$si.dwFlags = 0x100",
+    "$si.hStdInput = [ZeroJob]::GetStdHandle(-10)",
+    "$si.hStdOutput = [ZeroJob]::GetStdHandle(-11)",
+    "$si.hStdError = [ZeroJob]::GetStdHandle(-12)",
     "$pi = New-Object ZeroJob+PROCESS_INFORMATION",
     "$sbCmd = New-Object System.Text.StringBuilder($cmdLine)",
-    "$started = [ZeroJob]::CreateProcessW($null, $sbCmd, [IntPtr]::Zero, [IntPtr]::Zero, $true, [uint32]0x4, [IntPtr]::Zero, $null, [ref]$si, [ref]$pi)",
+    "$started = [ZeroJob]::CreateProcessW($null, $sbCmd, [IntPtr]::Zero, [IntPtr]::Zero, $true, [uint32]0x4, [IntPtr]::Zero, $cwd, [ref]$si, [ref]$pi)",
     "if (-not $started) { [void][ZeroJob]::CloseHandle($job); exit 1 }",
     "$assigned = [ZeroJob]::AssignProcessToJobObject($job, $pi.hProcess)",
     "if (-not $assigned) { [void][ZeroJob]::TerminateProcess($pi.hProcess, 1); [void][ZeroJob]::CloseHandle($pi.hThread); [void][ZeroJob]::CloseHandle($pi.hProcess); [void][ZeroJob]::CloseHandle($job); exit 1 }",
@@ -121,8 +132,9 @@ export function windowsSandboxArgs(
     "[void][ZeroJob]::CloseHandle($pi.hThread)",
     "[void][ZeroJob]::CloseHandle($pi.hProcess)",
     "[void][ZeroJob]::CloseHandle($job)",
-    "exit $exitCode",
+    "$safeExit = if ($exitCode -band [uint32]0x80000000) { [int]([uint32]$exitCode - 0x80000000) - 2147483648 } else { [int]$exitCode }",
+    "[Environment]::Exit($safeExit)",
   ].join("\n");
 
-  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64];
+  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64, scratchB64, cwdB64];
 }

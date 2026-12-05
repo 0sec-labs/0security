@@ -16,7 +16,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps rust netns"
+KEYS="code engine docs docker deps rust netns windows"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -52,6 +52,9 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/engine/src/sandbox/*|packages/engine/src/plugins/extensions/*|scripts/ci-netns-live.sh) netns=true ;;
+  esac
+  case "$f" in
+    packages/engine/src/sandbox/windows.ts|packages/engine/src/sandbox/backend.ts|packages/engine/src/sandbox/policy.ts|packages/engine/src/plugins/extensions/__tests__/windows-sandbox.test.ts|packages/engine/src/sandbox/__tests__/*) windows=true ;;
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;
