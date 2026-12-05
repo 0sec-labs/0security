@@ -117,6 +117,16 @@ test("run loop: a stalled scan is recorded as stalled with its spend, then retri
   assert.equal(ledgerTotal(o.ledger), 2.5);
 });
 
+test("run loop: a scan whose spend cannot be read is charged its whole budget, never zero", async () => {
+  const { o, k } = setup({ mode: "stall-always" });
+  // the fake --coverage prints no usable spend
+  const noSpend = (await import("node:fs")).readFileSync(o.cli, "utf8").replace(/spentUsd:[^}]*\}/, "spentUsd:null}");
+  writeFileSync(o.cli, noSpend);
+  const [rec] = await runAll({ ...o, repeat: 1, retries: 0 }, deps(k));
+  assert.equal(rec.attempts[0].costSource, "budget-upper-bound");
+  assert.equal(ledgerTotal(o.ledger), 5);
+});
+
 test("run loop: a scan that stalls twice ends as stalled, is not valid, and its spend is still in the ledger", async () => {
   const { o, k } = setup({ mode: "stall-always", stallSpend: 0.75 });
   const [rec] = await runAll({ ...o, repeat: 1 }, deps(k));

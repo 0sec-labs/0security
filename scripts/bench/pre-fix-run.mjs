@@ -103,11 +103,14 @@ async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tie
   if (!check.ok || (arm === "A" && worst <= 0)) return { skipped: true, reason: check.reason || "no budget left", workdir: base };
   log(`start ${arm} ${key.fixture} rep ${rep} attempt ${attempt}: --budget ${arm === "C" ? "n/a" : worst} (ledger $${ledgerTotal(o.ledger).toFixed(4)}), ${copy.files} files copied, scope ${readScope(key).length}`);
   const tail = [];
-  const sup = await superviseScan({ command: process.execPath, args: [o.cli, ...args], env, cwd: repoRoot, stallMs: o.stallMinutes * 60_000, hardMs: (o.timeout + 180) * 1000, deadlineAt, onLine: (line) => { tail.push(line); if (tail.length > 60) tail.shift(); if (/inventory|Source files|batch.*(reviewed|not reviewed)|Spent \$/i.test(line)) log(`  ${key.fixture}/${arm}${rep}: ${line.slice(0, 200)}`); } });
+  let loggedSpend = 0; // the largest "$x spent" any output line named: a floor for a scan whose own ledger cannot be read
+  const sup = await superviseScan({ command: process.execPath, args: [o.cli, ...args], env, cwd: repoRoot, stallMs: o.stallMinutes * 60_000, hardMs: (o.timeout + 180) * 1000, deadlineAt, onLine: (line) => { for (const m of line.matchAll(/\$(\d+(?:\.\d+)?) spent so far|Spent \$(\d+(?:\.\d+)?)/g)) loggedSpend = Math.max(loggedSpend, Number(m[1] ?? m[2])); tail.push(line); if (tail.length > 60) tail.shift(); if (/inventory|Source files|batch.*(reviewed|not reviewed)|Spent \$/i.test(line)) log(`  ${key.fixture}/${arm}${rep}: ${line.slice(0, 200)}`); } });
   let report;
   try { report = JSON.parse(readFileSync(outFile, "utf8")); } catch { /* killed or failed before it wrote a report */ }
   const fromLedger = arm === "C" ? 0 : spentFromLedger(o.cli, folder, env);
-  const costUsd = report?.costUsd ?? fromLedger ?? 0;
+  // Spend is never guessed down: when neither the report nor the scan's ledger says, the scan is charged its whole --budget.
+  const costUsd = arm === "C" ? 0 : report?.costUsd ?? fromLedger ?? Math.max(loggedSpend, worst);
+  const costSource = arm === "C" ? "none" : report?.costUsd !== undefined ? "report" : fromLedger !== null ? "scan-ledger" : "budget-upper-bound";
   if (arm === "A") appendLedger(o.ledger, costUsd, `${arm} ${key.fixture} rep${rep} attempt${attempt} ${sup.status}${report ? ` ${report.status}` : " no-report"}`);
   const raw = report?.findings ?? [];
   const findings = raw.map((f) => { const category = classify({ category: f.category, title: f.title }).category; return { id: f.id, title: f.title, severity: f.severity, category, location: f.location, families: [...familiesOf({ ...f, category, families: undefined })] }; });
@@ -115,7 +118,7 @@ async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tie
   // A run is valid (counts in the medians) when it ended with a report; "timed_out" and "budget" reports are partial but real.
   const valid = Boolean(report) && sup.status === "exited";
   const score = scoreRun(key, findings);
-  return { arm, app: key.fixture, repeat: rep, attempt, status, valid, seconds: sup.seconds, costUsd, costSource: report?.costUsd !== undefined ? "report" : fromLedger !== null ? "scan-ledger" : "unknown", coverage: report?.coverage?.statement ?? null, error: report?.error ?? null, exit: sup.code, copy, score, findings, tail: tail.slice(-12), workdir: base, ...scoreFlat(score) };
+  return { arm, app: key.fixture, repeat: rep, attempt, status, valid, seconds: sup.seconds, costUsd, costSource, coverage: report?.coverage?.statement ?? null, error: report?.error ?? null, exit: sup.code, copy, score, findings, tail: tail.slice(-12), workdir: base, ...scoreFlat(score) };
 }
 const scoreFlat = (s) => ({ foundIds: s.foundIds, recall: s.recall, precision: s.precision, f2: s.f2 });
 
