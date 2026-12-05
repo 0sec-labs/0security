@@ -325,3 +325,11 @@ it("maps the Models.dev togetherai provider to together and registers its metere
   expect(models).toMatchObject([{ id: "synthetic-org/Together-Model-9B", provider: "together", input: 0.17, output: 0.25, cachedInput: 0.03, contextTokens: 262144 }]);
   expect(getRates("together/synthetic-org/Together-Model-9B")).toMatchObject({ input: 0.17, output: 0.25, cachedInput: 0.03 });
 });
+
+it("maps the Models.dev gmicloud provider to gmi and registers its metered rates", () => {
+  const models = normalizeModelsDev({ gmicloud: { models: {
+    "synthetic-org/Gmi-Model-9B": { cost: { input: 0.091, output: 0.182, cache_read: 0.0182 }, limit: { context: 1048575 } },
+  } } });
+  expect(models).toMatchObject([{ id: "synthetic-org/Gmi-Model-9B", provider: "gmi", input: 0.091, output: 0.182, cachedInput: 0.0182, contextTokens: 1048575 }]);
+  expect(getRates("gmi/synthetic-org/Gmi-Model-9B")).toMatchObject({ input: 0.091, output: 0.182, cachedInput: 0.0182 });
+});

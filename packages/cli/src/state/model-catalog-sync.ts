@@ -59,11 +59,12 @@ const CATALOG_PROVIDER_IDS: Readonly<Record<string, string>> = {
   "kimi-code-plan-cn": "kimi",
   zai: "z-ai",
   togetherai: "together",
+  gmicloud: "gmi",
 };
 /** Provider ids (as models.dev or an old cache names them) whose backends were removed. */
 const REMOVED_CATALOG_PROVIDERS: ReadonlySet<string> = new Set(["github-copilot", "copilot", "cline", "cline-pass"]);
 export const METERED_CATALOG_PROVIDERS: Readonly<Record<string, true>> = {
-  anthropic: true, openai: true, deepseek: true, openrouter: true, xai: true, opencode: true, together: true,
+  anthropic: true, openai: true, deepseek: true, openrouter: true, xai: true, opencode: true, together: true, gmi: true,
 };
 
 function catalogId(value: unknown): value is string {

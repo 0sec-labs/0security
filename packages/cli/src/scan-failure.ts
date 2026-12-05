@@ -111,7 +111,7 @@ const LABEL: Record<FailureCause, string> = {
 
 const TRANSIENT: ReadonlySet<FailureCause> = new Set(["provider_connection", "provider_timeout", "provider_rate_limit", "provider_server", "host_session"]);
 
-const PROVIDER_NAMES = ["OpenAI", "Anthropic", "OpenRouter", "Google", "Gemini", "Azure", "Mistral", "Groq", "xAI", "DeepSeek", "Together", "Fireworks", "Bedrock", "Vertex", "Cohere", "Perplexity"];
+const PROVIDER_NAMES = ["OpenAI", "Anthropic", "OpenRouter", "Google", "Gemini", "Azure", "Mistral", "Groq", "xAI", "DeepSeek", "Together", "GMI", "Fireworks", "Bedrock", "Vertex", "Cohere", "Perplexity"];
 /** The provider an error text names, spelled as in PROVIDER_NAMES; undefined when it names none. */
 function providerNameOf(text: string): string | undefined {
   return PROVIDER_NAMES.find(name => new RegExp(`\\b${name}\\b`, "i").test(text));

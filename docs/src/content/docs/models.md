@@ -36,6 +36,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 | xAI Grok | `XAI_API_KEY` |
 | OpenCode Zen | `OPENCODE_API_KEY` (`OPENCODE_BASE_URL` to change the endpoint) |
 | Together AI | `TOGETHER_API_KEY` ([details](#together-ai)) |
+| GMI Cloud | `GMI_API_KEY` ([details](#gmi-cloud)) |
 | Amazon Bedrock | AWS credential chain, pinned with `ZERO_SELECTED_PROVIDER=bedrock` ([details](#amazon-bedrock)) |
 
 Check what 0 found:
@@ -265,6 +266,21 @@ env ZERO_SELECTED_PROVIDER=together ZERO_MODEL=openai/gpt-oss-120b \
 
 0 removes the `together/` prefix before the request. The default model is `openai/gpt-oss-120b`. The picker lists chat models with published prices. Set `TOGETHER_MODEL_LIST=all` to list every chat model your key can see. Unlisted IDs, including dedicated endpoints, still work with `--model`.
 
+### GMI Cloud
+
+Connect **GMI Cloud** or export `GMI_API_KEY`. The default endpoint is `https://api.gmi-serving.com/v1`. Set `GMI_BASE_URL` to change it.
+
+GMI model IDs look like other providers' IDs (`Qwen/...`, `deepseek-ai/...`), so 0 never routes to GMI by model name. Select it explicitly:
+
+```bash
+env ZERO_SELECTED_PROVIDER=gmi ZERO_MODEL=deepseek-ai/DeepSeek-V4-Flash \
+  0 -p "Review ./authorized-repo"
+# or, with no provider pin:
+0security -p "Review ./authorized-repo" --model gmi/deepseek-ai/DeepSeek-V4-Flash
+```
+
+0 removes the `gmi/` prefix before the request. The default model is `deepseek-ai/DeepSeek-V4-Flash`. Unlisted IDs still work with `--model`. Published prices come from the [models.dev](https://models.dev/api.json) `gmicloud` catalog when sync runs.
+
 ### Alibaba Qwen
 
 Set `QWEN_API_KEY` and `QWEN_BASE_URL` for the product and region shown in your account. QwenCloud, Model Studio, Coding Plan and Token Plan keys are not interchangeable, and 0 does not infer the region. Qwen OAuth is discontinued upstream.
@@ -288,7 +304,7 @@ Every `scan` prints a line near its start that names what the shell running it r
 
 ### Pin a provider
 
-`ZERO_SELECTED_PROVIDER` accepts `openrouter`, `anthropic`, `openai`, `azure`, `deepseek`, `chatgpt-codex`, `z-ai`, `kimi`, `qwen`, `xai`, `opencode`, `together` and `bedrock`.
+`ZERO_SELECTED_PROVIDER` accepts `openrouter`, `anthropic`, `openai`, `azure`, `deepseek`, `chatgpt-codex`, `z-ai`, `kimi`, `qwen`, `xai`, `opencode`, `together`, `gmi` and `bedrock`.
 
 ```bash
 env ZERO_SELECTED_PROVIDER=deepseek ZERO_MODEL=deepseek-flash \
@@ -302,6 +318,7 @@ Pin a provider when you need a predictable bill, especially with Azure deploymen
 | Model ID | Provider |
 | --- | --- |
 | `together/<org>/<model>` | Together AI (prefix removed) |
+| `gmi/<org>/<model>` | GMI Cloud (prefix removed) |
 | `openrouter/*` | OpenRouter |
 | `glm-*`, `z-ai/*`, IDs containing `glm` | Z.ai GLM |
 | `qwen*` | Alibaba Qwen |
@@ -329,6 +346,7 @@ A match without that provider's key falls through to ambient priority. These rul
 10. OpenCode Zen
 11. Anthropic
 12. Together AI
+13. GMI Cloud
 
 An explicit `--api-key` without a pin picks by shape. `sk-or-` selects OpenRouter, `sk-ant-` selects Anthropic, and anything else selects OpenAI-compatible access. Prefer environment variables, because command-line secrets end up in shell history and process lists.
 
