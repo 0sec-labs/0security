@@ -16,7 +16,7 @@ COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
 RUN bash scripts/ensure-rust.sh
 COPY packages/foxguard packages/foxguard
 RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
-    && install -D -m 0755 packages/foxguard/target/release/foxguard /out/foxguard
+    && install -D -m 0755 target/release/foxguard /out/foxguard
 RUN printf '%s\n' '{"source":"packages/foxguard","policyVersions":["v1","v2"]}' > /out/foxguard-source.json
 RUN mkdir /tmp/foxguard-policy-smoke \
     && printf 'pr_security_policy:\n  version: v2\n  scope: diff\n' > /tmp/foxguard-policy-smoke/.foxguard.yml \

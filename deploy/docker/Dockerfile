@@ -37,7 +37,7 @@ COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
 RUN bash scripts/ensure-rust.sh
 COPY packages/foxguard packages/foxguard
 RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
-    && install -D -m 0755 packages/foxguard/target/release/foxguard /out/foxguard
+    && install -D -m 0755 target/release/foxguard /out/foxguard
 
 # Shared Node payload; the toolbox does not depend on application compilation.
 FROM node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-runtime
