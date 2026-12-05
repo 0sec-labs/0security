@@ -8,6 +8,16 @@ export const RELEASES_URL = "https://github.com/0sec-labs/0security/releases";
 
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.48.1",
+    date: "2026-12-05",
+    title: "The Linux scanner runs on Ubuntu 22.04, Debian 12 and Amazon Linux 2023",
+    summary: "The foxguard scanner in v0.48.0 needed a newer C library than those systems have, so it could not start there. This patch fixes it, and install.sh no longer reports success when the scanner cannot start.",
+    highlights: [
+      { icon: "Bug", title: "Scanner runs on common Linux systems", text: "The x86_64 and arm64 Linux scanner is now built against an older C library and runs on glibc 2.34 or newer: Ubuntu 22.04, Debian 12 and Amazon Linux 2023. Before publishing, the release starts it and scans a fixture in Ubuntu 22.04, Debian 12, Amazon Linux 2023 and Ubuntu 24.04 containers." },
+      { icon: "ShieldCheck", title: "install.sh says when the scanner cannot start", text: "After installing the scanner, install.sh now starts it. If it cannot run, the installer prints the real error, removes the file, points to the container image and exits with an error. INSTALL_FOXGUARD=0 still installs 0security without it." },
+    ],
+  },
+  {
     version: "0.48.0",
     date: "2026-12-03",
     title: "One privacy switch, scans that finish, and live checks",

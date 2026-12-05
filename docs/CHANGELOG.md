@@ -12,7 +12,6 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
-
 ## [0.48.1] - 2026-12-05
 
 ### Fixed
