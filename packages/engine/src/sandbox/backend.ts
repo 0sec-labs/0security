@@ -19,9 +19,10 @@ import { createEgressNetns, egressDefaultOff, endpointsFromHosts, formatResolved
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
+import { windowsSandboxArgs } from "./windows.js";
 
 export type SandboxMode = "auto" | "require" | "off";
-export type SandboxBackend = "seatbelt" | "bwrap";
+export type SandboxBackend = "seatbelt" | "bwrap" | "windows";
 
 export function sandboxMode(env: Readonly<Record<string, string | undefined>> = process.env): { ok: true; mode: SandboxMode } | { ok: false; error: string } {
   const raw = env.ZERO_SANDBOX?.trim().toLowerCase();
@@ -33,7 +34,7 @@ export function sandboxMode(env: Readonly<Record<string, string | undefined>> = 
 export interface ToolStatus { present: boolean; path?: string; usable?: boolean; detail: string }
 export interface SandboxStatus {
   platform: NodeJS.Platform;
-  seatbelt: ToolStatus; bwrap: ToolStatus; docker: ToolStatus;
+  seatbelt: ToolStatus; bwrap: ToolStatus; windows?: ToolStatus; docker: ToolStatus;
   /** The backend a run would use here, or null with the reason. */
   backend: SandboxBackend | null;
   reason: string;
@@ -81,11 +82,19 @@ export function detectSandbox(host?: DetectHost, env: Readonly<Record<string, st
     const r = truth ? h.probe(bwrapPath, ["--ro-bind", "/", "/", "--unshare-all", "--cap-drop", "ALL", "--proc", "/proc", "--dev", "/dev", truth]) : { ok: false, detail: "no true binary to probe with" };
     bwrap = { present: true, path: bwrapPath, usable: r.ok, detail: r.ok ? "works" : `present but not usable here (bwrap needs unprivileged user namespaces and a /proc mount): ${r.detail}` };
   }
+  let windows = missing(h.platform === "win32" ? "Windows: powershell.exe not found" : "Windows only");
+  const psPath = h.platform === "win32"
+    ? (whichIn("powershell.exe", h.pathEnv, h.exists) ?? (h.exists("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe") ? "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" : null))
+    : null;
+  if (psPath) {
+    const r = h.probe(psPath, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
+    windows = { present: true, path: psPath, usable: r.ok, detail: r.ok ? "works (Win32 Job Object: kill-on-close, process and memory limits)" : `Windows: powershell.exe present but not usable here: ${r.detail}` };
+  }
   const dockerPath = whichIn("docker", h.pathEnv, h.exists);
   const docker: ToolStatus = dockerPath ? { present: true, path: dockerPath, detail: "found (0 does not use it for extensions)" } : missing("docker not found");
-  const backend: SandboxBackend | null = seatbelt.usable ? "seatbelt" : bwrap.usable ? "bwrap" : null;
-  const reason = backend ? "" : h.platform === "win32" ? "Windows has no supported sandbox backend" : h.platform === "darwin" ? seatbelt.detail : h.platform === "linux" ? bwrap.detail : `no sandbox backend for ${h.platform}`;
-  const status: SandboxStatus = { platform: h.platform, seatbelt, bwrap, docker, backend, reason };
+  const backend: SandboxBackend | null = seatbelt.usable ? "seatbelt" : bwrap.usable ? "bwrap" : windows.usable ? "windows" : null;
+  const reason = backend ? "" : h.platform === "win32" ? windows.detail : h.platform === "darwin" ? seatbelt.detail : h.platform === "linux" ? bwrap.detail : `no sandbox backend for ${h.platform}`;
+  const status: SandboxStatus = { platform: h.platform, seatbelt, bwrap, windows, docker, backend, reason };
   if (!host) cached = status;
   return status;
 }
@@ -109,6 +118,10 @@ export function withLimits(file: string, args: readonly string[], limits: Resolv
 
 /** The file and arguments that run `argv` inside the policy on `backend`. */
 export function sandboxedCommand(backend: SandboxBackend, policy: ResolvedSandbox, argv: readonly string[], cwd: string, backendPath?: string): { file: string; args: string[] } {
+  if (backend === "windows") {
+    const defaultPs = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    return { file: backendPath ?? defaultPs, args: windowsSandboxArgs(policy, argv, { cwd }) };
+  }
   const inner = backend === "seatbelt"
     ? { file: backendPath ?? "/usr/bin/sandbox-exec", args: [...seatbeltArgs(seatbeltProfile(policy)), ...argv] }
     : { file: backendPath ?? "bwrap", args: [...bwrapArgs(policy, { cwd }), ...argv] };
@@ -157,6 +170,11 @@ const NODE_WIDENING_FLAG = /^["']?--(?:allow[-_]|no[-_](?:experimental[-_])?perm
 const LOADER_ENV = /^(?:LD_|DYLD_)/i;
 
 const resolveProgram = (name: string, pathEnv: string): string => (name.includes("/") ? name : whichIn(name, pathEnv) ?? name);
+
+/** True when a sandbox declaration asks for something the Windows Job Object cannot enforce: network, programs, or process. */
+function policyNetworkNeedsEnforcement(decl: SandboxDecl): boolean {
+  return decl.network === false || decl.process || decl.programs.length > 0;
+}
 const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
 
 export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): SandboxPlan {
@@ -183,6 +201,21 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   if (m.mode === "off") return allowlistAsked ? noEnforcer("ZERO_SANDBOX=off applies no sandbox") : { kind: "unsandboxed", status: "sandbox: not applied (ZERO_SANDBOX=off)" };
   if (!req.decl && m.mode === "auto") return allowlistAsked ? noEnforcer("the extension has no sandbox block, so nothing would enforce it") : { kind: "unsandboxed", status: `sandbox: not applied (${req.label} declares no sandbox block; set ZERO_SANDBOX=require to sandbox it with the strict defaults)` };
   const detected = options.status ?? detectSandbox(undefined, env);
+  // Windows Job Object enforces kill-on-close, ActiveProcessLimit=1, and memory limits only.
+  // It does NOT enforce network filtering, filesystem ACLs, or declared programs.
+  // ZERO_SANDBOX=require must refuse on Windows when the policy needs any of those.
+  if (detected.backend === "windows" && m.mode === "require") {
+    const needsUnenforced = policyNetworkNeedsEnforcement(req.decl ?? DEFAULT_DECL);
+    if (needsUnenforced) {
+      return { kind: "refused", error: `ZERO_SANDBOX=require but Windows sandbox cannot enforce network filtering, filesystem ACLs, or declared programs. Refusing instead of running with a weaker sandbox. Set ZERO_SANDBOX=auto or narrow the sandbox declaration.` };
+    }
+  }
+  // The Windows Job Object enforces kill-on-close, ActiveProcessLimit=1, and memory limits only.
+  // It cannot enforce which programs a sandboxed process may start, so a declared `programs` list
+  // would be unenforced: refuse instead of running with a weaker sandbox.
+  if (detected.backend === "windows" && (req.decl ?? DEFAULT_DECL).programs.length > 0) {
+    return { kind: "refused", error: `cannot start ${req.label}: it declares programs it may start, but the Windows Job Object cannot enforce program restrictions. Refusing instead of running with an unenforced program list.` };
+  }
   if (allowlistAsked && detected.backend !== "bwrap") return noEnforcer(detected.backend === "seatbelt" ? "macOS Seatbelt only supports network on or off; the allowlist needs Linux bubblewrap with a network namespace" : `no sandbox backend is available (${detected.reason}); node's permission layer cannot enforce a host list`);
   const pathEnv = req.env.PATH ?? process.env.PATH ?? "";
   const rawProgram = resolveProgram(req.argv[0] ?? "", pathEnv);
@@ -226,7 +259,7 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
   if (!resolved.ok) { cleanup(); return { kind: "refused", error: `cannot sandbox ${req.label}: ${resolved.error}` }; }
   const policy = resolved.value;
   const cwd = usesWorkspace && policy.workspace ? policy.workspace : policy.extensionDir;
-  const backendPath = detected.backend === "seatbelt" ? detected.seatbelt.path : detected.bwrap.path;
+  const backendPath = detected.backend === "seatbelt" ? detected.seatbelt.path : detected.backend === "windows" ? detected.windows?.path ?? undefined : detected.bwrap.path;
   let argv = [program, ...programArgs];
   let nodeNote = "";
   if (nodeSupport?.supported) {

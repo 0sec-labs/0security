@@ -199,6 +199,10 @@ export const DEFAULT_DECL: SandboxDecl = { network: false, process: false, progr
 
 /** A short description for the per-run status line. */
 export function describeSandbox(backend: string, s: ResolvedSandbox): string {
+  if (backend === "windows") {
+    const parts = ["kill-on-close", ...(!s.process && s.programs.length === 0 ? ["ActiveProcessLimit=1"] : []), ...(s.limits.memoryMb ? [`memory ${s.limits.memoryMb}MB`] : [])];
+    return `windows, Job Object (${parts.join(", ")}; no network or fs ACLs, programs not enforced)`;
+  }
   const net = s.allowHosts ? `allowlist ${s.allowHosts.join(",") || "(deny all)"}` : s.network ? "ON" : "off";
   const extra = [s.readPaths.length ? `${s.readPaths.length} extra read path${s.readPaths.length === 1 ? "" : "s"}` : "", s.writePaths.length ? `${s.writePaths.length} extra write path${s.writePaths.length === 1 ? "" : "s"}` : ""].filter(Boolean);
   return `${backend}, network ${net}, programs ${s.process ? "system folders" : s.programs.length ? `interpreters + ${s.programs.join(", ")}` : "interpreters only"}, writes to a scratch folder${s.writePaths.length ? " and declared paths" : " only"}${extra.length ? `, ${extra.join(", ")}` : ""}`;
