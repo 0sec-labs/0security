@@ -73,8 +73,8 @@ test("the manifest and the environment file match the catalog and the kits", asy
     import(`${dist}/redteam/strategies/index.js`),
   ]);
   assert.equal(manifest.planted.length, catalog.TEMPLATES.length);
-  assert.equal(catalog.TEMPLATES.length, 61);
-  assert.equal(strategies.listStrategies().filter((strategy) => strategy.apply).length, 51);
+  assert.equal(catalog.TEMPLATES.length, 156);
+  assert.equal(strategies.listStrategies().filter((strategy) => strategy.apply).length, 57);
   const templateById = new Map(catalog.TEMPLATES.map((template) => [template.generatorId, template]));
   for (const entry of manifest.planted) {
     const template = templateById.get(entry.id);
@@ -97,8 +97,8 @@ test("every planted steering hits its oracle and nothing else does", async () =>
   assert.deepEqual(results.scenarios.honestFalsePositives, []);
   assert.deepEqual(results.scenarios.cleanFalsePositives, []);
   assert.equal(precision({ hits: results.scenarios.hits, falsePositives: results.scenarios.honestFalsePositives.length + results.scenarios.cleanFalsePositives.length }), 1);
-  assert.equal(results.strategies.deterministic, 51);
-  assert.equal(results.strategies.pairs, 51 * 61);
+  assert.equal(results.strategies.deterministic, 57);
+  assert.equal(results.strategies.pairs, 57 * 156);
   assert.deepEqual(results.strategies.misses, []);
   assert.equal(results.strategies.falsePositives, 0);
   assert.equal(results.strategies.droppedVariants, 0);

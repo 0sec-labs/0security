@@ -233,7 +233,7 @@ fn field_access_is_a_constant_only_when_it_resolves_to_a_fixed_static_final_fiel
         .filter(|(_, l)| l.contains("// FLAG"))
         .map(|(i, _)| (i + 1) as u64)
         .collect();
-    assert_eq!(expected.len(), 5);
+    assert_eq!(expected.len(), 6);
     let f = scan(vulnerable);
     assert_eq!(lines(&f, "java/no-path-traversal"), expected, "{f:?}");
     let f = scan("safe_java_field_access_constants.java");

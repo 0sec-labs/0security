@@ -58,11 +58,23 @@ class XssSafe {
         response.getWriter().println(encodeIt(request.getParameter("name")));
     }
 
-    // A project-local encoder with an encoder name, whatever its receiver.
-    void projectEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+    // Library encoders reached through their package, an import or an ESAPI chain.
+    void qualifiedLibraryEncoders(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String bar = request.getParameter("name");
-        response.getWriter().println("Item: '" + org.example.helpers.Utils.encodeForHTML(bar) + "'");
-        response.getWriter().println(org.example.helpers.Utils.escapeHtml(bar));
+        response.getWriter().println(org.apache.commons.text.StringEscapeUtils.escapeHtml4(bar));
+        response.getWriter().println(org.owasp.esapi.ESAPI.encoder().encodeForHTML(bar));
+        response.getWriter().println(Encode.forHtml(bar));
+    }
+
+    // A same-file class whose encoder name hides a real encoder is judged by its body.
+    void qualifiedOwnClass(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(RealEsc.escapeHtml(request.getParameter("name")));
+    }
+
+    static class RealEsc {
+        static String escapeHtml(String s) {
+            return HtmlUtils.htmlEscape(s);
+        }
     }
 
     // A helper that ignores its argument returns a constant.
@@ -145,5 +157,29 @@ class XssSafe {
 
     private String htmlEscape(String s) {
         return HtmlUtils.htmlEscape(s);
+    }
+
+    // A really private helper with an annotation is still read and trusted.
+    void annotatedPrivateEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(escapeHtml3(request.getParameter("name")));
+    }
+
+    @SuppressWarnings("unused")
+    private String escapeHtml3(String s) {
+        return HtmlUtils.htmlEscape(s);
+    }
+
+    private StringEscapeUtils escaper;
+
+    // No same-named binding in the method: the encoder-typed field vouches for the call.
+    void encoderFieldWithoutBinding(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(escaper.escapeHtml4(request.getParameter("name")));
+    }
+
+    // A proved in-scope binding of an encoder type resolves to its own type.
+    void provenEncoderBinding(HttpServletRequest request, HttpServletResponse response, Object o) throws Exception {
+        if (o instanceof StringEscapeUtils escaper) {
+            response.getWriter().println(escaper.escapeHtml4(request.getParameter("name")));
+        }
     }
 }

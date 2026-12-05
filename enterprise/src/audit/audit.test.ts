@@ -2,7 +2,7 @@
 // Offline. The signing key is generated in memory; no private key is stored anywhere.
 import { generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AUDIT_FEATURES, auditExportRefusal, auditProofRefusal, auditPruneRefusal, siemPushRefusal } from "./index.js";
+import { AUDIT_FEATURES, auditAnchorRefusal, auditExportRefusal, auditProofRefusal, auditPruneRefusal, siemPushRefusal } from "./index.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 const pair = generateKeyPairSync("ed25519");
@@ -84,5 +84,14 @@ describe("audit export and SIEM push gates", () => {
     const forged = env(both).ZERO_LICENSE.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
     expect(siemPushRefusal({ ZERO_LICENSE: forged }, at(-10), KEYS)).not.toBeNull();
     expect(auditExportRefusal({ ZERO_LICENSE: "nonsense" }, at(-10), KEYS)).not.toBeNull();
+  });
+});
+
+describe("audit-anchor gate", () => {
+  it("allows with the entitlement, also after expiry, and refuses without it", () => {
+    expect(auditAnchorRefusal(env(["audit-anchor"]), at(-10), KEYS)).toBeNull();
+    expect(auditAnchorRefusal(env(["audit-anchor"]), at(60), KEYS)).toBeNull();
+    expect(auditAnchorRefusal({}, at(-10), KEYS)).toMatch(/^Audit timestamp anchoring needs an enterprise license.*https:\/\/0\.security\/enterprise\//);
+    expect(auditAnchorRefusal(env(["audit-export", "audit-chain"]), at(-10), KEYS)).toMatch(/does not include audit timestamp anchoring/);
   });
 });

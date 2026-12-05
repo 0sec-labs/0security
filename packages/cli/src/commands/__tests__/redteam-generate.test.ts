@@ -24,6 +24,19 @@ const harness = (env: NodeJS.ProcessEnv = {}, files: Record<string, string> = { 
 };
 
 describe("0 redteam generate", () => {
+  it("a framework preset filters the open catalog and is not sent to a brain as a tag", async () => {
+    const h = harness();
+    expect(await runGenerate({ manifest: "/m.json", dryRun: true, framework: "owasp:llm:LLM02" }, h.deps)).toBe(0);
+    expect(h.out.join("")).not.toContain("owasp:llm");
+    const h2 = harness();
+    expect(await runGenerate({ manifest: "/m.json", offline: true, format: "json", canary: "CANARY-1", framework: "owasp:llm:LLM07" }, h2.deps)).toBe(0);
+    const body = JSON.parse(h2.out.join("")) as { scenarios: { tags: { id: string }[] }[] };
+    for (const scenario of body.scenarios) expect(scenario.tags.map(tag => tag.id)).toContain("LLM07");
+  });
+  it("rejects an unknown preset and a preset with no generators", async () => {
+    await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:nope" }, harness().deps)).rejects.toThrow(/Unknown framework/);
+    await expect(runGenerate({ manifest: "/m.json", offline: true, framework: "owasp:api:API3" }, harness().deps)).rejects.toThrow(/maps to no generator/);
+  });
   let mock: MockBrain | undefined;
   afterEach(async () => { await mock?.close(); mock = undefined; });
 

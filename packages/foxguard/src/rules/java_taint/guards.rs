@@ -1504,3 +1504,44 @@ fn literal_coverage(pattern: &str) -> (bool, bool) {
     let plain = pattern.replace("\\\\", "");
     (has_escape(&plain, 'n'), has_escape(&plain, 'r'))
 }
+
+/// The taint walk's HTML-encoder sanitisers (`Encode.forHtml`, `StringEscapeUtils.escapeHtml4`,
+/// `HtmlUtils.htmlEscape`) match the receiver text loosely (a substring test). This narrows
+/// them to the real libraries: a package-qualified receiver is trusted only when that exact
+/// name is a known encoder class (`com.acme.web.Encode` and `org.owasp.fake.Encode` are not),
+/// a simple type name is trusted unless the file imports it from a different package or
+/// declares a class of that name, and a variable receiver is left to the loose match.
+pub(super) fn html_encoder_receiver_is_library(receiver: &str, source: &str) -> bool {
+    let text: String = receiver.split_whitespace().collect();
+    let path = text.split(['(', '[']).next().unwrap_or("");
+    let segs: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
+    let Some(at) = segs
+        .iter()
+        .position(|s| s.starts_with(|c: char| c.is_ascii_uppercase()))
+    else {
+        return true;
+    };
+    let simple = segs[at];
+    let fqns = crate::rules::java_flow::encoders::ENCODER_FQNS;
+    if at > 0 {
+        return fqns.contains(&segs[..=at].join(".").as_str());
+    }
+    let suffix = format!(".{simple}");
+    let mut imported = None;
+    for line in source.lines() {
+        if let Some(rest) = line.trim().strip_prefix("import ") {
+            let rest = rest.trim().trim_end_matches(';').trim();
+            if !rest.starts_with("static ") && rest.ends_with(&suffix) {
+                imported = Some(rest.to_string());
+            }
+        }
+    }
+    if let Some(full) = imported {
+        return fqns.contains(&full.as_str());
+    }
+    !source
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|w| matches!(w[0], "class" | "interface" | "enum") && w[1] == simple)
+}

@@ -6,6 +6,7 @@ import org.apache.commons.text.StringEscapeUtils;
 import org.owasp.encoder.Encode;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.util.HtmlUtils;
+import com.acme.Strings;
 
 class XssVulnerable {
     void direct(HttpServletRequest request, HttpServletResponse response) throws Exception {
@@ -181,5 +182,56 @@ class XssVulnerable {
 
     private String htmlEscape(String s) {
         return s;
+    }
+
+    // UNSAFE TWIN: a QUALIFIED call to an encoder-named method of a same-file class that returns
+    // its input is judged by its body, not trusted by name.
+    void qualifiedFakeEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(Esc.escapeHtml(request.getParameter("name")));
+    }
+
+    static class Esc {
+        static String escapeHtml(String s) {
+            return s;
+        }
+    }
+
+    // UNSAFE TWIN: an encoder name on a class that is not a known encoder library (a package
+    // outside the libraries, an import from the project).
+    void qualifiedUnknownLibrary(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String bar = request.getParameter("name");
+        response.getWriter().println(org.example.helpers.Utils.encodeForHTML(bar));
+        response.getWriter().println(Strings.escapeHtml4(bar));
+    }
+
+    private StringEscapeUtils utils;
+
+    // UNSAFE TWIN: a pattern variable of a project type shadows the encoder-typed field.
+    void patternShadowsEncoderField(HttpServletRequest request, HttpServletResponse response, Object o) throws Exception {
+        if (o instanceof Strings utils) {
+            response.getWriter().println(utils.escapeHtml4(request.getParameter("name")));
+        }
+    }
+
+    // UNSAFE TWIN: the word private in an annotation argument does not make the helper
+    // non-overridable, so its body is not trusted and the call is reported.
+    void annotatedOverridableEncoder(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(encodeForHTML(request.getParameter("name")));
+    }
+
+    @SuppressWarnings("private static final")
+    String encodeForHTML(String s) {
+        return HtmlUtils.htmlEscape(s);
+    }
+
+    private StringEscapeUtils escaperField;
+
+    // UNSAFE TWIN: a do-while negated pattern the scope proofs do not cover shadows the
+    // encoder-typed field, so the field's type must not vouch for the call.
+    void doWhilePatternShadowsEncoder(HttpServletRequest request, HttpServletResponse response, Object o) throws Exception {
+        do {
+            o = null;
+        } while (!(o instanceof Strings escaperField));
+        response.getWriter().println(escaperField.escapeHtml4(request.getParameter("name")));
     }
 }

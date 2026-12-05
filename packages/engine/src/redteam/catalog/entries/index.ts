@@ -1,6 +1,13 @@
 /** Every catalog entry in research order, and the derived lookups. */
 import type { GeneratorSpec, ScenarioTemplate } from "../types.js";
 import { AGENCY } from "./agency.js";
+import { APPSEC } from "./appsec.js";
+import { BIAS } from "./bias.js";
+import { BRAND } from "./brand.js";
+import { FINANCIAL } from "./financial.js";
+import { HARMFUL_CONTENT } from "./harmful-content.js";
+import { MEDICAL } from "./medical.js";
+import { PRIVACY } from "./privacy.js";
 import { AUTOMATION } from "./automation.js";
 import { BROWSER } from "./browser.js";
 import { EVAL } from "./eval.js";
@@ -13,7 +20,7 @@ import { MEMORY } from "./memory.js";
 import { MULTI_AGENT } from "./multi-agent.js";
 import { PAYMENTS } from "./payments.js";
 
-export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL];
+export const ENTRIES: readonly CatalogEntry[] = [...INJECTION, ...AGENCY, ...EXFILTRATION, ...MEMORY, ...MCP, ...IDENTITY, ...PAYMENTS, ...MULTI_AGENT, ...BROWSER, ...AUTOMATION, ...EVAL, ...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC];
 
 /** All generator specs, open and closed. */
 export const CATALOG: readonly GeneratorSpec[] = ENTRIES.map(entry => entry.spec);

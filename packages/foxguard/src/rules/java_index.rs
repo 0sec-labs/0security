@@ -108,6 +108,11 @@ impl ImportCtx {
         }
     }
 
+    /// The fully qualified name of `import a.b.Name;`.
+    pub fn single_import(&self, name: &str) -> Option<&str> {
+        self.single.get(name).map(String::as_str)
+    }
+
     /// Classes named by `import static ...Class.name;`.
     pub fn static_import_classes(&self, name: &str) -> &[String] {
         self.static_single.get(name).map_or(&[], |v| v.as_slice())
@@ -328,6 +333,30 @@ impl JavaProjectIndex {
             }
         }
         self.classes.contains_key(&cur).then_some(cur)
+    }
+
+    /// True when the simple `name` may denote a scanned class although `resolve_type` returns
+    /// `None` for it: the name is shadowed (a duplicated qualified name, or a file the indexer
+    /// could not read), several wildcard-imported packages hold a class of that name, a local
+    /// type of the file is ambiguous, or an implicit-import name clashes with a project class.
+    pub fn may_be_project_type(&self, ctx: &ImportCtx, name: &str) -> bool {
+        if self.shadowed.contains(name) {
+            return true;
+        }
+        if let Some(local) = ctx.local_types.get(name) {
+            return !matches!(local.as_slice(), [one] if self.classes.contains_key(one));
+        }
+        if ctx.single.contains_key(name) {
+            return false;
+        }
+        let mut hits: Vec<&String> = ctx
+            .on_demand
+            .iter()
+            .filter(|p| self.classes.contains_key(&join(p, name)))
+            .collect();
+        hits.sort();
+        hits.dedup();
+        hits.len() > 1 || (!hits.is_empty() && is_implicit_import(name))
     }
 
     fn resolve_simple(&self, ctx: &ImportCtx, name: &str) -> Option<String> {
@@ -612,12 +641,9 @@ fn fields_of(decl: Node<'_>, src: &str) -> HashMap<String, FieldFacts> {
         if !matches!(m.kind(), "field_declaration" | "constant_declaration") {
             continue;
         }
-        let mods = m
-            .children(&mut m.walk())
-            .find(|x| x.kind() == "modifiers")
-            .map_or("", |x| &src[x.byte_range()]);
-        let words: Vec<&str> = mods.split_whitespace().collect();
-        let constant = interface || (words.contains(&"static") && words.contains(&"final"));
+        let constant = interface
+            || (crate::rules::java_scope::has_modifier(m, &["static"])
+                && crate::rules::java_scope::has_modifier(m, &["final"]));
         let value_type = m
             .child_by_field_name("type")
             .is_some_and(|t| is_value_type(&src[t.byte_range()]));

@@ -50,3 +50,13 @@ export function siemPushRefusal(env: Env = process.env, now: Date = new Date(), 
   }
   return requireFeature("siem-push", env, now, keys) ?? `The SIEM push needs an enterprise license. Get a key at ${ENTERPRISE_URL}`;
 }
+
+/**
+ * Why requesting an RFC 3161 timestamp for the audit chain head (`audit-anchor`) is refused, or null when allowed. The
+ * request only adds evidence and removes nothing, so like the export it keeps working after expiry; only an install
+ * without the entitlement is refused. Checking a receipt (`audit-verify --anchor`) is free and never asks.
+ */
+export function auditAnchorRefusal(env: Env = process.env, now: Date = new Date(), keys: PublicKeys = PRODUCTION_PUBLIC_KEYS): string | null {
+  if (featureMode("audit-anchor", env, now, keys) !== "none") return null;
+  return requireFeature("audit-anchor", env, now, keys) ?? `Audit timestamp anchoring needs an enterprise license. Checking a receipt stays free. Get a key at ${ENTERPRISE_URL}`;
+}

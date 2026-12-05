@@ -8,14 +8,14 @@
 //   (b) a file of kind (a) imports it and it handles request data: auth, permissions, files, URLs, regular expressions,
 //       code execution, recurrence rules, tokens (at least SINK_MIN sink keywords), or
 //   (c) it renders untrusted data in the browser: {@html}, innerHTML, link href, markdown or document preview.
-// Candidates are ranked by (route count + sink keyword count), ties by path, and cut at fixed caps. No hand picks.
+// Candidates are ranked by (route count + sink keyword count), ties by path, and cut at one fixed cap per group (GROUP_CAP, scope rule v2). No hand picks.
 import { fileURLToPath } from "node:url";
 import { isMain } from "../lib.mjs";
-import { count, emit, parseSelectArgs, read, topN, walk } from "./select-lib.mjs";
+import { GROUP_CAP, count, emit, parseSelectArgs, read, topN, walk } from "./select-lib.mjs";
 
-export const RULE = "open-webui-v1 (routes + request-handling helpers + browser renderers; caps 40 backend, 20 frontend)";
-export const BACKEND_CAP = 40;
-export const FRONTEND_CAP = 20;
+export const RULE = "open-webui-v2 (routes + request-handling helpers + browser renderers; cap 75 per group, 2 groups, at most 150 files)";
+export const BACKEND_CAP = GROUP_CAP;
+export const FRONTEND_CAP = GROUP_CAP;
 export const SINK_MIN = 3;
 
 const SKIP_DIRS = new Set(["node_modules", "build", "dist", ".svelte-kit", "docs", "test", "tests", "__tests__", "cypress", "i18n", "static", "assets", "migrations", "data", "scripts", ".github", "docker"]);

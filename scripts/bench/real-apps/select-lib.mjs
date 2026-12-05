@@ -7,6 +7,12 @@ import { join } from "node:path";
 
 export const MAX_BYTES = 1_000_000;
 
+// Scope change v2 (recorded before any scan, docs/design/benchmark-pre-fix-commits.md section 13): every group of every
+// repository is cut at this one fixed cap, and each repository has two groups, so a scope holds at most 2 * GROUP_CAP = 150
+// files. v1 cut at 40/20 (Open WebUI) and 50/30 (Flowise), which dropped eligible files and capped recall. The number was
+// chosen from the stated maximum of about 150 files per repository, not from any fix site: the selectors never see a diff.
+export const GROUP_CAP = 75;
+
 /** Every file under `dir` (relative paths, forward slashes, sorted) that `skip(rel, isDir)` does not reject. No .git, no symlinks. */
 export function walk(dir, skip, prefix = "") {
   const out = [];

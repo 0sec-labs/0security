@@ -33,6 +33,16 @@ public class VulnerableFieldAccessConstants {
         new File(Holder.ROOTS.get(0)); // FLAG
     }
 
+    // The words static final inside an annotation argument do not make a field a constant.
+    static class Annotated {
+        @SuppressWarnings("static final")
+        static String ANNOTATED_DIR = "/srv/data";
+    }
+
+    void annotationMentionsStaticFinal() {
+        new File(Annotated.ANNOTATED_DIR); // FLAG
+    }
+
     void instanceField(Holder holder) {
         new File(holder.INSTANCE_DIR); // FLAG
     }

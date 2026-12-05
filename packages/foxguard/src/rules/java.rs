@@ -10,6 +10,7 @@ use crate::rules::common::{
 use crate::rules::java_deser;
 use crate::rules::java_flow;
 use crate::rules::java_pathguard;
+use crate::rules::java_scope;
 use crate::rules::java_sink_args::{file_path_arg, url_target_arg, writer_reaches_response};
 use crate::rules::java_taint;
 use crate::{Finding, Language, Severity};
@@ -135,7 +136,7 @@ pub(crate) fn collect_declared_types(
 /// Normalize a declared type to its simple base name, stripping generics and
 /// package qualifiers (e.g. `java.io.ObjectInputStream` -> `ObjectInputStream`,
 /// `List<String>` -> `List`).
-fn type_text_base(t: &str) -> String {
+pub(crate) fn type_text_base(t: &str) -> String {
     let t = t.trim();
     let base = t.split('<').next().unwrap_or(t).trim();
     base.rsplit('.').next().unwrap_or(base).trim().to_string()
@@ -450,7 +451,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
             if node.kind() == "method_invocation" {
@@ -458,7 +458,7 @@ impl_rule! {
                     let name_text = &src[name.byte_range()];
 
                     // ObjectInputStream.readObject() or XMLDecoder.readObject()
-                    if name_text == "readObject" {
+                    if matches!(name_text, "readObject" | "readUnshared") {
                         if let Some(obj) = node.child_by_field_name("object") {
                             let obj_text = &src[obj.byte_range()];
                             // Receiver references the dangerous type directly (e.g.
@@ -468,9 +468,9 @@ impl_rule! {
                             // deserialization classes.
                             let receiver_is_unsafe = obj_text.contains("ObjectInputStream")
                                 || obj_text.contains("XMLDecoder")
-                                || declared_types
-                                    .get(obj_text)
+                                || java_scope::declared_type_at(node, obj_text, src)
                                     .map(|ty| {
+                                        let ty = ty.as_str();
                                         ty == "ObjectInputStream"
                                             || ty == "XMLDecoder"
                                             || java_deser::is_same_file_ois_subclass(
@@ -514,7 +514,7 @@ impl_rule! {
                             let obj_text = &src[obj.byte_range()];
                             let yaml_receiver = obj_text.contains("Yaml")
                                 || obj_text.contains("yaml")
-                                || declared_types.get(obj_text).is_some_and(|t| t == "Yaml");
+                                || java_scope::declared_type_at(node, obj_text, src).is_some_and(|t| t == "Yaml");
                             if yaml_receiver && !java_deser::yaml_receiver_is_safe(node, src) {
                                 findings.push(make_finding(
                                     _self.id(),

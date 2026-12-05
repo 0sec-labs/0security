@@ -534,6 +534,17 @@ fn pattern_is_allowlist(pattern: &str) -> bool {
         .all(|e| e.is_empty() || e.starts_with('!') || e.contains('=') || !e.starts_with('*'))
 }
 
+/// A filter variable (`private static final ObjectInputFilter F =
+/// ObjectInputFilter.Config.createFilter("...;!*")`) is resolved at the call:
+/// only a local declared earlier in an enclosing block (never reassigned) or a
+/// `final` field of an enclosing class counts. A parameter, lambda or pattern
+/// binding, or an inherited field, may hold any filter, so it stays unread.
+fn filter_variable_restricts(arg: Node, src: &str) -> bool {
+    arg.kind() == "identifier"
+        && crate::rules::java_scope::trusted_initializer_at(arg, text(arg, src), src)
+            .is_some_and(|i| filter_arg_restricts(i, src))
+}
+
 fn filter_call_before(scope: Node, src: &str, name: &str, read: Node, validating: bool) -> bool {
     let mut ok = false;
     walk(scope, &mut |n| {
@@ -551,7 +562,9 @@ fn filter_call_before(scope: Node, src: &str, name: &str, read: Node, validating
         let args = args_of(n);
         if !is_conditional(n, scope)
             && ((m == "setObjectInputFilter"
-                && args.first().is_some_and(|a| filter_arg_restricts(*a, src)))
+                && args.first().is_some_and(|a| {
+                    filter_arg_restricts(*a, src) || filter_variable_restricts(*a, src)
+                }))
                 || (validating && m == "accept"))
         {
             ok = true;
@@ -580,8 +593,7 @@ pub(crate) fn ois_receiver_is_filtered(call: Node, src: &str, root: Node) -> boo
         return true;
     }
     // `accept(..)` is an allowlist only on a commons-io validating stream.
-    let validating = collect_declared_types(root, src)
-        .get(name)
+    let validating = crate::rules::java_scope::declared_type_at_strict(call, name, src)
         .is_some_and(|t| t == "ValidatingObjectInputStream")
         || single_initializer(scope, src, name).is_some_and(|i| {
             i.kind() == "object_creation_expression"

@@ -28,7 +28,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tree_sitter::Node;
 
+use crate::rules::java_scope::has_modifier;
 mod constants;
+pub(crate) mod encoders;
 mod values;
 use values::*;
 
@@ -1355,15 +1357,21 @@ impl<'a> Interp<'a> {
         self.record(node, &args);
         let all_safe = args.iter().all(Val::is_safe);
 
-        // A qualified call (`HtmlUtils.htmlEscape(x)`) keeps the library-name
-        // trust; an unqualified or `this.` call to a method declared in this
-        // file is judged by its body.
+        // A qualified call keeps the library-name trust only on a known encoder
+        // library (`HtmlUtils.htmlEscape(x)`); an unqualified or `this.` call to a
+        // method declared in this file, or a call on a project class, is judged
+        // by its body.
         let own_call = obj_node.is_none_or(|o| self.text(o) == "this");
         if self.html
             && HTML_ENCODERS.contains(&name)
             && !(own_call && self.method_declared_in_file(name))
+            && self.encoder_receiver_trusted(obj_node)
         {
             return Val::Safe;
+        }
+        // A project class's encoder-named static method is judged by its own body.
+        if let Some(v) = self.project_encoder_body(obj_node, name, &args, own_call) {
+            return v;
         }
         if self.html && self.returns_non_html(node, name, obj_node, &args, env) {
             return Val::Safe;
@@ -1601,9 +1609,8 @@ impl<'a> Interp<'a> {
                 if !matches!(m.kind(), "field_declaration" | "constant_declaration") {
                     continue;
                 }
-                let modifiers = find_child(m, "modifiers").map_or("", |x| self.text(x));
-                let words: Vec<&str> = modifiers.split_whitespace().collect();
-                let constant = interface || (words.contains(&"static") && words.contains(&"final"));
+                let constant =
+                    interface || (has_modifier(m, &["static"]) && has_modifier(m, &["final"]));
                 let mut c3 = m.walk();
                 for d in m.children_by_field_name("declarator", &mut c3) {
                     if d.child_by_field_name("name")
@@ -1955,8 +1962,7 @@ impl<'a> Interp<'a> {
                 scope.kind(),
                 "class_declaration" | "enum_declaration" | "record_declaration"
             ) {
-                let class_final = find_child(scope, "modifiers")
-                    .is_some_and(|m| self.text(m).split_whitespace().any(|w| w == "final"));
+                let class_final = has_modifier(scope, &["final"]);
                 let body = scope.child_by_field_name("body");
                 let mut hits = Vec::new();
                 if let Some(body) = body {
@@ -1980,12 +1986,7 @@ impl<'a> Interp<'a> {
                         return None;
                     }
                     let m = hits[0];
-                    let fixed = class_final
-                        || find_child(m, "modifiers").is_some_and(|mods| {
-                            self.text(mods)
-                                .split_whitespace()
-                                .any(|w| matches!(w, "private" | "static" | "final"))
-                        });
+                    let fixed = class_final || has_modifier(m, &["private", "static", "final"]);
                     return fixed.then_some(m);
                 }
             }

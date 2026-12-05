@@ -38,7 +38,7 @@ pub(crate) fn is_static_final_field_access(node: Node<'_>, src: &str) -> bool {
 impl<'a> Interp<'a> {
     /// A same-file interface or enum of this name: its fields are constants
     /// without a `static final` modifier.
-    fn interface_or_enum_declared_in_file(&self, ty: &str) -> bool {
+    pub(super) fn interface_or_enum_declared_in_file(&self, ty: &str) -> bool {
         let mut found = false;
         walk(self.root, &mut |n| {
             if matches!(n.kind(), "interface_declaration" | "enum_declaration")
