@@ -23,7 +23,7 @@ RUN mkdir /tmp/foxguard-policy-smoke \
     && printf 'print("ok")\n' > /tmp/foxguard-policy-smoke/fixture.py \
     && /out/foxguard --format json /tmp/foxguard-policy-smoke/fixture.py > /tmp/foxguard-policy-smoke/report.json
 
-FROM node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-runtime
+FROM node:24.23.0-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f AS node-runtime
 
 FROM node-runtime AS native-deps
 ENV PNPM_HOME=/root/.local/share/pnpm \
@@ -51,7 +51,7 @@ WORKDIR /app/dist
 RUN npm ci --omit=dev --no-audit --no-fund \
     && node -e 'const Parser=require("tree-sitter"); const parser=new Parser(); parser.setLanguage(require("tree-sitter-c")); const root=parser.parse("int workbench(void) { return 24; }").rootNode; if(root.hasError || root.namedChild(0)?.type!=="function_definition") process.exit(1); console.log("published native C parser:", root.toString());'
 
-FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS debian-base
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS debian-base
 USER root
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TOOLBOX_PROFILE=core-web
