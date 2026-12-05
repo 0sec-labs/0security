@@ -4,10 +4,15 @@
  * One process owns the ledger through LedgerCoordinator (claim / lease / result).
  * In-process workers never open the database; they only call the coordinator.
  * Default scan behaviour (no flags) stays on runBatches.
+ *
+ * Retries use the coordinator's re-queue and maxUnitAttempts cap from #984: a failed
+ * result puts units back to pending, and another claim runs them again until they
+ * succeed or the cap parks them as failed. Attempt counts and spentUsd are real.
  */
 import type { Batch, InventoryUnit, UnitKind } from "@0/engine";
 import { UNIT_KINDS } from "@0/engine";
 import {
+  DEFAULT_MAX_UNIT_ATTEMPTS,
   defaultLeaseTtlMs,
   LedgerCoordinator,
   type ClaimRefusal,
@@ -15,10 +20,12 @@ import {
   type LedgerUnit,
 } from "@0/engine/storage";
 import { UsageError } from "./commands/output.js";
+import type { FailureCause } from "./scan-failure.js";
 import {
   BATCH_CONCURRENCY_CEILING,
   defaultBatchCeiling,
   type BatchOutcome,
+  type BatchRetry,
   type RunBatchesResult,
 } from "./scan-batches.js";
 
@@ -105,6 +112,23 @@ export function batchForClaim(planned: ReadonlyMap<number, Batch>, claimBatch: n
   return { index: claimBatch, units: units.map(inventoryUnitFromLedger) };
 }
 
+/** Findings the coordinator stores on the lease result (same shape as BatchEvidence.findings). */
+export function findingsForCoordinator(outcome: BatchOutcome): unknown[] {
+  return outcome.evidence?.findings ?? [];
+}
+
+/** Typed failure class for the coordinator; free-text messages stay out of failureCause. */
+export function failureCauseForCoordinator(outcome: BatchOutcome): string | undefined {
+  if (outcome.reviewed) return undefined;
+  if (outcome.failure?.cause) return outcome.failure.cause;
+  if (outcome.budgetExhausted) return "budget";
+  if (outcome.timedOut) return "timeout";
+  if (outcome.batchTimedOut) return "batch_timeout";
+  if (outcome.interrupted) return "cancelled";
+  if (outcome.failed || outcome.error) return "unknown";
+  return undefined;
+}
+
 export type DrainLedgerInput = {
   coordinator: LedgerCoordinator;
   scanId: string;
@@ -122,26 +146,38 @@ export type DrainLedgerInput = {
   renewEveryMs?: number;
 };
 
+type BatchAttemptRecord = {
+  batch: Batch;
+  outcome: BatchOutcome;
+  attempts: number;
+  causes: FailureCause[];
+  spentUsd: number;
+};
+
 export type DrainLedgerResult = {
+  /** One entry per batch index: the latest attempt only (no double-count of retries). */
   outcomes: Array<{ batch: Batch; outcome: BatchOutcome }>;
+  /** Sum of cost across every attempt, including failed ones that were re-queued. */
   spentUsd: number;
   interrupted: boolean;
   timedOut: boolean;
   budgetHit: boolean;
+  /** Real attempt counts and causes per batch index. */
+  attempts: Map<number, BatchAttemptRecord>;
   /** Why the last null claim came back, when the drain stopped on an empty claim. */
   stopReason?: ClaimRefusal;
 };
 
 /**
  * Run `workers` claim loops against one LedgerCoordinator until the ledger has nothing left to hand out.
- * Workers never open the database. Double-claim is impossible because the coordinator assigns leases transactionally.
+ * A failed result re-queues through the coordinator; the next claim is the retry. Workers never open the database.
  */
 export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<DrainLedgerResult> {
   const now = input.now ?? Date.now;
   const sleep = input.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const renewEveryMs = input.renewEveryMs ?? 60_000;
   const planned = new Map(input.batches.map(batch => [batch.index, batch]));
-  const outcomes: DrainLedgerResult["outcomes"] = [];
+  const attempts = new Map<number, BatchAttemptRecord>();
   let spentUsd = 0;
   let interrupted = false;
   let timedOut = false;
@@ -171,8 +207,7 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
       if (!claim) {
         stopReason = reason;
         // Another in-process worker still holds the lease or its budget share; wait and retry.
-        // Do not treat a stale all_leased as finished: the holder may free the next pending batch.
-        // Always yield on a timer so a no-op test sleep cannot starve the workers that still hold leases.
+        // Always yield on a timer so a no-op test sleep cannot starve workers that still hold leases.
         if (reason === "all_leased" || reason === "budget_reserved") {
           await sleep(25);
           await new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -201,7 +236,6 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
             // Lease may have expired or completed; the result path handles that.
           }
         }, renewEveryMs);
-        // Unref so a hung renew interval cannot keep the process alive after workers finish.
         renewTimer.unref?.();
         outcome = await input.run(batch, claim.budgetShareUsd);
       } catch (error) {
@@ -218,8 +252,18 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
 
       const costUsd = outcome.costUsd ?? 0;
       spentUsd += costUsd;
-      outcomes.push({ batch, outcome });
+      const prior = attempts.get(batch.index);
+      const causes = [...(prior?.causes ?? [])];
+      if (outcome.failure?.cause) causes.push(outcome.failure.cause);
+      attempts.set(batch.index, {
+        batch,
+        outcome,
+        attempts: (prior?.attempts ?? 0) + 1,
+        causes,
+        spentUsd: (prior?.spentUsd ?? 0) + costUsd,
+      });
 
+      const cause = failureCauseForCoordinator(outcome);
       input.coordinator.result({
         scanId: input.scanId,
         batch: claim.batch,
@@ -230,10 +274,8 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
           costUsd,
           ...(outcome.threadId !== undefined ? { threadId: outcome.threadId } : {}),
           ...(outcome.notOpenedUnitIds !== undefined ? { notOpenedUnitIds: outcome.notOpenedUnitIds } : {}),
-          ...(outcome.error !== undefined || outcome.failure?.message
-            ? { failureCause: outcome.failure?.message ?? outcome.error }
-            : {}),
-          findings: [],
+          ...(cause !== undefined ? { failureCause: cause } : {}),
+          findings: findingsForCoordinator(outcome),
         },
       });
 
@@ -246,12 +288,17 @@ export async function drainLedgerWithWorkers(input: DrainLedgerInput): Promise<D
   };
 
   await Promise.all(Array.from({ length: input.workers }, (_, index) => worker(index)));
-  return { outcomes, spentUsd, interrupted, timedOut, budgetHit, ...(stopReason ? { stopReason } : {}) };
+  const outcomes = [...attempts.values()]
+    .sort((a, b) => a.batch.index - b.batch.index)
+    .map(record => ({ batch: record.batch, outcome: record.outcome }));
+  return { outcomes, spentUsd, interrupted, timedOut, budgetHit, attempts, ...(stopReason ? { stopReason } : {}) };
 }
 
 export type ServeCoordinatorOptions = {
   batchTimeoutSeconds?: number;
   batchCeilingUsd?: number;
+  /** Failed results after which the coordinator parks a unit as failed (default 3). */
+  maxUnitAttempts?: number;
 };
 
 /** Lease TTL matches the design: --batch-timeout plus 120 s grace (via defaultLeaseTtlMs when unset). */
@@ -262,6 +309,7 @@ export function serveCoordinatorOptions(options: ServeCoordinatorOptions = {}): 
   return {
     leaseTtlMs: batchTimeoutMs !== undefined ? batchTimeoutMs + 120_000 : defaultLeaseTtlMs(),
     ...(options.batchCeilingUsd !== undefined ? { batchCeilingUsd: options.batchCeilingUsd } : {}),
+    ...(options.maxUnitAttempts !== undefined ? { maxUnitAttempts: options.maxUnitAttempts } : {}),
   };
 }
 
@@ -274,6 +322,8 @@ export type RunServedBatchesInput = {
   budgetUsd: number;
   batchTimeoutSeconds: number;
   batchCeilingUsd?: number;
+  /** Maps CLI --retries N to coordinator maxUnitAttempts = N + 1 (initial try plus N retries). */
+  retries?: number;
   deadline: number;
   shouldStop?: () => boolean;
   now: () => number;
@@ -284,11 +334,13 @@ export type RunServedBatchesInput = {
 
 /** Drain the ledger through LedgerCoordinator and shape the result like runBatches for the scan report. */
 export async function runServedBatches(input: RunServedBatchesInput): Promise<RunBatchesResult> {
+  const maxUnitAttempts = Math.max(1, (input.retries ?? DEFAULT_MAX_UNIT_ATTEMPTS - 1) + 1);
   const coordinator = new LedgerCoordinator(input.ledger, serveCoordinatorOptions({
     batchTimeoutSeconds: input.batchTimeoutSeconds,
+    maxUnitAttempts,
     ...(input.batchCeilingUsd !== undefined ? { batchCeilingUsd: input.batchCeilingUsd } : {}),
   }));
-  input.log?.(`serving the ledger with ${input.workers} worker${input.workers === 1 ? "" : "s"} (coordinator owns claim, lease and result)`);
+  input.log?.(`serving the ledger with ${input.workers} worker${input.workers === 1 ? "" : "s"} (coordinator owns claim, lease and result; retries re-queue up to ${maxUnitAttempts} attempts)`);
   const drained = await drainLedgerWithWorkers({
     coordinator,
     scanId: input.scanId,
@@ -306,30 +358,40 @@ export async function runServedBatches(input: RunServedBatchesInput): Promise<Ru
     input.budgetUsd,
     input.batchCeilingUsd ?? defaultBatchCeiling(input.budgetUsd, input.workers),
   );
+  const records = [...drained.attempts.values()].sort((a, b) => a.batch.index - b.batch.index);
+  const retried: BatchRetry[] = records
+    .filter(record => record.attempts > 1)
+    .map(record => ({
+      batch: record.batch.index + 1,
+      attempts: record.attempts,
+      causes: record.causes,
+      recovered: record.outcome.reviewed,
+    }));
   return {
     outcomes: drained.outcomes,
     spentUsd: drained.spentUsd,
     batchCeilingUsd: ceiling,
-    perBatch: drained.outcomes.map(({ batch, outcome }) => ({
-      batch: batch.index + 1,
-      spentUsd: outcome.costUsd ?? null,
+    perBatch: records.map(record => ({
+      batch: record.batch.index + 1,
+      spentUsd: record.spentUsd > 0 ? record.spentUsd : (record.outcome.costUsd ?? null),
       allowedUsd: ceiling,
-      attempts: 1,
-      ceilingHit: Boolean(outcome.budgetExhausted),
+      attempts: record.attempts,
+      ceilingHit: Boolean(record.outcome.budgetExhausted),
     })),
-    ceilingHits: drained.outcomes.filter(item => item.outcome.budgetExhausted).map(item => item.batch.index + 1),
+    ceilingHits: records.filter(record => record.outcome.budgetExhausted).map(record => record.batch.index + 1),
     budgetHit: drained.budgetHit,
     timedOut: drained.timedOut,
     interrupted: drained.interrupted,
     concurrency: { configured: input.workers, lowest: input.workers },
-    retried: [],
-    retriesAllowed: { allowed: 0, providerConnection: 0 },
-    failures: drained.outcomes
-      .filter(item => !item.outcome.reviewed && item.outcome.failed)
-      .map(item => ({
-        batch: item.batch.index + 1,
-        cause: item.outcome.failure?.cause ?? "unknown",
-        message: item.outcome.failure?.message ?? item.outcome.error ?? "thread failed",
+    retried,
+    // Same shape as runBatches: allowed = max retries (attempts − 1). Coordinator uses one cap for every cause.
+    retriesAllowed: { allowed: Math.max(0, maxUnitAttempts - 1), providerConnection: Math.max(0, maxUnitAttempts - 1) },
+    failures: records
+      .filter(record => !record.outcome.reviewed && record.outcome.failed)
+      .map(record => ({
+        batch: record.batch.index + 1,
+        cause: record.outcome.failure?.cause ?? "unknown",
+        message: record.outcome.failure?.message ?? record.outcome.error ?? "thread failed",
       })),
   };
 }

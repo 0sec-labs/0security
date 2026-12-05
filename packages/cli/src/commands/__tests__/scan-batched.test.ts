@@ -343,6 +343,33 @@ describe("batched scan", () => {
     expect(report(h).coverage.complete).toBe(true);
   });
 
+  it("with --workers 2, stores batch findings in the ledger and matches the inline report findings", async () => {
+    const { CoverageLedger } = await import("@0/engine/storage");
+    const dir = app(20);
+    const inlineDb = join(temp(), "inline.sqlite");
+    const serveDb = join(temp(), "serve.sqlite");
+    const inline = harness(inlineDb);
+    const serve = harness(serveDb);
+    await runScan(dir, opts(inlineDb), inline.deps);
+    await runScan(dir, opts(serveDb, { workers: "2", serveLedger: true }), serve.deps);
+    const inlineReport = report(inline);
+    const serveReport = report(serve);
+    expect(serve.err.join("\n")).toMatch(/serving the ledger with 2 workers/);
+    expect(serveReport.coverage.complete).toBe(true);
+    expect(serveReport.findings.map((item: { id: string }) => item.id).sort()).toEqual(
+      inlineReport.findings.map((item: { id: string }) => item.id).sort(),
+    );
+    expect(serveReport.counts.total).toBe(inlineReport.counts.total);
+    const ledger = new CoverageLedger(serveDb);
+    try {
+      const scanId = serveReport.coverage.scanId as string;
+      const uploaded = ledger.batchFindings(scanId);
+      expect(uploaded.length).toBeGreaterThan(0);
+      const ids = uploaded.flatMap(row => (row.findings as Array<{ id?: string }>).map(item => item.id).filter(Boolean) as string[]);
+      expect(ids.sort()).toEqual(serveReport.findings.map((item: { id: string }) => item.id).sort());
+    } finally { ledger.close(); }
+  });
+
   it("exits 0 with --allow-partial, still says partial, and exits 1 by --fail-on", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
