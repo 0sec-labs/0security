@@ -39,6 +39,10 @@ on:
       - "scripts/check-host-console-worker-bun.ts"
       - "scripts/bundle-cli.mjs"
       - "scripts/ensure-rust.sh"
+      - "scripts/build-foxguard-linux-compat.sh"
+      - "scripts/check-glibc-baseline.sh"
+      - "scripts/verify-foxguard-containers.sh"
+      - "scripts/fixtures/foxguard-smoke/**"
       - "scripts/stage-release-assets.sh"
       - "ci/scripts/0-ci-scan.sh"
       - "ci/scripts/0-ci-publish.sh"
@@ -178,12 +182,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/ensure-rust.sh
-          cargo build --release --locked -p foxguard --bin foxguard
-          ext=""; case "${{ matrix.asset }}" in *.exe) ext=".exe" ;; esac
           platform="${{ matrix.asset }}"; platform="${platform#0-}"
-          cp "target/release/foxguard${ext}" "dist-bin/foxguard-${platform}"
+          case "${{ matrix.asset }}" in
+            0-linux-*)
+              # ubuntu-latest links glibc 2.39, which cannot start on Ubuntu 22.04,
+              # Debian 12 or Amazon Linux 2023 (#1011). Build in a glibc 2.28 image;
+              # the script also fails the build when the binary needs glibc > 2.34.
+              bash scripts/build-foxguard-linux-compat.sh "dist-bin/foxguard-${platform}"
+              ;;
+            *)
+              bash scripts/ensure-rust.sh
+              cargo build --release --locked -p foxguard --bin foxguard
+              ext=""; case "${{ matrix.asset }}" in *.exe) ext=".exe" ;; esac
+              cp "target/release/foxguard${ext}" "dist-bin/foxguard-${platform}"
+              ;;
+          esac
           "dist-bin/foxguard-${platform}" --version
+      - name: Prove the Linux binaries run on the supported distributions
+        # Start Foxguard and scan a fixture inside each supported base image. The
+        # runner's own glibc (2.39) hides a too-new binary, so only a container
+        # tells the truth. A failure here fails the build, so the release job never runs.
+        if: startsWith(matrix.asset, '0-linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          platform="${{ matrix.asset }}"; platform="${platform#0-}"
+          bash scripts/check-glibc-baseline.sh "dist-bin/foxguard-${platform}"
+          bash scripts/verify-foxguard-containers.sh "dist-bin/foxguard-${platform}" "dist-bin/${{ matrix.asset }}"
       - name: Smoke the binary
         # Dashboard embed, host console worker, extension install and web setup.
         # One script shared with `scripts/ci-local.sh --only standalone-smoke`.
