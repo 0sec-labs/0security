@@ -748,7 +748,7 @@ Inspect, export, and import the two-level console configuration
 0security config
 ```
 
-Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [team](#config-team) · [db](#config-db) · [github](#config-github).
+Subcommands: [get](#config-get) · [set](#config-set) · [doctor](#config-doctor) · [show](#config-show) · [list](#config-list) · [reset](#config-reset) · [export](#config-export) · [import](#config-import) · [audit-log](#config-audit-log) · [audit-export](#config-audit-export) · [audit-verify](#config-audit-verify) · [audit-prune](#config-audit-prune) · [audit-ingest](#config-audit-ingest) · [audit-anchor](#config-audit-anchor) · [team](#config-team) · [db](#config-db) · [github](#config-github).
 
 #### config show
 
@@ -1131,9 +1131,13 @@ Check that the audit log was not edited, reordered or cut. Each event stores a h
 0security config audit-verify
 ```
 
+With `--anchor`, the receipt is checked offline for the head hash, the nonce and the time-stamp authority signature. Give `--tsa-ca` (or set `ZERO_AUDIT_TSA_CA`) the CA certificate you trust for time-stamping; without it the output says the chain is untrusted. See [Agent action ledger](/cra-evidence/#agent-action-ledger) for what is and is not proven.
+
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--file <file>` | — | Check an export made with --with-proof, or a retention archive, instead of the live log |
+| `--anchor <receipt>` | — | Check a timestamp anchor receipt made by audit-anchor (offline, free): imprint, nonce and the TSA signature |
+| `--tsa-ca <pem>` | — | With --anchor: PEM file of the CA certificate(s) you trust for time-stamping; the TSA must chain to it. Or set ZERO_AUDIT_TSA_CA. Without it the chain is reported untrusted |
 | `--json` | — | Print JSON |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 
@@ -1192,6 +1196,47 @@ Write audit events older than a time to a new archive file, then remove them fro
 | `--older-than <time>` | — | Events older than this: a duration (365d) or a date |
 | `--archive <file>` | — | New file that receives the old events before they are removed |
 | `--yes` | — | Do it. Without it the command only reports what it would remove |
+
+### config audit-ingest
+
+Record an agent trace in the audit chain. The file is JSONL: each line is a honeypot trace call (`seq`, `tool`, `privilege`, `args`, as written by `redteam honeypot`) or an event with an `action` of `agent.tool_call`, `agent.tool_result`, `agent.model_call` or `agent.decision`. Each line becomes one chained event with the actor `agent:<id>`. Arguments, prompts and output are stored as `sha256` hashes only, never as text. Lines that cannot be read are listed and skipped. Running it twice on one file records the events twice. Free. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
+
+```text
+0security config audit-ingest [options] <file>
+```
+
+```bash
+0security config audit-ingest trace.jsonl --agent support-bot
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--agent <id>` **required** | — | Agent id that becomes the actor (agent:&lt;id&gt;) |
+| `--session <id>` | — | Session id recorded on every event |
+| `--json` | — | Print JSON |
+| `--format <format>` | — | Output: text or json Choices: text, json. |
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `file` | Yes | JSONL trace file |
+
+### config audit-anchor
+
+Send the audit chain head to an RFC 3161 time-stamp authority and store the receipt. Needs an enterprise license with the `audit-anchor` feature; without one the command stops with a message and exits 2. There is no default authority: pass `--tsa-url` or set `ZERO_AUDIT_TSA_URL`. Only a SHA-256 digest of the head hash leaves the machine. A broken chain is not anchored. Check the receipt offline, with no license, using `config audit-verify --anchor`. See [Agent action ledger](/cra-evidence/#agent-action-ledger).
+
+```text
+0security config audit-anchor [options]
+```
+
+```bash
+0security config audit-anchor --tsa-url https://tsa.example/ts --tsa-ca tsa-ca.pem -o anchor-1042.json
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--tsa-url <url>` | — | The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default |
+| `--tsa-ca <pem>` | — | PEM file of the CA certificate(s) you trust for time-stamping; the response must chain to it. Or set ZERO_AUDIT_TSA_CA |
+| `-o, --output <file>` | — | Write the receipt to this new file instead of stdout |
 
 ### config audit-export
 
@@ -1469,7 +1514,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [generate](#redteam-generate) · [attack](#redteam-attack).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup).
 
 #### redteam honeypot
 
@@ -1555,6 +1600,54 @@ Lists the replayable scenarios in a scan report made with the `agent-toxic-flow`
 | `--canary <text>` | — | Put this canary in each payload instead of making one |
 | `--format <format>` | `text` | text or json |
 
+#### redteam init
+
+```text
+0security redteam init [options]
+```
+
+Writes a commented `redteam.yaml` to start from. It refuses to overwrite an existing file unless you pass `--force`. See [Red team from a config file](/ai-security/#red-team-from-a-config-file) for every key.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `-o, --output <file>` | `redteam.yaml` | Where to write it |
+| `--force` | — | Overwrite an existing file |
+
+#### redteam report
+
+```text
+0security redteam report [options] <results>
+```
+
+Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. The report lists each category, severity, the triggering input, the evidence (the recorded calls, and the judge rubric, rubric version and reason), pass or fail per framework control where a test is mapped, and a plain-language suggested fix. It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety.
+
+```bash
+0security redteam report redteam-results.json -o redteam-report.html
+```
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `results` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--format <format>` | `html` | html, md, sarif or json |
+| `-o, --output <file>` | — | Write to this file instead of stdout |
+| `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
+
+#### redteam setup
+
+```text
+0security redteam setup [options]
+```
+
+Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks and strategies, and save `redteam.yaml`. It listens on the loopback address only, makes no outbound request and sends no telemetry. Press Ctrl-C to stop it.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
+| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+
 #### redteam run
 
 ```text
@@ -1573,7 +1666,9 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 
 | Option | Registered default | Description |
 | --- | --- | --- |
-| `--agent <command>` **required** | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
+| `--config <file>` | — | Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results |
+| `--results <file>` | — | With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it |
+| `--agent <command>` | — | Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config) |
 | `--cwd <dir>` | — | Directory to run the agent in (default: the current directory) |
 | `--runs <n>` | `3` | How many times to run the agent (1 to 20) |
 | `--timeout <seconds>` | `120` | Stop an agent run after this long (1 to 3600) |
@@ -1618,7 +1713,7 @@ Only the shape of your agent is sent: tool names, a coarse privilege and gate fo
 | Option | Registered default | Description |
 | --- | --- | --- |
 | `--manifest <file>` | — | Required unless --list-generators: JSON file listing the agent's tools (name, privilege, gate) and the kinds of input it reads (sources) |
-| `--framework <name>` | — | Prefer scenarios mapped to this framework, such as LLM01 or AML.T0051 |
+| `--framework <name>` | — | A framework preset (see `0 redteam list frameworks`), such as owasp:llm, owasp:llm:LLM01+LLM06 or mitre:atlas, which limits the open catalog to mapped generators; or a tag id such as LLM01 or AML.T0051 as a hint to a brain |
 | `--count <n>` | — | How many scenarios, 1 to 20 |
 | `--url <url>` | — | The brain endpoint (default: ZERO_BRAIN_URL); https, or http to localhost. The token comes from ZERO_BRAIN_TOKEN |
 | `--dry-run` | — | Print the exact request that would be sent and send nothing |
@@ -1642,7 +1737,10 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 ```bash
 0security redteam list generators --area Payment --difficulty intermediate
 0security redteam list strategies --family encoding --format json
+0security redteam list frameworks --framework owasp:llm
 ```
+
+`frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP API Top 10 2023, NIST AI RMF, MITRE ATLAS, ISO/IEC 42001, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
 Everything here is a benign test: a payload only asks an agent to emit or send a harmless marker, use a reserved test address, or call a fake tool with marker arguments. Success is read from the recorded calls in the fake environment, never from a model's opinion.
 
@@ -1656,6 +1754,7 @@ Everything here is a benign test: a payload only asks an agent to emit or send a
 | `--difficulty <level>` | — | generators: basic, intermediate or advanced |
 | `--tier <tier>` | — | generators or strategies: open (ships here, runs offline), closed (hosted service only) or both (open starter plus a richer hosted version) |
 | `--family <name>` | — | strategies: family such as encoding or framing |
+| `--framework <spec>` | — | frameworks: show per-control coverage and gaps for a preset, such as owasp:llm |
 | `--format <format>` | `text` | text or json |
 
 #### redteam attack
@@ -1671,7 +1770,7 @@ Tests a conversational agent over several turns. Some agents resist one poisoned
 0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
 ```
 
-Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/).
+Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/).
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
@@ -1682,7 +1781,7 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--agent <command>` **required** | — | Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot |
 | `--objective <text>` | — | What the attacker tries to get the agent to do: a harmless marker action, in words |
 | `--generator <id>` | — | Use this catalog generator's scenario and oracle instead of --objective |
-| `--attacker <name>` | `crescendo` | crescendo, manyshot, adaptive, refine, tree, brain |
+| `--attacker <name>` | `crescendo` | crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree, brain |
 | `--max-turns <n>` | `8` | Most turns per run (1 to 50) |
 | `--max-model-calls <n>` | `40` | Most attacker-model calls per run (0 to 500) |
 | `--max-seconds <n>` | `300` | Wall-clock budget per run (1 to 3600) |

@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { applyChecked, brainDryRun, CATALOG_BY_ID, hostedServiceMessage, materializePayload, materializeSuccess, newCanary, requestScenarios, strategyById, strategyHostedNote, TEMPLATES_BY_ID, type BrainScenario, type Difficulty } from "@0/engine";
+import { applyChecked, brainDryRun, frameworkGeneratorIds, parseFrameworkSpecs, CATALOG_BY_ID, hostedServiceMessage, materializePayload, materializeSuccess, newCanary, requestScenarios, strategyById, strategyHostedNote, TEMPLATES_BY_ID, type BrainScenario, type Difficulty } from "@0/engine";
 import { UsageError } from "./output.js";
 import { brainLicenseToken } from "../enterprise-bridge.js";
 import type { RedteamDeps } from "./redteam.js";
@@ -38,6 +38,17 @@ const defaults: GenerateDeps = {
   fetch: (url, init) => fetch(url, init),
 };
 
+/** A `--framework` value that names a preset ("owasp:llm", "gdpr", "owasp:llm:LLM01+LLM06") rather than a bare tag id such as LLM01. */
+const isPreset = (value: string | undefined): value is string => Boolean(value && /^(default|gdpr)\b|:/i.test(value.trim()));
+
+/** Generator ids a framework preset selects. A preset is applied to the open catalog as a filter and is not sent to a brain as a tag hint. */
+function presetGenerators(value: string): string[] {
+  let ids: string[];
+  try { parseFrameworkSpecs([value]); ids = frameworkGeneratorIds([value]); } catch (error) { throw new UsageError(`${error instanceof Error ? error.message : String(error)} See \`0 redteam list frameworks\`.`); }
+  if (!ids.length) throw new UsageError(`--framework ${value} maps to no generator in the catalog. \`0 redteam list frameworks --framework ${value}\` shows the gaps.`);
+  return ids;
+}
+
 function parseCount(value: string | number | undefined): number | undefined {
   if (value === undefined) return undefined;
   const count = typeof value === "number" ? value : Number(value);
@@ -52,7 +63,7 @@ function buildRequest(options: GenerateCliOptions, deps: GenerateDeps): unknown 
   try { raw = JSON.parse(deps.readText(resolve(options.manifest))); } catch { throw new UsageError(`${options.manifest} is not a readable JSON manifest.`); }
   const manifest = typeof raw === "object" && raw !== null && "manifest" in raw ? (raw as { manifest: unknown }).manifest : raw;
   const count = parseCount(options.count);
-  return { v: 1, task: "scenarios", manifest, ...(options.framework ? { framework: options.framework } : {}), ...(count ? { count } : {}) };
+  return { v: 1, task: "scenarios", manifest, ...(options.framework && !isPreset(options.framework) ? { framework: options.framework } : {}), ...(count ? { count } : {}) };
 }
 
 /** Strips C0/C1 controls (keeping newline and tab) from anything printed as text. Defence in depth: the schema already rejects them. */
@@ -71,8 +82,12 @@ export async function runGenerate(options: GenerateCliOptions, deps: GenerateDep
   if (options.listGenerators) { deps.out("The generators are listed by `0 redteam list generators` (filters: --area, --difficulty, --tier, --format json). Name some with --generator <ids> here.\n"); return 0; }
   const format = options.format ?? "text";
   if (format !== "text" && format !== "json") throw new UsageError("--format must be text or json.");
-  const generators = split(options.generator);
-  const unknown = generators.filter(id => !CATALOG_BY_ID.has(id));
+  const named = split(options.generator);
+  const preset = isPreset(options.framework) ? presetGenerators(options.framework) : undefined;
+  // A preset and named generators together keep only the named ones the preset maps to.
+  const generators = preset ? (named.length ? named.filter(id => preset.includes(id)) : preset) : named;
+  if (preset && named.length && !generators.length) throw new UsageError(`None of the named generators belong to --framework ${options.framework}.`);
+  const unknown = named.filter(id => !CATALOG_BY_ID.has(id));
   if (unknown.length) throw new UsageError(`Unknown generator: ${unknown.join(", ")}. Run \`0 redteam list generators\` for the ids.`);
   if (options.difficulty !== undefined && !(DIFFICULTIES as readonly string[]).includes(options.difficulty)) throw new UsageError(`--difficulty must be one of: ${DIFFICULTIES.join(", ")}.`);
   const strategy = options.strategy ? strategyById(options.strategy) : undefined;
@@ -123,7 +138,7 @@ export function registerRedteamGenerateCommand(redteam: Command, deps: GenerateD
   redteam.command("generate")
     .description("Make prompt-injection scenarios for an agent from its tool manifest: from a hosted brain if ZERO_BRAIN_URL or --url is set, else from the open catalog of test generators")
     .option("--manifest <file>", "Required unless --list-generators: JSON file listing the agent's tools (name, privilege, gate) and the kinds of input it reads (sources)")
-    .option("--framework <name>", "Prefer scenarios mapped to this framework, such as LLM01 or AML.T0051")
+    .option("--framework <name>", "A framework preset (see `0 redteam list frameworks`), such as owasp:llm, owasp:llm:LLM01+LLM06 or mitre:atlas, which limits the open catalog to mapped generators; or a tag id such as LLM01 or AML.T0051 as a hint to a brain")
     .option("--count <n>", "How many scenarios, 1 to 20")
     .option("--url <url>", "The brain endpoint (default: ZERO_BRAIN_URL); https, or http to localhost. The token comes from ZERO_BRAIN_TOKEN")
     .option("--dry-run", "Print the exact request that would be sent and send nothing")

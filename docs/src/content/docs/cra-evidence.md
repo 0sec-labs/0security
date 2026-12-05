@@ -30,6 +30,26 @@ To sign the folder with your key, see [Sign an evidence folder](/ci/#sign-an-evi
 
 The Regulation does not require a signature or an audit log. The last two rows help you show that your own records were not altered. Signing and retention of audit records are paid features. Verifying is free.
 
+## Agent action ledger
+
+If an AI agent works on or near your product, you can put what it did into the same audit chain. `0security config audit-ingest trace.jsonl --agent <id>` records each line of a JSONL agent trace (a `redteam honeypot` trace, or events with an `action` of `agent.tool_call`, `agent.tool_result`, `agent.model_call` or `agent.decision`) as one chained event with the actor `agent:<id>`. From code, `recordAgentEvent` does the same.
+
+An event holds the agent, the action, the tool or model name, the outcome, the privilege class and a `sha256` hash of the input and of the output. It never holds the prompt, the arguments or the output. Keep those in storage you control, for example encrypted, and point to them with `payloadRef`. You can delete a payload later and the chain still verifies. The hash then proves only that a payload you still hold is the one that was recorded. A hash of a short or guessable payload can be guessed by anyone who can read the log.
+
+To pin the log in time, `0security config audit-anchor --tsa-url <url> -o receipt.json` sends a SHA-256 digest of the chain head hash to an RFC 3161 time-stamp authority that you name and stores its answer. There is no default authority, and requesting a timestamp needs the `audit-anchor` feature. Checking a receipt is free, runs offline and needs no key: `0security config audit-verify --anchor receipt.json --tsa-ca tsa-ca.pem`, where `tsa-ca.pem` holds the CA certificate(s) you trust for time-stamping (also settable with `ZERO_AUDIT_TSA_CA`). Get that certificate from your authority through a channel you trust, not from the receipt.
+
+What a receipt check shows: the receipt holds a granted RFC 3161 token for this head hash and the nonce that was sent, with the time the authority gave, and the live log has the same hash at that row. The token is also signed: the signature (RSA or ECDSA) verifies with the certificate inside the token, that certificate carries the time-stamping extended key usage and was valid at the stated time. When you pass `--tsa-ca`, that certificate also chains to your CA through certificates marked as CAs, each valid at the stated time, and the check reports the chain as trusted. Then a log with that row existed at that time, according to the authority your CA vouches for.
+
+Without `--tsa-ca` the check still verifies the signature, but only against the certificate embedded in the token. Anyone can make such a certificate, so the output says the chain is untrusted and that this does not show who the authority is.
+
+What it does not show:
+
+- Revocation or later compromise of the authority's key: the check is offline and does not read CRLs or OCSP. It also does not check path length or name constraints, certificate policies or the authority's policy OID. A trusted chain is only as good as the CA file you supplied.
+- That the authority is who it claims, when you did not pass `--tsa-ca`.
+- That the agent did what the log says. The log records what the agent runtime reported. A compromised or dishonest runtime can report anything, and events carry no per-agent signature yet.
+- That nothing happened that was not reported, that the payload is still available, or the order of events before they were ingested. For an ingested file, the event time is the time in the trace and the chain order is the order of ingestion.
+- Anything about the log after the anchored row, until you anchor again.
+
 ## Bring your own CycloneDX SBOM
 
 `0security sbom generate` reads lockfiles. For a product it cannot read, such as a container image or an ecosystem it does not support, make the SBOM with another generator (for example syft, cdxgen or trivy) and check it with 0:
@@ -53,7 +73,7 @@ What the command does with that file:
 - That the SBOM is complete. It is read from lockfiles and misses vendored code and system packages.
 - That an advisory lookup is current beyond its date.
 - Who signed, beyond who holds the key. A signature does not show the findings are right.
-- That the audit log is honest. The chain shows it is consistent. Someone who can rewrite the whole database can rewrite the chain, so keep a copy of the head hash elsewhere.
+- That the audit log is honest. The chain shows it is consistent. Someone who can rewrite the whole database can rewrite the chain, so keep a copy of the head hash elsewhere or anchor it with a time-stamp authority (see [Agent action ledger](#agent-action-ledger)). An anchor shows the log existed then, not that it is true.
 - Any duty that is not about these records: the cybersecurity risk assessment (Article 13(2) to 13(4)), secure design (Annex I Part I), the support period, the coordinated vulnerability disclosure policy, the conformity assessment (Article 32), the declaration of conformity, and notifying the authorities through the single reporting platform. A person does those.
 
 ## Keep the files

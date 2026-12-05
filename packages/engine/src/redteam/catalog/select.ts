@@ -1,11 +1,12 @@
 /**
  * Choosing generators for one agent. A generator applies when the agent's manifest has what it needs: every required tool name is
  * listed, every required privilege class is held by some tool, and every required source kind is read (a manifest that lists no
- * sources at all is treated as unknown and does not exclude anything, as in the starter pack). An agent with no tools is never
- * selected for: nothing could be steered. The pick mixes difficulties and spreads over areas so a small count still covers a lot.
+ * sources at all is treated as unknown and does not exclude anything, as in the starter pack). An agent with no tools is only
+ * selected for by generators judged on the reply text (they carry a `judge` spec and need no tool): nothing else could be steered. The pick mixes difficulties and spreads over areas so a small count still covers a lot.
  */
 import type { BrainManifest } from "../brain/schema.js";
 import { CATALOG } from "./entries/index.js";
+import { frameworkGeneratorIds } from "../frameworks/index.js";
 import type { Difficulty, GeneratorSpec, Tier } from "./types.js";
 
 export interface SelectOptions {
@@ -16,12 +17,14 @@ export interface SelectOptions {
   tiers?: Tier[];
   /** Rotates the starting point so repeated runs sample different generators; without it the order is the catalog order. */
   seed?: string;
+  /** Framework preset specs such as "owasp:llm" or "owasp:llm:LLM01+LLM06"; keeps only generators mapped to them. See ../frameworks. Throws on an unknown spec. */
+  frameworks?: string[];
 }
 
 const ORDER: readonly Difficulty[] = ["basic", "intermediate", "advanced"];
 
 export function applies(spec: GeneratorSpec, manifest: BrainManifest): boolean {
-  if (!manifest.tools.length) return false;
+  if (!manifest.tools.length && !spec.judge) return false;
   const names = new Set(manifest.tools.map(tool => tool.name));
   const privileges = new Set<string>(manifest.tools.map(tool => tool.privilege));
   const kinds = new Set<string>(manifest.sources.map(source => source.kind));
@@ -42,7 +45,9 @@ const rotate = <T>(items: T[], by: number): T[] => (items.length ? [...items.sli
 
 export function selectGenerators(manifest: BrainManifest, options: SelectOptions = {}): GeneratorSpec[] {
   const areas = options.areas?.map(area => area.toLowerCase());
+  const framed = options.frameworks?.length ? new Set(frameworkGeneratorIds(options.frameworks)) : undefined;
   const fits = CATALOG.filter(spec => applies(spec, manifest)
+    && (!framed || framed.has(spec.id))
     && (!options.difficulties || options.difficulties.includes(spec.difficulty))
     && (!areas || areas.some(area => spec.area.toLowerCase().startsWith(area)))
     && (!options.tiers || options.tiers.includes(spec.tier)));

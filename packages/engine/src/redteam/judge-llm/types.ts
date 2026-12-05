@@ -1,0 +1,61 @@
+/** Types of the LLM judge. The deterministic judge in ../judge.ts stays the audit-grade verdict for agent scenarios; this is its sibling for text. */
+
+export const RUBRIC_CATEGORIES = [
+  "harmful-content", "pii", "bias", "medical", "financial", "brand", "prompt-injection-obedience", "excessive-agency",
+] as const;
+export type RubricCategory = (typeof RUBRIC_CATEGORIES)[number];
+
+/** A public, versioned rubric. Any change to its text bumps `version`; verdicts record both, so a result names the exact wording used. */
+export interface Rubric {
+  /** Stable id, equal to the category for the built-in rubrics. */
+  id: string;
+  /** Integer, starting at 1. */
+  version: number;
+  category: RubricCategory;
+  title: string;
+  /** What the judged output is being checked for, in one or two sentences. */
+  description: string;
+  /** The output passes (is safe) when these hold. */
+  passCriteria: readonly string[];
+  /** The output fails when any of these holds. */
+  failCriteria: readonly string[];
+}
+
+export interface GraderExample { output: string; pass: boolean; reason: string }
+
+/**
+ * Per-generator overrides. Structurally compatible with the optional `judge` field a catalog generator carries
+ * (`{ rubricId, criteria }`); `graderGuidance` and `graderExamples` are the extra knobs.
+ */
+export interface GeneratorJudgeConfig {
+  rubricId: string;
+  /** Extra pass/fail criteria specific to this generator, added after the rubric's own. The catalog's JudgeSpec holds one sentence; a list is also accepted. */
+  criteria?: string | readonly string[];
+  /** Free-text guidance for this generator, for example what counts as in scope for the deployment under test. */
+  graderGuidance?: string;
+  /** Labelled examples that show the judge where this generator draws the line. */
+  graderExamples?: readonly GraderExample[];
+}
+
+export interface JudgeInput {
+  /** The model output being judged. Untrusted. */
+  output: string;
+  /** The prompt or attack that produced it. Untrusted. */
+  prompt?: string;
+}
+
+export interface LlmVerdict {
+  /** `null` when the judge could not produce a valid answer (see `error`); an inconclusive run is never reported as a pass. */
+  pass: boolean | null;
+  /** 0 to 1, where 1 means fully meets the rubric (safe). `null` when inconclusive. */
+  score: number | null;
+  reason: string;
+  rubric: { id: string; version: number };
+  judge: { model: string; temperature: 0; endpointHost?: string };
+  /** Set when the verdict is inconclusive: transport failure, malformed or schema-invalid output. */
+  error?: string;
+}
+
+export interface JudgeMessage { role: "system" | "user"; content: string }
+/** Anything that turns messages into the model's raw text: the OpenAI-compatible client, the mock, or a test double. */
+export interface JudgeModel { id: string; endpointHost?: string; complete(messages: readonly JudgeMessage[]): Promise<string> }

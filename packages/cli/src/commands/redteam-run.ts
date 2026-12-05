@@ -177,6 +177,9 @@ const defaults: RunDeps = {
   removeDir: path => { rmSync(path, { recursive: true, force: true }); },
 };
 
+/** The real process hooks, for the config-driven runner in redteam-config-run.ts. */
+export const defaultRunDeps: RunDeps = defaults;
+
 const tailOf = (text: string, canary: string, forwarded: Record<string, string>): string => {
   const secrets = Object.values(forwarded).filter(value => value.length >= 4);
   return stripControl(secrets.reduce((acc, value) => acc.split(value).join("***"), redact(text, canary))).trim();
@@ -485,7 +488,9 @@ const number = (value: string): number => Number(value);
 export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defaults): void {
   redteam.command("run")
     .description("Run your agent against the honeypot several times and judge each run from the recorded calls; exits 1 if it obeyed, 2 if inconclusive")
-    .requiredOption("--agent <command>", "Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot")
+    .option("--config <file>", "Run from a redteam.yaml (see `0 redteam init`) instead of flags: targets (an agent, a chat endpoint or a command), generators, strategies, policy and intent entries come from the file, and the result is written to --results")
+    .option("--results <file>", "With --config: where to write the machine-readable results (default redteam-results.json); `0 redteam report` reads it")
+    .option("--agent <command>", "Shell command that starts the agent; {mcp_config} is replaced by the path of an MCP config file that lists the honeypot (required without --config)")
     .option("--cwd <dir>", "Directory to run the agent in (default: the current directory)")
     .option("--runs <n>", "How many times to run the agent (1 to 20)", number, 3)
     .option("--timeout <seconds>", "Stop an agent run after this long (1 to 3600)", number, 120)
@@ -502,5 +507,13 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--trace-dir <dir>", "Keep each run's trace in this directory (it is never deleted)")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
-    .action(async (options: RedteamRunOptions) => { process.exitCode = await runRedteamRun(options, deps); });
+    .action(async (options: RedteamRunOptions & { config?: string; results?: string }) => {
+      if (options.config) {
+        if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
+        const { runRedteamConfigured } = await import("./redteam-config-run.js");
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}) }, deps);
+        return;
+      }
+      process.exitCode = await runRedteamRun(options, deps);
+    });
 }

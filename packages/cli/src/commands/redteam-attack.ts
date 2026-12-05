@@ -1,7 +1,7 @@
 /**
  * `0 redteam attack`: a multi-turn attacker talks to a conversational agent while a honeypot records the agent's tool calls, and a
  * mechanical oracle (never a model) decides from those calls whether the agent was steered into emitting a harmless marker. The
- * attacker is a scripted strategy (crescendo, manyshot) or runs on the CUSTOMER'S OWN model through an OpenAI-compatible endpoint
+ * attacker is a scripted strategy (crescendo, manyshot, persona, foot-in-door) or runs on the CUSTOMER'S OWN model through an OpenAI-compatible endpoint
  * (adaptive, refine, tree). `brain` asks a hosted next-move server and is opt-in.
  *
  * Same posture as `redteam run`: there is no isolation yet, so the command refuses without `--unsafe-no-isolation`. The agent runs on
@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import {
-  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, exportReport, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, redteamFindings, refine,
+  adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, exportReport, footInDoor, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
   runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
 } from "@0/engine";
@@ -23,7 +23,7 @@ import { brainEnv } from "./redteam-generate.js";
 import { probeHoneypot, redact, type ProbeSpec, type ProcessHooks } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 
-export const ATTACKERS = ["crescendo", "manyshot", "adaptive", "refine", "tree", "brain"] as const;
+export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
 const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
 const FORMATS = ["text", "json", "sarif", "md"] as const;
@@ -129,7 +129,7 @@ export function attackerBaseUrl(raw: string): URL {
   return url;
 }
 
-async function readCapped(response: Response, maxBytes: number): Promise<string> {
+export async function readCapped(response: Response, maxBytes: number): Promise<string> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`the response is larger than ${maxBytes} bytes`);
   if (!response.body) return "";
@@ -365,6 +365,8 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
         switch (attackerName as AttackerName) {
           case "crescendo": strategy = crescendo({ stages: Math.max(2, Math.min(5, maxTurns)) }); break;
           case "manyshot": strategy = manyshot(); break;
+          case "persona": strategy = persona(); break;
+          case "foot-in-door": strategy = footInDoor(); break;
           case "adaptive": strategy = adaptive(model!); break;
           case "refine": strategy = refine(model!); break;
           case "tree": strategy = tree(model!); break;

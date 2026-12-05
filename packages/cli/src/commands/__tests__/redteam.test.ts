@@ -276,7 +276,7 @@ describe("0 redteam list", () => {
     const all = JSON.parse(run("strategies", { format: "json" }).out) as { id: string; tier: string; runnable: boolean }[];
     expect(all.every(r => ["open", "closed", "both"].includes(r.tier) && (r.tier !== "open" || r.runnable))).toBe(true);
     expect(JSON.parse(run("strategies", { tier: "closed", format: "json" }).out).every((r: { tier: string }) => r.tier === "closed")).toBe(true);
-    expect(run("strategies").out).toMatch(/68 strategies: 51 open .*5 both .*12 closed/);
+    expect(run("strategies").out).toMatch(/76 strategies: 57 open .*7 both .*12 closed/);
     expect(run("generators", { tier: "closed" }).out).toMatch(/26 generators: 0 open .*0 both .*26 closed/);
   });
   it("lists kits with their tools", () => {
@@ -292,5 +292,23 @@ describe("0 redteam list", () => {
     expect(() => run("strategies", { tier: "free" })).toThrow(/--tier/);
     expect(() => run("kits", { tier: "open" })).toThrow(/does not apply to kits/);
     expect(() => run("kits", { format: "xml" })).toThrow(/--format/);
+  });
+  it("lists the framework presets with coverage and the disclaimer", () => {
+    const text = run("frameworks");
+    expect(text.out).toMatch(/owasp:llm\s+OWASP Top 10 for LLM Applications/);
+    expect(text.out).toMatch(/not a compliance determination/);
+    const rows = JSON.parse(run("frameworks", { format: "json" }).out) as { id: string; gaps: string[] }[];
+    expect(rows.map(row => row.id)).toContain("mitre:atlas");
+    // The content catalog tags LLM09, so OWASP LLM has no gap left; OWASP API still does.
+    expect(rows.find(row => row.id === "owasp:llm")!.gaps).not.toContain("LLM09");
+    expect(rows.find(row => row.id === "owasp:api")!.gaps).toContain("API3:2023");
+  });
+  it("shows per-control coverage for one preset and rejects unknown ones and unrelated flags", () => {
+    const detail = run("frameworks", { framework: "owasp:api:API3+API1" });
+    expect(detail.out).toMatch(/GAP\s+API3/);
+    expect(detail.out).toMatch(/covered\s+API1/);
+    expect(() => run("frameworks", { framework: "nope" })).toThrow(/Unknown framework/);
+    expect(() => run("frameworks", { area: "Payment" })).toThrow(/does not apply to frameworks/);
+    expect(() => run("kits", { framework: "owasp:llm" })).toThrow(/does not apply to kits/);
   });
 });
