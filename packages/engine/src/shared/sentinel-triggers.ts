@@ -6,7 +6,7 @@ import { budgetCapSchema } from "./sentinel-budget.js";
  * Triggers for Sentinel-owned automations. A trigger starts a run of one automation (workflow definition)
  * on behalf of its owner Sentinel. Schedules use wall-clock time in an IANA timezone.
  */
-export const SENTINEL_TRIGGER_KINDS = ["schedule", "manual", "github-pr", "release", "check-completed", "webhook", "bitbucket-pr"] as const;
+export const SENTINEL_TRIGGER_KINDS = ["schedule", "manual", "github-pr", "release", "check-completed", "deployment-status", "webhook", "bitbucket-pr"] as const;
 export type SentinelTriggerKind = (typeof SENTINEL_TRIGGER_KINDS)[number];
 /** Older records may hold kinds that were removed (push, webhook, finding events); they are kept disabled and hidden. */
 export const isSentinelTriggerKind = (kind: string): kind is SentinelTriggerKind => (SENTINEL_TRIGGER_KINDS as readonly string[]).includes(kind);
@@ -62,6 +62,16 @@ export const SentinelGithubPrConfigSchema = z.strictObject({
   results,
 });
 export type SentinelGithubPrConfig = z.output<typeof SentinelGithubPrConfigSchema>;
+
+export const DEPLOYMENT_STATES = ["success", "failure", "error", "inactive", "pending", "in_progress"] as const;
+export const SentinelDeploymentStatusConfigSchema = z.strictObject({
+  repo: z.string().trim().regex(/^(?!\.{1,2}\/)[A-Za-z0-9_.-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/, "Use owner/name."),
+  environment: z.string().trim().min(1).max(100).optional(),
+  states: z.array(z.enum(DEPLOYMENT_STATES)).min(1).max(4).default(["success"]),
+  pollMs: z.number().int().min(MIN_GITHUB_POLL_MS).max(3_600_000).default(120_000),
+  results,
+});
+export type SentinelDeploymentStatusConfig = z.output<typeof SentinelDeploymentStatusConfigSchema>;
 
 export function isSafeGitRef(
   value: string,
@@ -170,12 +180,17 @@ export const SentinelTriggerCreateSchema = z.strictObject({
   check: SentinelCheckConfigSchema.optional(),
   webhook: SentinelWebhookConfigSchema.optional(),
   bitbucket: SentinelBitbucketPrConfigSchema.optional(),
+  deploymentStatus: SentinelDeploymentStatusConfigSchema.optional(),
   /** Most this trigger may spend per UTC day or month, in USD. Absent or null: no limit. */
   dailyBudgetUsd: budgetCapSchema.nullable().optional(),
   monthlyBudgetUsd: budgetCapSchema.nullable().optional(),
   runBudgetUsd: z.number().finite().min(0.01).max(100).optional(),
   runModel: z.object({ providerId: z.string().trim().min(1).max(128), model: z.string().trim().min(1).max(256), reasoning: z.string().trim().min(1).max(32).optional() }).strict().optional(),
   enabled: z.boolean().default(false),
+}).superRefine((value, ctx) => {
+  if (value.kind === "deployment-status" && !value.deploymentStatus) {
+    ctx.addIssue({ code: "custom", path: ["deploymentStatus"], message: "deploymentStatus config is required when kind is deployment-status." });
+  }
 });
 export type SentinelTriggerCreate = z.output<typeof SentinelTriggerCreateSchema>;
 
@@ -192,6 +207,7 @@ export interface SentinelTrigger {
   github?: SentinelGithubPrConfig;
   release?: SentinelReleaseConfig;
   check?: SentinelCheckConfig;
+  deploymentStatus?: SentinelDeploymentStatusConfig;
   webhook?: SentinelWebhookConfig;
   bitbucket?: SentinelBitbucketPrConfig;
   enabled: boolean;

@@ -220,7 +220,11 @@ export class SentinelRunner {
 
   /** Enabled release and check triggers this event belongs to. Used only to locate triggers for a webhook delivery. */
   eventTriggers(event: GithubEvent): SentinelTrigger[] {
-    return this.#store.listTriggers().filter(trigger => trigger.enabled && (trigger.kind === "release" ? trigger.release !== undefined && matchesRelease(trigger.release, event) : trigger.kind === "check-completed" && trigger.check !== undefined && matchesCheck(trigger.check, event)));
+    return this.#store.listTriggers().filter(trigger => trigger.enabled && (
+      trigger.kind === "release" ? trigger.release !== undefined && matchesRelease(trigger.release, event)
+        : trigger.kind === "check-completed" ? trigger.check !== undefined && matchesCheck(trigger.check, event)
+        : trigger.kind === "deployment-status" && trigger.deploymentStatus !== undefined && matchesDeploymentStatus(trigger.deploymentStatus, event)
+    ));
   }
 
   /** Starts one release or check trigger for an event a signed webhook delivered. Same gates and idempotency key as polling. */
@@ -357,7 +361,7 @@ export class SentinelRunner {
       if (due.kind === "github-pr") { await this.#pollPullRequests(claimed, sentinel, automation, release, via); return; }
       if (due.kind === "bitbucket-pr") { this.#startBitbucket(claimed, sentinel, automation, release, via, bitbucket); return; }
       if (due.kind === "webhook") { await this.#runSignedWebhook(claimed, sentinel, automation, release, signed); return; }
-      if (due.kind === "release" || due.kind === "check-completed") { await this.#runGithubEvents(claimed, sentinel, automation, release, via, pushed); return; }
+      if (due.kind === "release" || due.kind === "check-completed" || due.kind === "deployment-status") { await this.#runGithubEvents(claimed, sentinel, automation, release, via, pushed); return; }
       if (this.#persistent()) {
         const outcome = await this.#deliverSafely({ sentinel, origin: "schedule", via: "schedule", trigger: { id: due.id, kind: "schedule" }, automation, idempotencyKey: `schedule:${due.id}:${due.nextFireAt ?? nowMs}`, ...(due.nextFireAt ? { scheduledFor: due.nextFireAt } : {}) });
         release(this.#turnRelease(outcome, due.id));
@@ -994,7 +998,7 @@ function prTarget(github: SentinelGithubPrConfig, pr: { number: number; headRefO
   const base = { repo: github.repo, pr: pr.number, headSha: pr.headRefOid, fork, ...sarifRef };
   return { comment: comment ? base : { ...base, mode: "sarif" } };
 }
-const isGithubKind = (kind: string) => kind === "github-pr" || kind === "release" || kind === "check-completed";
+const isGithubKind = (kind: string) => kind === "github-pr" || kind === "release" || kind === "check-completed" || kind === "deployment-status";
 /** One line for GitHub: no links, markup, @mentions or #123 references. */
 const oneLine = neutralise;
 const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
