@@ -100,6 +100,9 @@ async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tie
   const args = armArgs(arm, folder, outFile, o, key, tiersFile);
   const worst = arm === "C" ? 0 : budgetFor({ total: ledgerTotal(o.ledger), cap: o.cap, perScan: budgetOf(o.budget, key.fixture) });
   if (arm === "A") args[args.indexOf("--budget") + 1] = String(worst);
+  const asked = arm === "C" ? 0 : budgetOf(o.budget, key.fixture);
+  // A scan with less than its full budget would hit a lower per-batch ceiling than its siblings, so it is not started at all.
+  if (arm === "A" && worst < asked) return { skipped: true, reason: `only $${worst.toFixed(2)} left under the cap, the scan needs its full $${asked}`, workdir: base };
   const check = arm === "C" ? { ok: true } : mayStart({ total: ledgerTotal(o.ledger), worstCase: worst, cap: o.cap, launchStop: o.launchStop });
   if (!check.ok || (arm === "A" && worst <= 0)) return { skipped: true, reason: check.reason || "no budget left", workdir: base };
   log(`start ${arm} ${key.fixture} rep ${rep} attempt ${attempt}: --budget ${arm === "C" ? "n/a" : worst} (ledger $${ledgerTotal(o.ledger).toFixed(4)}), ${copy.files} files copied, scope ${readScope(key).length}`);
@@ -123,6 +126,8 @@ async function oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tie
 }
 const scoreFlat = (s) => ({ foundIds: s.foundIds, recall: s.recall, precision: s.precision, f2: s.f2 });
 
+let stopRequested = false;
+
 export async function runAll(o, deps = {}) {
   const classify = deps.classify ?? (await loadClassifier());
   const keys = deps.keys ?? loadKeys(o.apps);
@@ -135,17 +140,19 @@ export async function runAll(o, deps = {}) {
   const started = Date.now();
   const deadlineAt = started + o.wallHours * 3_600_000;
   writeFileSync(join(o.out, "harness.pid"), `${process.pid}\n`);
-  installCleanup((sig) => log(`${sig}: stopping every scan this harness started`));
+  installCleanup((sig) => { stopRequested = true; log(`${sig}: stopping every scan this harness started`); });
   keepAwake();
   log(`harness pid ${process.pid}; ledger ${o.ledger} = $${ledgerTotal(o.ledger).toFixed(4)}; cap $${o.cap}, launch stop $${o.launchStop}; wall limit ${o.wallHours} h; stall limit ${o.stallMinutes} min`);
   const order = [];
   for (const arm of o.arms) for (let rep = arm === "C" ? 1 : o.startRep; rep <= (arm === "C" ? 1 : o.repeat); rep++) for (const key of keys) order.push({ arm, rep, key });
   // Arms run in the order given; within an arm each repeat covers every repository before the next repeat starts.
   const records = [];
+  stopRequested = false;
   for (const { arm, rep, key } of order) {
+    if (stopRequested) break;
     if (Date.now() >= deadlineAt) { log(`wall-clock limit reached: not starting ${arm} ${key.fixture} rep ${rep}`); break; }
     const attempts = [];
-    for (let attempt = 1; attempt <= 1 + o.retries; attempt++) {
+    for (let attempt = 1; attempt <= 1 + o.retries && !stopRequested; attempt++) {
       const r = await oneAttempt({ o, key, arm, rep, attempt, deadlineAt, classify, tiersFile, foxguard });
       if (r.skipped) { log(`skip ${arm} ${key.fixture} rep ${rep}: ${r.reason}`); attempts.push({ status: "skipped", reason: r.reason, valid: false, costUsd: 0 }); break; }
       attempts.push(r);

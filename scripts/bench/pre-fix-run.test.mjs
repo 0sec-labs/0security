@@ -94,14 +94,18 @@ test("run loop: records spend in the ledger, scoped scans, and stops at the cap"
 test("run loop: the ledger from an earlier harness run counts (restart safety)", async () => {
   const { o, k } = setup({ mode: "ok", cost: 1 });
   appendLedger(o.ledger, 6, "earlier run");
-  // 6 spent, cap 10: the scan gets only the 4 USD that are left as its --budget, never the 5 asked for
+  // 6 spent, cap 10: only 4 USD are left, so a scan that needs its full 5 is not started (no underfunded scans)
   const recs = await runAll({ ...o, repeat: 1 }, deps(k));
-  assert.equal(recs[0].status, "ok");
+  assert.equal(recs[0].status, "skipped");
+  assert.match(recs[0].reason, /full \$5/);
+  assert.equal(ledgerTotal(o.ledger), 6);
+  const ok = await runAll({ ...o, repeat: 1, cap: 12, launchStop: 11 }, deps(k));
+  assert.equal(ok[0].status, "ok");
   assert.equal(ledgerTotal(o.ledger), 7);
   const launched = JSON.parse(readFileSync(join(o.out, "..", "args.log"), "utf8").trim().split("\n")[0]);
-  assert.equal(launched[launched.indexOf("--budget") + 1], "4");
-  appendLedger(o.ledger, 1, "more");
-  const stopped = await runAll({ ...o, repeat: 1 }, deps(k));
+  assert.equal(launched[launched.indexOf("--budget") + 1], "5");
+  appendLedger(o.ledger, 4, "more");
+  const stopped = await runAll({ ...o, repeat: 1, cap: 12, launchStop: 11 }, deps(k));
   assert.equal(stopped[0].status, "skipped", "the ledger reached the launch stop");
 });
 
