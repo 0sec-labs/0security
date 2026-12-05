@@ -1,0 +1,15 @@
+diff --git a/src/app/Fetch.java b/src/app/Fetch.java
+index d3332b5..75bbdfc 100644
+--- a/src/app/Fetch.java
++++ b/src/app/Fetch.java
+@@ -5,7 +5,9 @@ package app;
+  * Synthetic fixture for the Vul4J-shaped fix scorecard (not a Vul4J dataset entry).
+  */
+ public class Fetch {
++    private static final String ALLOWED = "https://allowed.example/";
++
+     public static boolean allow(String url) {
+-        return url != null;
++        return url != null && url.startsWith(ALLOWED);
+     }
+ }
