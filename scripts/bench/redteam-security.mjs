@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deterministic redteam benchmark: the 61 ready-to-run scenarios and the 51 deterministic attack strategies of the
+// Deterministic redteam benchmark: the 156 ready-to-run scenarios and the 57 deterministic attack strategies of the
 // redteam catalog, replayed through the fake MCP environment and scored by the catalog oracles. No model is called
 // in the deterministic part, so the run is free and repeatable. See docs/design/benchmark-redteam.md.
 //

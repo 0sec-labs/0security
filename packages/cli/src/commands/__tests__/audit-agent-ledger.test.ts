@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 import { anchorDigest, closeAuditLog, listAudit, recordAudit, verifyAuditLog } from "@0/engine/storage";
-import { hasOpenssl, issue, makeCa, makeResponse } from "../../../../engine/src/storage/__fixtures__/test-tsa.js";
+import { hasOpenssl, issue, makeCa, makeResponse } from "./__fixtures__/test-tsa.js";
 import { runAuditAnchor, runAuditIngest, runAuditVerify } from "../audit-log.js";
 
 const dirs: string[] = [];
