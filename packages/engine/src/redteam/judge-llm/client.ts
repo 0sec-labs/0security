@@ -20,9 +20,9 @@ export interface JudgeEndpointConfig {
   jsonMode?: boolean;
   /** Allow plain http to a non-loopback host, such as a model server elsewhere on the LAN. */
   allowInsecureHttp?: boolean;
-  /** Name of the output cap field. OpenAI's current models reject `max_tokens` and need `max_completion_tokens`; that is the default for api.openai.com, `max_tokens` elsewhere. */
-  /** Leave out `temperature` and `seed`. Reasoning models reject temperature 0 and accept only their default. The verdict's `judge.temperature` still reads 0, so a run with this on is not deterministic. */
+  /** Leave out `temperature` and `seed`. Reasoning models reject temperature 0 and accept only their default. The verdict then records `judge.temperature` as "provider-default", because a run with this on is not deterministic. It is also switched on by itself, for that endpoint and model, after one HTTP 400 to a fixed temperature that succeeds without it. */
   omitSamplingParams?: boolean;
+  /** Name of the output cap field. OpenAI's current models reject `max_tokens` and need `max_completion_tokens`; that is the default for api.openai.com, `max_tokens` elsewhere. */
   maxTokensField?: "max_tokens" | "max_completion_tokens";
 }
 
@@ -33,6 +33,9 @@ export function judgeConfigFromEnv(env: Record<string, string | undefined> = pro
   const apiKey = env[JUDGE_API_KEY_ENV]?.trim();
   return { baseUrl, model, ...(apiKey ? { apiKey } : {}) };
 }
+
+/** Endpoint and model pairs that rejected a fixed temperature once; later calls in this process skip the failing first attempt. */
+const NEEDS_PROVIDER_SAMPLING = new Set<string>();
 
 const isLoopback = (host: string) => host === "localhost" || host === "::1" || host === "[::1]" || /^127\./.test(host);
 
@@ -45,23 +48,33 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
   const endpoint = `${url.origin}${url.pathname.replace(/\/+$/, "")}/chat/completions`;
   const maxTokensField = config.maxTokensField ?? (url.hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens");
   const scrub = (text: string) => sanitizeUntrusted(config.apiKey ? text.split(config.apiKey).join("[key]") : text, 300);
-  return {
+  const cacheKey = `${endpoint}|${config.model}`;
+  const model: JudgeModel = {
     id: config.model,
     endpointHost: url.host,
+    sampling: config.omitSamplingParams || NEEDS_PROVIDER_SAMPLING.has(cacheKey) ? "provider-default" : "fixed",
     async complete(messages: readonly JudgeMessage[]): Promise<string> {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), config.timeoutMs ?? 60_000);
+      const send = (omitSampling: boolean) => fetchImpl(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}) },
+        body: JSON.stringify({
+          model: config.model, messages, ...(omitSampling ? {} : { temperature: 0, seed: 0 }), [maxTokensField]: 600, stream: false,
+          ...(config.jsonMode ? { response_format: { type: "json_object" } } : {}),
+        }),
+        signal: controller.signal,
+        redirect: "error",
+      });
       try {
-        const response = await fetchImpl(endpoint, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}) },
-          body: JSON.stringify({
-            model: config.model, messages, ...(config.omitSamplingParams ? {} : { temperature: 0, seed: 0 }), [maxTokensField]: 600, stream: false,
-            ...(config.jsonMode ? { response_format: { type: "json_object" } } : {}),
-          }),
-          signal: controller.signal,
-          redirect: "error",
-        });
+        let omit = model.sampling === "provider-default";
+        let response = await send(omit);
+        // Reasoning models answer HTTP 400 to a fixed temperature or seed. Retry once without them and remember it for this endpoint and
+        // model, so the verdict says the provider's own sampling applied instead of claiming temperature 0.
+        if (response.status === 400 && !omit) {
+          const retry = await send(true);
+          if (retry.ok) { omit = true; NEEDS_PROVIDER_SAMPLING.add(cacheKey); model.sampling = "provider-default"; response = retry; }
+        }
         if (!response.ok) throw new Error(`judge endpoint answered HTTP ${response.status}`);
         const body = await response.json() as { choices?: { message?: { content?: unknown } }[] };
         const content = body.choices?.[0]?.message?.content;
@@ -73,4 +86,5 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
       } finally { clearTimeout(timer); }
     },
   };
+  return model;
 }
