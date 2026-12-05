@@ -156,7 +156,8 @@ function tally(result: PushResult, outcome: Extract<Outcome, { kind: "ok" }>): v
   result.known += outcome.reply.known;
 }
 
-const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** "1 batch", "2 batches", "2 findings": a word ending in s, x, z, ch or sh takes "es". */
+export const count = (n: number, word: string): string => `${n} ${n === 1 ? word : /(?:s|x|z|ch|sh)$/.test(word) ? `${word}es` : `${word}s`}`;
 
 export function describePush(result: PushResult): string {
   if (!result.configured) return `findings push: ${FINDINGS_URL_ENV} and ${FINDINGS_API_KEY_ENV} are not both set, so nothing was sent.`;

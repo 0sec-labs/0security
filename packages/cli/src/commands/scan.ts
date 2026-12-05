@@ -17,7 +17,7 @@ import { UNTRUSTED_GIT_BASE_CONFIG, buildInventory, detectFrameworks, type Detec
 import { CoverageLedger, coverageSentence, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, summarizeCoverage } from "@0/engine/storage";
 import { consoleTransportOptions, openConsole, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VERSION, homeStateDir, parseScannerList, scanPrompt, SCANNERS, type KnownItem, type PrePassLeads, type BatchPromptInfo, type ScanChildren, type ScanChildThread, type ScanFileCoverage, type ScanReport } from "@0/engine/shared";
-import { runPrePass, scannerVersion } from "../prepass.js";
+import { prePassExtras, prepassFailureMessage, runPrePass, scannerVersion, type PrePassSkip } from "../prepass.js";
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
@@ -132,7 +132,7 @@ export interface ScanDeps {
   /** What `git status` lists in the folder, or undefined when it is not a git work tree. A scan must leave it as it found it. */
   changedFiles(folder: string): Promise<Set<string> | undefined>;
   /** Run the chosen pattern scanners on the folder for leads, or undefined when none is installed or all fail. With `rules` (absolute paths, passed to scanners that take them) it throws when such a scanner is missing or cannot run them. */
-  prePass(folder: string, scanners: string[], rules?: string[], options?: { repoIgnores?: boolean }): Promise<PrePassLeads | undefined>;
+  prePass(folder: string, scanners: string[], rules?: string[], options?: { repoIgnores?: boolean; timeoutSeconds?: number; skipped?: PrePassSkip[] }): Promise<PrePassLeads | undefined>;
   /** The files that differ from a git ref (added, copied, modified, renamed), relative to the folder. Throws when the ref is not valid there. */
   diffFiles(folder: string, ref: string): Promise<string[]>;
   /** The full id a `--skill` name stands for, or the name itself when no installed skill has it. Throws a UsageError when several do. Optional: without it the name is used as given. */
@@ -229,7 +229,7 @@ export const defaultScanDeps: ScanDeps = {
     const stop = () => { stopTree(child); try { closeSync(log); } catch { /* already closed */ } };
     return Object.assign(stop, { failure: () => failure });
   },
-  prePass: (folder, scanners, rules = [], options) => runPrePass(folder, scanners, rules, { note: text => process.stderr.write(`${text}\n`), repoIgnores: options?.repoIgnores }),
+  prePass: (folder, scanners, rules = [], options) => runPrePass(folder, scanners, rules, { note: text => process.stderr.write(`${text}\n`), repoIgnores: options?.repoIgnores, ...(options?.timeoutSeconds !== undefined ? { timeoutSeconds: options.timeoutSeconds } : {}), ...(options?.skipped ? { skipped: options.skipped } : {}) }),
   resolveSkill: resolveSkillId,
   async diffFiles(folder, ref) {
     const { stdout } = await exec("git", ["-C", folder, ...untrustedGitConfig(folder), "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-only", "--relative", "--diff-filter=ACMR", ref, "--"], { maxBuffer: 16 * 1024 * 1024 });
@@ -251,7 +251,7 @@ export const defaultScanDeps: ScanDeps = {
 };
 
 export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
-  budget: string; diff?: string; prepass?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
+  budget: string; diff?: string; prepass?: string; prepassTimeout?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
   provider?: string; reasoning?: string;
   codeowners?: string;
   businessContext?: string; repository?: string;
@@ -841,18 +841,17 @@ async function pickTier(resolved: ResolvedTarget, target: string, options: ScanO
 }
 
 /** The pre-pass as the main scan runs it: main's isolation arguments, and the warning when --repo-ignores lets the folder's own ignore files in. */
-async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions): Promise<PrePassLeads | undefined> {
+async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions, skipped?: PrePassSkip[]): Promise<PrePassLeads | undefined> {
   if (options.repoIgnores) deps.err("warning: --repo-ignores makes the pre-pass scanners read configuration and ignore files from the scanned folder (.foxguard.yml, .semgrepignore, .gitleaks.toml, .gitleaksignore, .trivyignore, osv-scanner.toml, .checkov.yaml). A change under review can use them to hide findings. Inline suppressions such as gitleaks:allow, nosemgrep and trivy:ignore apply with or without this flag.");
   const scanners = parseScannerList(options.scanner);
   const rules = resolveRulePaths(options.rules);
-  return options.repoIgnores
-    ? deps.prePass(folder, scanners, rules, { repoIgnores: true })
-    : rules.length ? deps.prePass(folder, scanners, rules) : deps.prePass(folder, scanners);
+  const extra = prePassExtras(options, skipped);
+  return extra ? deps.prePass(folder, scanners, rules, extra) : rules.length ? deps.prePass(folder, scanners, rules) : deps.prePass(folder, scanners);
 }
 
 /** A tier that runs the pattern scanners only: no console, no model. The leads become findings that say so. */
 async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string): Promise<void> {
-  let prePass = await runPrePassFor(deps, resolved.folder, options);
+  const skipped: PrePassSkip[] = []; let prePass = await runPrePassFor(deps, resolved.folder, options, skipped);
   if (prePass && scope) {
     const inScope = new Set(scope);
     const leads = prePass.leads.filter(lead => lead.path !== undefined && inScope.has(lead.path));
@@ -863,7 +862,7 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
   // With no scanner at all nothing was reviewed: that is a failure, not a clean result.
   const outcome: ScanOutcome = prePass
     ? { ...base, failed: false, prepassTools: prePass.tools, summary: `Pre-pass only (${extras.tier?.name ?? "tier"}): ${prePass.tools.join(", ")} reported ${prePass.total} hit${prePass.total === 1 ? "" : "s"}. No model reviewed the code.`, ...extras }
-    : { ...base, failed: true, error: `Tier ${extras.tier?.name ?? ""} runs the pattern scanners only, but none could run. Install one (for example foxguard) or choose another tier.`, ...extras };
+    : { ...base, failed: true, error: prepassFailureMessage(extras.tier?.name ?? "", skipped), ...extras };
   const findings = prePass ? leadsToFindings(prePass.leads, deps.now()) : [];
   await writeReport(outcome, findings, { ...emptyStoredReport(startedAt), findings }, "0-scan-prepass", options, deps);
   noteKnown(outcome, findings, deps);
@@ -1136,6 +1135,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--fail-on <severity>", "Exit 1 when a finding is at or above this severity (critical, high, medium, low, info)")
     .option("--passes <n>", `Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to ${MAX_PASSES}`, "1")
     .option("--diff <ref>", "Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing")
+    .option("--prepass-timeout <seconds>", "Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan")
     .option("--prepass <mode>", "auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them", "auto")
     .option("--scanner <id>", `Scanner for the pre-pass (${SCANNERS.map(scanner => scanner.id).join(", ")}); nuclei is only for --target-url; repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted`, (value: string, previous: string[] = []) => [...previous, value])
     .option("--target-url <url>", "With --scanner nuclei: test this running app with Nuclei, which you installed. Needs --scope-file or --acknowledge-host. 0 sends no request itself; link-local and cloud metadata addresses are always refused")

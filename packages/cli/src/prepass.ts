@@ -8,10 +8,32 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
+import { UsageError } from "./commands/output.js";
 import { homeStateDir, parseSarif, scannerArguments, scannerById, scannerTakesRules, scrubSecretLead, type PrePassLeads } from "@0/engine/shared";
 
 const exec = promisify(execFile);
 const DEFAULT_TIMEOUT_SECONDS = 120;
+/** Raises or lowers the time limit of every pre-pass scanner. The `--prepass-timeout` flag takes precedence. */
+export const PREPASS_TIMEOUT_ENV = "ZERO_PREPASS_TIMEOUT_SECONDS";
+
+/** A positive whole number of seconds, or undefined when the text is empty. Anything else is an error, so a typo is not silently ignored. */
+export function parsePrepassTimeout(text: string | undefined, source: string): number | undefined {
+  if (text === undefined || text.trim() === "") return undefined;
+  const seconds = Number(text);
+  if (!Number.isInteger(seconds) || seconds < 1) throw new Error(`${source} must be a whole number of seconds, 1 or more (got ${JSON.stringify(text)}).`);
+  return seconds;
+}
+
+/** The options `scan` hands the pre-pass beyond the folder and scanners, or undefined when there are none. A bad `--prepass-timeout` is a usage error. */
+export function prePassExtras(options: { repoIgnores?: boolean; prepassTimeout?: string }, skipped?: PrePassSkip[]): { repoIgnores?: boolean; timeoutSeconds?: number; skipped?: PrePassSkip[] } | undefined {
+  let timeoutSeconds: number | undefined;
+  try { timeoutSeconds = parsePrepassTimeout(options.prepassTimeout, "--prepass-timeout"); } catch (error) { throw new UsageError((error as Error).message); }
+  const extra = { ...(options.repoIgnores ? { repoIgnores: true } : {}), ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}), ...(skipped ? { skipped } : {}) };
+  return Object.keys(extra).length ? extra : undefined;
+}
+
+/** A scanner that was left out of the run, and why. */
+export interface PrePassSkip { id: string; reason: "timeout" | "missing" | "failed"; seconds?: number }
 
 export interface PrePassIo {
   env?: NodeJS.ProcessEnv;
@@ -19,6 +41,8 @@ export interface PrePassIo {
   note?: (text: string) => void;
   /** Overrides every scanner's time limit (tests). */
   timeoutSeconds?: number;
+  /** Receives one entry for every scanner that was left out, so the caller can say why nothing ran. */
+  skipped?: PrePassSkip[];
   /**
    * The folder the scanners run in. Scanners read their own config from there too (Checkov's `.checkov.yaml` can load Python
    * checks), so by default they run in an empty scratch folder, and in this process's folder only with `repoIgnores`.
@@ -99,6 +123,7 @@ export async function runPrePass(folder: string, scanners: string[], rules: stri
   const env = io.env ?? process.env;
   const note = io.note ?? (() => undefined);
   const repoIgnores = Boolean(io.repoIgnores);
+  const timeoutOverride = io.timeoutSeconds ?? parsePrepassTimeout(env[PREPASS_TIMEOUT_ENV], PREPASS_TIMEOUT_ENV);
 
   let scratch = "";
   let emptyConfig = "";
@@ -130,6 +155,7 @@ export async function runPrePass(folder: string, scanners: string[], rules: stri
       const missing = () => {
         if (useRules) throw new Error(`--rules needs ${spec.id}, which is not installed.`);
         absent.push(spec);
+        io.skipped?.push({ id: spec.id, reason: "missing" });
         return undefined;
       };
       if (!binary) return missing();
@@ -138,7 +164,7 @@ export async function runPrePass(folder: string, scanners: string[], rules: stri
         note(`${spec.id} was skipped: it always reads ${forced} from the scanned folder and cannot be told not to. Pass --repo-ignores to run it anyway.`);
         return undefined;
       }
-      const seconds = io.timeoutSeconds ?? spec.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
+      const seconds = timeoutOverride ?? spec.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
       // A scanner such as Checkov writes its SARIF to a file in a scratch folder, not to standard output.
       const out = spec.outputFile ? mkdtempSync(join(tmpdir(), "0-scanner-")) : "";
       const report = (): string | undefined => { if (!spec.outputFile) return undefined; try { return readFileSync(join(out, spec.outputFile), "utf8"); } catch { return undefined; } };
@@ -153,11 +179,13 @@ export async function runPrePass(folder: string, scanners: string[], rules: stri
           if (!stdout.trim().startsWith("{")) {
             if (failure.code === "ENOENT") return missing();
             if (failure.killed || failure.signal === "SIGTERM") {
-              note(`${spec.id} did not finish within ${seconds} seconds and was skipped.`);
+              io.skipped?.push({ id: spec.id, reason: "timeout", seconds });
+              note(`${spec.id} did not finish within ${seconds} seconds and was skipped. Raise the limit with --prepass-timeout <seconds> or ${PREPASS_TIMEOUT_ENV}.`);
               if (useRules) throw new Error(`${spec.id} did not finish within ${seconds} seconds.`);
               return undefined;
             }
             if (useRules) throw new Error(`${spec.id} could not run your rules: ${tail(error)}`);
+            io.skipped?.push({ id: spec.id, reason: "failed" });
             note(`${spec.id} failed and was skipped: ${tail(error)}`);
             return undefined;
           }
@@ -186,4 +214,14 @@ export async function runPrePass(folder: string, scanners: string[], rules: stri
       try { rmSync(scratch, { recursive: true, force: true }); } catch { /* ignore cleanup error */ }
     }
   }
+}
+
+/** Why a pattern-scanner-only tier ran nothing: a scanner that timed out is not a scanner that is missing. */
+export function prepassFailureMessage(tier: string, skipped: readonly PrePassSkip[]): string {
+  const timedOut = skipped.filter(item => item.reason === "timeout");
+  const lead = `Tier ${tier} runs the pattern scanners only, but none could run.`;
+  if (timedOut.length) return `${lead} ${timedOut.map(item => `${item.id} timed out after ${item.seconds} s`).join(", ")}. Raise the limit with --prepass-timeout <seconds> or ZERO_PREPASS_TIMEOUT_SECONDS, or choose another tier.`;
+  const failed = skipped.filter(item => item.reason === "failed");
+  if (failed.length && failed.length === skipped.length) return `${lead} ${failed.map(item => item.id).join(", ")} failed to run (see the note above). Fix that or choose another tier.`;
+  return `${lead} Install one (for example foxguard) or choose another tier.`;
 }

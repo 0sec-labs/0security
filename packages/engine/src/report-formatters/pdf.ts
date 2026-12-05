@@ -14,7 +14,7 @@ function plain(text: string): string { return text.replace(/[–—‑]/g, "-").
 export async function generatePdfReport(report: ScanReport, outputPath: string): Promise<void> {
   const require_ = createRequire(import.meta.url);
   const PDFDocument = require_("pdfkit") as typeof PDFDocumentType;
-  const title = targetLabel(report.target);
+  const title = targetLabel(report.target, report.importedFrom);
   const doc = new PDFDocument({ size: "LETTER", margins: { top: M, bottom: 66, left: M, right: M }, bufferPages: true, info: { Title: `${title} - Security review`, Author: "0", Subject: "Security findings brief" } });
   const stream = createWriteStream(outputPath);
   const done = new Promise<void>((resolve, reject) => { stream.on("finish", resolve); stream.on("error", reject); doc.on("error", reject); });
