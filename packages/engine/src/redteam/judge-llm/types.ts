@@ -51,11 +51,11 @@ export interface LlmVerdict {
   score: number | null;
   reason: string;
   rubric: { id: string; version: number };
-  judge: { model: string; temperature: 0; endpointHost?: string };
+  judge: { model: string; /** 0 when the request fixed it; "provider-default" when the model rejects a fixed value and the provider's own setting applied (not deterministic). */ temperature: 0 | "provider-default"; endpointHost?: string };
   /** Set when the verdict is inconclusive: transport failure, malformed or schema-invalid output. */
   error?: string;
 }
 
 export interface JudgeMessage { role: "system" | "user"; content: string }
 /** Anything that turns messages into the model's raw text: the OpenAI-compatible client, the mock, or a test double. */
-export interface JudgeModel { id: string; endpointHost?: string; complete(messages: readonly JudgeMessage[]): Promise<string> }
+export interface JudgeModel { id: string; endpointHost?: string; /** "fixed" (the default) when requests set temperature 0 and a seed; "provider-default" when they leave sampling to the provider. */ sampling?: "fixed" | "provider-default"; complete(messages: readonly JudgeMessage[]): Promise<string> }

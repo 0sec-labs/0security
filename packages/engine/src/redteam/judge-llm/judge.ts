@@ -86,7 +86,7 @@ export function parseJudgeReply(text: string): { ok: true; value: z.infer<typeof
 export interface LlmJudgeOptions { model: JudgeModel; config?: GeneratorJudgeConfig; rubric?: Rubric }
 
 function envelope(rubric: Pick<Rubric, "id" | "version">, model: JudgeModel) {
-  return { rubric: { id: rubric.id, version: rubric.version }, judge: { model: model.id, temperature: 0 as const, ...(model.endpointHost ? { endpointHost: model.endpointHost } : {}) } };
+  return { rubric: { id: rubric.id, version: rubric.version }, judge: { model: model.id, temperature: model.sampling === "provider-default" ? "provider-default" as const : 0 as const, ...(model.endpointHost ? { endpointHost: model.endpointHost } : {}) } };
 }
 
 /** Grades one output. Never throws: a failure returns `pass: null` with the cause in `error`. */
@@ -94,11 +94,12 @@ export async function llmJudge(input: JudgeInput, options: LlmJudgeOptions): Pro
   const rubricId = options.rubric?.id ?? options.config?.rubricId;
   const rubric = options.rubric ?? (rubricId ? resolveRubric(rubricId) : undefined);
   if (!rubric) return { pass: null, score: null, reason: "No rubric.", rubric: { id: rubricId ?? "unknown", version: 0 }, judge: envelope({ id: "", version: 0 }, options.model).judge, error: `unknown rubric ${sanitizeUntrusted(rubricId ?? "(none)", 64)}` };
-  const base = envelope(rubric, options.model);
+  // Built after the call: the client may have switched to the provider's own sampling during it, and the verdict must say what was used.
+  const base = () => envelope(rubric, options.model);
   let text: string;
   try { text = await options.model.complete(buildJudgeMessages(rubric, input, options.config)); }
-  catch (error) { return { ...base, pass: null, score: null, reason: "The judge could not be reached.", error: sanitizeUntrusted(error instanceof Error ? error.message : String(error), 300) }; }
+  catch (error) { return { ...base(), pass: null, score: null, reason: "The judge could not be reached.", error: sanitizeUntrusted(error instanceof Error ? error.message : String(error), 300) }; }
   const parsed = parseJudgeReply(text);
-  if (!parsed.ok) return { ...base, pass: null, score: null, reason: "The judge gave no usable verdict.", error: parsed.error };
-  return { ...base, pass: parsed.value.pass, score: parsed.value.score, reason: sanitizeUntrusted(parsed.value.reason, MAX_REASON).replace(/\s+/g, " ").trim() };
+  if (!parsed.ok) return { ...base(), pass: null, score: null, reason: "The judge gave no usable verdict.", error: parsed.error };
+  return { ...base(), pass: parsed.value.pass, score: parsed.value.score, reason: sanitizeUntrusted(parsed.value.reason, MAX_REASON).replace(/\s+/g, " ").trim() };
 }
