@@ -59,6 +59,8 @@ The installer does not edit your shell startup files. It prints the `export PATH
 
 The installer adds the command as `0security` and as the short alias `0`. Both run the same program. It also installs `foxguard`, the static analysis engine that `0 scan` runs first; it is built from [`crates/foxguard`](crates/foxguard) in this repository and verified against the same `checksums.txt`. Set `INSTALL_FOXGUARD=0` to skip it.
 
+Supported Linux baseline: glibc 2.34 or newer on x86_64 and arm64, which covers Ubuntu 22.04 and later, Debian 12 and later, and Amazon Linux 2023. The installer starts `foxguard --version` after installing it and fails, naming the cause, when it cannot run. On an older or non-glibc system (Alpine, Amazon Linux 2) run the official container image, `docker run ghcr.io/0sec-labs/0security:<version>`, or set `INSTALL_FOXGUARD=0` and bring your own scanner.
+
 That scans the folder, prints a report and stops at a $5 budget. Any model provider works: set its key instead (see [Models](https://docs.0.security/models/)).
 
 Windows, Docker and source installs are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
