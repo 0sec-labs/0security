@@ -10,6 +10,7 @@
 //     survives restarts; no scan starts when ledger + its --budget would pass --cap, or when the ledger reached --launch-stop
 //   - stalls: no progress line for --stall-minutes kills the scan's process tree; the run is recorded `stalled` with the spend
 //     read from the scan's own ledger, and retried --retries times
+//   - restart: --start-rep N continues numbering at repeat N after an earlier harness stopped (files are never overwritten)
 //   - wall clock: after --wall-hours everything the harness started is killed and the harness exits
 //   - orphans: every scan runs under guard-child.mjs and is killed on SIGINT, SIGTERM, SIGHUP, an error, exit, or SIGKILL of
 //     this process; on macOS the machine is kept awake (caffeinate -i)
@@ -25,10 +26,10 @@ import { scoreRun } from "./pre-fix-score.mjs";
 import { appendLedger, budgetFor, installCleanup, keepAwake, killAll, ledgerTotal, mayStart, superviseScan } from "./supervise.mjs";
 
 const PREPASS_TIERS = "default: light\ntiers:\n  light:\n    prepassOnly: true\n    reason: benchmark arm C, pattern scanners only, no model\n";
-const USAGE = "usage: node scripts/bench/pre-fix-run.mjs (--dry-run | --run) --model <id> [--arms C,A] [--repeat 3] [--apps open-webui,flowise] [--root dir] [--out dir] [--ledger file] [--cap 60] [--launch-stop 54] [--budget 6 | open-webui=6,flowise=4] [--wall-hours 3] [--stall-minutes 15] [--retries 1] [--concurrency 3] [--timeout 2700]";
+const USAGE = "usage: node scripts/bench/pre-fix-run.mjs (--dry-run | --run) --model <id> [--arms C,A] [--repeat 3] [--start-rep 1] [--apps open-webui,flowise] [--root dir] [--out dir] [--ledger file] [--cap 60] [--launch-stop 54] [--budget 6 | open-webui=6,flowise=4] [--wall-hours 3] [--stall-minutes 15] [--retries 1] [--concurrency 3] [--timeout 2700]";
 
 export function parseArgs(argv) {
-  const o = { mode: undefined, root: DEFAULT_ROOT, out: "/tmp/bench-results-raw2", ledger: undefined, cli: defaultCli, model: undefined, arms: ["C", "A"], repeat: 3, apps: ["open-webui", "flowise"], cap: 60, launchStop: 54, budget: "6", wallHours: 3, stallMinutes: 15, retries: 1, concurrency: 3, timeout: 2700 };
+  const o = { mode: undefined, root: DEFAULT_ROOT, out: "/tmp/bench-results-raw2", ledger: undefined, cli: defaultCli, model: undefined, arms: ["C", "A"], repeat: 3, startRep: 1, apps: ["open-webui", "flowise"], cap: 60, launchStop: 54, budget: "6", wallHours: 3, stallMinutes: 15, retries: 1, concurrency: 3, timeout: 2700 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -41,7 +42,7 @@ export function parseArgs(argv) {
     else if (a === "--arms") o.arms = next().split(",");
     else if (a === "--apps") o.apps = next().split(",");
     else if (a === "--budget") o.budget = next();
-    else if (["--repeat", "--cap", "--launch-stop", "--wall-hours", "--stall-minutes", "--retries", "--concurrency", "--timeout"].includes(a)) o[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = Number(next());
+    else if (["--repeat", "--start-rep", "--cap", "--launch-stop", "--wall-hours", "--stall-minutes", "--retries", "--concurrency", "--timeout"].includes(a)) o[a.slice(2).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = Number(next());
     else throw new Error(`unknown option ${a}`);
   }
   if (!o.mode) throw new Error("pass --dry-run (free) or --run (spends model money)");
@@ -138,7 +139,7 @@ export async function runAll(o, deps = {}) {
   keepAwake();
   log(`harness pid ${process.pid}; ledger ${o.ledger} = $${ledgerTotal(o.ledger).toFixed(4)}; cap $${o.cap}, launch stop $${o.launchStop}; wall limit ${o.wallHours} h; stall limit ${o.stallMinutes} min`);
   const order = [];
-  for (const arm of o.arms) for (let rep = 1; rep <= (arm === "C" ? 1 : o.repeat); rep++) for (const key of keys) order.push({ arm, rep, key });
+  for (const arm of o.arms) for (let rep = arm === "C" ? 1 : o.startRep; rep <= (arm === "C" ? 1 : o.repeat); rep++) for (const key of keys) order.push({ arm, rep, key });
   // Arms run in the order given; within an arm each repeat covers every repository before the next repeat starts.
   const records = [];
   for (const { arm, rep, key } of order) {
