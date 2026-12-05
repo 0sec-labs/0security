@@ -173,7 +173,7 @@ const resolveProgram = (name: string, pathEnv: string): string => (name.includes
 
 /** True when a sandbox declaration asks for something the Windows Job Object cannot enforce: network, programs, or process. */
 function policyNetworkNeedsEnforcement(decl: SandboxDecl): boolean {
-  return networkEnabled(decl.network) || decl.process || decl.programs.length > 0;
+  return decl.network === false || decl.process || decl.programs.length > 0;
 }
 const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
 
@@ -209,6 +209,12 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
     if (needsUnenforced) {
       return { kind: "refused", error: `ZERO_SANDBOX=require but Windows sandbox cannot enforce network filtering, filesystem ACLs, or declared programs. Refusing instead of running with a weaker sandbox. Set ZERO_SANDBOX=auto or narrow the sandbox declaration.` };
     }
+  }
+  // The Windows Job Object enforces kill-on-close, ActiveProcessLimit=1, and memory limits only.
+  // It cannot enforce which programs a sandboxed process may start, so a declared `programs` list
+  // would be unenforced: refuse instead of running with a weaker sandbox.
+  if (detected.backend === "windows" && (req.decl ?? DEFAULT_DECL).programs.length > 0) {
+    return { kind: "refused", error: `cannot start ${req.label}: it declares programs it may start, but the Windows Job Object cannot enforce program restrictions. Refusing instead of running with an unenforced program list.` };
   }
   if (allowlistAsked && detected.backend !== "bwrap") return noEnforcer(detected.backend === "seatbelt" ? "macOS Seatbelt only supports network on or off; the allowlist needs Linux bubblewrap with a network namespace" : `no sandbox backend is available (${detected.reason}); node's permission layer cannot enforce a host list`);
   const pathEnv = req.env.PATH ?? process.env.PATH ?? "";

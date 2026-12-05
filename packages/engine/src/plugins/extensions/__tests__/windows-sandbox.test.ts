@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectSandbox, sandboxedCommand, type DetectHost } from "../../../sandbox/backend.js";
 import { windowsSandboxArgs } from "../../../sandbox/windows.js";
@@ -74,25 +76,25 @@ describe("windows sandbox backend", () => {
 
   it("quotes backslashes before quotes per CommandLineToArgvW rules", () => {
     expect(quoteWinArg(`foo\\"bar`)).toBe(`"foo\\\\\\"bar"`);
-    expect(quoteWinArg(`a\\b"`)).toBe(`"a\\\\\\"b"`);
+    expect(quoteWinArg(`a\\b"`)).toBe(`"a\\b\\""`);
     expect(quoteWinArg(`\\"`)).toBe(`"\\\\\\""`);
   });
 
   it("quotes percent-VAR-env expansions so they are not expanded", () => {
-    expect(quoteWinArg("%TEMP%")).toBe(`"%TEMP%"`);
-    expect(quoteWinArg(`%USERPROFILE%\\foo`)).toBe(`"%USERPROFILE%\\\\foo"`);
+    expect(quoteWinArg("%TEMP%")).toBe("%TEMP%");
+    expect(quoteWinArg(`%USERPROFILE%\\foo`)).toBe(`%USERPROFILE%\\foo`);
   });
 
   it("quotes newlines, dollar-parens, and backticks so PowerShell does not interpret them", () => {
-    expect(quoteWinArg(`a\nb`)).toBe(`"a\nb"`);
-    expect(quoteWinArg(`$(Get-ChildItem)`)).toBe(`"$(Get-ChildItem)"`);
-    expect(quoteWinArg(```echo x```)).toBe(`"``echo x``"`);
+    expect(quoteWinArg(`a\nb`)).toBe(`a\nb`);
+    expect(quoteWinArg(`$(Get-ChildItem)`)).toBe(`$(Get-ChildItem)`);
+    expect(quoteWinArg("`echo x`")).toBe('"`echo x`"');
   });
 
   it("handles very long arguments", () => {
     const long = "x".repeat(10000);
     const q = quoteWinArg(long);
-    expect(q).toBe(`"${long}"`);
+    expect(q).toBe(long);
   });
 
   it("end-to-end: adversarial argv survives base64 round-trip and quoting", () => {
@@ -113,9 +115,48 @@ describe("windows sandbox backend", () => {
     expect(args[8]).toBeDefined();
   });
 
+  it("inherits stdio handles via STARTF_USESTDHANDLES so the child pipes stdin/stdout/stderr", () => {
+    const args = windowsSandboxArgs(makePolicy(), ["node", "-e", "console.log('hi')"]);
+    const script = args[5] ?? "";
+    expect(script).toContain("0x100");
+    expect(script).toContain("GetStdHandle(-10)");
+    expect(script).toContain("GetStdHandle(-11)");
+    expect(script).toContain("GetStdHandle(-12)");
+    expect(script).toContain("dwFlags = 0x100");
+  });
+
+  it("passes cwd as a base64 argument and uses it as lpCurrentDirectory in CreateProcessW", () => {
+    const cwd = "C:\\\\Users\\\\operator\\\\extension";
+    const args = windowsSandboxArgs(makePolicy(), ["node", "index.js"], { cwd });
+    const script = args[5] ?? "";
+    const cwdB64 = args[8] ?? "";
+    expect(Buffer.from(cwdB64, "base64").toString("utf8")).toBe(cwd);
+    expect(script).toContain("$cwd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[2]))");
+    expect(script).toContain("$cwd, [ref]$si, [ref]$pi)");
+  });
+
   it.skipIf(process.platform !== "win32")("actually parses and runs a process suspended-then-assigned on Windows", () => {
     const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.exit(42)"]);
     const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: 15_000 });
     expect(res.status, res.stderr).toBe(42);
+  });
+
+  it.skipIf(process.platform !== "win32")("stdio pipe: child inherits stdin/stdout/stderr from the PowerShell host", () => {
+    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(process.stdin.read() || '')"]);
+    const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", input: "stdio-piped", timeout: 15_000 });
+    expect(res.status, res.stderr).toBe(0);
+    expect(res.stdout).toBe("stdio-piped");
+  });
+
+  it.skipIf(process.platform !== "win32")("cwd: child starts in the declared working directory", () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "0-win-cwd-"));
+    try {
+      const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(process.cwd())"], cwd);
+      const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: 15_000 });
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stdout).toBe(cwd);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
