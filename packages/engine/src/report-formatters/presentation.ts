@@ -40,7 +40,8 @@ export function findingPresentation(finding: Finding): FindingPresentation {
   const action = finding.reviewAnnotation?.fixExplanation?.trim() || [finding.evidence.analysis, finding.description].filter(Boolean).join("\n").match(/(?:Remediation|Suggested remediation|Fix):\s*([^\n]+)/i)?.[1]?.trim();
   return { title, summary: findingSummary(finding), action };
 }
-export function targetLabel(target: string): string {
+export function targetLabel(target: string, importedFrom?: { file?: string }): string {
+  if (importedFrom?.file && /^sarif:/.test(target)) return importedFrom.file;
   if (/^(?:https?:\/\/)/i.test(target)) { try { return new URL(target).hostname; } catch { return target; } }
   const parts = target.replace(/\\/g, "/").split("/").filter(Boolean);
   const review = parts.find(part => /^[a-z][a-z0-9-]*-\d{8}T\d+Z$/i.test(part));

@@ -1091,7 +1091,7 @@ Article 14 of the Regulation is the starting point. Confirm current requirements
 
 The repository includes a buildable Bitbucket Pipe in `ci/bitbucket-pipe/` and an exportable Jenkins Shared Library in `ci/jenkins-library/`.
 
-For releases that include the **Publish Bitbucket Pipe** job, copy the digest-pinned `pipe: docker://ghcr.io/0sec-labs/0security-pipe@sha256:…` line from the successful release run summary into both steps of your pipeline. The job verifies that the Linux amd64 image can be pulled anonymously before recording the pin. For older releases, use the [shared scripts](#bitbucket-pipelines) or build the Pipe from the release source.
+The Pipe image `ghcr.io/0sec-labs/0security-pipe` is not available for anonymous pulls today: the release workflow builds it, but its package is not public, so a `pipe: docker://ghcr.io/0sec-labs/0security-pipe:...` line fails in Bitbucket. Until that changes, either use the [shared scripts](#bitbucket-pipelines), which need no image, or build the Pipe from the release source (`docker build -f ci/bitbucket-pipe/Dockerfile -t 0security-pipe:X.Y.Z .`), push it to a registry your workspace can pull from and reference that image in both steps of `ci/bitbucket-pipe/bitbucket-pipelines.yml`. The official image `ghcr.io/0sec-labs/0security` cannot stand in for it: it starts the `0security` CLI, not `pipe.sh`, and does not carry the trusted scan and publish scripts.
 
 The Pipe installs a pinned release with its published SHA-256 verification. Both integrations use separate scan and publish execution: the untrusted scan gets the model key, and the trusted publisher gets the Bitbucket token. The Jenkins library requires separate physical nodes.
 

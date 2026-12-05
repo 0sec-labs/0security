@@ -35,7 +35,7 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
     if (ciReportProvenance(scan.summary) && retained.originalReport && typeof retained.originalReport === "object") {
       const source = retained.originalReport as ScanReport;
       return finish({
-        target: scan.target, scanDepth: scan.depth as ScanReport["scanDepth"],
+        target: scan.target, ...(source.importedFrom ? { importedFrom: source.importedFrom } : {}), scanDepth: scan.depth as ScanReport["scanDepth"],
         startedAt: scan.startedAt, completedAt: scan.completedAt ?? "", durationMs: scan.durationMs ?? 0,
         findings, summary: summary(findings, typeof source.summary?.totalAttacks === "number" ? source.summary.totalAttacks : 0),
         warnings: [...(Array.isArray(source.warnings) ? source.warnings : []), { stage: "report", message: "Imported CI evidence. Source execution and verification claims have not been independently verified by this engine. Findings are retained as discovered; executable verification instructions were not imported." }],

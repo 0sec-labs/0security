@@ -14,6 +14,13 @@ const report: ScanReport = {
 };
 
 describe("markdown report", () => {
+  it("names the file and tool an imported SARIF report came from, and leaves the target value alone", () => {
+    const imported = formatMarkdown({ ...report, target: "sarif:0", importedFrom: { kind: "sarif", file: "results.sarif", tools: ["0"] } });
+    expect(imported).toContain("| Target | sarif:0 |");
+    expect(imported).toContain("| Imported from | results.sarif: 0 SARIF |");
+    expect(formatMarkdown(report)).not.toContain("Imported from");
+  });
+
   it("marks an unsuccessful scan without findings as incomplete instead of clean", () => {
     const markdown = formatMarkdown({ ...report, executionSuccessful: false });
     expect(markdown).toContain("## No Confirmed Vulnerabilities");

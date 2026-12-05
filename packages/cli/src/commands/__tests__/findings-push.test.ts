@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Command } from "commander";
 import { INGEST_LIMITS } from "../../findings-server-bridge.js";
-import { describePush, pushDefaults, registerFindingsPushCommand, runPush, type PushDeps } from "../findings-push.js";
+import { count, describePush, pushDefaults, registerFindingsPushCommand, runPush, type PushDeps } from "../findings-push.js";
 import { parseInput, planBatches } from "../findings-push-core.js";
 import { backoffMs, safeText } from "../findings-push-client.js";
 
@@ -269,6 +269,18 @@ describe("findings push against a fake ingest server", () => {
     chmodSync(join(dir, "spool"), 0o777);
     await expect(runPush(write("third.json", scanJson(3)), {}, depsFor())).rejects.toThrow(/spool folder must be/);
     chmodSync(join(dir, "spool"), 0o700);
+  });
+
+  it("pluralises batch as batches", () => {
+    expect(count(1, "batch")).toBe("1 batch");
+    expect(count(2, "batch")).toBe("2 batches");
+    expect(count(0, "batch")).toBe("0 batches");
+    expect(count(2, "finding")).toBe("2 findings");
+    expect(count(2, "duplicate")).toBe("2 duplicates");
+    const text = describePush({ configured: true, findings: 1, duplicates: 0, outOfScope: 0, oversized: 0, created: 1, known: 0, problems: [], delivered: true, repo: "example/repo", source: "local-x", batches: { planned: 1, delivered: 1, alreadyDelivered: 0, spooled: 0, rejected: 0 }, spool: { replayed: 2, remaining: 2, rejected: 0 } });
+    expect(text).toContain("Re-sent 2 batches kept from earlier runs.");
+    expect(text).toContain("2 batches waiting in the spool");
+    expect(text).not.toContain("batchs");
   });
 
   it("does nothing when the server or key is not configured", async () => {

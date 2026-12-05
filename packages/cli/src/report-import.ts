@@ -146,7 +146,7 @@ export function importCiReport(options: { reportJson: string; metadataJson?: str
  * Findings from another scanner's SARIF log. The log is parsed as text and never executed; the scan
  * it creates is marked as an unverified import, and the same file always lands on the same scan id.
  */
-export function prepareSarifImport(sarifJson: string, options: { tool?: string; roots?: string[]; now?: Date } = {}): Parameters<osecDB["importCiReport"]>[0] {
+export function prepareSarifImport(sarifJson: string, options: { tool?: string; roots?: string[]; now?: Date; sourceFile?: string } = {}): Parameters<osecDB["importCiReport"]>[0] {
   if (Buffer.byteLength(sarifJson, "utf8") > MAX_REPORT_BYTES) throw new Error("The SARIF file exceeds the size limit.");
   const source = sarifJson.startsWith("\uFEFF") ? sarifJson.slice(1) : sarifJson;
   const parsed = parseScannerOutput(source, { ...(options.tool ? { tool: options.tool } : {}), ...(options.roots ? { roots: options.roots } : {}) });
@@ -175,7 +175,7 @@ export function prepareSarifImport(sarifJson: string, options: { tool?: string; 
     } as Finding;
   });
   const startedAt = importedAt;
-  const report = { target, scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, findings: [], warnings: [] } as unknown as ScanReport;
+  const report = { target, importedFrom: { kind: "sarif", ...(options.sourceFile ? { file: options.sourceFile } : {}), tools: parsed.tools }, scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, findings: [], warnings: [] } as unknown as ScanReport;
   const provenance = { schemaVersion: 1, source: "sarif", trust: "unverified", sourceExecutionStatus: "unknown", digest, tools: parsed.tools, importedAt, metadata: null };
   return {
     scanId, report, findings, status: "completed", provenance,
@@ -183,9 +183,9 @@ export function prepareSarifImport(sarifJson: string, options: { tool?: string; 
   };
 }
 
-export function importSarif(options: { sarifJson: string; dbPath: string; tool?: string; roots?: string[] }): { scanId: string; findings: number; alreadyImported: boolean; dbPath: string } {
+export function importSarif(options: { sarifJson: string; dbPath: string; tool?: string; roots?: string[]; sourceFile?: string }): { scanId: string; findings: number; alreadyImported: boolean; dbPath: string } {
   if (typeof options.dbPath !== "string" || !options.dbPath.trim()) throw new Error("An explicit destination database path is required.");
-  const input = prepareSarifImport(options.sarifJson, { ...(options.tool ? { tool: options.tool } : {}), ...(options.roots ? { roots: options.roots } : {}) });
+  const input = prepareSarifImport(options.sarifJson, { ...(options.tool ? { tool: options.tool } : {}), ...(options.roots ? { roots: options.roots } : {}), ...(options.sourceFile ? { sourceFile: options.sourceFile } : {}) });
   const db = new osecDB(options.dbPath);
   try { return { ...db.importCiReport(input), findings: input.findings.length, dbPath: db.databasePath }; }
   finally { db.close(); }

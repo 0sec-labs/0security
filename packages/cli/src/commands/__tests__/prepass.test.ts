@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseScannerList, scanPrompt, scannerArguments, scannerById, SCANNERS } from "@0/engine/shared";
-import { runPrePass } from "../../prepass.js";
+import { parsePrepassTimeout, runPrePass, type PrePassSkip } from "../../prepass.js";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(dir => rmSync(dir, { recursive: true, force: true })));
@@ -137,6 +137,32 @@ describe("runPrePass with fake scanners", () => {
     expect(found).toBeUndefined();
     expect(Date.now() - started).toBeLessThan(4000);
     expect(notes[0]).toContain("did not finish");
+  });
+
+  posix("takes the time limit from ZERO_PREPASS_TIMEOUT_SECONDS and says how to raise it", async () => {
+    const slow = fakeTool("gitleaks", "{}", 0, "exec sleep 5");
+    const notes: string[] = [];
+    const skipped: PrePassSkip[] = [];
+    const started = Date.now();
+    const found = await runPrePass(tmp(), ["gitleaks"], [], { env: { ...process.env, ZERO_GITLEAKS_PATH: slow.bin, ZERO_PREPASS_TIMEOUT_SECONDS: "1" }, note: text => notes.push(text), skipped });
+    expect(found).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(4500);
+    expect(skipped).toEqual([{ id: "gitleaks", reason: "timeout", seconds: 1 }]);
+    expect(notes[0]).toContain("did not finish within 1 seconds");
+    expect(notes[0]).toContain("--prepass-timeout");
+  });
+
+  posix("records a missing scanner as missing, not as a timeout", async () => {
+    const skipped: PrePassSkip[] = [];
+    await runPrePass(tmp(), ["gitleaks"], [], { env: { PATH: "/bin:/usr/bin" }, skipped });
+    expect(skipped).toEqual([{ id: "gitleaks", reason: "missing" }]);
+  });
+
+  it("rejects a time limit that is not a whole number of seconds", () => {
+    expect(parsePrepassTimeout(undefined, "x")).toBeUndefined();
+    expect(parsePrepassTimeout("", "x")).toBeUndefined();
+    expect(parsePrepassTimeout("300", "x")).toBe(300);
+    for (const bad of ["0", "-5", "1.5", "soon"]) expect(() => parsePrepassTimeout(bad, "ZERO_PREPASS_TIMEOUT_SECONDS")).toThrow(/ZERO_PREPASS_TIMEOUT_SECONDS must be a whole number/);
   });
 
   posix("skips a scanner that fails without a report", async () => {
