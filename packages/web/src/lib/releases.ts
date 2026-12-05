@@ -15,6 +15,7 @@ export const RELEASES: readonly Release[] = [
     highlights: [
       { icon: "Bug", title: "Scanner runs on common Linux systems", text: "The x86_64 and arm64 Linux scanner is now built against an older C library and runs on glibc 2.34 or newer: Ubuntu 22.04, Debian 12 and Amazon Linux 2023. Before publishing, the release starts it and scans a fixture in Ubuntu 22.04, Debian 12, Amazon Linux 2023 and Ubuntu 24.04 containers." },
       { icon: "ShieldCheck", title: "install.sh says when the scanner cannot start", text: "After installing the scanner, install.sh now starts it. If it cannot run, the installer prints the real error, removes the file, points to the container image and exits with an error. INSTALL_FOXGUARD=0 still installs 0security without it." },
+      { icon: "ListChecks", title: "Supported Linux systems are written down", text: "The README and the self-hosting guide now state the Linux baseline: glibc 2.34 or newer on x86_64 and arm64, and what install.sh does on a system below it, such as Amazon Linux 2 or Alpine." },
     ],
   },
   {

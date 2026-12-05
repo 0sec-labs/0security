@@ -14,6 +14,10 @@ on the GitHub Release tag.
 
 ## [0.48.1] - 2026-12-05
 
+### Changed
+
+- The README and the self-hosting guide now state the supported Linux baseline: glibc 2.34 or newer on x86_64 and arm64 (Ubuntu 22.04 and later, Debian 12 and later, Amazon Linux 2023), and what `install.sh` does below it. (#1011)
+
 ### Fixed
 
 - The Linux `foxguard` binary no longer needs glibc 2.39. v0.48.0 was built on Ubuntu 24.04 and could not start on Ubuntu 22.04, Debian 12 or Amazon Linux 2023, while `install.sh` still reported success and every scanner-only scan failed with an empty SARIF. Release builds now link `foxguard` for x86_64 and arm64 inside a glibc 2.28 image (the baseline is glibc 2.34), fail when it needs a newer glibc, and start it and scan a fixture in Ubuntu 22.04, Debian 12, Amazon Linux 2023 and Ubuntu 24.04 containers before publishing. `install.sh` now runs `foxguard --version` after installing it; if that fails it prints the error and the likely cause (glibc too old), removes the file, points to the `ghcr.io/0sec-labs/0security:<version>` image and exits non-zero (`INSTALL_FOXGUARD=0` opts out). (#1011)
