@@ -168,4 +168,18 @@ class XssSafe {
     private String escapeHtml3(String s) {
         return HtmlUtils.htmlEscape(s);
     }
+
+    private StringEscapeUtils escaper;
+
+    // No same-named binding in the method: the encoder-typed field vouches for the call.
+    void encoderFieldWithoutBinding(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        response.getWriter().println(escaper.escapeHtml4(request.getParameter("name")));
+    }
+
+    // A proved in-scope binding of an encoder type resolves to its own type.
+    void provenEncoderBinding(HttpServletRequest request, HttpServletResponse response, Object o) throws Exception {
+        if (o instanceof StringEscapeUtils escaper) {
+            response.getWriter().println(escaper.escapeHtml4(request.getParameter("name")));
+        }
+    }
 }

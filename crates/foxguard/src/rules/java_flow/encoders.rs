@@ -3,7 +3,7 @@
 //! a class of this file or project is judged by its body. See `docs/precision.md`.
 
 use super::*;
-use crate::rules::java_scope::declared_type_at;
+use crate::rules::java_scope::declared_type_at_strict;
 
 /// Exact fully qualified names of the encoder classes whose HTML/XML/JavaScript encoders are
 /// trusted by method name. A package prefix is not enough (a project may define a class in a
@@ -64,7 +64,7 @@ impl<'a> Interp<'a> {
         else {
             // A variable such as `encoder`: judged by its declared type.
             return match segs.as_slice() {
-                [var] if o.kind() == "identifier" => declared_type_at(o, var, self.src)
+                [var] if o.kind() == "identifier" => declared_type_at_strict(o, var, self.src)
                     .is_some_and(|t| self.encoder_type_trusted("", &t)),
                 _ => false,
             };

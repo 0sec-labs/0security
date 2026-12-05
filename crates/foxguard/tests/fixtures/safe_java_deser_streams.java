@@ -228,6 +228,24 @@ class SafeStreams {
         return null;
     }
 
+    private final org.apache.commons.io.serialization.ValidatingObjectInputStream trustedObjectInputStream =
+        null;
+
+    // No same-named binding in the method: the field's trusted type stands.
+    Object fieldWithoutBinding() throws Exception {
+        trustedObjectInputStream.accept(String.class);
+        return trustedObjectInputStream.readObject();
+    }
+
+    // A proved in-scope binding of a real validating stream resolves to its own type.
+    Object provenBindingShadowsField(Object o) throws Exception {
+        if (o instanceof org.apache.commons.io.serialization.ValidatingObjectInputStream provenChecked) {
+            provenChecked.accept(String.class);
+            return provenChecked.readObject();
+        }
+        return null;
+    }
+
     static class Holder {
         Object readObject() {
             return null;

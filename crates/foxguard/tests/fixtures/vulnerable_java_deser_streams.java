@@ -616,6 +616,49 @@ class Streams {
         return negField.readObject(); // FLAG
     }
 
+    private final org.apache.commons.io.serialization.ValidatingObjectInputStream strictObjectInputStream =
+        null;
+
+    // A same-named pattern variable from a construct the scope proofs do not cover must not
+    // leave the outer ValidatingObjectInputStream field to vouch for the read.
+    Object negatedWhileShadowsValidating(Object o, InputStream in) throws Exception {
+        while (!(o instanceof Holder strictObjectInputStream)) {
+            o = null;
+        }
+        strictObjectInputStream.accept(String.class);
+        ObjectInputStream ois = new ObjectInputStream(in);
+        ois.setObjectInputFilter(null);
+        return strictObjectInputStream.readObject(); // FLAG
+    }
+
+    Object doWhileShadowsValidating(Object o) throws Exception {
+        do {
+            o = null;
+        } while (!(o instanceof Holder strictObjectInputStream));
+        strictObjectInputStream.accept(String.class);
+        return strictObjectInputStream.readObject(); // FLAG
+    }
+
+    Object lambdaBindingUsedPastIt(Object o) throws Exception {
+        java.util.function.Supplier<Object> s = () -> o instanceof Holder strictObjectInputStream ? strictObjectInputStream : null;
+        strictObjectInputStream.accept(String.class);
+        return strictObjectInputStream.readObject(); // FLAG
+    }
+
+    Object ifInsideSwitchGroup(Object o, int k) throws Exception {
+        switch (k) {
+            case 1:
+                if (!(o instanceof Holder strictObjectInputStream)) {
+                    break;
+                }
+                strictObjectInputStream.accept(String.class);
+                return strictObjectInputStream.readObject(); // FLAG
+            default:
+                return null;
+        }
+        return null;
+    }
+
     static class Holder {
         Object readObject() {
             return null;

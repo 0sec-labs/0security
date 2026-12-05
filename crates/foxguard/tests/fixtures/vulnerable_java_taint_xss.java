@@ -223,4 +223,15 @@ class XssVulnerable {
     String encodeForHTML(String s) {
         return HtmlUtils.htmlEscape(s);
     }
+
+    private StringEscapeUtils escaperField;
+
+    // UNSAFE TWIN: a do-while negated pattern the scope proofs do not cover shadows the
+    // encoder-typed field, so the field's type must not vouch for the call.
+    void doWhilePatternShadowsEncoder(HttpServletRequest request, HttpServletResponse response, Object o) throws Exception {
+        do {
+            o = null;
+        } while (!(o instanceof Strings escaperField));
+        response.getWriter().println(escaperField.escapeHtml4(request.getParameter("name")));
+    }
 }

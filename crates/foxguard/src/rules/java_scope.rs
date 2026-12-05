@@ -226,9 +226,10 @@ fn pattern_regions(b: Node) -> Vec<Region> {
     }
 }
 
-/// The type of the pattern variable `name` whose flow scope contains `at`, if any (the
-/// innermost such binding). A binding out of scope is ignored as if it did not exist.
-fn pattern_type_in_scope(at: Node, name: &str, src: &str) -> Option<String> {
+/// The pattern variables named `name` in the member that holds `at`: whether there is any, and
+/// the type of the innermost one whose flow scope contains `at`. A binding not proved in scope
+/// is ignored by `declared_type_at` as if it did not exist.
+fn pattern_type_in_scope(at: Node, name: &str, src: &str) -> (bool, Option<String>) {
     let mut member = at;
     while let Some(p) = member.parent() {
         if matches!(
@@ -241,6 +242,7 @@ fn pattern_type_in_scope(at: Node, name: &str, src: &str) -> Option<String> {
     }
     let (a0, a1) = (at.start_byte(), at.end_byte());
     let mut best: Option<(usize, String)> = None;
+    let mut any = false;
     walk_tree(member, src, &mut |n, s| {
         let ty = match n.kind() {
             "instanceof_expression" => n
@@ -264,6 +266,7 @@ fn pattern_type_in_scope(at: Node, name: &str, src: &str) -> Option<String> {
             _ => None,
         };
         if let Some(ty) = ty {
+            any = true;
             if pattern_regions(n)
                 .iter()
                 .any(|(r0, r1)| *r0 <= a0 && a1 <= *r1)
@@ -273,7 +276,7 @@ fn pattern_type_in_scope(at: Node, name: &str, src: &str) -> Option<String> {
             }
         }
     });
-    best.map(|(_, t)| t)
+    (any, best.map(|(_, t)| t))
 }
 
 /// True when a simple name not declared in this class body may still resolve to an inherited
@@ -519,9 +522,25 @@ fn in_scope_node(a: Node, prev: Node, name: &str, src: &str) -> Option<String> {
 /// field). A lambda or catch parameter gives `""`. When no declaration is in scope (an inherited
 /// field), a file-wide type is used only when every declaration of the name agrees.
 pub(crate) fn declared_type_at(at: Node, name: &str, src: &str) -> Option<String> {
-    if let Some(t) = pattern_type_in_scope(at, name, src) {
+    if let Some(t) = pattern_type_in_scope(at, name, src).1 {
         return Some(t);
     }
+    declared_type_outer(at, name, src)
+}
+
+/// Like `declared_type_at`, for callers that GRANT trust to the declared type: when the member
+/// holds a same-named pattern variable that is not proved in scope at `at`, the name may still
+/// be that binding (a construct the scope proofs do not cover), so no type is returned instead
+/// of the outer declaration's. A proved binding resolves to its own type.
+pub(crate) fn declared_type_at_strict(at: Node, name: &str, src: &str) -> Option<String> {
+    match pattern_type_in_scope(at, name, src) {
+        (_, Some(t)) => Some(t),
+        (true, None) => None,
+        (false, None) => declared_type_outer(at, name, src),
+    }
+}
+
+fn declared_type_outer(at: Node, name: &str, src: &str) -> Option<String> {
     let mut prev = at;
     let mut cur = at.parent();
     while let Some(a) = cur {
