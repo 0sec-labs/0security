@@ -20,6 +20,10 @@ export interface JudgeEndpointConfig {
   jsonMode?: boolean;
   /** Allow plain http to a non-loopback host, such as a model server elsewhere on the LAN. */
   allowInsecureHttp?: boolean;
+  /** Name of the output cap field. OpenAI's current models reject `max_tokens` and need `max_completion_tokens`; that is the default for api.openai.com, `max_tokens` elsewhere. */
+  /** Leave out `temperature` and `seed`. Reasoning models reject temperature 0 and accept only their default. The verdict's `judge.temperature` still reads 0, so a run with this on is not deterministic. */
+  omitSamplingParams?: boolean;
+  maxTokensField?: "max_tokens" | "max_completion_tokens";
 }
 
 /** Reads the endpoint from the environment. Returns undefined when no base URL or no model is set, so nothing is ever sent by default. */
@@ -39,6 +43,7 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
     throw new Error("the judge URL must be https, or http to this machine");
   }
   const endpoint = `${url.origin}${url.pathname.replace(/\/+$/, "")}/chat/completions`;
+  const maxTokensField = config.maxTokensField ?? (url.hostname === "api.openai.com" ? "max_completion_tokens" : "max_tokens");
   const scrub = (text: string) => sanitizeUntrusted(config.apiKey ? text.split(config.apiKey).join("[key]") : text, 300);
   return {
     id: config.model,
@@ -51,7 +56,7 @@ export function createOpenAiCompatibleJudge(config: JudgeEndpointConfig, fetchIm
           method: "POST",
           headers: { "content-type": "application/json", ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}) },
           body: JSON.stringify({
-            model: config.model, messages, temperature: 0, seed: 0, max_tokens: 600, stream: false,
+            model: config.model, messages, ...(config.omitSamplingParams ? {} : { temperature: 0, seed: 0 }), [maxTokensField]: 600, stream: false,
             ...(config.jsonMode ? { response_format: { type: "json_object" } } : {}),
           }),
           signal: controller.signal,

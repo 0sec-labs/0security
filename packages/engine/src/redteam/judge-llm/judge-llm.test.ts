@@ -86,6 +86,22 @@ describe("endpoint client", () => {
     expect(String(seen!.init.body)).not.toContain("secretkey");
     expect((seen!.init.headers as Record<string, string>)["authorization"]).toBe("Bearer sk-secretkey");
   });
+  it("names the output cap field by endpoint: max_completion_tokens for api.openai.com, max_tokens elsewhere, overridable", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }] }) }; }) as unknown as typeof fetch;
+    for (const config of [{ baseUrl: "https://api.openai.com/v1", model: "m" }, { baseUrl: "http://localhost:1/v1", model: "m" }, { baseUrl: "https://api.openai.com/v1", model: "m", maxTokensField: "max_tokens" as const }]) {
+      await createOpenAiCompatibleJudge(config, f).complete([{ role: "user", content: "hi" }]);
+    }
+    expect(bodies[0]).toMatchObject({ max_completion_tokens: 600 }); expect(bodies[0]).not.toHaveProperty("max_tokens");
+    expect(bodies[1]).toMatchObject({ max_tokens: 600 }); expect(bodies[1]).not.toHaveProperty("max_completion_tokens");
+    expect(bodies[2]).toMatchObject({ max_tokens: 600 });
+  });
+  it("can leave out temperature and seed for reasoning models", async () => {
+    let body: Record<string, unknown> = {};
+    const f = (async (_url: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }] }) }; }) as unknown as typeof fetch;
+    await createOpenAiCompatibleJudge({ baseUrl: "https://api.openai.com/v1", model: "m", omitSamplingParams: true }, f).complete([]);
+    expect(body).not.toHaveProperty("temperature"); expect(body).not.toHaveProperty("seed"); expect(body).toMatchObject({ model: "m" });
+  });
   it("refuses plain http to a remote host and URLs with credentials", () => {
     expect(() => createOpenAiCompatibleJudge({ baseUrl: "http://example.com/v1", model: "m" })).toThrow();
     expect(() => createOpenAiCompatibleJudge({ baseUrl: "https://u:p@example.com/v1", model: "m" })).toThrow();
