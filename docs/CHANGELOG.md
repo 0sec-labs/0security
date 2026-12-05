@@ -25,6 +25,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- The Linux `foxguard` binary no longer needs glibc 2.39. v0.48.0 was built on Ubuntu 24.04 and could not start on Ubuntu 22.04, Debian 12 or Amazon Linux 2023, while `install.sh` still reported success and every scanner-only scan failed with an empty SARIF. Release builds now link `foxguard` for x86_64 and arm64 inside a glibc 2.28 image (the baseline is glibc 2.34), fail when it needs a newer glibc, and start it and scan a fixture in Ubuntu 22.04, Debian 12, Amazon Linux 2023 and Ubuntu 24.04 containers before publishing. `install.sh` now runs `foxguard --version` after installing it; if that fails it prints the error and the likely cause (glibc too old), removes the file, points to the `ghcr.io/0sec-labs/0security:<version>` image and exits non-zero (`INSTALL_FOXGUARD=0` opts out). Until a release with this fix is out, set `INSTALL_FOXGUARD=0` or use the container image on those systems. (#1011)
 - Absolute file paths (home, workspace, temp and build directories, `file://` and Windows drive paths) are replaced with `[path]/<file>` in the failure error text stored in `unit_results` and shown in reports; the cause stays readable. (#934)
 
 ## [0.48.0] - 2026-12-03
