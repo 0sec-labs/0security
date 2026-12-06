@@ -786,6 +786,7 @@
     "api.deps.dev",
     "api.e2b.app",
     "api.github.com",
+    "api.gmi-serving.com",
     "api.kimi.com",
     "api.npmjs.org",
     "api.openai.com",

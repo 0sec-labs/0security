@@ -15,7 +15,7 @@ import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./llm-
  */
 export const WORKBENCH_BROKER_PROVIDERS = [
   "chatgpt-codex", "openai", "anthropic", "azure", "deepseek", "openrouter",
-  "z-ai", "kimi", "qwen", "xai", "together", "opencode",
+  "z-ai", "kimi", "qwen", "xai", "together", "gmi", "opencode",
 ] as const;
 export type WorkbenchBrokerProvider = (typeof WORKBENCH_BROKER_PROVIDERS)[number];
 
