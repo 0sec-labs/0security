@@ -23,6 +23,9 @@ updates:
       # Grammar ABI must match the tree-sitter runtime (0.22.x); tree-sitter-c 0.24 needs the 0.25 runtime.
       - dependency-name: tree-sitter-c
         update-types: [version-update:semver-minor, version-update:semver-major]
+      # tree-sitter-c 0.23.x peers on tree-sitter ^0.22.1; 0.25 makes `npm ci` of the published runtime fail with ERESOLVE.
+      - dependency-name: tree-sitter
+        update-types: [version-update:semver-minor, version-update:semver-major]
   - package-ecosystem: cargo
     # The Foxguard engine (crates/foxguard). The compiler is pinned in rust-toolchain.toml.
     directory: /

@@ -50,7 +50,7 @@
     "node-sqlite3-wasm": "^0.8.61",
     "pdfkit": "^0.21.0",
     "tree-sitter": "0.22.4",
-    "tree-sitter-c": "0.23.4",
+    "tree-sitter-c": "0.23.6",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
