@@ -346,9 +346,15 @@ fn record_component(body: Node, name: &str, src: &str) -> Option<String> {
 /// enclosing class: only a plain class (no supertype, not anonymous, not an enum constant body).
 fn walk_continues_past(body: Node) -> bool {
     body.kind() == "class_body"
-        && body
-            .parent()
-            .is_some_and(|p| p.kind() == "class_declaration")
+        && body.parent().is_some_and(|p| {
+            p.kind() == "class_declaration"
+                && p.parent().is_some_and(|gp| {
+                    matches!(
+                        gp.kind(),
+                        "program" | "class_body" | "enum_body" | "interface_body"
+                    )
+                })
+        })
         && !body_may_inherit(body)
 }
 
