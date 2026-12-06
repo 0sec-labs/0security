@@ -28,7 +28,7 @@ import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateSe
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
-import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
+import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { planScan, planText } from "../scan-plan.js";
@@ -496,17 +496,33 @@ async function inPool<T>(count: number, limit: number, task: (index: number) => 
  * findings; the catch sites note a failure. Only fixed labels and counts leave the process: never the target, the
  * model, a finding or an error message.
  */
-export interface ScanTelemetry { started: boolean; errored: boolean; outcome?: ScanOutcome; findings: number }
+export interface ScanTelemetry { started: boolean; errored: boolean; outcome?: ScanOutcome; findings: number; /** A fixed failure-cause label read from the error; the text itself is dropped. */ cause?: string }
 let scanTelemetry: ScanTelemetry = { started: false, errored: false, findings: 0 };
 
+/**
+ * Causes that mean the operator has not set a model up: no provider or key, or credentials the provider rejected. A scan
+ * that stops for one of these is onboarding friction, so it is reported as `not_configured`, not as a failed scan.
+ */
+const NOT_CONFIGURED_CAUSES: ReadonlySet<string> = new Set(["no_model", "provider_auth"]);
+
+/** The fixed cause label of a thrown error. Reads the text, keeps only the label. */
+export function scanCauseOfError(error: unknown): string {
+  try { return causeOf(error instanceof Error ? error.message : String(error)); } catch { return "unknown"; }
+}
+
+/** Why the run stopped short, as a fixed label, or undefined when it ran to the end. */
+export function scanFailureCauseOf(run: ScanTelemetry): string | undefined {
+  return run.outcome?.failure?.cause ?? run.cause;
+}
+
 /** How a scan run ended, or undefined when it was not a scan run (a plan, a tier skip, an empty diff, a usage error). */
-export function scanOutcomeLabel(run: ScanTelemetry, targetKind: string): "completed" | "partial" | "failed" | "cancelled" | undefined {
+export function scanOutcomeLabel(run: ScanTelemetry, targetKind: string): "completed" | "partial" | "failed" | "cancelled" | "not_configured" | undefined {
   const outcome = run.outcome;
-  if (!outcome) return run.started && run.errored ? "failed" : undefined;
+  if (!outcome) return run.started && run.errored ? (NOT_CONFIGURED_CAUSES.has(run.cause ?? "") ? "not_configured" : "failed") : undefined;
   if (outcome.tier?.skipped) return undefined;
   if (outcome.threadId === "none" && targetKind !== "url" && !outcome.tier?.prepassOnly) return undefined;
   if (outcome.failure?.cause === "cancelled") return "cancelled";
-  if (outcome.failed) return "failed";
+  if (outcome.failed) return NOT_CONFIGURED_CAUSES.has(outcome.failure?.cause ?? "") ? "not_configured" : "failed";
   if (outcome.timedOut || outcome.budgetExhausted || outcome.failure || (outcome.passes?.failed ?? 0) > 0) return "partial";
   return "completed";
 }
@@ -534,7 +550,8 @@ function reportScanFinished(target: string | undefined, options: ScanOptions, du
     const targetKind = scanTargetKind(target, options);
     const outcome = scanOutcomeLabel(scanTelemetry, targetKind);
     if (outcome === undefined) return;
-    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome, findingCount: scanTelemetry.findings, durationMs, targetKind, provider: scanProviderOf(options) });
+    const failureCause = outcome === "completed" ? undefined : scanFailureCauseOf(scanTelemetry);
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome, ...(failureCause !== undefined ? { failureCause } : {}), findingCount: scanTelemetry.findings, durationMs, targetKind, provider: scanProviderOf(options) });
   } catch { /* telemetry never changes how a scan ends */ }
 }
 
@@ -885,7 +902,7 @@ export async function runScan(target: string | undefined, options: ScanOptions, 
 async function runScanCore(target: string | undefined, options: ScanOptions, deps: ScanDeps): Promise<void> {
   if (options.targetUrl !== undefined || (options.scanner ?? []).some(value => value.split(",").some(id => id.trim() === "nuclei"))) {
     try { await runTargetScan(target, options, deps); }
-    catch (error) { scanTelemetry.errored = true; finishWithError(error, { err: deps.err }, options.format === "json"); }
+    catch (error) { scanTelemetry.errored = true; scanTelemetry.cause = scanCauseOfError(error); finishWithError(error, { err: deps.err }, options.format === "json"); }
     return;
   }
   let resolved: ResolvedTarget | undefined;
@@ -1061,6 +1078,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (code !== 0) process.exitCode = code;
   } catch (error) {
     scanTelemetry.errored = true;
+    scanTelemetry.cause = scanCauseOfError(error);
     finishWithError(error, deps, false);
   } finally {
     client?.dispose();
