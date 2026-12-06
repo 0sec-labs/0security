@@ -69,28 +69,19 @@ Windows, Docker and source installs are in the [docs](https://docs.0.security/).
 
 ## What it does
 
-- **Reviews code.** A fast scanner pass, then a model reads the code. Large repositories are reviewed in batches you can resume.
-- **Keeps one list of findings.** Import SARIF or GitHub alerts from other scanners, then triage, accept a risk with an expiry, and export.
+- **Reviews code.** A fast scanner pass, then a model reads the code. Large repositories are reviewed in resumable batches.
+- **Checks AI apps and agents.** LLM apps, MCP servers, model files, AI coding tool configuration and live model endpoints. See [AI security](https://docs.0.security/ai-security/).
+- **Audits dependencies.** Generate an SBOM, then check it for advisories, malicious packages and license problems. See [Dependency audit](https://docs.0.security/dependency-audit/).
 - **Fixes findings as pull requests.** One branch and PR per finding, with your tests run first. It never pushes to your base branch.
-- **Audits dependencies.** Generate an SBOM, then check it for advisories, malicious packages, newer versions and license problems. See [Dependency audit](https://docs.0.security/dependency-audit/).
-- **Produces evidence.** One folder of findings, SARIF and SBOM, optionally signed with your own key (enterprise license), and CRA report drafts.
-- **Checks AI apps and agent files.** LLM apps, MCP servers, model files, AI coding tool configuration and live model endpoints. See [AI security](https://docs.0.security/ai-security/).
-- **Checks pull requests.** A GitHub Action, plus templates for GitLab, Bitbucket, Jenkins and Azure Pipelines. Sentinels run standing jobs on a schedule or webhook.
-- **Runs for teams.** A server mode with OIDC, and an enterprise license for shared findings, SAML, SCIM and audit logs. It can run with no outbound network except your model.
+- **Runs in CI and for teams.** GitHub Action and templates for GitLab, Bitbucket, Jenkins and Azure Pipelines, plus a server mode with OIDC and an enterprise license for SAML, SCIM and audit logs.
 
-See [everything 0 can do](https://docs.0.security/features/).
+See [everything 0 can do](https://docs.0.security/features/), the [command reference](https://docs.0.security/commands/) and [models](https://docs.0.security/models/).
 
-## Learn more
-
-[Documentation](https://docs.0.security/) · [What 0 can do](https://docs.0.security/features/) · [Command reference](https://docs.0.security/commands/) · [Models](https://docs.0.security/models/) · [Extensions](https://docs.0.security/extensions/) · [Security research](https://0.security/research/) · [Enterprise](https://0.security/enterprise/)
+[0verse](packages/0verse/README.md) is the research-stage analysis engine for compiled programs with no source. It is a separate install.
 
 ## Contributing
 
 Report bugs in [issues](https://github.com/0sec-labs/0security/issues), improve the docs, or write a skill or extension. Start with the [contributing guide](.github/CONTRIBUTING.md), and open an issue before large changes. To report a vulnerability in 0 itself, see [SECURITY.md](.github/SECURITY.md).
-
-<a href="https://github.com/0sec-labs/0security/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=0sec-labs/0security" alt="Contributors to 0sec-labs/0security" />
-</a>
 
 ## License
 
