@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import type { Command } from "commander";
 import { resolveOsecDbPath } from "@0/engine/storage";
 import {
@@ -102,6 +102,7 @@ export function registerFindingsImportCommand(parent: Command, deps: FindingsImp
             dbPath,
             ...(options.tool ? { tool: options.tool } : {}),
             roots: [resolve(options.root ?? process.cwd())],
+            ...(file !== "-" ? { sourceFile: basename(file!) } : {}),
           });
         }
 

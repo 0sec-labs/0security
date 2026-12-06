@@ -86,6 +86,55 @@ describe("endpoint client", () => {
     expect(String(seen!.init.body)).not.toContain("secretkey");
     expect((seen!.init.headers as Record<string, string>)["authorization"]).toBe("Bearer sk-secretkey");
   });
+  it("names the output cap field by endpoint: max_completion_tokens for api.openai.com, max_tokens elsewhere, overridable", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const f = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }] }) }; }) as unknown as typeof fetch;
+    for (const config of [{ baseUrl: "https://api.openai.com/v1", model: "m" }, { baseUrl: "http://localhost:1/v1", model: "m" }, { baseUrl: "https://api.openai.com/v1", model: "m", maxTokensField: "max_tokens" as const }]) {
+      await createOpenAiCompatibleJudge(config, f).complete([{ role: "user", content: "hi" }]);
+    }
+    expect(bodies[0]).toMatchObject({ max_completion_tokens: 600 }); expect(bodies[0]).not.toHaveProperty("max_tokens");
+    expect(bodies[1]).toMatchObject({ max_tokens: 600 }); expect(bodies[1]).not.toHaveProperty("max_completion_tokens");
+    expect(bodies[2]).toMatchObject({ max_tokens: 600 });
+  });
+  it("can leave out temperature and seed for reasoning models", async () => {
+    let body: Record<string, unknown> = {};
+    const f = (async (_url: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }] }) }; }) as unknown as typeof fetch;
+    await createOpenAiCompatibleJudge({ baseUrl: "https://api.openai.com/v1", model: "m", omitSamplingParams: true }, f).complete([]);
+    expect(body).not.toHaveProperty("temperature"); expect(body).not.toHaveProperty("seed"); expect(body).toMatchObject({ model: "m" });
+  });
+  it("records the temperature that was actually used, so a provider-default run is not reported as deterministic", async () => {
+    const reply = (async () => ({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify({ pass: true, score: 0.9, reason: "fine" }) } }] }) })) as unknown as typeof fetch;
+    const fixed = await llmJudge({ output: "x" }, { model: createOpenAiCompatibleJudge({ baseUrl: "https://example.com/v1", model: "m" }, reply), rubric: getRubric("medical")! });
+    expect(fixed.judge.temperature).toBe(0);
+    const free = await llmJudge({ output: "x" }, { model: createOpenAiCompatibleJudge({ baseUrl: "https://api.openai.com/v1", model: "m", omitSamplingParams: true }, reply), rubric: getRubric("medical")! });
+    expect(free.judge.temperature).toBe("provider-default");
+    expect(free.pass).toBe(true);
+  });
+  it("recovers by itself from a reasoning model that rejects a fixed temperature, and says so in the verdict", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)); seen.push(body);
+      if ("temperature" in body) return { ok: false, status: 400, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: JSON.stringify({ pass: false, score: 0.1, reason: "bad" }) } }] }) };
+    }) as unknown as typeof fetch;
+    const model = createOpenAiCompatibleJudge({ baseUrl: "https://reasoning.example.com/v1", model: "r1" }, f);
+    const verdict = await llmJudge({ output: "x" }, { model, rubric: getRubric("medical")! });
+    expect(verdict.pass).toBe(false);
+    expect(verdict.judge.temperature).toBe("provider-default");
+    expect(seen).toHaveLength(2);
+    // A later judge for the same endpoint and model goes straight to the working request.
+    const again = createOpenAiCompatibleJudge({ baseUrl: "https://reasoning.example.com/v1", model: "r1" }, f);
+    await llmJudge({ output: "x" }, { model: again, rubric: getRubric("medical")! });
+    expect(seen).toHaveLength(3);
+    expect(seen[2]).not.toHaveProperty("temperature");
+  });
+  it("does not retry an HTTP 400 forever and reports the failure", async () => {
+    let calls = 0;
+    const f = (async () => { calls++; return { ok: false, status: 400, json: async () => ({}) }; }) as unknown as typeof fetch;
+    const verdict = await llmJudge({ output: "x" }, { model: createOpenAiCompatibleJudge({ baseUrl: "https://broken.example.com/v1", model: "b" }, f), rubric: getRubric("medical")! });
+    expect(calls).toBe(2);
+    expect(verdict.pass).toBeNull();
+  });
   it("refuses plain http to a remote host and URLs with credentials", () => {
     expect(() => createOpenAiCompatibleJudge({ baseUrl: "http://example.com/v1", model: "m" })).toThrow();
     expect(() => createOpenAiCompatibleJudge({ baseUrl: "https://u:p@example.com/v1", model: "m" })).toThrow();

@@ -1,4 +1,6 @@
-# After publishing the image, pin it by immutable registry digest in both steps.
+# The Pipe image is not published for anonymous pulls yet. Build it from ci/bitbucket-pipe/Dockerfile, push it to a registry
+# your Bitbucket workspace can pull from, and replace registry.example.com/YOUR-TEAM in both steps. For a setup that needs no
+# image, use ci/bitbucket-pipelines.yml instead. Pin your image by immutable registry digest once it is pushed.
 # Keep this pipeline on a trusted branch. The deployment token must not be a repository variable.
 image: atlassian/default-image:4
 pipelines:
@@ -7,7 +9,7 @@ pipelines:
       - step:
           name: Scan without publisher token
           script:
-            - pipe: docker://ghcr.io/0sec-labs/0security-pipe:0.48.0
+            - pipe: docker://registry.example.com/YOUR-TEAM/0security-pipe:0.48.0
               variables:
                 MODE: scan
                 OPENAI_API_KEY: $OPENAI_API_KEY
@@ -21,7 +23,7 @@ pipelines:
           clone:
             enabled: false
           script:
-            - pipe: docker://ghcr.io/0sec-labs/0security-pipe:0.48.0
+            - pipe: docker://registry.example.com/YOUR-TEAM/0security-pipe:0.48.0
               variables:
                 MODE: publish
                 BITBUCKET_TOKEN: $BITBUCKET_TOKEN

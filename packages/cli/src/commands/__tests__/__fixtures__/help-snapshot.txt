@@ -2391,6 +2391,9 @@ Options:
                                to the folder) and what they connect to, like --diff but without git.
                                Read from your own file, never from the scanned folder; cannot be
                                combined with --diff or --resume
+  --prepass-timeout <seconds>  Longest each pattern scanner may run before it is stopped and skipped
+                               (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS
+                               sets it too). --timeout limits the whole scan
   --prepass <mode>             auto runs the pattern scanners first when they are installed and
                                gives their hits to the scan as leads; off skips them (default:
                                "auto")

@@ -367,6 +367,12 @@ You need `sqlite3` on the host (`sudo apt-get install -y sqlite3`). Run these st
 
 ---
 
+## Supported Linux systems
+
+The Linux binaries (`0security` and `foxguard`, x86_64 and arm64) run on glibc 2.34 or newer: Ubuntu 22.04 and later, Debian 12 and later, and Amazon Linux 2023. The release workflow starts Foxguard and scans a fixture in the Ubuntu 22.04, Debian 12, Amazon Linux 2023 and Ubuntu 24.04 images before it publishes, and fails the release if any of them cannot run it.
+
+`install.sh` starts `foxguard --version` right after installing it. If Foxguard cannot start, for example on Amazon Linux 2 (glibc 2.26) or Alpine (musl), the installer prints the real error, removes the unusable file and exits non-zero. Use the official container image instead, `docker run ghcr.io/0sec-labs/0security:<version>`, or a newer base image. `INSTALL_FOXGUARD=0` installs `0security` without Foxguard.
+
 ## Verify a release
 
 Each release publishes the standalone binaries, `checksums.txt`, and a CycloneDX SBOM (`0-sbom.cdx.json`). The binaries are named `0security-<platform>`. The same bytes are also published as `0-<platform>`, which is kept so existing installs can update. `checksums.txt` lists both names. The release workflow also creates a GitHub build-provenance attestation for every one of those assets, so you can prove that a file was built by this repository's release workflow and not just that it matches a hash someone served you.

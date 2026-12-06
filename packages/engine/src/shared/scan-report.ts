@@ -181,6 +181,8 @@ export interface ScanReport extends ScanPlanExecution {
   scanStatus?: string;
   /** Why a failed or stopped scan did not finish: a cause such as provider_connection or timeout, and a plain message without secrets. Written to the SARIF run properties. */
   scanFailure?: { cause: string; message: string; refusal?: { provider: string; model: string | null; signal: string } };
+  /** Present on a report built from another scanner's SARIF file (`findings import`): the file it came from and the tool names in it. `target` keeps its `sarif:<tool>` value. */
+  importedFrom?: { kind: "sarif"; file?: string; tools: string[] };
   target: string;
   scanDepth: ScanDepth;
   startedAt: string;
