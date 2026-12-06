@@ -53,7 +53,7 @@ import { assertLocalEngineAvailable } from "../local-engine.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
-import { checkMatchers, inventoryOptions, matcherFlags } from "../inventory-options.js";
+import { checkMatchers, inventoryOptions, matcherFlags, scanScope } from "../inventory-options.js";
 import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
 import { trapInterrupts, type Interrupt } from "../scan-interrupt.js";
 import { interruptLine, stopStatusOf } from "../scan-stop.js";
@@ -206,7 +206,7 @@ export const defaultScanDeps: ScanDeps = {
 };
 
 export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
-  budget: string; diff?: string; prepass?: string; prepassTimeout?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
+  budget: string; diff?: string; onlyFiles?: string; prepass?: string; prepassTimeout?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
   provider?: string; reasoning?: string;
   codeowners?: string;
   businessContext?: string; repository?: string;
@@ -311,7 +311,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.known?.length && (options.policy?.length || options.orgPolicy?.length)) throw new UsageError("--known is for scans; it cannot be combined with --policy or --org-policy.");
   if (options.resume !== undefined) {
     if (options.batches === "off") throw new UsageError("--resume continues a batched scan; drop --batches off.");
-    if (options.diff) throw new UsageError("--resume continues the units of an earlier scan; drop --diff.");
+    if (options.diff || options.onlyFiles) throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
     if (GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--resume works on a folder on this machine, not a git URL.");
   }
   if (options.coverage !== undefined && GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--coverage reads the ledger of a folder on this machine, not a git URL.");
@@ -605,11 +605,7 @@ async function unexpectedChanges(deps: Pick<ScanDeps, "changedFiles">, folder: s
 
 /** `--plan`: list the inventory, the batches and a rough cost, and start nothing: no console, no model, no scanner, no database. */
 async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, tier?: ResolvedTier): Promise<void> {
-  let scope: string[] | undefined;
-  if (options.diff) {
-    try { scope = await deps.diffFiles(resolved.folder, options.diff); }
-    catch { throw new UsageError(`'${options.diff}' is not a git ref in ${resolved.label}, or the folder is not a git work tree.`); }
-  }
+  const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
   checkMatchers(resolved.folder, options, deps.err);
   const inventory = buildInventory(resolved.folder, inventoryOptions(scope, matcherFlags(options)));
   const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
@@ -820,7 +816,7 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
 }
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
-const FOLDER_ONLY = ["codeowners", "diff", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "rescan", "rescanUnits", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
+const FOLDER_ONLY = ["codeowners", "diff", "onlyFiles", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "rescan", "rescanUnits", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
 
 function validateTargetScan(target: string | undefined, options: ScanOptions): void {
   if (options.targetUrl === undefined) throw new UsageError("--scanner nuclei tests a running app: add --target-url <url>.");
@@ -956,10 +952,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const total = Number(options.passes);
     const startedAt = deps.now().toISOString();
     const before = await deps.changedFiles(resolved.folder);
-    let scope: string[] | undefined;
-    if (options.diff) {
-      try { scope = await deps.diffFiles(resolved.folder, options.diff); }
-      catch { throw new UsageError(`'${options.diff}' is not a git ref in ${resolved.label}, or the folder is not a git work tree.`); }
+    const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
+    if (options.diff && scope) {
       if (!scope.length) {
         // Nothing changed: a valid, empty report, so a pipeline that reads the file keeps working.
         deps.err(`no files differ from ${options.diff}; nothing to scan`);
@@ -1083,6 +1077,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--fail-on <severity>", "Exit 1 when a finding is at or above this severity (critical, high, medium, low, info)")
     .option("--passes <n>", `Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to ${MAX_PASSES}`, "1")
     .option("--diff <ref>", "Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing")
+    .option("--only-files <list>", "Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume")
     .option("--prepass-timeout <seconds>", "Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan")
     .option("--prepass <mode>", "auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them", "auto")
     .option("--scanner <id>", `Scanner for the pre-pass (${SCANNERS.map(scanner => scanner.id).join(", ")}); nuclei is only for --target-url; repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted`, (value: string, previous: string[] = []) => [...previous, value])
