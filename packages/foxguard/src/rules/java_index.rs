@@ -346,6 +346,10 @@ pub struct JavaProjectIndex {
     assigned: HashSet<String>,
     parsed: Mutex<HashMap<usize, Arc<Parsed>>>,
     results: Mutex<HashMap<String, bool>>,
+    /// True only when the indexed files are every Java file of the project the scan covers (a full
+    /// directory walk with no exclusions or skipped files). Only then does a name that is absent
+    /// from the index prove that no project class has it.
+    complete: bool,
 }
 
 /// What one file contributed.
@@ -360,6 +364,17 @@ struct FileFacts {
 }
 
 impl JavaProjectIndex {
+    /// Declare the index complete: its files are the whole project (see the `complete` field).
+    pub fn with_complete(mut self, complete: bool) -> Self {
+        self.complete = complete;
+        self
+    }
+
+    /// True when an absent name proves that no project class has it.
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
     /// Index the files. A file that cannot be read or parsed is not skipped
     /// silently: its stem is recorded so a name it probably declares is never
     /// resolved to another class.
@@ -404,6 +419,7 @@ impl JavaProjectIndex {
             assigned: HashSet::new(),
             parsed: Mutex::new(HashMap::new()),
             results: Mutex::new(HashMap::new()),
+            complete: false,
         };
         // Two declarations of one qualified name (a duplicate or a generated
         // copy) make that class unknowable.

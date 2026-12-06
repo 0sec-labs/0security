@@ -2442,7 +2442,7 @@ mod tests {
             std::fs::write(&path, text).unwrap();
             paths.push(path);
         }
-        let index = Arc::new(JavaProjectIndex::build(&paths, 1 << 20));
+        let index = Arc::new(JavaProjectIndex::build(&paths, 1 << 20).with_complete(true));
         let _guard = install_project_index(index);
         safe(main, false)
     }

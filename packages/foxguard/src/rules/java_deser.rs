@@ -508,6 +508,11 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
     while let Some(p) = root.parent() {
         root = p;
     }
+    // The import list comes from the parse tree, which does not translate unicode escapes: an
+    // escaped import is invisible, so nothing is trusted in such a file.
+    if src.contains("\\u") {
+        return false;
+    }
     let imports = crate::rules::java_index::ImportCtx::from_tree(root, src);
     const FILTER: &str = "java.io.ObjectInputFilter";
     const CONFIG: &str = "java.io.ObjectInputFilter.Config";
@@ -519,11 +524,13 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
             ix.resolve_type(&imports, name).is_some() || ix.may_be_project_type(&imports, name)
         })
     };
-    // A wildcard import vouches for a name only when a project index proves no project class
+    // A wildcard import vouches for a name only when a COMPLETE project index proves no project class
     // of that name exists: a same-package class beats `import java.io.*;`, and a single-file
     // scan cannot see one.
-    let wildcard_ok =
-        |package: &str| index.is_some() && imports.on_demand_imports().iter().any(|p| p == package);
+    let wildcard_ok = |package: &str| {
+        index.as_ref().is_some_and(|ix| ix.is_complete())
+            && imports.on_demand_imports().iter().any(|p| p == package)
+    };
     // `ObjectInputFilter` names the JDK type: imported by name, or by `java.io.*` with an index.
     let filter_is_jdk = || {
         if imports.declares_type("ObjectInputFilter") || project_type("ObjectInputFilter") {

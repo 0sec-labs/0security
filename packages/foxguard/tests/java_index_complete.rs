@@ -1,0 +1,99 @@
+//! A name that is absent from the project index proves nothing unless the index covers every Java
+//! file of the project. A change-limited scan (`--changed-files-from`, `--diff`) indexes only the
+//! files it names, so a wildcard-imported JDK type or a simple encoder name is not trusted there;
+//! a full scan keeps trusting them when no project class has the name.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join(name)
+}
+
+/// `(file name, line)` of every finding of the two rules, scanning `dir` fully or limited to the
+/// root-relative `changed` files.
+fn scan(dir: &str, changed: Option<&[&str]>) -> Vec<(String, u64)> {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_foxguard"));
+    cmd.args(["--config", "/dev/null"]).arg(fixture(dir));
+    let list = tempfile::NamedTempFile::new().expect("list file");
+    if let Some(files) = changed {
+        std::fs::write(list.path(), files.join("\n")).expect("write list");
+        cmd.arg("--changed-files-from").arg(list.path());
+    }
+    let output = cmd.args(["-f", "json"]).output().expect("run foxguard");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let mut out: Vec<(String, u64)> = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|f| {
+            matches!(
+                f["rule_id"].as_str(),
+                Some("java/no-unsafe-deserialization" | "java/taint-xss")
+            )
+        })
+        .map(|f| {
+            (
+                f["file"]
+                    .as_str()
+                    .unwrap_or("")
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_string(),
+                f["line"].as_u64().unwrap_or(0),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The lines carrying `// FLAG` in `dir/file`.
+fn flagged(dir: &str, file: &str) -> Vec<(String, u64)> {
+    std::fs::read_to_string(fixture(&format!("{dir}/{file}")))
+        .expect("fixture")
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("// FLAG"))
+        .map(|(i, _)| (file.rsplit('/').next().unwrap().to_string(), (i + 1) as u64))
+        .collect()
+}
+
+fn expected(dir: &str, files: &[&str]) -> Vec<(String, u64)> {
+    let mut out: Vec<_> = files.iter().flat_map(|f| flagged(dir, f)).collect();
+    out.sort();
+    out
+}
+
+const CHANGED: [&str; 2] = ["app/Reader.java", "app/Page.java"];
+
+#[test]
+fn a_change_limited_scan_cannot_rule_out_an_unchanged_shadowing_class() {
+    // The fake `ObjectInputFilter` and `Encode` are in files the scan does not name.
+    let dir = "java_incomplete_index_vulnerable";
+    let want = expected(dir, &CHANGED);
+    assert_eq!(want.len(), 2);
+    assert_eq!(scan(dir, Some(&CHANGED)), want);
+    // The full scan sees them and reports the same lines.
+    assert_eq!(scan(dir, None), want);
+}
+
+#[test]
+fn a_full_scan_trusts_the_wildcard_and_the_encoder_when_no_project_class_shadows_them() {
+    let dir = "java_incomplete_index_safe";
+    assert_eq!(scan(dir, None), vec![]);
+    // The same two files in a change-limited scan are not provably safe and are reported.
+    assert_eq!(scan(dir, Some(&CHANGED)).len(), 2);
+}
+
+#[test]
+fn an_import_written_with_a_unicode_escape_makes_the_import_list_untrusted() {
+    let dir = "java_escaped_import_vulnerable";
+    let want = expected(dir, &CHANGED);
+    assert_eq!(want.len(), 2);
+    assert_eq!(scan(dir, None), want);
+}

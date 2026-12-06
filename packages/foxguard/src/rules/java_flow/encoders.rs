@@ -105,9 +105,19 @@ impl<'a> Interp<'a> {
                 return false;
             }
         }
+        // The import list comes from the parse tree, which does not translate unicode escapes: an
+        // escaped import is invisible, so no simple name is trusted in such a file.
+        if self.src.contains("\\u") {
+            return false;
+        }
         match self.import_ctx().single_import(simple) {
             Some(full) => ENCODER_FQNS.contains(&full),
-            None => ENCODER_CLASSES.contains(&simple),
+            // A name with no import may be a same-package project class: it is trusted only when
+            // no index exists (single-file scan, documented gap) or the index is the whole project.
+            None => {
+                ENCODER_CLASSES.contains(&simple)
+                    && self.index.as_ref().is_none_or(|ix| ix.is_complete())
+            }
         }
     }
 
