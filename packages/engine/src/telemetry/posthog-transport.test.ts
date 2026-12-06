@@ -12,7 +12,7 @@ import {
   POSTHOG_LIFECYCLE_PROPERTY_KEYS,
   POSTHOG_PROPERTY_KEYS,
   POSTHOG_TIMEOUT_MS,
-  SCAN_OUTCOMES,
+  SCAN_FAILURE_CAUSES, SCAN_OUTCOMES,
   SCAN_PROVIDERS,
   SCAN_TARGET_KINDS,
   classifyFindingClass,
@@ -514,15 +514,15 @@ describe("scan_finished (PostHog only)", () => {
 
   it("sends one event with exactly its allowlisted properties", async () => {
     analyticsPipeline.setLevel("usage");
-    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed", findingCount: 7, durationMs: 123456, targetKind: "git", provider: "Anthropic" });
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "failed", failureCause: "provider_rate_limit", findingCount: 7, durationMs: 123456, targetKind: "git", provider: "Anthropic" });
     await analyticsPipeline.flushNow();
     const events = allEvents().filter((e) => e.event === "scan_finished");
     expect(events).toHaveLength(1);
     const [event] = events;
     expect(Object.keys(event.properties).every((k) => SCAN_KEYS.includes(k))).toBe(true);
     expect(Object.keys(event.properties).sort()).toEqual([...SCAN_KEYS].sort());
-    expect(event.properties).toMatchObject({ outcome: "completed", finding_count: 7, duration_ms: 123456, target_kind: "git", provider: "anthropic", surface: "web", channel: "beta" });
-    expect(SCAN_KEYS).toEqual(expect.arrayContaining(["outcome", "finding_count", "duration_ms", "target_kind", "provider"]));
+    expect(event.properties).toMatchObject({ outcome: "failed", failure_cause: "provider_rate_limit", finding_count: 7, duration_ms: 123456, target_kind: "git", provider: "anthropic", surface: "web", channel: "beta" });
+    expect(SCAN_KEYS).toEqual(expect.arrayContaining(["outcome", "failure_cause", "finding_count", "duration_ms", "target_kind", "provider"]));
   });
 
   it("collapses anything outside the fixed lists and caps the numbers", async () => {
@@ -537,12 +537,41 @@ describe("scan_finished (PostHog only)", () => {
       expect(post.body).not.toContain("alice");
       expect(post.body).not.toContain("acme");
     }
-    expect(SCAN_OUTCOMES).toEqual(["completed", "partial", "failed", "cancelled"]);
+    expect(SCAN_OUTCOMES).toEqual(["completed", "partial", "failed", "cancelled", "not_configured"]);
     expect(SCAN_TARGET_KINDS).toContain("other");
     expect(SCAN_PROVIDERS).toContain("other");
   });
 
-  it("sends nothing for an outcome that is not one of the four", async () => {
+  it("reports not_configured as its own outcome, with the cause kept as a fixed label", async () => {
+    analyticsPipeline.setLevel("usage");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "not_configured", failureCause: "no_model", findingCount: 0, durationMs: 14000, targetKind: "folder", provider: "other" });
+    await analyticsPipeline.flushNow();
+    const [event] = allEvents().filter((e) => e.event === "scan_finished");
+    expect(event.properties).toMatchObject({ outcome: "not_configured", failure_cause: "no_model", finding_count: 0 });
+  });
+
+  it("keeps failure_cause to the fixed list, collapses the rest to other, and omits it when none is given", async () => {
+    analyticsPipeline.setLevel("usage");
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "failed", failureCause: "unknown" });
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "failed", failureCause: "OpenAI API error: 401 sk-live-secret /Users/alice/acme" });
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "failed", failureCause: 42 });
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "completed" });
+    for (const cause of SCAN_FAILURE_CAUSES) analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "failed", failureCause: cause });
+    await analyticsPipeline.flushNow();
+    const events = allEvents().filter((e) => e.event === "scan_finished");
+    expect(events.slice(0, 3).map((e) => e.properties.failure_cause)).toEqual(["other", "other", "other"]);
+    expect(events[3].properties.failure_cause).toBeUndefined();
+    expect(events.slice(4).map((e) => e.properties.failure_cause)).toEqual([...SCAN_FAILURE_CAUSES]);
+    for (const post of posts) {
+      expect(post.body).not.toContain("sk-live");
+      expect(post.body).not.toContain("alice");
+    }
+    expect(SCAN_FAILURE_CAUSES).toContain("no_model");
+    expect(SCAN_FAILURE_CAUSES).toContain("other");
+    expect(SCAN_FAILURE_CAUSES as readonly string[]).not.toContain("unknown");
+  });
+
+  it("sends nothing for an outcome that is not on the list", async () => {
     analyticsPipeline.setLevel("usage");
     analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome: "exploded", findingCount: 1 });
     analyticsPipeline.recordLifecycle({ event: "scan_finished", findingCount: 1 });
