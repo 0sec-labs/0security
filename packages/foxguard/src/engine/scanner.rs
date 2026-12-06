@@ -3213,8 +3213,8 @@ fn treats_tree_errors_as_parse_failures(language: Language, _path: &Path) -> boo
             | Language::HAProxyConf
             | Language::Dockerfile
             | Language::Manifest
-            // tree-sitter-groovy reports an ERROR node for `println "x".trim()`
-            // (command call with a string-method argument). Rules still work on
+            // tree-sitter-groovy can still report ERROR nodes for rarer
+            // constructs (0.6 did for `println "x".trim()`). Rules still work on
             // the partial tree, so skipping the whole file would lose findings.
             | Language::Groovy
             | Language::Freemarker

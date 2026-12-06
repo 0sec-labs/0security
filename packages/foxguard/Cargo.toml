@@ -45,7 +45,7 @@ walkdir = "2"
 rayon = "1"
 ignore = "0.4"
 regex = "1"
-fancy-regex = "0.16"
+fancy-regex = "0.20"
 yaml_serde = "0.10"
 sha2 = "0.11"
 uuid = { version = "1", features = ["v5"] }
@@ -80,7 +80,7 @@ tree-sitter-dart = "0.2"
 tree-sitter-clojure-orchard = "0.2.5"
 tree-sitter-sfapex = "3.0.0"
 tree-sitter-haskell = "0.24.1"
-dekobon-tree-sitter-groovy = "0.6.0"
+dekobon-tree-sitter-groovy = "0.7.0"
 
 [[bin]]
 name = "foxguard-mcp"

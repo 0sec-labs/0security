@@ -621,17 +621,16 @@ pipeline {
         assert!(findings.is_empty(), "{findings:?}");
     }
 
-    /// Pins a tree-sitter-groovy limitation: a command call whose argument is a
-    /// string with a method call (`println "x".trim()`) does not parse cleanly.
-    /// The grammar closes the command chain after the string and reports an
-    /// ERROR node, so the scanner must not treat Groovy tree errors as a
-    /// whole-file parse failure (see `treats_tree_errors_as_parse_failures`).
-    /// If the grammar is fixed upstream this test fails and the workaround can go.
+    /// `println "x".trim()` (a command call whose argument is a string with a
+    /// method call) used to produce an ERROR node in dekobon-tree-sitter-groovy
+    /// 0.6; 0.7 parses it cleanly. The rules must keep running after such a line.
+    /// The scanner still tolerates Groovy tree errors (see
+    /// `treats_tree_errors_as_parse_failures`) for other grammar gaps.
     #[test]
-    fn println_string_method_is_a_known_grammar_error_but_rules_still_run() {
+    fn println_string_method_parses_and_rules_still_run() {
         let src = "println \"str\".toUpperCase()\ndef password = \"hunter2hunter2\"\n";
         let tree = parse_file(src, Language::Groovy).expect("parse failed");
-        assert!(tree.root_node().has_error(), "grammar limitation went away");
+        assert!(!tree.root_node().has_error(), "grammar regressed");
         let findings = NoHardcodedSecret.check(src, &tree);
         assert_eq!(findings.len(), 1, "{findings:?}");
     }

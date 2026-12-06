@@ -566,9 +566,9 @@ checksum = "a4ae5f15dda3c708c0ade84bfee31ccab44a3da4f88015ed22f63732abe300c8"
 
 [[package]]
 name = "dekobon-tree-sitter-groovy"
-version = "0.6.0"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2d72848614192db59dd415975736160b17728facd9ec4ad6677acc50a650b79"
+checksum = "a1ceda7c631cb32508d968507a7416cf3520c57ccdfed6cacc24cbb01a16c293"
 dependencies = [
  "cc",
  "tree-sitter-language",
@@ -715,9 +715,9 @@ dependencies = [
 
 [[package]]
 name = "fancy-regex"
-version = "0.16.2"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
+checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
@@ -795,7 +795,7 @@ dependencies = [
  "colored",
  "crossterm",
  "dekobon-tree-sitter-groovy",
- "fancy-regex 0.16.2",
+ "fancy-regex 0.20.2",
  "fs2",
  "globset",
  "ignore",
