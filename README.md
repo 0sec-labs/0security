@@ -55,13 +55,7 @@ export OPENAI_API_KEY="your-api-key"
 0security scan ./your-repo
 ```
 
-The installer does not edit your shell startup files. It prints the `export PATH=...` line to run or add yourself. To have it add the line to `~/.profile` and your shell's rc file, run `curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash -s -- --modify-path`. Set `INSTALL_DIR` to install somewhere else.
-
-The installer adds the command as `0security` and as the short alias `0`. Both run the same program. It also installs `foxguard`, the static analysis engine that `0 scan` runs first; it is built from [`packages/foxguard`](packages/foxguard) in this repository and verified against the same `checksums.txt`. Set `INSTALL_FOXGUARD=0` to skip it.
-
-Supported Linux baseline: glibc 2.34 or newer on x86_64 and arm64, which covers Ubuntu 22.04 and later, Debian 12 and later, and Amazon Linux 2023. The installer starts `foxguard --version` after installing it and fails, naming the cause, when it cannot run. On an older or non-glibc system (Alpine, Amazon Linux 2) run the official container image, `docker run ghcr.io/0sec-labs/0security:<version>`, or set `INSTALL_FOXGUARD=0` and bring your own scanner.
-
-That scans the folder, prints a report and stops at a $5 budget. Any model provider works: set its key instead (see [Models](https://docs.0.security/models/)).
+The installer adds the command as `0security` and as the short alias `0`. Both run the same program.
 
 Windows, Docker and source installs are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
 
@@ -85,8 +79,6 @@ Windows, Docker and source installs are in the [docs](https://docs.0.security/).
 - **Runs for teams.** A server mode with OIDC, and an enterprise license for shared findings, SAML, SCIM and audit logs. It can run with no outbound network except your model.
 
 See [everything 0 can do](https://docs.0.security/features/).
-
-It is one binary and uses your own model keys. Run `0security` for an optional web console.
 
 ## Learn more
 
