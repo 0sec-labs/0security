@@ -5,9 +5,9 @@
 > distinguishes implemented seams from live-proven and operational integration
 > using the [canonical maturity vocabulary](../ARCHITECTURE.md#scope-decision-and-maturity-vocabulary).
 >
-> Current checkout correction: 0 now has an **opt-in local `analyze_binary`
-> bridge**. The managed generic-dispatch lane remains separate and parked;
-> the historical scope decision must not be read as absence of the local tool.
+> Current checkout correction: 0 connects 0verse as a **local MCP server**
+> (see below). The managed generic-dispatch lane remains separate and parked;
+> the historical scope decision must not be read as absence of the local tools.
 
 ## The product line
 
@@ -49,23 +49,20 @@ backend separately (see [Ghidra setup](GHIDRA-SETUP.md)). Make `.venv/bin/0verse
 available on the launching process's `PATH`, for example by activating that
 virtual environment before starting 0.
 
-Set `ZERO_FEATURE_ZEROVERSE=1` when launching 0 and use an authorized local source
-scope. The agent's `analyze_binary` tool accepts `binary_path`, `bug_class`,
-`backend`, and `timeout_s`; the executor resolves the path within that scope and
-requires a regular file. It runs one bounded `0verse scan ... --format ndjson`
-with an eight-minute default and a thirty-minute maximum.
-
-The child receives a sanitized environment, not the parent model credentials,
-`GHIDRA_HOME`, or `ZEROVERSE_*` execution settings. The bridge does not pass
-`--llm`, install engines, or enable target execution. A backend that depends on
-those variables must be configured in its own launch environment; use the
-standalone Python/CLI workflow for advanced execution and model configuration.
+The console starts `python -m zeroverse.mcp` from `packages/0verse/.venv` (or the
+interpreter in `~/.0/zeroverse-runtime.json`, written by `npm run setup:0verse`) and
+registers its tools as `mcp__zeroverse__*`: `get_capabilities`, `list_bug_classes`,
+`triage_binary`, `preflight_binary`, `scan_binary`, `list_findings`, `get_pov`,
+`get_report`, `recall_similar`. Only `scan_binary` is gated as network-capable; the
+others are read-only. Python's path policy follows the chat's workspace root
+(`ZEROVERSE_WORKSPACE_ROOT`). The child gets a sanitized environment (no model
+credentials) plus `GHIDRA_INSTALL_DIR`/`JAVA_HOME` when configured. A missing
+environment skips 0verse with one log line; `ZERO_0VERSE_MCP=0` disables it.
+The former `analyze_binary` tool and `ZERO_FEATURE_ZEROVERSE` flag were removed.
 Do not interpret missing-backend output as a clean security result.
 
-Sources: `packages/engine/src/config/features.ts`,
-`packages/engine/src/agent/tools.ts::analyzeBinary`,
-`packages/engine/src/agent/tools/0verse.ts`, and
-`packages/engine/src/shared/sanitized-env.ts` (paths relative to the monorepo root).
+Sources: `packages/cli/src/console-mcp.ts` and `scripts/setup-0verse.mjs`
+(paths relative to the monorepo root).
 
 ---
 
@@ -308,7 +305,7 @@ The versioned NDJSON contract can be consumed by any scan platform, and a refere
 example demonstrates parsing and promotion rules. This is **implemented contract
 scaffolding**, not a registered job type or an operational service. The only wired
 0verse-to-platform seam today is the signed Hyper-V evidence importer. A provider-neutral
-PoV importer remains planned. This does not remove the opt-in local `analyze_binary` tool
+PoV importer remains planned. This does not remove the local MCP tools
 described above, and `confirmed=true` in local output does not by itself make a platform
 finding.
 
