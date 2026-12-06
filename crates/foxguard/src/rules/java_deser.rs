@@ -501,11 +501,34 @@ fn creation_is_filtered(expr: Node, src: &str, root: Node) -> bool {
 /// `createFilter` pattern literal that ends in the reject-all fallback `!*`.
 /// `"*"` or a bare allow list leaves every other class allowed, and a lambda,
 /// variable or call cannot be read, so none of those is trusted.
+fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
+    let mut root = call;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    let imports = crate::rules::java_index::ImportCtx::from_tree(root, src);
+    match call.child_by_field_name("object").map(|o| text(o, src)) {
+        Some("java.io.ObjectInputFilter.Config") => true,
+        Some("ObjectInputFilter.Config") => {
+            !imports.explicit.contains_key("ObjectInputFilter")
+                || imports.explicit.get("ObjectInputFilter").is_some_and(|p| p == "java.io.ObjectInputFilter")
+        }
+        Some("Config") => imports
+            .explicit
+            .get("Config")
+            .is_some_and(|p| p == "java.io.ObjectInputFilter.Config"),
+        None => src.contains("import static java.io.ObjectInputFilter.Config.createFilter")
+            || src.contains("import static java.io.ObjectInputFilter.Config.*"),
+        _ => false,
+    }
+}
+
 fn filter_arg_restricts(arg: Node, src: &str) -> bool {
     arg.kind() == "method_invocation"
         && arg
             .child_by_field_name("name")
             .is_some_and(|n| text(n, src) == "createFilter")
+        && is_object_input_filter_config_receiver(arg, src)
         && args_of(arg)
             .first()
             .filter(|a| a.kind() == "string_literal")

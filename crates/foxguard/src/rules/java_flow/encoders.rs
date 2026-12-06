@@ -136,7 +136,9 @@ impl<'a> Interp<'a> {
         );
         sub.index = Some(index.clone());
         sub.depth = self.depth + 1;
-        let m = sub.unique_method_in(simple, name, args.len())?;
+        let Some(m) = sub.unique_method_in(simple, name, args.len()) else {
+            return Some(Val::Maybe);
+        };
         if !crate::rules::java_scope::has_modifier(m, &["static"]) {
             return None;
         }
