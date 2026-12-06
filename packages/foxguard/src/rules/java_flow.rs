@@ -61,7 +61,7 @@ pub fn install_project_index(index: Arc<JavaProjectIndex>) -> ProjectIndexGuard 
     ProjectIndexGuard(prev)
 }
 
-fn current_project_index() -> Option<Arc<JavaProjectIndex>> {
+pub(crate) fn current_project_index() -> Option<Arc<JavaProjectIndex>> {
     PROJECT_INDEX.with(|p| p.borrow().clone())
 }
 

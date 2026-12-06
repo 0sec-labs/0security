@@ -1,8 +1,10 @@
-import java.io.*;
+import java.io.ObjectInputFilter;
+import java.io.InputStream;
+import java.io.ObjectInputStream;
 
 // The filter factory is the JDK's: no finding.
 class Streams {
-    Object viaWildcard(InputStream in) throws Exception {
+    Object viaExplicitImport(InputStream in) throws Exception {
         ObjectInputStream ois = new ObjectInputStream(in);
         ois.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.acme.*;!*"));
         return ois.readObject();

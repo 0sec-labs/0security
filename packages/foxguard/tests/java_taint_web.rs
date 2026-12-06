@@ -127,6 +127,30 @@ fn xss_does_not_trust_a_project_wrapper_that_inherits_its_encoder() {
 }
 
 #[test]
+fn xss_does_not_trust_an_encoder_name_declared_with_unicode_escapes() {
+    // Java translates `\uXXXX` before lexing, so a project class can be declared as
+    // `class Name` or `class Encode`; each library name it hides is reported.
+    let page = std::fs::read_to_string(fixture(
+        "java_xss_encoder_unicode_escape_vulnerable/app/Page.java",
+    ))
+    .expect("fixture");
+    let expected: Vec<u64> = page
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("// FLAG"))
+        .map(|(i, _)| (i + 1) as u64)
+        .collect();
+    assert_eq!(expected.len(), 4);
+    let l = lines(
+        "java_xss_encoder_unicode_escape_vulnerable",
+        "java/taint-xss",
+    );
+    assert_eq!(l, expected, "{l:?}");
+    let l = lines("java_xss_encoder_unicode_escape_safe", "java/taint-xss");
+    assert!(l.is_empty(), "{l:?}");
+}
+
+#[test]
 fn xss_ignores_encoded_constant_replaced_helper_encoded_and_file_writers() {
     let l = lines("safe_java_taint_xss.java", "java/taint-xss");
     assert!(l.is_empty(), "{l:?}");

@@ -140,9 +140,47 @@ fn a_filter_factory_that_is_not_the_jdks_does_not_restrict() {
 }
 
 #[test]
+fn a_wildcard_import_does_not_vouch_for_the_filter_factory_without_an_index() {
+    assert_matches_markers(
+        "vulnerable_java_deser_filter_factory_wildcard_only.java",
+        "java/no-unsafe-deserialization",
+        "critical",
+    );
+}
+
+#[test]
+fn a_same_package_project_class_beats_the_wildcard_import_of_the_filter_factory() {
+    for dir in [
+        "java_deser_filter_wildcard_shadow_vulnerable",
+        "java_deser_filter_config_shadow_vulnerable",
+    ] {
+        let reader =
+            std::fs::read_to_string(fixture(&format!("{dir}/app/Reader.java"))).expect("fixture");
+        let want: Vec<u64> = reader
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.contains("// FLAG"))
+            .map(|(i, _)| (i + 1) as u64)
+            .collect();
+        assert_eq!(want.len(), 1);
+        let got: Vec<u64> = scan_rule(dir, "java/no-unsafe-deserialization")
+            .iter()
+            .map(|f| f["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(got, want, "{dir}");
+    }
+    // With a project index and no project class of that name the wildcard is the JDK's.
+    let f = scan_rule(
+        "java_deser_filter_wildcard_index_safe",
+        "java/no-unsafe-deserialization",
+    );
+    assert!(f.is_empty(), "{f:?}");
+}
+
+#[test]
 fn the_jdk_filter_factory_by_import_wildcard_or_name_still_restricts() {
     for name in [
-        "safe_java_deser_filter_factory_wildcard_and_fqn.java",
+        "safe_java_deser_filter_factory_explicit_and_fqn.java",
         "safe_java_deser_filter_factory_config_imports.java",
         "safe_java_deser_filter_factory_static_star.java",
         "safe_java_deser_filter_factory_plain_class.java",

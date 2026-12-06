@@ -141,20 +141,63 @@ impl ImportCtx {
 /// unterminated one is kept as text, so a stray quote can only add names, never hide one.
 fn shadowed_names(stem: String, source: &str) -> Vec<String> {
     let mut names = vec![stem];
-    let mut after_keyword = false;
-    let plain = strip_comments_and_literals(source);
-    for tok in plain.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
-        if tok.is_empty() {
-            continue;
+    // Unicode escapes are translated before lexing (JLS 3.3), so the keyword and the name may
+    // be spelled with them. The raw text is scanned too: the result only ever gains names.
+    let translated = translate_unicode_escapes(source);
+    for text in [source, translated.as_str()] {
+        let mut after_keyword = false;
+        let plain = strip_comments_and_literals(text);
+        for tok in plain.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+            if tok.is_empty() {
+                continue;
+            }
+            if after_keyword {
+                names.push(tok.to_string());
+            }
+            after_keyword = matches!(tok, "class" | "interface" | "enum" | "record");
         }
-        if after_keyword {
-            names.push(tok.to_string());
-        }
-        after_keyword = matches!(tok, "class" | "interface" | "enum" | "record");
     }
     names.sort();
     names.dedup();
     names
+}
+
+/// `source` with Java unicode escapes translated (JLS 3.3): a `\` preceded by an even number of
+/// contiguous `\`, then one or more `u`, then four hex digits, stands for that UTF-16 code unit.
+/// javac does this before lexing, so `class Hidden` declares a class. An escape that is
+/// malformed, or that names a surrogate, stays as text: the caller only ever gains names.
+pub(crate) fn translate_unicode_escapes(source: &str) -> String {
+    if !source.contains("\\u") {
+        return source.to_string();
+    }
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut backslashes = 0usize; // contiguous raw backslashes just before `i`
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && backslashes.is_multiple_of(2) {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] == 'u' {
+                j += 1;
+            }
+            if j > i + 1 && j + 4 <= chars.len() {
+                let hex: String = chars[j..j + 4].iter().collect();
+                if hex.chars().all(|h| h.is_ascii_hexdigit()) {
+                    if let Some(t) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        out.push(t);
+                        backslashes = 0;
+                        i = j + 4;
+                        continue;
+                    }
+                }
+            }
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        out.push(c);
+        i += 1;
+    }
+    out
 }
 
 /// `source` with every comment and string, text-block and char literal replaced by a space.
@@ -311,6 +354,9 @@ struct FileFacts {
     ctx: ImportCtx,
     classes: Vec<(String, Vec<String>, HashMap<String, FieldFacts>)>,
     assigned: Vec<String>,
+    /// Type names found by a lexical scan, for a file written with unicode escapes (tree-sitter does
+    /// not translate them, so the parsed names may be wrong).
+    lexical_shadow: Vec<String>,
 }
 
 impl JavaProjectIndex {
@@ -344,7 +390,11 @@ impl JavaProjectIndex {
                 else {
                     return Err(shadowed_names(stem, &source));
                 };
-                Ok(extract(path, &source, tree.root_node()))
+                let mut facts = extract(path, &source, tree.root_node());
+                if source.contains("\\u") {
+                    facts.lexical_shadow = shadowed_names(stem, &source);
+                }
+                Ok(facts)
             })
             .collect();
         let mut idx = JavaProjectIndex {
@@ -378,6 +428,7 @@ impl JavaProjectIndex {
                         );
                     }
                     idx.assigned.extend(f.assigned);
+                    idx.shadowed.extend(f.lexical_shadow);
                     idx.files.push((f.path, f.ctx));
                 }
             }
@@ -699,6 +750,7 @@ fn extract(path: &Path, src: &str, root: Node<'_>) -> FileFacts {
         ctx,
         classes,
         assigned,
+        lexical_shadow: Vec::new(),
     }
 }
 
@@ -795,7 +847,7 @@ fn walk<'t>(node: Node<'t>, f: &mut impl FnMut(Node<'t>)) {
 
 #[cfg(test)]
 mod shadowed_names_tests {
-    use super::shadowed_names;
+    use super::{shadowed_names, translate_unicode_escapes};
 
     #[test]
     fn a_comment_between_keyword_and_name_does_not_hide_the_name() {
@@ -810,6 +862,31 @@ mod shadowed_names_tests {
         let src = "// class Bogus\n/* interface Fake */ String s = \"record Nope\"; char q = '\"'; class Real {}";
         let n = shadowed_names("F".into(), src);
         assert_eq!(n, vec!["F".to_string(), "Real".to_string()], "{n:?}");
+    }
+
+    #[test]
+    fn unicode_escapes_in_keyword_and_name_are_translated() {
+        // `@` stands for a backslash, so the escapes survive the way this file is written.
+        let bs = |s: &str| s.replace('@', "\\");
+        for src in [
+            "@u0063lass Hidden {}",
+            "class @u0048idden {}",
+            "@uu0063lass Hidden {}",
+            "@u0063@u006cass @u0048@u0069dden {}",
+        ] {
+            let n = shadowed_names("F".into(), &bs(src));
+            assert!(n.contains(&"Hidden".to_string()), "{src}: {n:?}");
+        }
+    }
+
+    #[test]
+    fn an_escape_behind_an_odd_number_of_backslashes_is_not_translated() {
+        // `@@u0048` is an escaped backslash followed by text, not a unicode escape.
+        let t = translate_unicode_escapes(&"x@@u0048y @u0048".replace('@', "\\"));
+        assert_eq!(t, "x\\\\u0048y H");
+        // Malformed escapes stay as text.
+        let t = translate_unicode_escapes(&"@u00zz @u12".replace('@', "\\"));
+        assert_eq!(t, "\\u00zz \\u12");
     }
 
     #[test]

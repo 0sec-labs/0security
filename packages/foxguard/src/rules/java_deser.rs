@@ -511,28 +511,40 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
     let imports = crate::rules::java_index::ImportCtx::from_tree(root, src);
     const FILTER: &str = "java.io.ObjectInputFilter";
     const CONFIG: &str = "java.io.ObjectInputFilter.Config";
-    // `ObjectInputFilter` names the JDK type: imported by name, or by `java.io.*`
-    // (a same-package project class of that name is not visible to one file).
+    let index = crate::rules::java_flow::current_project_index();
+    // A scanned project class that the name may denote (same package, ambiguous wildcard, a
+    // duplicated or unreadable file, or a split package under `java.io`) is never the JDK's.
+    let project_type = |name: &str| {
+        index.as_ref().is_some_and(|ix| {
+            ix.resolve_type(&imports, name).is_some() || ix.may_be_project_type(&imports, name)
+        })
+    };
+    // A wildcard import vouches for a name only when a project index proves no project class
+    // of that name exists: a same-package class beats `import java.io.*;`, and a single-file
+    // scan cannot see one.
+    let wildcard_ok =
+        |package: &str| index.is_some() && imports.on_demand_imports().iter().any(|p| p == package);
+    // `ObjectInputFilter` names the JDK type: imported by name, or by `java.io.*` with an index.
     let filter_is_jdk = || {
-        if imports.declares_type("ObjectInputFilter") {
+        if imports.declares_type("ObjectInputFilter") || project_type("ObjectInputFilter") {
             return false;
         }
         match imports.single_import("ObjectInputFilter") {
             Some(full) => full == FILTER,
-            None => imports.on_demand_imports().iter().any(|p| p == "java.io"),
+            None => wildcard_ok("java.io"),
         }
     };
     let config_is_jdk = || {
-        if imports.declares_type("Config") {
+        if imports.declares_type("Config") || project_type("Config") {
             return false;
         }
         match imports.single_import("Config") {
             Some(full) => full == CONFIG,
-            None => imports.on_demand_imports().iter().any(|p| p == FILTER),
+            None => wildcard_ok(FILTER),
         }
     };
     match call.child_by_field_name("object").map(|o| text(o, src)) {
-        Some(CONFIG) => !imports.declares_type("java"),
+        Some(CONFIG) => !imports.declares_type("java") && !project_type(CONFIG),
         Some("ObjectInputFilter.Config") => filter_is_jdk(),
         Some("Config") => config_is_jdk(),
         Some(_) => false,
