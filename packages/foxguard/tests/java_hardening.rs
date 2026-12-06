@@ -127,6 +127,30 @@ fn object_streams_with_a_class_check_or_safe_yaml_are_not_flagged() {
 }
 
 #[test]
+fn a_filter_factory_that_is_not_the_jdks_does_not_restrict() {
+    for name in [
+        "vulnerable_java_deser_filter_factory_custom_import.java",
+        "vulnerable_java_deser_filter_factory_local_types.java",
+        "vulnerable_java_deser_filter_factory_same_package.java",
+        "vulnerable_java_deser_filter_factory_other_config.java",
+    ] {
+        assert_matches_markers(name, "java/no-unsafe-deserialization", "critical");
+    }
+}
+
+#[test]
+fn the_jdk_filter_factory_by_import_wildcard_or_name_still_restricts() {
+    for name in [
+        "safe_java_deser_filter_factory_wildcard_and_fqn.java",
+        "safe_java_deser_filter_factory_config_imports.java",
+        "safe_java_deser_filter_factory_static_star.java",
+    ] {
+        let f = scan_rule(name, "java/no-unsafe-deserialization");
+        assert!(f.is_empty(), "{name}: {f:?}");
+    }
+}
+
+#[test]
 fn path_sinks_with_a_weak_or_misplaced_guard_are_still_flagged() {
     assert_matches_markers(
         "vulnerable_java_path_guard.java",

@@ -659,6 +659,21 @@ class Streams {
         return null;
     }
 
+    // A plain LOCAL class inside the pattern variable's flow scope must not continue the lookup
+    // outward to the outer ValidatingObjectInputStream field of the same name.
+    Object localClassInPatternScope(Object o) throws Exception {
+        if (o instanceof Holder strictObjectInputStream) {
+            class Local {
+                Object go() throws Exception {
+                    strictObjectInputStream.accept(String.class);
+                    return strictObjectInputStream.readObject(); // FLAG
+                }
+            }
+            return new Local().go();
+        }
+        return null;
+    }
+
     static class Holder {
         Object readObject() {
             return null;

@@ -351,7 +351,11 @@ fn walk_continues_past(body: Node) -> bool {
                 && p.parent().is_some_and(|gp| {
                     matches!(
                         gp.kind(),
-                        "program" | "class_body" | "enum_body" | "interface_body"
+                        "program"
+                            | "class_body"
+                            | "enum_body"
+                            | "enum_body_declarations"
+                            | "interface_body"
                     )
                 })
         })

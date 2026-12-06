@@ -118,10 +118,41 @@ impl ImportCtx {
         self.static_single.get(name).map_or(&[], |v| v.as_slice())
     }
 
+    /// Packages or types imported with `import a.b.*;`.
+    pub fn on_demand_imports(&self) -> &[String] {
+        &self.on_demand
+    }
+
+    /// True when this file declares a type (nested ones included) named `name`.
+    pub fn declares_type(&self, name: &str) -> bool {
+        self.local_types.contains_key(name)
+    }
+
     /// Classes imported with `import static ...Class.*;`.
     pub fn static_on_demand_classes(&self) -> &[String] {
         &self.static_on_demand
     }
+}
+
+/// The file stem plus every identifier that follows a `class`, `interface`, `enum` or `record`
+/// token in unparsed `source`: a type the indexer cannot read may declare any of them (a
+/// non-public class with another name than the file). A lexical over-approximation: a mention in a
+/// comment or string only makes a name shadowed, which errs toward reporting.
+fn shadowed_names(stem: String, source: &str) -> Vec<String> {
+    let mut names = vec![stem];
+    let mut after_keyword = false;
+    for tok in source.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+        if tok.is_empty() {
+            continue;
+        }
+        if after_keyword {
+            names.push(tok.to_string());
+        }
+        after_keyword = matches!(tok, "class" | "interface" | "enum" | "record");
+    }
+    names.sort();
+    names.dedup();
+    names
 }
 
 struct TypeDecl<'t> {
@@ -233,19 +264,32 @@ impl JavaProjectIndex {
     /// silently: its stem is recorded so a name it probably declares is never
     /// resolved to another class.
     pub fn build(paths: &[PathBuf], max_file_size: u64) -> Self {
-        let results: Vec<Result<FileFacts, String>> = paths
+        let results: Vec<Result<FileFacts, Vec<String>>> = paths
             .par_iter()
             .map(|path| {
                 let stem = path
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
-                if std::fs::metadata(path).map_or(true, |m| m.len() > max_file_size) {
-                    return Err(stem);
-                }
-                let source = std::fs::read_to_string(path).map_err(|_| stem.clone())?;
-                let tree = crate::engine::parser::parse_file(&source, crate::Language::Java)
-                    .ok_or(stem)?;
+                let too_big = std::fs::metadata(path).map_or(true, |m| m.len() > max_file_size);
+                let source = match std::fs::read_to_string(path) {
+                    Ok(source) if !too_big => source,
+                    // A file that is too large or that does not parse can still be
+                    // read as text: every type name it mentions after a type
+                    // keyword is shadowed, not just the file stem.
+                    Ok(source) => return Err(shadowed_names(stem, &source)),
+                    // Not valid UTF-8 (or unreadable): scan the bytes lossily.
+                    Err(_) => match std::fs::read(path) {
+                        Ok(bytes) => {
+                            return Err(shadowed_names(stem, &String::from_utf8_lossy(&bytes)))
+                        }
+                        Err(_) => return Err(vec![stem]),
+                    },
+                };
+                let Some(tree) = crate::engine::parser::parse_file(&source, crate::Language::Java)
+                else {
+                    return Err(shadowed_names(stem, &source));
+                };
                 Ok(extract(path, &source, tree.root_node()))
             })
             .collect();
@@ -263,9 +307,7 @@ impl JavaProjectIndex {
         let mut duplicated: HashSet<String> = HashSet::new();
         for r in results {
             match r {
-                Err(stem) => {
-                    idx.shadowed.insert(stem);
-                }
+                Err(names) => idx.shadowed.extend(names),
                 Ok(f) => {
                     let file = idx.files.len();
                     for (fqn, supers, fields) in f.classes {

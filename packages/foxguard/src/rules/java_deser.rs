@@ -497,32 +497,75 @@ fn creation_is_filtered(expr: Node, src: &str, root: Node) -> bool {
     }
 }
 
-/// A `setObjectInputFilter` argument that provably restricts classes: a
-/// `createFilter` pattern literal that ends in the reject-all fallback `!*`.
-/// `"*"` or a bare allow list leaves every other class allowed, and a lambda,
-/// variable or call cannot be read, so none of those is trusted.
+/// True when the `createFilter` call `call` provably denotes the JDK's
+/// `ObjectInputFilter.Config.createFilter`: the receiver is that class by its
+/// fully qualified name, or by a name this file imports from `java.io` that no
+/// type declared in the file shadows; an unqualified call needs a static import
+/// of exactly that member and no method of that name declared in the file. A
+/// project class with its own `createFilter` is therefore not trusted.
 fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
     let mut root = call;
     while let Some(p) = root.parent() {
         root = p;
     }
     let imports = crate::rules::java_index::ImportCtx::from_tree(root, src);
-    match call.child_by_field_name("object").map(|o| text(o, src)) {
-        Some("java.io.ObjectInputFilter.Config") => true,
-        Some("ObjectInputFilter.Config") => {
-            !imports.explicit.contains_key("ObjectInputFilter")
-                || imports.explicit.get("ObjectInputFilter").is_some_and(|p| p == "java.io.ObjectInputFilter")
+    const FILTER: &str = "java.io.ObjectInputFilter";
+    const CONFIG: &str = "java.io.ObjectInputFilter.Config";
+    // `ObjectInputFilter` names the JDK type: imported by name, or by `java.io.*`
+    // (a same-package project class of that name is not visible to one file).
+    let filter_is_jdk = || {
+        if imports.declares_type("ObjectInputFilter") {
+            return false;
         }
-        Some("Config") => imports
-            .explicit
-            .get("Config")
-            .is_some_and(|p| p == "java.io.ObjectInputFilter.Config"),
-        None => src.contains("import static java.io.ObjectInputFilter.Config.createFilter")
-            || src.contains("import static java.io.ObjectInputFilter.Config.*"),
-        _ => false,
+        match imports.single_import("ObjectInputFilter") {
+            Some(full) => full == FILTER,
+            None => imports.on_demand_imports().iter().any(|p| p == "java.io"),
+        }
+    };
+    let config_is_jdk = || {
+        if imports.declares_type("Config") {
+            return false;
+        }
+        match imports.single_import("Config") {
+            Some(full) => full == CONFIG,
+            None => imports.on_demand_imports().iter().any(|p| p == FILTER),
+        }
+    };
+    match call.child_by_field_name("object").map(|o| text(o, src)) {
+        Some(CONFIG) => !imports.declares_type("java"),
+        Some("ObjectInputFilter.Config") => filter_is_jdk(),
+        Some("Config") => config_is_jdk(),
+        Some(_) => false,
+        None => {
+            let owners = imports.static_import_classes("createFilter");
+            let via_single = owners.len() == 1 && owners[0] == CONFIG;
+            let on_demand = imports.static_on_demand_classes();
+            let via_star = owners.is_empty() && on_demand.len() == 1 && on_demand[0] == CONFIG;
+            (via_single || via_star) && !declares_method(root, src, "createFilter")
+        }
     }
 }
 
+/// True when any method of the file is named `name`.
+fn declares_method(root: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "method_declaration"
+            && n.child_by_field_name("name")
+                .is_some_and(|x| text(x, src) == name)
+        {
+            return true;
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    false
+}
+
+/// A `setObjectInputFilter` argument that provably restricts classes: a
+/// `createFilter` pattern literal that ends in the reject-all fallback `!*`.
+/// `"*"` or a bare allow list leaves every other class allowed, and a lambda,
+/// variable or call cannot be read, so none of those is trusted.
 fn filter_arg_restricts(arg: Node, src: &str) -> bool {
     arg.kind() == "method_invocation"
         && arg
