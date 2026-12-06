@@ -11,7 +11,7 @@
 #
 # Environment:
 #   ZEROSEC_BIN      a CLI to run instead of building this checkout (the released 0.45.0 lacks `findings rollup --since` and `findings upload`)
-#   FOXGUARD_BIN     a built scanner (default: build crates/foxguard with scripts/build-foxguard.sh)
+#   FOXGUARD_BIN     a built scanner (default: build packages/foxguard with scripts/build-foxguard.sh)
 #   PYTHON           python3 with the jsonschema package, for the SARIF schema check (default: python3)
 #   DEMO_REPO_URL, DEMO_BASE_SHA, DEMO_HEAD_SHA   override the pinned project and the two commits
 set -euo pipefail
@@ -59,7 +59,7 @@ need git; need node; need "$python"
 "$python" -I -c "import jsonschema" 2>/dev/null || die "$python needs the jsonschema package (pip install jsonschema)"
 
 # ---------------------------------------------------------------- 1
-step "Build the in-repo CLI and scanner" "both come from this checkout: the CLI from packages/cli and the scanner Foxguard from crates/foxguard"
+step "Build the in-repo CLI and scanner" "both come from this checkout: the CLI from packages/cli and the scanner Foxguard from packages/foxguard"
 if [ -n "${ZEROSEC_BIN:-}" ]; then cli=("$ZEROSEC_BIN"); else
   need pnpm
   (cd "$root" && pnpm install --frozen-lockfile && pnpm --filter '@0/cli...' build) >"$out/build-cli.log" 2>&1 || { tail -20 "$out/build-cli.log" >&2; die "building the CLI failed"; }

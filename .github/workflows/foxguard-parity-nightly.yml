@@ -1,8 +1,8 @@
 name: "0: Foxguard parity (nightly)"
 
-# Nightly run of the Semgrep<->foxguard parity harness (crates/foxguard). Informational only:
+# Nightly run of the Semgrep<->foxguard parity harness (packages/foxguard). Informational only:
 # uploads the report artifact and opens a GitHub issue if family parity drops
-# beyond DRIFT_THRESHOLD_PP percentage points against crates/foxguard/benchmarks/parity/expected.json.
+# beyond DRIFT_THRESHOLD_PP percentage points against packages/foxguard/benchmarks/parity/expected.json.
 #
 # The pinned Semgrep version is derived from .github/workflows/main.yml so there is a
 # single source of truth (the `SEMGREP_VERSION` env of the `rust` job in that file).
@@ -64,8 +64,8 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-parity-${{ hashFiles('Cargo.lock') }}
+            packages/foxguard/target
+          key: ${{ runner.os }}-cargo-parity-${{ hashFiles('packages/foxguard/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-parity-
             ${{ runner.os }}-cargo-build-
@@ -73,8 +73,8 @@ jobs:
       - name: Cache parity corpus clones
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
-          path: crates/foxguard/benchmarks/parity/clones
-          key: parity-clones-${{ hashFiles('crates/foxguard/benchmarks/parity/repos.toml') }}
+          path: packages/foxguard/benchmarks/parity/clones
+          key: parity-clones-${{ hashFiles('packages/foxguard/benchmarks/parity/repos.toml') }}
           restore-keys: |
             parity-clones-
 
@@ -82,18 +82,19 @@ jobs:
         run: pip install "semgrep==${{ steps.semgrep_version.outputs.version }}"
 
       - name: Build foxguard (release)
-        run: cargo build --release --locked -p foxguard --bin foxguard
+        working-directory: packages/foxguard
+        run: cargo build --release --locked --bin foxguard
 
       - name: Run parity harness
         env:
           KEEP_CLONES: "1"
-        run: ./crates/foxguard/benchmarks/parity/run.sh
+        run: ./packages/foxguard/benchmarks/parity/run.sh
 
       - name: Upload parity report artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.meta.outputs.artifact_name }}
-          path: crates/foxguard/benchmarks/parity/results/
+          path: packages/foxguard/benchmarks/parity/results/
           if-no-files-found: error
           retention-days: 30
 
@@ -112,7 +113,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.parity.outputs.artifact_name }}
-          path: crates/foxguard/benchmarks/parity/results/
+          path: packages/foxguard/benchmarks/parity/results/
 
       - name: Compare aggregate + per-repo family parity vs expected.json
         id: drift
@@ -130,8 +131,8 @@ jobs:
           run_date = os.environ["RUN_DATE"]
           run_url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
 
-          expected_path = pathlib.Path("crates/foxguard/benchmarks/parity/expected.json")
-          results_dir = pathlib.Path("crates/foxguard/benchmarks/parity/results")
+          expected_path = pathlib.Path("packages/foxguard/benchmarks/parity/expected.json")
+          results_dir = pathlib.Path("packages/foxguard/benchmarks/parity/results")
 
           # Reconstruct the snapshot from the artifact. parity.py writes summary.md but
           # not a machine-readable snapshot to disk; we rebuild it from the per-repo
@@ -241,7 +242,7 @@ jobs:
                       "",
                       "1. Pull the workflow artifact for the full per-repo reports.",
                       "2. Inspect the top-of-summary regressing rule families.",
-                      "3. If the drift is intentional (e.g. rule was retired), bump `crates/foxguard/benchmarks/parity/expected.json` via PR.",
+                      "3. If the drift is intentional (e.g. rule was retired), bump `packages/foxguard/benchmarks/parity/expected.json` via PR.",
                       "",
                       "_Filed by `.github/workflows/parity-nightly.yml`._",
                   ]

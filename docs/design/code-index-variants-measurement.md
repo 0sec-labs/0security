@@ -1,6 +1,6 @@
 # Real-model measurement: code-index tools, variant hunting, executed PoC
 
-Measured on 2026-11-26 with the CLI built from `main` (0.45.0, `fc29c3fee`) and Foxguard built from `crates/foxguard` in the same checkout. Harness: `scripts/bench/code-index/` (`run.mjs`, `poc-probe.mjs`, fixtures, raw results). Method and scoring follow [benchmark.md](benchmark.md).
+Measured on 2026-11-26 with the CLI built from `main` (0.45.0, `fc29c3fee`) and Foxguard built from `packages/foxguard` in the same checkout. Harness: `scripts/bench/code-index/` (`run.mjs`, `poc-probe.mjs`, fixtures, raw results). Method and scoring follow [benchmark.md](benchmark.md).
 
 ## Connection
 

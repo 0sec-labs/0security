@@ -29,28 +29,29 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-precision-${{ hashFiles('Cargo.lock') }}
+            packages/foxguard/target
+          key: ${{ runner.os }}-cargo-precision-${{ hashFiles('packages/foxguard/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-precision-
             ${{ runner.os }}-cargo-build-
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
-          path: crates/foxguard/benchmarks/precision/clones
-          key: precision-clones-${{ hashFiles('crates/foxguard/benchmarks/precision/corpus.toml') }}
+          path: packages/foxguard/benchmarks/precision/clones
+          key: precision-clones-${{ hashFiles('packages/foxguard/benchmarks/precision/corpus.toml') }}
           restore-keys: precision-clones-
 
       - name: Build foxguard
-        run: cargo build --release --locked -p foxguard --bin foxguard
+        working-directory: packages/foxguard
+        run: cargo build --release --locked --bin foxguard
 
       - name: Run precision corpus
-        run: FOXGUARD=target/release/foxguard ./crates/foxguard/benchmarks/precision/run.sh --check
+        run: FOXGUARD=packages/foxguard/target/release/foxguard ./packages/foxguard/benchmarks/precision/run.sh --check
 
       - name: Upload precision dashboard
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: precision-corpus
-          path: crates/foxguard/benchmarks/precision/results/
+          path: packages/foxguard/benchmarks/precision/results/
           if-no-files-found: error
           retention-days: 30

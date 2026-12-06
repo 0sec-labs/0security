@@ -106,7 +106,7 @@
         "api.osv.dev"
       ],
       "files": [
-        "crates/foxguard/src/deps.rs"
+        "packages/foxguard/src/deps.rs"
       ],
       "when": "Foxguard runs with --sca, or reads scan.sca from a .foxguard.yml (only with --repo-ignores). 0 never passes --sca.",
       "sent": "Package names, versions and ecosystems from the lockfiles in the scanned folder.",

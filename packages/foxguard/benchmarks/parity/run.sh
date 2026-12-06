@@ -16,12 +16,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-FOXGUARD="${FOXGUARD:-$REPO_ROOT/../../target/release/foxguard}"
+FOXGUARD="${FOXGUARD:-$REPO_ROOT/target/release/foxguard}"
 
 if [ ! -x "$FOXGUARD" ]; then
   echo "foxguard binary not found at $FOXGUARD"
-  echo "building (cargo build --release -p foxguard --bin foxguard)..."
-  (cd "$REPO_ROOT" && cargo build --release -p foxguard --bin foxguard)
+  echo "building (cargo build --release --bin foxguard)..."
+  (cd "$REPO_ROOT" && cargo build --release --bin foxguard)
 fi
 
 ARGS=("--foxguard" "$FOXGUARD")

@@ -69,7 +69,7 @@ const isTestFile = (rel) => /\.test\.[cm]?[jt]sx?$/.test(rel) || /(^|\/)test\//.
 /** File-size ratchet: a non-test, non-generated source file over MAX_FILE_LINES must be in the baseline and may grow by at most FILE_GROWTH. */
 export const MAX_FILE_LINES = 1200;
 export const FILE_GROWTH = 0.05;
-const SIZE_ROOTS = ["packages", "enterprise", "crates", "scripts"];
+const SIZE_ROOTS = ["packages", "enterprise", "scripts"];
 const SIZE_SKIP_DIRS = new Set([...["node_modules", "dist", ".git", "coverage", "target", "fixtures", "__fixtures__", "benchmarks"]]);
 /** Independent Python/Rust project that lives under packages/ but has its own toolchain and checks. */
 const SIZE_SKIP_PATHS = new Set(["packages/0verse"]);

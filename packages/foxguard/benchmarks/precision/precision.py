@@ -77,7 +77,7 @@ class RepoEntry:
     ref: str
     language: str
     scan_subdir: str = "."
-    # In-repo sample set (path relative to crates/foxguard) instead of a clone.
+    # In-repo sample set (path relative to packages/foxguard) instead of a clone.
     local_path: str = ""
     exclude: list[str] = field(default_factory=list)
     skip: bool = False

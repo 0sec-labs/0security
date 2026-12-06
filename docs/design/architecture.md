@@ -22,9 +22,9 @@ forbidden. The engine depends on neither of the other packages.
 
 ## Foxguard, the static analysis engine
 
-`crates/foxguard` is a Rust crate in the Cargo workspace at the repository root
-(`Cargo.toml`, `Cargo.lock`, and `rust-toolchain.toml` with an exact compiler
-pin). It is the default pre-pass scanner: `0 scan` runs the `foxguard` binary
+`packages/foxguard` is a self-contained Rust project: its own Cargo workspace
+root (`Cargo.toml`, `Cargo.lock`) and `rust-toolchain.toml` with an exact compiler
+pin, plus `deny.toml` for the advisory audit. It is the default pre-pass scanner: `0 scan` runs the `foxguard` binary
 and reads its SARIF. The TypeScript side only knows the executable name
 (`packages/engine/src/shared/scanners.ts`) and finds it in `ZERO_FOXGUARD_PATH`,
 next to `0`, or on `PATH`. There is no Rust-to-TypeScript API.
@@ -33,10 +33,10 @@ next to `0`, or on `PATH`. There is no Rust-to-TypeScript API.
   autofix. `rules/` holds the YAML rules compiled into the binary, `schemas/` the
   report contracts.
 - `src/bin/foxguard_mcp.rs`: the MCP server (`docs/mcp-server.md` in the crate).
-- Engine docs: `crates/foxguard/docs` (taint tracking, finding contract,
+- Engine docs: `packages/foxguard/docs` (taint tracking, finding contract,
   precision, Semgrep compatibility).
-- CI: the `rust` job in `.github/workflows/main.yml` runs only when `crates/`,
-  the Cargo files or the toolchain pin change; nightly parity and precision
+- CI: the `rust` job in `.github/workflows/main.yml` runs only when
+  `packages/foxguard` (crate, Cargo files, toolchain pin) changes; nightly parity and precision
   workflows are `foxguard-parity-nightly.yml` and `foxguard-precision-nightly.yml`.
 - Release: `.github/workflows/release.yml` builds `foxguard` on each runner
   next to `0` and publishes `foxguard-<platform>` in the same `checksums.txt`,
@@ -64,7 +64,7 @@ Enforced by `pnpm check:architecture` (`scripts/check-architecture.mjs`, run in
    `agent/skills/agent-skills.ts`).
 
 6. File-size ratchet: a non-test, non-generated source file (TypeScript, JavaScript
-   or Rust under `packages/`, `enterprise/`, `crates/`, `scripts/`) over 1,200
+   or Rust under `packages/`, `enterprise/`, `scripts/`) over 1,200
    lines must be listed in `fileSizes` in the baseline with its size. A listed
    file may grow by at most 5 percent and any unlisted file over the limit
    fails; shrinking only warns (run `--update-baseline` to lock the lower size

@@ -27,8 +27,8 @@ updates:
       - dependency-name: tree-sitter
         update-types: [version-update:semver-minor, version-update:semver-major]
   - package-ecosystem: cargo
-    # The Foxguard engine (crates/foxguard). The compiler is pinned in rust-toolchain.toml.
-    directory: /
+    # The Foxguard engine (packages/foxguard). The compiler is pinned in rust-toolchain.toml.
+    directory: /packages/foxguard
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

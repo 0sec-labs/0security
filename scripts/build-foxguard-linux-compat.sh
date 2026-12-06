@@ -6,7 +6,7 @@
 # is Ubuntu 24.04 (glibc 2.39), so a plain `cargo build` there cannot start on
 # older distributions (#1011). This builds inside manylinux_2_28 (AlmaLinux 8,
 # glibc 2.28, native gcc) instead, with the toolchain pinned in
-# rust-toolchain.toml, and then enforces the baseline with
+# packages/foxguard/rust-toolchain.toml, and then enforces the baseline with
 # scripts/check-glibc-baseline.sh.
 #
 # Why a container and not cargo-zigbuild or musl: the tree contains C grammars
@@ -41,10 +41,11 @@ docker run --rm \
   -v "$root:/src:ro" -v "$target_dir:/work-target" -v "$cache_dir:/work-home" \
   -w /src "$image" \
   bash -euo pipefail -c '
-    # /src is read-only; ensure-rust only reads rust-toolchain.toml from it.
+    # /src is read-only; ensure-rust only reads packages/foxguard/rust-toolchain.toml from it.
     bash scripts/ensure-rust.sh
     export PATH="$CARGO_HOME/bin:$PATH"
-    cargo build --release --locked -p foxguard --bin foxguard
+    cd packages/foxguard
+    cargo build --release --locked --bin foxguard
   '
 
 mkdir -p "$(dirname "$out")"
