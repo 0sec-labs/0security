@@ -12,7 +12,8 @@
 //
 // The case differs from the small Java cases (see fix-cases/): there is no hidden Pov. The proof is the project's own
 // failing tests, which fail on the vulnerable code and pass with the human patch. fix-score --dry-run runs those
-// proof tests for kind=vul4j (see checkVul4jCase). A real Maven/Gradle + JDK run is out of scope for the unit tests.
+// proof tests for kind=vul4j (see checkVul4jCase), including the synthetic cases under fix-cases/ whose run-tests.sh
+// compiles with javac and runs a behavioral proof class. A real Maven/Gradle Vul4J checkout is out of scope here.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -160,7 +161,7 @@ export function validate(dir) {
   return problems;
 }
 
-/** Dry-run check for kind=vul4j: proof tests fail before human.patch and pass after. No PoV, no javac. */
+/** Dry-run check for kind=vul4j: proof tests fail before human.patch and pass after. No hidden PoV. */
 export function checkVul4jCase(c) {
   const problems = [...validate(c.dir)];
   const facts = {
@@ -169,7 +170,7 @@ export function checkVul4jCase(c) {
     exploitBefore: null, exploitAfter: null, rescan: "n/a", problems,
   };
   if (problems.length) return { problems, facts };
-  if (!existsSync(join(c.dir, "repo", "run-tests.sh"))) problems.push("missing repo/run-tests.sh (synthetic proof runner for dry-run)");
+  if (!existsSync(join(c.dir, "repo", "run-tests.sh"))) problems.push("missing repo/run-tests.sh (proof runner for dry-run; typically javac + java like the java-* cases)");
   if (problems.length) return { problems, facts };
   const root = mkdtempSync(join(tmpdir(), "0-vul4j-case-"));
   const repo = join(root, "repo");
