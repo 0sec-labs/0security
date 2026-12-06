@@ -53,6 +53,8 @@ export type BatchResultInput = {
   notOpenedUnitIds?: readonly string[];
   /** Why a non-reviewed batch failed (recorded as the unit failure cause). */
   failureCause?: string;
+  /** The failure is final (not transient, or the worker used up its retries): park the units as `failed` now instead of re-queuing them. */
+  permanent?: boolean;
   /** Optional echo of the batch's unit ids; must equal the lease's when present. */
   unitIds?: readonly string[];
   findings?: unknown;
@@ -84,6 +86,8 @@ export type LedgerCoordinatorOptions = {
   costOverrunFactor?: number;
   /** How long a closed lease stays recognisable, so a late result can still be accepted (default 24h). */
   closedLeaseRetentionMs?: number;
+  /** The model and settings behind the scan: failed-attempt rows the coordinator writes carry them instead of a placeholder. */
+  record?: { model: string; settingsHash: string; settings?: Record<string, unknown> };
 };
 
 export const DEFAULT_CLOSED_LEASE_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -170,6 +174,7 @@ export class LedgerCoordinator {
   readonly #maxAttempts: number;
   readonly #overrun: number;
   readonly #retentionMs: number;
+  readonly #record: { model: string; settingsHash: string; settings?: Record<string, unknown> };
 
   constructor(ledger: CoverageLedger, options: LedgerCoordinatorOptions = {}) {
     this.#ledger = ledger;
@@ -179,6 +184,7 @@ export class LedgerCoordinator {
     this.#maxAttempts = Math.max(1, Math.floor(options.maxUnitAttempts ?? DEFAULT_MAX_UNIT_ATTEMPTS));
     this.#overrun = Math.max(1, options.costOverrunFactor ?? DEFAULT_COST_OVERRUN_FACTOR);
     this.#retentionMs = Math.max(0, options.closedLeaseRetentionMs ?? DEFAULT_CLOSED_LEASE_RETENTION_MS);
+    this.#record = options.record ?? { model: "coordinator", settingsHash: "coordinator" };
   }
 
   get ledger(): CoverageLedger {
@@ -194,19 +200,19 @@ export class LedgerCoordinator {
    * Return this lease's still-claimed units to pending, recording one failed attempt each; a unit that reached the retry cap
    * is parked as `failed` with its cause instead. Units the lease no longer owns (resumed, settled) are left alone.
    */
-  #requeueOrPark(scanId: string, lease: { leaseId: string; unitIds: readonly string[] }, outcome: "failed" | "timeout", cause: string, requeueReason: string, threadId: string | undefined, nowMs: number): void {
+  #requeueOrPark(scanId: string, lease: { leaseId: string; unitIds: readonly string[] }, outcome: "failed" | "timeout", cause: string, requeueReason: string, threadId: string | undefined, nowMs: number, permanent = false): void {
     const now = new Date(nowMs);
     const owned = this.#ledger.settleClaimed(scanId, lease.leaseId, lease.unitIds, { status: "pending", reason: requeueReason, ...(threadId ? { threadId } : {}) }, now);
     if (!owned.length) return;
     const stamp = now.toISOString();
     this.#ledger.appendUnitResults(owned.map(unitId => ({
-      scanId, unitId, ...(threadId ? { threadId } : {}), model: "coordinator", settingsHash: "coordinator", findingIds: [],
+      scanId, unitId, ...(threadId ? { threadId } : {}), model: this.#record.model, settingsHash: this.#record.settingsHash, ...(this.#record.settings ? { settings: this.#record.settings } : {}), findingIds: [],
       batchUnits: lease.unitIds.length, startedAt: stamp, finishedAt: stamp, outcome, failureCause: cause,
     })));
     for (const unitId of owned) {
       const attempts = this.#failedAttempts(scanId, unitId);
-      if (attempts >= this.#maxAttempts) {
-        this.#ledger.mark(scanId, [unitId], { status: "failed", reason: `failed after ${attempts} attempts: ${cause}` }, now);
+      if (permanent || attempts >= this.#maxAttempts) {
+        this.#ledger.mark(scanId, [unitId], { status: "failed", reason: permanent ? `failed: ${cause}` : `failed after ${attempts} attempts: ${cause}` }, now);
       }
     }
   }
@@ -372,7 +378,7 @@ export class LedgerCoordinator {
         this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...thread }, now);
       } else {
         const cause = cleanCause(result.failureCause);
-        this.#requeueOrPark(input.scanId, lease, "failed", cause, "thread failed", result.threadId, nowMs);
+        this.#requeueOrPark(input.scanId, lease, "failed", cause, "thread failed", result.threadId, nowMs, result.permanent === true);
       }
       return { accepted: "complete", lease: completed.lease, unitsMarkedReviewed };
     });
