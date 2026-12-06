@@ -136,12 +136,14 @@ impl ImportCtx {
 
 /// The file stem plus every identifier that follows a `class`, `interface`, `enum` or `record`
 /// token in unparsed `source`: a type the indexer cannot read may declare any of them (a
-/// non-public class with another name than the file). A lexical over-approximation: a mention in a
-/// comment or string only makes a name shadowed, which errs toward reporting.
+/// non-public class with another name than the file). Comments and string or char literals are
+/// blanked first (`class /* c */ Hidden` still names `Hidden`, `// class Foo` names nothing); an
+/// unterminated one is kept as text, so a stray quote can only add names, never hide one.
 fn shadowed_names(stem: String, source: &str) -> Vec<String> {
     let mut names = vec![stem];
     let mut after_keyword = false;
-    for tok in source.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+    let plain = strip_comments_and_literals(source);
+    for tok in plain.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
         if tok.is_empty() {
             continue;
         }
@@ -153,6 +155,58 @@ fn shadowed_names(stem: String, source: &str) -> Vec<String> {
     names.sort();
     names.dedup();
     names
+}
+
+/// `source` with every comment and string, text-block and char literal replaced by a space.
+fn strip_comments_and_literals(source: &str) -> String {
+    let b = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    let mut start = 0; // start of the pending plain text
+    while i < b.len() {
+        let rest = &source[i..];
+        let len = if rest.starts_with("//") {
+            Some(rest.find('\n').map_or(rest.len(), |n| n + 1))
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            body.find("*/").map(|n| n + 4)
+        } else if let Some(body) = rest.strip_prefix("\"\"\"") {
+            body.find("\"\"\"").map(|n| n + 6)
+        } else if b[i] == b'"' || b[i] == b'\'' {
+            let q = b[i];
+            let mut j = i + 1;
+            let mut closed = None;
+            while j < b.len() && b[j] != b'\n' {
+                if b[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if b[j] == q {
+                    closed = Some(j + 1 - i);
+                    break;
+                }
+                j += 1;
+            }
+            closed
+        } else {
+            None
+        };
+        match len {
+            Some(n) => {
+                out.push_str(&source[start..i]);
+                out.push(' ');
+                i += n;
+                start = i;
+            }
+            None => {
+                i += 1;
+                while i < b.len() && !source.is_char_boundary(i) {
+                    i += 1;
+                }
+            }
+        }
+    }
+    out.push_str(&source[start.min(source.len())..]);
+    out
 }
 
 struct TypeDecl<'t> {
@@ -736,5 +790,31 @@ fn walk<'t>(node: Node<'t>, f: &mut impl FnMut(Node<'t>)) {
     let mut c = node.walk();
     for child in node.children(&mut c) {
         walk(child, f);
+    }
+}
+
+#[cfg(test)]
+mod shadowed_names_tests {
+    use super::shadowed_names;
+
+    #[test]
+    fn a_comment_between_keyword_and_name_does_not_hide_the_name() {
+        let n = shadowed_names("F".into(), "class /* c */ Hidden {}\nenum // x\n Other {}");
+        assert!(n.contains(&"Hidden".to_string()), "{n:?}");
+        assert!(n.contains(&"Other".to_string()), "{n:?}");
+        assert!(!n.contains(&"c".to_string()), "{n:?}");
+    }
+
+    #[test]
+    fn words_in_comments_and_literals_name_nothing() {
+        let src = "// class Bogus\n/* interface Fake */ String s = \"record Nope\"; char q = '\"'; class Real {}";
+        let n = shadowed_names("F".into(), src);
+        assert_eq!(n, vec!["F".to_string(), "Real".to_string()], "{n:?}");
+    }
+
+    #[test]
+    fn an_unterminated_comment_keeps_its_text() {
+        let n = shadowed_names("F".into(), "/* never closed class Late {}");
+        assert!(n.contains(&"Late".to_string()), "{n:?}");
     }
 }

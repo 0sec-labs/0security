@@ -91,6 +91,7 @@ fn xss_does_not_trust_a_simple_encoder_name_the_index_cannot_resolve() {
         "java_xss_encoder_duplicated_vulnerable",
         "java_xss_encoder_unreadable_vulnerable",
         "java_xss_encoder_unreadable_class_vulnerable",
+        "java_xss_encoder_unreadable_commented_vulnerable",
     ] {
         let page =
             std::fs::read_to_string(fixture(&format!("{dir}/app/Page.java"))).expect("fixture");

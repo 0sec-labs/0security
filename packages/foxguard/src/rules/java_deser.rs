@@ -541,9 +541,29 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
             let via_single = owners.len() == 1 && owners[0] == CONFIG;
             let on_demand = imports.static_on_demand_classes();
             let via_star = owners.is_empty() && on_demand.len() == 1 && on_demand[0] == CONFIG;
-            (via_single || via_star) && !declares_method(root, src, "createFilter")
+            // A method inherited from a supertype (possibly in another file) shadows a
+            // static import, so no enclosing type body may inherit.
+            (via_single || via_star)
+                && !declares_method(root, src, "createFilter")
+                && !inside_inheriting_body(call)
         }
     }
+}
+
+/// True when `node` sits lexically inside a type body that may inherit members.
+fn inside_inheriting_body(node: Node) -> bool {
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        if matches!(
+            n.kind(),
+            "class_body" | "enum_body" | "interface_body" | "annotation_type_body"
+        ) && crate::rules::java_scope::body_may_inherit(n)
+        {
+            return true;
+        }
+        cur = n.parent();
+    }
+    false
 }
 
 /// True when any method of the file is named `name`.

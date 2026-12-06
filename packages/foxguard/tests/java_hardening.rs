@@ -133,6 +133,7 @@ fn a_filter_factory_that_is_not_the_jdks_does_not_restrict() {
         "vulnerable_java_deser_filter_factory_local_types.java",
         "vulnerable_java_deser_filter_factory_same_package.java",
         "vulnerable_java_deser_filter_factory_other_config.java",
+        "vulnerable_java_deser_filter_factory_inherited.java",
     ] {
         assert_matches_markers(name, "java/no-unsafe-deserialization", "critical");
     }
@@ -144,6 +145,7 @@ fn the_jdk_filter_factory_by_import_wildcard_or_name_still_restricts() {
         "safe_java_deser_filter_factory_wildcard_and_fqn.java",
         "safe_java_deser_filter_factory_config_imports.java",
         "safe_java_deser_filter_factory_static_star.java",
+        "safe_java_deser_filter_factory_plain_class.java",
     ] {
         let f = scan_rule(name, "java/no-unsafe-deserialization");
         assert!(f.is_empty(), "{name}: {f:?}");
