@@ -46,7 +46,7 @@ function runtime(base: string, extra: Record<string, string> = {}) {
 beforeEach(() => {
   seen = [];
   for (const key of Object.keys(process.env)) {
-    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_)/.test(key)) vi.stubEnv(key, undefined);
+    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|GMI_)/.test(key)) vi.stubEnv(key, undefined);
   }
   resetPricingDiscovery();
 });

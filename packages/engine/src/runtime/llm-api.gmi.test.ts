@@ -1,0 +1,241 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getRates, hasKnownPricing, registerModelPricing } from "../shared/index.js";
+import { LlmApiRuntime, parseLlmFallbackChain, resolveFailoverProvider } from "./llm-api.js";
+import type { NativeMessage, NativeToolDef } from "./types.js";
+
+const messages: NativeMessage[] = [{ role: "user", content: [{ type: "text", text: "Inspect the source" }] }];
+const tools: NativeToolDef[] = [{ name: "read_file", description: "Read source", input_schema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] } }];
+const completion = {
+  choices: [{ message: { content: "GMI answer" }, finish_reason: "stop" }],
+  usage: { prompt_tokens: 12, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 3 } },
+};
+// ZERO_CODEX_AUTH_JSON_PATH points at a nonexistent path so a developer's real
+// ~/.codex/auth.json can never win ambient detection inside these tests.
+const BASE_ENV = { ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_CODEX_AUTH_JSON_PATH: "/nonexistent/0-test/auth.json" } as const;
+type Config = Omit<ConstructorParameters<typeof LlmApiRuntime>[0], "type" | "timeout">;
+function make(config: Config) { return new LlmApiRuntime({ type: "api", timeout: 1000, ...config }); }
+
+function runtime(model = "deepseek-ai/DeepSeek-V4-Flash", env: Record<string, string> = {}) {
+  return make({ provider: "gmi", model,
+    env: { GMI_API_KEY: "synthetic-gmi-key", ...BASE_ENV, ...env } });
+}
+
+beforeEach(() => {
+  // Root runtimes merge process.env: ambient provider keys must not make
+  // synthetic credential-order fixtures depend on the developer account.
+  for (const key of Object.keys(process.env)) {
+    if (/^(?:ZERO_|OPENAI_|OPENROUTER_|ANTHROPIC_|AZURE_OPENAI_|DEEPSEEK_|Z_AI_|KIMI_|QWEN_|XAI_|OPENCODE_|TOGETHER_|GMI_)/.test(key)) vi.stubEnv(key, undefined);
+  }
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+describe("GMI Cloud transport", () => {
+  it("posts OpenAI-shaped chat completions with a Bearer key to the default endpoint", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(completion));
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = runtime();
+    const result = await rt.executeNative("Review carefully", messages, tools);
+    expect(rt.resolvedProvider()).toBe("gmi");
+    expect(result).toMatchObject({ content: [{ type: "text", text: "GMI answer" }], stopReason: "end_turn",
+      usage: { inputTokens: 12, outputTokens: 4, cachedInputTokens: 3 } });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.gmi-serving.com/v1/chat/completions");
+    const headers = new Headers(init?.headers);
+    expect(headers.get("Authorization")).toBe("Bearer synthetic-gmi-key");
+    expect(headers.has("x-api-key")).toBe(false);
+    expect(headers.has("api-key")).toBe(false);
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ model: "deepseek-ai/DeepSeek-V4-Flash", max_tokens: 8192 });
+    expect(body).not.toHaveProperty("reasoning_effort");
+    expect(body).not.toHaveProperty("stream");
+    expect(body.tools[0].function).toMatchObject({ name: "read_file", parameters: { type: "object", required: ["path"] } });
+  });
+
+  it("serves ordinary execute as well as native calls", async () => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json(completion)));
+    expect(await runtime().execute("Review source")).toMatchObject({ output: "GMI answer", exitCode: 0, usage: { inputTokens: 12, outputTokens: 4 } });
+  });
+
+  it("parses tool calls and continues after a tool result on the same connection", async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: null, reasoning_content: "thinking", tool_calls: [{ id: "call-read", type: "function", function: { name: "read_file", arguments: '{"path":"src/main.ts"}' } }] }, finish_reason: "tool_calls" }] }))
+      .mockResolvedValueOnce(Response.json(completion));
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = runtime();
+    const first = await rt.executeNative("Review", messages, tools);
+    expect(first).toMatchObject({ stopReason: "tool_use", content: expect.arrayContaining([{ type: "tool_use", id: "call-read", name: "read_file", input: { path: "src/main.ts" } }]) });
+    const result = await rt.executeNative("Review", [...messages,
+      { role: "assistant", content: first.content },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "call-read", content: "export const answer = 42;" }] },
+    ], tools);
+    expect(result.stopReason).toBe("end_turn");
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body)).messages).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "assistant", tool_calls: [{ id: "call-read", type: "function", function: { name: "read_file", arguments: '{"path":"src/main.ts"}' } }] }),
+      { role: "tool", tool_call_id: "call-read", content: "export const answer = 42;" },
+    ]));
+  });
+
+  it("strips the gmi/ routing prefix exactly once and keeps vendor model ids", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(completion));
+    vi.stubGlobal("fetch", fetchMock);
+    const rt = runtime("gmi/tencent/hy4-flash");
+    await rt.executeNative("Review", messages, []);
+    expect(rt.resolvedModel()).toBe("tencent/hy4-flash");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).model).toBe("tencent/hy4-flash");
+    // An id that itself begins with `gmi/` needs the prefix twice.
+    expect(runtime("gmi/gmi/Tev1-4B-experimental").resolvedModel()).toBe("gmi/Tev1-4B-experimental");
+  });
+
+  it.each([
+    [undefined, "https://api.gmi-serving.com/v1/chat/completions"],
+    ["", "https://api.gmi-serving.com/v1/chat/completions"],
+    ["https://api.gmi-serving.com", "https://api.gmi-serving.com/v1/chat/completions"],
+    ["https://api.gmi-serving.com/", "https://api.gmi-serving.com/v1/chat/completions"],
+    ["https://api.gmi-serving.com/v1", "https://api.gmi-serving.com/v1/chat/completions"],
+    ["https://api.gmi-serving.com/v1/", "https://api.gmi-serving.com/v1/chat/completions"],
+    ["https://us-api.gmi-serving.com/v1", "https://us-api.gmi-serving.com/v1/chat/completions"],
+    ["https://gateway.example/gmi/v1", "https://gateway.example/gmi/v1/chat/completions"],
+  ])("resolves GMI_BASE_URL=%s to %s (bare SDK origins gain /v1)", async (override, expected) => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(completion));
+    vi.stubGlobal("fetch", fetchMock);
+    await runtime("deepseek-ai/DeepSeek-V4-Flash", override === undefined ? {} : { GMI_BASE_URL: override }).executeNative("Review", messages, []);
+    expect(fetchMock.mock.calls[0][0]).toBe(expected);
+  });
+});
+
+describe("GMI Cloud provider selection", () => {
+  const ENV = { GMI_API_KEY: "synthetic-gmi-key", ...BASE_ENV };
+
+  it("is selected only by the gmi/ prefix, never by model family", () => {
+    // `Qwen/…` and `zai-org/GLM-…` are GMI ids but belong to other families here.
+    const withQwen = make({ model: "Qwen/Qwen3.5-9B", env: { ...ENV, QWEN_API_KEY: "synthetic-qwen-key" } });
+    expect(withQwen.resolvedProvider()).toBe("qwen");
+    const withZai = make({ model: "zai-org/GLM-5.2", env: { ...ENV, Z_AI_API_KEY: "synthetic-zai-key" } });
+    expect(withZai.resolvedProvider()).toBe("z-ai");
+    const prefixed = make({ model: "gmi/Qwen/Qwen3.8-Flash", env: { ...ENV, QWEN_API_KEY: "synthetic-qwen-key", Z_AI_API_KEY: "synthetic-zai-key" } });
+    expect(prefixed.resolvedProvider()).toBe("gmi");
+    expect(prefixed.resolvedModel()).toBe("Qwen/Qwen3.8-Flash");
+  });
+
+  it("never outranks a direct provider key in the ambient credential order", () => {
+    for (const [key, provider] of [["OPENAI_API_KEY", "openai"], ["OPENROUTER_API_KEY", "openrouter"], ["DEEPSEEK_API_KEY", "deepseek"], ["XAI_API_KEY", "xai"], ["ANTHROPIC_API_KEY", "anthropic"], ["TOGETHER_API_KEY", "together"]] as const) {
+      expect(make({ env: { ...ENV, [key]: "synthetic-other-key" } }).resolvedProvider()).toBe(provider);
+    }
+  });
+
+  it("is used when it is the only configured credential", () => {
+    const rt = make({ env: ENV });
+    expect(rt.resolvedProvider()).toBe("gmi");
+    expect(rt.resolvedModel()).toBe("deepseek-ai/DeepSeek-V4-Flash");
+  });
+
+  it("honours ZERO_SELECTED_PROVIDER=gmi over other credentials", () => {
+    const rt = make({ env: { ...ENV, ZERO_SELECTED_PROVIDER: "gmi", ZERO_MODEL: "tencent/hy4-flash", OPENAI_API_KEY: "synthetic-other-key" } });
+    expect(rt.resolvedProvider()).toBe("gmi");
+    expect(rt.resolvedModel()).toBe("tencent/hy4-flash");
+  });
+
+  it("requires the GMI connection's own nonblank credential", () => {
+    expect(resolveFailoverProvider("gmi", "deepseek-ai/DeepSeek-V4-Flash", { OPENAI_API_KEY: "synthetic-other-key" })).toBeUndefined();
+    expect(resolveFailoverProvider("gmi", "deepseek-ai/DeepSeek-V4-Flash", { GMI_API_KEY: "   " })).toBeUndefined();
+    expect(resolveFailoverProvider("gmi", "deepseek-ai/DeepSeek-V4-Flash", { GMI_API_KEY: "synthetic-gmi-key" }))
+      .toEqual({ apiKey: "synthetic-gmi-key", baseUrl: "https://api.gmi-serving.com/v1", wireApi: "chat_completions" });
+  });
+
+  it.each(["gmi/deepseek-ai/DeepSeek-V4-Flash", "gmi/tencent/hy4-flash"])("fails closed for %s without GMI auth even when other providers are configured", model => {
+    expect(() => make({ model, env: { ...BASE_ENV, GMI_API_KEY: "", OPENAI_API_KEY: "synthetic-other-key", OPENROUTER_API_KEY: "synthetic-other-router-key" } })).toThrow(/GMI model requires GMI_API_KEY/);
+    expect(() => make({ model, apiKey: "synthetic-ambiguous-key", env: { ...BASE_ENV, GMI_API_KEY: "" } })).toThrow(/explicit GMI Cloud provider/);
+    expect(() => make({ provider: "openai", model, env: { ...ENV, OPENAI_API_KEY: "synthetic-other-key" } })).toThrow(/require the GMI Cloud provider/);
+  });
+
+  it("accepts gmi in the ZERO_LLM_FALLBACK chain", () => {
+    expect(parseLlmFallbackChain({ ZERO_LLM_FALLBACK: "gmi:deepseek-ai/DeepSeek-V4-Flash,openai:gpt-4o" }))
+      .toMatchObject([{ provider: "gmi", model: "deepseek-ai/DeepSeek-V4-Flash" }, { provider: "openai", model: "gpt-4o" }]);
+  });
+
+  it("keeps the connection when switching models and forking a subagent", async () => {
+    const rt = runtime();
+    rt.reconfigure({ model: "gmi/tencent/hy4-flash" });
+    expect(rt.resolvedModel()).toBe("tencent/hy4-flash");
+    const child = await rt.forkForSubagent(500);
+    expect(child.resolvedProvider()).toBe("gmi");
+    expect(child.resolvedModel()).toBe("tencent/hy4-flash");
+  });
+
+  it("prices a provider-scoped GMI rate through the runtime pricing key", () => {
+    const id = "synthetic-org/Runtime-Route-Price-9B";
+    expect(registerModelPricing(`gmi/${id}`, { input: 0.3, output: 1.2, cachedInput: 0.006 })).toBe(true);
+    const rt = runtime(id);
+    expect(rt.resolvedPricingModel()).toBe(`gmi/${id}`);
+    expect(getRates(rt.resolvedPricingModel())).toEqual({ input: 0.3, output: 1.2, cachedInput: 0.006 });
+    expect(hasKnownPricing(`openai/${id}`)).toBe(false);
+  });
+
+  it("lists OpenAI-shaped /models rows from the GMI endpoint", async () => {
+    const catalog = {
+      object: "list",
+      data: [
+        { id: "deepseek-ai/DeepSeek-V4-Flash", object: "model", context_length: 1048575 },
+        { id: "tencent/hy4-flash", object: "model", context_length: 65536 },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(Response.json(catalog)));
+    expect((await runtime().availableModelCatalog()).map(model => model.id))
+      .toEqual(["deepseek-ai/DeepSeek-V4-Flash", "tencent/hy4-flash"]);
+    expect(fetchMockUrl()).toBe("https://api.gmi-serving.com/v1/models");
+  });
+
+  it.each([false, true])("preserves an unchanged native gmi/ ID through child forks (singleModel=%s)", async singleModel => {
+    const rt = make({ provider: "gmi", model: "gmi/gmi/Tev1-4B-experimental", singleModel, env: ENV });
+    const child = await rt.forkForSubagent(500);
+    expect(child.resolvedModel()).toBe("gmi/Tev1-4B-experimental");
+    expect(child.connectionIdentity()).toBe(rt.connectionIdentity());
+    expect((await child.forkForSubagent(400)).resolvedModel()).toBe(rt.resolvedModel());
+    expect((await rt.forkForSubagent(400, { model: rt.resolvedModel() })).resolvedModel()).toBe(rt.resolvedModel());
+  });
+
+  it("normalizes explicit and role-pinned child selections once", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(completion));
+    vi.stubGlobal("fetch", fetchMock);
+    const selected = "gmi/gmi/Tev1-4B-experimental";
+    const rt = make({ provider: "gmi", model: "deepseek-ai/DeepSeek-V4-Flash", agentModels: { discovery: selected }, env: ENV });
+    for (const selection of [{ model: selected }, { role: "discovery" }]) {
+      const child = await rt.forkForSubagent(500, selection);
+      expect(child.resolvedModel()).toBe("gmi/Tev1-4B-experimental");
+      expect(child.resolvedProvider()).toBe("gmi");
+      await child.executeNative("Review", messages, []);
+    }
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(JSON.parse(String(init?.body)).model).toBe("gmi/Tev1-4B-experimental");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer synthetic-gmi-key");
+    }
+  });
+
+  it("restores a private binding without stripping the native ID or rediscovering accounts", async () => {
+    const rt = runtime("gmi/gmi/Tev1-4B-experimental");
+    const binding = rt.exportPrivateWorkerBinding();
+    vi.stubEnv("GMI_API_KEY", "synthetic-replacement-account");
+    vi.stubEnv("GMI_BASE_URL", "https://other.example/v1");
+    const restored = LlmApiRuntime.fromPrivateWorkerBinding(binding);
+    expect(restored.resolvedModel()).toBe("gmi/Tev1-4B-experimental");
+    expect(restored.connectionIdentity()).toBe(rt.connectionIdentity());
+    expect((await restored.forkForSubagent(500)).resolvedModel()).toBe(rt.resolvedModel());
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(completion));
+    vi.stubGlobal("fetch", fetchMock);
+    await restored.executeNative("Review", messages, []);
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.gmi-serving.com/v1/chat/completions");
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBe("Bearer synthetic-gmi-key");
+  });
+
+  it("names the provider in missing-credential guidance", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(() => make({ provider: "gmi", model: "deepseek-ai/DeepSeek-V4-Flash", env: { ...BASE_ENV, GMI_API_KEY: "" } })).toThrow();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+function fetchMockUrl(): string {
+  const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+  return String(fetchMock.mock.calls[0][0]);
+}
