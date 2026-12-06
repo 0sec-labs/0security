@@ -45,7 +45,7 @@ walkdir = "2"
 rayon = "1"
 ignore = "0.4"
 regex = "1"
-fancy-regex = "0.20"
+fancy-regex = "0.21"
 yaml_serde = "0.10"
 sha2 = "0.11"
 uuid = { version = "1", features = ["v5"] }
