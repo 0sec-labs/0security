@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -120,6 +120,26 @@ describe("0security ci init", () => {
     expect(readFileSync(path, "utf8")).toBe("mine\n");
     await run(repo, { write: true, force: true });
     expect(readFileSync(path, "utf8")).toContain("0 security");
+  });
+  // A cloned repository decides what .github is. A folder link there must not carry the write to another place on this machine.
+  // "junction" makes a folder link without extra rights on Windows; other platforms ignore the type.
+  it("--write refuses a .github that is a link out of the repository", async () => {
+    const repo = folder(); const elsewhere = folder();
+    mkdirSync(join(elsewhere, "workflows"));
+    symlinkSync(elsewhere, join(repo, ".github"), "junction");
+    await expect(run(repo, { write: true, force: true })).rejects.toThrow(/Refusing to write.*symbolic link/);
+    expect(readdirSync(join(elsewhere, "workflows"))).toEqual([]);
+  });
+  it("--pr refuses a .github link the branch it checks out carries", async () => {
+    const repo = folder(); const elsewhere = folder();
+    mkdirSync(join(elsewhere, "workflows"));
+    const f = fakes(repo, "git@github.com:acme/app.git", args => {
+      if (args[0] === "worktree" && args[1] === "add") { const tree = args[5]!; mkdirSync(tree, { recursive: true }); symlinkSync(elsewhere, join(tree, ".github"), "junction"); return ""; }
+      return undefined;
+    });
+    await expect(run(repo, { pr: true }, f)).rejects.toThrow(/Refusing to write.*symbolic link/);
+    expect(readdirSync(join(elsewhere, "workflows"))).toEqual([]);
+    expect(f.ghCalls).toEqual([]);
   });
   it("rejects bad flag values", async () => {
     const repo = folder();
