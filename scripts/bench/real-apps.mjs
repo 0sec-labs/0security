@@ -4,7 +4,10 @@
 //
 //   node scripts/bench/real-apps.mjs --clone [--root /tmp/realbench]   clone each app at its pinned commit (network, no model)
 //   node scripts/bench/real-apps.mjs --dry-run [--root ...]            check the keys against the clones (no model, no cost)
-//   node scripts/bench/real-apps.mjs --run [--repeat 2] [--budget 2] [--total-budget 18] [--configs a,b] [--apps x,y]
+//   node scripts/bench/real-apps.mjs --run [--repeat 2] [--budget 2] [--total-budget 18] [--configs a,b] [--apps x,y] [--scoped]
+//
+// --scoped limits every scan to the key's scope list (`0 scan --only-files`), as the pre-fix benchmark requires. This --run
+// has no stall watchdog, ledger file or wall-clock limit: scored runs for issue #822 go through scripts/bench/pre-fix-run.mjs.
 //
 // The apps are UNTRUSTED code. The harness never installs, builds or runs them: it clones them as text, copies them to a
 // scratch folder without .git, the answer source and vendored files, and the scan reads that copy. Nothing in the copy runs.
@@ -54,6 +57,7 @@ export function parseArgs(argv) {
     else if (a === "--batch-size") o.batchSize = Number(next());
     else if (a === "--concurrency") o.concurrency = Number(next());
     else if (a === "--stored-families") o.storedFamilies = true;
+    else if (a === "--scoped") o.scoped = true;
     else throw new Error(`unknown option ${a}`);
   }
   if (!o.mode) throw new Error("pass exactly one of --clone, --dry-run (free) or --run (spends model money)");
@@ -189,7 +193,7 @@ const lineCounts = (dir, files) => Object.fromEntries(files.map((rel) => { const
 
 /** Paths of a key's scope list (one per line), [] when the key has none or the file is missing. */
 export function readScope(key) {
-  const file = join(KEYS_DIR, key.scope ?? "");
+  const file = resolve(KEYS_DIR, key.scope ?? "");
   return key.scope && existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 }
 
@@ -257,6 +261,7 @@ function dryRun(o) {
 export function scanArgs(config, folder, outFile, o) {
   const args = ["scan", folder, "--budget", String(o.budget), "--format", "json", "-o", outFile, "--timeout", String(o.timeout)];
   if (o.model) args.push("--model", o.model);
+  if (o.onlyFiles) args.push("--only-files", o.onlyFiles);
   if (config === "prepass-off") args.push("--prepass", "off");
   else if (config === "foxguard-semgrep") args.push("--prepass", "auto", "--scanner", "foxguard,semgrep");
   else if (config === "batched") args.push("--batches", "on", "--batch-size", String(o.batchSize), "--concurrency", String(o.concurrency));
@@ -275,7 +280,8 @@ function scanOnce(key, config, repeat, o, foxguard) {
   const env = isolatedEnv(join(root, "home"));
   if (foxguard) env.ZERO_FOXGUARD_PATH = foxguard;
   const started = Date.now();
-  const proc = spawnSync(process.execPath, [o.cli, ...scanArgs(config, folder, outFile, o)], { env, encoding: "utf8", timeout: (o.timeout + 180) * 1000, cwd: repoRoot, maxBuffer: 64 * 1024 * 1024 });
+  const scanO = o.scoped && key.scope ? { ...o, onlyFiles: join(KEYS_DIR, key.scope) } : o;
+  const proc = spawnSync(process.execPath, [o.cli, ...scanArgs(config, folder, outFile, scanO)], { env, encoding: "utf8", timeout: (o.timeout + 180) * 1000, cwd: repoRoot, maxBuffer: 64 * 1024 * 1024 });
   const seconds = (Date.now() - started) / 1000;
   let report;
   try { report = JSON.parse(readFileSync(outFile, "utf8")); } catch { /* the scan failed before it wrote a report */ }

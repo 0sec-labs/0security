@@ -54,8 +54,8 @@ dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11", "jsonschema[format]>=4.23"]
 "0verse" = "zeroverse.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/0sec-labs/0verse"
-Issues = "https://github.com/0sec-labs/0verse/issues"
+Homepage = "https://github.com/0sec-labs/0security/tree/main/packages/0verse"
+Issues = "https://github.com/0sec-labs/0security/issues"
 
 # M6 #31 — OPTIONAL Rust/PyO3 fast-path (``zeroverse._native``). It is a SEPARATE
 # maturin project under ``rust/`` so the core install below stays pure-Python and
