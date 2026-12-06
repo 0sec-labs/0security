@@ -48,7 +48,8 @@ describe("the SARIF log", () => {
           expect(uri).not.toMatch(/^[A-Za-z][A-Za-z0-9+.-]*:|^\/|\\|\.\.|jscan\/|0-scan/);
         }
       }
-      expect(rs[0].locations[0].physicalLocation).toEqual({ artifactLocation: { uri: `${prefix}src/routes/download.ts` }, region: { startLine: 42, endLine: 44 } });
+      expect(rs[0].locations[0].physicalLocation).toEqual({ artifactLocation: { uri: `${prefix}src/routes/download.ts`, uriBaseId: "%SRCROOT%" }, region: { startLine: 42, endLine: 44 } });
+      expect(parsed.runs[0].originalUriBaseIds).toEqual({ "%SRCROOT%": { uri: "./" } });
       expect(rs[0].partialFingerprints.primary).toBe("loc:abc123");
       expect(rs[1].ruleId).toBe("sql-injection");
       expect(rs[2].locations).toBeUndefined();
@@ -59,8 +60,8 @@ describe("the SARIF log", () => {
 
   it("strips the scan folder from an absolute stored path and never invents a location for a finding without one", () => {
     const rs = results(formatSarif(report("/work/0-scan-x/jscan", findings)));
-    expect(rs[1].locations[0].physicalLocation.artifactLocation.uri).toBe("models/user.ts");
-    expect(rs[1].fixes[0].artifactChanges[0].artifactLocation.uri).toBe("models/user.ts");
+    expect(rs[1].locations[0].physicalLocation.artifactLocation).toEqual({ uri: "models/user.ts", uriBaseId: "%SRCROOT%" });
+    expect(rs[1].fixes[0].artifactChanges[0].artifactLocation).toEqual({ uri: "models/user.ts", uriBaseId: "%SRCROOT%" });
   });
 
   it("keeps a dismissed record in the list with its status and a suppression, and does not count it", async () => {
@@ -90,12 +91,12 @@ describe("the SARIF log", () => {
     expect(skipped.runs[0].results).toHaveLength(1);
     expect(skipped.runs[0].results.every((result: Record<string, any>) => result.locations?.length === 1)).toBe(true);
     expect(skipped.runs[0].properties.unlocatedFindings).toBe(3);
-    const anchored = JSON.parse(formatSarif(input, { unlocated: "repo-root", anchorPath: "README.md" }));
+    const anchored = JSON.parse(formatSarif(input, { unlocated: "repo-root", anchorPath: "SECURITY.md" }));
     expect(validate(anchored), problems().join("; ")).toBe(true);
     expect(anchored.runs[0].results).toHaveLength(4);
     const synthetic = anchored.runs[0].results.filter((result: Record<string, any>) => result.properties.syntheticLocation === true);
     expect(synthetic).toHaveLength(3);
-    expect(synthetic[0].locations[0].physicalLocation).toEqual({ artifactLocation: { uri: "README.md" }, region: { startLine: 1 } });
+    expect(synthetic[0].locations[0].physicalLocation).toEqual({ artifactLocation: { uri: "SECURITY.md", uriBaseId: "%SRCROOT%" }, region: { startLine: 1 } });
     expect(anchored.runs[0].properties?.unlocatedFindings).toBeUndefined();
   });
 
