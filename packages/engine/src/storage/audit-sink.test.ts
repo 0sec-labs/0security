@@ -217,8 +217,12 @@ describe("audit sink over TCP syslog", () => {
     recordAudit({ actor: "operator (browser)", action: "settings.change", subject: "theme", detail: { key: "theme" } }, target);
     recordAudit({ actor: "engine", action: "access.browser_only", outcome: "denied" }, target);
     await sink.poll();
-    await new Promise(resolve => setTimeout(resolve, 50));
-    const lines = chunks.join("").split("\n").filter(Boolean);
+    // Delivery is at-least-once: a stalled runner can time out or close the socket after the batch was written, and the
+    // sink then resends it. Wait for the data instead of a fixed delay, and compare the distinct lines.
+    const distinct = () => [...new Set(chunks.join("").split("\n").filter(Boolean))];
+    for (let waited = 0; distinct().length < 2 && waited < 5000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+    const lines = distinct();
+    expect(chunks.join("").endsWith("\n")).toBe(true);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/^<86>1 \d{4}-\d{2}-\d{2}T[\d:.]+Z h 0 - settings\.change \[audit@32473 /);
     expect(lines[1]).toMatch(/^<84>1 /);
