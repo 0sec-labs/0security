@@ -18,7 +18,7 @@ A computer is a machine that owns its Threads, workspace paths and execution.
 
 The target needs Linux and `sudo`; the first deploy installs Node 24 and a C compiler. 0 copies its own bundle: run `pnpm run build:bundle` in a source checkout, or set `ZERO_WORKER_ASSETS` to a folder containing `dist/0.js`.
 
-Unknown SSH hosts are refused unless you pass `--trust-new-host`. `--forward-provider-key` sends your `OPENAI_API_KEY` to the worker: only for hosts you own. All flags: [CLI reference](/commands/#computers).
+Unknown SSH hosts are refused unless you pass `--trust-new-host`. `--forward-provider-key` sends your `OPENAI_API_KEY` to the worker: only for hosts you own. `--target-git <url>` makes the server clone that HTTPS repository instead of the bundled demo target, `--ssh-config <path>` uses an OpenSSH config file (for example a Lima instance's `ssh.config`), and `--engine-port <port>` sets the engine port on the server. All flags: [CLI reference](/commands/#computers).
 
 ## Run a computer by hand
 
@@ -75,7 +75,7 @@ Pick the remote host and the local model source (only `chatgpt-codex`; you must 
 0security api <path> --method POST --data @body.json --engine-url http://127.0.0.1:48124 --engine-token-env ZERO_REMOTE_ENGINE_TOKEN
 ```
 
-Remote calls reject `--workspace`, `--db-path` and `--model`. `--data` takes JSON or `@file`, up to 1 MB.
+Remote calls reject `--workspace`, `--db-path` and `--model`. `--data` takes JSON or `@file`, up to 1 MB. Commands that start work (`threads start`, `findings fix`, `findings verify`, `findings burndown`) take `--computer <id>` to use a registered computer, and `--computers-config <path>` names an operator registry file.
 
 ### Continue the same work
 

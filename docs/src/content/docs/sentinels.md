@@ -216,6 +216,8 @@ Each `*.yaml` file in a folder such as `.0/sentinels/` is one Sentinel, so a tea
 0security sentinels set SENTINEL_ID --state deleted --yes
 ```
 
+`sentinels set --purpose "<text>"` sets the one-line purpose, next to `--name`.
+
 Deleting, running and enabling a trigger need `--yes`. To manage a browser Sentinel, attach with `--engine-url` and `--engine-token-env` ([Computers](/computers/)). All flags: [Commands](/commands/).
 
 ## Next steps

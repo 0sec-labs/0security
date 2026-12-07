@@ -156,7 +156,7 @@ States: `reproduced` (canary appeared), `not-reproduced`, `inconclusive`, `error
 0security findings reproduce 3f2a --image node:24-bookworm-slim@sha256:<64 hex digits> --folder ~/code/app --start "node app.js"
 ```
 
-The start command comes only from you, never from the repository. The harness plants a canary outside the served folder and replays the request against loopback inside the container. Only path traversal on an HTTP GET route is supported. The container step is untested against a real runtime; tests use a stand-in.
+`--allow-unbounded-storage` runs even when the container runtime cannot cap writable storage; the result records it. The start command comes only from you, never from the repository. The harness plants a canary outside the served folder and replays the request against loopback inside the container. Only path traversal on an HTTP GET route is supported. The container step is untested against a real runtime; tests use a stand-in.
 
 ## Executed proof of concept
 
@@ -262,6 +262,17 @@ Rules checked on load:
 - Every matcher needs `examples.match` and `examples.noMatch` (1 to 10 each, 300 characters at most). Matching lines or paths must match and the others must not, or the file is refused.
 - Patterns use a strict subset with flags `i`, `m`, `u`: literals, classes, `.`, anchors, `\b`, plain and `(?:...)` groups, `|`, and `?`, `*`, `+`, `{n}`, `{n,m}` (count at most 100). A quantified group may hold only literals, classes, `.` and escapes. Backreferences, lookaround, named groups, lazy quantifiers, empty matches and catch-alls such as `.*` are refused, as are patterns that can backtrack catastrophically.
 - Added matchers run in an isolated worker with no environment variables and a memory limit. A matcher over 1 second on one input is disabled for the rest of the scan, and the summary says so. One matcher yields at most 500 units, and lines and paths over 500 characters are skipped, so the units from a scan that hits the time bound can differ between runs. Where the worker cannot start, `--matchers` and `--repo-matchers` fail with a usage error.
+
+### More scan options
+
+- `--only-files <list>`: review only the files named in your own list (one path per line) and what they connect to, like `--diff` without git. Not with `--diff` or `--resume`.
+- `--rules <file-or-folder>`: your Semgrep or OpenGrep rules for the pre-pass; needs `--scanner semgrep|opengrep`. `--prepass-timeout <seconds>` limits each pattern scanner (default 120).
+- `--reasoning <effort>`: reasoning effort for a model that supports it. `--batch-size <n>` (1 to 50, default 8) sets the entry points per batch, and `--coverage-rounds <n>` (0 to 5, default 1) sends a follow-up naming the source files a thread never opened.
+- `--rescan <scan>` queues the units of an earlier batched scan again as a new linked scan (`--rescan-units <ids|glob>` picks some); the report merges both. `--force` continues even if git HEAD changed.
+- `--known sonar.sarif --only-new` leaves findings that match a known item out of the report.
+- `--triage [model]`: a cheap model scores each unit 0 to 3 first and units below `--triage-min` (default 1) are skipped. `--triage-budget <usd>` caps that step (default 5% of `--budget`); `--triage-skip-high-risk` also allows skipping units with a pre-pass lead or a high-risk kind. Batched scans only.
+- `--workers <n>` (1 to 16) runs claim workers on the coverage ledger, and `--serve-ledger` owns that ledger for multi-worker batches.
+- `--fail-on-skip`: exit 1 when a `--tiers` map skips the scan (default: exit 0 and say so in the report).
 
 ### Running batches in parallel
 
@@ -413,7 +424,7 @@ See [sbom check](/commands/#sbom-check) for the rules and what goes over the net
 0security findings verify --apply --folder ~/code/app
 ```
 
-The folder is the scanned one. The verdict is advice: `findings list` and `show` print `verified: likely false positive`, and severity and status do not change. With `--apply`, critical and high findings are never suppressed. A lower finding is suppressed only when the verdict is false-positive with high confidence, the claim matched, and the verdict cites a control at an existing `path:line`; the note starts `False positive (model-verified):`. Undo with `0security findings reopen`. Without `--apply`, no status changes. Whether the confidence fields improve accuracy has not been measured. A re-run skips findings with a verdict; `--force` checks again. The model can be wrong both ways, so read the reasoning in `findings show`. Budgets and stop rules: [findings verify](/commands/#findings-verify). It works on leads from any scanner; see [Triage findings from any scanner](/triage-any-scanner/).
+`--triage-model <model>` tries a small model first and escalates unclear verdicts to `--model`; `--variant-budget <usd>` (default 1) caps each variant hunt, and `--no-variants` skips it. The folder is the scanned one. The verdict is advice: `findings list` and `show` print `verified: likely false positive`, and severity and status do not change. With `--apply`, critical and high findings are never suppressed. A lower finding is suppressed only when the verdict is false-positive with high confidence, the claim matched, and the verdict cites a control at an existing `path:line`; the note starts `False positive (model-verified):`. Undo with `0security findings reopen`. Without `--apply`, no status changes. Whether the confidence fields improve accuracy has not been measured. A re-run skips findings with a verdict; `--force` checks again. The model can be wrong both ways, so read the reasoning in `findings show`. Budgets and stop rules: [findings verify](/commands/#findings-verify). It works on leads from any scanner; see [Triage findings from any scanner](/triage-any-scanner/).
 
 ### Replay a finding against a running preview
 
@@ -468,7 +479,7 @@ Fix many findings, one branch and pull request each:
 0security findings burndown --severity high,critical --test "npm test" --dry-run
 ```
 
-Drop `--dry-run` to start. A re-run skips findings that already have a pull request; `--retry` redoes them. Limits: `--concurrency` 1 to 4 (default 1), `--per-fix` (default $3), `--max-consecutive-failures` (default 3), `--max-failure-rate` (default 0.5). Policy file and stop rules: [findings fix](/commands/#findings-fix), [findings burndown](/commands/#findings-burndown). Title templates, branch prefix, labels, reviewers, draft rule and footer: [pull request conventions](/commands/#pull-request-conventions).
+`findings fix` also takes `--repo-policy` (read `fix-policy.*` from the repository being fixed; untrusted, off by default) and `--variant-budget <usd>`. Narrow the set with `--severity`, `--category`, `--tool`, `--scan <id>`, `--fingerprint <prefix>` or `--limit <n>` (the next run continues with the rest). `--base` sets the branch to start from, `--ticket SEC-123` fills `{ticket}`, `--no-pr` commits without pushing, `--ready` opens pull requests ready for review even with no `--test`, and `--min-attempts` is how many fixes run before the failure rate can stop the run. Drop `--dry-run` to start. A re-run skips findings that already have a pull request; `--retry` redoes them. Limits: `--concurrency` 1 to 4 (default 1), `--per-fix` (default $3), `--max-consecutive-failures` (default 3), `--max-failure-rate` (default 0.5). Policy file and stop rules: [findings fix](/commands/#findings-fix), [findings burndown](/commands/#findings-burndown). Title templates, branch prefix, labels, reviewers, draft rule and footer: [pull request conventions](/commands/#pull-request-conventions).
 
 Report outcomes, and count findings across repositories:
 
@@ -478,7 +489,7 @@ Report outcomes, and count findings across repositories:
 0security findings rollup api.json web.json --since last-month.json --labels labels.yaml --format html -o rollup.html
 ```
 
-`export-fixes` lists each fix with its pull request and checks and counts merges ([details](/commands/#findings-export-fixes)). `rollup` counts open findings by severity, category, age and owner, and with `--since` shows opened, fixed and net; it also takes another scanner's SARIF as an input ([details](/commands/#findings-rollup)).
+`export-fixes` lists each fix with its pull request and checks and counts merges ([details](/commands/#findings-export-fixes)). `rollup` counts open findings by severity, category, age and owner, and with `--since` shows opened, fixed and net; it also takes another scanner's SARIF as an input ([details](/commands/#findings-rollup)). `--owners <file>` maps repositories to owners, and `--history <file>` writes a dated snapshot archive.
 
 ## Verified fixes
 
@@ -521,7 +532,7 @@ Each scan, fix and verify run records cost, duration and counts on your machine.
 0security findings metrics --since 7d
 ```
 
-Add `--command fix`, `--by week` or `--by model`; export with `--format json`, or `csv` with `--by` ([details](/commands/#findings-metrics)). Default budget and model per workflow: [settings file](/configuration/#set-a-budget-and-model-per-workflow).
+`--refresh-host --repo <checkout>` reads the current pull request state and CI for up to 20 recorded pull requests (no host writes; `--bitbucket-url` for Data Center). Add `--command fix`, `--by week` or `--by model`; export with `--format json`, or `csv` with `--by` ([details](/commands/#findings-metrics)). Default budget and model per workflow: [settings file](/configuration/#set-a-budget-and-model-per-workflow).
 
 ## Export and share
 
@@ -544,7 +555,7 @@ Mirror findings into GitHub issues, or into the Security tab:
 
 `issues` needs a signed-in `gh`. Each finding gets one issue, matched by a hidden marker, so re-runs update rather than duplicate. Accepted, suppressed and fixed findings close it with a comment; a returning finding reopens it. `--min-severity` (default `medium`), `--max` (default 25 changes per run) and `--delay` keep it inside rate limits. An issue holds only title, severity, category, location, attacker-impact sentence and status; evidence, requests, responses and PoC steps are never copied. Out-of-scope findings are skipped in `issues` and `upload` unless `--include-out-of-scope`.
 
-Collect an evidence folder (findings with triage state, SARIF, SBOM, fix branches, and a README on what it does not show), or draft a report for an actively exploited vulnerability for a person to review and submit (`--stage` is `early-warning`, `notification` or `final`). Neither claims compliance. See [Collect evidence and draft vulnerability reports](/ci/#collect-evidence-and-draft-vulnerability-reports).
+Collect an evidence folder (findings with triage state, SARIF, SBOM, fix branches, and a README on what it does not show), or draft a report for an actively exploited vulnerability for a person to review and submit (`--stage` is `early-warning`, `notification` or `final`). Neither claims compliance. `report-draft` takes the facts as flags (`--product`, `--manufacturer`, `--contact`, `--affected-versions`, `--exploited-since`, `--exploitation-evidence`, `--malicious-actor`, `--member-states`, `--mitigation`, `--user-measures`, `--corrective-measure`, `--corrective-measure-date`) or from `--facts <file>` (JSON, camelCase keys; flags win), and `--evidence-file` names a supporting file by name and SHA-256 without copying it. See [Collect evidence and draft vulnerability reports](/ci/#collect-evidence-and-draft-vulnerability-reports).
 
 ```bash
 0security findings evidence ./evidence --repo .

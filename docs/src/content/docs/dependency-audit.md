@@ -14,7 +14,8 @@ No check needs a model key. Flags: [CLI reference](/commands/#sbom).
 Reads lockfiles as text (npm, pnpm, yarn, Cargo, Go, Python, Ruby, PHP, .NET, Maven, Gradle, Dart, Elixir), with no network request. Writes CycloneDX 1.6.
 
 - `--format spdx`: SPDX 2.3 JSON.
-- `--generator syft|trivy --image <ref-or-archive>`: describe a container image.
+- `--generator syft|cdxgen|trivy`: run that installed tool instead of the lockfile reader (exit 2 if it is missing). With `syft` or `trivy`, `--image <ref-or-archive>` describes a container image.
+- `--name <name>`: the application name in the SBOM (default: the folder name).
 - `--ai`: also list model files, datasets, hosted model ids and MCP servers.
 
 Maven and Gradle, from an existing dependency report:
@@ -28,6 +29,8 @@ Or run your build tool. This runs the project's build scripts and downloads, so 
 ```bash
 0security sbom generate . --resolve --allow-build-tools -o sbom.cdx.json
 ```
+
+With `--resolve`, `--resolve-offline` runs the tool offline (cached artifacts only), `--maven-settings <settings.xml>` passes your mirror, proxy and credentials to `mvn -s`, and `--gradle-init-script <file>` passes an init script to `gradle -I`.
 
 ## Check for advisories and malicious packages
 
@@ -62,7 +65,7 @@ Covers npm, PyPI, Cargo, Go, NuGet, Maven and RubyGems, at most 200 components, 
 0security sbom licenses sbom.cdx.json --deny 'GPL-*,AGPL-*' --format sarif > licenses.sarif
 ```
 
-Takes an SBOM or a folder. Set the policy with `--preset`, `--policy <file>`, or `--allow`/`--deny` SPDX ids (`*` matches a family). `--unknown warn|fail|allow` handles missing licenses (default `warn`). `--resolve` looks them up at `api.deps.dev`. Not legal advice.
+Takes an SBOM or a folder. Set the policy with `--preset`, `--policy <file>`, or `--allow`/`--deny` SPDX ids (`*` matches a family). `--unknown warn|fail|allow` handles missing licenses (default `warn`). `--resolve` looks them up at `api.deps.dev` (`--resolve-limit`, default 2000, caps the lookups). `--exclude-dev` skips development-only components. Not legal advice.
 
 ## Is the vulnerable library used?
 
@@ -76,6 +79,7 @@ Reads Java, Kotlin, Scala and Groovy source as text and labels each Maven adviso
 - `--ignore-not-imported` keeps `not-imported` advisories out of the exit code. Malicious packages and `unknown` advisories always count.
 - It skips build output, vendored and tool folders (`build`, `target`, `vendor`, `node_modules`, `.git`) and symbolic links, and has size limits. If anything is skipped, the output says so and `not-imported` becomes `unknown`.
 - Only the OSV lookup goes out.
+- Without a check, `0security sbom java-usage sbom.cdx.json .` lists the Maven components the source imports, and `sbom reachability sbom.cdx.json .` shows import and dependency-path evidence offline; both take `--format text|json`. Vulnerable-code reachability stays `unknown`.
 
 ## Fix and track results
 

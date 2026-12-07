@@ -254,7 +254,7 @@ Pin `ZERO_SELECTED_PROVIDER` and `ZERO_MODEL` as in [Azure OpenAI](#azure-openai
 0security models set --provider openai gpt-5.4-mini
 ```
 
-See [models](/commands/#models). Keys never go on the command line.
+`models connect <provider> --remove --yes` removes a connection, and `0security models list [--provider <id>]` lists the models your connected providers offer. See [models](/commands/#models). Keys never go on the command line.
 
 ## Where credentials live
 
