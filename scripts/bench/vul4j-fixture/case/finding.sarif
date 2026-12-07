@@ -1,0 +1,42 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "vul4j",
+          "rules": [
+            {
+              "id": "CWE-20",
+              "shortDescription": {
+                "text": "missing-validation"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "CWE-20",
+          "level": "error",
+          "message": {
+            "text": "VUL4J-fixture (CVE-0000-0099, CWE-20)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/app/Gate.java"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

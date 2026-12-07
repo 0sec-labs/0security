@@ -134,10 +134,10 @@ Every tool result labels its text as repository content and returns it flattened
 
 ## Dependencies
 
-`foxguard graph` lives in `crates/foxguard/src/graph/`: `mod.rs` (JavaScript, Python, the pipeline), `java.rs` and
+`foxguard graph` lives in `packages/foxguard/src/graph/`: `mod.rs` (JavaScript, Python, the pipeline), `java.rs` and
 `kotlin.rs` (extractors), `types.rs` (declared-type model, generics, dispatch, Spring wiring), `resolve.rs` (call
 resolution and ranking), `security.rs` (URL rules, `web.xml`, filters). The fixtures
-`crates/foxguard/tests/fixtures/java_graph_app` and `java_graph_security_app` back cargo tests and the engine test
+`packages/foxguard/tests/fixtures/java_graph_app` and `java_graph_security_app` back cargo tests and the engine test
 `code-index/foxguard-java.test.ts`, which runs the real binary through the four tools. Without a binary (or with an older
 one) the built-in extractor runs for TypeScript, JavaScript and Python and Java and Kotlin are reported as unsupported.
 A hidden `--legacy-resolution` flag resolves calls by name and declared receiver type only, as the first version did,

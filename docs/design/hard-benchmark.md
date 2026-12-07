@@ -1,6 +1,6 @@
 # Hard benchmark: multi-hop authorization fixtures, code-index tools and variant hunting
 
-Measured on 2026-11-26/27 with the CLI built from `main` at `0774248c8` (0.46.0, including the graph work of #707) and Foxguard built from `crates/foxguard` in the same checkout. This is the follow-up the [first measurement](code-index-variants-measurement.md) asked for: its fixtures had no headroom (the plain batched scan found 54 of 54 planted bugs), so no tool could show a benefit. Harness: `scripts/bench/code-index/run.mjs` (unchanged apart from the options listed below), fixtures, generators, proofs and raw results in `scripts/bench/code-index-hard/`.
+Measured on 2026-11-26/27 with the CLI built from `main` at `0774248c8` (0.46.0, including the graph work of #707) and Foxguard built from `packages/foxguard` in the same checkout. This is the follow-up the [first measurement](code-index-variants-measurement.md) asked for: its fixtures had no headroom (the plain batched scan found 54 of 54 planted bugs), so no tool could show a benefit. Harness: `scripts/bench/code-index/run.mjs` (unchanged apart from the options listed below), fixtures, generators, proofs and raw results in `scripts/bench/code-index-hard/`.
 
 ## Result in one paragraph
 

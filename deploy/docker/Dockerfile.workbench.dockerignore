@@ -18,3 +18,5 @@ marketing/node_modules
 .env.*
 .worktrees
 .workbench
+packages/foxguard/target
+**/target

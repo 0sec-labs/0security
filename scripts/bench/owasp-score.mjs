@@ -13,7 +13,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { CATEGORY_WORDS, parseExpectedResults, sampleCases } from "./triage-truth.mjs";
+import { CATEGORY_WORDS, expectedResultsPath, parseExpectedResults, sampleCases } from "./triage-truth.mjs";
 import { defaultCli, isMain, isolatedEnv, pct, repoRoot, run, usd } from "./lib.mjs";
 
 /**
@@ -107,8 +107,7 @@ export function parseArgs(argv) {
 
 /** The cases to score: every row with --all, else the seeded balanced sample triage-truth.mjs also uses. */
 export function loadCases(o) {
-  const csv = join(o.owasp, "expectedresults-1.2.csv");
-  if (!existsSync(csv)) throw new Error(`${csv} not found: pass a BenchmarkJava checkout`);
+  const csv = expectedResultsPath(o.owasp);
   const rows = parseExpectedResults(readFileSync(csv, "utf8"));
   const wanted = o.categories ? rows.filter((r) => o.categories.includes(r.category)) : rows;
   return o.all ? wanted : sampleCases(rows, { perClass: o.perClass, seed: o.seed, categories: o.categories });

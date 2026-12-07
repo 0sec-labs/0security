@@ -6,10 +6,11 @@
  * tests give fakes, and so they can move behind the Host port with the rest of the gh access.
  */
 import { execFile } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { untrustedGitActionConfig, untrustedGitEnv } from "@0/engine";
+import { writeFolderFile } from "../folder-files.js";
 
 const exec = promisify(execFile);
 
@@ -69,9 +70,8 @@ export async function openFilePullRequest(deps: GitGh, request: FilePullRequest)
     if (!request.overwrite && (await deps.git(tree, ["ls-files", "--error-unmatch", "--", request.path]).then(() => true, () => false))) {
       throw new Error(`${request.path} already exists on ${remoteExists ? branch : base.name}. Use --force to replace it.`);
     }
-    const target = join(tree, request.path);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, request.content);
+    // The branch checked out decides what each folder on the path is: a link there must not carry the write out of the work tree.
+    writeFolderFile(tree, request.path, request.content, 0o666);
     await deps.git(tree, ["add", "--", request.path]);
     const unchanged = await deps.git(tree, ["diff", "--cached", "--quiet"]).then(() => true, () => false);
     if (unchanged) throw new Error(`${request.path} is already what would be written; nothing to commit.`);

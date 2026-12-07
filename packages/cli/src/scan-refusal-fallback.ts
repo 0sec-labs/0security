@@ -72,7 +72,7 @@ export async function rerunRefusedBatches(input: {
   concurrency: number;
   /** The batches of the whole scan, so a re-run batch reads as batch N of M like every other. */
   total?: number;
-  retries: number;
+  retries?: number;
   sleep: (ms: number) => Promise<void>;
   log: (text: string) => void;
   shardOf: (unit: InventoryUnit) => string | undefined;
@@ -106,7 +106,7 @@ export async function rerunRefusedBatches(input: {
     concurrency: input.concurrency,
     ...(input.total !== undefined ? { total: input.total } : {}),
     log: input.log,
-    retries: input.retries,
+    ...(input.retries !== undefined ? { retries: input.retries } : {}),
     sleep: input.sleep,
     ...(input.shouldStop ? { shouldStop: input.shouldStop } : {}),
     ...(input.record ? { record: input.record } : {}),

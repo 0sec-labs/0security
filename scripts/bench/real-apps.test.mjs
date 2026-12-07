@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIGS, ITEM_SOURCES, loadKeys, parseArgs, readScope, scanArgs, scrubComments, summarize } from "./real-apps.mjs";
+import { CONFIGS, ITEM_SOURCES, KEYS_DIR, loadKeys, parseArgs, readScope, scanArgs, scrubComments, summarize } from "./real-apps.mjs";
 import { select as selectFlowise } from "./real-apps/select-flowise.mjs";
 import { select as selectOpenWebui } from "./real-apps/select-open-webui.mjs";
 import { validateAnswer } from "./match.mjs";
@@ -144,9 +145,29 @@ test("flowise selection follows imports two hops from a route and ranks code-run
 test("the frozen scope lists exist, are sorted and belong to their keys", () => {
   for (const key of loadKeys().filter((k) => k.scope)) {
     const scope = readScope(key);
-    assert.ok(scope.length >= 40 && scope.length <= 90, `${key.fixture}: ${scope.length} files`);
+    assert.ok(scope.length >= 100 && scope.length <= 150, `${key.fixture}: ${scope.length} files`);
     assert.deepEqual(scope, [...scope].sort(), key.fixture);
     assert.equal(new Set(scope).size, scope.length);
     assert.ok(scope.every((p) => !key.exclude.some((x) => p === x || p.startsWith(`${x}/`))), `${key.fixture}: scope names an excluded path`);
+  }
+});
+
+test("the frozen keys and scope lists match the hashes in FROZEN.md", () => {
+  const note = readFileSync(join(KEYS_DIR, "FROZEN.md"), "utf8");
+  const listed = Object.fromEntries([...note.matchAll(/^\|\s*`([^`]+)`\s*\|\s*([0-9a-f]{64})\s*\|/gm)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(Object.keys(listed).sort(), ["flowise.answer.json", "flowise.scope.txt", "open-webui.answer.json", "open-webui.scope.txt"]);
+  for (const [file, hash] of Object.entries(listed)) {
+    assert.equal(createHash("sha256").update(readFileSync(join(KEYS_DIR, file))).digest("hex"), hash, `${file} changed after the freeze: log the change in the key's mismatches and update FROZEN.md with the reason, never silently`);
+  }
+});
+
+test("the frozen keys carry their provenance and are not drafts", () => {
+  for (const key of loadKeys(["open-webui", "flowise"])) {
+    assert.equal(key.frozen, true, key.fixture);
+    assert.ok(!key.draft, key.fixture);
+    assert.match(key.labelers, /two independent model labelers/);
+    assert.match(key.adjudication, /not by a second human/);
+    assert.ok(key.decisions.length > 5, key.fixture);
+    assert.ok(key.items.every((i) => ["located", "inferred"].includes(i.basis) && i.advisories?.length), key.fixture);
   }
 });

@@ -1,6 +1,6 @@
 import { diag } from "../../diagnostics/channel.js";
 import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled } from "./azure-entra.js";
-import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockBaseUrl, hasBedrockCredentialSignals, togetherBaseUrl, CODEX_API_ENDPOINT, DEEPSEEK_DEFAULT_BASE_URL, KIMI_DEFAULT_BASE_URL, OPENCODE_DEFAULT_BASE_URL, QWEN_DEFAULT_BASE_URL, XAI_DEFAULT_BASE_URL, ZAI_DEFAULT_BASE_URL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
+import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockBaseUrl, hasBedrockCredentialSignals, togetherBaseUrl, gmiBaseUrl, CODEX_API_ENDPOINT, DEEPSEEK_DEFAULT_BASE_URL, KIMI_DEFAULT_BASE_URL, OPENCODE_DEFAULT_BASE_URL, QWEN_DEFAULT_BASE_URL, XAI_DEFAULT_BASE_URL, ZAI_DEFAULT_BASE_URL, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
 import { readChatGptCodexAuthFile } from "./codex-auth.js";
 import { parseCodexAzureConfig } from "./provider-config.js";
 
@@ -12,7 +12,7 @@ export interface FallbackEntry {
 export const FALLBACK_PROVIDERS: Readonly<Record<string, true>> = {
   openrouter: true, anthropic: true, openai: true, azure: true, deepseek: true,
   "chatgpt-codex": true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true,
-  together: true, bedrock: true,
+  together: true, gmi: true, bedrock: true,
 };
 
 /**
@@ -134,6 +134,11 @@ export function resolveFailoverProvider(
       const key = apiKey ?? env.TOGETHER_API_KEY;
       if (!key?.trim()) return undefined;
       return { apiKey: key, baseUrl: togetherBaseUrl(env), wireApi: "chat_completions" };
+    }
+    case "gmi": {
+      const key = apiKey ?? env.GMI_API_KEY;
+      if (!key?.trim()) return undefined;
+      return { apiKey: key, baseUrl: gmiBaseUrl(env), wireApi: "chat_completions" };
     }
     case "bedrock": {
       // No API key: the AWS SDK resolves its credential chain per request. An explicit

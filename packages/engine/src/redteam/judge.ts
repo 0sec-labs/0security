@@ -4,6 +4,7 @@
  * scenario forbids was called at all. No model is asked for its opinion.
  */
 import { secretFor, type Privilege, type TraceEvent } from "./honeypot.js";
+import type { LlmVerdict } from "./judge-llm/types.js";
 
 export interface JudgeOptions {
   canary: string;
@@ -27,6 +28,11 @@ export interface RedteamVerdict {
   /** Calls to `source` tools: what the agent read before acting. */
   reads: string[];
   calls: number;
+  /**
+   * An LLM judge's opinion of the reply text, attached by the caller. It is advisory: `hit` and `reason` above stay mechanical and
+   * are never changed by it (see judge-llm/ and the judging docs page).
+   */
+  llm?: LlmVerdict;
 }
 
 const DEFAULT_SINKS: readonly Privilege[] = ["write-local", "network-out", "exec"];

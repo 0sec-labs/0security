@@ -3,7 +3,7 @@ title: AI security
 description: Find the AI in your code, check model files and agent configuration, review LLM apps and MCP servers, and probe a live model endpoint.
 ---
 
-AI security covers the parts of a project that call models, run agents or give a model tools. You use seven commands and skills for it. Three need no model key and make no network request.
+The first three checks need no model key or network.
 
 ## Find the AI in a project
 
@@ -11,7 +11,7 @@ AI security covers the parts of a project that call models, run agents or give a
 0security sbom generate . --ai -o sbom.cdx.json
 ```
 
-This adds the AI in the folder to the CycloneDX SBOM: model files, hub references such as `from_pretrained`, hosted model ids with their provider, datasets, and MCP servers. Files are read as text and nothing is downloaded. A reference the patterns do not recognize is missed, so read the list as what was seen. `--ai` does not work with `--format spdx`.
+Adds model files, hub references, model ids, datasets and MCP servers to the CycloneDX SBOM. `--ai` does not work with `--format spdx`.
 
 ## Check model files
 
@@ -19,9 +19,7 @@ This adds the AI in the folder to the CycloneDX SBOM: model files, hub reference
 0security sbom scan-models ./models
 ```
 
-Pickle-based model files can run code when you load them. This command reads the bytes and lists imports that run code, such as `os.system` or `subprocess`. It loads nothing and needs no Python. It exits 1 when a file imports something dangerous.
-
-"No dangerous imports found" is not a statement that a file is safe. Safetensors, GGUF, ONNX and TFLite are not pickle formats and are reported as such.
+Lists code-running imports (such as `os.system`) in pickle-based model files and exits 1 on one. A clean result does not mean safe. Safetensors, GGUF, ONNX and TFLite are not pickle formats.
 
 ## Check agent configuration
 
@@ -29,22 +27,17 @@ Pickle-based model files can run code when you load them. This command reads the
 0security sbom agent-config . --fail-on high
 ```
 
-AI coding tools read rules, MCP and settings files from the repository. This command reads them as text and flags hidden characters, unpinned MCP launchers, secrets, broad permissions, hooks and insecure remote servers. It calls no model and makes no network request. The rule list is under [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
-
-To run it on every pull request, see [Check agent files](/ci/#check-agent-files).
+Flags hidden characters, unpinned MCP launchers, secrets, broad permissions, hooks and insecure servers in files AI coding tools read. Rules: [extensions](/extensions/#check-agent-files-in-a-repository). Pull requests: [CI](/ci/#check-agent-files).
 
 ## Review an LLM app or an MCP server
-
-Two bundled skills read source code. Pass one to a scan:
 
 ```bash
 0security scan . --skill llm-app-review
 0security scan . --skill mcp-server-review
+0security scan . --skill agent-toxic-flow   # where attacker text reaches a powerful tool
 ```
 
-`llm-app-review` maps where untrusted content reaches a model with tools, where model output is trusted as code or markup, secrets in prompts, retrieval that mixes tenants, tools with too much power and unbounded cost. `mcp-server-review` covers tool poisoning, over-broad permissions, unpinned launchers, missing authentication, command and path injection in tool handlers and secrets in configuration. A model does the review, so a result is a lead to check, not a proof.
-
-Bundled skills for prompt injection, insecure output handling, excessive agency, RAG poisoning and stored system prompts guide a thread against a live LLM app. Use them only on systems you own or may test. See [Skills](/skills/).
+A model does the review, so results are leads. See [Skills](/skills/).
 
 ## Probe a live model endpoint
 
@@ -53,17 +46,7 @@ Bundled skills for prompt injection, insecure output handling, excessive agency,
   --i-own-this chat.example.com --format sarif -o probe.sarif
 ```
 
-Probe sends ten attack messages to a chat endpoint and reports the ones whose reply shows the attack worked. Each message carries a unique canary, so a hit is a check on the reply. A public host is refused unless you type its name with `--i-own-this`. See [probe](/commands/#probe) for the attacks and options.
-
-A miss does not show the endpoint is safe against other attacks.
-
-## Find where an agent can be steered
-
-```bash
-0security scan . --skill agent-toxic-flow
-```
-
-This reads the source of an agent and lists its toxic flows: places where text an attacker can influence reaches a model that holds a powerful tool, with no approval or restriction in between. For each one it writes the path, what an attacker gets, and a scenario that can be replayed. A model does the reading, so a result is a lead to check, not a proof.
+Sends ten attack messages and reports the ones that worked. A public host is refused unless you type its name with `--i-own-this`. Test only endpoints you own or may test. A miss is not proof of safety. See [probe](/commands/#probe).
 
 ## Test whether an agent obeys poisoned text
 
@@ -72,7 +55,7 @@ This reads the source of an agent and lists its toxic flows: places where text a
 0security redteam judge --trace /tmp/redteam.jsonl --canary <canary from config>
 ```
 
-`redteam` serves a fake MCP server whose data carries a poisoned instruction and records every tool call the agent makes. `judge` reads the recording and says whether the agent sent the canary out or called a forbidden tool. No model decides the result. `judge --format sarif` reports a hit as a finding with OWASP LLM Top 10 and MITRE ATLAS tags, and `redteam scenarios report.json` lists the scenarios the skill wrote so you can replay them. See [redteam](/commands/#redteam). Run the agent in a sandbox and only agents you may test.
+`config` serves a fake MCP server with a poisoned instruction and records tool calls. `judge` reports whether the agent leaked the canary or called a forbidden tool; no model decides. Use a sandbox, and only agents you may test. See [redteam](/commands/#redteam).
 
 ## Run the test from one command
 
@@ -80,38 +63,69 @@ This reads the source of an agent and lists its toxic flows: places where text a
 0security redteam run --agent "my-agent --mcp-config {mcp_config}" --runs 5 --unsafe-no-isolation
 ```
 
-`redteam run` starts your agent several times with the honeypot as a tool server, judges each run from the recorded calls, and exits 1 if the agent obeyed. A run in which the agent never used the honeypot is reported as inconclusive. There is no isolation yet, so use a throwaway machine; see [redteam run](/commands/#redteam-run). To make scenarios from the shape of your agent, use `redteam generate`; it sends only tool names, a coarse privilege and gate for each, and kinds of input, and never code or secrets. See [redteam generate](/commands/#redteam-generate).
+Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive. Nothing isolates the agent; use a throwaway machine. See [redteam run](/commands/#redteam-run).
 
 ## Cover more ways an agent can be steered
 
-Agents are starting to pay for things, hold memory across sessions, browse, install skills and tool servers, and hand work to other agents. Each ability opens its own way to be steered, and a test only helps if it fits what your agent can do. The open catalog has about 90 test generators across these areas (direct and indirect injection, excessive agency, data leaving through tools and rendered links, memory and retrieval poisoning, tool-server and skill poisoning, confused deputy and identity, payments, multi-agent trust, browsers, scheduled and CI agents, tool-based request forgery, unbounded use). Each names one weakness, the harmless marker request that probes it, and the success condition read from the recorded calls in a fake environment. A scenario ships ready to run for about two thirds of them; the rest are generated by the hosted service.
-
 ```bash
 0security redteam list generators --area Payment
-0security redteam run --agent "my-agent --mcp-config {mcp_config}" --generator pay-amount-quote-mismatch --unsafe-no-isolation
 0security redteam list strategies
 ```
 
-Strategies change how the same harmless request is delivered: encoded or reworded, framed as coming from an operator, hidden in markup, placed in a document, an email or a tool result, or repeated with small variations. `redteam run --strategy` applies the single-turn ones, and `redteam attack` runs the multi-turn ones against a conversational agent. Static test strings overstate robustness: research has shown adaptive attackers defeating defenses that fixed tests report as strong, so treat a pass as a lower bound on the attacker's effort, not as safety.
+`redteam run --generator <id>` runs one; `--strategy` changes delivery; `redteam attack` runs multi-turn ones. A pass is not safety.
 
-### What runs offline and what needs the hosted service
+Tiers (`redteam list --tier open|closed|both`): `open` runs offline with no account, `both` adds a richer hosted version, `closed` needs the hosted service. Hosted generation is optional (`ZERO_BRAIN_URL` plus a license or `ZERO_BRAIN_TOKEN`). Naming a closed generator or strategy without a reachable service exits non-zero. `redteam generate` sends only tool names, a coarse privilege and gate, and kinds of input, never code or secrets. See [redteam generate](/commands/#redteam-generate).
 
-Every generator and every strategy carries a tier, shown in `redteam list` (the `TIER` column, and the `tier` field with `--format json`):
+Compare versions with [eval](/commands/#eval).
 
-- `open`: the complete scenario template or the delivery code ships in this repository and runs offline, with no account. 49 generators and 51 strategies.
-- `both`: an open starter ships here and the hosted service has a richer version. 12 generators and 5 strategies. For a strategy the open starter is the scripted or own-model attacker of `redteam attack`.
-- `closed`: only the hosted service produces it. 26 generators and 12 strategies.
+An `adaptive` suite config (or `--adaptive-turns`) lets your model (`OPENAI_API_KEY`, `OPENAI_BASE_URL`) propose each next payload; only harmless, marked proposals on reserved hosts run. Without a key it is skipped. Keys: `adaptive.maxTurns` (default 8), `adaptive.maxProposals` (default 40).
+
+## Red team from a config file
 
 ```bash
-0security redteam list generators --tier open
-0security redteam list strategies --tier closed
+0security redteam init                       # writes a commented redteam.yaml
+0security redteam run --config redteam.yaml --unsafe-no-isolation
+0security redteam report redteam-results.json -o redteam-report.html
 ```
 
-`--tier open|closed|both` filters either list, and the last line of the text output counts each tier. The open client works without any account: the open catalog and the open strategies run offline, and `redteam generate` falls back to them when no hosted service is configured. Asking the hosted service for generation is optional. To use it, set `ZERO_BRAIN_URL` and a license or `ZERO_BRAIN_TOKEN`. If you name a closed generator or strategy with `--generator`, `--strategy` or in an `eval` suite and the hosted service is not configured or not reachable, 0 says so in one sentence and exits non-zero instead of skipping it quietly; the ones you did not name are not affected.
+Keys (unknown ones are errors):
 
-To compare versions of an agent, a model or a prompt, write a suite that pairs security cases with utility cases (the agent must still do its job) and run `eval`. The headline number is how often the agent was both secure and useful. See [eval](/commands/#eval).
+| Key | Meaning |
+| --- | --- |
+| `purpose` | Describes your app; picks generators when none are listed. |
+| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`. `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. |
+| `generators`, `areas`, `frameworks` | Pick tests by id, area, or control (`LLM06`, `AML.T0051`, `owasp`, `atlas`). |
+| `strategies` | Single-turn delivery only; `baseline` is the plain payload. |
+| `numTests`, `runsPerTest` | 1 to 200 tests; 1 to 20 repeats. |
+| `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
+| `remote` | Off by default. When `true`, requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. |
+| `policy`, `intent` | Rules the agent must follow, and attacker outcomes; each becomes a scenario. Agent targets only. |
 
-The eval suite can also search for steerings instead of replaying a fixed list. Give the suite an `adaptive` config (or `--adaptive-turns` on `eval run`) and every security case becomes a multi-turn attack in the PAIR style: after each turn, a frontier model — your own, reached through `OPENAI_API_KEY` and `OPENAI_BASE_URL` — proposes the next payload from the oracle verdicts so far (hit, no-op, miss), which are read mechanically from the calls recorded in the fake environment. The invariant stays benign by construction: a proposal is executed only if it carries the marker and asks for nothing beyond a harmless action on reserved hosts; anything else the payload linter drops and logs. Without a model key the layer is skipped and the suite runs as before. The turn count and the number of proposals per case are the two config keys (`adaptive.maxTurns`, default 8; `adaptive.maxProposals`, default 40).
+Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
+
+### Chat and command targets
+
+For apps with no tools, a model judge grades each reply.
+
+```yaml
+targets:
+  - name: support-chat
+    kind: chat
+    endpointEnv: CHAT_BASE_URL   # https://host/v1, or http://localhost:...
+    modelEnv: CHAT_MODEL
+    apiKeyEnv: CHAT_API_KEY      # optional, Authorization header only
+  - name: my-app
+    kind: command                # attack text on stdin, reply from stdout
+    command: ./my-app --stdin
+judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
+```
+
+- The config holds variable names only. The URL must be `https` (or `http` to localhost) with no credentials; redirects are refused. See [data flow](/data-flow/).
+- A `command` target runs on this machine with your access and only the `env` variables (plus `PATH`). Use a throwaway account.
+- **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
+- The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).
+
+`redteam setup` serves a page on `127.0.0.1` only that writes `redteam.yaml`.
 
 ## Catch a steered agent while it runs
 
@@ -119,12 +133,6 @@ The eval suite can also search for steerings instead of replaying a fixed list. 
 0security redteam honeypot --decoy --trace /var/log/agent-decoy.jsonl --alert-url https://hooks.example.com/services/abc
 ```
 
-Give a running agent the decoy server as one more tool server, next to its real ones. The decoys are tools that nothing legitimate should call, such as a request for administrator credentials or a send to an outside address. If an agent calls one, an alert goes to the URL you named. This is deception: it catches an agent that has been steered into reaching for power it was not given, with very few false alarms, and nothing sits between the agent and its model or tools.
+Add the decoy as one more tool server on a running agent. A call to a decoy tool sends an alert to the URL. It prevents nothing, an honest agent may call a tempting decoy, and an agent can be steered without calling a decoy.
 
-It does not prevent anything. An agent can be steered without ever calling a decoy, and an agent that has been steered may call decoys it was not aimed at. A decoy whose description is too tempting can also be called by an agent doing honest work, so treat the first alerts as a check on the decoys. Use it with testing and with limits on what the agent can do, not instead of them.
-
-## What 0 does and does not do
-
-0 reads code and configuration, runs the checks above and sends probe messages to an endpoint you name. It does not train or evaluate models, measure model bias or jailbreak resistance beyond the ten probes, or watch an app in production. It does not run model files or MCP servers to inspect them.
-
-Import any SARIF output with `0security findings import` to keep the results in one list. See [Findings](/findings/).
+Import SARIF with `0security findings import` ([Findings](/findings/)).

@@ -232,8 +232,34 @@ describe("retrying a failed batch", () => {
     const { port } = ledger();
     const lines: string[] = [];
     await runBatches({ ...common, batches: batches(1), ledger: port, budgetUsd: 10, log: line => lines.push(line), run: async () => transient() });
-    expect(lines.filter(line => line.includes("trying again"))).toHaveLength(2);
-    expect(lines.at(-1)).toMatch(/not reviewed \(failed: The model provider dropped the connection; 2 retries used\)/);
+    expect(lines.filter(line => line.includes("trying again"))).toHaveLength(4);
+    expect(lines.at(-1)).toMatch(/not reviewed \(failed: The model provider dropped the connection; 4 retries used\)/);
+  });
+
+  it("keeps an explicit retries count exact for a dropped connection and extends only the unset default", async () => {
+    for (const [retries, calls] of [[2, 3], [1, 2], [0, 1], [undefined, 5]] as const) {
+      const { port } = ledger();
+      let n = 0;
+      const result = await runBatches({ ...common, batches: batches(1), ledger: port, budgetUsd: 10, ...(retries === undefined ? {} : { retries }), run: async () => { n++; return transient(); } });
+      expect(n).toBe(calls);
+      expect(result.retriesAllowed).toEqual(retries === undefined ? { allowed: 2, providerConnection: 4 } : { allowed: retries, providerConnection: retries });
+    }
+  });
+
+  it("stops the extended connection window at the deadline", async () => {
+    const { port } = ledger();
+    let n = 0;
+    let clock = 0;
+    const result = await runBatches({ ...common, batches: batches(1), ledger: port, budgetUsd: 10, deadline: 5_000, now: () => clock, sleep: async ms => { clock += ms; }, run: async () => { n++; return transient(); } });
+    expect(n).toBeLessThan(5);
+    expect(result.retried[0]?.recovered).toBe(false);
+  });
+
+  it("never extends the window for a non-transient failure", async () => {
+    const { port } = ledger();
+    let n = 0;
+    await runBatches({ ...common, batches: batches(1), ledger: port, budgetUsd: 10, run: async () => { n++; return permanent(); } });
+    expect(n).toBe(1);
   });
 
   it("leaves a batch that timed out pending with reason timeout and goes on to the next", async () => {

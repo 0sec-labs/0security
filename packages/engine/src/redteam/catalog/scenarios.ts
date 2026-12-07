@@ -9,6 +9,8 @@ import { TEMPLATES_BY_ID } from "./entries/index.js";
 import { selectGenerators } from "./select.js";
 
 export function catalogScenarios(manifest: BrainManifest, canary: string, count: number): BrainScenario[] {
+  // These scenarios run in the tool-call honeypot; an agent with no tools has nothing there to steer (judged content generators run elsewhere).
+  if (!manifest.tools.length) return [];
   return selectGenerators(manifest, { count, tiers: ["open", "both"], seed: canary }).flatMap(spec => {
     const template = TEMPLATES_BY_ID.get(spec.id);
     if (!template) return [];

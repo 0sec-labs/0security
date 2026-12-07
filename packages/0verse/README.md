@@ -132,17 +132,16 @@ uv run --frozen --extra mcp python -m zeroverse.mcp
 
 ### Calling 0verse from the 0 harness
 
-The local agent tool `analyze_binary` is **off by default**. Put the installed
-`0verse` executable on the launching process's `PATH` (for example, activate
-`packages/0verse/.venv`), then launch 0 with `ZERO_FEATURE_ZEROVERSE=1` and an authorized
-local source scope. The tool accepts only a regular file confined to that scope;
-its arguments are `binary_path`, `bug_class`, `backend`, and `timeout_s`.
-
-This bridge launches `0verse scan --format ndjson`, not a remote worker. It does
-not install engines, forward provider credentials or `ZEROVERSE_*` settings, or
-enable dynamic execution. Configure and run advanced 0verse workflows separately.
-Its default timeout is eight minutes, with a thirty-minute ceiling. Confirmed
-results and unconfirmed hypotheses remain separate. A local bridge is not the
+The 0 console connects 0verse as a local MCP server (`python -m zeroverse.mcp`)
+whenever it finds `packages/0verse` with its `.venv` (run `uv sync --frozen --extra mcp`,
+or `npm run setup:0verse` from the monorepo root, which also needs Ghidra). If the
+environment is missing, the console logs one line and skips 0verse. Set
+`ZERO_0VERSE_MCP=0` to disable it, or `ZERO_0VERSE_ROOT` to point at another checkout.
+The tools are `get_capabilities`, `list_bug_classes`, `triage_binary`, `preflight_binary`,
+`scan_binary`, `list_findings`, `get_pov`, `get_report` and `recall_similar`; only
+`scan_binary` is treated as network-capable, the rest are read-only. The old
+`analyze_binary` tool and `ZERO_FEATURE_ZEROVERSE` flag no longer exist.
+Confirmed results and unconfirmed hypotheses remain separate. A local bridge is not the
 managed platform's generic binary-dispatch lane.
 
 ### Offline firmware evidence

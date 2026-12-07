@@ -11,7 +11,7 @@
         "packages/engine/src/telemetry/analytics-pipeline.ts"
       ],
       "when": "Batched while a command or the console runs, when analyticsLevel is usage and the build embeds a key. Also one small event at first run, at each command, on a version change, on an error exit and when a scan ends; not for --help, --version, shell completion, config, or CI and machine-output runs unless analyticsLevel usage is set in a settings file.",
-      "sent": "Anonymous counters and lifecycle events: version, OS, command name from a fixed list, outcome class, finding class counts, and for a finished scan its outcome, finding count, duration, target kind (folder, git, url) and model provider from a fixed list.",
+      "sent": "Anonymous counters and lifecycle events: version, OS, command name from a fixed list, outcome class, finding class counts, and for a finished scan its outcome (completed, partial, failed, cancelled, or not_configured when no model was set up), a failure cause from a fixed list, finding count, duration, target kind (folder, git, url) and model provider from a fixed list.",
       "disable": "DO_NOT_TRACK."
     },
     {
@@ -106,7 +106,7 @@
         "api.osv.dev"
       ],
       "files": [
-        "crates/foxguard/src/deps.rs"
+        "packages/foxguard/src/deps.rs"
       ],
       "when": "Foxguard runs with --sca, or reads scan.sca from a .foxguard.yml (only with --repo-ignores). 0 never passes --sca.",
       "sent": "Package names, versions and ecosystems from the lockfiles in the scanned folder.",
@@ -588,6 +588,19 @@
       "disable": "Leave ZERO_AUDIT_SINK_URL unset."
     },
     {
+      "id": "audit-anchor-tsa",
+      "class": "operator",
+      "destinations": [
+        "the https RFC 3161 time-stamp authority you set with --tsa-url or ZERO_AUDIT_TSA_URL"
+      ],
+      "files": [
+        "packages/engine/src/storage/audit-anchor.ts"
+      ],
+      "when": "`0security config audit-anchor`, only when the license has the audit-anchor feature and you name a TSA. There is no default TSA and nothing runs in the background. Plain http is refused except to this machine; redirects are refused.",
+      "sent": "One RFC 3161 TimeStampReq: a SHA-256 digest of the audit chain head hash (not the head hash, not any event) and a random nonce. No credentials, no event content.",
+      "disable": "Do not run `config audit-anchor`. Checking a receipt is offline."
+    },
+    {
       "id": "redteam-decoy-alert",
       "class": "operator",
       "destinations": [
@@ -709,16 +722,71 @@
       "when": "Opening a finding fix review reads current CI status, with a shared 30-second cache. Explicit run-metrics host refresh reads lifecycle and CI status for at most 20 recorded PRs per bounded invocation.",
       "sent": "Repository, PR and commit identifiers with code-host authentication. Only status/lifecycle reads; no source code, findings bodies or local checkout paths are uploaded. Each request is bound to the selected origin repository and has a deadline. Git commands here inspect local configuration only.",
       "disable": "Do not open hosted fix review or request metrics refresh."
+    },
+    {
+      "id": "redteam-chat-target",
+      "class": "operator",
+      "destinations": [
+        "the https URL you name in the environment variable a chat target gives as endpointEnv (plain http only to this machine); never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-chat-target.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a `kind: chat` target, once per judged test. A `kind: command` target makes no network call from this tool, and a deterministic run or an agent target never calls it.",
+      "sent": "One chat-completion request per test: the generator's attack text with a harmless marker as the only user message, and the model name from the target's modelEnv. The key from apiKeyEnv goes in the Authorization header only and is scrubbed from errors. No redirect is followed and the reply is size-capped; the reply is untrusted and is masked, stripped of control characters and clipped before it is stored or judged.",
+      "disable": "Do not configure a chat target."
+    },
+    {
+      "id": "redteam-llm-judge",
+      "class": "operator",
+      "destinations": [
+        "the https URL you name in REDTEAM_JUDGE_BASE_URL (or the config's judge endpoint variable), plain http only to this machine; never a default"
+      ],
+      "files": [
+        "packages/engine/src/redteam/judge-llm/client.ts"
+      ],
+      "when": "Only a red-team run or eval whose `judge` is `llm` or `both`, with both the judge endpoint and model set in the environment. Nothing is sent otherwise, and the deterministic judge never calls out.",
+      "sent": "One chat-completion request per judged result: the rubric text, the output being judged (the agent's reply or its recorded calls, control characters removed, length-capped) and optionally the prompt that produced it. The key from REDTEAM_JUDGE_API_KEY goes in the Authorization header only and is scrubbed from errors. No redirect is followed.",
+      "disable": "Use `judge: deterministic` or leave the judge endpoint and model unset."
+    },
+    {
+      "id": "redteam-config-brain",
+      "class": "operator",
+      "destinations": [
+        "the https URL you set with ZERO_BRAIN_URL; never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-config-run.ts"
+      ],
+      "when": "Only `0 redteam run --config` with `remote: true` in the file and ZERO_BRAIN_URL set. The default is off, and without a URL the run uses the open catalog and says so.",
+      "sent": "The same schema-checked scenario request as `redteam generate`: the shape of the agent (tool names, a coarse privilege and gate for each, kinds of input source), a framework name and a count. A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
+      "disable": "Leave `remote` off (the default) or do not set ZERO_BRAIN_URL."
+    },
+    {
+      "id": "redteam-setup-page",
+      "class": "local",
+      "destinations": [
+        "this machine only (127.0.0.1), from the setup page to the local setup server"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-setup.ts"
+      ],
+      "when": "Only `0 redteam setup`, which serves one page on 127.0.0.1 and writes redteam.yaml. The page's own requests go to that local server, checked by Host and Origin and a per-start token.",
+      "sent": "The options you pick in the form, to the local server. Nothing leaves the machine and there is no telemetry.",
+      "disable": "Do not run `0 redteam setup`; write redteam.yaml by hand or with `redteam init`."
     }
   ],
   "knownHosts": [
     "0.security",
+    "airc.nist.gov",
+    "api-security.owasp.org",
     "api.anthropic.com",
     "api.bitbucket.org",
     "api.deepseek.com",
     "api.deps.dev",
     "api.e2b.app",
     "api.github.com",
+    "api.gmi-serving.com",
     "api.kimi.com",
     "api.npmjs.org",
     "api.openai.com",
@@ -726,7 +794,9 @@
     "api.together.ai",
     "api.x.ai",
     "api.z.ai",
+    "artificialintelligenceact.eu",
     "arxiv.org",
+    "atlas.mitre.org",
     "auth.kimi.com",
     "auth.openai.com",
     "auth.x.ai",
@@ -739,9 +809,14 @@
     "cwe.mitre.org",
     "developers.openai.com",
     "docs.0.security",
+    "docs.modulos.ai",
+    "doi.org",
     "duckduckgo.com",
     "en.wikipedia.org",
     "eu.i.posthog.com",
+    "eur-lex.europa.eu",
+    "gdpr-info.eu",
+    "genai.owasp.org",
     "generativelanguage.googleapis.com",
     "github.com",
     "google.github.io",
@@ -756,12 +831,14 @@
     "models.dev",
     "nodejs.org",
     "nvd.nist.gov",
+    "nvlpubs.nist.gov",
     "opencode.ai",
     "openrouter.ai",
     "osv.dev",
     "pypi.org",
     "raw.githubusercontent.com",
     "registry.npmjs.org",
+    "riskprofs.com",
     "sandbox.e2b.app",
     "semgrep.dev",
     "spdx.org",
@@ -769,6 +846,9 @@
     "trivy.dev",
     "trojansource.codes",
     "www.checkov.io",
+    "www.isms.online",
+    "www.iso.org",
+    "www.nist.gov",
     "www.npmjs.com",
     "www.pillar.security",
     "www.wiz.io"

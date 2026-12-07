@@ -12,7 +12,7 @@ head:
       content: "0security is open-source software to deploy persistent AI security agents that find and fix security risks across any tech stack, work with any model, and run anywhere."
 ---
 
-import { Tabs, TabItem, Steps, CardGrid, LinkCard } from "@astrojs/starlight/components";
+import { Tabs, TabItem, Steps } from "@astrojs/starlight/components";
 
 ## Install
 
@@ -22,9 +22,9 @@ import { Tabs, TabItem, Steps, CardGrid, LinkCard } from "@astrojs/starlight/com
     curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
     ```
 
-    The script supports Apple Silicon macOS and x64 or ARM64 Linux. It checks the binary's checksum, installs it to `~/.0/bin` and prints the `export PATH=...` line to run. It edits your shell startup files only if you pass `--modify-path`. The command is `0security`, and `0` is a short alias for it. Set `INSTALL_DIR` to install somewhere else.
+    Apple Silicon macOS and x64 or ARM64 Linux. Installs `0security` (alias `0`) and `foxguard` to `~/.0/bin` and prints the `export PATH=...` line to run. `--modify-path` edits your shell startup files.
 
-    Windows is experimental. Download `0security-windows-x64.exe` from [Releases](https://github.com/0sec-labs/0security/releases/latest). The same file is also published as `0-windows-x64.exe`, which is kept so existing installs can update. Rename the file to the command name you want.
+    Windows (experimental): download `0security-windows-x64.exe` from [Releases](https://github.com/0sec-labs/0security/releases/latest).
   </TabItem>
   <TabItem label="Docker">
     ```bash
@@ -32,7 +32,7 @@ import { Tabs, TabItem, Steps, CardGrid, LinkCard } from "@astrojs/starlight/com
       -v "$PWD:/work/source:ro" ghcr.io/0sec-labs/0security:latest --help
     ```
 
-    The image runs CLI commands, not the browser app. Mount your code and pass your model key. See [Server mode and Docker](/server-mode/).
+    Runs CLI commands, not the browser app. Replace `--help` with a command. See [Server mode and Docker](/server-mode/).
   </TabItem>
   <TabItem label="Source">
     ```bash
@@ -41,83 +41,54 @@ import { Tabs, TabItem, Steps, CardGrid, LinkCard } from "@astrojs/starlight/com
     node packages/cli/dist/index.js web
     ```
 
-    You need Node.js 24 or newer and pnpm. A source build has no global `0security` command, so start it with `node packages/cli/dist/index.js`.
+    Needs Node.js 24 or newer and pnpm.
   </TabItem>
 </Tabs>
 
 ### Install a specific version
-
-The command above installs the latest release. To pin a version, point the installer at that release's download folder:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
   | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/vX.Y.Z bash
 ```
 
-Replace `vX.Y.Z` with a tag from the [releases page](https://github.com/0sec-labs/0security/releases). A mistyped version stops with one installer line that names the file and the release URL it could not download, and curl's own message stays above that line. These settings change the install:
-
-| Setting | Effect |
+| Variable | Effect |
 | --- | --- |
-| `RELEASE_BASE_URL` | Where the installer downloads `checksums.txt` and the binaries. Use a release folder as above, or an internal mirror. |
-| `INSTALL_DIR` | Where the binaries go. Default `~/.0/bin`. It is created only after the checksums and signature checks pass. |
-| `INSTALL_ATTESTATION=require` | Fail unless an authenticated `gh` (2.49 or newer) verifies the GitHub build-provenance attestation of `checksums.txt`. By default the check runs when `gh` is available and is skipped with a note when it is not. `0` skips it. |
-| `INSTALL_SIGNATURE=require` | Fail unless `cosign` verifies the Sigstore signature of `checksums.txt` against this repository's release workflow. By default the check runs when `cosign` is installed and the release has a bundle, and is skipped with a note otherwise. `0` skips it. |
+| `RELEASE_BASE_URL` | Where `checksums.txt` and binaries come from: a release folder or mirror. |
+| `INSTALL_DIR` | Install folder. Default `~/.0/bin`. |
+| `INSTALL_ATTESTATION=require` | Fail unless an authenticated `gh` (2.49 or newer) verifies the build-provenance attestation. Default: verify if `gh` is available. `0` skips. |
+| `INSTALL_SIGNATURE=require` | Fail unless `cosign` verifies the Sigstore signature. Default: verify if `cosign` is installed. `0` skips. |
+| `INSTALL_FOXGUARD` | `0` skips Foxguard. `force` replaces a `foxguard` the installer did not install. |
 
-The checksum of every binary is always compared with `checksums.txt`. That file comes from the same server as the binary, so only the attestation and the signature show that it came from this repository's release workflow. The last line of the installer says exactly which checks ran, for example `checksum verified; signature and attestation not verified`. See [Verify a release](/self-hosting/#verify-a-release) for the manual commands. The pinned CI examples in [CI](/ci/) use the same `RELEASE_BASE_URL`.
+See [Verify a release](/self-hosting/#verify-a-release).
 
-### What the installer changes
-
-- It writes `0security`, the alias `0` and, unless `INSTALL_FOXGUARD=0`, `foxguard` (with a `.foxguard.sha256` record) into the install folder.
-- It appends a block to `~/.profile` and, depending on your shell, to `~/.zshrc` (zsh) or `~/.bashrc` plus `~/.bash_profile` or `~/.bash_login` if one exists (bash). Running it again does not add the block twice.
-- With `cosign`, the signature check makes cosign write `~/.sigstore`. With `gh`, the attestation check may make `gh` create its own cache and configuration folders. The installer does not manage either.
+Foxguard needs glibc 2.34 or newer. On Alpine or older Linux use the container image or set `INSTALL_FOXGUARD=0`.
 
 ### Uninstall
 
-There is no uninstall command. Remove these by hand:
-
-1. The install folder, `~/.0/bin` or your `INSTALL_DIR`: `rm -rf ~/.0/bin`. Only remove a custom `INSTALL_DIR` if it holds nothing else.
-2. The block the installer appended to `~/.profile`, to `~/.zshrc` or `~/.bashrc`, and to `~/.bash_profile` or `~/.bash_login` if they have it. It is these two lines, with the folder you installed to:
-
-   ```bash
-   # 0.security CLI
-   export PATH='/home/you/.0/bin':"$PATH"
-   ```
-
-3. `~/.sigstore`, if cosign created it. Other tools may use it too, so check first.
+Delete `~/.0/bin` (or `INSTALL_DIR`) and the `# 0.security CLI` block in your shell startup files.
 
 ## Update
-
-0 checks GitHub for a new release when it starts in a terminal, at most once a day, and installs it. A console that stays open checks every six hours and shows an update card with **Update and restart**. To change this, open **Settings → Updates** and choose `off`, `notify` or `automatic`. See [Update checks](/configuration/#update-checks).
-
-To update now, run:
 
 ```bash
 0security config doctor upgrade
 ```
 
-The command verifies the checksum, then replaces the binary you started it from.
-
-Copies older than 0.33 cannot update from the console. Run the installer again once. It installs the latest release and keeps your settings.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
-```
+Verifies the checksum, then replaces the binary. Update checks: [configuration](/configuration/#update-checks).
 
 ## Start your first thread
 
 <Steps>
 
-1. Run `0security`. The browser app opens at `http://127.0.0.1:48123`. You do not need an account.
+1. Run `0security`. The app opens at `http://127.0.0.1:48123`; no account needed.
 
-2. Open **Settings → Models** and add a provider key or sign in. See [Models](/models/).
+2. Open **Settings → Models** and add a provider key or sign in.
 
-3. Press **New thread**, pick a folder and describe the job. For example: "Review this folder for injection bugs and verify what you find". See [Threads](/threads/).
+3. Press **New thread**, pick a folder and describe the job, for example "Review this folder for injection bugs". See [Threads](/threads/).
 
-4. Open **Findings**. Each finding links to its evidence. See [Findings](/findings/) for how a finding becomes verified.
+4. Open **Findings**. See [Findings](/findings/).
 
 </Steps>
-
-The **Finish setting up** card in the sidebar tracks the model and thread steps.
 
 :::caution
 Only point 0 at systems you own or are authorized to test.
@@ -125,109 +96,38 @@ Only point 0 at systems you own or are authorized to test.
 
 ## Scan from the terminal
 
-Everything the console does is also a command. Connect a model first, then scan a folder and read the findings.
-
 ```bash
 export OPENAI_API_KEY=...
 0security scan ./your-repo
 0security findings list
 ```
 
-To export findings, add `--format sarif` or `--format json` to `0security findings list`. To scan only what a branch changed, see [Pull request checks](/ci/). The [CLI reference](/commands/) lists every command.
+Export with `--format sarif` or `--format json`. See [Pull request checks](/ci/) and the [CLI reference](/commands/).
 
-To check your dependencies instead, run:
+Dependencies ([Dependency audit](/dependency-audit/)):
 
 ```bash
 0security sbom generate . -o sbom.cdx.json
 0security sbom check sbom.cdx.json
 ```
 
-See [Dependency audit](/dependency-audit/).
-
 ## What 0 does and does not do
 
-0 reads your code, checks your dependencies and configuration, and runs your tests. It does not attack running applications on its own.
+0 covers code, dependencies and SBOM, AI apps and agents (LLM apps, MCP servers, agent configuration), infrastructure and CI configuration, and built artifacts. It triages findings, opens fix pull requests and produces evidence.
 
-Two things send traffic to a live target, and only to one you name. `0security probe` tests model and agent endpoints. `0security scan --scanner nuclei --target-url` runs Nuclei, which you installed, against one app. Both refuse hosts you have not confirmed. See [probe](/commands/#probe) and [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/).
-
-For the full list of what 0 can do, see [What 0 can do](/features/).
-
-## The words 0 uses
-
-| Term | Meaning |
-| --- | --- |
-| Thread | A conversation with the agent. You describe a job, and it plans, runs tools and records findings. See [Threads](/threads/). |
-| Sentinel | A named, standing job. It runs on a schedule, on a pull request or by hand. See [Sentinels](/sentinels/). |
-| Computer | The machine where threads run: this one, a VM or a remote server. See [Computers](/computers/). |
-| Folder | The directory a thread works in. |
-| Skill | A folder of instructions the agent loads when a task needs it. It is not code. See [Skills](/skills/). |
-| Extension | An installable git folder, pinned to a commit. It can bundle skills, scripts, MCP servers and a connection. See [Extensions](/extensions/). |
-| Finding | A security issue with evidence. A finding without reproduced evidence is a lead. See [Findings](/findings/). |
+It does not attack running applications on its own. Only `0security probe` (model and agent endpoints) and `0security scan --scanner nuclei --target-url` (Nuclei, which you install) send traffic to a live target, and both refuse unconfirmed hosts. See [probe](/commands/#probe) and [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/).
 
 ## Troubleshooting
-
-To check the runtime, your model provider and the CLIs on your path, run:
 
 ```bash
 0security config doctor
 ```
 
-### 0: command not found
-
-The installer does not edit your shell startup files unless you ran it with `--modify-path`, so a new terminal does not fix this by itself. Run this line, and add it to your profile to keep it:
-
-```bash
-export PATH="$HOME/.0/bin:$PATH"
-```
-
-A source build has no global `0security`. Run `node packages/cli/dist/index.js` instead.
-
-### Download or checksum error
-
-The installer refuses a binary that does not match the release `checksums.txt`. Run it again. Release assets are `0security-darwin-arm64`, `0security-linux-x64` and `0security-linux-arm64`. The installer falls back to the older `0-<platform>` names, which are published too so existing installs can update. For Windows, download `0security-windows-x64.exe` yourself. Intel Macs have no native release, so use Docker or a source build. `0security config doctor upgrade` does not support Windows.
-
-### Model provider shows missing or bad
-
-0 found no usable model credential. Connect one in **Settings → Models** or export a key. A provider marked configured has a key, but 0 does not test it until the first request. See [Models](/models/).
-
-### database is locked
-
-Two processes are writing the same SQLite file. Stop the other one. Do not delete a live database.
-
-`0security config doctor --fix` moves a damaged file aside and creates a new one. It does not recover rows, so back up first.
-
-### The app does not open
-
-Start 0 without opening a browser, then open the URL it prints:
-
-```bash
-0security --no-open
-```
-
-On macOS, the first access to Desktop, Documents or Downloads asks for permission. If you declined, enable the app that runs 0 under **System Settings → Privacy & Security → Files & Folders**.
-
-### Docker prints help and exits
-
-The image runs `0security --help` by default and mounts nothing. Pass your folder, your key and a command. See [Server mode and Docker](/server-mode/).
-
-### Still stuck
-
-Run `0security config doctor` and [open an issue](https://github.com/0sec-labs/0security/issues) with its output, the command and the error. Remove keys, tokens and target data first. To report a vulnerability in 0 itself, follow [SECURITY.md](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
-
-## What next
-
-<CardGrid>
-  <LinkCard title="What 0 can do" description="Every command family in one list." href="/features/" />
-  <LinkCard title="Dependency audit" description="Advisories, malicious packages, licenses and SBOMs." href="/dependency-audit/" />
-  <LinkCard title="AI security" description="Model files, agent configuration, LLM apps and endpoints." href="/ai-security/" />
-  <LinkCard title="Threads" description="Run a job in the browser app or headless." href="/threads/" />
-  <LinkCard title="Findings" description="Review, verify and export." href="/findings/" />
-  <LinkCard title="Sentinels" description="Standing jobs on a schedule or pull request." href="/sentinels/" />
-  <LinkCard title="Extensions" description="Skills, MCP servers and connections." href="/extensions/" />
-  <LinkCard title="Server mode and Docker" description="Run 0 for a team on a server." href="/server-mode/" />
-  <LinkCard title="Configuration" description="Settings, telemetry and updates." href="/configuration/" />
-  <LinkCard title="What leaves your machine" description="Every outbound destination and how to turn each off." href="/data-flow/" />
-</CardGrid>
+- **`0: command not found`**: run `export PATH="$HOME/.0/bin:$PATH"` and add it to your profile.
+- **Model provider missing**: add a key in **Settings → Models**. See [Models](/models/).
+- **`database is locked`**: another process writes the same SQLite file. Stop it. `config doctor --fix` moves a damaged file aside and creates a new one without recovering rows, so back up first.
+- **The app does not open**: run `0security --no-open` and open the printed URL.
+- **Still stuck**: [open an issue](https://github.com/0sec-labs/0security/issues) with the `config doctor` output and the error, with keys, tokens and target data removed. Report vulnerabilities in 0 itself via [SECURITY.md](https://github.com/0sec-labs/0security/blob/main/.github/SECURITY.md).
 
 <div className="docs-resources">
 

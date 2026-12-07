@@ -21,6 +21,8 @@ export interface CoverageFacts {
     /** True when the folder has more files than the inventory walks; the files after the limit are not counted at all. */
     walkLimit: boolean;
   };
+  /** Changed files a diff-scoped scan could not review (a symlink it did not follow, an unsupported type), one line each. Omitted when none. */
+  changedNotReviewed?: string[];
   /** Entry-point kinds that matched nothing, so no unit reviews that kind of code. */
   emptyKinds: string[];
 }
@@ -35,7 +37,7 @@ export function coverageFacts(inventory: Inventory): CoverageFacts {
   const coveredFiles = Math.max(0, summary.sourceFiles - tooLarge - unitLimit - unreadable);
   const coveragePercent = summary.sourceFiles ? Math.round((coveredFiles / summary.sourceFiles) * 1000) / 10 : 100;
   const emptyKinds = UNIT_KINDS.filter(kind => kind !== "other" && !summary.byKind[kind]);
-  return { sourceFiles: summary.sourceFiles, coveredFiles, coveragePercent, skipped: { tooLarge, unitLimit, unreadable, walkLimit: skipped.walkLimit }, emptyKinds };
+  return { sourceFiles: summary.sourceFiles, coveredFiles, coveragePercent, skipped: { tooLarge, unitLimit, unreadable, walkLimit: skipped.walkLimit }, emptyKinds, ...(skipped.changedNotReviewed?.length ? { changedNotReviewed: skipped.changedNotReviewed } : {}) };
 }
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -47,12 +49,14 @@ export function coverageLine(facts: CoverageFacts): string {
   if (facts.skipped.unitLimit) left.push(`${facts.skipped.unitLimit} past the unit limit`);
   if (facts.skipped.unreadable) left.push(`${facts.skipped.unreadable} unreadable or past the read limit`);
   if (facts.skipped.walkLimit) left.push("walk limit reached: more files exist that were not counted");
+  if (facts.changedNotReviewed?.length) left.push(`${facts.changedNotReviewed.length} changed file${facts.changedNotReviewed.length === 1 ? "" : "s"} not reviewed`);
   return `Coverage: ${facts.coveragePercent}% of ${plural(facts.sourceFiles, "source file")} covered by units${left.length ? ` (${left.join(", ")})` : ""}${facts.emptyKinds.length ? `; no units for: ${facts.emptyKinds.join(", ")}` : ""}`;
 }
 
 /** The lines of the plan: the same facts, one per line. */
 export function coverageLines(facts: CoverageFacts): string[] {
   return [
+    ...(facts.changedNotReviewed ?? []).map(line => `  Changed, not reviewed: ${line}`),
     `Coverage: ${facts.coveragePercent}% (${facts.coveredFiles} of ${plural(facts.sourceFiles, "source file")} covered by units)`,
     `  Skipped: ${facts.skipped.tooLarge} too large, ${facts.skipped.unitLimit} past the unit limit, ${facts.skipped.unreadable} unreadable or past the read limit, walk limit ${facts.skipped.walkLimit ? "reached" : "not reached"}`,
     `  Entry-point kinds with no units: ${facts.emptyKinds.length ? facts.emptyKinds.join(", ") : "none"}`,

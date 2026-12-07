@@ -56,20 +56,20 @@ jobs:
           toolchain: stable
       - name: Install cargo-deny
         if: ${{ hashFiles('**/Cargo.lock') != '' }}
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
         with:
           tool: cargo-deny@0.20.2
       # Scanner test fixtures hold deliberately vulnerable lockfiles and are not audited.
-      # deny.toml ignores one unmaintained-crate notice (see there). Lockfiles retain disabled optional backends. Check every resolved
+      # packages/foxguard/deny.toml ignores one unmaintained-crate notice (see there). Lockfiles retain disabled optional backends. Check every resolved
       # workspace feature and platform, without advisory exceptions.
       - name: Audit resolved Rust dependencies
         if: ${{ hashFiles('**/Cargo.lock') != '' }}
         run: |
           set -euo pipefail
           while IFS= read -r -d '' lockfile; do
-            cargo deny --manifest-path "${lockfile%Cargo.lock}Cargo.toml" \
+            cargo deny --config packages/foxguard/deny.toml --manifest-path "${lockfile%Cargo.lock}Cargo.toml" \
               --workspace --all-features --locked check advisories
-          done < <(git ls-files -z -- Cargo.lock '**/Cargo.lock' ':!crates/foxguard/tests/fixtures')
+          done < <(git ls-files -z -- '**/Cargo.lock' ':!packages/foxguard/tests/fixtures')
 
   core:
     # Core checks use the locked dev environment and need no bench hardware.

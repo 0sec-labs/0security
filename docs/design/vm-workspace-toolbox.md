@@ -35,8 +35,8 @@ workspace disk and retained runs; image defaults do not bypass those limits.
 
 `deploy/docker/Dockerfile.workbench` builds the current checked-out CLI and web assets. Both
 build and runtime Node images are digest-pinned. The minimal runtime image uses
-the official Linux ARM64 manifest for Node 24.21.0 bookworm slim. Debian OS
-packages resolve exclusively from the dated `20260929T000000Z` main/security
+the official Linux ARM64 manifest for Node 24.23.0 bookworm slim. Debian OS
+packages resolve exclusively from the dated `20261202T000000Z` main/security
 archives. Package signatures remain enforced; only historical Release expiry
 is disabled, as [Debian snapshot documents](https://snapshot.debian.org/).
 The snapshot index confirms the curated arm64 tools; e.g. nmap 7.93, sqlmap 1.7.2,
@@ -45,7 +45,7 @@ that they are the latest security-tool releases.
 
 Node/npm dependencies use existing frozen workspace/publication locks; provider
 CLIs have their separate lock. Bun uses existing checksum-pinned provisioning. FoxGuard is built from
-`crates/foxguard` in the image build. Playwright browser revision follows the locked package. All package
+`packages/foxguard` in the image build. Playwright browser revision follows the locked package. All package
 and browser installation happens while building the image.
 
 At the end of the build, UID 1000 probes every required tool. Failure, missing

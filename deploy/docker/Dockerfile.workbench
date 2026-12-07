@@ -6,24 +6,24 @@
 ARG WORKBENCH_BASE=debian-base
 ARG KALI_IMAGE=scratch
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS foxguard-builder
-# Foxguard is built from this repository (crates/foxguard), not downloaded. The
-# toolchain comes from rust-toolchain.toml through scripts/ensure-rust.sh, so the
+# Foxguard is built from this repository (packages/foxguard), not downloaded. The
+# toolchain comes from packages/foxguard/rust-toolchain.toml through scripts/ensure-rust.sh, so the
 # image, CI and the release binaries use the same compiler.
 ENV CARGO_BUILD_JOBS=2
 WORKDIR /build
-COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+COPY packages/foxguard/rust-toolchain.toml packages/foxguard/rust-toolchain.toml
 COPY scripts/ensure-rust.sh scripts/ensure-rust.sh
 RUN bash scripts/ensure-rust.sh
-COPY crates/foxguard crates/foxguard
-RUN cargo build --locked --release -p foxguard --bin foxguard \
+COPY packages/foxguard packages/foxguard
+RUN cd packages/foxguard && cargo build --locked --release --bin foxguard \
     && install -D -m 0755 target/release/foxguard /out/foxguard
-RUN printf '%s\n' '{"source":"crates/foxguard","policyVersions":["v1","v2"]}' > /out/foxguard-source.json
+RUN printf '%s\n' '{"source":"packages/foxguard","policyVersions":["v1","v2"]}' > /out/foxguard-source.json
 RUN mkdir /tmp/foxguard-policy-smoke \
     && printf 'pr_security_policy:\n  version: v2\n  scope: diff\n' > /tmp/foxguard-policy-smoke/.foxguard.yml \
     && printf 'print("ok")\n' > /tmp/foxguard-policy-smoke/fixture.py \
     && /out/foxguard --format json /tmp/foxguard-policy-smoke/fixture.py > /tmp/foxguard-policy-smoke/report.json
 
-FROM node:24.22.3-bookworm@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 AS node-runtime
+FROM node:24.23.0-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f AS node-runtime
 
 FROM node-runtime AS native-deps
 ENV PNPM_HOME=/root/.local/share/pnpm \
@@ -37,11 +37,9 @@ COPY scripts ./scripts
 COPY packages ./packages
 COPY enterprise ./enterprise
 COPY docs/assets ./docs/assets
-COPY vendor ./vendor
 COPY LICENSE-APACHE LICENSE-MIT README.md ./
 RUN pnpm install --frozen-lockfile
-# Linux arm64 has no upstream parser prebuild: installation must compile the real
-# patched C++20 addon. Verify the exact parser/grammar API before bundling.
+# Verify the exact parser/grammar API (published N-API prebuilds) before bundling.
 RUN node -e 'const Parser=require("tree-sitter"); const parser=new Parser(); parser.setLanguage(require("tree-sitter-c")); const root=parser.parse("int main(void) { return 0; }").rootNode; if(root.hasError || root.namedChild(0)?.type!=="function_definition") process.exit(1); console.log("native C parser:", root.toString());'
 
 FROM native-deps AS builder
@@ -49,13 +47,11 @@ RUN pnpm --filter '@0/cli...' build \
     && pnpm --filter '@0/web...' build \
     && pnpm run build:bundle
 WORKDIR /app/dist
-# The published file dependency is included in dist/vendor. Do not skip its
-# install hook: the complete runtime must also work outside the workspace.
+# Do not skip install hooks: the complete runtime must also work outside the workspace.
 RUN npm ci --omit=dev --no-audit --no-fund \
-    && npm rebuild tree-sitter tree-sitter-c --build-from-source --no-audit --no-fund \
     && node -e 'const Parser=require("tree-sitter"); const parser=new Parser(); parser.setLanguage(require("tree-sitter-c")); const root=parser.parse("int workbench(void) { return 24; }").rootNode; if(root.hasError || root.namedChild(0)?.type!=="function_definition") process.exit(1); console.log("published native C parser:", root.toString());'
 
-FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS debian-base
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS debian-base
 USER root
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TOOLBOX_PROFILE=core-web
@@ -65,8 +61,8 @@ COPY --from=node-runtime /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-ce
 COPY scripts/workbench-profiles.json scripts/workbench-profile.mjs scripts/install-workbench-profile.mjs /opt/0-build/
 RUN rm -f /etc/apt/sources.list.d/debian.sources \
     && printf '%s\n' \
-      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260929T000000Z/ bookworm main' \
-      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260929T000000Z/ bookworm-security main' > /etc/apt/sources.list \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261202T000000Z/ bookworm main' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261202T000000Z/ bookworm-security main' > /etc/apt/sources.list \
     && apt-get update -qq \
     && node /opt/0-build/install-workbench-profile.mjs "$TOOLBOX_PROFILE" \
     && apt-get clean && rm -rf /var/lib/apt/lists/*

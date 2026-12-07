@@ -1,6 +1,6 @@
 /**
  * End to end: the in-repo Foxguard binary (`foxguard graph`) indexes a Java Spring fixture and the real
- * code-index tools answer from it. The fixture is crates/foxguard/tests/fixtures/java_graph_app: three
+ * code-index tools answer from it. The fixture is packages/foxguard/tests/fixtures/java_graph_app: three
  * routes, one of which (`GET /api/notes/{id}/export`) has no authorization or ownership check.
  *
  * The binary is found through ZERO_FOXGUARD_TEST_BIN, then target/release and target/debug of this repo,
@@ -19,8 +19,8 @@ import { ToolExecutor } from "../agent/tools.js";
 import type { ToolContext } from "../agent/types.js";
 
 const REPO = fileURLToPath(new URL("../../../../", import.meta.url));
-const FIXTURE = join(REPO, "crates/foxguard/tests/fixtures/java_graph_app");
-const SECURITY_FIXTURE = join(REPO, "crates/foxguard/tests/fixtures/java_graph_security_app");
+const FIXTURE = join(REPO, "packages/foxguard/tests/fixtures/java_graph_app");
+const SECURITY_FIXTURE = join(REPO, "packages/foxguard/tests/fixtures/java_graph_security_app");
 
 function supportsGraph(bin: string): boolean {
   try {
@@ -33,9 +33,9 @@ function findBinary(): string | undefined {
   const binaryNames = process.platform === "win32" ? ["foxguard.exe", "foxguard"] : ["foxguard"];
   const onPath = (process.env["PATH"] ?? "").split(delimiter).filter(Boolean).flatMap((d) => binaryNames.map((name) => join(d, name)));
   const local = [
-    ...(process.platform === "win32" ? [join(REPO, "target/release/foxguard.exe"), join(REPO, "target/debug/foxguard.exe")] : []),
-    join(REPO, "target/release/foxguard"),
-    join(REPO, "target/debug/foxguard"),
+    ...(process.platform === "win32" ? [join(REPO, "packages/foxguard/target/release/foxguard.exe"), join(REPO, "packages/foxguard/target/debug/foxguard.exe")] : []),
+    join(REPO, "packages/foxguard/target/release/foxguard"),
+    join(REPO, "packages/foxguard/target/debug/foxguard"),
   ];
   // In CI the setup action puts the freshly built binary on PATH; a target/ directory left in a persistent
   // workspace by an earlier run can be stale, so PATH goes first there.

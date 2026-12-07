@@ -135,7 +135,7 @@ export function aggregate(runs, repeats) {
  */
 export function renderReferenceMarkdown(facts, meta) {
   const yes = (v) => (v === null ? "n/a" : v ? "yes" : "no");
-  const exploit = (code) => (code === 0 ? "blocked" : code === 1 ? "works" : `exit ${code}`);
+  const exploit = (code) => (code === null || code === undefined ? "n/a" : code === 0 ? "blocked" : code === 1 ? "works" : `exit ${code}`);
   const lines = [
     "# Fix cases: reference-fix check",
     "",

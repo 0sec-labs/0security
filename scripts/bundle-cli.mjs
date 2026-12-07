@@ -163,10 +163,6 @@ const publishPkg = {
   type: "module",
   description: rootPkg.description,
   bin: { "0": "0.js" },
-  // Bundle the patched parser and its peer grammar as real source so the install
-  // never fetches an unpatched peer or depends on an unavailable file: path.
-  // Both native install hooks stay enabled.
-  bundledDependencies: ["tree-sitter", "tree-sitter-c"],
   license: rootPkg.license,
   // Track the root engines so dist/ never drifts from the
   // runtime we actually support (root is the source of truth: >=24.0.0).
@@ -181,7 +177,6 @@ const publishPkg = {
   },
 };
 writeFileSync(`${outdir}/package.json`, JSON.stringify(publishPkg, null, 2) + "\n");
-cpSync("vendor", `${outdir}/vendor`, { recursive: true });
 copyFileSync("scripts/dist-package-lock.json", `${outdir}/package-lock.json`);
 copyFileSync("LICENSE-APACHE", `${outdir}/LICENSE-APACHE`);
 copyFileSync("LICENSE-MIT", `${outdir}/LICENSE-MIT`);

@@ -110,7 +110,7 @@ The per-case check of the reference fixes (no model) is committed in [fix-cases-
 - Both failures were the hardcoded-secret case. The model moved the key to `SESSION_SECRET` but kept a fallback to a default key. The case requires failing closed, so the exploit check counts that as not fixed. It is a strict reading, and the answer note for the case says so.
 - Every fix touched the expected source file and added or edited a test.
 
-What it shows: on single-bug textbook cases the fix flow commits a change that applies, compiles, keeps the tests passing and blocks our proof. What it does not show: how it behaves in a repository with many files, a build tool, a dependency or a vulnerability that spans modules. The Java cases are small programs we wrote, not Vul4J or WebGoat projects, and the rescan uses the free scanner, not a model scan. The proofs are ours and test the cases we thought of. A fix that blocks our payloads and misses another one would pass. The cases are also small enough that the model may have seen close variants of them.
+What it shows: on single-bug textbook cases the fix flow commits a change that applies, compiles, keeps the tests passing and blocks our proof. What it does not show: how it behaves in a repository with many files, a build tool, a dependency or a vulnerability that spans modules. The four javac Java cases are small programs we wrote; the three `kind=vul4j` cases under `fix-cases/` are synthetic fixtures with honest provenance (no CVE or upstream commit), compiled behavioral proofs via `javac`/`java`, and a `human.patch` that must change behavior rather than comments. The rescan uses the free scanner, not a model scan. The proofs are ours and test the cases we thought of. A fix that blocks our payloads and misses another one would pass. The cases are also small enough that the model may have seen close variants of them.
 
 ## Agent triage (`0security findings verify`)
 
@@ -191,9 +191,12 @@ The synthetic key is a tiny local stand-in so CI and `--dry-run` exercise the ma
 ```bash
 node scripts/bench/vul4j.mjs --convert <vul4j checkout> --out <case folder>
 node scripts/bench/vul4j.mjs --validate <case folder>
+node scripts/bench/fix-score.mjs --dry-run --case-dir <case folder>
 ```
 
-It reads `VUL4J/vulnerability_info.json` and the human patch, and writes `repo/` (without `VUL4J/`), `answer.json`, `finding.sarif` (at the human patch's first changed line) and `human.patch`. The proof is different from the small Java cases: the project's own failing tests must fail on the vulnerable code and pass with the human patch, through Maven or Gradle. This script does not run them, and `fix-score.mjs` does not load these cases yet. The field names follow the dataset's published columns and were not checked against a real checkout; the tests use a made-up one. No Vul4J result exists. It needs the Vul4J dataset, a JDK of each project's version and the build tool with its dependencies, then a real fix run.
+It reads `VUL4J/vulnerability_info.json` and the human patch, and writes `repo/` (without `VUL4J/`), `answer.json`, `finding.sarif` (at the human patch's first changed line) and `human.patch`. A real Vul4J checkout JSON (from `Vulnerability.to_json`) uses `project` / `project_url` and `human_patch_url` instead of the CSV's `repo_slug` and `human_patch`; `normalizeInfo` maps both. The human patch may be a `*.patch`, `--patch`, or a diff built from `VUL4J/vulnerable` + `VUL4J/human_patch` + `paths.json`.
+
+The proof is different from the small Java cases: the project's own failing tests must fail on the vulnerable code and pass with the human patch. `fix-score.mjs --dry-run` runs that check for `kind=vul4j` (no hidden PoV). Three synthetic cases live under `scripts/bench/fix-cases/` (`vul4j-sqli`, `vul4j-ssrf`, `vul4j-xss`); each `run-tests.sh` uses `javac`/`java` like the `java-*` cases, and `answer.source.synthetic` is true with null CVE/repo/commit. The converter fixture under `scripts/bench/vul4j-fixture/` remains for unit tests and `--case-dir`. A scored result on a real Vul4J checkout still needs the dataset, JDKs, Maven or Gradle, and a real `--run` (this VM has no Maven, so those checkouts are not dry-run targets here). Refs #446, #475.
 
 ## What it does not prove
 

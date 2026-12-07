@@ -97,7 +97,7 @@ export async function anyHealthyProvider(fetchJson: <T>(path: string, init?: Req
   } catch { return true; }
 }
 
-const PROVIDER_NAMES: Record<string, string> = { "chatgpt-plan": "ChatGPT plan", "chatgpt-codex": "ChatGPT / Codex", openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter", deepseek: "DeepSeek", xai: "xAI", "z-ai": "Z.ai", kimi: "Kimi", qwen: "Qwen", azure: "Azure OpenAI", opencode: "OpenCode", together: "Together AI" };
+const PROVIDER_NAMES: Record<string, string> = { "chatgpt-plan": "ChatGPT plan", "chatgpt-codex": "ChatGPT / Codex", openai: "OpenAI", anthropic: "Anthropic", openrouter: "OpenRouter", deepseek: "DeepSeek", xai: "xAI", "z-ai": "Z.ai", kimi: "Kimi", qwen: "Qwen", azure: "Azure OpenAI", opencode: "OpenCode", together: "Together AI", gmi: "GMI Cloud" };
 
 export interface RejectedBanner {
   headline: string;

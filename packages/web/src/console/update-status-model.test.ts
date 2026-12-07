@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  currentVersionOf, normalizeUpdateStatus, parsePendingUpdate, updateCardView, updateCommandFor, updateFinished,
+  currentVersionOf, normalizeUpdateStatus, parsePendingUpdate, showUpdateCard, updateCardView, updateCommandFor, updateFinished,
   type InstallKind, type UpdateCardUi, type UpdateStatus,
 } from "./update-status-model";
 
@@ -60,6 +60,11 @@ describe("updateCardView", () => {
       expect(updateCommandFor(kind)).toBe(expected[kind]);
     }
     expect(updateCardView(status({ canApply: false, install: { kind: "docker", managed: false } }), idle).action).toMatchObject({ note: expect.stringContaining("recreate the container") });
+  });
+  it("shows no card at all for a source checkout, which pulls and rebuilds by hand", () => {
+    expect(showUpdateCard(status({ canApply: false, install: { kind: "source", managed: false } }), "")).toBe(false);
+    expect(showUpdateCard(status({ canApply: false, install: { kind: "docker", managed: false } }), "")).toBe(true);
+    expect(showUpdateCard(status(), "")).toBe(true);
   });
   it("surfaces a failed update next to the button so it can be retried", () => {
     expect(updateCardView(status(), { ...idle, failure: "checksum mismatch" })).toMatchObject({ failure: "checksum mismatch", action: { kind: "apply" } });

@@ -115,7 +115,7 @@ export function readMetrics(home, command) {
 }
 
 function foxguardPath() {
-  const candidates = [process.env.ZERO_FOXGUARD_PATH, join(repoRoot, "target/foxguard-bin/foxguard"), join(repoRoot, "target/release/foxguard")].filter(Boolean);
+  const candidates = [process.env.ZERO_FOXGUARD_PATH, join(repoRoot, "target/foxguard-bin/foxguard"), join(repoRoot, "packages/foxguard/target/release/foxguard")].filter(Boolean);
   return candidates.find((c) => existsSync(c));
 }
 

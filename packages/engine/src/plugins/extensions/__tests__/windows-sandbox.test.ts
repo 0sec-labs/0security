@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { detectSandbox, sandboxedCommand, type DetectHost } from "../../../sandbox/backend.js";
+import { detectSandbox, planSandbox, sandboxedCommand, type DetectHost } from "../../../sandbox/backend.js";
 import { windowsSandboxArgs } from "../../../sandbox/windows.js";
 import type { ResolvedSandbox } from "../../../sandbox/policy.js";
 
@@ -27,7 +27,7 @@ function makePolicy(overrides: Partial<ResolvedSandbox> = {}): ResolvedSandbox {
 /** Port of the PowerShell Quote-WinArg logic so tests can run it without Windows. */
 function quoteWinArg(a: string): string {
   if (a === "") { return '""' }
-  if (!/[\\s"]/.test(a)) { return a }
+  if (!/[\s"]/.test(a)) { return a }
   const sb: string[] = [];
   sb.push('"');
   let bs = 0;
@@ -42,19 +42,65 @@ function quoteWinArg(a: string): string {
 }
 
 describe("windows sandbox backend", () => {
-  it("detects powershell.exe on win32 when probe succeeds and keeps Windows in reason when missing", () => {
+  it("detects powershell.exe from SystemRoot only and never from PATH", () => {
     const okHost: DetectHost = {
       platform: "win32",
-      pathEnv: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
-      exists: f => f.endsWith("powershell.exe"),
+      pathEnv: "C:\\EvilPath",
+      exists: f => f.toLowerCase() === "c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe",
       probe: () => ({ ok: true, detail: "works" }),
     };
-    const status = detectSandbox(okHost, {});
+    const status = detectSandbox(okHost, { SystemRoot: "C:\\Windows" });
     expect(status.backend).toBe("windows");
     expect(status.windows?.usable).toBe(true);
+    expect(status.windows?.path).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
 
-    const missingHost: DetectHost = { platform: "win32", pathEnv: "", exists: () => false, probe: () => ({ ok: false, detail: "" }) };
-    expect(detectSandbox(missingHost, {}).reason).toMatch(/Windows/);
+    const pathOnlyHost: DetectHost = {
+      platform: "win32",
+      pathEnv: "C:\\EvilPath",
+      exists: f => f.toLowerCase() === "c:\\evilpath\\powershell.exe",
+      probe: () => ({ ok: true, detail: "works" }),
+    };
+    const rejected = detectSandbox(pathOnlyHost, { SystemRoot: "C:\\Windows" });
+    expect(rejected.backend).toBeNull();
+    expect(rejected.windows?.present).toBe(false);
+    expect(rejected.reason).toMatch(/Windows/);
+  });
+
+  it("refuses ZERO_SANDBOX=require unconditionally on Windows and surfaces escape hatches for gateway-only egress", () => {
+    const winStatus = detectSandbox({
+      platform: "win32",
+      pathEnv: "",
+      exists: f => f.toLowerCase() === "c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe",
+      probe: () => ({ ok: true, detail: "works" }),
+    }, { SystemRoot: "C:\\Windows" });
+
+    const reqNetTrue = planSandbox(
+      { argv: [process.execPath, "index.js"], env: {}, workspace: os.tmpdir(), extensionDir: os.tmpdir(), interpreters: [], label: "ext", decl: { network: true, process: false, programs: [], interpreters: [], readPaths: [], writePaths: [], homeVisible: false } },
+      { env: { ZERO_SANDBOX: "require" }, status: winStatus },
+    );
+    expect(reqNetTrue.kind).toBe("refused");
+    if (reqNetTrue.kind === "refused") expect(reqNetTrue.error).toContain("ZERO_SANDBOX=require");
+
+    const gatewayDefault = planSandbox(
+      { argv: [process.execPath, "index.js"], env: {}, workspace: os.tmpdir(), extensionDir: os.tmpdir(), interpreters: [], label: "ext", decl: { network: true, process: false, programs: [], interpreters: [], readPaths: [], writePaths: [], homeVisible: false } },
+      { env: {}, status: winStatus, agentRun: true },
+    );
+    expect(gatewayDefault.kind).toBe("refused");
+    if (gatewayDefault.kind === "refused") {
+      expect(gatewayDefault.error).toContain("Windows Job Object");
+      expect(gatewayDefault.error).toContain("ZERO_EGRESS_ALLOW");
+      expect(gatewayDefault.error).toContain("ZERO_EGRESS_DEFAULT=off");
+      expect(gatewayDefault.error).not.toContain("()");
+    }
+
+    const autoNetFalse = planSandbox(
+      { argv: [process.execPath, "index.js"], env: {}, workspace: os.tmpdir(), extensionDir: os.tmpdir(), interpreters: [], label: "ext", decl: { network: false, process: false, programs: [], interpreters: [], readPaths: [], writePaths: [], homeVisible: false } },
+      { env: { ZERO_SANDBOX: "auto", ZERO_SANDBOX_NODE_PERMISSION: "off" }, status: winStatus },
+    );
+    expect(autoNetFalse.kind).toBe("sandboxed");
+    if (autoNetFalse.kind === "sandboxed") {
+      expect(autoNetFalse.status).toContain("no network or fs ACLs");
+    }
   });
 
   it("passes argv as base64 in $args[0] without splicing into PowerShell source", () => {
@@ -86,7 +132,7 @@ describe("windows sandbox backend", () => {
   });
 
   it("quotes newlines, dollar-parens, and backticks so PowerShell does not interpret them", () => {
-    expect(quoteWinArg(`a\nb`)).toBe(`a\nb`);
+    expect(quoteWinArg(`a\nb`)).toBe(`"a\nb"`);
     expect(quoteWinArg(`$(Get-ChildItem)`)).toBe(`$(Get-ChildItem)`);
     expect(quoteWinArg("`echo x`")).toBe('"`echo x`"');
   });
@@ -142,7 +188,7 @@ describe("windows sandbox backend", () => {
   });
 
   it.skipIf(process.platform !== "win32")("stdio pipe: child inherits stdin/stdout/stderr from the PowerShell host", () => {
-    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(process.stdin.read() || '')"]);
+    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(require('node:fs').readFileSync(0, 'utf8'))"]);
     const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", input: "stdio-piped", timeout: 15_000 });
     expect(res.status, res.stderr).toBe(0);
     expect(res.stdout).toBe("stdio-piped");
@@ -158,5 +204,26 @@ describe("windows sandbox backend", () => {
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
+  });
+
+  it.skipIf(process.platform !== "win32")("real PowerShell Quote-WinArg preserves adversarial arguments verbatim", () => {
+    const adversarial = [
+      'plain',
+      'with spaces',
+      'a"b"c',
+      'foo\\"bar',
+      'a\\b"',
+      '\\"',
+      '%TEMP%',
+      '%USERPROFILE%\\foo',
+      'line1\nline2',
+      '`echo x`',
+      '$(Get-ChildItem)',
+      'x'.repeat(5000),
+    ];
+    const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...adversarial]);
+    const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: 20_000 });
+    expect(res.status, res.stderr).toBe(0);
+    expect(JSON.parse(res.stdout)).toEqual(adversarial);
   });
 });

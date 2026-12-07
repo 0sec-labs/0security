@@ -5,7 +5,7 @@
  *   node scripts/check-egress-inventory.mjs
  *
  * Fails when
- *  - (Rust) a Rust file under the crates folders builds an HTTP client and is not listed;
+ *  - (Rust) a Rust file under packages/foxguard/src builds an HTTP client and is not listed;
  *  - a non-test source file under packages/engine, packages/cli or packages/bench matches an outbound pattern
  *    (fetch, node:http(s) request/get, gh/curl/ssh processes, git network subcommands, sockets) and is not listed
  *    under `files` in scripts/egress-inventory.json;
@@ -33,7 +33,7 @@ export const OUTBOUND_PATTERNS = {
   scannerProcess: /\bnucleiArguments\(/,
   // A connection to a database server the operator names (enterprise/src/ha).
   database: /import\s+(?!type)[^;]*from "pg"/,
-  // An HTTP client built in the Rust crates (crates/*/src).
+  // An HTTP client built in the Foxguard crate (packages/foxguard/src).
   rustHttp: /reqwest::(?:blocking::)?(?:Client::(?:builder|new)\(|get\()/,
 };
 
@@ -66,7 +66,7 @@ function walkRust(dir, out = []) {
 }
 
 function outboundFiles(root = ROOT) {
-  const rust = existsSync(join(root, "crates")) ? readdirSync(join(root, "crates")).flatMap(crate => walkRust(join(root, "crates", crate, "src"))) : [];
+  const rust = walkRust(join(root, "packages", "foxguard", "src"));
   const rel = path => relative(root, path).split(sep).join("/");
   return [...sourceFiles(root), ...walk(join(root, "enterprise", "src")).map(rel), ...rust.map(rel)];
 }

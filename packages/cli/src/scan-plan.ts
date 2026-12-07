@@ -115,6 +115,7 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
   if (summary.skipped.walkLimit) notes.push("The folder has more files than the inventory walks; later files are not counted.");
   if (summary.skipped.unitLimit) notes.push("The entry-point limit was reached; the files after it fall into groups of other files.");
   if (summary.skipped.tooLarge.length) notes.push(`${summary.skipped.tooLarge.length} file${summary.skipped.tooLarge.length === 1 ? " is" : "s are"} too large to read and sit in groups of other files.`);
+  for (const line of summary.skipped.changedNotReviewed ?? []) notes.push(`Changed but not reviewed: ${line}`);
   if (!inventory.units.length) notes.push("No source files were found, so there is nothing to scan.");
   return {
     schemaVersion: 1, folder: options.folder, sourceFiles: summary.sourceFiles, entryPoints: summary.entryPoints, otherUnits: summary.otherUnits, byKind,

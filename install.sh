@@ -233,7 +233,7 @@ else
 fi
 
 # Install the default static analyzer (Foxguard) next to `0`, so source reviews
-# do not require Node/npm. It is built from this repository's crates/foxguard by
+# do not require Node/npm. It is built from this repository's packages/foxguard by
 # the same release workflow as `0`, published as foxguard-<platform>, and listed
 # in the same checksums.txt, so the attestation and signature checks above cover
 # it. INSTALL_FOXGUARD=0 opts out for pre-provisioned hosts. A release or mirror
@@ -265,6 +265,19 @@ if [ "${INSTALL_FOXGUARD:-1}" != "0" ] && [ -z "$fg_keep" ]; then
         chmod 755 "$fg_binary"
         mv -f "$fg_binary" "$fg_target"
         fg_binary=""
+        # A checksum proves the download is the published file, not that it can run here.
+        # Start it once; a binary this host cannot execute is removed and the install fails.
+        if ! fg_probe="$("$fg_target" --version 2>&1)"; then
+          rm -f "$fg_target" "$fg_record"
+          printf '%s\n' "0 installer: Foxguard was downloaded (checksum verified) but cannot run on this host, so it was removed:" >&2
+          printf '%s\n' "$fg_probe" | sed 's/^/  /' >&2
+          case "$fg_probe" in
+            *GLIBC*|*glibc*|*libc.so*|*"not found"*|*"No such file"*|*"cannot execute"*|*"Exec format"*)
+              printf '%s\n' "Likely cause: this system's C library is older than Foxguard needs (or it is not a glibc Linux). Foxguard supports glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Amazon Linux 2023 and later)." >&2 ;;
+          esac
+          printf '%s\n' "What to do: run the official container image (docker run ghcr.io/0sec-labs/0security:<version>), use a newer base image, or re-run with INSTALL_FOXGUARD=0 to install 0security without Foxguard. 0security itself is installed at ${INSTALL_DIR}/0security." >&2
+          exit 1
+        fi
         printf '%s\n' "$fg_expected" > "$fg_record"
         printf '%s\n' "Installed Foxguard to ${INSTALL_DIR}/foxguard (checksum verified)" >&2
       else

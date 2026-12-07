@@ -1,0 +1,54 @@
+name: "0: foxguard on macOS (advisory)"
+
+# Advisory only: this workflow is not part of `0: Main` or its `verify`, so a slow or
+# abandoned hosted macOS runner can never hold Main. Release tags still require macOS green
+# through the `rust` matrix in main.yml. Same steps and same path gating as that matrix leg
+# (scripts/ci-changed.sh `rust` key). Never pull_request_target, no secrets.
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "packages/foxguard/**"
+      - "scripts/ensure-rust.sh"
+      - "scripts/build-foxguard.sh"
+      - "scripts/bench/compare/owasp-guard.*"
+      - "scripts/bench/compare/score.mjs"
+      - "scripts/bench/compare/normalize.mjs"
+      - "scripts/bench/compare/datasets.mjs"
+      - ".github/workflows/foxguard-macos.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: foxguard-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: foxguard (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: bash scripts/ensure-rust.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/foxguard/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-${{ hashFiles('packages/foxguard/Cargo.lock', 'packages/foxguard/rust-toolchain.toml') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-
+      - name: Clippy
+        working-directory: packages/foxguard
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        working-directory: packages/foxguard
+        run: cargo test --locked

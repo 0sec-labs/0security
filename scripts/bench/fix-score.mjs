@@ -11,14 +11,15 @@
 // the answer or the solution: they stay outside the copy.
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { aggregate, parseNumstat, patternRescan, renderFixMarkdown, renderReferenceMarkdown, rescanVerdict, scoreCase, summarizeCases } from "./fix-score-lib.mjs";
 import { benchDir, defaultCli, git, isMain, isolatedEnv, run, usd } from "./lib.mjs";
+import { checkVul4jCase } from "./vul4j.mjs";
 
 const CASES = join(benchDir, "fix-cases");
 
 export function parseArgs(argv) {
-  const o = { run: false, dryRun: false, repeat: 1, budget: 0.5, totalBudget: undefined, cases: undefined, model: undefined, out: join(benchDir, "results"), cli: defaultCli, timeout: 900, referenceTable: undefined };
+  const o = { run: false, dryRun: false, repeat: 1, budget: 0.5, totalBudget: undefined, cases: undefined, caseDir: undefined, model: undefined, out: join(benchDir, "results"), cli: defaultCli, timeout: 900, referenceTable: undefined };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -28,6 +29,7 @@ export function parseArgs(argv) {
     else if (a === "--budget") o.budget = Number(next());
     else if (a === "--total-budget") o.totalBudget = Number(next());
     else if (a === "--cases") o.cases = next().split(",");
+    else if (a === "--case-dir") o.caseDir = resolve(next());
     else if (a === "--model") o.model = next();
     else if (a === "--out") o.out = resolve(next());
     else if (a === "--cli") o.cli = resolve(next());
@@ -36,6 +38,7 @@ export function parseArgs(argv) {
     else throw new Error(`unknown option ${a}`);
   }
   if (o.run === o.dryRun) throw new Error("pass exactly one of --run (spends model money) or --dry-run (free)");
+  if (o.caseDir && o.cases) throw new Error("--case-dir and --cases cannot be combined");
   if (!Number.isSafeInteger(o.repeat) || o.repeat < 1) throw new Error("--repeat must be a positive integer");
   if (!Number.isFinite(o.budget) || !(o.budget > 0)) throw new Error("--budget must be a finite positive number of USD");
   if (o.totalBudget !== undefined && (!Number.isFinite(o.totalBudget) || !(o.totalBudget > 0))) throw new Error("--total-budget must be a finite positive number of USD");
@@ -44,7 +47,14 @@ export function parseArgs(argv) {
   return o;
 }
 
-export function loadCases(only) {
+/** Load planted cases from fix-cases/, or one case folder via --case-dir (for Vul4J fixtures outside fix-cases/). */
+export function loadCases(only, caseDir) {
+  if (caseDir) {
+    if (!existsSync(join(caseDir, "answer.json"))) throw new Error(`--case-dir ${caseDir} has no answer.json`);
+    const answer = JSON.parse(readFileSync(join(caseDir, "answer.json"), "utf8"));
+    const name = answer.id || basename(caseDir);
+    return [{ name, dir: caseDir, answer }];
+  }
   const names = readdirSync(CASES, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
   for (const n of only ?? []) if (!names.includes(n)) throw new Error(`unknown case ${n} (known: ${names.join(", ")})`);
   return (only ?? names).map((name) => {
@@ -53,10 +63,12 @@ export function loadCases(only) {
   });
 }
 
-const isJava = (c) => c.answer.language === "java";
+const isVul4j = (c) => c.answer.kind === "vul4j";
+const isJava = (c) => c.answer.language === "java" && !isVul4j(c);
 
 /** The project's own test files and folders, relative to the repo: restored from the base commit before scoring. */
 function testFiles(repo, c) {
+  if (isVul4j(c)) return ["run-tests.sh"];
   if (isJava(c)) return ["run-tests.sh", "test"];
   const dir = join(repo, "test");
   return existsSync(dir) ? readdirSync(dir).filter((f) => /\.test\.[cm]?js$/.test(f)).sort().map((f) => `test/${f}`) : [];
@@ -72,10 +84,10 @@ function makeRepo(c, root) {
   return repo;
 }
 
-/** The shell-free command the project's checks run: Node cases use node --test, Java cases use their run-tests.sh. */
-const testCommand = (repo, c) => (isJava(c) ? { command: "sh", args: ["run-tests.sh"] } : { command: process.execPath, args: ["--test", ...testFiles(repo, c)] });
+/** The shell-free command the project's checks run: Node cases use node --test, Java and Vul4J cases use run-tests.sh. */
+const testCommand = (repo, c) => (isJava(c) || isVul4j(c) ? { command: "sh", args: ["run-tests.sh"] } : { command: process.execPath, args: ["--test", ...testFiles(repo, c)] });
 /** The same check as one string, for the --test option of the fix command. */
-const testCommandLine = (repo, c) => (isJava(c) ? "sh run-tests.sh" : `node --test ${testFiles(repo, c).join(" ")}`);
+const testCommandLine = (repo, c) => (isJava(c) || isVul4j(c) ? "sh run-tests.sh" : `node --test ${testFiles(repo, c).join(" ")}`);
 const runTests = (repo, c) => { const t = testCommand(repo, c); return run(t.command, t.args, { cwd: repo, timeoutSeconds: 300 }); };
 
 /** Java sources under a folder, as paths. */
@@ -119,6 +131,7 @@ export function validateCase(c) { return checkCase(c).problems; }
 
 /** Same check, with the facts behind it for the reference table. */
 export function checkCase(c) {
+  if (isVul4j(c)) return checkVul4jCase(c);
   const problems = [];
   const facts = { case: c.name, language: c.answer.language, category: c.answer.category, testsBefore: null, testsAfter: null, compilesBefore: null, compilesAfter: null, exploitBefore: null, exploitAfter: null, rescan: "n/a", problems };
   for (const f of ["answer.json", "finding.sarif", ...(isJava(c) ? ["pov/Pov.java", "repo/run-tests.sh"] : ["exploit.mjs", "repo/package.json"])]) if (!existsSync(join(c.dir, f))) problems.push(`missing ${f}`);
@@ -174,7 +187,7 @@ export function checkCase(c) {
 }
 
 function dryRun(o) {
-  const cases = loadCases(o.cases);
+  const cases = loadCases(o.cases, o.caseDir);
   let bad = 0;
   const allFacts = [];
   for (const c of cases) {
@@ -191,7 +204,10 @@ function dryRun(o) {
     console.log(`wrote ${o.referenceTable}`);
   }
   if (bad) { console.error(`\n${bad} problem(s)`); process.exit(1); }
-  console.log("\ndry run passed: every case fails its exploit check before the fix and passes it with the reference fix. No model was called.");
+  const vul4jOnly = cases.length > 0 && cases.every((c) => isVul4j(c));
+  console.log(vul4jOnly
+    ? "\ndry run passed: every Vul4J case fails its proof tests before human.patch and passes after. No model was called."
+    : "\ndry run passed: every case fails its exploit check before the fix and passes it with the reference fix. No model was called.");
 }
 
 function fixOne(c, repeatIndex, o) {
@@ -269,7 +285,7 @@ export function runCasesWithBudget(cases, o, fix = fixOne, log = console.log) {
 }
 
 function realRun(o) {
-  const cases = loadCases(o.cases);
+  const cases = loadCases(o.cases, o.caseDir);
   const problems = cases.flatMap((c) => validateCase(c).map((p) => `${c.name}: ${p}`));
   if (problems.length) throw new Error(`cases are invalid, run --dry-run:\n${problems.join("\n")}`);
   if (!existsSync(o.cli)) throw new Error(`${o.cli} not found: build it with pnpm --filter @0/engine build && pnpm --filter @0/cli build`);
@@ -279,7 +295,7 @@ function realRun(o) {
 
 if (isMain(import.meta.url)) {
   let o;
-  try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`${e.message}\nusage: node scripts/bench/fix-score.mjs (--run | --dry-run) [--repeat N] [--budget USD] [--total-budget USD] [--cases a,b] [--model id] [--out dir]`); process.exit(2); }
+  try { o = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`${e.message}\nusage: node scripts/bench/fix-score.mjs (--run | --dry-run) [--repeat N] [--budget USD] [--total-budget USD] [--cases a,b] [--case-dir dir] [--model id] [--out dir]`); process.exit(2); }
   try {
     if (o.dryRun) dryRun(o);
     else {

@@ -26,6 +26,13 @@ describe("SARIF import", () => {
     } finally { db.close(); }
   });
 
+  it("records the source file and tools on the stored report without changing the target", () => {
+    const prepared = prepareSarifImport(sarif([result("r", "a.ts", 1)]), { sourceFile: "results.sarif" });
+    expect(prepared.report.target).toBe("sarif:foxguard");
+    expect(prepared.report.importedFrom).toEqual({ kind: "sarif", file: "results.sarif", tools: ["foxguard"] });
+    expect(prepareSarifImport(sarif([result("r", "a.ts", 1)])).report.importedFrom).toEqual({ kind: "sarif", tools: ["foxguard"] });
+  });
+
   it("importing the same file twice leaves the same findings", () => {
     const dbPath = database();
     const text = sarif([result("r", "a.ts", 1), result("r", "a.ts", 2)]);

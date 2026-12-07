@@ -72,6 +72,9 @@ export function windowsSandboxArgs(
     "  public static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);",
     "  [DllImport(\"kernel32.dll\", CharSet = CharSet.Unicode, SetLastError = true)]",
     "  public static extern bool CreateProcessW(string lpApplicationName, StringBuilder lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory, ref STARTUPINFOW lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);",
+    "  public static bool StartSuspended(StringBuilder cmd, string cwd, ref STARTUPINFOW si, out PROCESS_INFORMATION pi) {",
+    "    return CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, true, 0x4, IntPtr.Zero, string.IsNullOrEmpty(cwd) ? null : cwd, ref si, out pi);",
+    "  }",
     "  [DllImport(\"kernel32.dll\", SetLastError = true)]",
     "  public static extern uint ResumeThread(IntPtr hThread);",
     "  [DllImport(\"kernel32.dll\", SetLastError = true)]",
@@ -120,7 +123,7 @@ export function windowsSandboxArgs(
     "$si.hStdError = [ZeroJob]::GetStdHandle(-12)",
     "$pi = New-Object ZeroJob+PROCESS_INFORMATION",
     "$sbCmd = New-Object System.Text.StringBuilder($cmdLine)",
-    "$started = [ZeroJob]::CreateProcessW($null, $sbCmd, [IntPtr]::Zero, [IntPtr]::Zero, $true, [uint32]0x4, [IntPtr]::Zero, $cwd, [ref]$si, [ref]$pi)",
+    "$started = [ZeroJob]::StartSuspended($sbCmd, $cwd, [ref]$si, [ref]$pi)",
     "if (-not $started) { [void][ZeroJob]::CloseHandle($job); exit 1 }",
     "$assigned = [ZeroJob]::AssignProcessToJobObject($job, $pi.hProcess)",
     "if (-not $assigned) { [void][ZeroJob]::TerminateProcess($pi.hProcess, 1); [void][ZeroJob]::CloseHandle($pi.hThread); [void][ZeroJob]::CloseHandle($pi.hProcess); [void][ZeroJob]::CloseHandle($job); exit 1 }",
@@ -132,8 +135,7 @@ export function windowsSandboxArgs(
     "[void][ZeroJob]::CloseHandle($pi.hThread)",
     "[void][ZeroJob]::CloseHandle($pi.hProcess)",
     "[void][ZeroJob]::CloseHandle($job)",
-    "$safeExit = if ($exitCode -band [uint32]0x80000000) { [int]([uint32]$exitCode - 0x80000000) - 2147483648 } else { [int]$exitCode }",
-    "[Environment]::Exit($safeExit)",
+    "[Environment]::Exit([BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$exitCode), 0))",
   ].join("\n");
 
   return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64, scratchB64, cwdB64];

@@ -40,7 +40,7 @@ function renderFinding(f: Finding, i: number, deploymentNote?: string): string {
   </article>`;
 }
 export function formatHtml(report: ReportWithOverview): string {
-  const e = escapeHtml, sorted = orderByScope(report.findings, compareFindingsByBusinessContext), target = targetLabel(report.target);
+  const e = escapeHtml, sorted = orderByScope(report.findings, compareFindingsByBusinessContext), target = targetLabel(report.target, report.importedFrom);
   // Keep human-provided target text available without exposing local checkout paths.
   const targetReference = report.target.startsWith("/") || report.target.startsWith("\\") || /^(?:[a-z]:|https?:\/\/)/i.test(report.target) ? target : report.target;
   // Escape '<' so source evidence cannot terminate the inert JSON script element.

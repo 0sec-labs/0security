@@ -61,6 +61,21 @@ test("the ci init Action pin must be the commit of its release tag, and pinActio
   assert.throws(() => pinAction(root, "0.99.0"), /not found/);
 });
 
+test("the ci init Action pin may trail the CLI by one release but not two", () => {
+  const root = fixture("0.38.0", "x\n");
+  const vcs = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  mkdirSync(join(root, "packages/cli/src/commands"), { recursive: true });
+  const pin = join(root, "packages/cli/src/commands/ci-init-pin.ts");
+  writeFileSync(pin, `export const ACTION_PIN = {\n  version: "0.36.0",\n  sha: "${"a".repeat(40)}",\n} as const;\n`);
+  vcs("init", "-q"); vcs("add", "."); vcs("commit", "-q", "-m", "one"); vcs("tag", "-a", "v0.36.0", "-m", "v0.36.0");
+  pinAction(root, "0.36.0");
+  vcs("commit", "-qam", "two"); vcs("tag", "-a", "v0.37.0", "-m", "v0.37.0");
+  // CLI 0.38.0 is being released: the previous release is 0.37.0, and a pin of 0.36.0 is two releases old.
+  assert.match(findStaleActionPin(root)[0], /pin v0\.36\.0 lags the previous release v0\.37\.0/);
+  pinAction(root, "0.37.0");
+  assert.deepEqual(findStaleActionPin(root), []);
+});
+
 test("the packaged Bitbucket Pipe files are pinned too: image tag, Dockerfile ARG and the guide's CLI version", () => {
   const text = "image: ghcr.io/0sec-labs/0security-pipe:0.45.0\n# docker build -t 0security-pipe:0.45.0 .\nFROM debian\nARG VERSION=0.45.0\nThe image installs CLI 0.45.0 from its release.\n";
   assert.equal(rewrite(text, "0.47.0"), text.replaceAll("0.45.0", "0.47.0"));

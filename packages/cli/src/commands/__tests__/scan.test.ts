@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyticsPipeline } from "@0/engine";
-import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
+import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
 import { UsageError } from "../output.js";
 import { ConsoleGateway } from "../../web/console-gateway.js";
 import { loadSession } from "../../state/session-store.js";
@@ -705,7 +705,7 @@ describe("scan_finished telemetry", () => {
     const { deps } = fakes(finishedSnapshot());
     deps.changedFiles = vi.fn().mockResolvedValueOnce(new Set()).mockResolvedValueOnce(new Set([" M lib/insecurity.ts"]));
     await runScan(folder(), options(), deps);
-    expect(calls(spy)).toMatchObject([{ outcome: "failed", findingCount: 1 }]);
+    expect(calls(spy)).toMatchObject([{ outcome: "failed", failureCause: "target_changed", findingCount: 1 }]);
     spy.mockRestore();
   });
 
@@ -729,7 +729,7 @@ describe("scan_finished telemetry", () => {
     spy.mockRestore();
   });
 
-  it("maps an outcome to one of the four labels, or to none when no scan ran", () => {
+  it("maps an outcome to one of the five labels, or to none when no scan ran", () => {
     const base = { target: "t", roots: [], threadId: "t1", startedAt: "", completedAt: "", budgetUsd: 1, budgetExhausted: false, failed: false } as never;
     const run = (over: Record<string, unknown>, extra: Partial<{ started: boolean; errored: boolean }> = {}) => ({ started: false, errored: false, findings: 0, outcome: { ...(base as object), ...over } as never, ...extra });
     expect(scanOutcomeLabel(run({}), "folder")).toBe("completed");
@@ -746,6 +746,76 @@ describe("scan_finished telemetry", () => {
     expect(scanOutcomeLabel({ started: true, errored: true, findings: 0 }, "folder")).toBe("failed");
     expect(scanOutcomeLabel({ started: false, errored: true, findings: 0 }, "folder")).toBeUndefined();
     expect(scanOutcomeLabel({ started: false, errored: false, findings: 0 }, "folder")).toBeUndefined();
+  });
+
+  it("reports a run that stopped for want of a model as not_configured, and any other stop as failed", () => {
+    const base = { target: "t", roots: [], threadId: "t1", startedAt: "", completedAt: "", budgetUsd: 1, budgetExhausted: false, failed: true } as never;
+    const failedWith = (cause: string) => ({ started: true, errored: false, findings: 0, outcome: { ...(base as object), failure: { cause, message: "m" } } as never });
+    const thrownWith = (cause: string | undefined) => ({ started: true, errored: true, findings: 0, ...(cause !== undefined ? { cause } : {}) });
+    // Onboarding friction: no provider, no key, or credentials the provider rejected.
+    for (const cause of ["no_model", "provider_auth"]) {
+      expect(scanOutcomeLabel(failedWith(cause), "folder")).toBe("not_configured");
+      expect(scanOutcomeLabel(thrownWith(cause), "folder")).toBe("not_configured");
+    }
+    // Everything else that stopped a scan is a real failure and keeps its cause.
+    for (const cause of ["provider_connection", "provider_timeout", "provider_rate_limit", "provider_server", "provider_quota", "provider_invalid_request", "provider_refusal", "host_session", "console_lost", "console_crashed", "target_changed", "unknown"]) {
+      expect(scanOutcomeLabel(failedWith(cause), "folder")).toBe("failed");
+      expect(scanOutcomeLabel(thrownWith(cause), "folder")).toBe("failed");
+    }
+    expect(scanOutcomeLabel(thrownWith(undefined), "folder")).toBe("failed");
+    // A run that never started is still not a scan run, whatever the cause.
+    expect(scanOutcomeLabel({ started: false, errored: true, findings: 0, cause: "no_model" }, "folder")).toBeUndefined();
+    expect(scanFailureCauseOf(failedWith("no_model"))).toBe("no_model");
+    expect(scanFailureCauseOf(thrownWith("provider_server"))).toBe("provider_server");
+    expect(scanFailureCauseOf({ started: true, errored: false, findings: 0 })).toBeUndefined();
+  });
+
+  it("reads a thrown error into a fixed cause label, with the real wording the runtime uses", () => {
+    const cases: Array<[string, string]> = [
+      ["No provider credential found. Run `0security models connect` to see providers, or set one of:\n  export OPENAI_API_KEY=...", "no_model"],
+      ["RuntimeConfig.provider=openai has no configured credentials", "no_model"],
+      ["No model is configured. Choose a model with --model.", "no_model"],
+      ["OpenAI API error: 401 Incorrect API key provided", "provider_auth"],
+      ["Anthropic API error: 403 forbidden: invalid x-api-key", "provider_auth"],
+      ["OpenAI API error: 429 rate limit reached for requests", "provider_rate_limit"],
+      ["OpenAI API error: 503 service unavailable", "provider_server"],
+      ["fetch failed: ECONNRESET", "provider_connection"],
+      ["The model provider rejected the request: insufficient_quota", "provider_quota"],
+      ["something nobody has classified", "unknown"],
+    ];
+    for (const [text, cause] of cases) expect(scanCauseOfError(new Error(text))).toBe(cause);
+    expect(scanCauseOfError("a plain string, not an Error")).toBe("unknown");
+    expect(scanCauseOfError(undefined)).toBe("unknown");
+  });
+
+  it("a scan that stops for want of a credential sends not_configured with its cause, and nothing from the error text", async () => {
+    const spy = finished();
+    const { deps, client } = fakes(finishedSnapshot());
+    client.request.mockImplementation(async (method: string) => {
+      if (method === "POST") throw new Error("No provider credential found. Run `0security models connect`, or set one of:\n  export OPENAI_API_KEY=sk-live-secret-value-1234567890");
+      return { snapshot: finishedSnapshot() };
+    });
+    await runScan(folder(), options({ provider: "openai", model: "gpt-4o" }), deps);
+    const sent = calls(spy);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ outcome: "not_configured", failureCause: "no_model", findingCount: 0, provider: "openai" });
+    expect(JSON.stringify(sent[0])).not.toContain("sk-live");
+    expect(JSON.stringify(sent[0])).not.toContain("connect");
+    process.exitCode = 0;
+    spy.mockRestore();
+  });
+
+  it("a scan that is rejected for a reason that is not setup is still a failure, with its cause", async () => {
+    const spy = finished();
+    const { deps, client } = fakes(finishedSnapshot());
+    client.request.mockImplementation(async (method: string) => {
+      if (method === "POST") throw new Error("OpenAI API error: 503 service unavailable");
+      return { snapshot: finishedSnapshot() };
+    });
+    await runScan(folder(), options({ provider: "openai", model: "gpt-4o" }), deps);
+    expect(calls(spy)).toMatchObject([{ outcome: "failed", failureCause: "provider_server", provider: "openai" }]);
+    process.exitCode = 0;
+    spy.mockRestore();
   });
 
   it("reads the provider from the flag, the environment or the model prefix, and falls back to other", () => {
