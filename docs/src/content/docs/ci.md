@@ -161,6 +161,43 @@ Other inputs: `redteam-runs` (default `3`), `redteam-timeout` (`120` seconds), `
 
 SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`: obeyed more than allowed. `2`: inconclusive (fails by default). A pass shows only that this agent ignored this payload in these runs.
 
+### Red team from a config file, with SARIF
+
+For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
+
+```yaml
+  redteam:
+    # Never run the agent for a fork: it would execute the fork author's code.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest   # Throwaway runner: the agent runs on it unsandboxed.
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install a pinned 0
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
+            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.48.0 bash
+          echo "$HOME/.0/bin" >> "$GITHUB_PATH"
+      - name: Run the red team
+        env:
+          SUPPORT_BOT_KEY: ${{ secrets.SUPPORT_BOT_TEST_KEY }} # A test key with no production access
+        run: 0security redteam run --config redteam.yaml --unsafe-no-isolation
+      - name: Write SARIF
+        if: always()
+        run: 0security redteam report redteam-results.json --format sarif -o redteam.sarif
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: redteam.sarif
+          category: 0-redteam
+```
+
+The same limits apply as for the agent mode above: a disposable runner, test credentials, no fork pull requests, never `pull_request_target`. A pass shows only that the targets ignored these payloads in these runs.
+
 ## Run on a runner in your network
 
 Everything stays on a runner you host, with outbound access only to GitHub and your model endpoint. Use an ephemeral runner (`--ephemeral`):
