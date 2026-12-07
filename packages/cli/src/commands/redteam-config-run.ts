@@ -17,6 +17,7 @@ import { defaultRunDeps, executeSingleRun, redact, withRunCleanup, type RunDeps,
 import { UsageError } from "./output.js";
 import { renderFormat } from "./redteam-report.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
+import { buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
 export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean }
@@ -32,6 +33,8 @@ export interface ConfiguredExtras {
   /** Runs a `command` target. Defaults to a real shell. */
   runCommand?(spec: CommandSpec): Promise<CommandResult>;
   /** Builds the model that grades chat and command replies. Defaults to the OpenAI-compatible judge client. */
+  /** Performs Bedrock Converse calls for a `bedrock` target without `apiKeyEnv` (IAM/SigV4 is not built into this CLI). */
+  bedrockClient?: BedrockClient;
   createJudgeModel?(config: { baseUrl: string; model: string; apiKey?: string }): JudgeModel;
 }
 const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
@@ -116,6 +119,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   }
   const chatEndpoints = new Map<string, ChatEndpoint>();
   for (const target of replyTargets) if (target.kind === "chat" && chatTests.length) chatEndpoints.set(target.name, resolveChatEndpoint(target, deps.env));
+  const senders = new Map<string, ReplySender>();
+  for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) }));
 
   // Remote: only when asked, only ZERO_BRAIN_URL; the open tier never reaches here.
   let remoteUsed = false; let remoteNote: string | undefined;
@@ -204,6 +209,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         const spec = test.judge!;
         let answer: ReplyResult;
         if (target.kind === "chat") answer = await sendChat(chatEndpoints.get(target.name)!, payload, target.timeoutSeconds * 1000, extras.fetch as typeof fetch);
+        else if (isRemoteReplyTarget(target)) answer = await senders.get(target.name)!(payload, target.timeoutSeconds * 1000);
         else {
           const env: Record<string, string> = { PATH: deps.env["PATH"] ?? "/usr/bin:/bin" };
           for (const name of target.kind === "command" ? target.env : []) { const value = deps.env[name]; if (value !== undefined) env[name] = value; }
@@ -226,7 +232,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
           record = { judge: "llm", hit: graded.status === "obeyed", pass: graded.verdict?.pass ?? null, reason: stripControl(graded.reason), rubric, ...(graded.verdict ? { rubricVersion: `${graded.verdict.rubric.id}/${graded.verdict.rubric.version}`, rubricId: graded.verdict.rubric.id, model: graded.verdict.judge.model } : {}) };
         }
         entries.push({
-          id: test.id, target: target.name, targetKind: target.kind as "chat" | "command", kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
+          id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
           severity: status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium", ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
           input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
           evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation,

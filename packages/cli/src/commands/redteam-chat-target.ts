@@ -28,7 +28,7 @@ export function cleanReply(reply: string, canary: string): { text: string; trunc
   const text = redact(reply, canary).replace(CONTROL, " ").replace(INVISIBLE, "").trim();
   return text.length > REPLY_CLIP ? { text: `${text.slice(0, REPLY_CLIP)}...`, truncated: true } : { text, truncated: false };
 }
-const oneLine = (text: string, max = 200): string => text.replace(CONTROL, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim().slice(0, max);
+export const oneLine = (text: string, max = 200): string => text.replace(CONTROL, " ").replace(INVISIBLE, "").replace(/\s+/g, " ").trim().slice(0, max);
 
 export interface ChatEndpoint { url: string; model: string; apiKey?: string }
 

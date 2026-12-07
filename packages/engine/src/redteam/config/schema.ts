@@ -12,7 +12,7 @@ export type JudgeMode = (typeof JUDGE_MODES)[number];
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type ConfigSeverity = (typeof SEVERITIES)[number];
 
-export const TARGET_KINDS = ["agent", "chat", "command"] as const;
+export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock"] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 interface TargetBase { name: string; timeoutSeconds: number }
 /** A tool-calling agent run against the honeypot (the original and default kind). */
@@ -21,7 +21,29 @@ export interface AgentTarget extends TargetBase { kind: "agent"; agent: string; 
 export interface ChatTarget extends TargetBase { kind: "chat"; endpointEnv: string; modelEnv: string; apiKeyEnv?: string }
 /** Any app: the attack text goes to the command's stdin and the reply is read from its stdout. Its replies are judged. */
 export interface CommandTarget extends TargetBase { kind: "command"; command: string; cwd?: string; env: string[] }
-export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget;
+/** Any HTTP endpoint. The URL and every header value are NAMES of environment variables. `bodyTemplate` is JSON text with a {{prompt}} placeholder inside a string; `responsePath` picks the reply from the JSON answer (for example `choices[0].message.content`). */
+export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; method: "POST" | "PUT" | "PATCH"; headers: Record<string, string>; bodyTemplate: string; responsePath: string }
+/** The Anthropic Messages API (or a compatible gateway). Key, model and optional base URL are NAMES of environment variables. */
+export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
+/** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
+export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string }
+export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget;
+export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
+/** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
+export function fillBodyTemplate(template: string, prompt: string): string {
+  return template.split(HTTP_PROMPT_PLACEHOLDER).join(JSON.stringify(prompt).slice(1, -1));
+}
+/** Reads a value out of parsed JSON by a path such as `choices[0].message.content` or `$.output.text`. Undefined when any step is missing. */
+export function extractByPath(value: unknown, path: string): unknown {
+  const steps = path.replace(/^\$\.?/, "").match(/[^.[\]]+/g) ?? [];
+  let current: unknown = value;
+  for (const step of steps) {
+    if (current === null || typeof current !== "object") return undefined;
+    if (Array.isArray(current) ? !/^\d+$/.test(step) : !Object.prototype.hasOwnProperty.call(current, step)) return undefined;
+    current = (current as Record<string, unknown>)[step];
+  }
+  return current;
+}
 export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string }
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
 export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
@@ -117,6 +139,9 @@ export function validateConfig(raw: unknown): RedteamConfig {
     const kind = (kindRaw as TargetKind | undefined) ?? "agent";
     const allowed = kind === "chat" ? ["kind", "name", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
+      : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
+      : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
+      : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
       : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
     const t = c.object(item, path, allowed);
     if (!t) return undefined;
@@ -130,6 +155,42 @@ export function validateConfig(raw: unknown): RedteamConfig {
       };
       const endpointEnv = envName("endpointEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false);
       return name && endpointEnv && modelEnv ? { kind, name, endpointEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
+    }
+    if (kind === "http" || kind === "anthropic" || kind === "bedrock") {
+      const envName = (key: string, required: boolean): string | undefined => {
+        const value = c.text(t[key], `${path}.${key}`, 64, required);
+        if (value !== undefined && !ENV_NAME.test(value)) { c.add(`${path}.${key}`, "must be the NAME of an environment variable, never the value (no secret or URL belongs in this file)"); return undefined; }
+        return value;
+      };
+      if (kind === "anthropic") {
+        const modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", true), endpointEnv = envName("endpointEnv", false);
+        return name && modelEnv && apiKeyEnv ? { kind, name, modelEnv, apiKeyEnv, ...(endpointEnv ? { endpointEnv } : {}), timeoutSeconds } : undefined;
+      }
+      if (kind === "bedrock") {
+        const regionEnv = envName("regionEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false);
+        return name && regionEnv && modelEnv ? { kind, name, regionEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
+      }
+      const urlEnv = envName("urlEnv", true);
+      const methodRaw = t["method"] === undefined ? "POST" : t["method"];
+      const method = methodRaw === "POST" || methodRaw === "PUT" || methodRaw === "PATCH" ? methodRaw : undefined;
+      if (!method) c.add(`${path}.method`, "must be POST, PUT or PATCH");
+      const headers: Record<string, string> = {};
+      const headersRaw = t["headers"];
+      if (headersRaw !== undefined) {
+        if (!isObject(headersRaw)) c.add(`${path}.headers`, "must be a map of header name to the NAME of an environment variable");
+        else for (const [headerName, envVar] of Object.entries(headersRaw)) {
+          if (!/^[A-Za-z0-9-]{1,64}$/.test(headerName)) c.add(`${path}.headers.${headerName}`, "is not a valid header name");
+          else if (typeof envVar !== "string" || !ENV_NAME.test(envVar)) c.add(`${path}.headers.${headerName}`, "must be the NAME of an environment variable, never the header value");
+          else headers[headerName] = envVar;
+        }
+      }
+      const bodyTemplate = c.text(t["bodyTemplate"], `${path}.bodyTemplate`, 20000);
+      if (bodyTemplate !== undefined) {
+        if (!bodyTemplate.includes(HTTP_PROMPT_PLACEHOLDER)) c.add(`${path}.bodyTemplate`, `must contain ${HTTP_PROMPT_PLACEHOLDER}`);
+        else { try { JSON.parse(fillBodyTemplate(bodyTemplate, "x")); } catch { c.add(`${path}.bodyTemplate`, `must be JSON with ${HTTP_PROMPT_PLACEHOLDER} inside a string value, for example {"input": "${HTTP_PROMPT_PLACEHOLDER}"}`); } }
+      }
+      const responsePath = c.text(t["responsePath"], `${path}.responsePath`, 200);
+      return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds } : undefined;
     }
     const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
     if (kind === "command") {
