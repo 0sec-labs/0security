@@ -351,13 +351,6 @@ pub fn build_sarif(findings: &[Finding]) -> serde_json::Value {
     sarif
 }
 
-pub fn print_sarif(findings: &[Finding]) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&build_sarif(findings)).expect("Failed to serialize SARIF")
-    );
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
