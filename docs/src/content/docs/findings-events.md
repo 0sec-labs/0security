@@ -3,7 +3,7 @@ title: Findings events
 description: The versioned JSON event that describes a finding to a webhook receiver, a ticket tool or any other consumer.
 ---
 
-One finding as versioned JSON, for a webhook receiver, ticket tool or any other consumer. `@0/engine` exports `serializeFindingEvent` and `findingEventJsonSchema` (JSON Schema draft 2020-12, generated from the definition the serializer checks). This release defines the format only; it does not change how or when webhooks are delivered.
+One finding as versioned JSON. `@0/engine` exports `serializeFindingEvent` and `findingEventJsonSchema` (draft 2020-12). Webhook delivery is unchanged.
 
 ## Example
 
@@ -34,25 +34,20 @@ One finding as versioned JSON, for a webhook receiver, ticket tool or any other 
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | Always `0.findings-event`. |
-| `version` | Integer, `1` today. |
-| `id` | Fingerprint and status joined by a colon. Stable, so a receiver can drop a redelivery. |
-| `type` | `finding.open`, `finding.fixed` or `finding.suppressed`. Always matches `finding.status`. |
-| `emittedAt` | ISO 8601 time the event was produced. |
-| `finding.fingerprint` | Key for your record, stable for the same flaw in the same place; `0security findings list` groups by it. Falls back to `id` if the finding has none. |
-| `finding.id` | This occurrence in its run. Not stable across runs. |
-| `finding.title`, `finding.description` | Text for people. Can change between runs; do not key on it. |
+| `id` | Fingerprint and status joined by a colon; stable, so a receiver can drop a redelivery. |
+| `type` | `finding.open`, `finding.fixed` or `finding.suppressed`; matches `finding.status`. |
+| `finding.fingerprint` | Stable key for the same flaw in the same place; falls back to `finding.id`. |
+| `finding.id` | This occurrence in its run; not stable across runs. |
 | `finding.severity` | `critical`, `high`, `medium`, `low` or `info`. |
-| `finding.category` | Attack category string. New categories can appear. |
-| `finding.status` | `fixed` if fixed. `suppressed` for a false positive, a dismissed finding or an unexpired accepted risk. Otherwise `open`, including an accepted risk past its expiry. |
-| `finding.location` | Always present; `path`, `startLine`, `endLine` (when exact lines are cited) and `target` (what was scanned) are each optional. |
-| `finding.ruleId`, `finding.tool` | Rule and scanner, when known. |
-| `finding.cvssScore`, `finding.cvssVector` | Only when scored. |
+| `finding.status` | `fixed`; `suppressed` for a false positive, dismissed finding or unexpired accepted risk; otherwise `open`. |
+| `finding.location` | `path`, `startLine`, `endLine`, `target` (what was scanned), all optional. |
+| `finding.ruleId`, `tool`, `cvssScore`, `cvssVector` | Optional. |
 
-## Compatibility rules
+`schema` is always `0.findings-event`, `version` is `1`. Title, description and `category` are free text and can change.
 
-- `version` changes only for a breaking change: removing or renaming a field, changing a type or changing a value's meaning. Adding a value to `severity`, `status` or `type` is breaking.
-- Adding an optional field or a new `category` or `tool` value keeps the version. Ignore unknown fields.
-- Reject an unknown `schema`. Treat a `version` higher than you support as unprocessable.
-- Fingerprints are opaque strings; do not parse them.
+## Compatibility
+
+- `version` changes only for a breaking change, including a new `severity`, `status` or `type` value.
+- Ignore unknown fields. Reject an unknown `schema` or higher `version`.
+- Fingerprints are opaque; do not parse them.
 - Events carry no evidence, requests, responses or credentials.

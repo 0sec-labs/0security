@@ -3,25 +3,13 @@ title: Reference deployment on AWS
 description: Run the console on one EC2 instance built from source, with usage metrics off, single sign-on and an audit trail, and tear it down again.
 ---
 
-A single-node console on EC2 that makes no outbound calls except to your model endpoint. You build the image from source, sign in through OIDC and check the audit log. One command removes everything.
-
 :::caution[Not run on AWS]
-Written from the repository and compose files. The Terraform has not been applied, the image has not been built on EC2 and sign-in has not run against a real identity provider on AWS. Try it in a scratch account and expect to adjust names and sizes. The [Azure and AWS guide](/self-hosting/) covers backups, restores and upgrades.
+The Terraform has not been applied, the image has not been built on EC2 and OIDC has not run against a real provider there. Try it in a scratch account. Backups and upgrades: [self-hosting](/self-hosting/).
 :::
 
-## What you get
+Single EC2 instance with a gp3 data volume at `/data`, an image built from a pinned release tag, Caddy HTTPS, OIDC sign-in and `DO_NOT_TRACK=1`. The only outbound calls are your model endpoint and identity provider. For a true air gap, firewall the network. See [Data flow](/data-flow/).
 
-- One EC2 instance with a gp3 data volume at `/data`.
-- An image built on the instance from a pinned release tag. With no build secrets it contains no telemetry keys.
-- `DO_NOT_TRACK=1`: turns off telemetry, crash reports, the update check and model and price lookups. For a true air gap, firewall the network. See [Data flow](/data-flow/).
-- Caddy for HTTPS, or an SSH tunnel with no public port.
-- OIDC sign-in, recorded in the audit log.
-
-## Before you start
-
-You need an AWS account, Terraform 1.6 or newer, a DNS name, an OIDC client, and a model: an in-network gateway or a provider key in Parameter Store.
-
-Register this callback URL with your identity provider, with your own name:
+Needs Terraform 1.6+, a DNS name, an OIDC client and a model (an in-network gateway or a provider key). Register this callback with your identity provider:
 
 ```text
 https://zero.example.com/api/team/auth/callback
@@ -29,7 +17,7 @@ https://zero.example.com/api/team/auth/callback
 
 ## Create the infrastructure
 
-Uses the default VPC. Save as `main.tf`, set the variables, run `terraform apply`.
+Default VPC. Save as `main.tf`, then `terraform apply`.
 
 ```hcl
 variable "region" { default = "eu-central-1" }
@@ -147,7 +135,7 @@ Point a DNS record at `public_ip`.
 
 ## Store the secrets
 
-Create these before the instance starts. Parameter names become environment variable names.
+Create before the instance starts. Parameter names become environment variables. Use your provider's key variable ([Models](/models/)).
 
 ```bash
 aws ssm put-parameter --name /zero/ZERO_ACCESS_TOKEN --type SecureString --value "$(openssl rand -base64 32)"
@@ -155,11 +143,9 @@ aws ssm put-parameter --name /zero/ZERO_TEAM_OIDC_SECRET --type SecureString --v
 aws ssm put-parameter --name /zero/OPENAI_API_KEY --type SecureString --value "<model key>"
 ```
 
-Use the key variable of your model provider. See [Models](/models/).
-
 ## Start the console on the instance
 
-Save as `cloud-init.sh` next to `main.tf`. It formats the data volume, builds the image and starts the console.
+Save as `cloud-init.sh` next to `main.tf`.
 
 ```bash
 #!/bin/bash
@@ -225,7 +211,7 @@ EOF
 docker compose --profile proxy up -d
 ```
 
-Edit the issuer, client ID and subject in `/data/team.json`, then run `docker compose restart zero` from `/opt/zero`. The instance needs outbound access to your identity provider. Check that the console is ready:
+Set the issuer, client ID and subject in `/data/team.json`, then `docker compose restart zero` in `/opt/zero`. Check:
 
 ```bash
 curl -fsS http://127.0.0.1:48123/readyz
@@ -233,7 +219,7 @@ curl -fsS http://127.0.0.1:48123/readyz
 
 ## Reach the console without DNS
 
-Close ports 80 and 443, leave `ZERO_PUBLIC_URL` unset and tunnel. OIDC needs the public URL, so only the access token works this way.
+Close ports 80 and 443, leave `ZERO_PUBLIC_URL` unset and tunnel. OIDC needs the public URL, so only the access token works.
 
 ```bash
 ssh -L 48123:127.0.0.1:48123 ubuntu@<public_ip>
@@ -241,37 +227,21 @@ ssh -L 48123:127.0.0.1:48123 ubuntu@<public_ip>
 
 Open `http://127.0.0.1:48123`.
 
-## Check that usage metrics are off
+## Verify
 
-The analytics log records every payload that leaves, so it stays empty.
+Run from `/opt/zero`. Metrics off (the analytics log stays empty), then sign in and read the audit log:
 
 ```bash
 docker compose exec zero printenv DO_NOT_TRACK
 docker compose exec zero sh -c 'ls -l /data/.0/analytics-sent.log 2>/dev/null || echo no analytics log'
-```
-
-Also watch the instance's outbound connections during a scan: only your model endpoint and, at sign-in, your identity provider.
-
-## Check that sign-in is in the audit log
-
-Sign in in a browser, then:
-
-```bash
 docker compose exec zero node /app/dist/0.js config audit-export --type access --since 1h
 ```
 
-`audit-export` needs a license with the `audit-export` feature. Without one, use the console's Audit log page or `0security config audit-log --q access`.
-
-| Event | Action | Detail |
-|---|---|---|
-| Sign-in | `access.login` | `kind` is `sso`, plus member ID and role |
-| Refused | `access.login_failed` | outcome `denied`, reason `not_a_member` or `verification_failed` |
-
-No token, code or cookie appears in either event. To forward the log, see [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
+`audit-export` needs the `audit-export` license feature. Without it, use the console's Audit log page. Events: `access.login` (`kind` `sso`) and `access.login_failed` (reason `not_a_member` or `verification_failed`). Neither records tokens or cookies. Forward them with [Send the audit log to a SIEM](/server-mode/#send-the-audit-log-to-a-siem).
 
 ## Remove everything
 
-This deletes the data volume. Export first, then copy `/data/audit-final.ndjson` and any backup off the instance:
+Deletes the data volume. Export first and copy `/data/audit-final.ndjson` off the instance:
 
 ```bash
 docker compose exec zero node /app/dist/0.js config audit-export --since 365d -o /data/audit-final.ndjson
@@ -280,10 +250,3 @@ aws ssm delete-parameters --names /zero/ZERO_ACCESS_TOKEN /zero/ZERO_TEAM_OIDC_S
 ```
 
 Remove the DNS record yourself.
-
-## What is not verified
-
-- Terraform passes `validate` and `fmt -check` and the start script passes `bash -n`; neither has run against AWS.
-- Build time on `t3.xlarge` is not measured.
-- The OIDC flow is tested with a stub provider, not a real one behind Caddy on EC2.
-- The `analytics-sent.log` check does not replace a network-level check.

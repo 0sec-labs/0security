@@ -7,27 +7,13 @@ description: Explicit Maven/JDK verification with a pinned container image, offl
 0security findings fix <finding-id> --repo ./project --sandbox-profile java
 ```
 
-This runs the repository's build scripts in a container. The profile uses official Maven 3.9.11 with Eclipse Temurin 21, pinned by digest (`docker.io/library/maven@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237`, Linux amd64 and arm64):
+Runs in a container (Maven 3.9.11, Temurin 21, digest-pinned): online `dependency:go-offline verify`, a loopback-only network canary, then an offline `mvn -o verify`.
 
-1. Setup, online, in a fresh disposable cache: `mvn -B -ntp -Dmaven.repo.local=/cache/m2 dependency:go-offline verify`. The `verify` is intentional: `go-offline` alone misses dynamically loaded artifacts such as the Surefire JUnit provider.
-2. A canary checks that the test container has only loopback networking.
-3. Test, offline: `mvn -o -B -ntp -Dmaven.repo.local=/cache/m2 verify`.
+Any failure or a missing Docker daemon leaves the fix unverified. Qualified on Colima/Docker Linux arm64 only.
 
-Select modules or another command with `--test`:
-
-```bash
---test 'mvn -o -B -ntp -Dmaven.repo.local=/cache/m2 -pl api -am verify'
-```
-
-For another JDK or Gradle, use `--sandbox docker --sandbox-image <digest-pinned-image> --sandbox-setup <command> --test <command>`.
-
-Setup alone does not verify a fix. Missing plugins offline, failing tests, no Docker daemon or a failed network canary leave the fix unverified. Add a trusted `--sandbox-setup` if your project needs other preparation.
-
-Qualified on Colima/Docker Linux arm64 only. Linux amd64 and live private artifact registries are not qualified.
+Other modules, JDKs or Gradle: `--sandbox-image`, `--sandbox-setup` and `--test` in the [CLI reference](/commands/).
 
 ## Private Maven artifacts
-
-Issue an expiring, artifact-read-only credential. Put its Maven `<servers>` and mirror configuration in a settings file outside the repository, owned and readable only by you (regular file, no symlink, at most 64 KiB):
 
 ```bash
 chmod 600 /secure/temporary-maven-settings.xml
@@ -35,12 +21,11 @@ chmod 600 /secure/temporary-maven-settings.xml
   --sandbox-maven-settings /secure/temporary-maven-settings.xml
 ```
 
-- The default setup command adds `-s /run/secrets/maven-settings.xml`. With a custom `--sandbox-setup`, add that argument yourself.
-- A temporary copy is mounted read-only at that path for online setup only, then removed. The model and the offline test container get no settings mount.
-- The PR records the setup command and exit status, not its output.
-- No Docker socket, host Maven settings directory, SSH agent or home-directory mount is supplied.
-- Revoke the credential and delete the original file when done. Never put secrets in `--test`, `--sandbox-setup` or model prompts.
+- Use an expiring, read-only credential in a regular file (no symlink, owner-only, at most 64 KiB) outside the repository.
+- A custom `--sandbox-setup` must add `-s /run/secrets/maven-settings.xml` itself.
+- The file is mounted read-only for online setup only, never for the model or offline tests.
+- Never put secrets in `--test`, `--sandbox-setup` or prompts. Revoke the credential afterwards.
 
-Warning: setup runs the repository's build code and plugins. They can read the mounted credential, send it elsewhere while networking is on, or write it into the cache. Use this only for trusted build definitions with short-lived credentials.
+Warning: setup runs the repository's build code, which can read the credential and send it out. Use only trusted builds.
 
-The decision record is in [the repository](https://github.com/0sec-labs/0security/blob/main/docs/decisions/java-verification.md).
+Decision record: [java-verification.md](https://github.com/0sec-labs/0security/blob/main/docs/decisions/java-verification.md).
