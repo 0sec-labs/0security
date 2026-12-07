@@ -550,6 +550,21 @@ impl JavaProjectIndex {
                 .any(|p| self.classes.contains_key(&join(p, root)))
     }
 
+    /// True when a scanned project type could obscure a segment of the fully qualified name `fqn`
+    /// in an expression (JLS 6.4.2: a variable beats a type beats a package): a type that the
+    /// first segment may denote, or a project class whose qualified name is a proper prefix of
+    /// `fqn` (a class `java.io` or `org.owasp`). An import is not affected, only an expression.
+    pub fn qualified_name_hidden(&self, ctx: &ImportCtx, fqn: &str) -> bool {
+        let segs: Vec<&str> = fqn.split('.').collect();
+        let Some(head) = segs.first() else {
+            return true;
+        };
+        if self.may_hide_package(ctx, head) {
+            return true;
+        }
+        (1..segs.len()).any(|n| self.classes.contains_key(&segs[..n].join(".")))
+    }
+
     fn resolve_simple(&self, ctx: &ImportCtx, name: &str) -> Option<String> {
         if let Some(local) = ctx.local_types.get(name) {
             return match local.as_slice() {

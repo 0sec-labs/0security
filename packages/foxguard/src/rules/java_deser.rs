@@ -550,18 +550,16 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
             None => wildcard_ok(FILTER),
         }
     };
-    let package_hidden = |root: &str| {
-        imports.declares_type(root)
-            || index
-                .as_ref()
-                .is_some_and(|ix| ix.may_hide_package(&imports, root))
-    };
     match call.child_by_field_name("object").map(|o| text(o, src)) {
-        // A project type named `java` (a package-local class) hides the `java.io` package.
+        // In an expression a variable beats a type beats a package (JLS 6.4.2), so a project type
+        // named `java` or `io` (or a variable `java`) obscures the qualified name; an import is
+        // resolved by canonical name and is not affected. Only an index of the whole scan root can
+        // show that no such type exists, so the qualified form needs a complete index.
         Some(CONFIG) => {
-            // Only a complete index proves no project type or package shadows `java`.
-            index.as_ref().is_some_and(|ix| ix.is_complete())
-                && !package_hidden("java")
+            index
+                .as_ref()
+                .is_some_and(|ix| ix.is_complete() && !ix.qualified_name_hidden(&imports, CONFIG))
+                && !imports.declares_type("java")
                 && !declares_variable(root, src, "java")
                 && !project_type(CONFIG)
         }
@@ -600,7 +598,7 @@ fn inside_inheriting_body(node: Node) -> bool {
 
 /// True when the file declares a variable, field, parameter or pattern binding named `name`
 /// anywhere: it would hide a package of that name at the head of a qualified name.
-fn declares_variable(root: Node, src: &str, name: &str) -> bool {
+pub(crate) fn declares_variable(root: Node, src: &str, name: &str) -> bool {
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         if n.kind() == "identifier" && text(n, src) == name {

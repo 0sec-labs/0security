@@ -208,3 +208,31 @@ fn an_incomplete_index_does_not_trust_the_qualified_jdk_filter_factory() {
         .count();
     assert_eq!(hits, 1);
 }
+
+#[test]
+fn a_qualified_name_is_trusted_only_when_no_project_type_can_obscure_a_segment() {
+    // In an expression a type beats a package (JLS 6.4.2): an unchanged project class named
+    // `java`, `org` or `java.io` obscures `java.io.ObjectInputFilter.Config` and
+    // `org.owasp.encoder.Encode`, so each use is reported in the full scan too.
+    let dir = "java_fqn_hidden_vulnerable";
+    let want = expected(dir, &CHANGED);
+    assert_eq!(want.len(), 2);
+    assert_eq!(scan(dir, Some(&CHANGED)), want);
+    assert_eq!(scan(dir, None), want);
+    let dir = "java_fqn_io_vulnerable";
+    let want = expected(dir, &["app/Reader.java"]);
+    assert_eq!(want.len(), 1);
+    assert_eq!(scan(dir, Some(&["app/Reader.java"])), want);
+    assert_eq!(scan(dir, None), want);
+}
+
+#[test]
+fn a_qualified_name_needs_a_complete_index_and_an_import_does_not() {
+    // Full scan, no such type: the qualified forms are the JDK's and the library's.
+    assert_eq!(scan("java_fqn_safe", None), vec![]);
+    // The same code in a change-limited scan cannot rule out an unchanged `java` class.
+    assert_eq!(scan("java_fqn_safe", Some(&CHANGED)).len(), 2);
+    // The explicit-import form is trusted in both.
+    assert_eq!(scan("java_fqn_import_safe", None), vec![]);
+    assert_eq!(scan("java_fqn_import_safe", Some(&CHANGED)), vec![]);
+}

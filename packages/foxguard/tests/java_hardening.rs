@@ -180,7 +180,7 @@ fn a_same_package_project_class_beats_the_wildcard_import_of_the_filter_factory(
 #[test]
 fn the_jdk_filter_factory_by_import_wildcard_or_name_still_restricts() {
     for name in [
-        "safe_java_deser_filter_factory_explicit_and_fqn.java",
+        "safe_java_deser_filter_factory_explicit_import.java",
         "safe_java_deser_filter_factory_config_imports.java",
         "safe_java_deser_filter_factory_static_star.java",
         "safe_java_deser_filter_factory_plain_class.java",

@@ -88,12 +88,21 @@ impl<'a> Interp<'a> {
             {
                 return false;
             }
-            if let Some(index) = &self.index {
-                if index.resolve_type(self.import_ctx(), &fqn).is_some() {
-                    return false;
-                }
+            // In an expression a variable beats a type beats a package (JLS 6.4.2): a project
+            // type or variable named `org`, `owasp`... obscures the package segment. Only an index
+            // of the whole scan root can show there is none, so the qualified form needs a
+            // complete index (a single-type import stays trusted: it resolves by canonical name).
+            let Some(index) = &self.index else {
+                return false;
+            };
+            if !index.is_complete()
+                || index.resolve_type(self.import_ctx(), &fqn).is_some()
+                || index.qualified_name_hidden(self.import_ctx(), &fqn)
+            {
+                return false;
             }
-            return true;
+            let head = fqn.split('.').next().unwrap_or("");
+            return !crate::rules::java_deser::declares_variable(self.root, self.src, head);
         }
         if self.class_declared_in_file(simple) || self.interface_or_enum_declared_in_file(simple) {
             return false;
