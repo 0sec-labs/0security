@@ -1,5 +1,4 @@
 // Bridge to the key-gated enterprise package for high availability (see scripts/check-enterprise-boundary.mjs).
-// Call sites outside this file are plain `if (!hasHighAvailability())` checks.
 import {
   HaConfigError,
   HaRuntime,
@@ -8,7 +7,6 @@ import {
   PostgresSessionStore,
   createHaPool,
   featureMode,
-  hasFeature,
   parseHaDatabaseConfig,
   requireFeature,
   runMigrations,
@@ -24,16 +22,6 @@ export type { Job, JobHandler, JobQueue, StopResult };
 export async function dropTestSchema(env: NodeJS.ProcessEnv, schema: string): Promise<void> {
   const config = parseHaDatabaseConfig(env);
   if (config) await setHaSchema(config, schema, "drop");
-}
-
-/** True when the license allows a shared database. Expired past the grace period, it is false. */
-export function hasHighAvailability(): boolean {
-  return hasFeature("ha");
-}
-
-/** The sentence to show when a shared database is named but the license does not allow it. */
-export function highAvailabilityMessage(): string {
-  return requireFeature("ha") ?? "High availability is available.";
 }
 
 interface OpenedPool { pool: ReturnType<typeof createHaPool>; label: string; migrated: number[] }
