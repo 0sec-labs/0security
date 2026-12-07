@@ -34,9 +34,12 @@ export function normalizeUpdateStatus(raw: unknown): UpdateStatus | null {
   };
 }
 
-/** A dismissal covers one version; the next release shows the card again. */
+/**
+ * A dismissal covers one version; the next release shows the card again.
+ * A source checkout never gets the card: it cannot replace itself, and whoever runs from source pulls and rebuilds on their own.
+ */
 export function showUpdateCard(status: UpdateStatus | null, dismissedVersion: string): status is UpdateStatus {
-  return status !== null && status.latest !== dismissedVersion;
+  return status !== null && status.install.kind !== "source" && status.latest !== dismissedVersion;
 }
 
 export const UPDATE_COMMAND = "0security config doctor upgrade";
