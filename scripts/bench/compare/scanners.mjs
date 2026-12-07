@@ -159,7 +159,7 @@ const codeql = {
     const c = await exec("codeql", create, { env, cwd: work, timeoutSeconds: ctx.timeoutSeconds });
     if (c.status !== 0) return { status: `failed (database create exit ${c.status})`, findings: [], seconds: (Date.now() - started) / 1000, tool: { name: "codeql" }, notes: (c.stderr || c.stdout).slice(-400) };
     const out = join(work, "out.sarif");
-    const a = await exec("codeql", ["database", "analyze", db, `${CODEQL_PACKS[lang].replace("@", "@")}:codeql-suites/${lang}-security-extended.qls`, "--format=sarif-latest", `--output=${out}`, "--sarif-add-baseline-file-info", "--threads=0"], { env, cwd: work, timeoutSeconds: ctx.timeoutSeconds });
+    const a = await exec("codeql", ["database", "analyze", db, `${CODEQL_PACKS[lang]}:codeql-suites/${lang}-security-extended.qls`, "--format=sarif-latest", `--output=${out}`, "--sarif-add-baseline-file-info", "--threads=0"], { env, cwd: work, timeoutSeconds: ctx.timeoutSeconds });
     const seconds = (Date.now() - started) / 1000;
     if (!existsSync(out)) return { status: `failed (analyze exit ${a.status})`, findings: [], seconds, tool: { name: "codeql" }, notes: (a.stderr || a.stdout).slice(-400) };
     return { status: "complete", findings: relativeTo(fromSarif(JSON.parse(readFileSync(out, "utf8"))), target.folder), seconds, tool: { name: "codeql", version: version("codeql", ["version"]), pack: CODEQL_PACKS[lang], suite: `${lang}-security-extended`, command: "database create + database analyze (database build included in seconds)" } };
