@@ -153,7 +153,7 @@ console.log(JSON.stringify({ schema_version: "1.0.0", findings: [], target: { fi
       CODEX_HOME: join(home, "codex"), CLAUDE_CONFIG_DIR: join(home, "claude"),
       // Existing offline switches prevent deterministic recon outside the agent.
       // The model only asks for source reads and done, never any network tool.
-      ZERO_FEATURE_WEB_RECON: "0", ZERO_FEATURE_WP_FINGERPRINT: "0",
+      ZERO_FEATURE_WEB_RECON: "0",
     };
     const child = spawn(command, [...prefix, ...args], { cwd: home, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
