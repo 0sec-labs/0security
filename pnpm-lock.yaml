@@ -57,11 +57,11 @@ importers:
         specifier: 1.65.1
         version: 1.65.1
       tree-sitter:
-        specifier: file:vendor/tree-sitter-0.21.1-node24.tgz
-        version: file:vendor/tree-sitter-0.21.1-node24.tgz
+        specifier: 0.22.4
+        version: 0.22.4
       tree-sitter-c:
-        specifier: 0.21.4
-        version: 0.21.4(tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz)
+        specifier: 0.23.6
+        version: 0.23.6(tree-sitter@0.22.4)
     devDependencies:
       '@types/node':
         specifier: ^26.6.11
@@ -137,8 +137,8 @@ importers:
         specifier: ^15.1.0
         version: 15.1.0
       jose:
-        specifier: ^6.2.18
-        version: 6.2.18
+        specifier: ^6.2.19
+        version: 6.3.0
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -174,11 +174,11 @@ importers:
         specifier: ^0.21.0
         version: 0.21.0
       tree-sitter:
-        specifier: file:../../vendor/tree-sitter-0.21.1-node24.tgz
-        version: file:vendor/tree-sitter-0.21.1-node24.tgz
+        specifier: 0.22.4
+        version: 0.22.4
       tree-sitter-c:
-        specifier: 0.21.4
-        version: 0.21.4(tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz)
+        specifier: 0.23.6
+        version: 0.23.6(tree-sitter@0.22.4)
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -254,8 +254,8 @@ importers:
         specifier: ^1.84.0
         version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
       mermaid:
-        specifier: ^12.4.0
-        version: 12.4.0
+        specifier: ^12.4.1
+        version: 12.4.1
       react:
         specifier: ^19.3.1
         version: 19.3.1
@@ -272,8 +272,8 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1
       tailwind-merge:
-        specifier: ^3.7.1
-        version: 3.7.1
+        specifier: ^3.7.2
+        version: 3.7.3
       zod:
         specifier: 4.6.6
         version: 4.6.6
@@ -3410,8 +3410,8 @@ packages:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
 
-  jose@6.2.18:
-    resolution: {integrity: sha512-doV4thUwgkrycJH4yLeqwTGIIZphHl+pk7CPReuMIhYhncmgzdko85MaCG4YQFTxqMFr1/oEH32tZuKKovcDEg==}
+  jose@6.3.0:
+    resolution: {integrity: sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg==}
 
   json-bigint@1.0.0:
     resolution: {integrity: sha512-SiPv/8VpZuWbvLSMtTDU8hEfrZWg/mH/nV/b4o0CYbSxu1UIQPLdwKOCIyLQX+VIPO5vrLX3i8qtqFyhdPSUSQ==}
@@ -3658,8 +3658,8 @@ packages:
       playwright:
         optional: true
 
-  mermaid@12.4.0:
-    resolution: {integrity: sha512-j2gvsGUFeS/53WdYLl9H5G2YtMZX9G/PlCvV3E5Pf4j5XSnK19DwazU6wki7OTcKeYKed7+qujRDLhy8NV2zBg==}
+  mermaid@12.4.1:
+    resolution: {integrity: sha512-8uCLCSeow+N6CrNzAB54lbNFipC1DOPXZeOTeSlfvJaNUohg0A9eebmJNxs4Ik/OyEDqmF2thvyCzkwkmNnTtg==}
     engines: {node: '>=22.12.0'}
 
   micromark-core-commonmark@2.0.3:
@@ -4506,8 +4506,8 @@ packages:
     resolution: {integrity: sha512-yEFYrVhod+hdNyx7g5Bnkkb0G6si8HJurOoOEgC8B/O0uXLHlaey/65KRv6cuWBNhBgHKAROVpc7QyYqE5gFng==}
     engines: {node: '>=20'}
 
-  tailwind-merge@3.7.1:
-    resolution: {integrity: sha512-v7y4BV4FUlO8exj/4M5UXKeoowDiuugVUg3tkMNIyOUCOHy5xp8+5aWQeXCtZ2491sUV1YPsVeM9EveZ6/xuZQ==}
+  tailwind-merge@3.7.3:
+    resolution: {integrity: sha512-mso1nJGehpi+6B8vjy21KqSBRiH07O2gTohSaf7TjbNTYRtT8CHqKJ+6IykDEhfE8e1UpKX7Cx5WjL3QI7jbrQ==}
 
   tailwindcss@4.3.5:
     resolution: {integrity: sha512-FcQk9BuffmEHJP2G0XmB2SplU1aLTI7j07Kunk+U74Ny+XiWOtzXz9aujFZ/avntw1e2cOv/3PkgzflQ7gX2vQ==}
@@ -4557,19 +4557,16 @@ packages:
     resolution: {integrity: sha512-FTxc8u8Kl2tz0Lat1u8ksvcy8bwHRyEMawwTWybo51JqaC6O7SvfuhAKg+Ld6VqyIe2QRJBzY9HA7y2WyFRT2w==}
     engines: {node: '>=16'}
 
-  tree-sitter-c@0.21.4:
-    resolution: {integrity: sha512-IahxFIhXiY15SUlrt2upBiKSBGdOaE1fjKLK1Ik5zxqGHf6T1rvr3IJrovbsE5sXhypx7Hnmf50gshsppaIihA==}
-    version: 0.21.4
+  tree-sitter-c@0.23.6:
+    resolution: {integrity: sha512-0dxXKznVyUA0s6PjNolJNs2yF87O5aL538A/eR6njA5oqX3C3vH4vnx3QdOKwuUdpKEcFdHuiDpRKLLCA/tjvQ==}
     peerDependencies:
-      tree-sitter: ^0.21.0
-      tree_sitter: '*'
+      tree-sitter: ^0.22.1
     peerDependenciesMeta:
-      tree_sitter:
+      tree-sitter:
         optional: true
 
-  tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz:
-    resolution: {integrity: sha512-jfxXRChUbmkmz9BIrxCKrnFRRphQTCkE4of2+gSC8I0HGS5GIVX4v76Ggec45JChTS6gxovdRh0kyFp2sxzPpg==, tarball: file:vendor/tree-sitter-0.21.1-node24.tgz}
-    version: 0.21.1
+  tree-sitter@0.22.4:
+    resolution: {integrity: sha512-usbHZP9/oxNsUY65MQUsduGRqDHQOou1cagUSwjhoSYAmSahjQDAVsh9s+SlZkn8X8+O1FULRGwHu7AFP3kjzg==}
 
   trim-lines@3.0.1:
     resolution: {integrity: sha512-kRj8B+YHZCc9kQYdWfJB2/oUl9rA99qbowYYBtr4ui4mZyAQ2JpvVBd/6U2YloATfqBhBTSMhTpgBHtU0Mf3Rg==}
@@ -6014,7 +6011,7 @@ snapshots:
       express: 5.3.0
       express-rate-limit: 8.5.2(express@5.3.0)
       hono: 4.13.18
-      jose: 6.2.18
+      jose: 6.3.0
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
       raw-body: 3.0.2
@@ -8210,7 +8207,7 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  jose@6.2.18: {}
+  jose@6.3.0: {}
 
   json-bigint@1.0.0:
     dependencies:
@@ -8582,11 +8579,11 @@ snapshots:
     dependencies:
       '@fortawesome/fontawesome-free': 6.7.2
       katex: 0.19.0
-      mermaid: 12.4.0
+      mermaid: 12.4.1
     optionalDependencies:
       playwright: 1.65.1
 
-  mermaid@12.4.0:
+  mermaid@12.4.1:
     dependencies:
       '@braintree/sanitize-url': 7.1.2
       '@iconify/utils': 3.1.7
@@ -9840,7 +9837,7 @@ snapshots:
   tagged-tag@1.0.0:
     optional: true
 
-  tailwind-merge@3.7.1: {}
+  tailwind-merge@3.7.3: {}
 
   tailwindcss@4.3.5: {}
 
@@ -9878,13 +9875,14 @@ snapshots:
       tldts: 7.6.4
     optional: true
 
-  tree-sitter-c@0.21.4(tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz):
+  tree-sitter-c@0.23.6(tree-sitter@0.22.4):
     dependencies:
       node-addon-api: 8.9.0
       node-gyp-build: 4.8.4
-      tree-sitter: file:vendor/tree-sitter-0.21.1-node24.tgz
+    optionalDependencies:
+      tree-sitter: 0.22.4
 
-  tree-sitter@file:vendor/tree-sitter-0.21.1-node24.tgz:
+  tree-sitter@0.22.4:
     dependencies:
       node-addon-api: 8.9.0
       node-gyp-build: 4.8.4

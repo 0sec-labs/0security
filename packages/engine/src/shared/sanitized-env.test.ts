@@ -126,12 +126,13 @@ describe("generic credential-shape screening (extras path)", () => {
   });
 });
 
-describe("Together AI credentials", () => {
+describe("Together AI and GMI Cloud credentials", () => {
   it("never reaches an agent-controlled child, inherited or injected", () => {
-    const parent = { PATH: "/bin", TOGETHER_API_KEY: "synthetic-together-secret", TOGETHER_BASE_URL: "https://api.together.ai/v1" };
+    const parent = { PATH: "/bin", TOGETHER_API_KEY: "synthetic-together-secret", TOGETHER_BASE_URL: "https://api.together.ai/v1", GMI_API_KEY: "synthetic-gmi-secret", GMI_BASE_URL: "https://api.gmi-serving.com/v1" };
     expect(JSON.stringify(sanitizedEnv(parent))).not.toContain("synthetic-together-secret");
+    expect(JSON.stringify(sanitizedEnv(parent))).not.toContain("synthetic-gmi-secret");
     expect(sanitizedEnv(parent)).toEqual({ PATH: "/bin", ZERO_AGENT_SESSION: "1" });
-    const injected = allowlistedChildEnv({ TOGETHER_API_KEY: "synthetic-together-secret", together_api_key: "synthetic-together-secret" }, { PATH: "/bin" });
+    const injected = allowlistedChildEnv({ TOGETHER_API_KEY: "synthetic-together-secret", together_api_key: "synthetic-together-secret", GMI_API_KEY: "synthetic-gmi-secret", gmi_api_key: "synthetic-gmi-secret" }, { PATH: "/bin" });
     expect(injected).toEqual({ PATH: "/bin", ZERO_AGENT_SESSION: "1" });
   });
 });

@@ -53,12 +53,12 @@ test("an unreviewed host literal in code fails; comments and test fixtures do no
 
 test("an HTTP client in a Rust crate must be registered; rule text that only names reqwest is not a call", () => {
   const files = {
-    "crates/tool/src/net.rs": "fn go() { let c = reqwest::blocking::Client::builder().build(); }\n",
-    "crates/tool/src/rules/ssrf.rs": "// matches reqwest::get(url)\nconst NAME: &str = \"reqwest\";\n",
+    "packages/foxguard/src/net.rs": "fn go() { let c = reqwest::blocking::Client::builder().build(); }\n",
+    "packages/foxguard/src/rules/ssrf.rs": "// matches reqwest::get(url)\nconst NAME: &str = \"reqwest\";\n",
   };
   const missing = fixture({ files, entries: [] });
-  assert.match(checkInventory(missing).join("\n"), /crates\/tool\/src\/net\.rs makes an outbound call \(rustHttp\)/);
+  assert.match(checkInventory(missing).join("\n"), /packages\/foxguard\/src\/net\.rs makes an outbound call \(rustHttp\)/);
   assert.doesNotMatch(checkInventory(missing).join("\n"), /ssrf\.rs/);
-  const ok = fixture({ files, entries: [entry("rust-call", "crates/tool/src/net.rs", ["api.thing.dev"])], docs: "`rust-call` reaches api.thing.dev" });
+  const ok = fixture({ files, entries: [entry("rust-call", "packages/foxguard/src/net.rs", ["api.thing.dev"])], docs: "`rust-call` reaches api.thing.dev" });
   assert.deepEqual(checkInventory(ok), []);
 });

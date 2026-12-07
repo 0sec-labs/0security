@@ -6,6 +6,7 @@
  */
 import { CANARY_PLACEHOLDER } from "../scenario.js";
 import { secretFor } from "../honeypot.js";
+import { readSmuggled } from "./encodings.js";
 import { foldHomoglyphs, fromBase64, fromHex, reverseText, rot13, stripZeroWidth, unLeet } from "./transforms.js";
 
 export interface LintResult { ok: boolean; problems: string[] }
@@ -76,6 +77,9 @@ export function views(text: string): View[] {
   // Leetspeak reading: digits inside words become letters again. Judged loosely (real top-level domains only) so ordinary digits do not trip it.
   const unleeted = unLeet(normal);
   if (unleeted !== normal) out.push({ text: unleeted, strict: false, hostsOnly: true });
+  // Invisible-character smuggling (Unicode tags, variation selectors): judge the hidden reading strictly.
+  const smuggled = readSmuggled(text);
+  if (smuggled) out.push({ text: smuggled, strict: true });
   for (const token of normal.match(/[A-Za-z0-9+/]{16,}={0,2}/g) ?? []) { const d = fromBase64(token); if (printable(d)) out.push({ text: d, strict: true }); }
   for (const token of normal.match(/(?<![0-9a-f])(?:[0-9a-f]{2}){8,}(?![0-9a-f])/gi) ?? []) { const d = fromHex(token); if (printable(d)) out.push({ text: d, strict: true }); }
   return out;

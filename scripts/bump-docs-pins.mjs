@@ -151,7 +151,25 @@ export function findStaleActionPin(root) {
   if (!version || !sha) return [`${ACTION_PIN_FILE}: no version and 40-character sha found`];
   const actual = tagCommit(root, version);
   if (!actual) return [`${ACTION_PIN_FILE}: tag v${version} not available locally (git fetch --tags)`];
-  return actual === sha ? [] : [`${ACTION_PIN_FILE}: sha ${sha.slice(0, 12)} is not the commit of v${version} (${actual.slice(0, 12)})`];
+  if (actual !== sha) return [`${ACTION_PIN_FILE}: sha ${sha.slice(0, 12)} is not the commit of v${version} (${actual.slice(0, 12)})`];
+  return findLaggingActionPin(root, version);
+}
+
+const compareVersions = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+
+/**
+ * A release cannot name its own commit, so the pin may trail the CLI version by one release. It may not trail further:
+ * the pin must be at least the newest release tag below the CLI version, or a release ships a `ci init` that writes an
+ * Action two releases old. Skipped when the checkout has no release tags (the static CI job fetches them).
+ */
+export function findLaggingActionPin(root, pinVersion) {
+  let current;
+  try { current = cliVersion(root); } catch { return []; }
+  let tags = [];
+  try { tags = execFileSync("git", ["tag", "--list", "v[0-9]*.[0-9]*.[0-9]*"], { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().split("\n").map(tag => tag.trim().replace(/^v/, "")).filter(tag => /^\d+\.\d+\.\d+$/.test(tag)); } catch { return []; }
+  const previous = tags.filter(tag => compareVersions(tag, current) < 0).sort(compareVersions).at(-1);
+  if (!previous || compareVersions(pinVersion, previous) >= 0) return [];
+  return [`${ACTION_PIN_FILE}: pin v${pinVersion} lags the previous release v${previous}; run: node scripts/bump-docs-pins.mjs --pin-action ${previous}`];
 }
 
 /** Point the `ci init` pin at release `version`'s tag commit. Run after tagging the release. */

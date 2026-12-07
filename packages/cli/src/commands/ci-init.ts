@@ -10,11 +10,12 @@
  * ones `--pr` makes to your own GitHub. It never reads, prints or sets a secret: the workflow names a repository secret,
  * and the command prints the `gh secret set` line for you to run yourself.
  */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { Command } from "commander";
 import { ACTION_PIN } from "./ci-init-pin.js";
+import { writeFolderFile } from "../folder-files.js";
 import { finishWithError, UsageError } from "./output.js";
 import { defaultGitGh, openFilePullRequest, type GitGh } from "./pull-request-file.js";
 
@@ -143,8 +144,8 @@ export async function runCiInit(folderArg: string | undefined, options: CiInitOp
   if (writing && exists && !options.force) throw new UsageError(`${CI_WORKFLOW_PATH} already exists. Use --force to replace it, or edit it by hand.`);
 
   if (options.write && !options.pr) {
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, content);
+    // The repository decides what .github and .github/workflows are: never write through a link to another place on this machine.
+    writeFolderFile(repo, CI_WORKFLOW_PATH, content, 0o666);
     outcome.written = true;
   } else if (options.pr) {
     const result = await openFilePullRequest(deps, {

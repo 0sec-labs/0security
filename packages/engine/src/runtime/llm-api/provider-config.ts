@@ -25,6 +25,7 @@ export function openrouterModelId(model: string): string { return model.replace(
 export function normalizeModelForProvider(provider: ApiProvider, model: string): string {
   if (provider === "opencode") return opencodeModelId(model);
   if (provider === "together") return togetherModelId(model);
+  if (provider === "gmi") return gmiModelId(model);
   if (provider === "openrouter") return openrouterModelId(model);
   return model;
 }
@@ -76,6 +77,38 @@ export function togetherModelId(model: string): string { return model.replace(/^
 export function togetherBaseUrl(env: Readonly<NodeJS.ProcessEnv>): string {
   const raw = env.TOGETHER_BASE_URL?.trim();
   if (!raw) return TOGETHER_DEFAULT_BASE_URL;
+  try {
+    const url = new URL(raw);
+    if (url.pathname.replace(/\/+$/, "") === "" && !url.search && !url.hash) {
+      url.pathname = "/v1";
+      return url.href;
+    }
+  } catch { /* leave malformed values for the endpoint validators to report */ }
+  return raw.replace(/\/+$/, "");
+}
+
+// ── GMI Cloud (OpenAI-compatible Chat Completions, Bearer key) ─────────────
+//
+// GMI serves `POST /v1/chat/completions` with the standard OpenAI body, tool
+// calls and usage block, so it rides the same wire as openai/xai/together.
+// Model ids are `<org>/<model>` (e.g. `deepseek-ai/DeepSeek-V4-Flash`,
+// `tencent/hy4-flash`), which collide with family routing for qwen/deepseek.
+// GMI is therefore never selected by model family: use the explicit `gmi/<id>`
+// routing prefix (stripped before the request) or pin the provider. The prefix
+// is stripped exactly once, so an id that itself starts with `gmi/` is
+// `gmi/gmi/…`.
+export const GMI_DEFAULT_BASE_URL = "https://api.gmi-serving.com/v1";
+export const GMI_DEFAULT_MODEL = "deepseek-ai/DeepSeek-V4-Flash";
+export function gmiModelId(model: string): string { return model.replace(/^gmi\//i, ""); }
+
+/**
+ * Accept a bare SDK origin (`https://api.gmi-serving.com`) by adding `/v1`
+ * when the override has no path; any explicit path is kept as-is. Mirrors
+ * togetherBaseUrl.
+ */
+export function gmiBaseUrl(env: Readonly<NodeJS.ProcessEnv>): string {
+  const raw = env.GMI_BASE_URL?.trim();
+  if (!raw) return GMI_DEFAULT_BASE_URL;
   try {
     const url = new URL(raw);
     if (url.pathname.replace(/\/+$/, "") === "" && !url.search && !url.hash) {

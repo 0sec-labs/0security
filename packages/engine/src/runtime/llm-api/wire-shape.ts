@@ -47,6 +47,7 @@ export function isOpenAICompat(this: WireView): boolean {
     this.provider === "qwen" ||
     this.provider === "xai" ||
     this.provider === "together" ||
+    this.provider === "gmi" ||
     (this.provider === "opencode" &&
       (this.wireApi === "chat_completions" || this.wireApi === "responses")) ||
     // chatgpt-codex always speaks Responses API; treat it as

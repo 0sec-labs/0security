@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { aggregate, parseNumstat, patternRescan, renderFixMarkdown, renderReferenceMarkdown, rescanVerdict, scoreCase, summarizeCases } from "./fix-score-lib.mjs";
-import { parseArgs, runCasesWithBudget } from "./fix-score.mjs";
+import { run as runProc } from "./lib.mjs";
+import { checkCase, loadCases, parseArgs, runCasesWithBudget } from "./fix-score.mjs";
 
 const answer = { id: "sqli", expectedFiles: ["src/users.js"] };
 const numstat = parseNumstat("3\t1\tsrc/users.js\n10\t0\ttest/users.test.js\n-\t-\tlogo.png\n");
@@ -253,4 +254,99 @@ test("renderReferenceMarkdown says no model ran and lists every case", () => {
 test("--reference-table belongs to the dry run", () => {
   assert.throws(() => parseArgs(["--run", "--reference-table", "/tmp/x.md"]), /dry-run/);
   assert.ok(parseArgs(["--dry-run", "--reference-table", "/tmp/x.md"]).referenceTable);
+});
+
+const vul4jCaseDir = join(dirname(fileURLToPath(import.meta.url)), "vul4j-fixture", "case");
+
+test("--case-dir loads a Vul4J fixture outside fix-cases", () => {
+  const o = parseArgs(["--dry-run", "--case-dir", vul4jCaseDir]);
+  assert.equal(o.caseDir, vul4jCaseDir);
+  assert.throws(() => parseArgs(["--dry-run", "--case-dir", vul4jCaseDir, "--cases", "sqli"]), /cannot be combined/);
+  const cases = loadCases(undefined, vul4jCaseDir);
+  assert.equal(cases.length, 1);
+  assert.equal(cases[0].answer.kind, "vul4j");
+  assert.equal(cases[0].name, "vul4j-fixture");
+});
+
+test("checkCase for a Vul4J fixture fails proof tests before human.patch and passes after", () => {
+  const [c] = loadCases(undefined, vul4jCaseDir);
+  const { problems, facts } = checkCase(c);
+  assert.deepEqual(problems, []);
+  assert.equal(facts.testsBefore, false);
+  assert.equal(facts.testsAfter, true);
+  assert.equal(facts.exploitBefore, null);
+  assert.equal(facts.compilesBefore, null);
+});
+
+test("renderReferenceMarkdown shows n/a for Vul4J rows without an exploit check", () => {
+  const md = renderReferenceMarkdown([{
+    case: "vul4j-fixture", language: "java", category: "missing-validation",
+    testsBefore: false, testsAfter: true, compilesBefore: null, compilesAfter: null,
+    exploitBefore: null, exploitAfter: null, rescan: "n/a", problems: [],
+  }], { date: "2026-01-01" });
+  assert.match(md, /\| vul4j-fixture \| java \| missing-validation \| no \| yes \| n\/a \| n\/a \| n\/a \| n\/a \| n\/a \| yes \|/);
+});
+
+const vul4jFixCases = ["vul4j-sqli", "vul4j-ssrf", "vul4j-xss"];
+
+test("fix-cases loads the synthetic kind=vul4j cases with honest provenance", () => {
+  const all = loadCases();
+  const byName = new Map(all.map((c) => [c.name, c]));
+  for (const name of vul4jFixCases) {
+    const c = byName.get(name);
+    assert.ok(c, `missing fix-cases/${name}`);
+    assert.equal(c.answer.kind, "vul4j");
+    assert.equal(c.answer.language, "java");
+    assert.equal(c.answer.id, name);
+    assert.equal(c.answer.source.synthetic, true);
+    assert.equal(c.answer.source.cveId, null);
+    assert.equal(c.answer.source.repo, null);
+    assert.equal(c.answer.source.humanPatchCommit, null);
+    assert.equal(c.answer.build.system, "javac");
+    assert.ok(c.answer.proofTests.length > 0);
+    assert.ok(c.answer.expectedFiles.length > 0);
+    assert.match(c.answer.note, /Synthetic fixture/);
+  }
+  assert.equal(byName.get("vul4j-sqli").answer.category, "sql-injection");
+  assert.deepEqual(byName.get("vul4j-sqli").answer.proofTests, ["app.QueryProof#rejectsConcatenatedId"]);
+  assert.equal(byName.get("vul4j-ssrf").answer.category, "ssrf");
+  assert.deepEqual(byName.get("vul4j-ssrf").answer.proofTests, ["app.FetchProof#blocksInternalHosts"]);
+  assert.equal(byName.get("vul4j-xss").answer.category, "xss");
+  assert.deepEqual(byName.get("vul4j-xss").answer.proofTests, ["app.HtmlProof#encodesAngleBrackets"]);
+  assert.equal(byName.has("webgoat-xss"), false);
+});
+
+test("checkCase proves each synthetic Vul4J fix-case fails before human.patch and passes after", () => {
+  for (const c of loadCases(vul4jFixCases)) {
+    const { problems, facts } = checkCase(c);
+    assert.deepEqual(problems, [], c.name);
+    assert.equal(facts.testsBefore, false, c.name);
+    assert.equal(facts.testsAfter, true, c.name);
+    assert.equal(facts.exploitBefore, null, c.name);
+    assert.equal(facts.compilesBefore, null, c.name);
+  }
+});
+
+test("dry-run accepts the synthetic Vul4J fix-cases", () => {
+  const proc = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "fix-score.mjs"), "--dry-run", "--cases", vul4jFixCases.join(",")], { encoding: "utf8" });
+  assert.equal(proc.status, 0, proc.stderr || proc.stdout);
+  for (const name of vul4jFixCases) assert.match(proc.stdout, new RegExp(`ok\\s+${name}`));
+  assert.match(proc.stdout, /every Vul4J case fails its proof tests before human.patch and passes after/);
+});
+
+test("a comment-only patch does not pass the Vul4J SQLi proof", () => {
+  const [c] = loadCases(["vul4j-sqli"]);
+  const root = mkdtempSync(join(tmpdir(), "0-vul4j-comment-only-"));
+  const repo = join(root, "repo");
+  cpSync(join(c.dir, "repo"), repo, { recursive: true });
+  const file = join(repo, "src/app/Query.java");
+  const stripped = readFileSync(file, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/[ \t]*\/\/.*$/gm, "")
+    .replace(/\n{3,}/g, "\n\n");
+  assert.match(stripped, /db\.statement\("select \* from users where id='" \+ id \+ "'"/);
+  writeFileSync(file, stripped);
+  const proof = runProc("sh", ["run-tests.sh"], { cwd: repo, timeoutSeconds: 120 });
+  assert.notEqual(proof.status, 0, "comment-only change must leave the SQLi proof failing");
+  assert.match(`${proof.stdout}${proof.stderr}`, /concatenated into SQL|attack id/);
 });

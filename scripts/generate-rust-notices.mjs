@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Writes crates/foxguard/THIRD-PARTY-LICENSES.md: every Rust crate that ships inside the foxguard binary
+ * Writes packages/foxguard/THIRD-PARTY-LICENSES.md: every Rust crate that ships inside the foxguard binary
  * (normal dependencies only, for every platform), with its version, license and source.
  *
  *   node scripts/generate-rust-notices.mjs          write the file
@@ -14,9 +14,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const output = join(root, "crates/foxguard/THIRD-PARTY-LICENSES.md");
+const output = join(root, "packages/foxguard/THIRD-PARTY-LICENSES.md");
 
-const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }));
+const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: join(root, "packages/foxguard"), encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }));
 const byId = new Map(metadata.packages.map((p) => [p.id, p]));
 const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
 const start = metadata.packages.find((p) => p.name === "foxguard" && !p.source);
@@ -61,7 +61,7 @@ if (outputKind && !outputKind.isFile()) {
 
 if (process.argv.includes("--check")) {
   if (!existsSync(output) || readFileSync(output, "utf8") !== text) {
-    console.error("crates/foxguard/THIRD-PARTY-LICENSES.md is out of date. Run: node scripts/generate-rust-notices.mjs");
+    console.error("packages/foxguard/THIRD-PARTY-LICENSES.md is out of date. Run: node scripts/generate-rust-notices.mjs");
     process.exit(1);
   }
   console.log("rust notices up to date");

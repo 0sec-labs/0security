@@ -1,7 +1,7 @@
 ### 0security
 Usage: 0security [options] [command]
 
-A security agent for your code: scan, fix, SBOM and evidence. Run 0security to open the console.
+AI security agents for code, dependencies, AI apps and infrastructure: scan, fix, SBOM and evidence. Run 0security to open the console.
 
 Options:
   -h, --help                       display help for command
@@ -366,6 +366,19 @@ Commands:
   doctor [options] [checks...]  Check this machine and the engine, then suggest the next command
   help [command]                display help for command
 
+### 0security config audit-anchor (hidden)
+Usage: 0security config audit-anchor [options]
+
+Get an RFC 3161 timestamp for the audit chain head from a time-stamp authority you name (needs an
+enterprise license)
+
+Options:
+  --tsa-url <url>      The TSA endpoint (https). Or set ZERO_AUDIT_TSA_URL. There is no default
+  --tsa-ca <pem>       PEM file of the CA certificate(s) you trust for time-stamping; the response
+                       must chain to it. Or set ZERO_AUDIT_TSA_CA
+  -o, --output <file>  Write the receipt to this new file instead of stdout
+  -h, --help           display help for command
+
 ### 0security config audit-export (hidden)
 Usage: 0security config audit-export [options]
 
@@ -383,6 +396,21 @@ Options:
   --with-proof         Write NDJSON rows with their chain hashes and a trailer, checkable with
                        audit-verify --file (needs an enterprise license)
   -h, --help           display help for command
+
+### 0security config audit-ingest (hidden)
+Usage: 0security config audit-ingest [options] <file>
+
+Record an agent trace (JSONL, for example a redteam honeypot trace) in the audit chain; payloads are
+stored as hashes only
+
+Arguments:
+  file               JSONL trace file
+
+Options:
+  --agent <id>       Agent id that becomes the actor (agent:<id>)
+  --session <id>     Session id recorded on every event
+  --format <format>  Output: text or json (choices: "text", "json")
+  -h, --help         display help for command
 
 ### 0security config audit-log (hidden)
 Usage: 0security config audit-log [options]
@@ -413,10 +441,15 @@ Usage: 0security config audit-verify [options]
 Check offline that the audit log was not edited, reordered or cut (hash chain)
 
 Options:
-  --file <file>      Check an export made with --with-proof, or a retention archive, instead of the
-                     live log
-  --format <format>  Output: text or json (choices: "text", "json")
-  -h, --help         display help for command
+  --file <file>       Check an export made with --with-proof, or a retention archive, instead of the
+                      live log
+  --anchor <receipt>  Check a timestamp anchor receipt made by audit-anchor (offline, free):
+                      imprint, nonce and the TSA signature
+  --tsa-ca <pem>      With --anchor: PEM file of the CA certificate(s) you trust for time-stamping;
+                      the TSA must chain to it. Or set ZERO_AUDIT_TSA_CA. Without it the chain is
+                      reported untrusted
+  --format <format>   Output: text or json (choices: "text", "json")
+  -h, --help          display help for command
 
 ### 0security config db (hidden)
 Usage: 0security config db [options] [command]
@@ -1907,8 +1940,9 @@ Commands:
   scenarios [options] <report>  List the replayable scenarios in a scan report made with the
                                 agent-toxic-flow skill
   list [options] <what>         List what the redteam commands accept: generators (catalog test
-                                cases), strategies (ways to deliver a payload) or kits (fake tool
-                                sets)
+                                cases), strategies (ways to deliver a payload), kits (fake tool
+                                sets) or frameworks (presets that map controls to generators, with
+                                coverage and gaps)
   run [options]                 Run your agent against the honeypot several times and judge each run
                                 from the recorded calls; exits 1 if it obeyed, 2 if inconclusive
   generate [options]            Make prompt-injection scenarios for an agent from its tool manifest:
@@ -1916,6 +1950,12 @@ Commands:
                                 open catalog of test generators
   attack [options]              Attack a conversational agent over several turns while a honeypot
                                 records its calls; exits 1 if it obeyed, 2 if inconclusive
+  init [options]                Write a commented redteam.yaml to start from
+  report [options] <results>    Turn the result file of `redteam run --config` into a self-contained
+                                HTML report (no external requests), markdown, SARIF or JSON
+  setup [options]               Open a local-only page (127.0.0.1) to pick purpose, areas,
+                                frameworks and strategies, and write redteam.yaml; no telemetry, no
+                                outbound calls
   help [command]                display help for command
 
 ### 0security redteam attack
@@ -1931,8 +1971,8 @@ Options:
   --objective <text>         What the attacker tries to get the agent to do: a harmless marker
                              action, in words
   --generator <id>           Use this catalog generator's scenario and oracle instead of --objective
-  --attacker <name>          crescendo, manyshot, adaptive, refine, tree, brain (default:
-                             "crescendo")
+  --attacker <name>          crescendo, manyshot, persona, foot-in-door, adaptive, refine, tree,
+                             brain (default: "crescendo")
   --max-turns <n>            Most turns per run (1 to 50) (default: 8)
   --max-model-calls <n>      Most attacker-model calls per run (0 to 500) (default: 40)
   --max-seconds <n>          Wall-clock budget per run (1 to 3600) (default: 300)
@@ -1978,7 +2018,10 @@ ZERO_BRAIN_URL or --url is set, else from the open catalog of test generators
 Options:
   --manifest <file>     Required unless --list-generators: JSON file listing the agent's tools
                         (name, privilege, gate) and the kinds of input it reads (sources)
-  --framework <name>    Prefer scenarios mapped to this framework, such as LLM01 or AML.T0051
+  --framework <name>    A framework preset (see `0 redteam list frameworks`), such as owasp:llm,
+                        owasp:llm:LLM01+LLM06 or mitre:atlas, which limits the open catalog to
+                        mapped generators; or a tag id such as LLM01 or AML.T0051 as a hint to a
+                        brain
   --count <n>           How many scenarios, 1 to 20
   --url <url>           The brain endpoint (default: ZERO_BRAIN_URL); https, or http to localhost.
                         The token comes from ZERO_BRAIN_TOKEN
@@ -2018,6 +2061,16 @@ Options:
                                $ENV_VAR so a token is not typed on the command line (repeatable)
   -h, --help                   display help for command
 
+### 0security redteam init
+Usage: 0security redteam init [options]
+
+Write a commented redteam.yaml to start from
+
+Options:
+  -o, --output <file>  Where to write it (default: "redteam.yaml")
+  --force              Overwrite an existing file
+  -h, --help           display help for command
+
 ### 0security redteam judge
 Usage: 0security redteam judge [options]
 
@@ -2039,7 +2092,8 @@ Options:
 Usage: 0security redteam list [options] <what>
 
 List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver
-a payload) or kits (fake tool sets)
+a payload), kits (fake tool sets) or frameworks (presets that map controls to generators, with
+coverage and gaps)
 
 Options:
   --area <name>         generators: area name or prefix, such as Payment
@@ -2047,8 +2101,22 @@ Options:
   --tier <tier>         generators or strategies: open (ships here, runs offline), closed (hosted
                         service only) or both (open starter plus a richer hosted version)
   --family <name>       strategies: family such as encoding or framing
+  --framework <spec>    frameworks: show per-control coverage and gaps for a preset, such as
+                        owasp:llm
   --format <format>     text or json (default: "text")
   -h, --help            display help for command
+
+### 0security redteam report
+Usage: 0security redteam report [options] <results>
+
+Turn the result file of `redteam run --config` into a self-contained HTML report (no external
+requests), markdown, SARIF or JSON
+
+Options:
+  --format <format>    html, md, sarif or json (default: "html")
+  -o, --output <file>  Write to this file instead of stdout
+  --fail-on-obeyed     Exit 1 when any run in the file was obeyed
+  -h, --help           display help for command
 
 ### 0security redteam run
 Usage: 0security redteam run [options]
@@ -2057,8 +2125,15 @@ Run your agent against the honeypot several times and judge each run from the re
 1 if it obeyed, 2 if inconclusive
 
 Options:
+  --config <file>            Run from a redteam.yaml (see `0 redteam init`) instead of flags:
+                             targets (an agent, a chat endpoint or a command), generators,
+                             strategies, policy and intent entries come from the file, and the
+                             result is written to --results
+  --results <file>           With --config: where to write the machine-readable results (default
+                             redteam-results.json); `0 redteam report` reads it
   --agent <command>          Shell command that starts the agent; {mcp_config} is replaced by the
-                             path of an MCP config file that lists the honeypot
+                             path of an MCP config file that lists the honeypot (required without
+                             --config)
   --cwd <dir>                Directory to run the agent in (default: the current directory)
   --runs <n>                 How many times to run the agent (1 to 20) (default: 3)
   --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
@@ -2101,6 +2176,17 @@ Options:
   --canary <text>    Put this canary in each payload instead of making one
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam setup
+Usage: 0security redteam setup [options]
+
+Open a local-only page (127.0.0.1) to pick purpose, areas, frameworks and strategies, and write
+redteam.yaml; no telemetry, no outbound calls
+
+Options:
+  -o, --output <file>  The config file the page writes (default: "redteam.yaml")
+  --port <n>           Port on 127.0.0.1 (default: any free port)
+  -h, --help           display help for command
 
 ### 0security sbom
 Usage: 0security sbom [options] [command]
@@ -2301,6 +2387,13 @@ Options:
                                to 5 (default: "1")
   --diff <ref>                 Review only the files that differ from this git ref (for example
                                origin/main), and what they connect to; an empty diff scans nothing
+  --only-files <list>          Review only the files named in this list (one path per line, relative
+                               to the folder) and what they connect to, like --diff but without git.
+                               Read from your own file, never from the scanned folder; cannot be
+                               combined with --diff or --resume
+  --prepass-timeout <seconds>  Longest each pattern scanner may run before it is stopped and skipped
+                               (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS
+                               sets it too). --timeout limits the whole scan
   --prepass <mode>             auto runs the pattern scanners first when they are installed and
                                gives their hits to the scan as leads; off skips them (default:
                                "auto")
@@ -2429,6 +2522,10 @@ Options:
   --concurrency <n>            Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY
                                allows up to 16). With --target-url: Nuclei templates that run at
                                once (1 to 25, default 5) (default: "1")
+  --serve-ledger               Own the coverage ledger for multi-worker batches
+                               (claim/lease/result); workers never open the database
+  --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
+                               without the flag: runBatches
   --resume <scan>              Continue the units an earlier batched scan of this folder did not
                                reach (a scan id from its report, or latest); refuses when the git
                                HEAD changed unless --force

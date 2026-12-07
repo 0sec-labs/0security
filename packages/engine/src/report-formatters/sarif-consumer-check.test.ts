@@ -40,10 +40,13 @@ describe("checkSarifForConsumers on 0's own output", () => {
     expect(result.warnings.join("\n")).toContain("no location");
   });
 
-  it("warns that review-check results carry no location", () => {
-    const result = check(report(".", located, { reviewChecks: [{ id: "c1", name: "Check", status: "issue", reason: "r", fix: "f" }] as unknown as ScanReport["reviewChecks"] }));
+  it("keeps review-check results unlocated (they are not findings) and warns that they carry no location", () => {
+    const input = report(".", located, { reviewChecks: [{ id: "c1", name: "Check", status: "issue", reason: "r", fix: "f" }] as unknown as ScanReport["reviewChecks"] });
+    const result = check(input);
     expect(result.errors).toEqual([]);
     expect(result.warnings.filter((w) => w.includes("no location"))).toHaveLength(1);
+    const review = JSON.parse(formatSarif(input)).runs[0].results.find((r: { ruleId: string }) => r.ruleId === "review-check/c1");
+    expect(review.locations).toBeUndefined();
   });
 
   it("accepts a report with no findings", () => {

@@ -292,6 +292,33 @@ CREATE TABLE IF NOT EXISTS coverage_units (
 export const COVERAGE_INDEXES_SQL = `CREATE INDEX IF NOT EXISTS idx_coverage_scans_folder ON coverage_scans(folder, createdAt);
 CREATE INDEX IF NOT EXISTS idx_coverage_units_status ON coverage_units(scanId, status);`;
 
+/** Batch leases for the multi-worker coordinator. A closed lease (expired, released, completed) keeps its row, so a late result is recognised as issued; closed rows are purged after a retention window. */
+export const COVERAGE_LEASES_SQL = `
+CREATE TABLE IF NOT EXISTS coverage_leases (
+  leaseId TEXT PRIMARY KEY,
+  scanId TEXT NOT NULL REFERENCES coverage_scans(id),
+  batch INTEGER NOT NULL,
+  unitIds TEXT NOT NULL,
+  budgetShareUsd REAL NOT NULL,
+  expiresAtMs INTEGER NOT NULL,
+  createdAtMs INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'active',
+  closedAtMs INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_coverage_leases_active_batch ON coverage_leases(scanId, batch) WHERE state = 'active';
+CREATE INDEX IF NOT EXISTS idx_coverage_leases_scan ON coverage_leases(scanId, expiresAtMs);
+CREATE TABLE IF NOT EXISTS coverage_batch_findings (
+  id TEXT PRIMARY KEY,
+  scanId TEXT NOT NULL,
+  batch INTEGER NOT NULL,
+  leaseId TEXT NOT NULL,
+  late INTEGER NOT NULL DEFAULT 0,
+  findingsJson TEXT NOT NULL,
+  createdAt TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_coverage_batch_findings_scan ON coverage_batch_findings(scanId, batch);
+`;
+
 export const SCHEMA_INDEXES_SQL = `
 CREATE INDEX IF NOT EXISTS idx_findings_scanId ON findings(scanId);
 CREATE INDEX IF NOT EXISTS idx_findings_severity ON findings(severity);

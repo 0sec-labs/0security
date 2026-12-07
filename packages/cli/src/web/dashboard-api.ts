@@ -36,6 +36,7 @@ import { handleExtensionRequest } from "./extension-routes.js";
 import type { SkillsStore } from "./skills.js";
 import { WebRequestError, json, readJson, readJsonObject, requireControlToken } from "./dashboard-http.js";
 import { type DBFindingRow, type DBScanRow, type DBEventRow, type DashboardRecentEventRow, type DBVerdictRow, type DBSessionRow, type DBWorkerRow, type DBWorkItemRow, parsePayload, presentationEventFromDashboardRow, summarizeRecentEvent, summarizeScan, summarizeWorker, summarizeQueue, normalizeFinding, buildWorkflowSummary, groupFindings, buildCases, groupByKey } from "./dashboard-summaries.js";
+import { handleScanLedgerRequest } from "./scan-ledger-routes.js";
 
 export function parseScanPath(pathname: string): { scanId: string; suffix?: "events" | "findings" } | null {
   const match = pathname.match(/^\/api\/scans\/([^/]+)(?:\/(events|findings))?$/);
@@ -525,6 +526,10 @@ export async function handleApiRequest(
   if (pathname === "/api/scans") {
     const scans = (await findingsServiceFor(dbPath).list()).scans.slice(0, 100) as DBScanRow[];
     json(res, 200, { scans: scans.filter(scan => !scope || scope(scan.target)).map(summarizeScan) }, { conditional: true });
+    return true;
+  }
+
+  if (await handleScanLedgerRequest(req, res, pathname, { dbPath, controlToken, engineBearer })) {
     return true;
   }
 

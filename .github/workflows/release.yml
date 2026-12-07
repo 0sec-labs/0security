@@ -1,7 +1,7 @@
 name: "0: Release"
 
 # Build the standalone `0` binary natively on each target OS, build the Foxguard
-# scanner from crates/foxguard next to it (same runner, same pinned toolchain),
+# scanner from packages/foxguard next to it (same runner, same pinned toolchain),
 # and publish all of them (+ checksums) to the GitHub Release. Native builds avoid `bun --compile`
 # cross-compilation, so native parser assets are verified for each platform.
 # Each binary is smoke-tested on its own runner
@@ -39,14 +39,15 @@ on:
       - "scripts/check-host-console-worker-bun.ts"
       - "scripts/bundle-cli.mjs"
       - "scripts/ensure-rust.sh"
+      - "scripts/build-foxguard-linux-compat.sh"
+      - "scripts/check-glibc-baseline.sh"
+      - "scripts/verify-foxguard-containers.sh"
+      - "scripts/fixtures/foxguard-smoke/**"
       - "scripts/stage-release-assets.sh"
       - "ci/scripts/0-ci-scan.sh"
       - "ci/scripts/0-ci-publish.sh"
       - "install.sh"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - "crates/foxguard/**"
+      - "packages/foxguard/**"
   schedule:
     - cron: "43 2 * * *"
   workflow_dispatch:
@@ -134,10 +135,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          # The vendored native parser preserves its grammar ABI while building
-          # with the C++20 standard required by our supported Node 24 runtime.
+          # Node 24 is the supported runtime; tree-sitter ships N-API prebuilds.
           node-version: 24
           # Hosted runners do not expose pnpm until the next `corepack enable`
           # step. Disable setup-node's pre-Corepack cache probe.
@@ -150,8 +150,8 @@ jobs:
         with:
           bun-version: "1.3.14"
       - name: Install dependencies
-        # No --ignore-scripts: the native addon (tree-sitter) must build so the
-        # compiled binary has a .node to load at runtime (arm64 has no prebuilt).
+        # No --ignore-scripts: node-gyp-build must resolve the published prebuilt
+        # tree-sitter .node the compiled binary loads at runtime.
         run: pnpm install --frozen-lockfile
       - name: Build CLI dependency closure and dashboard
         # The compiled CLI embeds the Vite dashboard assets. The dashboard is
@@ -173,18 +173,39 @@ jobs:
           # install, first run and scan to the production project every time.
           ZERO_RELEASE_POSTHOG_KEY: ${{ ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && !inputs.dry_run)) && secrets.ZERO_RELEASE_POSTHOG_KEY || '' }}
         run: bash scripts/bun-compile.sh "" "dist-bin/${{ matrix.asset }}"
-      - name: Build Foxguard from crates/foxguard
+      - name: Build Foxguard from packages/foxguard
         # The default scanner ships beside `0` as foxguard-<platform>, built from
-        # this commit with the toolchain pinned in rust-toolchain.toml.
+        # this commit with the toolchain pinned in packages/foxguard/rust-toolchain.toml.
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/ensure-rust.sh
-          cargo build --release --locked -p foxguard --bin foxguard
-          ext=""; case "${{ matrix.asset }}" in *.exe) ext=".exe" ;; esac
           platform="${{ matrix.asset }}"; platform="${platform#0-}"
-          cp "target/release/foxguard${ext}" "dist-bin/foxguard-${platform}"
+          case "${{ matrix.asset }}" in
+            0-linux-*)
+              # ubuntu-latest links glibc 2.39, which cannot start on Ubuntu 22.04,
+              # Debian 12 or Amazon Linux 2023 (#1011). Build in a glibc 2.28 image;
+              # the script also fails the build when the binary needs glibc > 2.34.
+              bash scripts/build-foxguard-linux-compat.sh "dist-bin/foxguard-${platform}"
+              ;;
+            *)
+              bash scripts/ensure-rust.sh
+              (cd packages/foxguard && cargo build --release --locked --bin foxguard)
+              ext=""; case "${{ matrix.asset }}" in *.exe) ext=".exe" ;; esac
+              cp "packages/foxguard/target/release/foxguard${ext}" "dist-bin/foxguard-${platform}"
+              ;;
+          esac
           "dist-bin/foxguard-${platform}" --version
+      - name: Prove the Linux binaries run on the supported distributions
+        # Start Foxguard and scan a fixture inside each supported base image. The
+        # runner's own glibc (2.39) hides a too-new binary, so only a container
+        # tells the truth. A failure here fails the build, so the release job never runs.
+        if: startsWith(matrix.asset, '0-linux-')
+        shell: bash
+        run: |
+          set -euo pipefail
+          platform="${{ matrix.asset }}"; platform="${platform#0-}"
+          bash scripts/check-glibc-baseline.sh "dist-bin/foxguard-${platform}"
+          bash scripts/verify-foxguard-containers.sh "dist-bin/foxguard-${platform}" "dist-bin/${{ matrix.asset }}"
       - name: Smoke the binary
         # Dashboard embed, host console worker, extension install and web setup.
         # One script shared with `scripts/ci-local.sh --only standalone-smoke`.
@@ -464,7 +485,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Trusted publishing needs npm 11.5.1 or newer, which ships with Node 24.
           node-version: 24

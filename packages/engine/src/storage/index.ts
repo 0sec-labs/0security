@@ -32,6 +32,8 @@ export {
   trustGraphEdges,
   coverageScans,
   coverageUnits,
+  coverageLeases,
+  coverageBatchFindings,
   credentialKinds,
   findingStatuses,
   findingTriageStatuses,
@@ -71,13 +73,45 @@ export { WorkflowTriggerStore, nextWorkflowTriggerFire, TRIGGER_INTERVAL_MS, typ
 export * from "./learning.js";
 export type { NewUnitResult, RescanLink, UnitOutcome, UnitResult } from "./unit-results.js";
 export { CoverageLedger, coverageSentence, summarizeCoverage, type CoverageStatus, type CoverageSummary, type LedgerScan, type LedgerUnit, type NewLedgerUnit } from "./coverage-ledger.js";
+export {
+  DEFAULT_BATCH_TIMEOUT_SECONDS,
+  LEASE_EXPIRED_REASON,
+  LEASE_GRACE_SECONDS,
+  applyLeaseTransition,
+  defaultLeaseTtlMs,
+  isActiveLease,
+  leaseIsExpired,
+  type ActiveLease,
+  type BatchLease,
+  type CompletedLease,
+  type ExpiredLease,
+  type LeaseTransition,
+  type LeaseTransitionResult,
+} from "./batch-lease.js";
+export {
+  CoordinatorError,
+  DEFAULT_MAX_UNIT_ATTEMPTS,
+  LedgerCoordinator,
+  MAX_RESULT_FINDINGS,
+  MAX_RESULT_FINDINGS_BYTES,
+  type BatchResultInput,
+  type ClaimOutcome,
+  type ClaimRefusal,
+  type ClaimRequest,
+  type ClaimResponse,
+  type ExpiredSummary,
+  type LedgerCoordinatorOptions,
+  type RenewRequest,
+  type ResultRequest,
+  type ResultResponse,
+} from "./ledger-coordinator.js";
 export type { SecurityWorkflowVersion } from "./security-workflows.js";
 export { SENTINEL_CLAIM_STALE_MS, SentinelStore, SentinelStoreError, defaultSentinelFiles } from "./sentinels.js";
 
 export type { RankedFindingOptions, FindingFamilyPrioritySummary, LatestFindingMetadata } from "./finding-priority.js";
 export { ScimTable, type ScimGroupRecord, type ScimTokenRecord } from "./scim-store.js";
 export { TeamUserConflictError, TeamUserTable, type TeamRoleSource, type TeamUserInput, type TeamUserRow, type TeamUserSource } from "./team-users.js";
-export { AUDIT_DETAIL_KEYS, AUDIT_MAX_ROWS, closeAuditLog, verifyAuditLog, queryAuditChainRows, planAuditPrune, pruneAuditLog, auditCheckpointHashAt, type AuditPruneResult, isSecretName, latestAuditId, listAudit, queryAuditEvents, scrubAuditText, type AuditRangeQuery, recordAudit, redactAuditDetail, type AuditEvent, type AuditInput, type AuditOutcome, type AuditPage, type AuditQuery, type AuditTarget } from "./audit-log.js";
+export { AUDIT_DETAIL_KEYS, AUDIT_MAX_ROWS, closeAuditLog, verifyAuditLog, auditHashAtId, queryAuditChainRows, planAuditPrune, pruneAuditLog, auditCheckpointHashAt, type AuditPruneResult, isSecretName, latestAuditId, listAudit, queryAuditEvents, scrubAuditText, type AuditRangeQuery, recordAudit, redactAuditDetail, type AuditEvent, type AuditInput, type AuditOutcome, type AuditPage, type AuditQuery, type AuditTarget } from "./audit-log.js";
 export * from "./findings-source/index.js";
 export { AUDIT_CHAIN_SCHEMA, checkAuditChainFile, formatAuditChainFile, type AuditChainFileReport, type AuditChainTrailer } from "./audit-chain-file.js";
 export { type AuditChainRow } from "./audit-chain.js";
@@ -85,3 +119,5 @@ export { AUDIT_GENESIS_HASH, auditRowHash, checkAuditChain, type AuditChainBreak
 export { AUDIT_EXPORT_FORMATS, AUDIT_EXPORT_SCHEMA, SYSLOG_SD_ID, formatAuditEvent, parseAuditTime, toExportEvent, type AuditExportEvent, type AuditExportFormat, type AuditFormatContext } from "./audit-format.js";
 export { AUDIT_SINK_FORMAT_ENV, AUDIT_SINK_TOKEN_ENV, AUDIT_SINK_URL_ENV, AuditSinkConfigError, createAuditSink, parseAuditSinkConfig, startAuditSinkFromEnv, type AuditSink, type AuditSinkConfig, type AuditSinkOptions, type AuditSinkStatus } from "./audit-sink.js";
 export { SessionConflictError, SqliteSessionStore, sessionKey, type NewSession, type SessionRecord, type SessionStore } from "./session-store.js";
+export { AGENT_ACTIONS, AGENT_EVENT_SCHEMA, AGENT_TRACE_MAX_LINES, agentEventFromTraceLine, hashPayload, ingestAgentTrace, recordAgentEvent, type AgentAction, type AgentEvent, type AgentTraceOptions, type AgentTraceReport, type RecordedAgentEvent } from "./agent-events.js";
+export { ANCHOR_RESPONSE_MAX_BYTES, AUDIT_ANCHOR_SCHEMA, anchorDigest, buildTimestampQuery, checkTsaUrl, parseTimestampResponse, requestAnchor, verifyAnchorReceipt, verifyTokenSignature, type AnchorCheck, type AnchorReceipt, type RequestAnchorOptions, type TimestampInfo, type TokenTrust, type TsaSigner } from "./audit-anchor.js";

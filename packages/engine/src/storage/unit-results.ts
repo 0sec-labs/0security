@@ -85,16 +85,17 @@ const list = (value: unknown): string[] => {
   try { const parsed: unknown = typeof value === "string" ? JSON.parse(value) : []; return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; }
 };
 
-export function appendUnitResults(db: ShimmedDatabase, rows: readonly NewUnitResult[]): void {
+export function appendUnitResults(db: ShimmedDatabase, rows: readonly NewUnitResult[], inTransaction = false): void {
   if (!rows.length) return;
-  db.transaction(() => {
+  const run = <T>(fn: () => T): T => (inTransaction ? fn() : db.transaction(fn)());
+  run(() => {
     const next = db.prepare("SELECT COALESCE(MAX(attempt),0)+1 AS n FROM unit_results WHERE scanId = ? AND unitId = ?");
     const insert = db.prepare("INSERT INTO unit_results(scanId,unitId,attempt,threadId,model,settingsHash,settings,findingIds,costUsd,inputTokens,outputTokens,batchUnits,startedAt,finishedAt,outcome,failureCause,error) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     for (const row of rows) {
       const attempt = Number((next.all(row.scanId, row.unitId)[0] as Row | undefined)?.["n"] ?? 1);
       insert.run(row.scanId, row.unitId, attempt, row.threadId ?? null, row.model, row.settingsHash, row.settings ? JSON.stringify(row.settings) : null, JSON.stringify(row.findingIds), row.costUsd ?? null, row.inputTokens ?? null, row.outputTokens ?? null, row.batchUnits, row.startedAt, row.finishedAt, row.outcome, row.failureCause ?? null, row.error ?? null);
     }
-  })();
+  });
 }
 
 export function readUnitResults(db: ShimmedDatabase, scanId: string, unitId?: string): UnitResult[] {

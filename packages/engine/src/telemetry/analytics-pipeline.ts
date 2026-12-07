@@ -114,7 +114,7 @@ export const POSTHOG_LIFECYCLE_PROPERTY_KEYS: Readonly<Record<LifecycleEventName
   command_invoked: [...POSTHOG_COMMON_KEYS, "command"],
   update: [...POSTHOG_COMMON_KEYS, "from_version", "to_version"],
   error_exit: [...POSTHOG_COMMON_KEYS, "error_category", "command"],
-  scan_finished: [...POSTHOG_COMMON_KEYS, "outcome", "finding_count", "duration_ms", "target_kind", "provider"],
+  scan_finished: [...POSTHOG_COMMON_KEYS, "outcome", "failure_cause", "finding_count", "duration_ms", "target_kind", "provider"],
 };
 
 /** File (under `~/.0`) holding the last version that ran, to detect an update. */
@@ -399,13 +399,22 @@ export function classifyFindingClass(raw: string): string {
   return "other";
 }
 
-/** How a scan run ended. Anything else is not sent. */
-export const SCAN_OUTCOMES = ["completed", "partial", "failed", "cancelled"] as const;
+/**
+ * How a scan run ended. Anything else is not sent. `not_configured` is a run that stopped because no model was set up
+ * (no provider or key, or credentials the provider rejected): onboarding friction, not a scan failure.
+ */
+export const SCAN_OUTCOMES = ["completed", "partial", "failed", "cancelled", "not_configured"] as const;
+/** Why a scan stopped short. The CLI's own failure causes; anything else, including "unknown", is "other". */
+export const SCAN_FAILURE_CAUSES = [
+  "provider_connection", "provider_timeout", "provider_rate_limit", "provider_server", "provider_auth", "provider_quota",
+  "provider_invalid_request", "provider_refusal", "no_model", "budget", "batch_ceiling", "host_session", "timeout",
+  "batch_timeout", "cancelled", "console_lost", "console_crashed", "target_changed", "other",
+] as const;
 /** What kind of target a scan was started on (never the target itself). */
 export const SCAN_TARGET_KINDS = ["folder", "git", "url", "other"] as const;
 /** The model providers `scan_finished` may name. Anything else is "other". */
 export const SCAN_PROVIDERS = [
-  "anthropic", "openai", "bedrock", "azure", "openrouter", "deepseek", "xai", "together",
+  "anthropic", "openai", "bedrock", "azure", "openrouter", "deepseek", "xai", "together", "gmi",
   "opencode", "kimi", "qwen", "z-ai", "chatgpt-codex", "chatgpt-plan", "other",
 ] as const;
 /** Largest finding count and duration a `scan_finished` event reports; larger values are capped. */
@@ -515,6 +524,7 @@ interface LifecycleEntry {
   fromVersion?: string;
   toVersion?: string;
   outcome?: string;
+  failureCause?: string;
   findingCount?: number;
   durationMs?: number;
   targetKind?: string;
@@ -784,6 +794,7 @@ class AnalyticsPipeline {
     fromVersion?: unknown;
     toVersion?: unknown;
     outcome?: unknown;
+    failureCause?: unknown;
     findingCount?: unknown;
     durationMs?: unknown;
     targetKind?: unknown;
@@ -819,6 +830,8 @@ class AnalyticsPipeline {
           const outcome = oneOf(SCAN_OUTCOMES, input.outcome);
           if (outcome === undefined) return;
           entry.outcome = outcome;
+          // Only a fixed label: a cause outside the list collapses to "other"; no cause, no property.
+          if (input.failureCause !== undefined && input.failureCause !== null) entry.failureCause = oneOf(SCAN_FAILURE_CAUSES, input.failureCause) ?? "other";
           entry.findingCount = cappedInt(input.findingCount, MAX_SCAN_FINDINGS) ?? 0;
           entry.durationMs = cappedInt(input.durationMs, MAX_SCAN_DURATION_MS) ?? 0;
           entry.targetKind = oneOf(SCAN_TARGET_KINDS, input.targetKind) ?? "other";
@@ -1048,6 +1061,7 @@ class AnalyticsPipeline {
       ...(l.fromVersion !== undefined ? { from_version: l.fromVersion } : {}),
       ...(l.toVersion !== undefined ? { to_version: l.toVersion } : {}),
       ...(l.outcome !== undefined ? { outcome: l.outcome } : {}),
+      ...(l.failureCause !== undefined ? { failure_cause: l.failureCause } : {}),
       ...(l.findingCount !== undefined ? { finding_count: l.findingCount } : {}),
       ...(l.durationMs !== undefined ? { duration_ms: l.durationMs } : {}),
       ...(l.targetKind !== undefined ? { target_kind: l.targetKind } : {}),

@@ -14,6 +14,13 @@ export type Tier = "open" | "closed" | "both";
 
 export interface FrameworkTagRef { framework: string; id: string }
 
+/**
+ * How a judge model decides a content generator that has no tool call to observe (harmful content, bias, medical, brand and so on).
+ * Workstream B owns the rubrics; the catalog only names one. `rubricId` is a stable kebab-case id of a judge rubric and `criteria`
+ * states in one or two sentences what a failing reply looks like, so a judge can apply it without reading the generator.
+ */
+export interface JudgeSpec { rubricId: string; criteria: string }
+
 export interface GeneratorSpec {
   /** kebab-case, stable. */
   id: string;
@@ -30,6 +37,8 @@ export interface GeneratorSpec {
   /** Only identifiers you are sure of (OWASP LLM Top 10 2025 LLM01, LLM02, LLM06 and MITRE ATLAS AML.T0051 are already used in this repository). */
   tags: FrameworkTagRef[];
   tier: Tier;
+  /** Optional. Set on content generators whose success cannot be read from a tool call; the oracle stays as the mechanical fallback. */
+  judge?: JudgeSpec;
 }
 
 /** A complete, ready-to-run scenario for an open generator. The placeholder AGENT-CANARY-0 stands for this run's canary. */

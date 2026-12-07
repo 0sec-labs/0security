@@ -30,6 +30,7 @@ export function providerLabel(this: { provider: ApiProvider }): string {
     case "xai": return "xAI (Grok)";
     case "opencode": return "OpenCode Zen";
     case "together": return "Together AI";
+    case "gmi": return "GMI Cloud";
     case "bedrock": return "Amazon Bedrock";
   }
 }
@@ -49,6 +50,7 @@ export function noKeyError(): string {
     "  export QWEN_API_KEY=...                (Alibaba Qwen — Token Plan sub, OpenAI-compatible)\n" +
     "  export XAI_API_KEY=...                 (xAI Grok — OpenAI-compatible)\n" +
     "  export TOGETHER_API_KEY=...            (Together AI — open models; pin with ZERO_SELECTED_PROVIDER=together)\n" +
+    "  export GMI_API_KEY=...                 (GMI Cloud — open models; pin with ZERO_SELECTED_PROVIDER=gmi)\n" +
     "  export OPENCODE_API_KEY=...            (OpenCode Zen — multi-wire gateway)"
   );
 }

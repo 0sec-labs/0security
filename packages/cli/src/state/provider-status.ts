@@ -198,6 +198,13 @@ const PROVIDER_DEFS: readonly Omit<ProviderInfo, "auth">[] = [
     hint: "set TOGETHER_API_KEY from api.together.ai Settings > API Keys; select a model with a together/ prefix or pin ZERO_SELECTED_PROVIDER=together (endpoint override: TOGETHER_BASE_URL)",
   },
   {
+    id: "gmi",
+    label: "GMI Cloud",
+    methods: ["api-key"],
+    envVars: ["GMI_API_KEY"],
+    hint: "set GMI_API_KEY from docs.gmicloud.ai; select a model with a gmi/ prefix or pin ZERO_SELECTED_PROVIDER=gmi (endpoint override: GMI_BASE_URL)",
+  },
+  {
     id: "opencode",
     label: "OpenCode Zen",
     methods: ["api-key"],

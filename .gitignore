@@ -27,7 +27,6 @@ services/
 !scripts/bench/code-index-hard/variants/**/services/
 # Local build artifacts
 *.tgz
-!vendor/tree-sitter-0.21.1-node24.tgz
 .workbench/
 # Local secrets
 .env
@@ -64,9 +63,9 @@ __pycache__/
 /target/
 *-target/
 .fp-check-target/
-crates/foxguard/benchmarks/repos/
-crates/foxguard/benchmarks/results*.md
-crates/foxguard/benchmarks/.version-worktrees-*/
-crates/foxguard/benchmarks/precision/clones/
-crates/foxguard/.registry-snapshot/
-crates/foxguard/rules/kernel/dirty-frag-class/queries/.scratch.*/
+packages/foxguard/benchmarks/repos/
+packages/foxguard/benchmarks/results*.md
+packages/foxguard/benchmarks/.version-worktrees-*/
+packages/foxguard/benchmarks/precision/clones/
+packages/foxguard/.registry-snapshot/
+packages/foxguard/rules/kernel/dirty-frag-class/queries/.scratch.*/

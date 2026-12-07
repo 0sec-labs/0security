@@ -64,11 +64,11 @@ test("parseArgs needs one mode and a checkout", () => {
 });
 
 // A made-up BenchmarkJava checkout and a saved scan: the whole --scan-file path with no model.
-function fakeCheckout() {
+function fakeCheckout(csvName = "expectedresults-1.2.csv") {
   const root = mkdtempSync(join(tmpdir(), "0-owasp-fake-"));
   const rows = ["# test name, category, real vulnerability, cwe"];
   for (let i = 1; i <= 6; i++) rows.push(`BenchmarkTest0000${i},${i <= 4 ? "sqli" : "xss"},${i % 2 === 1},${i <= 4 ? 89 : 79}`);
-  writeFileSync(join(root, "expectedresults-1.2.csv"), `${rows.join("\n")}\n`);
+  writeFileSync(join(root, csvName), `${rows.join("\n")}\n`);
   const code = join(root, "src/main/java/org/owasp/benchmark/testcode");
   mkdirSync(code, { recursive: true });
   for (let i = 1; i <= 6; i++) writeFileSync(join(code, `BenchmarkTest0000${i}.java`), "class T {}\n");
@@ -80,6 +80,14 @@ test("loadCases takes the seeded sample or everything with --all", () => {
   assert.equal(loadCases(parseArgs(["--dry-run", "--owasp", owasp, "--per-class", "1"])).length, 4);
   assert.equal(loadCases(parseArgs(["--dry-run", "--owasp", owasp, "--all"])).length, 6);
   assert.equal(loadCases(parseArgs(["--dry-run", "--owasp", owasp, "--all", "--categories", "xss"])).length, 2);
+});
+
+test("loadCases reads the 1.2beta CSV of the pinned checkout and prefers 1.2 when both exist", () => {
+  const beta = fakeCheckout("expectedresults-1.2beta.csv");
+  assert.equal(loadCases(parseArgs(["--dry-run", "--owasp", beta, "--all"])).length, 6);
+  writeFileSync(join(beta, "expectedresults-1.2.csv"), "BenchmarkTest00001,sqli,true,89\n");
+  assert.equal(loadCases(parseArgs(["--dry-run", "--owasp", beta, "--all"])).length, 1);
+  assert.throws(() => loadCases(parseArgs(["--dry-run", "--owasp", mkdtempSync(join(tmpdir(), "0-owasp-none-")), "--all"])), /not found: pass a BenchmarkJava checkout/);
 });
 
 test("--scan-file scores a saved report end to end and --dry-run needs no model", () => {

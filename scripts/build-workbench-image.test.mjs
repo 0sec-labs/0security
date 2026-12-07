@@ -85,7 +85,7 @@ test("Gobuster version compatibility retries only the known rejected subcommand"
 });
 
 test("FoxGuard receipts require the in-repo source and both policy versions", () => {
-  const expected = { source: "crates/foxguard" };
+  const expected = { source: "packages/foxguard" };
   const metadata = { ...expected, policyVersions: ["v1", "v2"] };
   assert.equal(assertWorkbenchFoxguardSource(metadata, expected), metadata);
   for (const invalid of [undefined, { ...metadata, source: "https://example.invalid/foxguard" }, { ...metadata, policyVersions: ["v1"] }]) {

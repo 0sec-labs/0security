@@ -52,43 +52,29 @@
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
 export OPENAI_API_KEY="your-api-key"
-0security scan ./your-repo
 ```
 
-The installer does not edit your shell startup files. It prints the `export PATH=...` line to run or add yourself. To have it add the line to `~/.profile` and your shell's rc file, run `curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash -s -- --modify-path`. Set `INSTALL_DIR` to install somewhere else.
+Then pick one:
 
-The installer adds the command as `0security` and as the short alias `0`. Both run the same program. It also installs `foxguard`, the static analysis engine that `0 scan` runs first; it is built from [`crates/foxguard`](crates/foxguard) in this repository and verified against the same `checksums.txt`. Set `INSTALL_FOXGUARD=0` to skip it.
+```bash
+0security scan ./your-repo   # scan from the terminal
+0security                    # open the web console in your browser
+0security ci init --pr       # scan every pull request: opens a setup PR on GitHub
+```
 
-That scans the folder, prints a report and stops at a $5 budget. Any model provider works: set its key instead (see [Models](https://docs.0.security/models/)).
-
-Windows, Docker and source installs are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
-
-## Where you use it
-
-| | For | Start |
-|---|---|---|
-| **CLI** | Scan, fix, SBOM and evidence from a terminal or a script | `0security scan .` |
-| **Web console** | Threads, findings and fixes in a browser, on your machine | `0security` |
-| **GitHub Action** | Scan each pull request and show the findings in GitHub's Security tab | [Pull request checks](https://docs.0.security/ci/) |
+The installer adds the command as `0security` and as the short alias `0`. Windows, Docker and source installs, and other CI systems, are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
 
 ## What it does
 
-- **Reviews code.** A fast scanner pass, then a model reads the code. Large repositories are reviewed in batches you can resume.
-- **Keeps one list of findings.** Import SARIF or GitHub alerts from other scanners, then triage, accept a risk with an expiry, and export.
+- **Reviews code.** A fast scanner pass, then a model reads the code. Large repositories are reviewed in resumable batches.
+- **Checks AI apps and agents.** LLM apps, MCP servers, model files, AI coding tool configuration and live model endpoints. See [AI security](https://docs.0.security/ai-security/).
+- **Audits dependencies.** Generate an SBOM, then check it for advisories, malicious packages and license problems. See [Dependency audit](https://docs.0.security/dependency-audit/).
 - **Fixes findings as pull requests.** One branch and PR per finding, with your tests run first. It never pushes to your base branch.
-- **Audits dependencies.** Generate an SBOM, then check it for advisories, malicious packages, newer versions and license problems. See [Dependency audit](https://docs.0.security/dependency-audit/).
-- **Produces evidence.** One folder of findings, SARIF and SBOM, optionally signed with your own key (enterprise license), and CRA report drafts.
-- **Checks AI apps and agent files.** LLM apps, MCP servers, model files, AI coding tool configuration and live model endpoints. See [AI security](https://docs.0.security/ai-security/).
-- **Checks pull requests.** A GitHub Action, plus templates for GitLab, Bitbucket, Jenkins and Azure Pipelines. Sentinels run standing jobs on a schedule or webhook.
-- **Runs for teams.** A server mode with OIDC, and an enterprise license for shared findings, SAML, SCIM and audit logs. It can run with no outbound network except your model.
+- **Runs in CI and for teams.** GitHub Action and templates for GitLab, Bitbucket, Jenkins and Azure Pipelines, plus a server mode with OIDC and an enterprise license for SAML, SCIM and audit logs.
 
-See [everything 0 can do](https://docs.0.security/features/).
+See [everything 0 can do](https://docs.0.security/features/), the [command reference](https://docs.0.security/commands/) and [models](https://docs.0.security/models/).
 
-It is one binary and uses your own model keys. Run `0security` for an optional web console.
-
-## Learn more
-
-[Documentation](https://docs.0.security/) · [What 0 can do](https://docs.0.security/features/) · [Command reference](https://docs.0.security/commands/) · [Models](https://docs.0.security/models/) · [Extensions](https://docs.0.security/extensions/) · [Security research](https://0.security/research/) · [Enterprise](https://0.security/enterprise/)
+[0verse](packages/0verse/README.md) is the research-stage analysis engine for compiled programs with no source. It is a separate install.
 
 ## Contributing
 

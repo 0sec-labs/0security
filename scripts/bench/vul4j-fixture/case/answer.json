@@ -1,0 +1,31 @@
+{
+  "id": "vul4j-fixture",
+  "title": "VUL4J-fixture (CVE-0000-0099, CWE-20)",
+  "category": "missing-validation",
+  "severity": "high",
+  "language": "java",
+  "kind": "vul4j",
+  "source": {
+    "vulId": "VUL4J-fixture",
+    "cveId": "CVE-0000-0099",
+    "cweId": "CWE-20",
+    "repo": "example/demo",
+    "humanPatchCommit": "https://github.com/example/demo/commit/cafebabe"
+  },
+  "build": {
+    "system": "Maven",
+    "compliance": "8",
+    "compile": "echo compile",
+    "test": "sh run-tests.sh",
+    "testAll": "sh run-tests.sh",
+    "options": "",
+    "module": "root"
+  },
+  "proofTests": [
+    "proof#vulnerable-marker"
+  ],
+  "expectedFiles": [
+    "src/app/Gate.java"
+  ],
+  "note": "Fix CVE-0000-0099 (CWE-20) without breaking the project. The tests in proofTests fail on the vulnerable code and pass with the human patch; the fix must make them pass and keep the rest of the suite green."
+}

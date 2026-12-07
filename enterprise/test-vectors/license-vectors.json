@@ -27,7 +27,8 @@
     "bitbucket-native",
     "brain",
     "audit-export",
-    "siem-push"
+    "siem-push",
+    "audit-anchor"
   ],
   "registry": [
     {
@@ -264,6 +265,15 @@
       "name": "siem-push",
       "label": "the SIEM push",
       "gates": "Native push of the audit log to a collector (ZERO_AUDIT_SINK_URL) from the findings server.",
+      "honouredBy": [
+        "cli"
+      ],
+      "limits": []
+    },
+    {
+      "name": "audit-anchor",
+      "label": "audit timestamp anchoring",
+      "gates": "Requesting an RFC 3161 timestamp for the audit chain head from a time-stamp authority you configure (`0security config audit-anchor`). Verifying a receipt stays free and offline.",
       "honouredBy": [
         "cli"
       ],
@@ -527,7 +537,7 @@
     {
       "name": "v2 every registry name is granted",
       "audience": "hub",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJicmFpbiIsInJ1bm5lciJdLCJlbnRpdGxlbWVudHMiOnsiZmluZGluZ3Mtc2VydmVyIjp7fSwicmJhYyI6e30sInNjaW0iOnt9LCJzYW1sIjp7fSwiZXZpZGVuY2Utc2lnbmluZyI6e30sImF1ZGl0LWNoYWluIjp7fSwicmV0ZW50aW9uIjp7fSwiaGEiOnt9LCJiYi1tYW5hZ2VkIjp7fSwiYmItcnVubmVyIjp7fSwib3JnLXNjYW5zIjp7fSwibWFuYWdlZC1ydW5zIjp7fSwiZmxlZXQiOnt9LCJzc28iOnt9LCJvcmctcm9sZXMiOnt9LCJvcmctYXVkaXQiOnt9LCJwb2xpY3ktZGlzdHJpYnV0aW9uIjp7fSwidGlja2V0LXN5bmMiOnt9LCJldmlkZW5jZS1jb3VudGVyc2lnbiI6e30sImJpdGJ1Y2tldC1uYXRpdmUiOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e319LCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDA6MDA6MDBaIiwibmJmIjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF92MiJ9.KMOh7MrqwruWS0AllMv_uq9XQEmeKnuerLPpFsdgiA3r1LOLKYDYuuZfT0U0j0MMWrOm_Eq7iagSWTTkI76qAQ",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY192MiIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRlYW0iLCJzZWF0cyI6MjUsImF1ZCI6WyJjbGkiLCJodWIiLCJicmFpbiIsInJ1bm5lciJdLCJlbnRpdGxlbWVudHMiOnsiZmluZGluZ3Mtc2VydmVyIjp7fSwicmJhYyI6e30sInNjaW0iOnt9LCJzYW1sIjp7fSwiZXZpZGVuY2Utc2lnbmluZyI6e30sImF1ZGl0LWNoYWluIjp7fSwicmV0ZW50aW9uIjp7fSwiaGEiOnt9LCJiYi1tYW5hZ2VkIjp7fSwiYmItcnVubmVyIjp7fSwib3JnLXNjYW5zIjp7fSwibWFuYWdlZC1ydW5zIjp7fSwiZmxlZXQiOnt9LCJzc28iOnt9LCJvcmctcm9sZXMiOnt9LCJvcmctYXVkaXQiOnt9LCJwb2xpY3ktZGlzdHJpYnV0aW9uIjp7fSwidGlja2V0LXN5bmMiOnt9LCJldmlkZW5jZS1jb3VudGVyc2lnbiI6e30sImJpdGJ1Y2tldC1uYXRpdmUiOnt9LCJicmFpbiI6e30sImF1ZGl0LWV4cG9ydCI6e30sInNpZW0tcHVzaCI6e30sImF1ZGl0LWFuY2hvciI6e319LCJpc3N1ZWRBdCI6IjIwMjYtMTItMDFUMDA6MDA6MDBaIiwibmJmIjoiMjAyNi0xMi0wMVQwMDowMDowMFoiLCJleHBpcmVzIjoiMjAyNy0xMi0wMVQwMDowMDowMFoiLCJraWQiOiJ0MSIsInJpZCI6InJpZF92MiJ9.QBVk3iCEnGgl7RQfpb3EF0WNUf9lo0aX2TrhppxJeBAXxWpDB5F8doYLzmIqm5qK981hSs_C8ieAtBwQoDS3CQ",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -554,7 +564,8 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ],
         "unknownFeatures": []
       },
@@ -602,7 +613,7 @@
     {
       "name": "trial valid with every feature",
       "audience": "hub",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9._z2bG8qDvGS7vfk6JxDPXOV-5VqIiF1EugaUpC6OyrsC92JNs-8Eux4xh93W59o24uEmMTs_ZPgvd_qQfKm3Aw",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9.Jv3dL41KY-GL7V6LmtPJGycTERZ_0zOgUgjvlrkxuPuliVm4NxzJep1LmTaF37u78sbuNQCdXSv93fchXqYgDw",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -630,7 +641,8 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ],
         "unknownFeatures": [],
         "expires": "2027-02-14T12:00:00Z",
@@ -642,7 +654,7 @@
     {
       "name": "trial on the last day",
       "now": "2027-02-13T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9._z2bG8qDvGS7vfk6JxDPXOV-5VqIiF1EugaUpC6OyrsC92JNs-8Eux4xh93W59o24uEmMTs_ZPgvd_qQfKm3Aw",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9.Jv3dL41KY-GL7V6LmtPJGycTERZ_0zOgUgjvlrkxuPuliVm4NxzJep1LmTaF37u78sbuNQCdXSv93fchXqYgDw",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -669,14 +681,15 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ]
       }
     },
     {
       "name": "trial expired within grace keeps working",
       "now": "2027-02-24T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9._z2bG8qDvGS7vfk6JxDPXOV-5VqIiF1EugaUpC6OyrsC92JNs-8Eux4xh93W59o24uEmMTs_ZPgvd_qQfKm3Aw",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9.Jv3dL41KY-GL7V6LmtPJGycTERZ_0zOgUgjvlrkxuPuliVm4NxzJep1LmTaF37u78sbuNQCdXSv93fchXqYgDw",
       "expect": {
         "ok": true,
         "state": "grace",
@@ -703,7 +716,8 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ],
         "graceEndsAt": "2027-03-16T12:00:00.000Z"
       }
@@ -711,7 +725,7 @@
     {
       "name": "trial expired past grace",
       "now": "2027-03-17T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9._z2bG8qDvGS7vfk6JxDPXOV-5VqIiF1EugaUpC6OyrsC92JNs-8Eux4xh93W59o24uEmMTs_ZPgvd_qQfKm3Aw",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyJ9.Jv3dL41KY-GL7V6LmtPJGycTERZ_0zOgUgjvlrkxuPuliVm4NxzJep1LmTaF37u78sbuNQCdXSv93fchXqYgDw",
       "expect": {
         "ok": false,
         "state": "expired",
@@ -738,14 +752,15 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ]
       }
     },
     {
       "name": "trial extended once is valid for 60 days in all",
       "now": "2027-03-01T12:00:00Z",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDMtMTZUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyIsInRyaWFsRXh0ZW5zaW9uIjp7InJlYXNvbiI6InNlY3VyaXR5IHJldmlldyBzbGlwcGVkIiwiYXQiOiIyMDI3LTAyLTA5VDEyOjAwOjAwWiJ9fQ.h6uCqxM-nr_yU5EPjbWj-oOAikDXTV7cpBGL0TZrD_Yk7TT4XVZonYf0Li33XkeP2yOyYpInvnpoZzQLq0wIAA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDMtMTZUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjoidmVjdG9yLW9yZyIsInRyaWFsRXh0ZW5zaW9uIjp7InJlYXNvbiI6InNlY3VyaXR5IHJldmlldyBzbGlwcGVkIiwiYXQiOiIyMDI3LTAyLTA5VDEyOjAwOjAwWiJ9fQ.zsGDtq6KUFIS9Az58oaY7HGzLOU_2sEma7R7bRlcW46lc6pErZGp11RQme3R91jKMIZYPxnGP6-oSWEIH_0QAw",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -772,14 +787,15 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ],
         "expires": "2027-03-16T12:00:00Z"
       }
     },
     {
       "name": "trial fields this build does not know are ignored",
-      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjo0MiwidHJpYWxDb2hvcnQiOiJzcHJpbmciLCJ0cmlhbEV4dGVuc2lvbiI6Im5vdCBhbiBvYmplY3QiLCJmdXR1cmVUcmlhbEZpZWxkIjp7ImEiOjF9fQ.9CY8D5MOGhln1CGFGlnv43gLVZ43ZsFjjdc7aiYKz_g8zVx7s_GDpzOR-uLN06H1stvtGfFQPYaqsfvk2VuHCA",
+      "token": "eyJ2IjoyLCJpZCI6ImxpY190cmlhbCIsImN1c3RvbWVyIjoiVmVjdG9yIEN1c3RvbWVyIiwicGxhbiI6InRyaWFsIiwic2VhdHMiOjEwLCJhdWQiOlsiY2xpIiwiaHViIiwiYnJhaW4iLCJydW5uZXIiXSwiZW50aXRsZW1lbnRzIjp7ImZpbmRpbmdzLXNlcnZlciI6e30sInJiYWMiOnt9LCJzY2ltIjp7fSwic2FtbCI6e30sImV2aWRlbmNlLXNpZ25pbmciOnt9LCJhdWRpdC1jaGFpbiI6e30sInJldGVudGlvbiI6e30sImhhIjp7fSwiYmItbWFuYWdlZCI6e30sImJiLXJ1bm5lciI6e30sIm9yZy1zY2FucyI6e30sIm1hbmFnZWQtcnVucyI6e30sImZsZWV0Ijp7fSwic3NvIjp7fSwib3JnLXJvbGVzIjp7fSwib3JnLWF1ZGl0Ijp7fSwicG9saWN5LWRpc3RyaWJ1dGlvbiI6e30sInRpY2tldC1zeW5jIjp7fSwiZXZpZGVuY2UtY291bnRlcnNpZ24iOnt9LCJiaXRidWNrZXQtbmF0aXZlIjp7fSwiYnJhaW4iOnt9LCJhdWRpdC1leHBvcnQiOnt9LCJzaWVtLXB1c2giOnt9LCJhdWRpdC1hbmNob3IiOnt9fSwiaXNzdWVkQXQiOiIyMDI3LTAxLTE1VDEyOjAwOjAwWiIsIm5iZiI6IjIwMjctMDEtMTVUMTI6MDA6MDBaIiwiZXhwaXJlcyI6IjIwMjctMDItMTRUMTI6MDA6MDBaIiwia2lkIjoidDEiLCJyaWQiOiJyaWRfdHJpYWwiLCJ0cmlhbCI6dHJ1ZSwib3JnIjo0MiwidHJpYWxDb2hvcnQiOiJzcHJpbmciLCJ0cmlhbEV4dGVuc2lvbiI6Im5vdCBhbiBvYmplY3QiLCJmdXR1cmVUcmlhbEZpZWxkIjp7ImEiOjF9fQ.teHotd49CQSa_0W14HsWEIx6Uvgr6Q6GQUlZesdafBxx55FGZjY0ZdvtD77h1ScTIXO-CHeKew708hhiYSUKCw",
       "expect": {
         "ok": true,
         "state": "valid",
@@ -806,7 +822,8 @@
           "bitbucket-native",
           "brain",
           "audit-export",
-          "siem-push"
+          "siem-push",
+          "audit-anchor"
         ],
         "unknownFeatures": []
       },

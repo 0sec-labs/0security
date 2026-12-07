@@ -111,7 +111,7 @@ const LABEL: Record<FailureCause, string> = {
 
 const TRANSIENT: ReadonlySet<FailureCause> = new Set(["provider_connection", "provider_timeout", "provider_rate_limit", "provider_server", "host_session"]);
 
-const PROVIDER_NAMES = ["OpenAI", "Anthropic", "OpenRouter", "Google", "Gemini", "Azure", "Mistral", "Groq", "xAI", "DeepSeek", "Together", "Fireworks", "Bedrock", "Vertex", "Cohere", "Perplexity"];
+const PROVIDER_NAMES = ["OpenAI", "Anthropic", "OpenRouter", "Google", "Gemini", "Azure", "Mistral", "Groq", "xAI", "DeepSeek", "Together", "GMI", "Fireworks", "Bedrock", "Vertex", "Cohere", "Perplexity"];
 /** The provider an error text names, spelled as in PROVIDER_NAMES; undefined when it names none. */
 function providerNameOf(text: string): string | undefined {
   return PROVIDER_NAMES.find(name => new RegExp(`\\b${name}\\b`, "i").test(text));
@@ -129,6 +129,8 @@ export function causeOf(raw: string | undefined): FailureCause {
   // A refusal comes first: its text can mention policy, access or safety, and it must never read as quota, auth or a bad request.
   if (classifyProviderRefusal(text)) return "provider_refusal";
   if (/quota|insufficient_quota|billing|usage_limit|credit balance|out of credits/i.test(text)) return "provider_quota";
+  // The runtime says this when the chosen provider has no key or login at all. It must not read as a rejected credential.
+  if (/has no configured credentials?/i.test(text)) return "no_model";
   if (/(?:error|http|status)\s*(?:code\s*)?(?:401|403)\b|\b(?:401|403)\b.*(?:unauthori[sz]ed|forbidden)|unauthori[sz]ed|invalid[_ ]api[_ ]key|incorrect api key|authentication|invalid[_ ]credentials|forbidden|\blog ?in\b|reconnect the local model source|credentials/i.test(text)) return "provider_auth";
   if (/host session initiali[sz]ation failed|pending change could not be applied|scan thread failed/i.test(text)) return "host_session";
   if (/no model|model[^.]*(?:not configured|is not set)|no provider|choose a model|pick a model|no api key|no credentials? (?:found|configured)/i.test(text)) return "no_model";

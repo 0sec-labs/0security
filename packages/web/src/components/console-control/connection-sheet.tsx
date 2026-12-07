@@ -18,15 +18,16 @@ const officialAuthHosts: Record<string, readonly string[]> = {
   "chatgpt-plan": ["auth.openai.com"], "chatgpt-codex": ["auth.openai.com"], codex: ["auth.openai.com"],
   xai: ["auth.x.ai"], kimi: ["auth.kimi.com"], openrouter: ["openrouter.ai"],
 };
-const supportsEndpoint: Record<string, true> = { deepseek: true, anthropic: true, azure: true, openai: true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true, together: true, bedrock: true };
+const supportsEndpoint: Record<string, true> = { deepseek: true, anthropic: true, azure: true, openai: true, "z-ai": true, kimi: true, qwen: true, xai: true, opencode: true, together: true, gmi: true, bedrock: true };
 const providerHost: Record<string, string> = {
   "chatgpt-codex": "chatgpt.com", "chatgpt-plan": "chatgpt.com", anthropic: "api.anthropic.com", openai: "api.openai.com",
   openrouter: "openrouter.ai", xai: "api.x.ai", deepseek: "api.deepseek.com", kimi: "api.kimi.ai", "z-ai": "api.z.ai",
-  together: "api.together.xyz", opencode: "opencode.ai"
+  together: "api.together.xyz", gmi: "api.gmi-serving.com", opencode: "opencode.ai"
 };
 const keyLinks: Record<string, { href: string; label: string }> = {
   anthropic: { href: "https://platform.claude.com/settings/keys", label: "Create or manage an Anthropic API key" },
   together: { href: "https://api.together.ai/settings/api-keys", label: "Create or manage a Together AI API key" },
+  gmi: { href: "https://docs.gmicloud.ai/cluster-engine/user-management/api-keys", label: "Create or manage a GMI Cloud API key" },
 };
 
 const OFFLINE_MESSAGE = "You're offline. Reconnect and try again.";

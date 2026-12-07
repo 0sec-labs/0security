@@ -40,6 +40,14 @@ export const CATEGORY_WORDS = {
   xss: /xss|cross.?site|script|cwe-79/i,
 };
 
+/** The ground-truth CSV of a BenchmarkJava checkout: 1.2 on master, 1.2beta on the pinned tag. Prefers 1.2 when both exist. */
+export function expectedResultsPath(owasp) {
+  const names = ["expectedresults-1.2.csv", "expectedresults-1.2beta.csv"];
+  const found = names.map((n) => join(owasp, n)).find((p) => existsSync(p));
+  if (!found) throw new Error(`${join(owasp, names[0])} (or ${names[1]}) not found: pass a BenchmarkJava checkout`);
+  return found;
+}
+
 /** Rows of expectedresults-*.csv: "BenchmarkTest00001,pathtraver,true,22". Comment and header lines are skipped. */
 export function parseExpectedResults(csv) {
   return csv.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).map((l) => l.split(",")).filter((p) => p.length >= 3 && /^BenchmarkTest\d+$/.test(p[0])).map((p) => ({ name: p[0], category: p[1], real: p[2] === "true", cwe: p[3] }));
@@ -181,8 +189,7 @@ export function prepare(o) {
   const root = mkdtempSync(join(tmpdir(), "0-triage-truth-"));
   const folder = join(root, "app");
   if (o.owasp) {
-    const csv = join(o.owasp, "expectedresults-1.2.csv");
-    if (!existsSync(csv)) throw new Error(`${csv} not found: pass a BenchmarkJava checkout`);
+    const csv = expectedResultsPath(o.owasp);
     const sample = sampleCases(parseExpectedResults(readFileSync(csv, "utf8")), { perClass: o.perClass, seed: o.seed, categories: o.categories });
     const dir = join(o.owasp, "src/main/java/org/owasp/benchmark/testcode");
     mkdirSync(folder, { recursive: true });

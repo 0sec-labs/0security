@@ -86,7 +86,7 @@ jobs:
 
   foxguard:
     name: build foxguard once
-    # The default scanner is built from crates/foxguard, not downloaded. The
+    # The default scanner is built from packages/foxguard, not downloaded. The
     # binary is cached by the hash of everything that can change it, so a
     # TypeScript-only change restores it instead of compiling Rust; the other
     # jobs fetch it as an artifact (setup-ci builds it itself if it is gone).
@@ -99,7 +99,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
           path: foxguard-bin
-          key: foxguard-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates/foxguard/**') }}
+          key: foxguard-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/foxguard/**') }}
       - name: Build Foxguard
         if: steps.cache.outputs.cache-hit != 'true'
         env:
@@ -381,7 +381,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -414,7 +414,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -424,19 +424,19 @@ jobs:
 
   rust:
     name: foxguard (${{ matrix.os }})
-    # Only when crates/foxguard, the Cargo workspace or the toolchain pin changed
+    # Only when packages/foxguard (its Cargo workspace and toolchain pin included) changed
     # (scripts/ci-changed.sh), and always on tags. TypeScript-only diffs skip it.
     needs: changes
     if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true')) }}
     runs-on: ${{ matrix.os }}
-    # The macOS leg is advisory off tags: it waits for a scarce hosted macOS runner, and a tag release
-    # still requires it. A Linux failure, and every failure on a tag, still fails the job.
-    continue-on-error: ${{ matrix.os == 'macos-latest' && !startsWith(github.ref, 'refs/tags/') }}
+    # macOS is only in the matrix on tags (a release still requires it green). Off tags the hosted
+    # macOS runner is scarce and used to hold the whole run for ~15 minutes, so it runs in the
+    # separate advisory workflow foxguard-macos.yml instead and never gates Main.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ startsWith(github.ref, 'refs/tags/') && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     env:
       CARGO_TERM_COLOR: always
       # Single source of truth for the Semgrep version the parity tests and the
@@ -453,41 +453,45 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+            packages/foxguard/target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-${{ hashFiles('packages/foxguard/Cargo.lock', 'packages/foxguard/rust-toolchain.toml') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-rust-
       - name: Format
         if: matrix.os == 'ubuntu-latest'
+        working-directory: packages/foxguard
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --locked -p foxguard --all-targets -- -D warnings
+        working-directory: packages/foxguard
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked -p foxguard
+        working-directory: packages/foxguard
+        run: cargo test --locked
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v6
         if: matrix.os == 'ubuntu-latest'
         with:
           python-version: "3.12"
       - name: Semgrep parity suites
         if: matrix.os == 'ubuntu-latest'
+        working-directory: packages/foxguard
         run: |
           pip install "semgrep==${SEMGREP_VERSION}"
           for t in semgrep_parity semgrep_parity_javascript semgrep_parity_go semgrep_parity_java semgrep_parity_c semgrep_parity_kotlin semgrep_parity_haskell semgrep_parity_inverse; do
-            cargo test --locked -p foxguard --test "$t"
+            cargo test --locked --test "$t"
           done
       - name: Benchmark corpus metadata and sealed negative controls
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -euo pipefail
-          cd crates/foxguard
+          cd packages/foxguard
           python3 benchmarks/precision/precision.py validate
           python3 -m unittest benchmarks/precision/test_zero_research.py benchmarks/precision/test_fixed_cases_v2.py
           python3 -m unittest discover -s benchmarks/fixed-negative-controls-v2 -p 'test_*.py'
           python3 -m unittest discover -s benchmarks/held-out-capability-v1 -p 'test_*.py'
-          cargo build --locked -p foxguard --bin foxguard
+          cargo build --locked --bin foxguard
           ref=$(python3 benchmarks/fixed-negative-controls-v2/fixed_controls.py run \
             --candidate-id "ci-${GITHUB_SHA}" \
-            --champion-binary ../../target/debug/foxguard \
-            --challenger-binary ../../target/debug/foxguard \
+            --champion-binary target/debug/foxguard \
+            --challenger-binary target/debug/foxguard \
             --champion-source-root . \
             --challenger-source-root . \
             --results-dir "$RUNNER_TEMP/foxguard-negative-controls/raw" \
@@ -499,9 +503,9 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -euo pipefail
-          cargo build --release --locked -p foxguard --bin foxguard
-          cd crates/foxguard
-          fg=../../target/release/foxguard
+          cd packages/foxguard
+          cargo build --release --locked --bin foxguard
+          fg=target/release/foxguard
           "$fg" --severity high src/
           "$fg" secrets src/
           # Bypass .foxguard.yml so the repo baseline does not suppress fixture findings.
@@ -522,7 +526,7 @@ jobs:
           BENCH_COMPARE_CACHE: ${{ runner.temp }}/bench-compare
         # All 2,740 cases (no subset): one scan takes seconds. Fails when false positives rise above, or true
         # positives fall below, the recorded limits in scripts/bench/compare/owasp-guard.json.
-        run: node scripts/bench/compare/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/target/release/foxguard" --check
+        run: node scripts/bench/compare/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/packages/foxguard/target/release/foxguard" --check
 
   netns-live:
     name: live egress netns
@@ -542,7 +546,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -573,26 +577,14 @@ jobs:
     steps:
       - name: Require every job to pass or be skipped by path
         env:
-          # Every job except the Rust matrix is judged strictly.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }}
-          RUST: ${{ needs.rust.result }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          # Every job is judged strictly. The Rust matrix is ubuntu-only off tags (macOS runs in the
+          # advisory foxguard-macos.yml) and [ubuntu, macos] on tags, so a tag still needs macOS green.
+          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }}
         run: |
-          echo "job results: $RESULTS | rust: $RUST | tag: $IS_TAG"
+          echo "job results: $RESULTS"
           for r in $RESULTS; do
             case "$r" in success|skipped) ;; *) echo "::error::a verify job finished as '$r'"; exit 1 ;; esac
           done
-          # The macOS foxguard leg waits for a GitHub-hosted macOS runner and is sometimes abandoned
-          # after ~15 minutes without ever starting. That is an infrastructure outcome, never a code
-          # failure, so on a branch or main push `abandoned` does not turn Main red. A real failure
-          # (any `failure`) still does, and a tag still requires every leg to pass.
-          case "$RUST" in
-            success|skipped) ;;
-            abandoned)
-              if [ "$IS_TAG" = "true" ]; then echo "::error::the Rust matrix was abandoned on a tag"; exit 1; fi
-              echo "::warning::the Rust matrix was abandoned (no hosted macOS runner picked it up); not counted as a failure off tags" ;;
-            *) echo "::error::the Rust matrix finished as '$RUST'"; exit 1 ;;
-          esac
 
   docs-deploy:
     name: deploy docs
@@ -607,7 +599,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false

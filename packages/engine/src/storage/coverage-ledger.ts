@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { ensureDatabaseDirectory } from "./db-directory.js";
 import { resolveOsecDbPath } from "./database.js";
-import { COVERAGE_INDEXES_SQL, SCHEMA_TABLES_SQL } from "./schema-migrations.js";
+import { type ActiveLease } from "./batch-lease.js";
+import { COVERAGE_INDEXES_SQL, COVERAGE_LEASES_SQL, SCHEMA_TABLES_SQL } from "./schema-migrations.js";
 import { createShimmedDatabase, type ShimmedDatabase } from "./wasm-shim.js";
 import { appendUnitResults, insertRescanLink, readRescanLink, readUnitResults, UNIT_RESULTS_SQL, type NewUnitResult, type RescanLink, type UnitResult } from "./unit-results.js";
 
-export type CoverageStatus = "pending" | "reviewed" | "skipped";
+/** `claimed` is in-flight under a lease (reports treat it as pending); `failed` is parked after the coordinator retry cap (reports treat it as skipped). */
+export type CoverageStatus = "pending" | "claimed" | "reviewed" | "skipped" | "failed";
 
 export interface LedgerScan {
   id: string;
@@ -62,8 +64,9 @@ export function summarizeCoverage(scanId: string, units: readonly LedgerUnit[]):
   for (const unit of units) {
     const tally = (byKind[unit.kind] ??= emptyTally());
     const group = unit.kind === "other" ? otherGroups : entryPoints;
-    for (const target of [tally, group]) { target.total++; target[unit.status]++; }
-    if (unit.status === "pending" && unit.kind !== "other") notReached[unit.reason ?? "not started"] = (notReached[unit.reason ?? "not started"] ?? 0) + 1;
+    const status = reportStatus(unit.status);
+    for (const target of [tally, group]) { target.total++; target[status]++; }
+    if (status === "pending" && unit.kind !== "other") { const why = unit.status === "claimed" ? "claimed by a worker" : unit.reason ?? "not started"; notReached[why] = (notReached[why] ?? 0) + 1; }
   }
   return { scanId, entryPoints, otherGroups, byKind, notReached, complete: entryPoints.pending + otherGroups.pending === 0 };
 }
@@ -98,6 +101,11 @@ type Row = Record<string, unknown>;
 const optionalString = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const optionalNumber = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
 
+/** Reports fold claimed into pending so a leased batch still reads as not yet reviewed. */
+function reportStatus(status: CoverageStatus): "pending" | "reviewed" | "skipped" {
+  return status === "claimed" ? "pending" : status === "failed" ? "skipped" : status;
+}
+
 function parseList(value: unknown): string[] {
   try { const parsed: unknown = typeof value === "string" ? JSON.parse(value) : []; return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []; } catch { return []; }
 }
@@ -121,6 +129,7 @@ function unitFromRow(row: Row): LedgerUnit {
 /** The coverage ledger of batched scans, in the findings database next to the scans it describes. */
 export class CoverageLedger {
   readonly #db: ShimmedDatabase;
+  #txDepth = 0;
   constructor(dbPath?: string) {
     const path = resolveOsecDbPath(dbPath);
     ensureDatabaseDirectory(path);
@@ -128,6 +137,7 @@ export class CoverageLedger {
     this.#db.pragma("busy_timeout = 5000");
     this.#db.exec(SCHEMA_TABLES_SQL);
     this.#db.exec(COVERAGE_INDEXES_SQL);
+    this.#db.exec(COVERAGE_LEASES_SQL);
     // A ledger written before scans had a status gets the column.
     const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
     if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
@@ -182,11 +192,11 @@ export class CoverageLedger {
 
   mark(scanId: string, unitIds: readonly string[], update: { status: CoverageStatus; reason?: string; threadId?: string }, now = new Date()): void {
     const stamp = now.toISOString();
-    this.#db.transaction(() => {
+    this.transaction(() => {
       const statement = this.#db.prepare("UPDATE coverage_units SET status = ?, reason = ?, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ?");
       for (const id of unitIds) statement.run(update.status, update.reason ?? null, update.threadId ?? null, stamp, scanId, id);
       this.#db.prepare("UPDATE coverage_scans SET updatedAt = ? WHERE id = ?").run(stamp, scanId);
-    })();
+    });
   }
 
   /** Why the still-pending units of a scan have not been reviewed (only those with no reason yet). */
@@ -196,11 +206,11 @@ export class CoverageLedger {
 
   /** Remember a thread the scan started, so a later report reads its findings even when a unit moved on to another thread. */
   addThread(scanId: string, threadId: string, now = new Date()): void {
-    this.#db.transaction(() => {
+    this.transaction(() => {
       const current = this.getScan(scanId)?.threadIds ?? [];
       if (current.includes(threadId)) return;
       this.#db.prepare("UPDATE coverage_scans SET threadIds = ?, updatedAt = ? WHERE id = ?").run(JSON.stringify([...current, threadId]), now.toISOString(), scanId);
-    })();
+    });
   }
 
   /** How the last run of the scan ended; `0 scan --coverage` lists it. */
@@ -215,7 +225,7 @@ export class CoverageLedger {
   summary(scanId: string): CoverageSummary { return summarizeCoverage(scanId, this.units(scanId)); }
 
   /** Append what finished units produced. Rows are never updated afterwards. */
-  appendUnitResults(rows: readonly NewUnitResult[]): void { appendUnitResults(this.#db, rows); }
+  appendUnitResults(rows: readonly NewUnitResult[]): void { appendUnitResults(this.#db, rows, this.#txDepth > 0); }
 
   unitResults(scanId: string, unitId?: string): UnitResult[] { return readUnitResults(this.#db, scanId, unitId); }
 
@@ -243,5 +253,151 @@ export class CoverageLedger {
     return chain;
   }
 
+  /** Active leases of a scan (coordinator only). */
+  activeLeases(scanId: string): ActiveLease[] {
+    return (this.#db.prepare("SELECT * FROM coverage_leases WHERE scanId = ? AND state = 'active' ORDER BY batch").all(scanId) as Row[]).map(leaseFromRow);
+  }
+
+  activeLease(leaseId: string): ActiveLease | undefined {
+    const row = this.#db.prepare("SELECT * FROM coverage_leases WHERE leaseId = ? AND state = 'active'").all(leaseId)[0] as Row | undefined;
+    return row ? leaseFromRow(row) : undefined;
+  }
+
+  /** Any lease this coordinator issued, whatever its state, until purged. */
+  leaseRecord(leaseId: string): { lease: ActiveLease; state: "active" | "expired" | "released" | "completed" } | undefined {
+    const row = this.#db.prepare("SELECT * FROM coverage_leases WHERE leaseId = ?").all(leaseId)[0] as Row | undefined;
+    return row ? { lease: leaseFromRow(row), state: String(row["state"]) as "active" | "expired" | "released" | "completed" } : undefined;
+  }
+
+  activeLeaseForBatch(scanId: string, batch: number): ActiveLease | undefined {
+    const row = this.#db.prepare("SELECT * FROM coverage_leases WHERE scanId = ? AND batch = ? AND state = 'active'").all(scanId, batch)[0] as Row | undefined;
+    return row ? leaseFromRow(row) : undefined;
+  }
+
+  /** Insert or replace an active lease row. Caller owns the transaction with mark(). */
+  putActiveLease(lease: ActiveLease): void {
+    this.#db.prepare(
+      "INSERT INTO coverage_leases(leaseId,scanId,batch,unitIds,budgetShareUsd,expiresAtMs,createdAtMs,state) VALUES(?,?,?,?,?,?,?,'active') ON CONFLICT(leaseId) DO UPDATE SET budgetShareUsd=excluded.budgetShareUsd, expiresAtMs=excluded.expiresAtMs, unitIds=excluded.unitIds",
+    ).run(lease.leaseId, lease.scanId, lease.batch, JSON.stringify(lease.unitIds), lease.budgetShareUsd, lease.expiresAtMs, lease.createdAtMs);
+  }
+
+  /**
+   * Move claimed units of `leaseId` to `update`. Only units still `claimed` by that lease change, so a unit that a resume or
+   * another result already settled is never reverted. Returns the ids actually changed.
+   */
+  settleClaimed(scanId: string, leaseId: string, unitIds: readonly string[], update: { status: CoverageStatus; reason?: string; threadId?: string }, now = new Date()): string[] {
+    const stamp = now.toISOString();
+    return this.transaction(() => {
+      const changed: string[] = [];
+      const select = this.#db.prepare("SELECT 1 AS ok FROM coverage_units WHERE scanId = ? AND unitId = ? AND status = 'claimed' AND reason = ?");
+      const set = this.#db.prepare("UPDATE coverage_units SET status = ?, reason = ?, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ?");
+      for (const id of unitIds) {
+        if (!select.all(scanId, id, claimReason(leaseId))[0]) continue;
+        set.run(update.status, update.reason ?? null, update.threadId ?? null, stamp, scanId, id);
+        changed.push(id);
+      }
+      this.#db.prepare("UPDATE coverage_scans SET updatedAt = ? WHERE id = ?").run(stamp, scanId);
+      return changed;
+    });
+  }
+
+  /** `--resume` takes a scan back from a coordinator: drop its leases and return claimed units to pending. */
+  releaseClaims(scanId: string, now = new Date()): void {
+    const stamp = now.toISOString();
+    this.transaction(() => {
+      this.#db.prepare("UPDATE coverage_leases SET state = 'released', closedAtMs = ? WHERE scanId = ? AND state = 'active'").run(now.getTime(), scanId);
+      this.#db.prepare("UPDATE coverage_units SET status = 'pending', reason = 'claim released on resume', updatedAt = ? WHERE scanId = ? AND status = 'claimed'").run(stamp, scanId);
+    });
+  }
+
+  /** Close a lease without forgetting it (completing also moves an expired or released lease, for a late result): it stays recognisable as issued until purgeClosedLeases drops it. */
+  closeLease(leaseId: string, state: "expired" | "completed", atMs: number): void {
+    this.#db.prepare("UPDATE coverage_leases SET state = ?, closedAtMs = ? WHERE leaseId = ? AND (state = 'active' OR ? = 'completed')").run(state, atMs, leaseId, state);
+  }
+
+  /** Forget closed leases of a scan that closed before `beforeMs`. */
+  purgeClosedLeases(scanId: string, beforeMs: number): void {
+    this.#db.prepare("DELETE FROM coverage_leases WHERE scanId = ? AND state != 'active' AND closedAtMs < ?").run(scanId, beforeMs);
+  }
+
+  /**
+   * A late success: mark these units reviewed unless they already are. Units still pending, claimed by another lease or
+   * parked as failed are revived (the work was done and paid for); reviewed and skipped units are left alone.
+   * Returns the ids changed.
+   */
+  reviveAsReviewed(scanId: string, unitIds: readonly string[], threadId: string | undefined, now = new Date()): string[] {
+    const stamp = now.toISOString();
+    return this.transaction(() => {
+      const changed: string[] = [];
+      const select = this.#db.prepare("SELECT status FROM coverage_units WHERE scanId = ? AND unitId = ?");
+      const set = this.#db.prepare("UPDATE coverage_units SET status = 'reviewed', reason = NULL, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ?");
+      for (const id of unitIds) {
+        const status = (select.all(scanId, id)[0] as Row | undefined)?.["status"];
+        if (status !== "pending" && status !== "claimed" && status !== "failed") continue;
+        set.run(threadId ?? null, stamp, scanId, id);
+        changed.push(id);
+      }
+      this.#db.prepare("UPDATE coverage_scans SET updatedAt = ? WHERE id = ?").run(stamp, scanId);
+      return changed;
+    });
+  }
+
+  /** Units of a scan that are not reviewed yet. */
+  unreviewedAmong(scanId: string, unitIds: readonly string[]): string[] {
+    const wanted = new Set(unitIds);
+    return this.units(scanId).filter(unit => wanted.has(unit.unitId) && unit.status !== "reviewed").map(unit => unit.unitId);
+  }
+
+  /**
+   * Run `fn` inside one BEGIN IMMEDIATE transaction, so the write lock is taken before any read and concurrent
+   * coordinators (other processes on the same file) serialize instead of reading stale state. Re-entrant: nested callers join the open
+   * transaction so mark/addThread/addSpend compose under the coordinator.
+   */
+  transaction<T>(fn: () => T): T {
+    if (this.#txDepth > 0) return fn();
+    this.#txDepth++;
+    try { return this.#db.transaction(fn).immediate(); }
+    finally { this.#txDepth--; }
+  }
+
+  /** Persist findings a worker uploaded with a batch result. */
+  appendBatchFindings(input: { scanId: string; batch: number; leaseId: string; late: boolean; findings: unknown }, now = new Date()): string {
+    const id = `bf-${randomBytes(4).toString("hex")}`;
+    this.#db.prepare(
+      "INSERT INTO coverage_batch_findings(id,scanId,batch,leaseId,late,findingsJson,createdAt) VALUES(?,?,?,?,?,?,?)",
+    ).run(id, input.scanId, input.batch, input.leaseId, input.late ? 1 : 0, JSON.stringify(input.findings ?? []), now.toISOString());
+    return id;
+  }
+
+  batchFindings(scanId: string, batch?: number): Array<{ id: string; batch: number; leaseId: string; late: boolean; findings: unknown; createdAt: string }> {
+    const rows = (batch === undefined
+      ? this.#db.prepare("SELECT * FROM coverage_batch_findings WHERE scanId = ? ORDER BY createdAt, rowid").all(scanId)
+      : this.#db.prepare("SELECT * FROM coverage_batch_findings WHERE scanId = ? AND batch = ? ORDER BY createdAt, rowid").all(scanId, batch)) as Row[];
+    return rows.map(row => ({
+      id: String(row["id"]),
+      batch: Number(row["batch"]),
+      leaseId: String(row["leaseId"]),
+      late: Number(row["late"]) === 1,
+      findings: (() => { try { return JSON.parse(String(row["findingsJson"])) as unknown; } catch { return []; } })(),
+      createdAt: String(row["createdAt"]),
+    }));
+  }
+
   close(): void { this.#db.close(); }
+}
+
+/** The `reason` a claimed unit carries: which lease owns the claim. */
+export function claimReason(leaseId: string): string { return `claimed by ${leaseId}`; }
+
+function leaseFromRow(row: Row): ActiveLease {
+  return {
+    status: "active",
+    leaseId: String(row["leaseId"]),
+    scanId: String(row["scanId"]),
+    batch: Number(row["batch"]),
+    unitIds: parseList(row["unitIds"]),
+    budgetShareUsd: Number(row["budgetShareUsd"]),
+    expiresAtMs: Number(row["expiresAtMs"]),
+    createdAtMs: Number(row["createdAtMs"]),
+  };
 }

@@ -37,7 +37,7 @@ export {
   triageHistoryAction,
 } from "./findings-server.js";
 export type { HistoryAction, IngestFormat, IngestLabels, OrgRow, OrgSummary, ParsedIngestBody } from "./findings-server.js";
-export { AUDIT_FEATURES, auditExportRefusal, auditProofRefusal, auditPruneRefusal, siemPushRefusal } from "./audit/index.js";
+export { AUDIT_FEATURES, auditAnchorRefusal, auditExportRefusal, auditProofRefusal, auditPruneRefusal, siemPushRefusal } from "./audit/index.js";
 export { AuditRequestError, buildAuditProofExport, pruneAuditWithArchive } from "./audit/chain.js";
 export type { AuditChainSource, ProofExport, ProofExportRequest, PruneOutcome, PruneRequest } from "./audit/chain.js";
 export { BITBUCKET_FREE_NOTE, BITBUCKET_NATIVE_FEATURE, bitbucketNativeRefusal } from "./bitbucket/index.js";

@@ -8,31 +8,32 @@
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
 import { analyticsPipeline } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { Command } from "commander";
 import { UNTRUSTED_GIT_BASE_CONFIG, buildInventory, detectFrameworks, type DetectedFramework, discoverAgentSkills, exportReport, getSkillById, isReportExportFormat, resolveAgentSkillName, untrustedGitConfig, type Batch } from "@0/engine";
-import { CoverageLedger, coverageSentence, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, summarizeCoverage } from "@0/engine/storage";
+import { CoverageLedger, coverageSentence, resolveOsecDbPath, summarizeCoverage } from "@0/engine/storage";
 import { consoleTransportOptions, openConsole, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VERSION, homeStateDir, parseScannerList, scanPrompt, SCANNERS, type KnownItem, type PrePassLeads, type BatchPromptInfo, type ScanChildren, type ScanChildThread, type ScanFileCoverage, type ScanReport } from "@0/engine/shared";
-import { runPrePass, scannerVersion } from "../prepass.js";
+import { prePassExtras, prepassFailureMessage, runPrePass, scannerVersion, type PrePassSkip } from "../prepass.js";
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
 import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
-import { ensureChildCleanup, spawnOwned, stopTree } from "../child-lifecycle.js";
+import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
+import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
-import { classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
+import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { planScan, planText } from "../scan-plan.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
-import { wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
+import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
 import { resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
@@ -52,7 +53,7 @@ import { assertLocalEngineAvailable } from "../local-engine.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
-import { checkMatchers, inventoryOptions, matcherFlags } from "../inventory-options.js";
+import { checkMatchers, inventoryOptions, matcherFlags, scanScope } from "../inventory-options.js";
 import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
 import { trapInterrupts, type Interrupt } from "../scan-interrupt.js";
 import { interruptLine, stopStatusOf } from "../scan-stop.js";
@@ -107,14 +108,8 @@ const BATCH_MODES = ["auto", "on", "off"];
 const MAX_BATCH_SIZE = 50;
 const GIT_TARGET =/^(git@|git:\/\/|ssh:\/\/git@)|\.git$|^https:\/\/(github|gitlab)\.com\//;
 
-/**
- * The arguments that run this same program as a headless console for one scan. `--port 0` takes any free port, so another
- * console on the default port (a second user, another job on a shared runner, one started from a different home) cannot make
- * this one exit with "already running" and leave the scan without a console.
- */
-export function headlessConsoleArgs(entry: string | undefined, dbPath?: string): string[] {
-  return [...(entry && /\.[cm]?js$/.test(entry) ? [entry] : []), "--headless", "--port", "0", ...(dbPath ? ["--db-path", dbPath] : [])];
-}
+
+export { headlessConsoleArgs, withoutCredentials, type ScopeLabelRow };
 
 export interface ScanDeps {
   open(options: ConsoleTransportOptions): Promise<ConsoleClient>;
@@ -132,7 +127,7 @@ export interface ScanDeps {
   /** What `git status` lists in the folder, or undefined when it is not a git work tree. A scan must leave it as it found it. */
   changedFiles(folder: string): Promise<Set<string> | undefined>;
   /** Run the chosen pattern scanners on the folder for leads, or undefined when none is installed or all fail. With `rules` (absolute paths, passed to scanners that take them) it throws when such a scanner is missing or cannot run them. */
-  prePass(folder: string, scanners: string[], rules?: string[], options?: { repoIgnores?: boolean }): Promise<PrePassLeads | undefined>;
+  prePass(folder: string, scanners: string[], rules?: string[], options?: { repoIgnores?: boolean; timeoutSeconds?: number; skipped?: PrePassSkip[] }): Promise<PrePassLeads | undefined>;
   /** The files that differ from a git ref (added, copied, modified, renamed), relative to the folder. Throws when the ref is not valid there. */
   diffFiles(folder: string, ref: string): Promise<string[]>;
   /** The full id a `--skill` name stands for, or the name itself when no installed skill has it. Throws a UsageError when several do. Optional: without it the name is used as given. */
@@ -161,36 +156,12 @@ export interface ScanDeps {
   /** The URL of the folder's `origin` remote, or undefined. Used to find the folder's tier. */
   gitRemote?(folder: string): Promise<string | undefined>; proposeMatchers?: MatcherProposer;
 }
-/** One finding's declared-scope label, as stored. */
-export interface ScopeLabelRow { id: string; scope: "in-scope" | "out-of-scope"; reason: string; source: string }
-
-/** Write the labels into the findings databases that hold those findings (the one named, else the shared one and the per-run ones). A database that does not hold a finding is left alone. */
-function saveScopeLabels(labels: ScopeLabelRow[], dbPath?: string): void {
-  if (!labels.length) return;
-  const paths = dbPath ? [dbPath] : [...new Set([resolveOsecDbPath(), ...listOsecRunDatabasePaths()])].slice(0, 200);
-  for (const path of paths) {
-    if (!existsSync(path)) continue;
-    let db: osecDB | undefined;
-    try {
-      db = new osecDB(path);
-      for (const label of labels) if (db.getFinding(label.id)) db.setFindingScope(label.id, { scope: label.scope, reason: label.reason, source: label.source });
-    } catch { /* a database that cannot be opened keeps no label; the report still carries it */ }
-    finally { db?.close(); }
-  }
-}
 
 export const defaultScanDeps: ScanDeps = {
   nucleiTarget: options => runNucleiTarget(options, { note: text => process.stderr.write(`${text}\n`) }),
   saveTargetFindings: (jsonl, dbPath) => { const path = resolveOsecDbPath(dbPath); assertLocalEngineAvailable(dbPath); return importSarif({ sarifJson: jsonl, dbPath: path, tool: "Nuclei" }); },
-  saveBusinessContext(labels, dbPath) {
-    const paths = dbPath ? [dbPath] : [...new Set([resolveOsecDbPath(), ...listOsecRunDatabasePaths()])].slice(0, 200);
-    for (const path of paths) {
-      if (!existsSync(path)) continue;
-      let db: osecDB | undefined;
-      try { db = new osecDB(path); for (const { id, context } of labels) if (db.getFinding(id)) db.setFindingBusinessContext(id, context); }
-      finally { db?.close(); }
-    }
-  },
+  saveBusinessContext: saveBusinessContextLabels,
+  startConsole: startHeadlessConsole,
   saveScope: saveScopeLabels,
   scopeHint: interactiveScopeHint,
   open: options => openConsole(options),
@@ -213,23 +184,7 @@ export const defaultScanDeps: ScanDeps = {
       return new Set(stdout.split("\n").filter(Boolean));
     } catch { return undefined; }
   },
-  async startConsole(dbPath) {
-    // Run the same program again as `--headless`: the script when node runs a .js file, else the compiled binary itself.
-    // Its output goes to a file, so when it dies the scan can say why instead of waiting for a console that is not coming.
-    const dir = mkdtempSync(join(tmpdir(), "0-console-"));
-    const logPath = join(dir, "console.log");
-    const log = openSync(logPath, "a");
-    // The scan owns this console and the workers below it: own process group, stopped on a signal or when the scan exits.
-    ensureChildCleanup();
-    const child = spawnOwned(process.execPath, headlessConsoleArgs(process.argv[1], dbPath), { stdio: ["ignore", log, log] });
-    let failure: string | undefined;
-    const tail = () => { try { return readFileSync(logPath, "utf8").trim().split("\n").slice(-6).join(" | ").slice(0, 600); } catch { return ""; } };
-    child.on("error", error => { failure = `it could not be started (${error.message})`; });
-    child.on("exit", (code, signal) => { failure = `it exited with ${signal ?? `code ${code}`}${tail() ? `: ${tail()}` : ""}`; });
-    const stop = () => { stopTree(child); try { closeSync(log); } catch { /* already closed */ } };
-    return Object.assign(stop, { failure: () => failure });
-  },
-  prePass: (folder, scanners, rules = [], options) => runPrePass(folder, scanners, rules, { note: text => process.stderr.write(`${text}\n`), repoIgnores: options?.repoIgnores }),
+  prePass: (folder, scanners, rules = [], options) => runPrePass(folder, scanners, rules, { note: text => process.stderr.write(`${text}\n`), repoIgnores: options?.repoIgnores, ...(options?.timeoutSeconds !== undefined ? { timeoutSeconds: options.timeoutSeconds } : {}), ...(options?.skipped ? { skipped: options.skipped } : {}) }),
   resolveSkill: resolveSkillId,
   async diffFiles(folder, ref) {
     const { stdout } = await exec("git", ["-C", folder, ...untrustedGitConfig(folder), "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "--name-only", "--relative", "--diff-filter=ACMR", ref, "--"], { maxBuffer: 16 * 1024 * 1024 });
@@ -251,14 +206,14 @@ export const defaultScanDeps: ScanDeps = {
 };
 
 export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
-  budget: string; diff?: string; prepass?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
+  budget: string; diff?: string; onlyFiles?: string; prepass?: string; prepassTimeout?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
   provider?: string; reasoning?: string;
   codeowners?: string;
   businessContext?: string; repository?: string;
   context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; repoIgnores?: boolean;
   scope?: string; repoScope?: boolean; scopeSarif?: string; suppressions?: string; suppressionsRef?: string; matchers?: string; repoMatchers?: boolean; proposeMatchers?: boolean;
   targetUrl?: string; scopeFile?: string; acknowledgeHost?: string; rateLimit?: string; templates?: string;
-  batches?: string; batchSize?: string; concurrency?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
+  batches?: string; batchSize?: string; concurrency?: string; serveLedger?: boolean; workers?: string; resume?: string; rescan?: string; rescanUnits?: string; force?: boolean; coverage?: string | boolean; allowPartial?: boolean; plan?: boolean; minCoverage?: string; dedupe?: boolean; sarifUnlocated?: string;
   fallbackModel?: string; rerunRefused?: boolean;
   pocImage?: string;
   /** Write the evaluation sheet (a folder for judging the findings by hand) here after the scan; `overwriteSheet` replaces the sheet files of a non-empty folder. */
@@ -282,17 +237,6 @@ export interface ResolvedTarget {
   /** Finding paths are made relative to these. */
   roots: string[];
   dispose?: () => void;
-}
-
-/** A git URL without the user name and password a CI job puts in it, which must not reach a thread, a model or a report. */
-export function withoutCredentials(url: string): string {
-  try {
-    const parsed = new URL(url);
-    if (!parsed.username && !parsed.password) return url;
-    parsed.username = "";
-    parsed.password = "";
-    return parsed.href;
-  } catch { return url; }
 }
 
 const realPath = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
@@ -361,12 +305,13 @@ function validate(target: string | undefined, options: ScanOptions): void {
   const concurrency = Number(options.concurrency ?? 1);
   const concurrencyLimit = maxBatchConcurrency();
   if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > concurrencyLimit) throw new UsageError(`--concurrency must be a whole number from 1 to ${concurrencyLimit}${concurrencyLimit < BATCH_CONCURRENCY_CEILING ? `; set ZERO_SCAN_MAX_CONCURRENCY (up to ${BATCH_CONCURRENCY_CEILING}) to allow more` : ""}.`);
+  validateServeLedgerOptions(options, passes);
   if ((options.batches === "on" || options.resume !== undefined) && passes > 1) throw new UsageError("--passes cannot be combined with batches or --resume; run the scan again to get another pass.");
   if (options.onlyNew && !options.known?.length) throw new UsageError("--only-new needs --known <sarif>.");
   if (options.known?.length && (options.policy?.length || options.orgPolicy?.length)) throw new UsageError("--known is for scans; it cannot be combined with --policy or --org-policy.");
   if (options.resume !== undefined) {
     if (options.batches === "off") throw new UsageError("--resume continues a batched scan; drop --batches off.");
-    if (options.diff) throw new UsageError("--resume continues the units of an earlier scan; drop --diff.");
+    if (options.diff || options.onlyFiles) throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
     if (GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--resume works on a folder on this machine, not a git URL.");
   }
   if (options.coverage !== undefined && GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--coverage reads the ledger of a folder on this machine, not a git URL.");
@@ -422,7 +367,7 @@ function measuredTokens(results: readonly PassResult[]): number | undefined {
 
 interface PassResult { threadId: string; done: FinishedThread; stored: ScanReport; budgetExhausted: boolean; timedOut: boolean; /** The batch's own time limit passed before the scan's. */ batchTimedOut: boolean; /** The operator interrupted the scan and the thread was cancelled. */ interrupted?: boolean; /** Why the thread failed, when it did and it was not the budget or a time limit. */ failure?: ScanFailure; /** What the thread's tool calls named, across every attempt (a continued thread keeps one transcript). */ toolCalls: string; /** The in-scope files this thread was to open, the ones it did not open, and the follow-up rounds sent. */ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number }; /** The thread was asked to continue once after a transient failure. */ resumed?: boolean; costUsd?: number; /** Helper threads it started with spawn_agent. */ children: ScanChildThread[] }
 
-const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES);
+const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES); const retryInput = (options: ScanOptions): { retries?: number } => options.retries === undefined ? {} : { retries: Number(options.retries) }; // runBatches applies the default itself
 export const coverageRounds = (options: Pick<ScanOptions, "coverageRounds">): number => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
 
 const RESUME_TEXT = "The connection to the model failed part way. Continue the scan from where you stopped. Do not record findings again that you already recorded.";
@@ -551,17 +496,33 @@ async function inPool<T>(count: number, limit: number, task: (index: number) => 
  * findings; the catch sites note a failure. Only fixed labels and counts leave the process: never the target, the
  * model, a finding or an error message.
  */
-export interface ScanTelemetry { started: boolean; errored: boolean; outcome?: ScanOutcome; findings: number }
+export interface ScanTelemetry { started: boolean; errored: boolean; outcome?: ScanOutcome; findings: number; /** A fixed failure-cause label read from the error; the text itself is dropped. */ cause?: string }
 let scanTelemetry: ScanTelemetry = { started: false, errored: false, findings: 0 };
 
+/**
+ * Causes that mean the operator has not set a model up: no provider or key, or credentials the provider rejected. A scan
+ * that stops for one of these is onboarding friction, so it is reported as `not_configured`, not as a failed scan.
+ */
+const NOT_CONFIGURED_CAUSES: ReadonlySet<string> = new Set(["no_model", "provider_auth"]);
+
+/** The fixed cause label of a thrown error. Reads the text, keeps only the label. */
+export function scanCauseOfError(error: unknown): string {
+  try { return causeOf(error instanceof Error ? error.message : String(error)); } catch { return "unknown"; }
+}
+
+/** Why the run stopped short, as a fixed label, or undefined when it ran to the end. */
+export function scanFailureCauseOf(run: ScanTelemetry): string | undefined {
+  return run.outcome?.failure?.cause ?? run.cause;
+}
+
 /** How a scan run ended, or undefined when it was not a scan run (a plan, a tier skip, an empty diff, a usage error). */
-export function scanOutcomeLabel(run: ScanTelemetry, targetKind: string): "completed" | "partial" | "failed" | "cancelled" | undefined {
+export function scanOutcomeLabel(run: ScanTelemetry, targetKind: string): "completed" | "partial" | "failed" | "cancelled" | "not_configured" | undefined {
   const outcome = run.outcome;
-  if (!outcome) return run.started && run.errored ? "failed" : undefined;
+  if (!outcome) return run.started && run.errored ? (NOT_CONFIGURED_CAUSES.has(run.cause ?? "") ? "not_configured" : "failed") : undefined;
   if (outcome.tier?.skipped) return undefined;
   if (outcome.threadId === "none" && targetKind !== "url" && !outcome.tier?.prepassOnly) return undefined;
   if (outcome.failure?.cause === "cancelled") return "cancelled";
-  if (outcome.failed) return "failed";
+  if (outcome.failed) return NOT_CONFIGURED_CAUSES.has(outcome.failure?.cause ?? "") ? "not_configured" : "failed";
   if (outcome.timedOut || outcome.budgetExhausted || outcome.failure || (outcome.passes?.failed ?? 0) > 0) return "partial";
   return "completed";
 }
@@ -589,7 +550,8 @@ function reportScanFinished(target: string | undefined, options: ScanOptions, du
     const targetKind = scanTargetKind(target, options);
     const outcome = scanOutcomeLabel(scanTelemetry, targetKind);
     if (outcome === undefined) return;
-    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome, findingCount: scanTelemetry.findings, durationMs, targetKind, provider: scanProviderOf(options) });
+    const failureCause = outcome === "completed" ? undefined : scanFailureCauseOf(scanTelemetry);
+    analyticsPipeline.recordLifecycle({ event: "scan_finished", outcome, ...(failureCause !== undefined ? { failureCause } : {}), findingCount: scanTelemetry.findings, durationMs, targetKind, provider: scanProviderOf(options) });
   } catch { /* telemetry never changes how a scan ends */ }
 }
 
@@ -660,11 +622,7 @@ async function unexpectedChanges(deps: Pick<ScanDeps, "changedFiles">, folder: s
 
 /** `--plan`: list the inventory, the batches and a rough cost, and start nothing: no console, no model, no scanner, no database. */
 async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, tier?: ResolvedTier): Promise<void> {
-  let scope: string[] | undefined;
-  if (options.diff) {
-    try { scope = await deps.diffFiles(resolved.folder, options.diff); }
-    catch { throw new UsageError(`'${options.diff}' is not a git ref in ${resolved.label}, or the folder is not a git work tree.`); }
-  }
+  const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
   checkMatchers(resolved.folder, options, deps.err);
   const inventory = buildInventory(resolved.folder, inventoryOptions(scope, matcherFlags(options)));
   const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
@@ -723,10 +681,13 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     return batchOutcomeFromPass(pass, batch, coverageRounds(options) > 0, unitEvidence(pass));
   };
 
-  let run = await runBatches({
-    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, retries: retryCount(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
+  const workerMode = resolveScanWorkerMode(options);
+  const serveWarning = serveFlagWarnings(workerMode, options);
+  if (serveWarning) deps.err(serveWarning);
+  let run = await runBatchesOrServe(workerMode, {
+    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, ...retryInput(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
     run: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget),
-  });
+  }, { ...(scan.gitHead !== undefined ? { gitHead: scan.gitHead } : {}), batchTimeoutSeconds: Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS) });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
   if (count && !ran.size && run.outcomes.length) throw new Error(`No batch could run${firstError ? `: ${firstError}` : "."}`);
   for (const item of run.outcomes) if (!item.outcome.reviewed && item.outcome.error && item.outcome.threadId === undefined) deps.err(`batch ${item.batch.index + 1}: ${item.outcome.error}`);
@@ -740,7 +701,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   if (fallback && remainingBudget >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
     const ownersOf = ownersOfFile(options.codeowners);
     const fallbackCtx: PassContext = { ...ctx, options: { ...options, model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) } };
-    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), retries: retryCount(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
+    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
     if (result) {
       refusedRerun = result.refusedRerun;
       refusedBatches = result.refusedBatches;
@@ -765,7 +726,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}), ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}),
     ...(row.threadId ? { threadId: row.threadId } : {}), startedAt: row.startedAt, finishedAt: row.finishedAt,
   }));
-  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: retryCount(options), budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
+  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
     ...(children ? { children: childTotals(children) } : {}),
     ...(unitResults.length ? { unitResults } : {}),
     batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),
@@ -841,18 +802,17 @@ async function pickTier(resolved: ResolvedTarget, target: string, options: ScanO
 }
 
 /** The pre-pass as the main scan runs it: main's isolation arguments, and the warning when --repo-ignores lets the folder's own ignore files in. */
-async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions): Promise<PrePassLeads | undefined> {
+async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOptions, skipped?: PrePassSkip[]): Promise<PrePassLeads | undefined> {
   if (options.repoIgnores) deps.err("warning: --repo-ignores makes the pre-pass scanners read configuration and ignore files from the scanned folder (.foxguard.yml, .semgrepignore, .gitleaks.toml, .gitleaksignore, .trivyignore, osv-scanner.toml, .checkov.yaml). A change under review can use them to hide findings. Inline suppressions such as gitleaks:allow, nosemgrep and trivy:ignore apply with or without this flag.");
   const scanners = parseScannerList(options.scanner);
   const rules = resolveRulePaths(options.rules);
-  return options.repoIgnores
-    ? deps.prePass(folder, scanners, rules, { repoIgnores: true })
-    : rules.length ? deps.prePass(folder, scanners, rules) : deps.prePass(folder, scanners);
+  const extra = prePassExtras(options, skipped);
+  return extra ? deps.prePass(folder, scanners, rules, extra) : rules.length ? deps.prePass(folder, scanners, rules) : deps.prePass(folder, scanners);
 }
 
 /** A tier that runs the pattern scanners only: no console, no model. The leads become findings that say so. */
 async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string): Promise<void> {
-  let prePass = await runPrePassFor(deps, resolved.folder, options);
+  const skipped: PrePassSkip[] = []; let prePass = await runPrePassFor(deps, resolved.folder, options, skipped);
   if (prePass && scope) {
     const inScope = new Set(scope);
     const leads = prePass.leads.filter(lead => lead.path !== undefined && inScope.has(lead.path));
@@ -863,7 +823,7 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
   // With no scanner at all nothing was reviewed: that is a failure, not a clean result.
   const outcome: ScanOutcome = prePass
     ? { ...base, failed: false, prepassTools: prePass.tools, summary: `Pre-pass only (${extras.tier?.name ?? "tier"}): ${prePass.tools.join(", ")} reported ${prePass.total} hit${prePass.total === 1 ? "" : "s"}. No model reviewed the code.`, ...extras }
-    : { ...base, failed: true, error: `Tier ${extras.tier?.name ?? ""} runs the pattern scanners only, but none could run. Install one (for example foxguard) or choose another tier.`, ...extras };
+    : { ...base, failed: true, error: prepassFailureMessage(extras.tier?.name ?? "", skipped), ...extras };
   const findings = prePass ? leadsToFindings(prePass.leads, deps.now()) : [];
   await writeReport(outcome, findings, { ...emptyStoredReport(startedAt), findings }, "0-scan-prepass", options, deps);
   noteKnown(outcome, findings, deps);
@@ -873,7 +833,7 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
 }
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
-const FOLDER_ONLY = ["codeowners", "diff", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "rescan", "rescanUnits", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
+const FOLDER_ONLY = ["codeowners", "diff", "onlyFiles", "rules", "policy", "orgPolicy", "context", "businessContext", "known", "tiers", "resume", "rescan", "rescanUnits", "coverage", "plan", "minCoverage", "triage", "triageBudget", "triageSkipHighRisk"] as const;
 
 function validateTargetScan(target: string | undefined, options: ScanOptions): void {
   if (options.targetUrl === undefined) throw new UsageError("--scanner nuclei tests a running app: add --target-url <url>.");
@@ -938,7 +898,7 @@ export async function runScan(target: string | undefined, options: ScanOptions, 
 async function runScanCore(target: string | undefined, options: ScanOptions, deps: ScanDeps): Promise<void> {
   if (options.targetUrl !== undefined || (options.scanner ?? []).some(value => value.split(",").some(id => id.trim() === "nuclei"))) {
     try { await runTargetScan(target, options, deps); }
-    catch (error) { scanTelemetry.errored = true; finishWithError(error, { err: deps.err }, options.format === "json"); }
+    catch (error) { scanTelemetry.errored = true; scanTelemetry.cause = scanCauseOfError(error); finishWithError(error, { err: deps.err }, options.format === "json"); }
     return;
   }
   let resolved: ResolvedTarget | undefined;
@@ -1009,10 +969,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const total = Number(options.passes);
     const startedAt = deps.now().toISOString();
     const before = await deps.changedFiles(resolved.folder);
-    let scope: string[] | undefined;
-    if (options.diff) {
-      try { scope = await deps.diffFiles(resolved.folder, options.diff); }
-      catch { throw new UsageError(`'${options.diff}' is not a git ref in ${resolved.label}, or the folder is not a git work tree.`); }
+    const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
+    if (options.diff && scope) {
       if (!scope.length) {
         // Nothing changed: a valid, empty report, so a pipeline that reads the file keeps working.
         deps.err(`no files differ from ${options.diff}; nothing to scan`);
@@ -1114,6 +1072,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (code !== 0) process.exitCode = code;
   } catch (error) {
     scanTelemetry.errored = true;
+    scanTelemetry.cause = scanCauseOfError(error);
     finishWithError(error, deps, false);
   } finally {
     client?.dispose();
@@ -1136,6 +1095,8 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--fail-on <severity>", "Exit 1 when a finding is at or above this severity (critical, high, medium, low, info)")
     .option("--passes <n>", `Scan this many times and merge the findings (a scan misses some issues that another run finds); the budget is split between them, up to ${MAX_PASSES}`, "1")
     .option("--diff <ref>", "Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing")
+    .option("--only-files <list>", "Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume")
+    .option("--prepass-timeout <seconds>", "Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan")
     .option("--prepass <mode>", "auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them", "auto")
     .option("--scanner <id>", `Scanner for the pre-pass (${SCANNERS.map(scanner => scanner.id).join(", ")}); nuclei is only for --target-url; repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted`, (value: string, previous: string[] = []) => [...previous, value])
     .option("--target-url <url>", "With --scanner nuclei: test this running app with Nuclei, which you installed. Needs --scope-file or --acknowledge-host. 0 sends no request itself; link-local and cloud metadata addresses are always refused")
@@ -1177,6 +1138,8 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--batch-ceiling <usd>", "The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency)")
     .option("--batch-timeout <seconds>", `Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan`, String(DEFAULT_BATCH_TIMEOUT_SECONDS))
     .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). With --target-url: Nuclei templates that run at once (1 to 25, default 5)`, "1")
+    .option("--serve-ledger", "Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database")
+    .option("--workers <n>", `In-process claim workers (1 to ${BATCH_CONCURRENCY_CEILING}); implies --serve-ledger. Default without the flag: runBatches`)
     .option("--resume <scan>", "Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force")
     .option("--rescan <scan>", "Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each")
     .option("--rescan-units <ids|glob>", "With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units)")
@@ -1195,6 +1158,6 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
       // Precedence: a flag you typed (or set in the environment) > the tier map > the operator's workflow defaults > the built-in default.
       // Workflow defaults fill budget and model here; runScan lets a tier replace them unless the flag was typed.
       const typed = ["budget", "batches", "skill", "concurrency"].filter(name => ["cli", "env"].includes(String(command.getOptionValueSource(name))));
-      await runScan(target, await (await import("../central-policy/apply.js")).applyCentralPolicyToScan(target, { ...applyWorkflowDefaults("scan", options, command), explicit: typed }, deps), deps);
+      await runScan(target, await (await import("../central-policy/apply.js")).applyCentralPolicyToScan(target, { ...applyWorkflowDefaults("scan", command.getOptionValueSource("retries") === "default" ? { ...options, retries: undefined } : options, command), explicit: typed }, deps), deps);
     });
 }

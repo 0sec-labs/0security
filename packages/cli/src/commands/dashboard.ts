@@ -43,7 +43,7 @@ import { homeStateDir, VERSION } from "@0/engine/shared";
 import { getSettings } from "../state/settings-store.js";
 import { UpdateManager } from "../web/update-manager.js";
 import { restartCommand, spawnRestart } from "../web/self-restart.js";
-import { assertLocalEngineAvailable, registerLocalEngine } from "../local-engine.js";
+import { assertLocalEngineAvailable, discoverLocalEngine, registerLocalEngine } from "../local-engine.js";
 import { loadManagedWorker, validateWorkerOptions, type WorkerDeployResult } from "../worker-deploy.js";
 import { discoverSshHosts } from "../worker-hosts.js";
 import { WebRequestError, errorStatusCode, authorizeWebRequest, json, text, sendFile, readJson, readForm, requireControlToken, isLoopbackDashboardHost } from "../web/dashboard-http.js";
@@ -152,10 +152,21 @@ export function registerDashboardCommand(program: Command): void {
       }
 
 
-      if (!serverMode && port !== 0 && !opts.dbPath && !opts.assetDir && !opts.devUrl && !opts.enginesConfig && !opts.engineTokenEnv && !opts.engineWorkspace && !opts.engineAllowApply && !opts.engineTimeCap && !opts.engineCostCap && await findDashboardInstance(origin)) {
-        console.log(chalk.gray(`  0 is already running: ${origin}`));
-        if (opts.readyJson) console.log(`ZERO_DASHBOARD_READY ${JSON.stringify({ url: origin })}`);
-        if (opts.open !== false) openBrowser(`${origin}/chats`);
+      const plainStart = !serverMode && port !== 0 && !opts.dbPath && !opts.assetDir && !opts.devUrl && !opts.enginesConfig && !opts.engineTokenEnv && !opts.engineWorkspace && !opts.engineAllowApply && !opts.engineTimeCap && !opts.engineCostCap;
+      let runningOrigin: string | null = null;
+      if (plainStart) {
+        if (await findDashboardInstance(origin)) runningOrigin = origin;
+        else {
+          // A live engine that owns the database on another port (a dev server, `--port 0`) is attached to, never raced with a second start.
+          let ownerOrigin: string | null = null;
+          try { const owner = discoverLocalEngine(); ownerOrigin = owner ? new URL(owner.url).origin : null; } catch { /* unreadable descriptor: fall through to the normal start and its error */ }
+          if (ownerOrigin && await findDashboardInstance(ownerOrigin)) runningOrigin = ownerOrigin;
+        }
+      }
+      if (runningOrigin) {
+        console.log(chalk.gray(`  0 is already running: ${runningOrigin}`));
+        if (opts.readyJson) console.log(`ZERO_DASHBOARD_READY ${JSON.stringify({ url: runningOrigin })}`);
+        if (opts.open !== false) openBrowser(`${runningOrigin}/chats`);
         return;
       }
 

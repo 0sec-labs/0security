@@ -310,7 +310,7 @@ describe("batched scan", () => {
   it("rejects bad batch options and resume on nothing", async () => {
     const dir = app(2);
     const db = join(temp(), "db.sqlite");
-    for (const [extra, message] of [[{ batches: "sometimes" }, /--batches must be/], [{ batchSize: "0" }, /--batch-size/], [{ concurrency: "17" }, /--concurrency must be a whole number from 1 to 8; set ZERO_SCAN_MAX_CONCURRENCY/], [{ batches: "on", passes: "2" }, /--passes cannot/], [{ force: true }, /--force only applies/], [{ resume: "latest", diff: "main" }, /drop --diff/]] as const) {
+    for (const [extra, message] of [[{ batches: "sometimes" }, /--batches must be/], [{ batchSize: "0" }, /--batch-size/], [{ concurrency: "17" }, /--concurrency must be a whole number from 1 to 8; set ZERO_SCAN_MAX_CONCURRENCY/], [{ batches: "on", passes: "2" }, /--passes cannot/], [{ force: true }, /--force only applies/], [{ resume: "latest", diff: "main" }, /drop --diff/], [{ workers: "0" }, /--workers must be a whole number from 1 to 16/], [{ workers: "17" }, /--workers must be a whole number from 1 to 16/], [{ workers: "abc" }, /--workers must be a whole number/], [{ serveLedger: true, batches: "off" }, /--serve-ledger and --workers need a batched scan/], [{ workers: "2", passes: "2" }, /--serve-ledger and --workers cannot be combined with --passes/]] as const) {
       const h = harness(db);
       await runScan(dir, opts(db, extra), h.deps);
       expect(h.err.join("\n")).toMatch(message);
@@ -320,6 +320,54 @@ describe("batched scan", () => {
     const none = harness(db);
     await runScan(dir, opts(db, { resume: "latest" }), none.deps);
     expect(none.err.join("\n")).toMatch(/No batched scan of .* to resume/);
+  });
+
+  it("drains a batched scan through the ledger coordinator with --workers", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(dir, opts(db, { workers: "3", serveLedger: true }), h.deps);
+    expect(h.err.join("\n")).toMatch(/serving the ledger with 3 workers/);
+    expect(h.created.length).toBeGreaterThan(1);
+    const json = report(h);
+    expect(json.coverage.complete).toBe(true);
+    expect(json.status).toBe("complete");
+  });
+
+  it("keeps the default path when --workers is absent", async () => {
+    const dir = app(20);
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(dir, opts(db), h.deps);
+    expect(h.err.join("\n")).not.toMatch(/serving the ledger/);
+    expect(report(h).coverage.complete).toBe(true);
+  });
+
+  it("with --workers 2, stores batch findings in the ledger and matches the inline report findings", async () => {
+    const { CoverageLedger } = await import("@0/engine/storage");
+    const dir = app(20);
+    const inlineDb = join(temp(), "inline.sqlite");
+    const serveDb = join(temp(), "serve.sqlite");
+    const inline = harness(inlineDb);
+    const serve = harness(serveDb);
+    await runScan(dir, opts(inlineDb), inline.deps);
+    await runScan(dir, opts(serveDb, { workers: "2", serveLedger: true }), serve.deps);
+    const inlineReport = report(inline);
+    const serveReport = report(serve);
+    expect(serve.err.join("\n")).toMatch(/serving the ledger with 2 workers/);
+    expect(serveReport.coverage.complete).toBe(true);
+    expect(serveReport.findings.map((item: { id: string }) => item.id).sort()).toEqual(
+      inlineReport.findings.map((item: { id: string }) => item.id).sort(),
+    );
+    expect(serveReport.counts.total).toBe(inlineReport.counts.total);
+    const ledger = new CoverageLedger(serveDb);
+    try {
+      const scanId = serveReport.coverage.scanId as string;
+      const uploaded = ledger.batchFindings(scanId);
+      expect(uploaded.length).toBeGreaterThan(0);
+      const ids = uploaded.flatMap(row => (row.findings as Array<{ id?: string }>).map(item => item.id).filter(Boolean) as string[]);
+      expect(ids.sort()).toEqual(serveReport.findings.map((item: { id: string }) => item.id).sort());
+    } finally { ledger.close(); }
   });
 
   it("exits 0 with --allow-partial, still says partial, and exits 1 by --fail-on", async () => {
@@ -601,33 +649,52 @@ describe("batched scan failures", () => {
     const json = report(h);
     expect(h.created).toHaveLength(5);
     expect(json.status).toBe("complete");
-    expect(json.coverage.retries).toMatchObject({ allowed: 2, total: 1, batches: [{ batch: 2, attempts: 2, causes: ["provider_connection"], recovered: true }] });
+    expect(json.coverage.retries).toMatchObject({ allowed: 2, providerConnection: 4, total: 1, batches: [{ batch: 2, attempts: 2, causes: ["provider_connection"], recovered: true }] });
     expect(json.threadIds).toEqual(["t1", "t2", "t3", "t4", "t5"]);
     // The failed attempt's findings are in the report, and so is its cost (0.1 a thread).
     expect(h.loaded).toContain("t2");
     expect(json.costUsd).toBeCloseTo(0.5, 5);
     expect(json.failure).toBeUndefined();
-    expect(h.err.join("\n")).toMatch(/batch 2 of 4: The model provider dropped the connection.*trying again in \d+s \(retry 1 of 2/);
+    expect(h.err.join("\n")).toMatch(/batch 2 of 4: The model provider dropped the connection.*trying again in \d+s \(retry 1 of 4/);
     expect(process.exitCode).toBeUndefined();
+  });
+
+  it("through the registered command, the unset --retries gets the extended window and an explicit one stays exact", async () => {
+    const { Command } = await import("commander");
+    const { registerScanCommand } = await import("../scan.js");
+    for (const [args, threads] of [[[], 5], [["--retries", "2"], 3]] as const) {
+      const dir = app(1);
+      const db = join(temp(), "db.sqlite");
+      // Every thread of the only batch drops the connection.
+      const h = harness(db, () => dropped);
+      const program = new Command().exitOverride();
+      registerScanCommand(program, h.deps);
+      await program.parseAsync(["node", "0", "scan", dir, "--format", "json", "--budget", "5", "--db-path", db, "--coverage-rounds", "0", "--passes", "1", "--batches", "on", ...args]);
+      expect(report(h).coverage.retries.batches[0].attempts).toBe(threads);
+      const json = report(h);
+      expect(json.coverage.retries.allowed).toBe(2);
+      expect(json.coverage.retries.providerConnection).toBe(args.length ? undefined : 4);
+      process.exitCode = undefined;
+    }
   });
 
   it("leaves a batch pending with the cause after the retries are used, and names the cause in every format", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
-    const h = harness(db, n => (n >= 2 && n <= 4 ? dropped : "ok"));
+    const h = harness(db, n => (n >= 2 && n <= 6 ? dropped : "ok"));
     await runScan(dir, opts(db), h.deps);
     const json = report(h);
     expect(json.status).toBe("partial");
     expect(json.failure).toMatchObject({ cause: "provider_connection" });
     expect(json.failure.message).toMatch(/^The model provider dropped the connection/);
     expect(json.failure.message).not.toContain("Automatic replay");
-    expect(json.coverage.retries.batches[0]).toMatchObject({ batch: 2, attempts: 3, recovered: false });
+    expect(json.coverage.retries.batches[0]).toMatchObject({ batch: 2, attempts: 5, recovered: false });
     expect(json.coverage.failures).toEqual([{ batch: 2, cause: "provider_connection", message: json.failure.message }]);
     expect(json.coverage.pendingUnits[0].reason).toBe("thread failed");
     expect(h.err.join("\n")).toContain("scan stopped early: The model provider dropped the connection");
     expect(process.exitCode).toBe(3);
     process.exitCode = undefined;
-    const sarif = harness(db, n => (n >= 2 && n <= 4 ? dropped : "ok"));
+    const sarif = harness(db, n => (n >= 2 && n <= 6 ? dropped : "ok"));
     await runScan(dir, opts(join(temp(), "db.sqlite"), { format: "sarif" }), sarif.deps);
     expect(JSON.parse(sarif.out.join("")).runs[0].properties.failure.cause).toBe("provider_connection");
   });

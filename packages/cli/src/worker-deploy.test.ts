@@ -18,9 +18,8 @@ describe("worker deployment assets", () => {
   it("resolves both source and split bundle modules to their package root", () => {
     const root = mkdtempSync(join(tmpdir(), "worker-assets-"));
     try {
-      mkdirSync(join(root, "dist")); mkdirSync(join(root, "vendor"));
+      mkdirSync(join(root, "dist"));
       writeFileSync(join(root, "dist/0.js"), "");
-      writeFileSync(join(root, "vendor/tree-sitter-0.21.1-node24.tgz"), "");
       for (const path of ["packages/cli/src/worker-deploy.ts", "dist/chunks/worker-deploy.js"]) {
         expect(resolveWorkerRepoRoot(pathToFileURL(join(root, path)).href)).toBe(root);
       }
@@ -37,8 +36,8 @@ describe("worker deployment assets", () => {
       expect(() => resolveWorkerRepoRoot(module, {}, join(root, "nowhere/0"))).toThrow(/build:bundle/);
       expect(() => resolveWorkerRepoRoot("file:///$bunfs/root/0", {}, "/nonexistent/bin/0")).toThrow(/does not include the files/);
       const assets = join(root, "assets");
-      mkdirSync(join(assets, "dist"), { recursive: true }); mkdirSync(join(assets, "vendor"));
-      writeFileSync(join(assets, "dist/0.js"), ""); writeFileSync(join(assets, "vendor/tree-sitter-0.21.1-node24.tgz"), "");
+      mkdirSync(join(assets, "dist"), { recursive: true });
+      writeFileSync(join(assets, "dist/0.js"), "");
       expect(resolveWorkerRepoRoot("file:///$bunfs/root/0", { ZERO_WORKER_ASSETS: assets }, "/nonexistent/bin/0")).toBe(assets);
       expect(resolveWorkerRepoRoot("file:///$bunfs/root/0", {}, join(assets, "bin/0"))).toBe(assets);
     } finally { rmSync(root, { recursive: true, force: true }); }
@@ -177,10 +176,8 @@ describe("worker deployment assets", () => {
   it("applies protocol, hook, and environment hardening in the clone command", async () => {
     const root = mkdtempSync(join(tmpdir(), "worker-harden-test-"));
     mkdirSync(join(root, "dist"), { recursive: true });
-    mkdirSync(join(root, "vendor"), { recursive: true });
     mkdirSync(join(root, "dist/worker-assets/demo-target"), { recursive: true });
     writeFileSync(join(root, "dist/0.js"), "");
-    writeFileSync(join(root, "vendor/tree-sitter-0.21.1-node24.tgz"), "");
 
     const shell = vi.fn((cmd: string) => {
       if (cmd.includes("uname")) return "Linux 6.1 x86_64";

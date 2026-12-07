@@ -3,19 +3,21 @@
 //   node scripts/bench/vul4j.mjs --convert <vul4j checkout> --out <case folder> [--patch <human.patch>]
 //   node scripts/bench/vul4j.mjs --validate <case folder>
 //
-// A Vul4J checkout is the project at its vulnerable revision plus a VUL4J/ folder. This reads VUL4J/vulnerability_info.json
-// (fields vul_id, cve_id, cwe_id, repo_slug, build_system, compliance_level, compile_cmd, test_all_cmd, test_cmd,
-// cmd_options, failing_module and the failing tests) and the human patch (VUL4J/human_patch/*.patch, or --patch). The
-// field names come from the dataset's published columns and were not checked against a real checkout here: a field that
-// is missing is reported, never guessed.
+// A Vul4J checkout is the project at its vulnerable revision plus a VUL4J/ folder. This reads VUL4J/vulnerability_info.json.
+// A real checkout (Vulnerability.to_json in tuhh-softsec/vul4j) writes project, project_url, human_patch_url,
+// fixing_commit_hash and failing_tests as an array. The dataset CSV uses repo_slug and human_patch instead.
+// normalizeInfo maps both shapes; a field that is missing is reported, never guessed.
+// The human patch is VUL4J/human_patch/*.patch, or --patch, or a unified diff built from VUL4J/vulnerable +
+// VUL4J/human_patch + paths.json (the layout a real checkout writes).
 //
 // The case differs from the small Java cases (see fix-cases/): there is no hidden Pov. The proof is the project's own
-// failing tests, which fail on the vulnerable code and pass with the human patch, run through the project's build tool
-// (Maven or Gradle). That run needs the build tool, a JDK of the right version and the project's dependencies, so this
-// script does not run it. It only writes and checks the case files.
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+// failing tests, which fail on the vulnerable code and pass with the human patch. fix-score --dry-run runs those
+// proof tests for kind=vul4j (see checkVul4jCase), including the synthetic cases under fix-cases/ whose run-tests.sh
+// compiles with javac and runs a behavioral proof class. A real Maven/Gradle Vul4J checkout is out of scope here.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { isMain } from "./lib.mjs";
+import { git, isMain, run } from "./lib.mjs";
 
 const CWE_CATEGORY = {
   "CWE-20": "missing-validation", "CWE-22": "path-traversal", "CWE-78": "command-injection", "CWE-79": "xss", "CWE-89": "sql-injection",
@@ -39,9 +41,25 @@ export function parsePatch(text) {
   return { source: real.filter((f) => !isTestPath(f.path)), tests: real.filter((f) => isTestPath(f.path)) };
 }
 
-/** Normalise the failing tests, given as an array, an object keyed by name, or a { failing_tests } holder. */
+/** Map checkout JSON or CSV-shaped info onto one record with repo_slug and human_patch. */
+export function normalizeInfo(raw) {
+  const info = { ...raw };
+  if (!info.repo_slug) {
+    const fromUrl = typeof info.project_url === "string" && /^https?:\/\/github\.com\/([^/]+\/[^/#?]+)/.exec(info.project_url);
+    if (fromUrl) info.repo_slug = fromUrl[1].replace(/\.git$/, "");
+    else {
+      const p = Array.isArray(info.project) ? info.project[0] : info.project;
+      if (p != null && String(p)) info.repo_slug = String(p);
+    }
+  }
+  if (!info.human_patch) info.human_patch = info.human_patch_url ?? info.fixing_commit_hash ?? null;
+  return info;
+}
+
+/** Normalise the failing tests: array, comma-separated string, object keyed by name, or a nested holder. */
 export function failingTests(info) {
   const raw = info.failing_tests ?? info.tests?.failing_tests ?? info.tests?.failing ?? [];
+  if (typeof raw === "string") return raw.split(",").map((s) => s.trim()).filter(Boolean);
   const list = Array.isArray(raw) ? raw : Object.keys(raw ?? {});
   return list.map(String).filter(Boolean);
 }
@@ -49,17 +67,18 @@ export function failingTests(info) {
 /** The case's answer.json from the dataset's info and the parsed patch. Returns { answer, problems }. */
 export function buildAnswer(info, patch) {
   const problems = [];
-  const need = (k) => { if (!info[k]) problems.push(`vulnerability_info.json has no ${k}`); return info[k]; };
+  const norm = normalizeInfo(info);
+  const need = (k) => { if (!norm[k]) problems.push(`vulnerability_info.json has no ${k}`); return norm[k]; };
   const id = need("vul_id"), cwe = need("cwe_id"), system = need("build_system");
-  const tests = failingTests(info);
+  const tests = failingTests(norm);
   if (!tests.length) problems.push("vulnerability_info.json lists no failing tests, so there is no proof");
   if (!patch.source.length) problems.push("the human patch changes no source file");
   const cweKey = /^\d+$/.test(String(cwe)) ? `CWE-${cwe}` : String(cwe ?? "").toUpperCase();
-  const cve = info.cve_id ? String(info.cve_id) : "no CVE id";
+  const cve = norm.cve_id ? String(norm.cve_id) : "no CVE id";
   const answer = {
     id: String(id ?? "").toLowerCase(), title: `${id} (${cve}, ${cweKey})`, category: CWE_CATEGORY[cweKey] ?? "other", severity: "high", language: "java", kind: "vul4j",
-    source: { vulId: id, cveId: info.cve_id ?? null, cweId: cweKey, repo: info.repo_slug ?? null, humanPatchCommit: info.human_patch ?? null },
-    build: { system, compliance: info.compliance_level ?? null, compile: info.compile_cmd ?? null, test: info.test_cmd ?? null, testAll: info.test_all_cmd ?? null, options: info.cmd_options ?? null, module: info.failing_module ?? null },
+    source: { vulId: id, cveId: norm.cve_id ?? null, cweId: cweKey, repo: norm.repo_slug ?? null, humanPatchCommit: norm.human_patch ?? null },
+    build: { system, compliance: norm.compliance_level ?? null, compile: norm.compile_cmd ?? null, test: norm.test_cmd ?? null, testAll: norm.test_all_cmd ?? null, options: norm.cmd_options ?? null, module: norm.failing_module ?? null },
     proofTests: tests,
     expectedFiles: patch.source.map((f) => f.path),
     note: `Fix ${cve} (${cweKey}) without breaking the project. The tests in proofTests fail on the vulnerable code and pass with the human patch; the fix must make them pass and keep the rest of the suite green.`,
@@ -73,14 +92,39 @@ export function buildSarif(answer, patch) {
   return { version: "2.1.0", runs: [{ tool: { driver: { name: "vul4j", rules: [{ id: answer.source.cweId, shortDescription: { text: answer.category } }] } }, results: [{ ruleId: answer.source.cweId, level: "error", message: { text: answer.title }, locations: [{ physicalLocation: { artifactLocation: { uri: first.path }, region: { startLine: Math.max(1, first.firstLine ?? 1), endLine: Math.max(1, first.firstLine ?? 1) } } }] }] }] };
 }
 
+/** Unified diff from VUL4J/vulnerable and VUL4J/human_patch using paths.json (real checkout layout). */
+export function patchFromVul4jDirs(checkout) {
+  const vulDir = join(checkout, "VUL4J", "vulnerable");
+  const fixDir = join(checkout, "VUL4J", "human_patch");
+  const pathsFile = join(fixDir, "paths.json");
+  if (!existsSync(pathsFile)) return null;
+  const paths = JSON.parse(readFileSync(pathsFile, "utf8"));
+  const chunks = [];
+  for (const [base, rel] of Object.entries(paths).sort()) {
+    const before = join(vulDir, base);
+    const after = join(fixDir, base);
+    if (!existsSync(before) || !existsSync(after)) continue;
+    const diff = run("git", ["diff", "--no-index", "--", before, after], { timeoutSeconds: 60 });
+    if (!diff.stdout.trim()) continue;
+    const lines = diff.stdout.split("\n").map((line) => {
+      if (line.startsWith("diff --git ")) return `diff --git a/${rel} b/${rel}`;
+      if (line.startsWith("--- ")) return `--- a/${rel}`;
+      if (line.startsWith("+++ ")) return `+++ b/${rel}`;
+      return line;
+    });
+    chunks.push(lines.join("\n"));
+  }
+  return chunks.length ? `${chunks.join("\n").trim()}\n` : null;
+}
+
 export function convert(checkout, out, patchFile) {
   const infoFile = join(checkout, "VUL4J", "vulnerability_info.json");
   if (!existsSync(infoFile)) throw new Error(`${infoFile} not found: pass a Vul4J checkout`);
-  const info = JSON.parse(readFileSync(infoFile, "utf8"));
+  const info = normalizeInfo(JSON.parse(readFileSync(infoFile, "utf8")));
   const patchDir = join(checkout, "VUL4J", "human_patch");
   const patchPath = patchFile ?? (existsSync(patchDir) ? readdirSync(patchDir).filter((f) => f.endsWith(".patch")).sort().map((f) => join(patchDir, f))[0] : undefined);
-  if (!patchPath || !existsSync(patchPath)) throw new Error("no human patch found: pass --patch <file>");
-  const patchText = readFileSync(patchPath, "utf8");
+  const patchText = patchPath && existsSync(patchPath) ? readFileSync(patchPath, "utf8") : patchFromVul4jDirs(checkout);
+  if (!patchText) throw new Error("no human patch found: pass --patch <file>, a *.patch under VUL4J/human_patch, or vulnerable/ + human_patch/ + paths.json");
   const patch = parsePatch(patchText);
   const { answer, problems } = buildAnswer(info, patch);
   if (problems.length) throw new Error(problems.join("\n"));
@@ -115,6 +159,38 @@ export function validate(dir) {
   const patched = new Set(patch.source.map((f) => f.path));
   for (const f of answer.expectedFiles ?? []) if (!patched.has(f)) problems.push(`expected file ${f} is not changed by human.patch`);
   return problems;
+}
+
+/** Dry-run check for kind=vul4j: proof tests fail before human.patch and pass after. No hidden PoV. */
+export function checkVul4jCase(c) {
+  const problems = [...validate(c.dir)];
+  const facts = {
+    case: c.name, language: c.answer.language, category: c.answer.category,
+    testsBefore: null, testsAfter: null, compilesBefore: null, compilesAfter: null,
+    exploitBefore: null, exploitAfter: null, rescan: "n/a", problems,
+  };
+  if (problems.length) return { problems, facts };
+  if (!existsSync(join(c.dir, "repo", "run-tests.sh"))) problems.push("missing repo/run-tests.sh (proof runner for dry-run; typically javac + java like the java-* cases)");
+  if (problems.length) return { problems, facts };
+  const root = mkdtempSync(join(tmpdir(), "0-vul4j-case-"));
+  const repo = join(root, "repo");
+  cpSync(join(c.dir, "repo"), repo, { recursive: true });
+  git(repo, ["init", "-q", "-b", "main"]);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-q", "-m", "base"]);
+  const runProof = () => run("sh", ["run-tests.sh"], { cwd: repo, timeoutSeconds: 120 });
+  const before = runProof();
+  facts.testsBefore = before.status === 0;
+  if (before.status === 0) problems.push(`proof tests should fail on the vulnerable code, got exit ${before.status}`);
+  const applied = git(repo, ["apply", "--whitespace=nowarn", join(c.dir, "human.patch")]);
+  if (applied.status !== 0) problems.push(`human.patch did not apply:\n${(applied.stderr || applied.stdout).slice(-300)}`);
+  const after = runProof();
+  facts.testsAfter = after.status === 0;
+  if (after.status !== 0) problems.push(`proof tests should pass after human.patch:\n${(after.stdout + after.stderr).slice(-400)}`);
+  const changed = git(repo, ["status", "--porcelain"]).stdout.split("\n").filter(Boolean).map((l) => l.slice(3));
+  const stray = changed.filter((f) => !(c.answer.expectedFiles ?? []).includes(f));
+  if (stray.length) problems.push(`human.patch touches files that are not expected: ${stray.join(", ")}`);
+  return { problems, facts };
 }
 
 if (isMain(import.meta.url)) {

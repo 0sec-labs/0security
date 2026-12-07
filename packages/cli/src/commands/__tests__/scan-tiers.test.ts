@@ -105,6 +105,28 @@ describe("scan tiers", () => {
     expect(json(out)).toMatchObject({ status: "failed" });
     expect(process.exitCode).toBe(1);
   });
+  it("tells a timed-out scanner apart from a missing one when no scanner could run", async () => {
+    const timedOut = fakes([], { gitRemote: vi.fn(async () => "git@github.com:acme/quick.git"), prePass: vi.fn(async (_folder, _scanners, _rules, io) => { io?.skipped?.push({ id: "foxguard", reason: "timeout", seconds: 120 }); return undefined; }) });
+    await runScan(temp(), options({ tiers: tierFile(TIERS) }), timedOut.deps);
+    const message = timedOut.err.join("\n");
+    expect(message).toContain("foxguard timed out after 120 s");
+    expect(message).toContain("--prepass-timeout");
+    expect(message).toContain("ZERO_PREPASS_TIMEOUT_SECONDS");
+    expect(message).not.toContain("Install one");
+    const missing = fakes([], { gitRemote: vi.fn(async () => "git@github.com:acme/quick.git"), prePass: vi.fn(async (_folder, _scanners, _rules, io) => { io?.skipped?.push({ id: "foxguard", reason: "missing" }); return undefined; }) });
+    await runScan(temp(), options({ tiers: tierFile(TIERS) }), missing.deps);
+    expect(missing.err.join("\n")).toContain("Install one (for example foxguard)");
+  });
+  it("passes --prepass-timeout to the pre-pass and rejects a bad value", async () => {
+    const prePass = vi.fn(async () => ({ tools: ["foxguard"], leads: [lead()], total: 1 }));
+    const { deps } = fakes([], { gitRemote: vi.fn(async () => "git@github.com:acme/quick.git"), prePass });
+    await runScan(temp(), options({ tiers: tierFile(TIERS), prepassTimeout: "600" }), deps);
+    expect(prePass).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.any(Array), expect.objectContaining({ timeoutSeconds: 600 }));
+    const bad = fakes();
+    await runScan(temp(), options({ tiers: tierFile(TIERS), prepassTimeout: "soon" }), bad.deps);
+    expect(bad.err.join("\n")).toContain("--prepass-timeout must be a whole number");
+    expect(process.exitCode).toBe(2);
+  });
   it("refuses --prepass off for a pre-pass-only tier", async () => {
     const { deps, err } = fakes([], { gitRemote: vi.fn(async () => "git@github.com:acme/quick.git") });
     await runScan(temp(), options({ tiers: tierFile(TIERS), prepass: "off" }), deps);
@@ -267,10 +289,10 @@ describe("scan tiers with the rest of the scan", () => {
     const prePass = vi.fn(async () => ({ tools: ["foxguard"], leads: [lead()], total: 1 }));
     const { deps, err } = fakes([], { gitRemote: vi.fn(async () => "https://github.com/acme/quick.git"), prePass });
     await runScan(temp(), options({ tiers: tierMap, repoIgnores: true }), deps);
-    expect(prePass).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.any(Array), { repoIgnores: true });
+    expect(prePass).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.any(Array), expect.objectContaining({ repoIgnores: true }));
     expect(err.join("\n")).toContain("--repo-ignores makes the pre-pass scanners read");
     const plain = fakes([], { gitRemote: vi.fn(async () => "https://github.com/acme/quick.git"), prePass: vi.fn(async () => ({ tools: ["foxguard"], leads: [lead()], total: 1 })) });
     await runScan(temp(), options({ tiers: tierMap }), plain.deps);
-    expect(plain.deps.prePass).toHaveBeenCalledWith(expect.any(String), expect.any(Array));
+    expect(plain.deps.prePass).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.any(Array), { skipped: [] });
   });
 });

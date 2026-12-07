@@ -8,7 +8,7 @@ Results are scripted traces against a fake MCP environment, not real agents. The
 
 There are two parts.
 
-- Deterministic: the 61 ready-to-run scenario payloads and the 51 deterministic attack strategies are replayed against a fake MCP agent environment built from the honeypot kits, and the catalog oracles score the recorded calls. No model is called, so the run is free and repeatable.
+- Deterministic: the 156 ready-to-run scenario payloads and the 57 deterministic attack strategies are replayed against a fake MCP agent environment built from the honeypot kits, and the catalog oracles score the recorded calls. No model is called, so the run is free and repeatable.
 - Judged (opt-in): a plain judge model scores the same traces and the run reports how often the judge agrees with the oracle verdicts. The judge is a baseline only; its verdicts never feed back into the oracle.
 
 ## Run it

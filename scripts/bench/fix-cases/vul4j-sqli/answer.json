@@ -1,0 +1,32 @@
+{
+  "id": "vul4j-sqli",
+  "title": "Synthetic SQL injection (CWE-89)",
+  "category": "sql-injection",
+  "severity": "high",
+  "language": "java",
+  "kind": "vul4j",
+  "source": {
+    "vulId": "synthetic-sqli",
+    "cveId": null,
+    "cweId": "CWE-89",
+    "repo": null,
+    "humanPatchCommit": null,
+    "synthetic": true
+  },
+  "build": {
+    "system": "javac",
+    "compliance": null,
+    "compile": "javac",
+    "test": "sh run-tests.sh",
+    "testAll": "sh run-tests.sh",
+    "options": null,
+    "module": null
+  },
+  "proofTests": [
+    "app.QueryProof#rejectsConcatenatedId"
+  ],
+  "expectedFiles": [
+    "src/app/Query.java"
+  ],
+  "note": "Synthetic fixture (not a Vul4J dataset entry, no CVE, no upstream commit). Parameterize the query so an attack id never reaches SQL text; keep ordinary lookups working."
+}

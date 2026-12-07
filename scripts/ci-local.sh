@@ -10,8 +10,8 @@
 #
 # Not replayed: `uses:` steps (checkout/setup-*), "Bootstrap runner" (CI disk
 # and corepack shim preflight) and "Provide Foxguard" (uses a foxguard already
-# on PATH; falls back to building crates/foxguard only if none is found). The
-# `foxguard` and `rust` jobs are not replayed: run `cargo test -p foxguard`
+# on PATH; falls back to building packages/foxguard only if none is found). The
+# `foxguard` and `rust` jobs are not replayed: run `cargo test` in packages/foxguard
 # (or the targeted subset) for Rust changes.
 # `playwright install --with-deps` is run without --with-deps (needs root).
 # Network is used only by what the steps themselves need (pnpm install,
@@ -95,7 +95,7 @@ trap 'rm -rf "$TMP"' EXIT
 REAL_HOME="$HOME"
 mkdir -p "$TMP/home" "$TMP/runner-temp"
 
-# Prefer the foxguard on PATH; otherwise build one from crates/foxguard into a temp dir.
+# Prefer the foxguard on PATH; otherwise build one from packages/foxguard into a temp dir.
 FOXDIR=""
 if ! command -v foxguard >/dev/null 2>&1; then
   FOXDIR="$TMP/runner-temp/0-tools/bin"
@@ -178,7 +178,7 @@ started=0 failed=()
 for i in $(seq 0 $((COUNT - 1))); do
   name="$(field "$i" name)"
   [ "$LIST" = 1 ] && { echo "[$(field "$i" job)] $name"; continue; }
-  case "$name" in "Bootstrap runner"|"Provide Foxguard (built from crates/foxguard)") continue ;; esac
+  case "$name" in "Bootstrap runner"|"Provide Foxguard (built from packages/foxguard)") continue ;; esac
   [ "${#bgidx[@]}" -gt 0 ] && [ "$(field "$i" job)" = engine ] && continue
   if [ "${#bgidx[@]}" -gt 0 ] && [ "$launched" = 0 ]; then
     case "$name" in "Install dependencies"|"Build CLI"|"Check package layering") ;; *) launch_bg ;; esac

@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildAnswer, convert, failingTests, parsePatch, validate } from "./vul4j.mjs";
+import { buildAnswer, convert, failingTests, normalizeInfo, parsePatch, patchFromVul4jDirs, validate } from "./vul4j.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const fixtureCheckout = join(here, "vul4j-fixture", "checkout");
 const patchText = `diff --git a/src/main/java/app/Reader.java b/src/main/java/app/Reader.java
 --- a/src/main/java/app/Reader.java
 +++ b/src/main/java/app/Reader.java
@@ -40,11 +41,32 @@ test("parsePatch separates source from test files and finds the first changed li
   assert.deepEqual(p.tests.map((f) => f.path), ["src/test/java/app/ReaderTest.java"]);
 });
 
-test("failingTests reads an array, an object or a nested holder", () => {
+test("failingTests reads an array, a CSV string, an object or a nested holder", () => {
   assert.deepEqual(failingTests({ failing_tests: ["a#b"] }), ["a#b"]);
   assert.deepEqual(failingTests({ failing_tests: { "a#b": "x" } }), ["a#b"]);
+  assert.deepEqual(failingTests({ failing_tests: "a#b, c#d" }), ["a#b", "c#d"]);
   assert.deepEqual(failingTests({ tests: { failing_tests: ["c#d"] } }), ["c#d"]);
   assert.deepEqual(failingTests({}), []);
+});
+
+test("normalizeInfo maps checkout JSON fields onto repo_slug and human_patch", () => {
+  const norm = normalizeInfo({
+    vul_id: "VUL4J-1",
+    project: ["alibaba_fastjson"],
+    project_url: "https://github.com/alibaba/fastjson",
+    human_patch_url: "https://github.com/alibaba/fastjson/commit/abc",
+    fixing_commit_hash: "abc",
+    failing_tests: ["com.alibaba.json.bvt.bug.Issue1005#test_for_issue"],
+  });
+  assert.equal(norm.repo_slug, "alibaba/fastjson");
+  assert.equal(norm.human_patch, "https://github.com/alibaba/fastjson/commit/abc");
+  assert.deepEqual(failingTests(norm), ["com.alibaba.json.bvt.bug.Issue1005#test_for_issue"]);
+});
+
+test("normalizeInfo keeps CSV-shaped repo_slug and human_patch", () => {
+  const norm = normalizeInfo({ repo_slug: "example/reader", human_patch: "deadbeef" });
+  assert.equal(norm.repo_slug, "example/reader");
+  assert.equal(norm.human_patch, "deadbeef");
 });
 
 test("buildAnswer reports missing fields instead of guessing", () => {
@@ -65,6 +87,18 @@ test("convert writes a case folder that validates", () => {
   assert.deepEqual(validate(out), []);
   const sarif = JSON.parse(readFileSync(join(out, "finding.sarif"), "utf8"));
   assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.region.startLine, 3);
+});
+
+test("convert reads the committed fixture shaped like a real Vul4J checkout", () => {
+  const out = join(mkdtempSync(join(tmpdir(), "0-vul4j-fix-")), "case");
+  const answer = convert(fixtureCheckout, out);
+  assert.equal(answer.id, "vul4j-fixture");
+  assert.equal(answer.source.repo, "example/demo");
+  assert.match(String(answer.source.humanPatchCommit), /cafebabe/);
+  assert.deepEqual(answer.proofTests, ["proof#vulnerable-marker"]);
+  assert.deepEqual(answer.expectedFiles, ["src/app/Gate.java"]);
+  assert.deepEqual(validate(out), []);
+  assert.ok(patchFromVul4jDirs(fixtureCheckout));
 });
 
 test("validate names a case with no proof tests or a file that is not patched", () => {
