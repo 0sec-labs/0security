@@ -96,6 +96,7 @@ Limits apply to runs that triggers start. Your own messages and manual runs are 
 | `bitbucket-pr` | Reviews Bitbucket Cloud and Data Center pull requests when they open or change. Polls, and accepts a signed webhook in server mode. |
 | `release` | A published GitHub release, or a pushed tag that starts with a prefix such as `v`. |
 | `check-completed` | A check run or check suite that finished, optionally only when it failed. |
+| `deployment-status` | A GitHub `deployment_status` webhook event matching a repository, optional environment, and state. |
 | `webhook` | A signed call from another system, such as GitLab, Bitbucket or your own script. Server mode only. |
 
 In the browser, open a Sentinel and choose **Add trigger** in its pane. A schedule fires only while the app and its computer are running.
@@ -235,6 +236,16 @@ A `check-completed` trigger starts a run when a check run or check suite finishe
 ```
 
 Polling reads the check runs on the tip of `branch`, or on the default branch when you leave it out. Checks on pull request commits reach the Sentinel only through the webhook.
+
+### Deployment status trigger
+
+A `deployment-status` trigger starts a run when GitHub delivers a `deployment_status` (`created`) webhook matching `repo`, optional `environment`, and one of `states` (`success`, `failure`, `error`, `inactive`, `pending`, `in_progress`).
+
+```json
+{ "kind": "deployment-status", "deploymentStatus": { "repo": "owner/name", "environment": "production", "states": ["success"] } }
+```
+
+This trigger is webhook-only and requires [server mode](/server-mode/) with a configured GitHub webhook secret.
 
 ### Webhook trigger
 

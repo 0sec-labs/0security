@@ -226,7 +226,7 @@ export interface SentinelTrigger {
 }
 
 /** The poll interval of a trigger that watches GitHub or Bitbucket, or undefined for other kinds. */
-export const sentinelPollMs = (trigger: Pick<SentinelTrigger, "github" | "release" | "check" | "bitbucket">): number | undefined => (trigger.github ?? trigger.release ?? trigger.check ?? trigger.bitbucket)?.pollMs;
+export const sentinelPollMs = (trigger: Pick<SentinelTrigger, "github" | "release" | "check" | "bitbucket" | "deploymentStatus">): number | undefined => (trigger.github ?? trigger.release ?? trigger.check ?? trigger.bitbucket ?? trigger.deploymentStatus)?.pollMs;
 
 // ---------- cron / wall-clock arithmetic ----------
 

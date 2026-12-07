@@ -114,7 +114,7 @@ export interface SentinelActivation {
   id: string;
   sentinelId: string;
   sentinelVersion: number;
-  trigger: { kind: "manual" | "automation" | "schedule" | "github-pr" | "release" | "check-completed" | "webhook" | "bitbucket-pr"; automationId?: string; triggerId?: string; event?: Record<string, string | number> };
+  trigger: { kind: "manual" | "automation" | "schedule" | "github-pr" | "release" | "check-completed" | "deployment-status" | "webhook" | "bitbucket-pr"; automationId?: string; triggerId?: string; event?: Record<string, string | number> };
   status: "queued" | "running" | "completed" | "failed" | "cancelled" | "skipped";
   missionId?: string;
   parentMissionId?: string;
@@ -137,7 +137,7 @@ export interface SentinelAutomation { id: string; name: string; target?: string;
 export const SENTINEL_TRIGGER_KINDS = ["schedule", "manual", "github-pr", "release", "check-completed", "webhook", "bitbucket-pr", "deployment-status"] as const;
 export type SentinelTriggerKind = (typeof SENTINEL_TRIGGER_KINDS)[number];
 export interface SentinelSchedule { frequency: "minutes" | "hourly" | "daily" | "weekdays" | "weekly" | "cron"; every?: number; time?: string; weekday?: number; cron?: string; timezone: string }
-export interface SentinelDeploymentStatus { repo: string; environment?: string; states: Array<"success" | "pending" | "in_progress"> }
+export interface SentinelDeploymentStatus { repo: string; environment?: string; states: Array<"success" | "failure" | "error" | "inactive" | "pending" | "in_progress"> }
 export interface SentinelTrigger {
   id: string;
   sentinelId: string;
@@ -212,7 +212,7 @@ export function presentStatus(sentinel: Pick<Sentinel, "status" | "attention">):
 /** Review gate copy: why a Sentinel cannot run on its own and what acknowledging does. */
 export const NEEDS_REVIEW_COPY = "Its model, tools or access changed. It will not run on its own until you review the change and acknowledge it.";
 export const triggerKindLabel = (kind: SentinelTriggerKind): string => ({ schedule: "Schedule", manual: "Manual", "github-pr": "Pull requests", release: "Releases", "check-completed": "Checks", webhook: "Webhook", "bitbucket-pr": "Bitbucket pull request", "deployment-status": "Deployment status" })[kind];
-export function describeTrigger(trigger: Pick<SentinelTrigger, "kind" | "summary" | "github">): string {
+export function describeTrigger(trigger: Pick<SentinelTrigger, "kind" | "summary" | "github" | "deploymentStatus">): string {
   if (trigger.summary) return trigger.summary;
   if (trigger.kind === "github-pr" && trigger.github) return `Pull requests on ${trigger.github.repo}${trigger.github.commentOnPr ? ", comments on" : ""}${trigger.github.includeForks ? ", forks included" : ""}${trigger.github.results === "sarif" || trigger.github.results === "both" ? ", uploads to code scanning" : ""}`;
   if (trigger.kind === "deployment-status" && trigger.deploymentStatus) return `Deployment status on ${trigger.deploymentStatus.repo}${trigger.deploymentStatus.environment ? ` env ${trigger.deploymentStatus.environment}` : ""} states ${trigger.deploymentStatus.states.join(", ")}`;
