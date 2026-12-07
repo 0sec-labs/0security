@@ -590,7 +590,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Run the Windows sandbox unit tests
-        run: pnpm vitest run packages/engine/src/plugins/extensions/__tests__/windows-sandbox.test.ts
+        run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/windows-sandbox.test.ts
         env:
           ZERO_CHATGPT_ACCESS_TOKEN: ""
           ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
