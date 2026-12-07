@@ -168,7 +168,6 @@ export interface SentinelFormState {
 }
 
 export const parseLines = (text: string): string[] => [...new Set(text.split(/[\n,]/).map(line => line.trim()).filter(Boolean))];
-export const formatLines = (items: readonly string[]): string => items.join("\n");
 
 export function formFromPreset(preset: SentinelPreset | undefined): SentinelFormState {
   return {
@@ -248,15 +247,6 @@ export class SentinelApiError extends Error {
   get conflict() { return this.status === 409; }
 }
 export const isConflict = (error: unknown): boolean => error instanceof SentinelApiError && error.conflict;
-
-export function activationLabel(activation: Pick<SentinelActivation, "status" | "trigger">): string {
-  if (activation.trigger.kind === "github-pr") {
-    const event = activation.trigger.event;
-    const number = event?.pr !== undefined ? ` #${event.pr}` : "";
-    return event?.skipped ? `Pull request${number} skipped` : event?.fork === "yes" ? `Pull request${number} from a fork (untrusted)` : `Pull request${number}`;
-  }
-  return activation.trigger.kind === "manual" ? "Manual run" : activation.trigger.kind === "automation" ? "Automation" : "Schedule";
-}
 
 export const fileBytes = (text: string) => new TextEncoder().encode(text).byteLength;
 

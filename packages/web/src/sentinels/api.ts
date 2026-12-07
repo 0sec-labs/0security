@@ -94,10 +94,6 @@ export function useSentinelPresets(enabled = true) {
   const { client, backendId } = useSentinelClient();
   return useQuery({ queryKey: queryKeys.sentinels(backendId, "presets"), queryFn: ({ signal }) => client.presets(signal), enabled, staleTime: 5 * 60_000, retry: false });
 }
-export function useSentinelActivations(sentinelId: string) {
-  const { client, backendId } = useSentinelClient();
-  return useQuery({ queryKey: queryKeys.sentinels(backendId, "activations", sentinelId), queryFn: ({ signal }) => client.activations(sentinelId, signal), refetchInterval: 5_000, retry: false });
-}
 /** The Sentinel's turns, newest first: what woke it, how it ended and what it cost. Polled while the page is open. */
 export function useAgentTurns(sentinelId: string, enabled = true) {
   const { client, backendId } = useSentinelClient();

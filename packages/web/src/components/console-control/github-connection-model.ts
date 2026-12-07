@@ -17,7 +17,6 @@ export type GitHubMethod = "cli" | "sign-in" | "token";
 
 export const GITHUB_INSTALL_COMMAND = "brew install gh";
 export const GITHUB_INSTALL_URL = "https://cli.github.com";
-export const GITHUB_DEVICE_PAGE = "https://github.com/login/device";
 
 export function githubCardKind(account: GitHubPublicationAccount): GitHubCardKind {
   if (account.deviceAuth.phase === "running") return "signing-in";
