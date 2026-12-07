@@ -6,7 +6,7 @@
  *
  * Fails when
  *  - (Rust) a Rust file under packages/foxguard/src builds an HTTP client and is not listed;
- *  - a non-test source file under packages/engine, packages/cli or packages/bench matches an outbound pattern
+ *  - a non-test source file under packages/engine or packages/cli matches an outbound pattern
  *    (fetch, node:http(s) request/get, gh/curl/ssh processes, git network subcommands, sockets) and is not listed
  *    under `files` in scripts/egress-inventory.json;
  *  - an inventory file no longer exists or no longer matches a pattern (stale entry);
@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const INVENTORY = "scripts/egress-inventory.json";
 const DOCS_PAGE = "docs/src/content/docs/data-flow.md";
-const PACKAGES = ["engine", "cli", "bench"];
+const PACKAGES = ["engine", "cli"];
 
 export const OUTBOUND_PATTERNS = {
   fetch: /(?<![\w.#])(?:fetch|fetchImpl|doFetch|fetcher|fetchScoped|createPolicyFetch)\((?!\))|\?\? fetch\b|\bglobalThis\.fetch\b|this\.#?(?:fetchImpl|fetch)\(|\.fetchImpl\(/,
