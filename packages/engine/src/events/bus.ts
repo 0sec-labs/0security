@@ -1,7 +1,7 @@
 /**
  * Pluggable event bus for scanner / agent-loop telemetry.
  *
- * The legacy `ScanListener` API (see `../scanner.ts`) only carried coarse
+ * The legacy `ScanListener` API (see `./scan-event.ts`) only carried coarse
  * stage:start / stage:end / finding events. Tracing sinks and other consumers
  * need richer signal — per-turn agent state, tool calls,
  * planner invocations, finding ingests — so this module introduces a
