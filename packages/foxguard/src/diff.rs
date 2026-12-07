@@ -211,16 +211,6 @@ fn diff_findings_with_root(current: Vec<Finding>, base: Vec<Finding>, root: &Pat
     }
 }
 
-/// Run a full diff scan: scan current tree, scan target branch files, return new findings.
-pub fn run_diff(
-    scan_path: &str,
-    target: &str,
-    registry: &RuleRegistry,
-    max_file_size: u64,
-) -> Result<(ScanResult, DiffResult), String> {
-    Ok(run_diff_with_warnings(scan_path, target, registry, max_file_size)?.0)
-}
-
 pub fn run_diff_with_warnings(
     scan_path: &str,
     target: &str,
