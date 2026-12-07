@@ -30,7 +30,7 @@ export function inventoryOptions(scope: readonly string[] | undefined, flags: Ma
  */
 export function checkMatchers(folder: string, flags: MatcherFlags, err: (text: string) => void): void {
   if (flags.matchers !== undefined) {
-    try { loadMatcherFile(flags.matchers); } catch (error) { throw new UsageError(`--matchers ${flags.matchers}: ${error instanceof Error ? error.message : String(error)}`); }
+    try { loadMatcherFile(flags.matchers); } catch (error) { throw new UsageError(`matchers file ${flags.matchers}: ${error instanceof Error ? error.message : String(error)}`); }
   }
   if (flags.repoMatchers) {
     err("warning: --repo-matchers reads .0/matchers.yaml from the folder being scanned. Whoever can change that folder (a pull request under review) can add matchers that decide which code the scan treats as an entry point. In CI keep the file in a trusted place and pass it with --matchers instead. Matchers from a file are bounded in number of units, line length and time, and cannot replace the built-in ones.");

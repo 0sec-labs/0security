@@ -65,7 +65,19 @@ describe("--matchers and --repo-matchers", () => {
     const { deps, err, open } = fakes();
     await runScan(repo(), options({ matchers: bad, plan: false }), deps);
     expect(process.exitCode).toBe(2);
-    expect(err.join("\n")).toMatch(/--matchers .*Unsafe regular expression/);
+    expect(err.join("\n")).toMatch(/matchers file .*Unsafe regular expression/);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("a file in the wrong shape is a readable usage error, not a raw zod array", async () => {
+    const wrong = join(temp(), "wrong.json");
+    writeFileSync(wrong, JSON.stringify({ version: 1, lineMatchers: [{ kind: 5, linePattern: ".*" }] }));
+    const { deps, err, open } = fakes();
+    await runScan(repo(), options({ matchers: wrong, plan: false }), deps);
+    expect(process.exitCode).toBe(2);
+    const text = err.join("\n");
+    expect(text).toContain(`matchers file ${wrong}: lineMatchers.0.kind: `);
+    expect(text).not.toMatch(/"code"|\[\s*\{/);
     expect(open).not.toHaveBeenCalled();
   });
 

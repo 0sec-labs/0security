@@ -61,8 +61,8 @@ COPY --from=node-runtime /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-ce
 COPY scripts/workbench-profiles.json scripts/workbench-profile.mjs scripts/install-workbench-profile.mjs /opt/0-build/
 RUN rm -f /etc/apt/sources.list.d/debian.sources \
     && printf '%s\n' \
-      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260929T000000Z/ bookworm main' \
-      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260929T000000Z/ bookworm-security main' > /etc/apt/sources.list \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20261202T000000Z/ bookworm main' \
+      'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20261202T000000Z/ bookworm-security main' > /etc/apt/sources.list \
     && apt-get update -qq \
     && node /opt/0-build/install-workbench-profile.mjs "$TOOLBOX_PROFILE" \
     && apt-get clean && rm -rf /var/lib/apt/lists/*

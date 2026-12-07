@@ -215,7 +215,16 @@ function compileConfigWith(parsed: MatcherConfigSpec, options: CompileOptions, c
  */
 export function parseMatcherConfig(text: string, format: "yaml" | "json", options: CompileOptions = {}): CompiledMatchers {
   const raw = format === "json" ? JSON.parse(text) : parseYaml(text, { maxAliasCount: 0 });
-  return compileConfig(MatcherConfigSchema.parse(raw), options);
+  const parsed = MatcherConfigSchema.safeParse(raw);
+  if (!parsed.success) throw new Error(describeMatcherIssues(parsed.error));
+  return compileConfig(parsed.data, options);
+}
+
+/** The first few schema problems as `field.path: message`, in place of zod's raw issue array. */
+function describeMatcherIssues(error: { issues: readonly { path: readonly PropertyKey[]; message: string }[] }): string {
+  const shown = error.issues.slice(0, 5).map(issue => `${issue.path.map(String).join(".") || "(file)"}: ${issue.message}`);
+  const more = error.issues.length - shown.length;
+  return [...shown, ...(more > 0 ? [`... and ${more} more`] : [])].join("; ");
 }
 
 /**

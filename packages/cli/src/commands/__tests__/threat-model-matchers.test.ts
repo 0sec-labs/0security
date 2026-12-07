@@ -51,7 +51,7 @@ describe("threat-model --matchers and --repo-matchers", () => {
     const bad = join(temp(), "bad.json");
     writeFileSync(bad, JSON.stringify({ version: 1, lineMatchers: [{ kind: "exec", linePattern: ".*", examples: { match: ["a"], noMatch: ["b"] } }] }));
     const { d, open } = deps();
-    await expect(runThreatModel(repo(), options({ matchers: bad }), d)).rejects.toThrow(/--matchers .*Unsafe regular expression/);
+    await expect(runThreatModel(repo(), options({ matchers: bad }), d)).rejects.toThrow(/matchers file .*Unsafe regular expression/);
     expect(open).not.toHaveBeenCalled();
   });
 
