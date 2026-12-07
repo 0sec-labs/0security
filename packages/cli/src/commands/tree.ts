@@ -4,8 +4,9 @@
  * A registrar is `(parent, name?) => void`, so moving a command is a one-line change
  * here; command modules never know their own path.
  *
- * `src/index.ts` and `scripts/sync-cli-docs.mjs` both call `registerCommandTree`, so
- * the CLI and its generated reference cannot drift apart.
+ * The runtime registers commands through the lazy twin in `lazy-tree.ts`. This file is the
+ * source of truth for `scripts/sync-cli-docs.mjs`, `scripts/check-docs-commands.mjs` and the
+ * tests, and `help-snapshot.test.ts` keeps the two in step.
  */
 import type { Command } from "commander";
 import { HELP_GROUPS, NEW_HOME, adoptCommands, applyNewSurface, configureGroupedHelp, nest } from "./layout.js";

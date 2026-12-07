@@ -171,13 +171,6 @@ export function createConsolePresentationOutput(
   };
 }
 
-/** Default console-method adapter for human-oriented command output. */
-export const consolePresentationOutput = createConsolePresentationOutput({
-  onEvent(event) {
-    presentationEventBus.emit(event);
-  },
-});
-
 /**
  * Bridge legacy `console.*` writers at the CLI process boundary. The bridge
  * preserves Node's formatting/newline behavior by delegating to the original
@@ -339,13 +332,3 @@ export const processPresentationOutput = createProcessPresentationOutput({
     presentationEventBus.emit(event);
   },
 });
-
-/** Preserve console.log-style line output while emitting one semantic record. */
-export function writePresentationLine(text: string, eventType = "output.stdout"): PresentationEvent {
-  return processPresentationOutput.stdout(`${text}\n`, eventType);
-}
-
-/** Preserve console.error-style line output while emitting one semantic record. */
-export function writePresentationErrorLine(text: string, eventType = "output.stderr"): PresentationEvent {
-  return processPresentationOutput.stderr(`${text}\n`, eventType);
-}

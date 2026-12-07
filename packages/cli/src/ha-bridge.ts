@@ -31,11 +31,6 @@ export function hasHighAvailability(): boolean {
   return hasFeature("ha");
 }
 
-/** The sentence to show when a shared database is named but the license does not allow it. */
-export function highAvailabilityMessage(): string {
-  return requireFeature("ha") ?? "High availability is available.";
-}
-
 interface OpenedPool { pool: ReturnType<typeof createHaPool>; label: string; migrated: number[] }
 
 /** Check the license, open the pool and migrate. Returns null when no shared database is named. */
