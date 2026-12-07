@@ -324,3 +324,4 @@ case ":${PATH}:" in
     fi
     ;;
 esac
+printf '\n%s\n' "Next: connect a model (export ANTHROPIC_API_KEY=... or run: 0security models connect), then run: 0security scan ./your-repo" >&2

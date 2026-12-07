@@ -54,6 +54,8 @@ export function registerDoctorCommand(program: Command): void {
           : `${chalk.yellow("missing")}  not configured`;
       console.log(`  API provider  ${apiStatus}`);
       console.log(`  CLI providers  ${availableRuntimes.length > 0 ? chalk.yellow("found") : chalk.yellow("missing")}  ${availableRuntimes.join(", ") || "none"}`);
+      // Say what a detected CLI means for a scan: only the Codex sign-in is a way in (0 reads ~/.codex/auth.json, see Models in the docs).
+      if (!hasApiKey && availableRuntimes.includes("codex" as never)) console.log(chalk.gray("                 The Codex CLI is installed: `codex login` signs in with your ChatGPT plan, and 0 reads that sign-in."));
       const sandboxLine = (name: string, tool: { present: boolean; usable?: boolean; detail: string }): string =>
         `  ${name.padEnd(14)}${tool.present ? (tool.usable === false ? chalk.red("blocked") : chalk.green("found")) : chalk.gray("missing")}  ${tool.detail}`;
       console.log(`  Sandbox       ${sandbox.backend ? chalk.green("available") : chalk.yellow("unavailable")}  ZERO_SANDBOX=${sandboxSetting.ok ? sandboxSetting.mode : chalk.red("invalid")}${sandbox.backend ? ` (${sandbox.backend})` : ` (${sandbox.reason})`}`);
@@ -81,7 +83,7 @@ export function registerDoctorCommand(program: Command): void {
         console.log(chalk.yellow("  Ready. The first request verifies credentials."));
         console.log(chalk.gray("  Open the console with: 0security     Run one prompt with: 0security -p \"<prompt>\""));
       } else {
-        console.log(chalk.yellow("  No model is connected. Run `0security models connect` to see providers, then `0security models connect <provider> --key-env <VAR>`."));
+        console.log(chalk.yellow("  No model is connected. Export a key (export ANTHROPIC_API_KEY=... or OPENAI_API_KEY=...), or run `0security models connect` to see providers, or open 0security and use Settings → Models."));
       }
       console.log("");
     });

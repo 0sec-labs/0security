@@ -681,6 +681,93 @@ describe("scan --evaluation-sheet", () => {
   });
 });
 
+describe("a scan with no model connected", () => {
+  const noConsole = async () => { throw new Error("No console running. Start one with `0security --headless`."); };
+  const leads = { tools: ["foxguard"], total: 2, leads: [
+    { fingerprint: "sarif:a", tool: "foxguard", ruleId: "sql-injection", title: "SQL query built with template literal", description: "d", severity: "critical" as const, category: "sql-injection" as const, path: "server.js", startLine: 10, cwe: ["CWE-89"] },
+    { fingerprint: "sarif:b", tool: "foxguard", ruleId: "exec", title: "shell command from request", description: "d", severity: "high" as const, category: "command-injection" as const, path: "server.js", startLine: 20, cwe: [] },
+  ] };
+  const unconfigured = (extra: Partial<ScanDeps> = {}) => {
+    const run = fakes(finishedSnapshot());
+    run.deps.modelUsable = vi.fn(async () => false);
+    run.deps.codexInstalled = vi.fn(async () => false);
+    run.deps.open = vi.fn(noConsole) as never;
+    run.deps.prePass = vi.fn(async () => undefined) as never;
+    Object.assign(run.deps, extra);
+    return run;
+  };
+  const sent = (spy: ReturnType<typeof vi.spyOn>) => spy.mock.calls.map(([input]) => input as Record<string, unknown>).filter(input => input["event"] === "scan_finished");
+
+  it("starts no console, prints one short message with the two ways in, and exits 2", async () => {
+    const spy = vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => {});
+    const { deps, err } = unconfigured();
+    await runScan(folder(), options(), deps);
+    expect(deps.startConsole).not.toHaveBeenCalled();
+    const text = err.join("\n");
+    expect(text).toContain("No model is connected");
+    expect(text).toContain("export ANTHROPIC_API_KEY");
+    expect(text).toContain("0security models connect");
+    expect(text).toContain("Settings");
+    expect(text).not.toContain("codex login");
+    expect(text).not.toContain("starting a console");
+    expect(text.split("\n").length).toBeLessThanOrEqual(4);
+    expect(process.exitCode).toBe(2);
+    expect(sent(spy)).toMatchObject([{ outcome: "not_configured", failureCause: "no_model", findingCount: 0 }]);
+    spy.mockRestore();
+  });
+
+  it("mentions codex login only when the Codex CLI is installed", async () => {
+    const { deps, err } = unconfigured({ codexInstalled: vi.fn(async () => true) });
+    await runScan(folder(), options(), deps);
+    expect(err.join("\n")).toContain("codex login");
+  });
+
+  it("names the provider when one was asked for, and no longer demands --model with it", async () => {
+    const { deps, err } = unconfigured();
+    await runScan(folder(), options({ provider: "openai" }), deps);
+    expect(err.join("\n")).toContain("No credential found for provider openai");
+    expect(err.join("\n")).not.toContain("requires an explicit --model");
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("returns the pre-pass leads first, marked as not verified, then says how to connect a model", async () => {
+    const spy = vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => {});
+    const { deps, out, err } = unconfigured({ prePass: vi.fn(async () => leads) as never });
+    await runScan(folder(), options(), deps);
+    const report = JSON.parse(String(out[0]));
+    expect(String(report.summary ?? "")).toContain("Pre-pass leads, not verified");
+    expect(err.join("\n")).toContain("2 pre-pass leads, not verified by a model");
+    expect(err.join("\n")).toContain("Those are 2 pre-pass leads, not verified");
+    expect(deps.startConsole).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(2);
+    expect(sent(spy)).toMatchObject([{ outcome: "not_configured", failureCause: "no_model", findingCount: 2 }]);
+    spy.mockRestore();
+  });
+
+  it("does not run the pre-pass with --prepass off", async () => {
+    const { deps } = unconfigured();
+    await runScan(folder(), options({ prepass: "off" }), deps);
+    expect(deps.prePass).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("borrows the model of a console that is already running", async () => {
+    const run = fakes(finishedSnapshot());
+    run.deps.modelUsable = vi.fn(async () => false);
+    await runScan(folder(), options(), run.deps);
+    expect(process.exitCode ?? 0).not.toBe(2);
+    expect(run.requests.length).toBeGreaterThan(0);
+  });
+
+  it("scans as before when a model is connected", async () => {
+    const run = fakes(finishedSnapshot());
+    run.deps.modelUsable = vi.fn(async () => true);
+    await runScan(folder(), options({ provider: "openai" }), run.deps);
+    expect(run.requests.length).toBeGreaterThan(0);
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+});
+
 describe("scan_finished telemetry", () => {
   const finished = () => vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => {});
   const calls = (spy: ReturnType<typeof finished>) => spy.mock.calls.map(([input]) => input as Record<string, unknown>).filter(input => input["event"] === "scan_finished");

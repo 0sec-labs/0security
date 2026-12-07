@@ -11,8 +11,12 @@ From a shell, export the key and run:
 
 ```bash
 export ANTHROPIC_API_KEY="sk-ant-..."
-0security -p "Review ./your-repo for injection bugs"
+0security scan ./your-repo
 ```
+
+`0security models connect` lists providers and saves a connection; `0security models connect --test` tests a saved one.
+
+With no model connected, `0security scan` stops before it starts a console. It prints the pattern-scanner pre-pass leads, marked as not verified, then one message with these two ways in, and exits 2. Connect a model and run it again, and the agent verifies those leads. `--prepass off` prints only the message.
 
 | Provider | Environment |
 | --- | --- |
