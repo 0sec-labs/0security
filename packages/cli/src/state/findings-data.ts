@@ -205,10 +205,6 @@ export function findingFromRow(row: FindingsRow): Finding {
   return record as unknown as Finding;
 }
 
-export function isNativeRuntime(runtime: unknown): runtime is NativeRuntime {
-  return typeof (runtime as Partial<NativeRuntime>)?.executeNative === "function";
-}
-
 
 function cycleChoice<T extends string>(items: readonly T[], current: T, delta: 1 | -1): T {
   const index = items.indexOf(current);
