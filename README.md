@@ -57,31 +57,7 @@ export OPENAI_API_KEY="your-api-key"
 
 The installer adds the command as `0security` and as the short alias `0`. Both run the same program.
 
-Windows, Docker and source installs are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
-
-## Three ways to run it
-
-**CLI.** Scan, fix and export from a terminal or a script.
-
-```bash
-0security scan .
-```
-
-**Web console.** Threads, findings and fixes in your browser, served from your machine.
-
-```bash
-0security
-```
-
-**GitHub Action.** Scan every pull request. Findings show up in GitHub's Security tab. See [Pull request checks](https://docs.0.security/ci/).
-
-```yaml
-- uses: 0sec-labs/0security@v0.48.0
-  with:
-    version: 0.48.0
-  env:
-    OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-```
+Run `0security` with no arguments for the web console, or scan every pull request with the [GitHub Action](https://docs.0.security/ci/). Windows, Docker and source installs are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
 
 ## What it does
 
