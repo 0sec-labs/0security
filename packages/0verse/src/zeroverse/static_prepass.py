@@ -64,10 +64,6 @@ def foxguard_path() -> str | None:
     return None
 
 
-def foxguard_available() -> bool:
-    return foxguard_path() is not None
-
-
 @dataclass
 class FoxHypothesis:
     """One foxguard SARIF result, normalized to the function it lives in."""

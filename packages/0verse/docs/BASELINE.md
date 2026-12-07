@@ -3,7 +3,7 @@
 This is the **historical R0 starting contract**, not a report for the current
 checkout. It records what the audited revision could prove, which checks were
 portable, and which capabilities were absent from its core profile. The machine-readable record is
-[`baselines/r0-2026-07-17.json`](baselines/r0-2026-07-17.json).
+`baselines/r0-2026-07-17.json`, which was not carried into the monorepo.
 
 ## Supported development profile
 
@@ -124,6 +124,3 @@ historical workflow paths.
 3. Refresh the ground-truth artifact only in the documented benchmark environment.
 4. Update the JSON evidence, artifact hash, metrics, skip inventory, and this page
    in the same change.
-
-`tests/test_r0_baseline.py` rejects stale benchmark hashes, copied metrics, missing
-test paths, empty skip reasons, and an accidental capability claim.
