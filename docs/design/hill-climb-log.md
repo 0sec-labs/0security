@@ -2,6 +2,8 @@
 
 Goal: more real bugs with fewer false positives at a sane cost, measured with the harness in `scripts/bench/compare/` (see [scanner-comparison.md](scanner-comparison.md)). Model `gpt-6-luna` through `chatgpt-codex`, fresh `HOME` per run, `--concurrency 3` (one scan at a time, so at most 3 concurrent model threads). Tuning sets: java-ledger, ts-workspace, DVNA, VAmPI. Held out and run once at the start on the unmodified baseline: variants-tenant, NodeGoat, Juice Shop, the 547 held-out OWASP ids. Raw results: `scripts/bench/compare/results/hill-climb/` (`baseline`, `baseline-extra`, `iter1`, `iter2`, `replay`). Summaries: `node scripts/bench/compare/hillclimb.mjs <folder> [--complete-only]`.
 
+The raw per-run traces are no longer kept in this repository. The numbers in this log are the record.
+
 **Result: nothing beat the noise. No scan-behaviour change is kept and none is recommended for merge.** This PR carries tooling, the Foxguard reconciliation and this log only.
 
 Primary metric: strict F1 = 2PR/(P+R), R = planted bugs credited / planted, P = credited findings / all findings (a lower bound on precision: real extras the key does not list count against it). Averaged over the two hard tuning fixtures.
