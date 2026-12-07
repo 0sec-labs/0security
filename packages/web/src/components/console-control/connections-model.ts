@@ -9,8 +9,6 @@ export function safeLogo(src: unknown): string | undefined {
   return undefined;
 }
 
-export const countLabel = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
 /** Moves one id up or down. Out-of-range moves and unknown ids return the same array. */
 export function moveId(order: string[], id: string, delta: -1 | 1): string[] {
   const from = order.indexOf(id); const to = from + delta;

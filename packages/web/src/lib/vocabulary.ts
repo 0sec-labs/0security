@@ -41,4 +41,3 @@ const LEGACY_NEW_MISSION_TITLE = "New mission";
 export const isBlankMissionTitle = (title: string | undefined | null) =>
   !title || title === newMission || title === LEGACY_NEW_CHAT_TITLE || title === LEGACY_NEW_MISSION_TITLE;
 
-export const computerLabel = VOCAB.computer.Singular;

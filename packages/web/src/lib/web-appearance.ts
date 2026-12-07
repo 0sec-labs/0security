@@ -57,6 +57,6 @@ const background = createPreference<BackdropKind>(STORAGE_KEYS.background, parse
 
 export const initializeWebAppearance = () => { accent.init(); fontSize.init(); motion.init(); background.init(); };
 export const getWebBackground = background.get, setWebBackground = background.set, useWebBackground = background.use;
-export const getWebAccent = accent.get, setWebAccent = accent.set, useWebAccent = accent.use;
-export const getWebFontSize = fontSize.get, setWebFontSize = fontSize.set, useWebFontSize = fontSize.use;
-export const getMotionPreference = motion.get, setMotionPreference = motion.set, useMotionPreference = motion.use;
+export const setWebAccent = accent.set, useWebAccent = accent.use;
+export const setWebFontSize = fontSize.set, useWebFontSize = fontSize.use;
+export const setMotionPreference = motion.set, useMotionPreference = motion.use;

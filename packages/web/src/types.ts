@@ -1,4 +1,4 @@
-import type { ImpactAssessment, PresentationEvent } from "@0/engine/shared";
+import type { ImpactAssessment } from "@0/engine/shared";
 import type { FindingReproduction } from "@0/engine/shared/reproduction";
 
 export type ScanSummary = {
@@ -235,27 +235,4 @@ export type FindingFamilyResponse = {
   workflow: FindingWorkflowSummary;
   workItems: WorkItemSummary[];
   artifacts: ArtifactSummary[];
-};
-
-export type RecentEventsResponse = {
-  events: Array<{
-    id: string;
-    scanId: string;
-    scanTarget: string;
-    stage: string;
-    eventType: string;
-    findingId?: string | null;
-    findingFingerprint?: string | null;
-    agentRole?: string | null;
-    summary: string;
-    payload: Record<string, unknown> | null;
-    timestamp: number;
-    presentation: PresentationEvent;
-  }>;
-};
-
-export type ScanFindingsResponse = {
-  scan: ScanRecord;
-  findings: FindingRecord[];
-  groups: FindingGroup[];
 };
