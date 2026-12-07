@@ -47,7 +47,7 @@ export function canonicalToolName(name: string): string {
   return TOOL_ALIASES[name] ?? name;
 }
 
-/** `core` and `pack:<name>` are accepted spellings (docs/design/skills-as-the-unit.md) next to the bare pack name. */
+/** `core` and `pack:<name>` are accepted spellings (docs/design/core-toolset.md) next to the bare pack name. */
 export function normalizePackRef(raw: string): string {
   const ref = raw.trim();
   return ref.startsWith("pack:") ? ref.slice("pack:".length) : ref;
