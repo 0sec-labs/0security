@@ -8,7 +8,7 @@
     "0": "dist/0.js"
   },
   "scripts": {
-    "build": "pnpm -r exec rm -f tsconfig.tsbuildinfo && pnpm --filter \"!@0/docs\" -r build && pnpm run build:bundle",
+    "build": "pnpm -r exec node -e \"require('node:fs').rmSync('tsconfig.tsbuildinfo',{force:true})\" && pnpm --filter \"!@0/docs\" -r build && pnpm run build:bundle",
     "build:bundle": "node ./scripts/bundle-cli.mjs",
     "build:docs": "pnpm --filter @0/docs build",
     "docs:check": "node scripts/sync-cli-docs.mjs --check && node scripts/bump-docs-pins.mjs --check",

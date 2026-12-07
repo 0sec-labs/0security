@@ -160,16 +160,6 @@ fn scan_targets_pr_policy_root(scan_path: &Path, config_path: Option<&str>) -> b
     crate::path_identity::resolve_path_for_boundary(scan_path) == project_root
 }
 
-pub fn scan_findings(scan: &ScanArgs) -> Result<ScanResult, String> {
-    let execution = execute_scan(scan)?;
-    Ok(ScanResult {
-        findings: execution.findings,
-        files_scanned: execution.files_scanned,
-        stats: execution.stats,
-        duration: execution.duration,
-    })
-}
-
 pub fn scan_findings_resolved(scan: ScanArgs) -> Result<ScanResult, String> {
     let (execution, _) = execute_scan_resolved(scan, BaselineMode::Suppress)?;
     Ok(ScanResult {

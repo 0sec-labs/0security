@@ -429,14 +429,6 @@ impl TaintLanguageAdapter<()> for RubyTaintAdapter {
             }
         }
     }
-
-    fn expression_taint(
-        expr: Node<'_>,
-        ctx: &RubyCtx<'_>,
-        state: &TaintState,
-    ) -> Option<(String, usize)> {
-        expression_taint(expr, ctx, state)
-    }
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────

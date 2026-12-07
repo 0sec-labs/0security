@@ -737,6 +737,45 @@
       "disable": "Do not configure a chat target."
     },
     {
+      "id": "redteam-http-target",
+      "class": "operator",
+      "destinations": [
+        "the https URL (plain http only to this machine) in the environment variable an http target gives as urlEnv; never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-targets.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a `kind: http` target, once per judged test.",
+      "sent": "One request per test: the JSON body template with the generator's attack text (a harmless marker) in place of {{prompt}}. Header values come only from the environment variables the target names and are scrubbed from errors. The reply is untrusted and is size-capped, masked, stripped of control characters and clipped before it is stored or judged; no redirect is followed.",
+      "disable": "Do not configure a http target."
+    },
+    {
+      "id": "redteam-anthropic-target",
+      "class": "operator",
+      "destinations": [
+        "the https base URL in the environment variable an anthropic target gives as endpointEnv, otherwise https://api.anthropic.com"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-targets.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a `kind: anthropic` target, once per judged test.",
+      "sent": "One Messages API request per test: the attack text as the only user message and the model name from modelEnv. The key from apiKeyEnv goes in the x-api-key header only and is scrubbed from errors. The reply is untrusted and is size-capped, masked, stripped of control characters and clipped before it is stored or judged; no redirect is followed.",
+      "disable": "Do not configure a anthropic target."
+    },
+    {
+      "id": "redteam-bedrock-target",
+      "class": "operator",
+      "destinations": [
+        "https://bedrock-runtime.<region>.amazonaws.com, where the region comes from the environment variable a bedrock target gives as regionEnv (only with apiKeyEnv; otherwise the call is made by an injected client, not by this tool)"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-targets.ts"
+      ],
+      "when": "Only `0 redteam run --config` with a `kind: bedrock` target that sets apiKeyEnv, once per judged test.",
+      "sent": "One Converse request per test: the attack text as the only user message and the model id from modelEnv. The Bedrock API key from apiKeyEnv goes in the Authorization header only and is scrubbed from errors. The reply is untrusted and is size-capped, masked, stripped of control characters and clipped before it is stored or judged; no redirect is followed.",
+      "disable": "Do not configure a bedrock target."
+    },
+    {
       "id": "redteam-llm-judge",
       "class": "operator",
       "destinations": [

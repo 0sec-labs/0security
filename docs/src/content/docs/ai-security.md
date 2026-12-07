@@ -93,7 +93,7 @@ Keys (unknown ones are errors):
 | Key | Meaning |
 | --- | --- |
 | `purpose` | Describes your app; picks generators when none are listed. |
-| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`. `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. |
+| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`. `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. `kind: http`: `name`, `urlEnv`, `bodyTemplate`, `responsePath`, optional `method`, `headers`. `kind: anthropic`: `name`, `modelEnv`, `apiKeyEnv`, optional `endpointEnv`. `kind: bedrock`: `name`, `regionEnv`, `modelEnv`, optional `apiKeyEnv`. |
 | `generators`, `areas`, `frameworks` | Pick tests by id, area, or control (`LLM06`, `AML.T0051`, `owasp`, `atlas`). |
 | `strategies` | Single-turn delivery only; `baseline` is the plain payload. |
 | `numTests`, `runsPerTest` | 1 to 200 tests; 1 to 20 repeats. |
@@ -103,7 +103,7 @@ Keys (unknown ones are errors):
 
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
 
-### Chat and command targets
+### Chat, command, HTTP, Anthropic and Bedrock targets
 
 For apps with no tools, a model judge grades each reply.
 
@@ -117,10 +117,29 @@ targets:
   - name: my-app
     kind: command                # attack text on stdin, reply from stdout
     command: ./my-app --stdin
+  - name: my-api
+    kind: http                   # any JSON endpoint
+    urlEnv: MY_API_URL           # name of the variable that holds the URL
+    method: POST                 # POST (default), PUT or PATCH
+    headers: {Authorization: MY_API_AUTH}   # header name: variable NAME
+    bodyTemplate: '{"input": "{{prompt}}"}'
+    responsePath: data.answer    # also choices[0].message.content, $.a.b[1]
+  - name: claude
+    kind: anthropic             # Messages API; endpointEnv (optional) names a gateway base URL
+    modelEnv: ANTHROPIC_MODEL
+    apiKeyEnv: ANTHROPIC_API_KEY
+  - name: bedrock-model
+    kind: bedrock               # Converse API
+    regionEnv: AWS_REGION
+    modelEnv: BEDROCK_MODEL_ID
+    apiKeyEnv: AWS_BEARER_TOKEN_BEDROCK
 judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 ```
 
 - The config holds variable names only. The URL must be `https` (or `http` to localhost) with no credentials; redirects are refused. See [data flow](/data-flow/).
+- `http`: the prompt replaces `{{prompt}}` inside a string of the JSON `bodyTemplate`, JSON-escaped so it cannot add keys. `headers` maps a header name to the name of a variable; header values never appear in the file or in errors. `responsePath` must reach a string in the JSON answer.
+- `anthropic`: `POST <base>/v1/messages` with `x-api-key`; the base is `https://api.anthropic.com` unless `endpointEnv` names another https URL.
+- `bedrock`: this CLI has no AWS SigV4 signer. With `apiKeyEnv` (a Bedrock API key) it calls `https://bedrock-runtime.<region>.amazonaws.com/model/<id>/converse` with a bearer token. Without it, IAM credentials work only when code that embeds the runner supplies a Bedrock client (`ConfiguredExtras.bedrockClient`); otherwise the run stops with a usage error instead of sending an unsigned request.
 - A `command` target runs on this machine with your access and only the `env` variables (plus `PATH`). Use a throwaway account.
 - **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).

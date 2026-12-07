@@ -127,7 +127,7 @@ function scrubbedEnv(home, extra = {}) {
     ANTHROPIC_API_KEY: PROVIDER_KEY, ANTHROPIC_BASE_URL: providerOrigin,
     ZERO_FORCE_PROVIDER: 'anthropic', ZERO_SELECTED_PROVIDER: 'anthropic', ZERO_MODEL: MODEL,
     ZERO_CODEX_AUTH_JSON_PATH: join(home, 'no-auth.json'), CODEX_HOME: join(home, 'codex'), CLAUDE_CONFIG_DIR: join(home, 'claude'),
-    ZERO_FEATURE_WEB_RECON: '0', ZERO_FEATURE_WP_FINGERPRINT: '0',
+    ZERO_FEATURE_WEB_RECON: '0',
     ...extra,
   };
 }

@@ -59,7 +59,6 @@ qemu_*.core
 benchmarks/binarygym/tasks/
 # Binarygym ARVO materialized targets (GPL/LGPL binaries — recipe-only, never committed)
 benchmarks/binarygym/tasks-arvo/
-uv.lock
 
 # Access-controlled Windows artifact CAS (BYOVD binaries) — private moat, never committed.
 private/

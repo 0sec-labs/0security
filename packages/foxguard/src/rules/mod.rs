@@ -1159,11 +1159,6 @@ fn builtin_taint_specs_for_language(language: Language) -> Vec<RegistryTaintSpec
 mod tests {
     use super::*;
 
-    #[allow(dead_code)]
-    fn rule_ids(registry: &RuleRegistry) -> Vec<String> {
-        registry.rules.iter().map(|r| r.id().to_string()).collect()
-    }
-
     fn has_rule(registry: &RuleRegistry, id: &str) -> bool {
         registry.rules.iter().any(|r| r.id() == id)
     }

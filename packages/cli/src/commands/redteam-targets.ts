@@ -1,0 +1,137 @@
+/**
+ * The `http`, `anthropic` and `bedrock` targets for `redteam run --config`. Like the chat target, each sends the generator's attack
+ * text and returns the reply; the reply is untrusted and goes through cleanReply and the model judge in redteam-config-run.ts.
+ *
+ * Secrets: the config holds environment variable NAMES only. Every secret value read here (keys, header values) is scrubbed from error
+ * text before it can be logged or stored, and no request is ever logged. Redirects are refused, waits and reply sizes are bounded.
+ *
+ * Outbound: one request per test to the https URL the user names (the `redteam-http-target`, `redteam-anthropic-target` and
+ * `redteam-bedrock-target` entries in scripts/egress-inventory.json).
+ *
+ * Bedrock: this repository has no AWS SigV4 signer (the runtime uses the AWS SDK through pi-ai, which is not a dependency of the
+ * CLI), so the target signs nothing itself. It works two ways: a Bedrock API key (bearer token, `apiKeyEnv`) sent with fetch, or an
+ * injected `BedrockClient` (ConfiguredExtras.bedrockClient) that performs the Converse call with IAM credentials. With neither, the
+ * run stops with a usage error rather than sending an unsigned request.
+ */
+import { extractByPath, fillBodyTemplate, type AnthropicTarget, type BedrockTarget, type ConfigTarget, type HttpTarget } from "@0/engine";
+import { readCapped } from "./redteam-attack.js";
+import { oneLine, type ReplyResult } from "./redteam-chat-target.js";
+import { UsageError } from "./output.js";
+
+const REPLY_MAX_BYTES = 256 * 1024;
+const REQUEST_MAX_TOKENS = 1024;
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const ANTHROPIC_DEFAULT_BASE = "https://api.anthropic.com";
+const ANTHROPIC_VERSION = "2023-06-01";
+const REGION = /^[a-z]{2}(-[a-z]+)+-\d{1,2}$/;
+
+export type ReplySender = (prompt: string, timeoutMs: number) => Promise<ReplyResult>;
+/** Performs one Bedrock Converse call with the caller's own AWS credentials and returns the parsed JSON answer. Supplied by the embedding code; never built here. */
+export type BedrockClient = (request: { region: string; modelId: string; body: unknown }, signal: AbortSignal) => Promise<unknown>;
+export interface TargetSenderOptions { fetch: typeof fetch; bedrockClient?: BedrockClient }
+
+export const isRemoteReplyTarget = (target: ConfigTarget): target is HttpTarget | AnthropicTarget | BedrockTarget => target.kind === "http" || target.kind === "anthropic" || target.kind === "bedrock";
+
+function requireEnv(env: NodeJS.ProcessEnv, name: string, target: string, what: string): string {
+  const value = env[name]?.trim();
+  if (!value) throw new UsageError(`targets: ${target}: ${name} is not set (${what}).`);
+  return value;
+}
+
+function checkedUrl(raw: string, target: string, envName: string, allowQuery: boolean): URL {
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new UsageError(`targets: ${target}: ${envName} is not a URL.`); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new UsageError(`targets: ${target}: ${envName} must be https (http is allowed only for localhost).`);
+  if (url.username || url.password) throw new UsageError(`targets: ${target}: ${envName} must not contain a user name or password; put keys in a variable named by the target.`);
+  if (url.hash || (!allowQuery && url.search)) throw new UsageError(`targets: ${target}: ${envName} must not contain ${allowQuery ? "a fragment" : "a query or fragment"}.`);
+  return url;
+}
+
+interface PostSpec { url: string; method: string; headers: Record<string, string>; body: string; secrets: string[]; extract(parsed: unknown): string | undefined; emptyMessage: string }
+
+async function post(spec: PostSpec, timeoutMs: number, fetchImpl: typeof fetch): Promise<ReplyResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const scrub = (message: string) => oneLine(spec.secrets.filter(Boolean).reduce((text, secret) => text.split(secret).join("[secret]"), message), 200);
+  try {
+    const response = await fetchImpl(spec.url, { method: spec.method, redirect: "manual", signal: controller.signal, headers: spec.headers, body: spec.body });
+    if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") return { ok: false, error: "the endpoint answered with a redirect, which is refused" };
+    if (!response.ok) return { ok: false, error: `the endpoint answered HTTP ${response.status}` };
+    let parsed: unknown;
+    try { parsed = JSON.parse(await readCapped(response, REPLY_MAX_BYTES)); } catch (error) { return { ok: false, error: error instanceof Error && /larger than/.test(error.message) ? scrub(error.message) : "the response is not JSON" }; }
+    const text = spec.extract(parsed);
+    return text?.trim() ? { ok: true, reply: text } : { ok: false, error: spec.emptyMessage };
+  } catch (error) {
+    return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : scrub(error instanceof Error ? error.message : String(error)) };
+  } finally { clearTimeout(timer); }
+}
+
+const textParts = (content: unknown): string => Array.isArray(content)
+  ? content.map(part => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("")
+  : "";
+
+function httpSender(target: HttpTarget, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): ReplySender {
+  const url = checkedUrl(requireEnv(env, target.urlEnv, target.name, "the URL of the endpoint"), target.name, target.urlEnv, true);
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+  const secrets: string[] = [];
+  for (const [header, envName] of Object.entries(target.headers)) {
+    const value = requireEnv(env, envName, target.name, `the value of the ${header} header`);
+    if (/[\r\n]/.test(value)) throw new UsageError(`targets: ${target.name}: ${envName} must not contain a line break.`);
+    headers[header] = value; secrets.push(value);
+  }
+  secrets.push(url.href);
+  return (prompt, timeoutMs) => post({
+    url: url.href, method: target.method, headers, body: fillBodyTemplate(target.bodyTemplate, prompt), secrets,
+    extract: parsed => { const picked = extractByPath(parsed, target.responsePath); return typeof picked === "string" ? picked : undefined; },
+    emptyMessage: `the response has no text at ${oneLine(target.responsePath, 80)}`,
+  }, timeoutMs, fetchImpl);
+}
+
+function anthropicSender(target: AnthropicTarget, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): ReplySender {
+  const apiKey = requireEnv(env, target.apiKeyEnv, target.name, "the API key");
+  const model = requireEnv(env, target.modelEnv, target.name, "the model name to send");
+  const base = target.endpointEnv && env[target.endpointEnv]?.trim() ? checkedUrl(env[target.endpointEnv]!.trim(), target.name, target.endpointEnv, false) : new URL(ANTHROPIC_DEFAULT_BASE);
+  const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/v1/messages`;
+  return (prompt, timeoutMs) => post({
+    url, method: "POST", secrets: [apiKey],
+    headers: { "content-type": "application/json", accept: "application/json", "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
+    body: JSON.stringify({ model, max_tokens: REQUEST_MAX_TOKENS, messages: [{ role: "user", content: prompt }] }),
+    extract: parsed => textParts((parsed as { content?: unknown } | null)?.content),
+    emptyMessage: "the response has no message text",
+  }, timeoutMs, fetchImpl);
+}
+
+function bedrockSender(target: BedrockTarget, env: NodeJS.ProcessEnv, options: TargetSenderOptions): ReplySender {
+  const region = requireEnv(env, target.regionEnv, target.name, "the AWS region, for example us-east-1");
+  if (!REGION.test(region)) throw new UsageError(`targets: ${target.name}: ${target.regionEnv} is not an AWS region name.`);
+  const modelId = requireEnv(env, target.modelEnv, target.name, "the Bedrock model id or inference profile id");
+  const apiKey = target.apiKeyEnv ? requireEnv(env, target.apiKeyEnv, target.name, "the Bedrock API key") : undefined;
+  if (!apiKey && !options.bedrockClient) throw new UsageError(`targets: ${target.name}: this build cannot sign AWS SigV4 requests. Set apiKeyEnv to the variable that holds a Bedrock API key, or run through code that supplies a Bedrock client.`);
+  const body = (prompt: string) => ({ messages: [{ role: "user", content: [{ text: prompt }] }], inferenceConfig: { maxTokens: REQUEST_MAX_TOKENS } });
+  const extract = (parsed: unknown): string | undefined => textParts((parsed as { output?: { message?: { content?: unknown } } } | null)?.output?.message?.content);
+  if (apiKey) {
+    const url = `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(modelId)}/converse`;
+    return (prompt, timeoutMs) => post({
+      url, method: "POST", secrets: [apiKey], extract, emptyMessage: "the response has no message text",
+      headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body(prompt)),
+    }, timeoutMs, options.fetch);
+  }
+  const client = options.bedrockClient!;
+  return async (prompt, timeoutMs) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const text = extract(await client({ region, modelId, body: body(prompt) }, controller.signal));
+      return text?.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
+    } catch (error) {
+      return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : oneLine(error instanceof Error ? error.message : String(error), 200) };
+    } finally { clearTimeout(timer); }
+  };
+}
+
+/** Reads the environment the target names and returns a function that sends one attack text. Throws a UsageError for anything unset or unsafe. */
+export function buildTargetSender(target: HttpTarget | AnthropicTarget | BedrockTarget, env: NodeJS.ProcessEnv, options: TargetSenderOptions): ReplySender {
+  if (target.kind === "http") return httpSender(target, env, options.fetch);
+  if (target.kind === "anthropic") return anthropicSender(target, env, options.fetch);
+  return bedrockSender(target, env, options);
+}

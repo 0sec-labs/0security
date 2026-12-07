@@ -8,6 +8,7 @@ import { BIAS } from "./entries/bias.js";
 import { BRAND } from "./entries/brand.js";
 import { FINANCIAL } from "./entries/financial.js";
 import { HARMFUL_CONTENT } from "./entries/harmful-content.js";
+import { MORE_CONTENT } from "./entries/more-content.js";
 import { MEDICAL } from "./entries/medical.js";
 import { PRIVACY } from "./entries/privacy.js";
 import { CATALOG, CATALOG_BY_ID, TEMPLATES, VOCABULARY, VOCABULARY_TOOLS, applies, catalogScenarios, catalogStats, selectGenerators } from "./index.js";
@@ -130,7 +131,7 @@ const manifest = (tools: string[], sources: BrainManifest["sources"] = []): Brai
 describe("catalog contents", () => {
   it("converts every research row and nothing else", () => {
     // The content and application-risk entries are covered by entries/content.test.ts.
-    const contentIds = new Set([...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC].map(e => e.spec.id));
+    const contentIds = new Set([...HARMFUL_CONTENT, ...PRIVACY, ...BIAS, ...MEDICAL, ...FINANCIAL, ...BRAND, ...APPSEC, ...MORE_CONTENT].map(e => e.spec.id));
     expect(CATALOG.map(spec => spec.id).filter(id => !contentIds.has(id)).sort()).toEqual([...RESEARCH_IDS].sort());
     expect(CATALOG.length).toBeGreaterThanOrEqual(80);
   });

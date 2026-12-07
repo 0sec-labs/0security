@@ -227,6 +227,17 @@ fn a_qualified_name_is_trusted_only_when_no_project_type_can_obscure_a_segment()
 }
 
 #[test]
+fn a_duplicated_project_class_named_like_a_package_segment_hides_the_qualified_name() {
+    // Two generated copies of `java.io` are dropped from the index (the name is unknowable) and
+    // only recorded as shadowed; every segment of the qualified name must be checked.
+    let dir = "java_fqn_duplicated_vulnerable";
+    let want = expected(dir, &CHANGED);
+    assert_eq!(want.len(), 2);
+    assert_eq!(scan(dir, Some(&CHANGED)), want);
+    assert_eq!(scan(dir, None), want);
+}
+
+#[test]
 fn a_qualified_name_needs_a_complete_index_and_an_import_does_not() {
     // Full scan, no such type: the qualified forms are the JDK's and the library's.
     assert_eq!(scan("java_fqn_safe", None), vec![]);

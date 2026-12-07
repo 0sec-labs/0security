@@ -562,7 +562,10 @@ impl JavaProjectIndex {
         if self.may_hide_package(ctx, head) {
             return true;
         }
-        (1..segs.len()).any(|n| self.classes.contains_key(&segs[..n].join(".")))
+        // A duplicated qualified name (two generated copies of `java.io`) is dropped from
+        // `classes` and only its simple name is recorded in `shadowed`: check every segment.
+        segs.iter().any(|s| self.shadowed.contains(*s))
+            || (1..segs.len()).any(|n| self.classes.contains_key(&segs[..n].join(".")))
     }
 
     fn resolve_simple(&self, ctx: &ImportCtx, name: &str) -> Option<String> {
@@ -677,10 +680,6 @@ impl JavaProjectIndex {
         if let Ok(mut r) = self.results.lock() {
             r.insert(key, safe);
         }
-    }
-
-    pub fn ctx_of_file(&self, file: usize) -> &ImportCtx {
-        &self.files[file].1
     }
 }
 

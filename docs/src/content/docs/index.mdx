@@ -117,6 +117,18 @@ Dependencies ([Dependency audit](/dependency-audit/)):
 
 It does not attack running applications on its own. Only `0security probe` (model and agent endpoints) and `0security scan --scanner nuclei --target-url` (Nuclei, which you install) send traffic to a live target, and both refuse unconfirmed hosts. See [probe](/commands/#probe) and [Use Nuclei, ZAP or Strix](/use-dynamic-scanners/).
 
+## The words 0 uses
+
+| Term | Meaning |
+| --- | --- |
+| Thread | A conversation with the agent. You describe a job, and it plans, runs tools and records findings. See [Threads](/threads/). |
+| Sentinel | A named, standing job. It runs on a schedule, on a pull request or by hand. See [Sentinels](/sentinels/). |
+| Computer | The machine where threads run: this one, a VM or a remote server. See [Computers](/computers/). |
+| Folder | The directory a thread works in. |
+| Skill | A folder of instructions the agent loads when a task needs it. It is not code. See [Skills](/skills/). |
+| Extension | An installable git folder, pinned to a commit. It can bundle skills, scripts, MCP servers and a connection. See [Extensions](/extensions/). |
+| Finding | A security issue with evidence. A finding without reproduced evidence is a lead. See [Findings](/findings/). |
+
 ## Troubleshooting
 
 ```bash

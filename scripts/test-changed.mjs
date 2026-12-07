@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// test-changed: run only the checks a diff can affect (see "Fast checks" in docs/CONTRIBUTING.md).
+// test-changed: run only the checks a diff can affect (see "Fast checks" in .github/CONTRIBUTING.md).
 // Usage: node scripts/test-changed.mjs [--dry-run] [--all] [--base <ref>] [--budget <s>] [--no-typecheck]
 // Not a gate for main: CI and scripts/ci-local.sh (without --fast) still run everything.
 import { spawnSync, execFileSync } from "node:child_process";

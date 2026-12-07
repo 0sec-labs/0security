@@ -25,8 +25,7 @@ fmt:
 
 check: lint typecheck test
 
-# Reproduce the R0 contract. tests/test_r0_baseline.py binds the committed
-# baseline record to its benchmark artifact and toolchain inventory.
+# Reproduce the R0 contract (alias for `check`).
 baseline: check
 
 # #9 — authoritative PoV-reproduction gate: build the engine image (Ghidra + angr

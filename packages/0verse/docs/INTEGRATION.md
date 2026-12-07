@@ -148,7 +148,7 @@ imply a hosted scan service.
 ## CI: the PoV-reproduction gate (#9)
 
 The exported monorepo's current workflow is
-[`../../../../.github/workflows/0verse.yml`](../../../../.github/workflows/0verse.yml).
+[`../../../.github/workflows/0verse.yml`](../../../.github/workflows/0verse.yml).
 It runs on relevant main pushes and same-repository pull requests, on a
 self-hosted Linux x64 runner with Python 3.11 and `uv` 0.11.2. Fork checkouts
 are not executed. It syncs `--frozen --extra dev`, runs Ruff, strict mypy and

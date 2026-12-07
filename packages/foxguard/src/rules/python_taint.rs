@@ -472,14 +472,6 @@ impl<'a> TaintLanguageAdapter<CrossFileInfo<'a>> for PyTaintAdapter {
         }
     }
 
-    fn expression_taint(
-        expr: Node<'_>,
-        ctx: &PyCtx<'_>,
-        state: &TaintState,
-    ) -> Option<(String, usize)> {
-        expression_taint(expr, ctx, state).map(|o| (o.description, o.line))
-    }
-
     fn seed_params(func_node: Node<'_>, ctx: &PyCtx<'_>, state: &mut TaintState) {
         if let Some(params) = func_node.child_by_field_name("parameters") {
             let decorators = decorator_method_names(func_node, ctx.source);

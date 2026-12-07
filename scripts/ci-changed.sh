@@ -30,7 +30,7 @@ while IFS= read -r f; do
     .github/workflows/main.yml|scripts/ci-changed.sh) all ;;
   esac
   case "$f" in
-    docs/*|*.md|company-brain/*|LICENSE*) ;;                       # docs only: no test group
+    docs/*|*.md|LICENSE*) ;;                       # docs only: no test group
     packages/foxguard/*) ;;                                        # Rust only: the rust group, not the TypeScript groups
     packages/web/*) code=true ;;                                   # dashboard: engine suite cannot see it
     *) code=true; engine=true ;;                                   # engine, cli, root, scripts, workflows: everything
@@ -44,7 +44,7 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/foxguard/*) docker=true ;;  # the image builds Foxguard from source
-    deploy/docker/*|scripts/docker/*|scripts/smoke-server-mode.mjs|deploy/compose/*|packages/cli/src/web/server-mode*|packages/cli/src/web/dashboard-http.ts|packages/cli/src/commands/dashboard.ts) docker=true ;;
+    deploy/docker/*|scripts/smoke-server-mode.mjs|deploy/compose/*|packages/cli/src/web/server-mode*|packages/cli/src/web/dashboard-http.ts|packages/cli/src/commands/dashboard.ts) docker=true ;;
   esac
   case "$f" in
     packages/foxguard/*|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;

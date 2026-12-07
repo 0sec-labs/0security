@@ -28,11 +28,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * "create this file". Keep this list SHORT and justified — every entry is a
  * place the docs are allowed to name something that isn't there.
  */
-const ALLOWED_MISSING = new Set([
-  // agent-techniques.md is an explicit proposal doc: "Create ...", "New file
-  // ...", "Not impl". The path is the proposed destination, not a claim.
-  "packages/engine/src/agent/patterns-db.ts",
-]);
+const ALLOWED_MISSING = new Set([]);
 
 function walk(dir) {
   const out = [];

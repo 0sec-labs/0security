@@ -97,8 +97,6 @@ export function Conversation({
   onStopRoot,
   pending = false,
 }: {
-  /** @deprecated Ignored; the composer owns the context popover. */
-  detailsControl?: ReactNode;
   emptyState?: ReactNode;
   composerPlaceholder?: string;
   onSubmitRoot: () => void;

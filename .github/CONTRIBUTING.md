@@ -94,7 +94,7 @@ Releases are gated on the release commit's own green `Main` and Release dry run 
 
 1. Bump `version` in `packages/cli/package.json`.
 2. Move the `[Unreleased]` entries in `docs/CHANGELOG.md` into a `## [x.y.z] - date` section (Added/Changed/Fixed/Security).
-3. Add the matching entry to `packages/web/src/lib/releases.ts` (once it exists) for the in-app What's new.
+3. Add the matching entry to `packages/web/src/lib/releases.ts` for the in-app What's new.
 4. Run `node scripts/bump-docs-pins.mjs x.y.z` so the docs pins (image tags, the Action `version:`, the compose example) match the release; `pnpm docs:check` and `pnpm check:release-notes` fail when one lags.
 5. `pnpm check:release-notes` must pass; preview with `node scripts/release-notes.mjs`.
 6. Tag `vx.y.z`. The Release workflow publishes the binaries and uses the generated notes.

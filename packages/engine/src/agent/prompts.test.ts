@@ -3,7 +3,6 @@ import {
   blindVerifyPrompt,
   buildAuthPromptBlock,
   researchPrompt,
-  researchPromptSingleFile,
   shellPentestPrompt,
   sourceVerifyPrompt,
   webPentestAttackPrompt,
@@ -102,8 +101,7 @@ describe("scoped source prompts", () => {
       expect(prompt).not.toContain("search_files");
       expect(prompt).not.toContain("run_command");
     }
-    const perFile = researchPromptSingleFile("/scope", "src/index.ts", [], [], "npm:example@1.0.0");
-    for (const prompt of [research, perFile]) {
+    for (const prompt of [research]) {
       expect(prompt).toContain("verification_spec");
       expect(prompt).toContain("file-contains");
       expect(prompt).toContain("file-missing-pattern");
