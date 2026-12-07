@@ -90,6 +90,8 @@ fn xss_does_not_trust_a_simple_encoder_name_the_index_cannot_resolve() {
         "java_xss_encoder_ambiguous_vulnerable",
         "java_xss_encoder_duplicated_vulnerable",
         "java_xss_encoder_unreadable_vulnerable",
+        "java_xss_encoder_unreadable_class_vulnerable",
+        "java_xss_encoder_unreadable_commented_vulnerable",
     ] {
         let page =
             std::fs::read_to_string(fixture(&format!("{dir}/app/Page.java"))).expect("fixture");
@@ -103,6 +105,49 @@ fn xss_does_not_trust_a_simple_encoder_name_the_index_cannot_resolve() {
         let l = lines(dir, "java/taint-xss");
         assert_eq!(l, expected, "{dir}: {l:?}");
     }
+}
+
+#[test]
+fn xss_does_not_trust_a_project_wrapper_that_inherits_its_encoder() {
+    // A wrapper that declares no encoder of that name (it inherits an unescaped one), and one
+    // whose encoder delegates to an inherited helper, stay reported.
+    let page = std::fs::read_to_string(fixture(
+        "java_xss_encoder_inherited_vulnerable/app/Page.java",
+    ))
+    .expect("fixture");
+    let expected: Vec<u64> = page
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("// FLAG"))
+        .map(|(i, _)| (i + 1) as u64)
+        .collect();
+    assert_eq!(expected.len(), 2);
+    let l = lines("java_xss_encoder_inherited_vulnerable", "java/taint-xss");
+    assert_eq!(l, expected, "{l:?}");
+}
+
+#[test]
+fn xss_does_not_trust_an_encoder_name_declared_with_unicode_escapes() {
+    // Java translates `\uXXXX` before lexing, so a project class can be declared as
+    // `class Name` or `class Encode`; each library name it hides is reported.
+    let page = std::fs::read_to_string(fixture(
+        "java_xss_encoder_unicode_escape_vulnerable/app/Page.java",
+    ))
+    .expect("fixture");
+    let expected: Vec<u64> = page
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains("// FLAG"))
+        .map(|(i, _)| (i + 1) as u64)
+        .collect();
+    assert_eq!(expected.len(), 4);
+    let l = lines(
+        "java_xss_encoder_unicode_escape_vulnerable",
+        "java/taint-xss",
+    );
+    assert_eq!(l, expected, "{l:?}");
+    let l = lines("java_xss_encoder_unicode_escape_safe", "java/taint-xss");
+    assert!(l.is_empty(), "{l:?}");
 }
 
 #[test]

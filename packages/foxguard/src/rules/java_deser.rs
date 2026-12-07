@@ -497,6 +497,148 @@ fn creation_is_filtered(expr: Node, src: &str, root: Node) -> bool {
     }
 }
 
+/// True when the `createFilter` call `call` provably denotes the JDK's
+/// `ObjectInputFilter.Config.createFilter`: the receiver is that class by its
+/// fully qualified name, or by a name this file imports from `java.io` that no
+/// type declared in the file shadows; an unqualified call needs a static import
+/// of exactly that member and no method of that name declared in the file. A
+/// project class with its own `createFilter` is therefore not trusted.
+fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
+    let mut root = call;
+    while let Some(p) = root.parent() {
+        root = p;
+    }
+    // The import list comes from the parse tree, which does not translate unicode escapes: an
+    // escaped import is invisible, so nothing is trusted in such a file.
+    if src.contains("\\u") {
+        return false;
+    }
+    let imports = crate::rules::java_index::ImportCtx::from_tree(root, src);
+    const FILTER: &str = "java.io.ObjectInputFilter";
+    const CONFIG: &str = "java.io.ObjectInputFilter.Config";
+    let index = crate::rules::java_flow::current_project_index();
+    // A scanned project class that the name may denote (same package, ambiguous wildcard, a
+    // duplicated or unreadable file, or a split package under `java.io`) is never the JDK's.
+    let project_type = |name: &str| {
+        index.as_ref().is_some_and(|ix| {
+            ix.resolve_type(&imports, name).is_some() || ix.may_be_project_type(&imports, name)
+        })
+    };
+    // A wildcard import vouches for a name only when a COMPLETE project index proves no project class
+    // of that name exists: a same-package class beats `import java.io.*;`, and a single-file
+    // scan cannot see one.
+    let wildcard_ok = |package: &str| {
+        index.as_ref().is_some_and(|ix| ix.is_complete())
+            && imports.on_demand_imports().iter().any(|p| p == package)
+    };
+    // `ObjectInputFilter` names the JDK type: imported by name, or by `java.io.*` with an index.
+    let filter_is_jdk = || {
+        if imports.declares_type("ObjectInputFilter") || project_type("ObjectInputFilter") {
+            return false;
+        }
+        match imports.single_import("ObjectInputFilter") {
+            Some(full) => full == FILTER,
+            None => wildcard_ok("java.io"),
+        }
+    };
+    let config_is_jdk = || {
+        if imports.declares_type("Config") || project_type("Config") {
+            return false;
+        }
+        match imports.single_import("Config") {
+            Some(full) => full == CONFIG,
+            None => wildcard_ok(FILTER),
+        }
+    };
+    match call.child_by_field_name("object").map(|o| text(o, src)) {
+        // In an expression a variable beats a type beats a package (JLS 6.4.2), so a project type
+        // named `java` or `io` (or a variable `java`) obscures the qualified name; an import is
+        // resolved by canonical name and is not affected. Only an index of the whole scan root can
+        // show that no such type exists, so the qualified form needs a complete index.
+        Some(CONFIG) => {
+            index
+                .as_ref()
+                .is_some_and(|ix| ix.is_complete() && !ix.qualified_name_hidden(&imports, CONFIG))
+                && !imports.declares_type("java")
+                && !declares_variable(root, src, "java")
+                && !project_type(CONFIG)
+        }
+        Some("ObjectInputFilter.Config") => filter_is_jdk(),
+        Some("Config") => config_is_jdk(),
+        Some(_) => false,
+        None => {
+            let owners = imports.static_import_classes("createFilter");
+            let via_single = owners.len() == 1 && owners[0] == CONFIG;
+            let on_demand = imports.static_on_demand_classes();
+            let via_star = owners.is_empty() && on_demand.len() == 1 && on_demand[0] == CONFIG;
+            // A method inherited from a supertype (possibly in another file) shadows a
+            // static import, so no enclosing type body may inherit.
+            (via_single || via_star)
+                && !declares_method(root, src, "createFilter")
+                && !inside_inheriting_body(call)
+        }
+    }
+}
+
+/// True when `node` sits lexically inside a type body that may inherit members.
+fn inside_inheriting_body(node: Node) -> bool {
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        if matches!(
+            n.kind(),
+            "class_body" | "enum_body" | "interface_body" | "annotation_type_body"
+        ) && crate::rules::java_scope::body_may_inherit(n)
+        {
+            return true;
+        }
+        cur = n.parent();
+    }
+    false
+}
+
+/// True when the file declares a variable, field, parameter or pattern binding named `name`
+/// anywhere: it would hide a package of that name at the head of a qualified name.
+pub(crate) fn declares_variable(root: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "identifier" && text(n, src) == name {
+            if let Some(p) = n.parent() {
+                let named = p.child_by_field_name("name") == Some(n);
+                let binding = matches!(
+                    p.kind(),
+                    "inferred_parameters"
+                        | "lambda_expression"
+                        | "type_pattern"
+                        | "record_pattern_component"
+                        | "spread_parameter"
+                );
+                if named || binding {
+                    return true;
+                }
+            }
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    false
+}
+
+/// True when any method of the file is named `name`.
+fn declares_method(root: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "method_declaration"
+            && n.child_by_field_name("name")
+                .is_some_and(|x| text(x, src) == name)
+        {
+            return true;
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
+    }
+    false
+}
+
 /// A `setObjectInputFilter` argument that provably restricts classes: a
 /// `createFilter` pattern literal that ends in the reject-all fallback `!*`.
 /// `"*"` or a bare allow list leaves every other class allowed, and a lambda,
@@ -506,6 +648,7 @@ fn filter_arg_restricts(arg: Node, src: &str) -> bool {
         && arg
             .child_by_field_name("name")
             .is_some_and(|n| text(n, src) == "createFilter")
+        && is_object_input_filter_config_receiver(arg, src)
         && args_of(arg)
             .first()
             .filter(|a| a.kind() == "string_literal")

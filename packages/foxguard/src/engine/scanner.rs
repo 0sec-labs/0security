@@ -440,6 +440,11 @@ pub struct PathExcludeMatcher {
 }
 
 impl PathExcludeMatcher {
+    /// True when no pattern excludes anything.
+    pub fn is_empty(&self) -> bool {
+        self.prefixes.is_empty() && self.globset.is_none() && self.directory_globset.is_none()
+    }
+
     pub fn new(patterns: &[String]) -> Result<Self, String> {
         if patterns.is_empty() {
             return Ok(Self::default());
@@ -670,6 +675,12 @@ pub fn scan_directory_with_notices(
     let mut phase = Instant::now();
     let (files, stats) = collect_scan_files(root_path, scan_root, excludes, &mut discovery_notices);
     timing_mark("directory walk", &mut phase);
+    // The Java files are the whole project only for a full walk of a directory with no exclusion
+    // and no traversal error; a single file or an explicit list (`--changed-files-from`, `--diff`)
+    // sees only what it names.
+    let index_complete = !root_path.is_file()
+        && stats.walk_errors == 0
+        && excludes.is_none_or(PathExcludeMatcher::is_empty);
     let (result, mut notices) = scan_files(
         scan_root,
         files,
@@ -677,6 +688,7 @@ pub fn scan_directory_with_notices(
         max_file_size,
         stats,
         super::budget::file_timeout(),
+        index_complete,
     );
     notices.extend(discovery_notices);
     (result, notices)
@@ -719,6 +731,7 @@ pub fn scan_paths_with_root_with_notices(
         max_file_size,
         stats,
         super::budget::file_timeout(),
+        false,
     )
 }
 
@@ -1154,6 +1167,7 @@ fn scan_files(
     max_file_size: u64,
     mut stats: ScanStats,
     file_budget: Option<std::time::Duration>,
+    index_complete: bool,
 ) -> (ScanResult, Vec<String>) {
     let start = Instant::now();
     let mut phase = Instant::now();
@@ -2661,7 +2675,10 @@ fn scan_files(
     let java_index: Option<std::sync::Arc<crate::rules::java_index::JavaProjectIndex>> =
         if java_files.len() > 1 {
             let paths: Vec<PathBuf> = java_files.iter().map(|(p, _)| p.clone()).collect();
-            let index = crate::rules::java_index::JavaProjectIndex::build(&paths, max_file_size);
+            // A Java file dropped as noise (vendor, generated, build...) is not indexed either.
+            let all_java = files.iter().filter(|(_, l)| *l == Language::Java).count();
+            let index = crate::rules::java_index::JavaProjectIndex::build(&paths, max_file_size)
+                .with_complete(index_complete && all_java == java_files.len());
             timing_mark("java project index", &mut phase);
             Some(std::sync::Arc::new(index))
         } else {
@@ -3823,6 +3840,7 @@ mod tests {
                 1_048_576,
                 ScanStats::default(),
                 budget,
+                false,
             )
         };
 

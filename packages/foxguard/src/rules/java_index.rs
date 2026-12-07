@@ -118,10 +118,138 @@ impl ImportCtx {
         self.static_single.get(name).map_or(&[], |v| v.as_slice())
     }
 
+    /// Packages or types imported with `import a.b.*;`.
+    pub fn on_demand_imports(&self) -> &[String] {
+        &self.on_demand
+    }
+
+    /// True when this file declares a type (nested ones included) named `name`.
+    pub fn declares_type(&self, name: &str) -> bool {
+        self.local_types.contains_key(name)
+    }
+
     /// Classes imported with `import static ...Class.*;`.
     pub fn static_on_demand_classes(&self) -> &[String] {
         &self.static_on_demand
     }
+}
+
+/// The file stem plus every identifier that follows a `class`, `interface`, `enum` or `record`
+/// token in unparsed `source`: a type the indexer cannot read may declare any of them (a
+/// non-public class with another name than the file). Comments and string or char literals are
+/// blanked first (`class /* c */ Hidden` still names `Hidden`, `// class Foo` names nothing); an
+/// unterminated one is kept as text, so a stray quote can only add names, never hide one.
+fn shadowed_names(stem: String, source: &str) -> Vec<String> {
+    let mut names = vec![stem];
+    // Unicode escapes are translated before lexing (JLS 3.3), so the keyword and the name may
+    // be spelled with them. The raw text is scanned too: the result only ever gains names.
+    let translated = translate_unicode_escapes(source);
+    for text in [source, translated.as_str()] {
+        let mut after_keyword = false;
+        let plain = strip_comments_and_literals(text);
+        for tok in plain.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$')) {
+            if tok.is_empty() {
+                continue;
+            }
+            if after_keyword {
+                names.push(tok.to_string());
+            }
+            after_keyword = matches!(tok, "class" | "interface" | "enum" | "record");
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// `source` with Java unicode escapes translated (JLS 3.3): a `\` preceded by an even number of
+/// contiguous `\`, then one or more `u`, then four hex digits, stands for that UTF-16 code unit.
+/// javac does this before lexing, so `class Hidden` declares a class. An escape that is
+/// malformed, or that names a surrogate, stays as text: the caller only ever gains names.
+pub(crate) fn translate_unicode_escapes(source: &str) -> String {
+    if !source.contains("\\u") {
+        return source.to_string();
+    }
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut backslashes = 0usize; // contiguous raw backslashes just before `i`
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && backslashes.is_multiple_of(2) {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] == 'u' {
+                j += 1;
+            }
+            if j > i + 1 && j + 4 <= chars.len() {
+                let hex: String = chars[j..j + 4].iter().collect();
+                if hex.chars().all(|h| h.is_ascii_hexdigit()) {
+                    if let Some(t) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        out.push(t);
+                        backslashes = 0;
+                        i = j + 4;
+                        continue;
+                    }
+                }
+            }
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// `source` with every comment and string, text-block and char literal replaced by a space.
+fn strip_comments_and_literals(source: &str) -> String {
+    let b = source.as_bytes();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    let mut start = 0; // start of the pending plain text
+    while i < b.len() {
+        let rest = &source[i..];
+        let len = if rest.starts_with("//") {
+            Some(rest.find('\n').map_or(rest.len(), |n| n + 1))
+        } else if let Some(body) = rest.strip_prefix("/*") {
+            body.find("*/").map(|n| n + 4)
+        } else if let Some(body) = rest.strip_prefix("\"\"\"") {
+            body.find("\"\"\"").map(|n| n + 6)
+        } else if b[i] == b'"' || b[i] == b'\'' {
+            let q = b[i];
+            let mut j = i + 1;
+            let mut closed = None;
+            while j < b.len() && b[j] != b'\n' {
+                if b[j] == b'\\' {
+                    j += 2;
+                    continue;
+                }
+                if b[j] == q {
+                    closed = Some(j + 1 - i);
+                    break;
+                }
+                j += 1;
+            }
+            closed
+        } else {
+            None
+        };
+        match len {
+            Some(n) => {
+                out.push_str(&source[start..i]);
+                out.push(' ');
+                i += n;
+                start = i;
+            }
+            None => {
+                i += 1;
+                while i < b.len() && !source.is_char_boundary(i) {
+                    i += 1;
+                }
+            }
+        }
+    }
+    out.push_str(&source[start.min(source.len())..]);
+    out
 }
 
 struct TypeDecl<'t> {
@@ -218,6 +346,15 @@ pub struct JavaProjectIndex {
     assigned: HashSet<String>,
     parsed: Mutex<HashMap<usize, Arc<Parsed>>>,
     results: Mutex<HashMap<String, bool>>,
+    /// True only when the indexed files are every Java file of the project the scan covers (a full
+    /// directory walk with no exclusions or skipped files). Only then does a name that is absent
+    /// from the index prove that no project class has it.
+    complete: bool,
+    /// A file was too large, unreadable or unparseable: absent names prove nothing.
+    unindexed: bool,
+    /// A file was only partly read or not at all (oversized or unreadable): it may declare any
+    /// package or type name, so every name may be shadowed.
+    partial: bool,
 }
 
 /// What one file contributed.
@@ -226,29 +363,67 @@ struct FileFacts {
     ctx: ImportCtx,
     classes: Vec<(String, Vec<String>, HashMap<String, FieldFacts>)>,
     assigned: Vec<String>,
+    /// Type names found by a lexical scan, for a file written with unicode escapes (tree-sitter does
+    /// not translate them, so the parsed names may be wrong).
+    lexical_shadow: Vec<String>,
 }
 
 impl JavaProjectIndex {
+    /// Declare the index complete: its files are the whole project (see the `complete` field).
+    pub fn with_complete(mut self, complete: bool) -> Self {
+        self.complete = complete;
+        self
+    }
+
+    /// True when an absent name proves that no project class has it.
+    pub fn is_complete(&self) -> bool {
+        self.complete && !self.unindexed
+    }
+
     /// Index the files. A file that cannot be read or parsed is not skipped
     /// silently: its stem is recorded so a name it probably declares is never
     /// resolved to another class.
     pub fn build(paths: &[PathBuf], max_file_size: u64) -> Self {
-        let results: Vec<Result<FileFacts, String>> = paths
+        let unreadable = std::sync::atomic::AtomicBool::new(false);
+        let results: Vec<Result<FileFacts, Vec<String>>> = paths
             .par_iter()
             .map(|path| {
                 let stem = path
                     .file_stem()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
-                if std::fs::metadata(path).map_or(true, |m| m.len() > max_file_size) {
-                    return Err(stem);
+                let too_big = std::fs::metadata(path).map_or(true, |m| m.len() > max_file_size);
+                if too_big {
+                    // Never read past the scan size limit, and never claim coverage of a
+                    // prefix: the index is marked partial, so any name may be shadowed.
+                    unreadable.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(vec![stem]);
                 }
-                let source = std::fs::read_to_string(path).map_err(|_| stem.clone())?;
-                let tree = crate::engine::parser::parse_file(&source, crate::Language::Java)
-                    .ok_or(stem)?;
-                Ok(extract(path, &source, tree.root_node()))
+                let source = match std::fs::read_to_string(path) {
+                    Ok(source) => source,
+                    // Not valid UTF-8 (or unreadable): scan the bytes lossily.
+                    Err(_) => match std::fs::read(path) {
+                        Ok(bytes) => {
+                            return Err(shadowed_names(stem, &String::from_utf8_lossy(&bytes)))
+                        }
+                        Err(_) => {
+                            unreadable.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return Err(vec![stem]);
+                        }
+                    },
+                };
+                let Some(tree) = crate::engine::parser::parse_file(&source, crate::Language::Java)
+                else {
+                    return Err(shadowed_names(stem, &source));
+                };
+                let mut facts = extract(path, &source, tree.root_node());
+                if source.contains("\\u") {
+                    facts.lexical_shadow = shadowed_names(stem, &source);
+                }
+                Ok(facts)
             })
             .collect();
+        let partial = unreadable.load(std::sync::atomic::Ordering::Relaxed);
         let mut idx = JavaProjectIndex {
             files: Vec::new(),
             classes: HashMap::new(),
@@ -256,6 +431,9 @@ impl JavaProjectIndex {
             assigned: HashSet::new(),
             parsed: Mutex::new(HashMap::new()),
             results: Mutex::new(HashMap::new()),
+            complete: false,
+            unindexed: results.iter().any(|r| r.is_err()),
+            partial,
         };
         // Two declarations of one qualified name (a duplicate or a generated
         // copy) make that class unknowable.
@@ -263,9 +441,7 @@ impl JavaProjectIndex {
         let mut duplicated: HashSet<String> = HashSet::new();
         for r in results {
             match r {
-                Err(stem) => {
-                    idx.shadowed.insert(stem);
-                }
+                Err(names) => idx.shadowed.extend(names),
                 Ok(f) => {
                     let file = idx.files.len();
                     for (fqn, supers, fields) in f.classes {
@@ -282,6 +458,7 @@ impl JavaProjectIndex {
                         );
                     }
                     idx.assigned.extend(f.assigned);
+                    idx.shadowed.extend(f.lexical_shadow);
                     idx.files.push((f.path, f.ctx));
                 }
             }
@@ -340,7 +517,7 @@ impl JavaProjectIndex {
     /// could not read), several wildcard-imported packages hold a class of that name, a local
     /// type of the file is ambiguous, or an implicit-import name clashes with a project class.
     pub fn may_be_project_type(&self, ctx: &ImportCtx, name: &str) -> bool {
-        if self.shadowed.contains(name) {
+        if self.partial || self.shadowed.contains(name) {
             return true;
         }
         if let Some(local) = ctx.local_types.get(name) {
@@ -357,6 +534,35 @@ impl JavaProjectIndex {
         hits.sort();
         hits.dedup();
         hits.len() > 1 || (!hits.is_empty() && is_implicit_import(name))
+    }
+
+    /// True when a project class could be what the simple name `root` denotes at the head of a
+    /// qualified name (`java.io...`): a same-package, imported or wildcard-imported class, or a
+    /// file the index could not read. A type shadows a package of that name.
+    pub fn may_hide_package(&self, ctx: &ImportCtx, root: &str) -> bool {
+        self.partial
+            || self.shadowed.contains(root)
+            || ctx.single.contains_key(root)
+            || self.classes.contains_key(&join(&ctx.package, root))
+            || ctx
+                .on_demand
+                .iter()
+                .any(|p| self.classes.contains_key(&join(p, root)))
+    }
+
+    /// True when a scanned project type could obscure a segment of the fully qualified name `fqn`
+    /// in an expression (JLS 6.4.2: a variable beats a type beats a package): a type that the
+    /// first segment may denote, or a project class whose qualified name is a proper prefix of
+    /// `fqn` (a class `java.io` or `org.owasp`). An import is not affected, only an expression.
+    pub fn qualified_name_hidden(&self, ctx: &ImportCtx, fqn: &str) -> bool {
+        let segs: Vec<&str> = fqn.split('.').collect();
+        let Some(head) = segs.first() else {
+            return true;
+        };
+        if self.may_hide_package(ctx, head) {
+            return true;
+        }
+        (1..segs.len()).any(|n| self.classes.contains_key(&segs[..n].join(".")))
     }
 
     fn resolve_simple(&self, ctx: &ImportCtx, name: &str) -> Option<String> {
@@ -603,6 +809,7 @@ fn extract(path: &Path, src: &str, root: Node<'_>) -> FileFacts {
         ctx,
         classes,
         assigned,
+        lexical_shadow: Vec::new(),
     }
 }
 
@@ -694,5 +901,56 @@ fn walk<'t>(node: Node<'t>, f: &mut impl FnMut(Node<'t>)) {
     let mut c = node.walk();
     for child in node.children(&mut c) {
         walk(child, f);
+    }
+}
+
+#[cfg(test)]
+mod shadowed_names_tests {
+    use super::{shadowed_names, translate_unicode_escapes};
+
+    #[test]
+    fn a_comment_between_keyword_and_name_does_not_hide_the_name() {
+        let n = shadowed_names("F".into(), "class /* c */ Hidden {}\nenum // x\n Other {}");
+        assert!(n.contains(&"Hidden".to_string()), "{n:?}");
+        assert!(n.contains(&"Other".to_string()), "{n:?}");
+        assert!(!n.contains(&"c".to_string()), "{n:?}");
+    }
+
+    #[test]
+    fn words_in_comments_and_literals_name_nothing() {
+        let src = "// class Bogus\n/* interface Fake */ String s = \"record Nope\"; char q = '\"'; class Real {}";
+        let n = shadowed_names("F".into(), src);
+        assert_eq!(n, vec!["F".to_string(), "Real".to_string()], "{n:?}");
+    }
+
+    #[test]
+    fn unicode_escapes_in_keyword_and_name_are_translated() {
+        // `@` stands for a backslash, so the escapes survive the way this file is written.
+        let bs = |s: &str| s.replace('@', "\\");
+        for src in [
+            "@u0063lass Hidden {}",
+            "class @u0048idden {}",
+            "@uu0063lass Hidden {}",
+            "@u0063@u006cass @u0048@u0069dden {}",
+        ] {
+            let n = shadowed_names("F".into(), &bs(src));
+            assert!(n.contains(&"Hidden".to_string()), "{src}: {n:?}");
+        }
+    }
+
+    #[test]
+    fn an_escape_behind_an_odd_number_of_backslashes_is_not_translated() {
+        // `@@u0048` is an escaped backslash followed by text, not a unicode escape.
+        let t = translate_unicode_escapes(&"x@@u0048y @u0048".replace('@', "\\"));
+        assert_eq!(t, "x\\\\u0048y H");
+        // Malformed escapes stay as text.
+        let t = translate_unicode_escapes(&"@u00zz @u12".replace('@', "\\"));
+        assert_eq!(t, "\\u00zz \\u12");
+    }
+
+    #[test]
+    fn an_unterminated_comment_keeps_its_text() {
+        let n = shadowed_names("F".into(), "/* never closed class Late {}");
+        assert!(n.contains(&"Late".to_string()), "{n:?}");
     }
 }

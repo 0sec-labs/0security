@@ -58,10 +58,10 @@ class XssSafe {
         response.getWriter().println(encodeIt(request.getParameter("name")));
     }
 
-    // Library encoders reached through their package, an import or an ESAPI chain.
+    // Library encoders reached through an import or an ESAPI chain (the fully qualified form is
+    // trusted only in a full scan: see java_xss_encoder_trust_safe/).
     void qualifiedLibraryEncoders(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String bar = request.getParameter("name");
-        response.getWriter().println(org.apache.commons.text.StringEscapeUtils.escapeHtml4(bar));
         response.getWriter().println(org.owasp.esapi.ESAPI.encoder().encodeForHTML(bar));
         response.getWriter().println(Encode.forHtml(bar));
     }

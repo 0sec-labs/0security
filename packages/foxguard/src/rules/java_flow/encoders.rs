@@ -88,12 +88,21 @@ impl<'a> Interp<'a> {
             {
                 return false;
             }
-            if let Some(index) = &self.index {
-                if index.resolve_type(self.import_ctx(), &fqn).is_some() {
-                    return false;
-                }
+            // In an expression a variable beats a type beats a package (JLS 6.4.2): a project
+            // type or variable named `org`, `owasp`... obscures the package segment. Only an index
+            // of the whole scan root can show there is none, so the qualified form needs a
+            // complete index (a single-type import stays trusted: it resolves by canonical name).
+            let Some(index) = &self.index else {
+                return false;
+            };
+            if !index.is_complete()
+                || index.resolve_type(self.import_ctx(), &fqn).is_some()
+                || index.qualified_name_hidden(self.import_ctx(), &fqn)
+            {
+                return false;
             }
-            return true;
+            let head = fqn.split('.').next().unwrap_or("");
+            return !crate::rules::java_deser::declares_variable(self.root, self.src, head);
         }
         if self.class_declared_in_file(simple) || self.interface_or_enum_declared_in_file(simple) {
             return false;
@@ -105,9 +114,19 @@ impl<'a> Interp<'a> {
                 return false;
             }
         }
+        // The import list comes from the parse tree, which does not translate unicode escapes: an
+        // escaped import is invisible, so no simple name is trusted in such a file.
+        if self.src.contains("\\u") {
+            return false;
+        }
         match self.import_ctx().single_import(simple) {
             Some(full) => ENCODER_FQNS.contains(&full),
-            None => ENCODER_CLASSES.contains(&simple),
+            // A name with no import may be a same-package project class: it is trusted only when
+            // no index exists (single-file scan, documented gap) or the index is the whole project.
+            None => {
+                ENCODER_CLASSES.contains(&simple)
+                    && self.index.as_ref().is_none_or(|ix| ix.is_complete())
+            }
         }
     }
 
@@ -136,7 +155,9 @@ impl<'a> Interp<'a> {
         );
         sub.index = Some(index.clone());
         sub.depth = self.depth + 1;
-        let m = sub.unique_method_in(simple, name, args.len())?;
+        let Some(m) = sub.unique_method_in(simple, name, args.len()) else {
+            return Some(Val::Maybe);
+        };
         if !crate::rules::java_scope::has_modifier(m, &["static"]) {
             return None;
         }
