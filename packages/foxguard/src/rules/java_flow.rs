@@ -2746,4 +2746,31 @@ mod tests {
         let imported = "package app; import a.Consts; class T { void m() { sink(Consts.DIR); } }";
         assert!(safe(imported, false));
     }
+
+    #[test]
+    fn an_oversized_file_is_scanned_only_up_to_the_size_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a/Consts.java");
+        let big = dir.path().join("big/Huge.java");
+        std::fs::create_dir_all(a.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(big.parent().unwrap()).unwrap();
+        std::fs::write(
+            &a,
+            "package a; public class Consts { public static final String DIR = \"/srv\"; }",
+        )
+        .unwrap();
+        // The class sits inside the readable prefix; the tail is never loaded.
+        std::fs::write(
+            &big,
+            format!(
+                "package big; class Consts {{}}\n// {}\nclass Tail {{}}",
+                "x".repeat(400)
+            ),
+        )
+        .unwrap();
+        let index = JavaProjectIndex::build(&[a, big], 300);
+        let ctx = ImportCtx::default();
+        assert!(index.may_be_project_type(&ctx, "Consts"));
+        assert!(!index.may_be_project_type(&ctx, "Tail"));
+    }
 }

@@ -550,8 +550,15 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
             None => wildcard_ok(FILTER),
         }
     };
+    let package_hidden = |root: &str| {
+        imports.declares_type(root)
+            || index
+                .as_ref()
+                .is_some_and(|ix| ix.may_hide_package(&imports, root))
+    };
     match call.child_by_field_name("object").map(|o| text(o, src)) {
-        Some(CONFIG) => !imports.declares_type("java") && !project_type(CONFIG),
+        // A project type named `java` (a package-local class) hides the `java.io` package.
+        Some(CONFIG) => !package_hidden("java") && !project_type(CONFIG),
         Some("ObjectInputFilter.Config") => filter_is_jdk(),
         Some("Config") => config_is_jdk(),
         Some(_) => false,

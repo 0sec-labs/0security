@@ -387,12 +387,20 @@ impl JavaProjectIndex {
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
                 let too_big = std::fs::metadata(path).map_or(true, |m| m.len() > max_file_size);
+                if too_big {
+                    // Never read past the scan size limit: scan a bounded prefix lossily, so
+                    // the names it declares are shadowed without loading the whole file.
+                    use std::io::Read;
+                    let mut bytes = Vec::new();
+                    return match std::fs::File::open(path)
+                        .and_then(|f| f.take(max_file_size).read_to_end(&mut bytes))
+                    {
+                        Ok(_) => Err(shadowed_names(stem, &String::from_utf8_lossy(&bytes))),
+                        Err(_) => Err(vec![stem]),
+                    };
+                }
                 let source = match std::fs::read_to_string(path) {
-                    Ok(source) if !too_big => source,
-                    // A file that is too large or that does not parse can still be
-                    // read as text: every type name it mentions after a type
-                    // keyword is shadowed, not just the file stem.
-                    Ok(source) => return Err(shadowed_names(stem, &source)),
+                    Ok(source) => source,
                     // Not valid UTF-8 (or unreadable): scan the bytes lossily.
                     Err(_) => match std::fs::read(path) {
                         Ok(bytes) => {
@@ -520,6 +528,19 @@ impl JavaProjectIndex {
         hits.sort();
         hits.dedup();
         hits.len() > 1 || (!hits.is_empty() && is_implicit_import(name))
+    }
+
+    /// True when a project class could be what the simple name `root` denotes at the head of a
+    /// qualified name (`java.io...`): a same-package, imported or wildcard-imported class, or a
+    /// file the index could not read. A type shadows a package of that name.
+    pub fn may_hide_package(&self, ctx: &ImportCtx, root: &str) -> bool {
+        self.shadowed.contains(root)
+            || ctx.single.contains_key(root)
+            || self.classes.contains_key(&join(&ctx.package, root))
+            || ctx
+                .on_demand
+                .iter()
+                .any(|p| self.classes.contains_key(&join(p, root)))
     }
 
     fn resolve_simple(&self, ctx: &ImportCtx, name: &str) -> Option<String> {

@@ -97,3 +97,29 @@ fn an_import_written_with_a_unicode_escape_makes_the_import_list_untrusted() {
     assert_eq!(want.len(), 2);
     assert_eq!(scan(dir, None), want);
 }
+
+#[test]
+fn a_project_type_named_java_cannot_spoof_the_jdk_filter_factory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = dir.path().join("app");
+    std::fs::create_dir_all(&app).expect("mkdir");
+    std::fs::write(app.join("java.java"), "package app; public class java {}").expect("write");
+    std::fs::write(
+        app.join("Reader.java"),
+        "package app;\nimport java.io.*;\npublic class Reader {\n    Object read(InputStream in) throws Exception {\n        ObjectInputStream ois = new ObjectInputStream(in);\n        ois.setObjectInputFilter(java.io.ObjectInputFilter.Config.createFilter(\"com.acme.*;!*\"));\n        return ois.readObject();\n    }\n}\n",
+    )
+    .expect("write");
+    let output = Command::new(env!("CARGO_BIN_EXE_foxguard"))
+        .args(["--config", "/dev/null", "-f", "json"])
+        .arg(dir.path())
+        .output()
+        .expect("run foxguard");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let hits = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|f| f["rule_id"].as_str() == Some("java/no-unsafe-deserialization"))
+        .count();
+    assert_eq!(hits, 1);
+}
