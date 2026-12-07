@@ -8,7 +8,6 @@ export const WORKBENCH_MAX_PENDING = 64;
 export interface WorkbenchFrame { type: string; id?: string; [key: string]: unknown; }
 /** Source metadata only: guest prose, credentials and transcript content never cross this seam. */
 export interface WorkbenchSourceContextArtifact { sourceLinks: Array<{ path: string; hash: string }> }
-export const WORKBENCH_SOURCE_CONTEXT_LIMIT = 8;
 /** Bounded source-backed prose is data, never execution/configuration authority. */
 export interface WorkbenchSourceLesson extends WorkbenchSourceContextArtifact { title: string; summary: string }
 export function validateWorkbenchSourceLesson(value: unknown, workspace: string, scopePath: string): WorkbenchSourceLesson {
