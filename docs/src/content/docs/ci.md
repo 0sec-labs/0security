@@ -129,7 +129,7 @@ A finding is covered in the same file, within 5 lines and of the same `category`
 
 ## Check agent files
 
-`mode: agent-config` checks the files AI coding tools read (rules, MCP configuration, settings) with no key and no network; SARIF goes up as `0 agent-config`. Run it before any step that uses an AI tool. Rules: [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
+`mode: agent-config` checks the files AI coding tools read (rules, MCP configuration, settings) with no key and no network; SARIF goes up under the category name 0 agent-config. Run it before any step that uses an AI tool. Rules: [Check agent files in a repository](/extensions/#check-agent-files-in-a-repository).
 
 ## Red team an agent
 
