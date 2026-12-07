@@ -117,9 +117,6 @@ export interface TrialExtension {
   at: string;
 }
 
-/** Length of a trial term, and of its single extension, in days. */
-export const TRIAL_DAYS = 30;
-
 export type LicensePayload = LicensePayloadV1 | LicensePayloadV2;
 
 /** `valid`: before expiry. `grace`: expired less than GRACE_DAYS ago. `expired`: past grace. */
