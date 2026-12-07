@@ -696,7 +696,7 @@ describe("a scan with no model connected", () => {
     Object.assign(run.deps, extra);
     return run;
   };
-  const sent = (spy: ReturnType<typeof vi.spyOn>) => spy.mock.calls.map(([input]) => input as Record<string, unknown>).filter(input => input["event"] === "scan_finished");
+  const sent = (spy: ReturnType<typeof vi.spyOn>) => (spy.mock.calls as unknown[][]).map(([input]) => input as Record<string, unknown>).filter(input => input["event"] === "scan_finished");
 
   it("starts no console, prints one short message with the two ways in, and exits 2", async () => {
     const spy = vi.spyOn(analyticsPipeline, "recordLifecycle").mockImplementation(() => {});

@@ -43,7 +43,8 @@ import { loadSuppressions } from "../committed-suppressions-load.js";
 import { loadScope, loadSteering, type Steering } from "../scan-steering.js";
 import { applyTierSettings, loadTierMap, repoIdentifier, resolveTier, settingsSentence, tierSentence, type ResolvedTier } from "../scan-tiers.js";
 import { knownIn, leadsToFindings, loadKnown, type KnownSet } from "../scan-known.js";
-import { codexInstalled, modelUsable, noModelMessage } from "../scan-no-model.js";
+import { codexInstalled, modelUsable } from "../scan-no-model.js";
+import { noModelAndNoConsole, runNoModel } from "./scan-no-model.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyPocImage } from "../executed-poc-image.js";
 import { loadSettings } from "../state/settings.js";
@@ -337,7 +338,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.failOn !== undefined && !(SEVERITIES as readonly string[]).includes(options.failOn)) throw new UsageError(`--fail-on must be one of: ${SEVERITIES.join(", ")}.`);
 }
 
-const NO_CONSOLE = /No console running/;
+export const NO_CONSOLE = /No console running/;
 
 /** The engine to run on: the one the options name or that is already running, else a headless one started for this scan. */
 export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanDeps, "open" | "err" | "sleep" | "startConsole">): Promise<{ client: ConsoleClient; stop?: () => void }> {
@@ -817,7 +818,7 @@ async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOption
 }
 
 /** A tier that runs the pattern scanners only: no console, no model. The leads become findings that say so. */
-async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string, noModel = false): Promise<number | undefined> {
+export async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string, noModel = false): Promise<number | undefined> {
   const skipped: PrePassSkip[] = []; let prePass = await runPrePassFor(deps, resolved.folder, options, skipped);
   if (prePass && scope) {
     const inScope = new Set(scope);
@@ -840,33 +841,6 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
   const code = scanExitCode(outcome, findings, options.failOn as typeof SEVERITIES[number] | undefined);
   if (code !== 0) process.exitCode = code;
   return undefined;
-}
-
-/**
- * No model can be reached and no console is running to borrow one from. Say how to connect one, after the free pre-pass
- * leads when there are any (they need no model, and a first run should leave something useful). The run counts as not
- * configured, not as a failed scan, and exits 2 like `-p` does, so a pipeline never mistakes it for a clean scan.
- */
-async function runNoModel(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string): Promise<void> {
-  scanTelemetry.started = true;
-  let leads: number | undefined;
-  if (options.prepass !== "off") {
-    try { leads = await runPrePassOnly(resolved, options, deps, scope, extras, startedAt, true); }
-    catch { /* the pre-pass is a bonus: the message below is the result */ }
-  }
-  // The pre-pass report is not a model run: report the scan as `not_configured` with the lead count, not as a tier run.
-  delete scanTelemetry.outcome;
-  scanTelemetry.errored = true;
-  scanTelemetry.cause = "no_model";
-  deps.err(noModelMessage({ leads, ...(options.provider ? { provider: options.provider } : {}), codex: deps.codexInstalled ? await deps.codexInstalled().catch(() => false) : false }));
-  process.exitCode = 2;
-}
-
-/** True when no model is reachable here and no console is running either: a running console holds its own model, so it is tried first. */
-async function noModelAndNoConsole(options: ScanOptions, deps: ScanDeps): Promise<boolean> {
-  if (!deps.modelUsable || await deps.modelUsable(options)) return false;
-  try { const client = await deps.open(options); try { await client.dispose(); } catch { /* a probe */ } return false; }
-  catch (error) { return NO_CONSOLE.test(error instanceof Error ? error.message : String(error)); }
 }
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
@@ -1020,7 +994,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err, matcherFlags(options))) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
     // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
-    if (await noModelAndNoConsole(options, deps)) { await runNoModel(resolved, options, deps, scope, extras, startedAt); return; }
+    if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     batched = await planBatchedScan({
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
