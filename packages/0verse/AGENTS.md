@@ -1,13 +1,7 @@
 # AGENTS.md — 0verse
 
-> Status: 2026-07-31. Living document.
->
-> Cross-tool memory for the 0verse repo. Claude Code and Codex auto-load
-> this at session start; `CLAUDE.md` is a symlink — edit this file.
->
-> The parent monorepo has its own `AGENTS.md` covering company-wide rules
-> (claim gates, disclosure embargo, branch norms). Read that too when a
-> change crosses into `0sec-labs/0security`.
+> Cross-tool memory for `packages/0verse`. The monorepo root `AGENTS.md`
+> covers repository-wide rules; read it too.
 
 ## The one thing to internalise first
 
@@ -102,15 +96,15 @@ Two traps around this:
   degrades to a warning plus master HEAD — reintroducing the skew
   silently.
 
-`scripts/`-adjacent reference implementation lives at
-`bench:/root/build-afl-qemu-trace.sh`, with a hard version gate.
+The reference build script lives on the bench box
+(`/root/build-afl-qemu-trace.sh`), not in this repo.
 
 ## Verification norms
 
 - `uv run --frozen --extra dev ruff check src tests` — **CI lints `src`
   and `tests` only.** `ruff check src benchmarks` reports ~26 pre-existing
   failures on `main`; do not "fix" those in an unrelated PR.
-- `uv run --frozen --extra dev mypy --strict src`
+- `uv run --frozen --extra dev mypy`
 - `uv run --frozen --extra dev pytest` — **establish the baseline failure
   set on clean `main`, on your host, before claiming no regressions.** It
   varies by machine; some hosts see ~13 pre-existing macOS failures and
@@ -130,48 +124,10 @@ Two traps around this:
 - Push or open a PR without operator approval (parent `AGENTS.md`).
 - Add AI/Claude/Codex attribution to commit messages.
 
-## kernelCTF LTS — read before touching this lane (2026-08-11)
+## kernelCTF eligibility (one rule)
 
-Full runbook: `docs/KERNELCTF-PLAYBOOK.md`. Finding ledger:
-`campaigns/browser/ledger.json` (`kernelctf_findings` + `kernelctf_rotation`).
-Live host facts: `benchmarks/kernelctf/`, hosts `fuzzer` (discovery) and
-`bench` (repro/weaponization).
-
-**Eligibility — the rule that invalidates most harvested work:**
-
-- Submissions are **0-day only**. A bug is 0-day only if, at submission
-  time: (a) there is **no patch commit in the mainline tree**, and (b) it
-  is **not disclosed anywhere** (e.g. no Syzkaller report).
-- LTS crash-only IS enough to win ($71,337) — full LPE not required — but
-  only for a 0-day.
-- A 1-day (bug fixed upstream, even if not backported to the target) is
-  **ineligible**. Do not spend exploit work on upstream-fix-stream bugs.
-- Duplicates: same root cause across multiple patches = one submission.
-  Check #kernelctf Discord before submitting if unsure.
-
-**Strategy that follows:** the upstream fix stream (diffing mainline stable
-against the target) produces 1-days only. The winning input must be a bug
-with **no upstream fix** — i.e. found on the target itself. The syzkaller
-discovery lane on `fuzzer` (`zeroverse-kernelctf-discovery.service`, config
-`/root/syz/kernelctf-6.12.98-kasan.cfg`) is the correct source. A new crash
-bucket is only worth exploit work after the eligibility gate passes:
-`grep upstream for a fix commit` + `check no public disclosure`.
-
-**Proven pipeline (do not re-derive):** release detection → exact-target
-build (published `.config`/`COMMIT_INFO` in GCS) → config-gate filter
-(kernelCTF strips TCP_AO/SCTP/PHONET/IUCV/X25 — check `.config` before
-investing) → KASAN+KCOV discovery kernel → syzkaller → hand reproducer →
-nsjail server-flow validation (qemu_v3.sh, rootfs_v3.img, ramdisk_v1.img,
-`/flag → /dev/vdb`). See playbook for exact commands and the server
-environment.
-
-**Hosts:** `fuzzer` runs discovery (do not kill its VMs — they respawn).
-`bench` runs the arm64 Mali lane. The kernelCTF server is reached via
-socat + `server_cert.pem`; the target's `.config`/`COMMIT_INFO` are public
-in GCS before go-live (that is the prep window).
-
-**Known outcome (learning, not a finding):** K-2026-0001 (proc
-map_files NULL-mm panic, present in 6.12.98, fixed upstream 2024) is a
-1-day → ineligible. It validated the whole pipeline but wins nothing.
-Do not resubmit it.
-
+Submissions are 0-day only: no mainline patch commit and no public disclosure
+at submission time. A bug fixed upstream (even if not backported to the
+target) is a 1-day and ineligible, so do not spend exploit work on it. The
+runbook, finding ledger and kernelCTF host files are not part of this
+checkout (see `PUBLIC-EXPORT.md`).
