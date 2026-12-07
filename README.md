@@ -59,13 +59,29 @@ The installer adds the command as `0security` and as the short alias `0`. Both r
 
 Windows, Docker and source installs are in the [docs](https://docs.0.security/). Only scan code you own or are authorized to test.
 
-## Where you use it
+## Three ways to run it
 
-| | For | Start |
-|---|---|---|
-| **CLI** | Scan, fix, SBOM and evidence from a terminal or a script | `0security scan .` |
-| **Web console** | Threads, findings and fixes in a browser, on your machine | `0security` |
-| **GitHub Action** | Scan each pull request and show the findings in GitHub's Security tab | [Pull request checks](https://docs.0.security/ci/) |
+**CLI.** Scan, fix and export from a terminal or a script.
+
+```bash
+0security scan .
+```
+
+**Web console.** Threads, findings and fixes in your browser, served from your machine.
+
+```bash
+0security
+```
+
+**GitHub Action.** Scan every pull request. Findings show up in GitHub's Security tab. See [Pull request checks](https://docs.0.security/ci/).
+
+```yaml
+- uses: 0sec-labs/0security@v0.48.0
+  with:
+    version: 0.48.0
+  env:
+    OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+```
 
 ## What it does
 
