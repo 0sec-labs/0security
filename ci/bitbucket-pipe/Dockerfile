@@ -1,8 +1,8 @@
 # Build from the repository root:
-# docker build -f ci/bitbucket-pipe/Dockerfile -t 0security-pipe:0.48.0 .
+# docker build -f ci/bitbucket-pipe/Dockerfile -t 0security-pipe:0.48.1 .
 # The release's foxguard binary needs glibc 2.39 or newer (bookworm has 2.36), so the base is Debian 13.
 FROM debian:trixie-slim
-ARG VERSION=0.48.0
+ARG VERSION=0.48.1
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git && rm -rf /var/lib/apt/lists/*
 COPY install.sh /opt/zero/install.sh
 COPY ci/scripts/ /opt/zero/ci/scripts/

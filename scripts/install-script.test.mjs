@@ -355,6 +355,41 @@ test("a Foxguard this installer put there is replaced on the next install, unles
     assert.match(readFileSync(join(dir, "foxguard"), "utf8"), /echo edited/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+// A Foxguard whose checksum matches but that cannot start, like a glibc-too-new build on an older distro.
+function brokenFoxguard(root) {
+  const broken = '#!/bin/sh\necho "foxguard: /lib/aarch64-linux-gnu/libc.so.6: version GLIBC_2.39 not found (required by foxguard)" >&2\nexit 1\n';
+  writeFileSync(join(root, "foxguard-linux-arm64"), broken);
+  const sums = readFileSync(join(root, "checksums.txt"), "utf8").split("\n").filter(Boolean)
+    .filter((line) => !line.endsWith(" foxguard-linux-arm64"));
+  sums.push(`${createHash("sha256").update(broken).digest("hex")}  foxguard-linux-arm64`);
+  writeFileSync(join(root, "checksums.txt"), `${sums.join("\n")}\n`);
+}
+test("a Foxguard that cannot start fails the install, shows the real error and the fix, and is not left behind", () => {
+  const { root, home, env } = fixture(false, withFoxguard);
+  try {
+    brokenFoxguard(root);
+    const installed = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_FOXGUARD: "1" }, encoding: "utf8" });
+    assert.notEqual(installed.status, 0);
+    assert.match(installed.stderr, /GLIBC_2\.39 not found/);
+    assert.match(installed.stderr, /Likely cause: .*C library is older/);
+    assert.match(installed.stderr, /ghcr\.io\/0sec-labs\/0security:<version>/);
+    assert.match(installed.stderr, /INSTALL_FOXGUARD=0/);
+    assert.doesNotMatch(installed.stderr, /Installed Foxguard/);
+    const dir = join(home, ".0", "bin");
+    assert.equal(existsSync(join(dir, "foxguard")), false);
+    assert.equal(existsSync(join(dir, ".foxguard.sha256")), false);
+    assert.equal(existsSync(join(dir, "0security")), true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("INSTALL_FOXGUARD=0 still succeeds when the published Foxguard could not start", () => {
+  const { root, home, env } = fixture(false, withFoxguard);
+  try {
+    brokenFoxguard(root);
+    const installed = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_FOXGUARD: "0" }, encoding: "utf8" });
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.equal(existsSync(join(home, ".0", "bin", "foxguard")), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 test("INSTALL_FOXGUARD=0 does not download or install Foxguard", () => {
   const { root, home, env } = fixture(false, withFoxguard);
   try {
