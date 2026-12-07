@@ -1,6 +1,31 @@
 import type { ResolvedSandbox } from "./policy.js";
 
 /**
+ * The PowerShell `Quote-WinArg` routine, exactly as it is embedded in the launcher script
+ * (CommandLineToArgvW-compatible quoting). Exported so tests exercise the real text.
+ */
+export const WINDOWS_QUOTER_SCRIPT: readonly string[] = [
+  "function Quote-WinArg([string]$a) {",
+  "  if ($a -eq '') { return '\"\"' }",
+  "  if ($a -notmatch '[\\s\"]') { return $a }",
+  "  $sb = New-Object System.Text.StringBuilder",
+  "  [void]$sb.Append('\"')",
+  "  $bs = 0",
+  "  foreach ($ch in $a.ToCharArray()) {",
+  "    if ($ch -eq '\\') { $bs++ }",
+  "    elseif ($ch -eq '\"') { [void]$sb.Append('\\', $bs * 2 + 1); [void]$sb.Append('\"'); $bs = 0 }",
+  "    else { if ($bs -gt 0) { [void]$sb.Append('\\', $bs); $bs = 0 }; [void]$sb.Append($ch) }",
+  "  }",
+  "  if ($bs -gt 0) { [void]$sb.Append('\\', $bs * 2) }",
+  "  [void]$sb.Append('\"')",
+  "  return $sb.ToString()",
+  "}",
+];
+
+/** CreateProcess caps a command line at 32767 characters; stay well under it. */
+export const WINDOWS_MAX_COMMAND_LINE = 30000;
+
+/**
  * Build PowerShell arguments that launch `argv` inside a Win32 Job Object.
  *
  * - `argv` is passed as a base64-encoded JSON array in `$args[0]` (never spliced
@@ -90,21 +115,7 @@ export function windowsSandboxArgs(
     "}",
     "'@",
     "Add-Type -TypeDefinition $code",
-    "function Quote-WinArg([string]$a) {",
-    "  if ($a -eq '') { return '\"\"' }",
-    "  if ($a -notmatch '[\\s\"]') { return $a }",
-    "  $sb = New-Object System.Text.StringBuilder",
-    "  [void]$sb.Append('\"')",
-    "  $bs = 0",
-    "  foreach ($ch in $a.ToCharArray()) {",
-    "    if ($ch -eq '\\') { $bs++ }",
-    "    elseif ($ch -eq '\"') { [void]$sb.Append('\\', $bs * 2 + 1); [void]$sb.Append('\"'); $bs = 0 }",
-    "    else { if ($bs -gt 0) { [void]$sb.Append('\\', $bs); $bs = 0 }; [void]$sb.Append($ch) }",
-    "  }",
-    "  if ($bs -gt 0) { [void]$sb.Append('\\', $bs * 2) }",
-    "  [void]$sb.Append('\"')",
-    "  return $sb.ToString()",
-    "}",
+    ...WINDOWS_QUOTER_SCRIPT,
     "$cmdLine = ($argv | ForEach-Object { Quote-WinArg $_ }) -join ' '",
     "$job = [ZeroJob]::CreateJobObjectW([IntPtr]::Zero, $null)",
     "if ($job -eq [IntPtr]::Zero) { exit 1 }",
@@ -138,5 +149,10 @@ export function windowsSandboxArgs(
     "[Environment]::Exit([BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$exitCode), 0))",
   ].join("\n");
 
-  return ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64, scratchB64, cwdB64];
+  const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `& {\n${ps}\n}`, argvB64, scratchB64, cwdB64];
+  const length = args.reduce((n, a) => n + a.length + 1, 0);
+  if (length > WINDOWS_MAX_COMMAND_LINE) {
+    throw new Error(`the Windows sandbox command line would be ${length} characters, over the ${WINDOWS_MAX_COMMAND_LINE} limit (CreateProcess allows 32767); pass fewer or shorter arguments`);
+  }
+  return args;
 }

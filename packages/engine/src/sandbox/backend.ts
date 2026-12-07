@@ -302,7 +302,13 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
     const alone = withLimits(argv[0]!, argv.slice(1), policy.limits);
     return { kind: "sandboxed", ...alone, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1" }, status: `sandbox: applied (${nodeNote}; writes only to a scratch folder${policy.writePaths.length ? " and declared paths" : ""}; the network is NOT restricted by this layer${limitNote})`, cleanup };
   }
-  let cmd = sandboxedCommand(detected.backend, policyForRun, argv, cwd, backendPath);
+  let cmd: { file: string; args: string[] };
+  try {
+    cmd = sandboxedCommand(detected.backend, policyForRun, argv, cwd, backendPath);
+  } catch (e) {
+    cleanup();
+    return { kind: "refused", error: `cannot sandbox ${req.label}: ${e instanceof Error ? e.message : String(e)}` };
+  }
   let netNote = "";
   if (allowHosts) {
     const endpoints = endpointsFromHosts(allowHosts);

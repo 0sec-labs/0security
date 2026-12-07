@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { detectSandbox, planSandbox, sandboxedCommand, type DetectHost } from "../../../sandbox/backend.js";
-import { windowsSandboxArgs } from "../../../sandbox/windows.js";
-import type { ResolvedSandbox } from "../../../sandbox/policy.js";
+import { windowsSandboxArgs, WINDOWS_MAX_COMMAND_LINE, WINDOWS_QUOTER_SCRIPT } from "../../../sandbox/windows.js";
+import { describeSandbox, type ResolvedSandbox } from "../../../sandbox/policy.js";
 
 function makePolicy(overrides: Partial<ResolvedSandbox> = {}): ResolvedSandbox {
   return {
@@ -24,22 +24,41 @@ function makePolicy(overrides: Partial<ResolvedSandbox> = {}): ResolvedSandbox {
   };
 }
 
-/** Port of the PowerShell Quote-WinArg logic so tests can run it without Windows. */
-function quoteWinArg(a: string): string {
-  if (a === "") { return '""' }
-  if (!/[\s"]/.test(a)) { return a }
-  const sb: string[] = [];
-  sb.push('"');
-  let bs = 0;
-  for (const ch of a) {
-    if (ch === "\\") { bs++; }
-    else if (ch === '"') { sb.push("\\".repeat(bs * 2 + 1)); sb.push('"'); bs = 0; }
-    else { if (bs > 0) { sb.push("\\".repeat(bs)); bs = 0; }; sb.push(ch); }
+/** Parse a command line the way CommandLineToArgvW does (for argv elements after the program name rules are the same). */
+function parseWinCommandLine(line: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < line.length) {
+    while (line[i] === " ") i++;
+    if (i >= line.length) break;
+    let arg = "";
+    let inQuotes = false;
+    while (i < line.length && (inQuotes || line[i] !== " ")) {
+      let bs = 0;
+      while (line[i] === "\\") { bs++; i++; }
+      if (line[i] === '"') {
+        arg += "\\".repeat(Math.floor(bs / 2));
+        if (bs % 2 === 1) { arg += '"'; i++; }
+        else if (inQuotes && line[i + 1] === '"') { arg += '"'; i += 2; }
+        else { inQuotes = !inQuotes; i++; }
+      } else {
+        arg += "\\".repeat(bs);
+        if (i < line.length) { arg += line[i]; i++; }
+      }
+    }
+    out.push(arg);
   }
-  if (bs > 0) { sb.push("\\".repeat(bs * 2)); }
-  sb.push('"');
-  return sb.join("");
+  return out;
 }
+
+function findPwsh(): string | null {
+  for (const exe of ["pwsh", "powershell"]) {
+    const r = spawnSync(exe, ["-NoProfile", "-Command", "exit 0"], { encoding: "utf8" });
+    if (!r.error && r.status === 0) return exe;
+  }
+  return null;
+}
+const pwsh = findPwsh();
 
 describe("windows sandbox backend", () => {
   it("detects powershell.exe from SystemRoot only and never from PATH", () => {
@@ -100,6 +119,7 @@ describe("windows sandbox backend", () => {
     expect(autoNetFalse.kind).toBe("sandboxed");
     if (autoNetFalse.kind === "sandboxed") {
       expect(autoNetFalse.status).toContain("no network or fs ACLs");
+      expect(autoNetFalse.status).toContain("WARNING: network:false is NOT enforced");
     }
   });
 
@@ -120,27 +140,48 @@ describe("windows sandbox backend", () => {
     expect(cmd.args[0]).toBe("-NoProfile");
   });
 
-  it("quotes backslashes before quotes per CommandLineToArgvW rules", () => {
-    expect(quoteWinArg(`foo\\"bar`)).toBe(`"foo\\\\\\"bar"`);
-    expect(quoteWinArg(`a\\b"`)).toBe(`"a\\b\\""`);
-    expect(quoteWinArg(`\\"`)).toBe(`"\\\\\\""`);
+  it("embeds the exported PowerShell quoter verbatim in the generated script", () => {
+    const script = windowsSandboxArgs(makePolicy(), ["node", "index.js"])[5] ?? "";
+    expect(script).toContain(WINDOWS_QUOTER_SCRIPT.join("\n"));
+    // The routine must quote on whitespace and double quotes, double backslashes before a quote, and the trailing run.
+    const quoter = WINDOWS_QUOTER_SCRIPT.join("\n");
+    expect(quoter).toContain("-notmatch '[\\s\"]'");
+    expect(quoter).toContain("$bs * 2 + 1");
+    expect(quoter).toContain("$bs * 2)");
+    expect(script).toContain("$cmdLine = ($argv | ForEach-Object { Quote-WinArg $_ }) -join ' '");
   });
 
-  it("quotes percent-VAR-env expansions so they are not expanded", () => {
-    expect(quoteWinArg("%TEMP%")).toBe("%TEMP%");
-    expect(quoteWinArg(`%USERPROFILE%\\foo`)).toBe(`%USERPROFILE%\\foo`);
+  it.skipIf(!pwsh)("the real PowerShell quoter round-trips adversarial arguments through CommandLineToArgvW parsing", () => {
+    const adversarial = ["plain", "with spaces", 'a"b"c', 'foo\\"bar', 'a\\b"', '\\"', "trailing\\ ", "%TEMP%", "line1\nline2", "`echo x`", "$(Get-ChildItem)", "x".repeat(5000), ""];
+    const b64 = Buffer.from(JSON.stringify(adversarial), "utf8").toString("base64");
+    const script = [...WINDOWS_QUOTER_SCRIPT, "$a = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64 + "')))", "[Console]::Out.Write((ConvertTo-Json -Compress @($a | ForEach-Object { Quote-WinArg $_ })))"].join("\n");
+    const res = spawnSync(pwsh!, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 30_000 });
+    expect(res.status, res.stderr).toBe(0);
+    const quoted = JSON.parse(res.stdout) as string[];
+    expect(parseWinCommandLine(quoted.join(" "))).toEqual(adversarial);
   });
 
-  it("quotes newlines, dollar-parens, and backticks so PowerShell does not interpret them", () => {
-    expect(quoteWinArg(`a\nb`)).toBe(`"a\nb"`);
-    expect(quoteWinArg(`$(Get-ChildItem)`)).toBe(`$(Get-ChildItem)`);
-    expect(quoteWinArg("`echo x`")).toBe('"`echo x`"');
+  it("refuses a command line over the CreateProcess-safe limit instead of failing obscurely", () => {
+    const huge = ["node", "-e", "x".repeat(WINDOWS_MAX_COMMAND_LINE)];
+    expect(() => windowsSandboxArgs(makePolicy(), huge)).toThrow(/over the 30000 limit/);
+
+    const winStatus = detectSandbox({
+      platform: "win32",
+      pathEnv: "",
+      exists: f => f.toLowerCase() === "c:\\windows\\system32\\windowspowershell\\v1.0\\powershell.exe",
+      probe: () => ({ ok: true, detail: "works" }),
+    }, { SystemRoot: "C:\\Windows" });
+    const plan = planSandbox(
+      { argv: [process.execPath, "-e", "x".repeat(WINDOWS_MAX_COMMAND_LINE)], env: {}, workspace: os.tmpdir(), extensionDir: os.tmpdir(), interpreters: [], label: "ext", decl: { network: false, process: false, programs: [], interpreters: [], readPaths: [], writePaths: [], homeVisible: false } },
+      { env: { ZERO_SANDBOX: "auto", ZERO_SANDBOX_NODE_PERMISSION: "off" }, status: winStatus },
+    );
+    expect(plan.kind).toBe("refused");
+    if (plan.kind === "refused") expect(plan.error).toContain("30000");
   });
 
-  it("handles very long arguments", () => {
-    const long = "x".repeat(10000);
-    const q = quoteWinArg(long);
-    expect(q).toBe(long);
+  it("warns that network:false is not enforced in auto mode on Windows, and stays quiet when network is declared on", () => {
+    expect(describeSandbox("windows", makePolicy({ network: false }))).toContain("WARNING: network:false is NOT enforced");
+    expect(describeSandbox("windows", makePolicy({ network: true }))).not.toContain("WARNING");
   });
 
   it("end-to-end: adversarial argv survives base64 round-trip and quoting", () => {
