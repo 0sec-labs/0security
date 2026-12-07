@@ -2,10 +2,9 @@
 /**
  * Architecture guardrails for the packages/* layering. Plain node, no dependencies.
  *
- *   engine  <-  cli, web, bench        (engine depends on none of them)
+ *   engine  <-  cli, web               (engine depends on none of them)
  *   web     ->  engine only
- *   cli     ->  engine, bench (the one allowed bench edge), built web assets (never web/src)
- *   bench   ->  engine only; never shipped
+ *   cli     ->  engine, built web assets (never web/src)
  *
  * It also holds two ratchets (see scripts/architecture-baseline.json): no engine directory cycles, and no source
  * file over 1,200 lines that is not already recorded (a recorded one may not grow by more than 5 percent).
@@ -21,16 +20,9 @@ import { fileURLToPath } from "node:url";
 export const FORBIDDEN_EDGES = [
   { from: "engine", to: "cli", why: "the engine must not depend on the CLI" },
   { from: "engine", to: "web", why: "the engine must not depend on the web app" },
-  { from: "engine", to: "bench", why: "the engine must not depend on bench" },
   { from: "web", to: "cli", why: "web may only depend on the engine" },
-  { from: "web", to: "bench", why: "web may only depend on the engine" },
   { from: "cli", to: "web", why: "cli may consume only the built web assets, never @0/web or packages/web/src" },
-  { from: "bench", to: "cli", why: "bench may only depend on the engine" },
-  { from: "bench", to: "web", why: "bench may only depend on the engine" },
 ];
-
-/** The only package allowed to import bench (besides repo-level scripts/, which are not scanned). */
-export const BENCH_IMPORTERS = ["cli"]; // cli's `bench` command drives the benchmark runners.
 
 /**
  * Documented deep entries that bypass a package's `exports` map (the engine exposes
@@ -207,8 +199,6 @@ export function checkArchitecture({ root, baselinePath = join(root, "scripts", "
       if (rule.from === fromPkg.dir && rule.to === targetDir)
         errors.push(`${where}: ${fromPkg.name} -> ${spec}: ${rule.why}`);
     }
-    if (targetDir === "bench" && fromPkg.dir !== "bench" && !BENCH_IMPORTERS.includes(fromPkg.dir))
-      errors.push(`${where}: ${fromPkg.name} -> ${spec}: only ${BENCH_IMPORTERS.map((d) => `@0/${d}`).join(", ")} (and repo scripts) may import bench`);
   };
 
   for (const pkg of packages.values()) {
@@ -249,8 +239,8 @@ export function checkArchitecture({ root, baselinePath = join(root, "scripts", "
     }
   }
 
-  // Repo-level harnesses (scripts/, packages/bench/*.ts|mjs) must also go through the factory.
-  const harnessRoots = [join(root, "scripts"), join(root, "packages", "bench")];
+  // Repo-level harnesses (scripts/*.ts|mjs) must also go through the factory.
+  const harnessRoots = [join(root, "scripts")];
   const walkHarness = (dir, out = []) => {
     if (!existsSync(dir)) return out;
     for (const name of readdirSync(dir)) {
