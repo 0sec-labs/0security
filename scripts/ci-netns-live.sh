@@ -22,7 +22,9 @@ snapshot() {
   {
     echo "ip_forward=$(sudo sysctl -n net.ipv4.ip_forward)"
     echo "--- netns"; sudo ip netns list | sort
-    echo "--- links"; ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | sort
+    # Azure accelerated networking can attach a hypervisor VF device (enP<digits>s<digit>)
+    # mid-run, unrelated to our code; ignore only that name pattern.
+    echo "--- links"; ip -o link show | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -Ev '^enP[0-9]+s[0-9]+$' | sort
     echo "--- iptables filter+nat (counters stripped)"
     sudo iptables-save -t filter | grep -v '^[#:]' | sort
     sudo iptables-save -t nat | grep -v '^[#:]' | sort
