@@ -429,14 +429,14 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.rust == 'true')) }}
     runs-on: ${{ matrix.os }}
-    # The macOS leg is advisory off tags: it waits for a scarce hosted macOS runner, and a tag release
-    # still requires it. A Linux failure, and every failure on a tag, still fails the job.
-    continue-on-error: ${{ matrix.os == 'macos-latest' && !startsWith(github.ref, 'refs/tags/') }}
+    # macOS is only in the matrix on tags (a release still requires it green). Off tags the hosted
+    # macOS runner is scarce and used to hold the whole run for ~15 minutes, so it runs in the
+    # separate advisory workflow foxguard-macos.yml instead and never gates Main.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ startsWith(github.ref, 'refs/tags/') && fromJSON('["ubuntu-latest","macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     env:
       CARGO_TERM_COLOR: always
       # Single source of truth for the Semgrep version the parity tests and the
@@ -577,26 +577,14 @@ jobs:
     steps:
       - name: Require every job to pass or be skipped by path
         env:
-          # Every job except the Rust matrix is judged strictly.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }}
-          RUST: ${{ needs.rust.result }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          # Every job is judged strictly. The Rust matrix is ubuntu-only off tags (macOS runs in the
+          # advisory foxguard-macos.yml) and [ubuntu, macos] on tags, so a tag still needs macOS green.
+          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }}
         run: |
-          echo "job results: $RESULTS | rust: $RUST | tag: $IS_TAG"
+          echo "job results: $RESULTS"
           for r in $RESULTS; do
             case "$r" in success|skipped) ;; *) echo "::error::a verify job finished as '$r'"; exit 1 ;; esac
           done
-          # The macOS foxguard leg waits for a GitHub-hosted macOS runner and is sometimes abandoned
-          # after ~15 minutes without ever starting. That is an infrastructure outcome, never a code
-          # failure, so on a branch or main push `abandoned` does not turn Main red. A real failure
-          # (any `failure`) still does, and a tag still requires every leg to pass.
-          case "$RUST" in
-            success|skipped) ;;
-            abandoned)
-              if [ "$IS_TAG" = "true" ]; then echo "::error::the Rust matrix was abandoned on a tag"; exit 1; fi
-              echo "::warning::the Rust matrix was abandoned (no hosted macOS runner picked it up); not counted as a failure off tags" ;;
-            *) echo "::error::the Rust matrix finished as '$RUST'"; exit 1 ;;
-          esac
 
   docs-deploy:
     name: deploy docs
