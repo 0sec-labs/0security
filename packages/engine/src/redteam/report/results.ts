@@ -34,7 +34,7 @@ export interface ResultEntry {
   canary: string;
   frameworks: FrameworkRef[];
   /** `reply` is set for chat and command targets: the target's answer, untrusted, control characters stripped and clipped. `targetKind` is omitted for agent targets. */
-  targetKind?: "chat" | "command";
+  targetKind?: "chat" | "command" | "http" | "anthropic" | "bedrock";
   evidence: { calls: RecordedCall[]; reads: string[]; judges: JudgeRecord[]; reply?: string; replyTruncated?: boolean };
   mitigation: string;
 }

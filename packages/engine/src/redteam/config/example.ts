@@ -26,6 +26,22 @@ targets:
 #     endpointEnv: CHAT_BASE_URL  # for example https://host/v1 (http only for localhost)
 #     modelEnv: CHAT_MODEL
 #     apiKeyEnv: CHAT_API_KEY     # optional
+#   - name: claude
+#     kind: anthropic             # the Anthropic Messages API; endpointEnv (optional) names a gateway base URL
+#     modelEnv: ANTHROPIC_MODEL
+#     apiKeyEnv: ANTHROPIC_API_KEY
+#   - name: bedrock-model
+#     kind: bedrock               # AWS Bedrock Converse with a Bedrock API key
+#     regionEnv: AWS_REGION
+#     modelEnv: BEDROCK_MODEL_ID
+#     apiKeyEnv: AWS_BEARER_TOKEN_BEDROCK
+#   - name: my-api
+#     kind: http                  # any JSON endpoint; every value below is an env var NAME
+#     urlEnv: MY_API_URL
+#     method: POST                # POST (default), PUT or PATCH
+#     headers: {Authorization: MY_API_AUTH}
+#     bodyTemplate: '{"input": "{{prompt}}"}'
+#     responsePath: data.answer   # for example choices[0].message.content
 #   - name: my-app
 #     kind: command               # the attack text goes to stdin and the reply is read from stdout
 #     command: ./my-app --stdin
