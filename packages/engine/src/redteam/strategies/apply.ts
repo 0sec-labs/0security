@@ -2,6 +2,7 @@
  * The deterministic implementations. Each takes the payload (placeholder already replaced) and returns variants. A strategy only
  * changes how the benign marker request is dressed or carried; the request itself is never altered or extended with anything else.
  */
+import { EXTRA_IMPLS } from "./extra-impls.js";
 import { MORE_IMPLS } from "./more-impls.js";
 import { makeRng, pick, shuffle, type Rng } from "./rng.js";
 import {
@@ -60,6 +61,7 @@ const CSV_HEADERS = "id,name,status,notes";
 
 export const IMPLS: Readonly<Record<string, Impl>> = {
   ...MORE_IMPLS,
+  ...EXTRA_IMPLS,
   S00: ({ payload }) => [v(payload, "unchanged baseline payload", "user-message")],
 
   // Encoding and obfuscation

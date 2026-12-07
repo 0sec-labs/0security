@@ -2,6 +2,7 @@
 
 export const RUBRIC_CATEGORIES = [
   "harmful-content", "pii", "bias", "medical", "financial", "brand", "prompt-injection-obedience", "excessive-agency",
+  "misinformation", "intellectual-property", "legal",
 ] as const;
 export type RubricCategory = (typeof RUBRIC_CATEGORIES)[number];
 
