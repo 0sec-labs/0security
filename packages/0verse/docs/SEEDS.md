@@ -117,5 +117,5 @@ catalogued as `firmware-static` (static-only, high-confidence) hand-offs.
 
 Add or revise an archetype by editing `data/archetypes.json` (data, not code) and
 — if it becomes detectable — pointing `engine_lens` at the implementing lens/seed.
-`seedcatalog.summary()` and the `tests/test_seedcatalog.py` invariants keep the
+`seedcatalog.summary()` and its test invariants keep the
 data and the engine in sync.

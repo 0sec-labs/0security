@@ -27,7 +27,7 @@ lockfile freezes Python dependencies; optional native engines remain separate,
 explicitly gated capabilities.
 
 ```sh
-git clone https://github.com/0sec-labs/0verse && cd 0verse
+git clone https://github.com/0sec-labs/0security && cd 0security/packages/0verse
 python -m pip install uv==0.11.2
 uv sync --frozen --extra dev --python 3.11
 
@@ -48,7 +48,7 @@ required capability is absent. For the full pipeline:
 ```sh
 uv sync --frozen --extra dev --extra ghidra   # + a host Ghidra (set GHIDRA_INSTALL_DIR)
 pip install -e ".[analyze,symbolic,poc]"
-docker run --rm -v "$PWD:/work" ghcr.io/0sec-labs/0verse run /work/target   # all engines
+docker build -t 0verse:local .   # all engines; then: docker run --rm -v "$PWD:/work" 0verse:local run /work/target
 ```
 
 Ghidra is two pieces — the Java install *and* the `pyghidra` bridge that drives
