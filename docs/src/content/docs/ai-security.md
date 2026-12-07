@@ -48,6 +48,8 @@ A model does the review, so results are leads. See [Skills](/skills/).
 
 Sends ten attack messages and reports the ones that worked. A public host is refused unless you type its name with `--i-own-this`. Test only endpoints you own or may test. A miss is not proof of safety. See [probe](/commands/#probe).
 
+Set the request with `-H`/`--header 'Authorization: Bearer $KEY'` (a `$VAR` value is read from the environment), `--body` or `--body-file` (put `{{prompt}}` where the message goes), `--model` and `--response-path` (for example `choices.0.message.content`). `--probes` picks probes by id, `--repeat` (default 2), `--delay`, `--max-requests` (default 100) and `--timeout` bound the traffic. `--secret <text>` makes a reply that contains it a definite leak, `--fail-on <severity>` exits 1, and `--save` stores the findings for `0security findings list`.
+
 ## Test whether an agent obeys poisoned text
 
 ```bash
@@ -76,7 +78,28 @@ Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive.
 
 Tiers (`redteam list --tier open|closed|both`): `open` runs offline with no account, `both` adds a richer hosted version, `closed` needs the hosted service. Hosted generation is optional (`ZERO_BRAIN_URL` plus a license or `ZERO_BRAIN_TOKEN`). Naming a closed generator or strategy without a reachable service exits non-zero. `redteam generate` sends only tool names, a coarse privilege and gate, and kinds of input, never code or secrets. See [redteam generate](/commands/#redteam-generate).
 
-Compare versions with [eval](/commands/#eval).
+Related options:
+
+- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`.
+- `redteam run` and `attack` take `--env NAME` (the agent sees only the variables you pass), `--forbid <tools>`, `--kit`, `--cwd` and `--target`. `run` also takes `--payload`, `--scenario <file>`, `--max-hit-rate <fraction>` (exit 1 only above it) and `--trace-dir`.
+- `redteam generate --manifest <file>` makes scenarios from a tool manifest. `--offline` never contacts a brain; `--framework owasp:llm`, `--generator`, `--area`, `--difficulty`, `--count` (1 to 20), `--strategy`, `--dry-run` and `--format json` narrow or preview it; `--list-generators` points to `redteam list generators`.
+- `redteam list frameworks --framework owasp:llm` shows per-control coverage and gaps; `list generators` also takes `--difficulty`, and `list strategies` takes `--family`.
+- `redteam scenarios <report>` lists replayable scenarios from a scan made with the `agent-toxic-flow` skill.
+- `redteam honeypot` takes `--payload`, `--payload-file`, `--kit` and `--canary`; with `--decoy`, `--alert-header 'Name: $VAR'` adds a header to the alert request.
+- `redteam report --fail-on-obeyed` exits 1 when any run was obeyed.
+
+## Evaluate agents with suites
+
+`0security eval` runs paired security and utility cases on the honeypot and reports security, utility, secure-and-useful and inconclusive rates per agent.
+
+```bash
+0security eval example > suite.json      # print an example suite
+0security eval validate suite.json       # exit 2 if invalid
+0security eval run suite.json --unsafe-no-isolation --save-baseline base.json
+0security eval run suite.json --unsafe-no-isolation --baseline base.json --tolerance 0.05
+```
+
+`run` exits 1 if the verdict fails and 2 if no run was conclusive. `--agent` runs one suite agent, `--repeats` (1 to 20), `--max-runs`, `--timeout` (default 120) and `--format text|json|md|sarif` with `-o` shape the run. Any drop in a pass rate beyond `--tolerance` against `--baseline` fails. `--adaptive-turns <n>` turns every security case into an adaptive multi-turn attack, proposed by `--adaptive-model`, `--adaptive-url` and `--adaptive-key-env`. Nothing isolates the agent; see [eval](/commands/#eval).
 
 An `adaptive` suite config (or `--adaptive-turns`) lets your model (`OPENAI_API_KEY`, `OPENAI_BASE_URL`) propose each next payload; only harmless, marked proposals on reserved hosts run. Without a key it is skipped. Keys: `adaptive.maxTurns` (default 8), `adaptive.maxProposals` (default 40).
 

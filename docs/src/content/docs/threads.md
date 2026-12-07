@@ -54,6 +54,8 @@ id=$(0security threads start "Map the login flow" --folder ~/code/app)
 0security threads list "$id" --delete --yes
 ```
 
+`start` also takes `--model`, `--effort minimal|low|medium|high|xhigh`, `--skill <id>`, `--title`, `--cost-ceiling <usd>` (stops the thread at that estimated spend) and `--computer <id>`. `list --saved` lists retained snapshots, and `0security threads show <id>` prints a thread's status, last reply, usage and cost.
+
 `--wait` (on `start`, `send` and `show`) blocks until the turn ends, prints only the reply, and exits 1 on error. These commands need a running app, or `0security --headless`.
 
 ## Run a prompt headless

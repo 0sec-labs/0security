@@ -473,7 +473,7 @@ export OPENAI_API_KEY=...
 0security sentinels bitbucket watch --platform cloud --repo workspace/repo --checkout ~/code/repo
 ```
 
-`review --pr <number>` reviews one. Limits: `--budget` (default `2` USD), `--max-files` (default `50`; larger pull requests are skipped), `--max-inline` (default `10`), `--interval` (default `120` seconds), `--state` (default `~/.0/bitbucket-review.json`). Drafts, forks and closed pull requests are skipped. A review that failed after its scan ran is not retried, since that would spend `--budget` again: fix the cause, then push a new commit.
+`review --pr <number>` reviews one. Limits: `--budget` (default `2` USD), `--max-files` (default `50`; larger pull requests are skipped), `--max-inline` (default `10`), `--interval` (default `120` seconds), `--state` (default `~/.0/bitbucket-review.json`). `--report-id` names the Code Insights report (default `0-security`), `--no-comments` publishes only the report, `--no-insights` posts only comments, `watch --once` polls once and exits, `--max-reviews` (default `5`) caps the pull requests one poll queues, and `doctor --read-only` skips the Code Insights write test. Drafts, forks and closed pull requests are skipped. A review that failed after its scan ran is not retried, since that would spend `--budget` again: fix the cause, then push a new commit.
 
 Run `watch` on a machine that holds nothing you cannot lose, with a read-only clone. The scan sees the model key (use one with a spend cap) but not `BITBUCKET_TOKEN` or `BITBUCKET_WEBHOOK_SECRET`.
 
