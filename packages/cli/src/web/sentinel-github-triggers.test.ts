@@ -42,13 +42,14 @@ function fixture(gh: Gh, calls: string[][]) {
     const url = new URL(`http://localhost${path}`);
     return (await service.handle(url.pathname, method, body, url.searchParams, actor))!;
   };
-  async function armed(kind: "release" | "check-completed", config: Record<string, unknown>) {
+  async function armed(kind: "release" | "check-completed" | "deployment-status", config: Record<string, unknown>) {
     const created = (await call("POST", P, { name: "Release Watch", skills: ["pr-diff-review"] })).data as { sentinel: { id: string } };
     const id = created.sentinel.id;
     await call("POST", `${P}/${id}/resume`, { acknowledge: true });
     const automation = workflows.save({ ...createSecurityWorkflowTemplate("dependency-review", { target: "." }), ownerSentinelId: id });
-    const key = kind === "release" ? "release" : "check";
-    const trigger = await call("POST", `${P}/${id}/triggers`, { automationId: automation.id, kind, [key]: { repo: "acme/app", pollMs: 60_000, ...config }, enabled: true, approval: "enable-reviewed-trigger" });
+    const key = kind === "release" ? "release" : kind === "check-completed" ? "check" : "deploymentStatus";
+    const body = kind === "deployment-status" ? { repo: "acme/app", ...config } : { repo: "acme/app", pollMs: 60_000, ...config };
+    const trigger = await call("POST", `${P}/${id}/triggers`, { automationId: automation.id, kind, [key]: body, enabled: true, approval: "enable-reviewed-trigger" });
     expect(trigger.status).toBe(201);
     return { id, triggerId: (trigger.data as { trigger: { id: string } }).trigger.id };
   }
@@ -297,5 +298,43 @@ describe("results back to GitHub", () => {
     const trigger = f.store.getTrigger(triggerId);
     expect(trigger?.lastStatus).toBe("blocked");
     expect(calls.some(c => c.some(arg => arg.includes("..")))).toBe(false);
+  });
+});
+
+describe("deployment status trigger", () => {
+  const deploymentPayload = (state: string, environment = "production", id = 42) => ({
+    action: "created",
+    repository: { full_name: "acme/app" },
+    deployment: { sha: SHA, environment },
+    deployment_status: { id, state, target_url: "https://app.example.com/deployments/42" },
+  });
+
+  it("configured deployment_status triggers automation and unconfigured does not", async () => {
+    const f = fixture(() => undefined, []);
+    const { id, triggerId } = await f.armed("deployment-status", { environment: "production", states: ["success"] });
+    const matching = parseGithubWebhook("deployment_status", deploymentPayload("success", "production", 42));
+    expect(matching.ok).toBe(true);
+    if (!matching.ok) return;
+    expect(f.service.webhookEventTargets(matching.event).map(t => t.id)).toEqual([triggerId]);
+    await f.service.deliverWebhookEvent(triggerId, matching.event);
+    expect((await f.activations(id)).map(run => run.trigger.event.state)).toEqual(["success"]);
+
+    const wrongState = parseGithubWebhook("deployment_status", deploymentPayload("failure", "production", 43));
+    expect(wrongState.ok).toBe(true);
+    if (!wrongState.ok) return;
+    expect(f.service.webhookEventTargets(wrongState.event)).toEqual([]);
+    await f.service.deliverWebhookEvent(triggerId, wrongState.event);
+    expect(await f.activations(id)).toHaveLength(1);
+  });
+
+  it("unconfigured deployment_status does not match release or check-completed triggers", async () => {
+    const f = fixture(() => undefined, []);
+    const { id, triggerId } = await f.armed("release", {});
+    const parsed = parseGithubWebhook("deployment_status", deploymentPayload("success", "production", 44));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(f.service.webhookEventTargets(parsed.event)).toEqual([]);
+    await f.service.deliverWebhookEvent(triggerId, parsed.event);
+    expect(await f.activations(id)).toHaveLength(0);
   });
 });

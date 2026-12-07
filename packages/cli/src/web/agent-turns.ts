@@ -19,7 +19,7 @@ export interface TurnRequest {
   origin: "schedule" | "github" | "webhook";
   /** How it arrived: `schedule`, `poll`, `check` or `webhook`. */
   via: string;
-  trigger: { id: string; kind: "schedule" | "github-pr" | "release" | "check-completed" | "webhook" };
+  trigger: { id: string; kind: "schedule" | "github-pr" | "release" | "check-completed" | "deployment-status" | "webhook" };
   automation: SecurityWorkflow;
   event?: Record<string, string | number>;
   /** Unique per Sentinel: schedule is trigger and scheduled time; GitHub is trigger, pull request and head commit. */

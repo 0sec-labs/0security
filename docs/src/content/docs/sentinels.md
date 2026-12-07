@@ -48,6 +48,7 @@ A schedule fires only while the app runs. There is no trigger for a branch push 
 | `bitbucket-pr` | Bitbucket Cloud and Data Center pull requests. |
 | `release` | A published GitHub release, or a pushed tag with a prefix such as `v`. |
 | `check-completed` | A finished check run or suite. |
+| `deployment-status` | A GitHub `deployment_status` webhook event matching a repository, optional environment, and state. |
 | `webhook` | A signed call from another system. Server mode only. |
 
 ### GitHub pull request trigger
@@ -113,6 +114,16 @@ The scan reads the author's files: use a machine that holds nothing you cannot l
 ### Release and check completed triggers
 
 `release` fires on a published release (drafts skipped) or a pushed tag starting with `tagPrefix` (default `v`; `on: release|tag`). `check-completed` fires when a check run or suite finishes; `conclusion: failure` limits it to failures, `checkName` to one check. Polling reads the tip of `branch`; checks on pull request commits arrive only by webhook. Both poll every 300000 ms by default and the first poll only records existing ones.
+
+### Deployment status trigger
+
+A `deployment-status` trigger starts a run when GitHub delivers a `deployment_status` (`created`) webhook matching `repo`, optional `environment`, and one of `states` (`success`, `failure`, `error`, `inactive`, `pending`, `in_progress`).
+
+```json
+{ "kind": "deployment-status", "deploymentStatus": { "repo": "owner/name", "environment": "production", "states": ["success"] } }
+```
+
+This trigger is webhook-only and requires [server mode](/server-mode/) with a configured GitHub webhook secret.
 
 ### Webhook trigger
 
