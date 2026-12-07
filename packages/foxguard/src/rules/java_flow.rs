@@ -2772,5 +2772,7 @@ mod tests {
         let ctx = ImportCtx::default();
         assert!(index.may_be_project_type(&ctx, "Consts"));
         assert!(!index.may_be_project_type(&ctx, "Tail"));
+        // A file the index left out means an absent name proves nothing, whatever the caller says.
+        assert!(!index.with_complete(true).is_complete());
     }
 }

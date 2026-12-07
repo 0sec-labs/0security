@@ -558,7 +558,11 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
     };
     match call.child_by_field_name("object").map(|o| text(o, src)) {
         // A project type named `java` (a package-local class) hides the `java.io` package.
-        Some(CONFIG) => !package_hidden("java") && !project_type(CONFIG),
+        Some(CONFIG) => {
+            !package_hidden("java")
+                && !declares_variable(root, src, "java")
+                && !project_type(CONFIG)
+        }
         Some("ObjectInputFilter.Config") => filter_is_jdk(),
         Some("Config") => config_is_jdk(),
         Some(_) => false,
@@ -588,6 +592,33 @@ fn inside_inheriting_body(node: Node) -> bool {
             return true;
         }
         cur = n.parent();
+    }
+    false
+}
+
+/// True when the file declares a variable, field, parameter or pattern binding named `name`
+/// anywhere: it would hide a package of that name at the head of a qualified name.
+fn declares_variable(root: Node, src: &str, name: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if n.kind() == "identifier" && text(n, src) == name {
+            if let Some(p) = n.parent() {
+                let named = p.child_by_field_name("name") == Some(n);
+                let binding = matches!(
+                    p.kind(),
+                    "inferred_parameters"
+                        | "lambda_expression"
+                        | "type_pattern"
+                        | "record_pattern_component"
+                        | "spread_parameter"
+                );
+                if named || binding {
+                    return true;
+                }
+            }
+        }
+        let mut c = n.walk();
+        stack.extend(n.children(&mut c));
     }
     false
 }

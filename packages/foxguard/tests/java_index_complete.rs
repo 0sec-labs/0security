@@ -123,3 +123,37 @@ fn a_project_type_named_java_cannot_spoof_the_jdk_filter_factory() {
         .count();
     assert_eq!(hits, 1);
 }
+
+fn deser_hits(files: &[(&str, &str)], max_file_size: Option<&str>) -> usize {
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, body) in files {
+        std::fs::write(dir.path().join(name), body).expect("write");
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_foxguard"));
+    cmd.args(["--config", "/dev/null", "-f", "json"]);
+    if let Some(size) = max_file_size {
+        cmd.args(["--max-file-size", size]);
+    }
+    let output = cmd.arg(dir.path()).output().expect("run foxguard");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|f| f["rule_id"].as_str() == Some("java/no-unsafe-deserialization"))
+        .count()
+}
+
+const READER_BODY: &str = "ObjectInputStream ois = new ObjectInputStream(in); ois.setObjectInputFilter(java.io.ObjectInputFilter.Config.createFilter(\"com.acme.*;!*\")); return ois.readObject();";
+
+#[test]
+fn a_variable_named_java_cannot_spoof_the_jdk_filter_factory() {
+    let reader = format!(
+        "import java.io.*;\npublic class Reader {{ static class J {{ Object createFilter(String s) {{ return null; }} }} Object read(InputStream in, J java) throws Exception {{ {READER_BODY} }} }}\n"
+    );
+    let other = "public class Other {}\n";
+    assert_eq!(
+        deser_hits(&[("Reader.java", &reader), ("Other.java", other)], None),
+        1
+    );
+}

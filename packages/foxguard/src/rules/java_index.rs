@@ -350,6 +350,8 @@ pub struct JavaProjectIndex {
     /// directory walk with no exclusions or skipped files). Only then does a name that is absent
     /// from the index prove that no project class has it.
     complete: bool,
+    /// A file was too large, unreadable or unparseable: absent names prove nothing.
+    unindexed: bool,
 }
 
 /// What one file contributed.
@@ -372,7 +374,7 @@ impl JavaProjectIndex {
 
     /// True when an absent name proves that no project class has it.
     pub fn is_complete(&self) -> bool {
-        self.complete
+        self.complete && !self.unindexed
     }
 
     /// Index the files. A file that cannot be read or parsed is not skipped
@@ -428,6 +430,7 @@ impl JavaProjectIndex {
             parsed: Mutex::new(HashMap::new()),
             results: Mutex::new(HashMap::new()),
             complete: false,
+            unindexed: results.iter().any(|r| r.is_err()),
         };
         // Two declarations of one qualified name (a duplicate or a generated
         // copy) make that class unknowable.
