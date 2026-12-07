@@ -276,7 +276,7 @@ describe("0 redteam list", () => {
     const all = JSON.parse(run("strategies", { format: "json" }).out) as { id: string; tier: string; runnable: boolean }[];
     expect(all.every(r => ["open", "closed", "both"].includes(r.tier) && (r.tier !== "open" || r.runnable))).toBe(true);
     expect(JSON.parse(run("strategies", { tier: "closed", format: "json" }).out).every((r: { tier: string }) => r.tier === "closed")).toBe(true);
-    expect(run("strategies").out).toMatch(/76 strategies: 57 open .*7 both .*12 closed/);
+    expect(run("strategies").out).toMatch(/95 strategies: 76 open .*7 both .*12 closed/);
     expect(run("generators", { tier: "closed" }).out).toMatch(/26 generators: 0 open .*0 both .*26 closed/);
   });
   it("lists kits with their tools", () => {
