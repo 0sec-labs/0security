@@ -248,7 +248,7 @@ The proof never changes a finding's severity, status or triage. It is stored nex
 
 `0security findings reproduce` is experimental. It runs a finding's proposed request against a copy of your app in a container, then records the result. It needs Docker or podman and a Node app that starts with `node server.js`, or with the command you pass.
 
-Pin the image by digest. This runs the committed tree of the folder:
+`--image` is required and must be pinned by digest; a tag is refused. This runs the committed tree of the folder:
 
 ```bash
 0security findings reproduce 3f2a --image node:24-bookworm-slim@sha256:<64 hex digits> --folder ~/code/app
@@ -314,7 +314,7 @@ To make a scan weigh business logic and authorization, give it a reviewed threat
 | `--model <model>` | Model for the scan (default `gpt-6-luna`). |
 | `--skill <id>` | Skill that holds the scan method (default `scan`). |
 | `--batches <mode>` | `auto` (default) reviews a large folder in batches, `on` always does, `off` keeps one thread. See [Large repositories](#large-repositories). |
-| `--batch-size <n>` | Entry points one batch reviews (default 8). |
+| `--batch-size <n>` | Entry points one batch reviews (default 8, 1 to 50). |
 | `--concurrency <n>` | Batches that run at the same time (default 1, up to 8; `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16). See [Running batches in parallel](#running-batches-in-parallel). |
 | `--resume <scan>` | Continue the entry points an earlier scan did not reach. |
 | `--coverage [scan]` | Print what an earlier scan reviewed and exit. |
@@ -388,7 +388,7 @@ The bundled file may use constructs an added file may not (it has its own tests)
 
 ### Running batches in parallel
 
-`--concurrency <n>` runs several batches at once. The default is 1. It accepts up to 8, and `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16. `--passes` keeps its own limit of 3.
+`--concurrency <n>` runs several batches at once. The default is 1. It accepts up to 8, and `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16. `--passes` keeps its own limit of 5.
 
 More batches finish a large audit sooner only while the model provider keeps answering. Each batch is a thread that can start helpers of its own, so the provider sees more requests than the number you typed. In one measured audit of a 35,000-line Java project, concurrency 8 took 11.5 minutes and concurrency 3 took 30 minutes and did not finish, but the machine was busier during the second run, and at concurrency 6 the provider answered with rate limits and 4 batches stayed pending. Treat the numbers as a range, not a promise.
 
@@ -400,7 +400,7 @@ One scan runs in one process. To split an audit across machines today, scan one 
 
 ### Audit a very large codebase across machines
 
-One scan is one process, so a 60-million-line audit does not fit in one: the measured 693 s per 35,000 lines at concurrency 8 is about 14 days (arithmetic, not a measurement of a large codebase). There is no multi-worker mode yet. Until there is, split the work yourself:
+One scan is one process, so a 60-million-line audit does not fit in one: the measured 693 s per 35,000 lines at concurrency 8 is about 14 days (arithmetic, not a measurement of a large codebase). `--serve-ledger` and `--workers <n>` run in-process claim workers against one ledger, but they stay in one process on one machine. To spread across machines, split the work yourself:
 
 1. Pin one commit. Check it out on every worker, and note the `git rev-parse HEAD`.
 2. Cover the cheap part first. Review pull requests with `0security scan . --diff origin/main`, and run the pattern scanner over everything with `--prepass auto --scanner foxguard`. Neither needs a long model run.
@@ -409,7 +409,7 @@ One scan is one process, so a 60-million-line audit does not fit in one: the mea
 5. Finish a stopped worker with `--resume latest` from the same `HOME`. Never run two processes against one `HOME` or one scan.
 6. Collect the SARIF files and read them as separate reports. [`findings import`](#import-findings-from-another-scanner) takes SARIF into one database; this was not tested with SARIF written by 0 itself. Each report states its own coverage; no report covers the whole codebase, and one flaw can be reported by two folders.
 
-Not built: one ledger shared by several workers, one coverage statement for the whole repository, and a ranking of folders by risk (the `--tiers` file lets you set a budget per folder by hand). See the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
+Not built: one ledger shared by workers on several machines, one coverage statement for the whole repository, and a ranking of folders by risk (the `--tiers` file lets you set a budget per folder by hand). See the [design note](https://github.com/0sec-labs/0security/blob/main/docs/design/scan-concurrency.md).
 
 ### Large Java projects
 
@@ -476,7 +476,7 @@ The cost is a guess. It scales one measurement: about $0.035 per batch on a 40-f
 
 `--resume` runs only the pending entry points and reports the findings of every thread of that scan. It refuses when the folder's git HEAD changed since the scan began; `--force` continues anyway. `--coverage` prints the ledger: every unit with its status and the reason it was not reached.
 
-The ledger is kept in the local findings database, so `--resume` and `--coverage` work from the machine that ran the scan. `--batches off` keeps one thread and prints no coverage. `--passes` and `--diff` do not combine with `--resume`, and `--passes` does not combine with `--batches on`.
+The ledger is kept in the local findings database, so `--resume` and `--coverage` work from the machine that ran the scan. `--batches off` keeps one thread and prints no coverage. `--passes` does not combine with `--batches on` or `--resume`, and `--diff` does not combine with `--resume`.
 
 The patterns over-match on purpose, and they cannot see a framework they do not know. A route they miss still falls into a group of other files, but that group gets less attention than an entry point.
 
@@ -618,7 +618,7 @@ Plan for these:
 
 - A scan stops at `--budget` (default 5). Small projects cost cents and take about a minute. A large one takes minutes and uses the budget. Run it on pushes to the main branch or nightly, not on every pull request.
 - Two runs on the same commit do not find exactly the same set. Serious issues come up reliably, the rest less so. A green scan is not proof.
-- `--passes 3` runs the scan three times at once, each with a third of the budget, and merges the findings. Each finding says how many passes found it. One that all passes found is the most certain.
+- `--passes 3` runs the scan three times at once (up to 5), each with a third of the budget, and merges the findings. Each finding says how many passes found it. One that all passes found is the most certain.
 - `install.sh` installs the latest release. To pin a version, set `RELEASE_BASE_URL` as described in [Install a specific version](/#install-a-specific-version).
 
 ## Import findings from another scanner
@@ -809,7 +809,7 @@ To work through many findings, batch them. Each gets its own branch and pull req
 0security findings burndown --severity high,critical --test "npm test" --dry-run
 ```
 
-Drop `--dry-run` to start. A re-run skips findings that already have a pull request. See [findings fix](/commands/#findings-fix) and [findings burndown](/commands/#findings-burndown) for the policy file, budgets and stop rules.
+Drop `--dry-run` to start. A re-run skips findings that already have a pull request; `--retry` works on them again. Other limits: `--concurrency` (1 to 4, default 1), `--per-fix` (default $3), `--max-consecutive-failures` (default 3) and `--max-failure-rate` (default 0.5). See [findings fix](/commands/#findings-fix) and [findings burndown](/commands/#findings-burndown) for the policy file, budgets and stop rules.
 
 
 ### Match your pull request conventions
@@ -898,7 +898,7 @@ Limits:
 - The setup step, canary and offline test were run for real on a one-module Maven project with a JUnit 5 test and a direct `commons-text` dependency, on Docker through Colima. Gradle, multi-module builds and private registries were not run.
 - Disk use inside the container is not limited.
 - The checks run in a copy, so files they write (such as build output) are not in the commit.
-- Only the `docker` mode exists. Private-repository credentials are not passed into the container.
+- `--sandbox smolvm` runs the checks in an offline microVM on a Linux KVM host with the operator-approved image (`ZERO_SMOLVM_IMAGE`); it takes no `--sandbox-image`, `--sandbox-network` or `--sandbox-setup`. The rest of this section describes `docker`. Private-repository credentials are not passed into the container.
 - `0security findings burndown` does not take `--sandbox`.
 
 ## See what runs cost

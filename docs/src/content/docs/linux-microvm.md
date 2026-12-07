@@ -3,11 +3,11 @@ title: Linux microVM profile
 description: Offline, fail-closed verification in a SmolVM guest on a self-hosted Linux KVM host. What it isolates, what it does not, and how to read the KVM probe.
 ---
 
-The Linux microVM profile runs one-shot programs in a SmolVM guest on a Linux host with KVM. It is for self-hosted runners and servers. It is a first slice: it isolates verification, not the whole agent. Read "What is not isolated" before you rely on it.
+Runs one-shot verification programs in a SmolVM guest on a Linux host with KVM, for self-hosted runners and servers. It isolates verification, not the whole agent. See "What is not isolated".
 
 ## Who can turn it on
 
-Only the operator. The profile and the guest image come from your global settings and your process environment. A repository's own settings, files and Smolfiles cannot select it, weaken it or turn it off. `executionProfile` is already a setting a project cannot change.
+Only the operator. A repository's settings, files and Smolfiles cannot select, weaken or disable it.
 
 | Choice | Where you set it |
 | --- | --- |
@@ -16,56 +16,56 @@ Only the operator. The profile and the guest image come from your global setting
 | Guest image | `ZERO_SMOLVM_IMAGE=/absolute/path/image.tar` and `ZERO_SMOLVM_IMAGE_DIGEST=sha256:<64 hex>` |
 | smolvm binary | On `PATH`, or `ZERO_SMOLVM_BIN=/absolute/path/smolvm` |
 
-The image is a local archive that you approved. Its digest is required, and it is checked before each run and again when the guest boots.
+The image is a local archive you approved. Its digest is required and is checked before each run and again at guest boot.
 
 ## Preflight
 
-Before any guest starts, 0 checks all of these and lists every failure with a fix:
+Before any guest starts, 0 checks the following and lists every failure with a fix. If any check fails, the work is refused and never runs on the host instead.
 
-- Linux on x86_64 or aarch64, and not root.
+- Linux on x86_64 or aarch64, not root.
 - `/dev/kvm` exists and this user can read and write it.
 - `setpriv` (util-linux) is installed.
 - `smolvm 1.14.6` runs. Other versions are refused.
-- The image archive exists and its digest equals the pinned digest.
+- The image archive exists and matches the pinned digest.
 
-If anything fails, the work is refused. 0 never runs it on the host instead. See the current state with `0security config doctor workbench status`, which includes a `linuxProfile` section on Linux.
+On Linux, `0security config doctor workbench status` shows a `linuxProfile` section with the result.
 
 ## What is isolated
 
-- Each verification step runs in its own KVM guest as a non-root user (uid 1000).
-- The guest has no network device. No flag turns one on, and a step that asks for the network or a setup step is refused.
-- The step sees a read-only mount of a snapshot of the code, copied into the guest's scratch space. It cannot write to the host folder.
-- The guest does not receive the host environment, so no model key or token is in it. Model calls never happen inside the guest.
-- Memory, CPU, time and output are capped. One guest runs at a time.
+- Each verification step runs in its own KVM guest as a non-root user (uid 1000), one guest at a time.
+- The guest has no network device and no flag adds one. Steps that ask for the network or a setup step are refused.
+- The step sees a read-only snapshot of the code in guest scratch space and cannot write to the host folder.
+- The host environment is not passed in, so no model key or token is present. Model calls never happen in the guest.
+- Memory, CPU, time and output are capped (at most 16 CPUs, 16384 MB memory, 64 GB storage and 600 seconds).
 
-The profile covers these commands and lanes:
+Covered:
 
-- The executed proof of concept (`--poc-image` or `ZERO_POC_IMAGE` switches it on; the guest image is yours, not that reference).
-- The verification of a thread that declares a check, including Sentinel threads.
+- The executed proof of concept. `--poc-image` or `ZERO_POC_IMAGE` switches it on; the guest image is yours.
+- Verification of a thread that declares a check, including Sentinel threads.
 - `0security findings reproduce`.
-- `0security findings fix --sandbox smolvm --test <command>`: the checks run in the guest. Dependencies cannot be downloaded, so the image must already hold what the tests need.
+- `0security findings fix --sandbox smolvm --test <command>`. Dependencies cannot be downloaded, so the image must already hold what the tests need.
 
 ## What is not isolated
 
-- The agent's own shell and tools. Interactive sessions, scans, `findings fix` and Sentinel agent runs execute tools on the host today. With `executionProfile: smolvm` on Linux they are refused, with a message, rather than run unisolated. To run them, select the local profile (`0security config doctor workbench disable`) and keep `ZERO_SANDBOX_BACKEND=smolvm` so their verification still happens in a guest. The Sentinel detail then says that the agent runs on the host.
-- Guest-to-host escapes. A KVM boundary is strong, not absolute, and SmolVM 1.14.6 has no qualification record of ours on Linux. The guest root file system is a writable overlay, not read-only.
+- The agent's own shell and tools. Interactive sessions, scans, `findings fix` and Sentinel agent runs execute tools on the host. With `executionProfile: smolvm` on Linux they are refused rather than run unisolated. To run them, select the local profile (`0security config doctor workbench disable`) and keep `ZERO_SANDBOX_BACKEND=smolvm` so verification still happens in a guest.
+- Guest-to-host escapes. A KVM boundary is strong, not absolute, and SmolVM 1.14.6 has no qualification record on Linux. The guest root file system is a writable overlay.
 - Network egress, the broker and gateway-only access. They need a network in the guest and are not built.
-- macOS. Apple Silicon uses the workbench instead, which has its own boundary.
+- macOS. Apple Silicon uses the workbench, which has its own boundary.
 
-Until a real KVM host has run the integration test below, treat the guest behaviour as unverified.
+Treat guest behaviour as unverified until a real KVM host has passed the integration test below.
 
 ## Platforms
 
 | Host | Status |
 | --- | --- |
 | Self-hosted Linux, bare metal with KVM | Intended target. |
-| Self-hosted Linux VM with nested virtualisation | Works only when the cloud exposes `/dev/kvm`. Measure it first. |
-| GitHub-hosted runners | Unqualified. GitHub does not support nested virtualisation on them, so do not build on it. Measure a label with the probe if you are curious. |
-| Other hosted CI | No statement from the vendors that we found. Unqualified. |
+| Self-hosted Linux VM with nested virtualisation | Works only if the cloud exposes `/dev/kvm`. Measure first. |
+| GitHub-hosted runners | Unqualified. Nested virtualisation is not supported there. |
+| Other hosted CI | Unqualified. |
 
 ## Reading the KVM probe
 
-The manual workflow `0: KVM probe` (`.github/workflows/kvm-probe.yml`) runs `scripts/kvm-probe.sh` on the runner label you give it. You can also run the script on any Linux host. It starts no VM, reads no secret and uploads nothing. The last line is the verdict:
+Run `scripts/kvm-probe.sh` on any Linux host, or run the manual workflow `0: KVM probe` (`.github/workflows/kvm-probe.yml`) with a runner label. It starts no VM, reads no secret and uploads nothing. The last line is the verdict:
 
 ```text
 KVM-PROBE 2026-12-01 usable label=my-runner arch=x86_64 kernel=6.8.0
@@ -73,20 +73,18 @@ KVM-PROBE 2026-12-01 usable label=my-runner arch=x86_64 kernel=6.8.0
 
 | Verdict | Meaning |
 | --- | --- |
-| `usable` | `/dev/kvm` is a device this user can read and write. A guest can probably start. This is not a qualification. |
+| `usable` | `/dev/kvm` is readable and writable by this user. A guest can probably start. Not a qualification. |
 | `present-not-writable` | The device exists but this user cannot use it. Add the user to the `kvm` group. |
-| `absent` | No `/dev/kvm`. The profile will refuse on this host. |
+| `absent` | No `/dev/kvm`. The profile refuses on this host. |
 | `not-linux` | Not a Linux host. |
 
-The log above the verdict shows `ls -l /dev/kvm`, `test -w`, `kvm-ok` when installed, the `vmx` or `svm` CPU flags, nested-virtualisation hints, whether the host is itself a VM or a container, and whether `setpriv` and `smolvm` are installed. A date is part of the verdict because hosted runner images change. Record the verdict with its date and do not reuse an old one.
+The log above the verdict covers `/dev/kvm` permissions, `kvm-ok`, `vmx` or `svm` CPU flags, nested-virtualisation hints, VM or container detection, and whether `setpriv` and `smolvm` are installed. Hosted runner images change, so record the verdict with its date and do not reuse old ones.
 
 ## Testing on a KVM host
 
-CI runs the preflight, the fail-closed paths and the launcher arguments without KVM. The real guest test is skipped unless you opt in:
+CI runs the preflight, fail-closed paths and launcher arguments without KVM. The real guest test is skipped unless you opt in, and a skipped run proves nothing about isolation:
 
 ```bash
 ZERO_SMOLVM_KVM_TEST=1 ZERO_SMOLVM_IMAGE=/abs/image.tar ZERO_SMOLVM_IMAGE_DIGEST=sha256:... \
   pnpm --filter @0/engine exec vitest run src/runtime/smolvm-linux.integration.test.ts
 ```
-
-A skipped run proves nothing about isolation.

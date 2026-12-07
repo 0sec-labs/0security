@@ -3,7 +3,7 @@ title: Findings events
 description: The versioned JSON event that describes a finding to a webhook receiver, a ticket tool or any other consumer.
 ---
 
-A findings event is one finding, written as JSON with a version number. Any tool that reads the event can create, update or close its own record, without knowing how 0 stores findings. This page is the contract. The serializer and the schema ship in `@0/engine` (`serializeFindingEvent`, `findingEventJsonSchema`); this release defines the format only and does not change how or when webhooks are delivered.
+One finding as versioned JSON, for a webhook receiver, ticket tool or any other consumer. `@0/engine` exports `serializeFindingEvent` and `findingEventJsonSchema` (JSON Schema draft 2020-12, generated from the definition the serializer checks). This release defines the format only; it does not change how or when webhooks are delivered.
 
 ## Example
 
@@ -36,26 +36,23 @@ A findings event is one finding, written as JSON with a version number. Any tool
 | --- | --- |
 | `schema` | Always `0.findings-event`. |
 | `version` | Integer, `1` today. |
-| `id` | Fingerprint and status joined with a colon. The same event always has the same id, so a receiver can drop a redelivery. |
+| `id` | Fingerprint and status joined by a colon. Stable, so a receiver can drop a redelivery. |
 | `type` | `finding.open`, `finding.fixed` or `finding.suppressed`. Always matches `finding.status`. |
 | `emittedAt` | ISO 8601 time the event was produced. |
-| `finding.fingerprint` | The finding's own fingerprint, the same one 0 uses to group duplicates into a family and that SARIF output carries. Use it as the key of your record. A finding that has none falls back to its `id`. |
-| `finding.id` | The identifier of this occurrence in the run that produced it. Not stable across runs. |
-| `finding.title`, `finding.description` | Text for people. Wording can change between runs; do not key on it. |
+| `finding.fingerprint` | Key for your record, stable for the same flaw in the same place; `0security findings list` groups by it. Falls back to `id` if the finding has none. |
+| `finding.id` | This occurrence in its run. Not stable across runs. |
+| `finding.title`, `finding.description` | Text for people. Can change between runs; do not key on it. |
 | `finding.severity` | `critical`, `high`, `medium`, `low` or `info`. |
-| `finding.category` | The attack category, a string. New categories can appear. |
-| `finding.status` | `open`, `fixed` or `suppressed`. A fixed finding is fixed. A false positive, a dismissed finding and an accepted risk that has not expired are suppressed. Everything else, including an accepted risk whose expiry passed, is open. |
-| `finding.location` | `path`, `startLine` and `endLine` when the finding cites exact lines, and `target` (what was scanned) when the sender knows it. Any part can be missing; the object itself is always present. |
-| `finding.ruleId`, `finding.tool` | The rule and the scanner, when known. |
-| `finding.cvssScore`, `finding.cvssVector` | Present only when scored. |
-
-The JSON Schema (draft 2020-12) is generated from the same definition the serializer checks, so an event that is emitted always validates.
+| `finding.category` | Attack category string. New categories can appear. |
+| `finding.status` | `fixed` if fixed. `suppressed` for a false positive, a dismissed finding or an unexpired accepted risk. Otherwise `open`, including an accepted risk past its expiry. |
+| `finding.location` | Always present; `path`, `startLine`, `endLine` (when exact lines are cited) and `target` (what was scanned) are each optional. |
+| `finding.ruleId`, `finding.tool` | Rule and scanner, when known. |
+| `finding.cvssScore`, `finding.cvssVector` | Only when scored. |
 
 ## Compatibility rules
 
-- `version` changes only for a breaking change: removing or renaming a field, changing a type, or changing what a value means. Old versions are documented here for as long as they can be sent.
-- Adding an optional field, or a new `category` or `tool` value, is not breaking and keeps the version. Receivers must ignore fields they do not know.
-- Adding a value to `severity`, `status` or `type` is breaking and needs a new version.
-- Receivers should reject a `schema` they do not recognise and treat a `version` higher than the one they support as unprocessable, not as a partial match.
-- Fingerprints are stable for the same flaw in the same place. Treat them as opaque strings; do not parse them.
+- `version` changes only for a breaking change: removing or renaming a field, changing a type or changing a value's meaning. Adding a value to `severity`, `status` or `type` is breaking.
+- Adding an optional field or a new `category` or `tool` value keeps the version. Ignore unknown fields.
+- Reject an unknown `schema`. Treat a `version` higher than you support as unprocessable.
+- Fingerprints are opaque strings; do not parse them.
 - Events carry no evidence, requests, responses or credentials.
