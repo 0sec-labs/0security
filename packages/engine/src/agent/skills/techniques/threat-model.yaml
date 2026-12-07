@@ -1,6 +1,6 @@
 id: threat-model
 name: "Draft or update a repository threat model"
-description: "Read a code base and write its threat model as one reviewable Markdown file (default .0/threat-model.md): assets, actors, trust boundaries, entry points, authorization and business-logic rules (who may be admin, who may see whose data), data flows and what matters most. Updates an existing file and keeps the sections people wrote. Records no findings. Use when asked to threat-model, document the security model, or give later scans business-logic context."
+description: "Read a repository and write its threat model as one reviewable Markdown file (default .0/threat-model.md): assets, actors, trust boundaries, entry points, authorization and business-logic rules (who may be admin, who may see whose data), data flows and what matters most. Updates an existing file and keeps the sections people wrote. Records no findings. Use when asked to threat-model, document the security model, or give later scans business-logic context."
 summary: "Write or update the threat model file from what the code shows; keep human edits."
 category: "Code review"
 version: 1
