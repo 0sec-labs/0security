@@ -640,7 +640,7 @@ fn a_file_the_index_could_not_read_makes_its_class_name_unknown() {
 }
 
 #[test]
-fn an_oversized_file_is_scanned_only_up_to_the_size_limit() {
+fn an_oversized_file_makes_every_name_possibly_shadowed() {
     let dir = tempfile::tempdir().unwrap();
     let a = dir.path().join("a/Consts.java");
     let big = dir.path().join("big/Huge.java");
@@ -663,7 +663,9 @@ fn an_oversized_file_is_scanned_only_up_to_the_size_limit() {
     let index = JavaProjectIndex::build(&[a, big], 300);
     let ctx = ImportCtx::default();
     assert!(index.may_be_project_type(&ctx, "Consts"));
-    assert!(!index.may_be_project_type(&ctx, "Tail"));
+    // The tail is never read, so any name may be declared there: fail closed.
+    assert!(index.may_be_project_type(&ctx, "Tail"));
+    assert!(index.may_hide_package(&ctx, "java"));
     // A file the index left out means an absent name proves nothing, whatever the caller says.
     assert!(!index.with_complete(true).is_complete());
 }

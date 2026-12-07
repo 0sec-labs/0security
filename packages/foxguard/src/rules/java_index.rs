@@ -352,6 +352,9 @@ pub struct JavaProjectIndex {
     complete: bool,
     /// A file was too large, unreadable or unparseable: absent names prove nothing.
     unindexed: bool,
+    /// A file was only partly read or not at all (oversized or unreadable): it may declare any
+    /// package or type name, so every name may be shadowed.
+    partial: bool,
 }
 
 /// What one file contributed.
@@ -381,6 +384,7 @@ impl JavaProjectIndex {
     /// silently: its stem is recorded so a name it probably declares is never
     /// resolved to another class.
     pub fn build(paths: &[PathBuf], max_file_size: u64) -> Self {
+        let unreadable = std::sync::atomic::AtomicBool::new(false);
         let results: Vec<Result<FileFacts, Vec<String>>> = paths
             .par_iter()
             .map(|path| {
@@ -390,16 +394,10 @@ impl JavaProjectIndex {
                     .unwrap_or_default();
                 let too_big = std::fs::metadata(path).map_or(true, |m| m.len() > max_file_size);
                 if too_big {
-                    // Never read past the scan size limit: scan a bounded prefix lossily, so
-                    // the names it declares are shadowed without loading the whole file.
-                    use std::io::Read;
-                    let mut bytes = Vec::new();
-                    return match std::fs::File::open(path)
-                        .and_then(|f| f.take(max_file_size).read_to_end(&mut bytes))
-                    {
-                        Ok(_) => Err(shadowed_names(stem, &String::from_utf8_lossy(&bytes))),
-                        Err(_) => Err(vec![stem]),
-                    };
+                    // Never read past the scan size limit, and never claim coverage of a
+                    // prefix: the index is marked partial, so any name may be shadowed.
+                    unreadable.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Err(vec![stem]);
                 }
                 let source = match std::fs::read_to_string(path) {
                     Ok(source) => source,
@@ -408,7 +406,10 @@ impl JavaProjectIndex {
                         Ok(bytes) => {
                             return Err(shadowed_names(stem, &String::from_utf8_lossy(&bytes)))
                         }
-                        Err(_) => return Err(vec![stem]),
+                        Err(_) => {
+                            unreadable.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return Err(vec![stem]);
+                        }
                     },
                 };
                 let Some(tree) = crate::engine::parser::parse_file(&source, crate::Language::Java)
@@ -422,6 +423,7 @@ impl JavaProjectIndex {
                 Ok(facts)
             })
             .collect();
+        let partial = unreadable.load(std::sync::atomic::Ordering::Relaxed);
         let mut idx = JavaProjectIndex {
             files: Vec::new(),
             classes: HashMap::new(),
@@ -431,6 +433,7 @@ impl JavaProjectIndex {
             results: Mutex::new(HashMap::new()),
             complete: false,
             unindexed: results.iter().any(|r| r.is_err()),
+            partial,
         };
         // Two declarations of one qualified name (a duplicate or a generated
         // copy) make that class unknowable.
@@ -514,7 +517,7 @@ impl JavaProjectIndex {
     /// could not read), several wildcard-imported packages hold a class of that name, a local
     /// type of the file is ambiguous, or an implicit-import name clashes with a project class.
     pub fn may_be_project_type(&self, ctx: &ImportCtx, name: &str) -> bool {
-        if self.shadowed.contains(name) {
+        if self.partial || self.shadowed.contains(name) {
             return true;
         }
         if let Some(local) = ctx.local_types.get(name) {
@@ -537,7 +540,8 @@ impl JavaProjectIndex {
     /// qualified name (`java.io...`): a same-package, imported or wildcard-imported class, or a
     /// file the index could not read. A type shadows a package of that name.
     pub fn may_hide_package(&self, ctx: &ImportCtx, root: &str) -> bool {
-        self.shadowed.contains(root)
+        self.partial
+            || self.shadowed.contains(root)
             || ctx.single.contains_key(root)
             || self.classes.contains_key(&join(&ctx.package, root))
             || ctx

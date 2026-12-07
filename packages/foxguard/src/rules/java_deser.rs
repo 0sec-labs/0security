@@ -559,7 +559,9 @@ fn is_object_input_filter_config_receiver(call: Node, src: &str) -> bool {
     match call.child_by_field_name("object").map(|o| text(o, src)) {
         // A project type named `java` (a package-local class) hides the `java.io` package.
         Some(CONFIG) => {
-            !package_hidden("java")
+            // Only a complete index proves no project type or package shadows `java`.
+            index.as_ref().is_some_and(|ix| ix.is_complete())
+                && !package_hidden("java")
                 && !declares_variable(root, src, "java")
                 && !project_type(CONFIG)
         }

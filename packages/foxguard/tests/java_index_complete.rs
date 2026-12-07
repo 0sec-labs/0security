@@ -157,3 +157,54 @@ fn a_variable_named_java_cannot_spoof_the_jdk_filter_factory() {
         1
     );
 }
+
+#[test]
+fn an_oversized_file_may_declare_a_type_named_java_past_the_size_limit() {
+    // The shadowing `java` class sits after the readable prefix of an oversized file, so the
+    // index cannot rule it out and must not trust the qualified JDK reference.
+    let reader = format!(
+        "package app;\nimport java.io.*;\npublic class Reader {{ Object read(InputStream in) throws Exception {{ {READER_BODY} }} }}\n"
+    );
+    let big = format!("package app;\n// {}\nclass java {{}}\n", "x".repeat(6000));
+    assert_eq!(
+        deser_hits(
+            &[("Reader.java", &reader), ("Big.java", &big)],
+            Some("4000")
+        ),
+        1
+    );
+}
+
+#[test]
+fn an_incomplete_index_does_not_trust_the_qualified_jdk_filter_factory() {
+    // A change-limited scan names only Reader.java; the unchanged `java` class is invisible.
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("java.java"), "public class java {}").expect("write");
+    std::fs::write(
+        dir.path().join("Reader.java"),
+        format!("import java.io.*;\npublic class Reader {{ Object read(InputStream in) throws Exception {{ {READER_BODY} }} }}\n"),
+    )
+    .expect("write");
+    let list = dir.path().join("changed.txt");
+    std::fs::write(&list, "Reader.java").expect("write list");
+    let output = Command::new(env!("CARGO_BIN_EXE_foxguard"))
+        .args([
+            "--config",
+            "/dev/null",
+            "-f",
+            "json",
+            "--changed-files-from",
+        ])
+        .arg(&list)
+        .arg(dir.path())
+        .output()
+        .expect("run foxguard");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
+    let hits = report["findings"]
+        .as_array()
+        .expect("findings")
+        .iter()
+        .filter(|f| f["rule_id"].as_str() == Some("java/no-unsafe-deserialization"))
+        .count();
+    assert_eq!(hits, 1);
+}
