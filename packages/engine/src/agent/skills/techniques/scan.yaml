@@ -1,7 +1,7 @@
 id: scan
-name: "Security scan of a code base"
-description: "Scan a folder of source code for exploitable security bugs and record every confirmed one with the finding tool. Use when asked to scan, audit or security-review a repository, package or folder end to end. Map the code, read the risky paths, prove each hypothesis, try to disprove it, then record only what survives."
-summary: "Scan a code base end to end and record evidenced findings."
+name: "Security scan of a repository or folder"
+description: "Scan a repository or folder (source, dependency manifests, configuration and infrastructure files) for exploitable security bugs and record every confirmed one with the finding tool. Use when asked to scan, audit or security-review a repository, package or folder end to end. Map the code, read the risky paths, prove each hypothesis, try to disprove it, then record only what survives."
+summary: "Scan a repository or folder end to end and record evidenced findings."
 category: "Code review"
 version: 2
 applicable_roles:

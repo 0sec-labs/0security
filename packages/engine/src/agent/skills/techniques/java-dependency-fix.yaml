@@ -2,7 +2,7 @@ id: java-dependency-fix
 name: "Fix a vulnerable Maven or Gradle dependency"
 description: "Fix one finding about a vulnerable Java dependency in a Maven or Gradle project: change the version where the repository sets it to the lowest fixed version, keep the change to build files, and report what the caller's checks must show. Use when a finding names a Maven or Gradle package, a version and an advisory with a fixed version."
 summary: "Bump a Maven or Gradle dependency to the lowest fixed version where it is set."
-category: "Code review"
+category: "Supply chain"
 version: 1
 applicable_roles:
   - attack

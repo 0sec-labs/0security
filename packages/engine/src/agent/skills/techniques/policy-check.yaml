@@ -1,6 +1,6 @@
 id: policy-check
 name: "Check the code against written policies"
-description: "Check a code base against organisation policies written as plain Markdown (for example customer data must not be sent to a third-party processor, no raw prompts in logs, zero data retention for model providers). Decides pass, fail or not-applicable per policy with path:line evidence, records one finding per failed policy with a suggested edit, and puts the pass/fail table in the summary. Use when asked to check compliance with policies or rules."
+description: "Check a repository against organisation policies written as plain Markdown (for example customer data must not be sent to a third-party processor, no raw prompts in logs, zero data retention for model providers). Decides pass, fail or not-applicable per policy with path:line evidence, records one finding per failed policy with a suggested edit, and puts the pass/fail table in the summary. Use when asked to check compliance with policies or rules."
 summary: "Pass, fail or not-applicable per policy, with evidence and a suggested edit."
 category: "Code review"
 version: 1

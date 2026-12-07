@@ -2,7 +2,7 @@ id: workflow-hardening
 name: "GitHub Actions Workflow Hardening"
 description: "Harden GitHub Actions workflows in a repository: pin third-party actions to full commit SHAs that exist, give every workflow and job the least permissions it needs, and move untrusted expressions out of run scripts into env. The harness re-runs zizmor (with the repository's own configuration) and actionlint in a pinned container before the work counts as verified."
 summary: "Pin actions, cut permissions and fix script injection in GitHub workflows."
-category: "Code review"
+category: "Infrastructure"
 version: 1
 applicable_roles:
   - attack
