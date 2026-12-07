@@ -88,13 +88,24 @@ export const GROUPS = {
   ],
 };
 
+// Opt-in per-file test timings: with TEST_TIMINGS_DIR set to a plain path, the two package suites also write
+// vitest's JSON report there (CI uploads it as an artifact so the slowest files are ranked from real runs on
+// idle runners). Failures are still reported under the original command names. Anything that is not a plain
+// path (an unexpanded `${{ ... }}`, spaces, shell characters) is ignored.
+const TIMED = { "pnpm --filter @0/cli test": "cli", "pnpm --filter @0/web test": "web" };
+export function timedCommand(cmd, dir = process.env.TEST_TIMINGS_DIR) {
+  const label = TIMED[cmd];
+  if (!label || !dir || !/^[\w./-]+$/.test(dir)) return cmd;
+  return `${cmd.replace(/ test$/, " exec vitest run")} --reporter=default --reporter=json --outputFile.json=${dir}/${label}.json`;
+}
+
 export function runGroup(name, run = (cmd) => spawnSync(cmd, { shell: true, stdio: "inherit" }).status ?? 1) {
   const commands = GROUPS[name];
   if (!commands) throw new Error(`unknown check group: ${name} (known: ${Object.keys(GROUPS).join(", ")})`);
   const failed = [];
   for (const cmd of commands) {
     console.log(`\n::group::${cmd}`);
-    const status = run(cmd);
+    const status = run(timedCommand(cmd));
     console.log("::endgroup::");
     if (status !== 0) {
       console.error(`::error::check failed (${status}): ${cmd}`);
