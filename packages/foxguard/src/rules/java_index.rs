@@ -678,10 +678,6 @@ impl JavaProjectIndex {
             r.insert(key, safe);
         }
     }
-
-    pub fn ctx_of_file(&self, file: usize) -> &ImportCtx {
-        &self.files[file].1
-    }
 }
 
 fn is_implicit_import(name: &str) -> bool {

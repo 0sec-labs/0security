@@ -821,14 +821,6 @@ impl<'a> TaintLanguageAdapter<CrossFileInfo<'a>> for PhpTaintAdapter {
             }
         }
     }
-
-    fn expression_taint(
-        expr: Node<'_>,
-        ctx: &PhpCtx<'_>,
-        state: &TaintState,
-    ) -> Option<(String, usize)> {
-        expression_taint(expr, ctx, state)
-    }
 }
 
 // ─── Internal helpers ────────────────────────────────────────────────────────
