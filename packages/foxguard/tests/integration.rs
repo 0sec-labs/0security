@@ -6884,3 +6884,65 @@ fn production_only_and_taint_only_views_filter_findings() {
         .iter()
         .all(|f| f["rule_id"].as_str().unwrap().contains("taint")));
 }
+
+/// A fail-closed literal allowlist or fixed-prefix check (reject branch ends in
+/// `exit` or `return`) clears taint for the later rm, cp, curl and eval.
+#[test]
+fn test_fail_closed_bash_allowlist_and_prefix_guards_have_no_taint_findings() {
+    let output = foxguard_cmd_isolated()
+        .args(["tests/fixtures/safe_bash_guarded_inputs.sh", "-f", "json"])
+        .output()
+        .expect("failed to execute foxguard");
+    let findings: Vec<_> = scan_json_findings_from_slice(&output.stdout)
+        .into_iter()
+        .filter(|f| {
+            f["rule_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("bash/taint-"))
+        })
+        .collect();
+    assert!(
+        findings.is_empty(),
+        "guarded values must not fire: {findings:?}"
+    );
+}
+
+/// Checks that do not bound the value (no `..` rejection, no trailing slash, a guard that
+/// does not stop, a guard in one branch, a path prefix before eval) still report.
+#[test]
+fn test_weak_bash_guards_still_report_taint() {
+    let output = foxguard_cmd_isolated()
+        .args([
+            "tests/fixtures/vulnerable_bash_weak_guards.sh",
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("failed to execute foxguard");
+    let source = std::fs::read_to_string("tests/fixtures/vulnerable_bash_weak_guards.sh").unwrap();
+    let mut want: Vec<(u64, String)> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            l.split_once("# FLAG ")
+                .map(|(_, rule)| ((i + 1) as u64, rule.trim().to_string()))
+        })
+        .collect();
+    let mut got: Vec<(u64, String)> = scan_json_findings_from_slice(&output.stdout)
+        .iter()
+        .filter(|f| {
+            f["rule_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("bash/taint-"))
+        })
+        .map(|f| {
+            (
+                f["line"].as_u64().unwrap(),
+                f["rule_id"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    want.sort();
+    got.sort();
+    assert_eq!(got, want);
+}
