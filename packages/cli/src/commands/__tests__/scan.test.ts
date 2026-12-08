@@ -98,7 +98,13 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => ["app.js"];
-    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 }));
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      const ledger = new CoverageLedger(dbPath);
+      try { expect(ledger.activeLeases(ledger.latestScan(dir)!.id)).toHaveLength(1); }
+      finally { ledger.close(); }
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 };
+    });
     await runScan(dir, options({ diff: base, dbPath, scanner }), f.deps);
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
@@ -107,6 +113,12 @@ describe("bounded committed-source scan", () => {
     const immediate = JSON.parse(String(f.out[0]));
     expect(immediate.sourceReview).toEqual({ runner: "pi", head, base, files: 1, reviewed: 1 });
     expect(immediate).toMatchObject({ costUsd: 0.02, tokens: 25, fileCoverage: { opened: 1 } });
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const scan = ledger.latestScan(dir)!;
+      expect(scan).toMatchObject({ threadIds: [immediate.threadId], spentUsd: 0.02 });
+      expect(ledger.activeLeases(scan.id)).toEqual([]);
+    } finally { ledger.close(); }
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
@@ -123,6 +135,16 @@ describe("bounded committed-source scan", () => {
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "failed", costUsd: null, costKnown: false, sourceReview: { runner: "pi", reviewed: 0 } });
     expect(retainedScanSnapshot(report.threadId, dbPath)).toMatchObject({ scanStatus: "failed" });
+    const reservation = report.sourceReview.reservation;
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      expect(ledger.activeLeases(reservation.scanId)).toEqual([expect.objectContaining({
+        budgetShareUsd: reservation.reservedUsd, pinnedRunId: report.threadId,
+      })]);
+    } finally { ledger.close(); }
+    await runScan(dir, options({ dbPath, prepass: "off", batches: "auto", resume: reservation.scanId }), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("Resume would replay a paid request"));
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
     expect(f.client.request).not.toHaveBeenCalled();
   });
 

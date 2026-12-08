@@ -306,7 +306,7 @@ export class CoverageLedger {
     if (typeof row?.["summary"] !== "string") return undefined;
     try {
       const summary = JSON.parse(row["summary"]);
-      if (summary?.source === "pi-committed-batch") return summary.receipt;
+      if (summary?.source === "pi-committed-batch" || summary?.source === "pi-committed-review") return summary.receipt;
     } catch { /* An unreadable receipt leaves its authorization held. */ }
     return undefined;
   }

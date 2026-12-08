@@ -177,7 +177,7 @@ export interface CommittedPolicyVerdict {
   line?: number;
 }
 
-export interface CommittedSourceReview { runner: "pi"; head: string; base?: string; files: number; reviewed: number; contextFiles?: readonly string[]; repositoryContext?: "threat-model" | "with-overview"; policyVerdicts?: readonly CommittedPolicyVerdict[]; prepass?: { tools: readonly string[]; leads: number } }
+export interface CommittedSourceReview { reservation?: { scanId: string; reservedUsd: number }; runner: "pi"; head: string; base?: string; files: number; reviewed: number; contextFiles?: readonly string[]; repositoryContext?: "threat-model" | "with-overview"; policyVerdicts?: readonly CommittedPolicyVerdict[]; prepass?: { tools: readonly string[]; leads: number } }
 
 export interface ScanReport extends ScanPlanExecution {
   sourceReview?: CommittedSourceReview;

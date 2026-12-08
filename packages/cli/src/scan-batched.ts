@@ -100,6 +100,8 @@ export function shouldBatch(inventory: Inventory, batchSize: number): boolean {
   return inventory.summary.entryPoints > batchSize || inventory.summary.sourceFiles > AUTO_BATCH_FILES;
 }
 
+export const STANDALONE_PI_REVIEW_KEY = "standalone-pi-review-v1";
+
 /** The plan for a batched scan, or undefined when the scan runs as one thread as before. Throws UsageError on a bad resume. */
 export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | undefined> {
   const ownersOf = ownersOfFile(input.codeowners);
@@ -124,6 +126,12 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       const scan = wanted === "latest" || wanted === "" ? ledger.latestScan(input.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
       if (!scan) throw new UsageError(wanted === "latest" || wanted === "" ? `No batched scan of ${input.folder} to resume. Run \`0security scan\` on it first.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}; a thread id of one of its batches also works. List what a folder has with \`0security scan <folder> --coverage\`.`);
       if (scan.folder !== input.folder) throw new UsageError(`Scan ${scan.id} was of ${scan.folder}, not ${input.folder}.`);
+      if (scan.attachedSelectionKey === STANDALONE_PI_REVIEW_KEY) {
+        const coordinator = new LedgerCoordinator(ledger);
+        for (const lease of ledger.activeLeases(scan.id)) coordinator.reconcilePinnedSource(lease.leaseId);
+        if (ledger.activeLeases(scan.id).length) throw new UsageError(`Scan ${scan.id} still has an unresolved usage receipt. Resume would replay a paid request.`);
+        throw new UsageError(`Scan ${scan.id} was a standalone Pi review. Use findings export --scan ${scan.id} to read its saved report.`);
+      }
       if (input.scope && scan.executionMode !== "pinned-source") throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
       if (scan.executionMode === "pinned-source" && (scan.attachedSelectionKey !== input.pinnedSettingsKey || scan.gitBase !== input.pinnedBase || !input.pinnedSource)) {
         throw new UsageError("Resume requires the original committed-source review settings.");
