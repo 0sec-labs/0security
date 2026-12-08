@@ -223,7 +223,7 @@ export const defaultScanDeps: ScanDeps = {
 };
 
 export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
-  budget: string; diff?: string; onlyFiles?: string; prepass?: string; prepassTimeout?: string; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
+  budget: string; diff?: string; onlyFiles?: string; prepass?: string; prepassTimeout?: string; useEngineRules?: boolean; scanner?: string[]; rules?: string[]; format: string; output?: string; timeout?: string; failOn?: string; model?: string; skill: string; passes: string;
   provider?: string; reasoning?: string;
   codeowners?: string;
   businessContext?: string; repository?: string;
@@ -367,7 +367,7 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
   throw new Error("Could not start a console within 30s. Start one with `0security --headless` and run the scan again.");
 }
 
-export interface PassContext { remoteOnly?: boolean; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
+export interface PassContext { remoteOnly?: boolean; engineRulesDigest?: string; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
 /** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
 function measuredTokens(results: readonly PassResult[]): number | undefined {
   if (!results.length) return undefined;
@@ -923,6 +923,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Opt in to the executed PoC: the flag or the setting becomes ZERO_POC_IMAGE, which the console this scan starts inherits.
     const pocImage = applyPocImage(options.pocImage, loadSettings().executedPocImage);
     if (pocImage) deps.err("Executed PoC is on: high and critical findings get their proof of concept run in a container with the network off.");
+    if (options.useEngineRules && !remoteWorkspacePath(target, options)) throw new UsageError("--use-engine-rules is for an engine-only checkout.");
     const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport, runBatchedScan); return; }
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
     // The operator's tier map decides budget, batches and skill unless a flag was typed, and may skip the scan.
@@ -1138,6 +1139,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--diff <ref>", "Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing")
     .option("--only-files <list>", "Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume")
     .option("--prepass-timeout <seconds>", "Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan")
+    .option("--use-engine-rules", "Use the engine operator’s configured rule pack with an explicit Semgrep or OpenGrep scanner on an engine-only checkout")
     .option("--prepass <mode>", "auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them", "auto")
     .option("--scanner <id>", `Scanner for the pre-pass (${SCANNERS.map(scanner => scanner.id).join(", ")}); nuclei is only for --target-url; repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted`, (value: string, previous: string[] = []) => [...previous, value])
     .option("--target-url <url>", "With --scanner nuclei: test this running app with Nuclei, which you installed. Needs --scope-file or --acknowledge-host. 0 sends no request itself; link-local and cloud metadata addresses are always refused")

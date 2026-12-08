@@ -1,3 +1,5 @@
+import { engineRulesDigest } from "../remote-batch-plan.js";
+import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
 import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
@@ -32,6 +34,7 @@ const requestSchema = z.object({
   remoteBatch: z.literal(true).optional(),
   remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
+  engineRules: z.union([z.literal(true), engineRulesDigest]).optional(),
   remoteScanners: z.array(z.string().refine(id => SCANNERS.some(scanner => scanner.id === id))).min(1).max(SCANNERS.length)
     .refine(ids => new Set(ids).size === ids.length).optional(),
   scannerLeads: z.object({
@@ -56,6 +59,7 @@ const requestSchema = z.object({
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
+  .refine(input => !input.engineRules || (input.remoteScanners && (input.remoteWorkspace ? input.engineRules === true : input.remoteBatch && typeof input.engineRules === "string")), "Engine rule packs require an engine-owned prepass")
   .refine(input => !input.remoteScanners || (input.remotePrepass && (input.remoteWorkspace || input.remoteBatch)), "Explicit scanners require an engine-owned prepass")
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
@@ -69,9 +73,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners) {
-    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined });
-    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners };
+  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
+    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
+    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
@@ -107,6 +111,7 @@ interface ReviewAdmission {
   sourceReviewCostCapUsd?: number;
   sourceReviewWorkspace?: string;
   sourceReviewScanners?: readonly string[];
+  sourceReviewRules?: readonly string[];
 }
 
 function assertReviewWorkspace(workspace: string, root: string | undefined): void {
@@ -125,6 +130,12 @@ export function assertRemoteReviewPolicy(workspacePath: string, options: ReviewA
   if (centralPolicyRequested(process.env) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
     throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
   }
+}
+
+export function configuredEngineRulesDigest(rules: readonly string[] | undefined): string {
+  const packs = rules?.length ? rulePackDigests(rules) : undefined;
+  if (!packs?.length) throw new ConsoleGatewayError("This engine has no readable custom rule pack configured.", 403);
+  return createHash("sha256").update(JSON.stringify(packs)).digest("hex");
 }
 
 export async function prepareConsoleSourceReview(
@@ -232,7 +243,24 @@ export async function prepareConsoleSourceReview(
   const context = boundedSteeringContext([...(request.context ?? []), ...repositoryFiles]);
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
   if (request.scannerLeads?.leads.some(lead => lead.line > (lines.get(lead.path) ?? 0))) throw notReady();
-  const prepass = request.remotePrepass ? await runPinnedPrepass(source, options.signal, request.remoteScanners) : request.scannerLeads;
+  const rules = request.engineRules ? [...(options.sourceReviewRules ?? [])] : [];
+  const rulesDigest = request.engineRules ? configuredEngineRulesDigest(rules) : undefined;
+  if (rulesDigest) {
+    if (typeof request.engineRules === "string" && request.engineRules !== rulesDigest) {
+      throw new ConsoleGatewayError("The engine custom rules changed since this batch was planned.", 403);
+    }
+    try { checkRulesScanners(request.remoteScanners, "auto"); }
+    catch { throw new ConsoleGatewayError("Select Semgrep or OpenGrep to use the engine's custom rule pack.", 403); }
+  }
+  const prepass = request.remotePrepass
+    ? await runPinnedPrepass(source, options.signal, request.remoteScanners, rules).catch(error => {
+      if (!rulesDigest || options.signal?.aborted) throw error;
+      throw new ConsoleGatewayError("The engine could not run its configured custom rule pack.", 403);
+    })
+    : request.scannerLeads;
+  if (rulesDigest && configuredEngineRulesDigest(rules) !== rulesDigest) {
+    throw new ConsoleGatewayError("The engine custom rules changed during the prepass.", 403);
+  }
   if (request.remoteScanners && JSON.stringify(prepass?.tools) !== JSON.stringify(request.remoteScanners)) {
     throw new ConsoleGatewayError("The selected engine could not run every requested static scanner.", 403);
   }

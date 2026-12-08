@@ -190,6 +190,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--diff <ref>` | — | Review only the files that differ from this git ref (for example origin/main), and what they connect to; an empty diff scans nothing |
 | `--only-files <list>` | — | Review only the files named in this list (one path per line, relative to the folder) and what they connect to, like --diff but without git. Read from your own file, never from the scanned folder; cannot be combined with --diff or --resume |
 | `--prepass-timeout <seconds>` | — | Longest each pattern scanner may run before it is stopped and skipped (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS sets it too). --timeout limits the whole scan |
+| `--use-engine-rules` | — | Use the engine operator’s configured rule pack with an explicit Semgrep or OpenGrep scanner on an engine-only checkout |
 | `--prepass <mode>` | `auto` | auto runs the pattern scanners first when they are installed and gives their hits to the scan as leads; off skips them |
 | `--scanner <id>` | — | Scanner for the pre-pass (foxguard, semgrep, opengrep, gitleaks, trivy, osv-scanner, checkov); nuclei is only for --target-url; repeat or separate with commas to use several (default: foxguard). gitleaks, trivy and osv-scanner must be installed; secret values are redacted |
 | `--target-url <url>` | — | With --scanner nuclei: test this running app with Nuclei, which you installed. Needs --scope-file or --acknowledge-host. 0 sends no request itself; link-local and cloud metadata addresses are always refused |
@@ -397,7 +398,7 @@ rules:
 
 A hit from your rules is a lead like any other. The scan checks it against the code and records it only when it is real. A finding at the rule's lines gets `ruleSource: "custom"` in JSON and in the SARIF properties, and its description names the rule id. Semgrep prefixes the id with the rule file's folder.
 
-When a local Pi review runs in batches, resume requires the original scanner settings and rule pack contents. If you change the rules, start a new scan.
+For a checkout that exists only on an attached engine, configure the pack with `0security web --engine-rules` and allow its scanner with `--engine-scanners`. Request the configured pack with `0security scan --scanner semgrep --use-engine-rules`. Batched Pi reviews require the original scanner settings and rule pack contents on resume. Start a new scan after changing the rules.
 
 0 never looks for rules in the scanned folder. A `.semgrep` folder there is ignored unless you name it with `--rules`. See [Add your own rules](/ci/#add-your-own-rules) for CI.
 
@@ -645,6 +646,7 @@ Open the local browser workspace for threads and findings.
 | `--engine-workspace <path>` | — | Engine-owned authorized workspace for persistent workflow calls |
 | `--engine-allow-apply` | — | Admit explicitly approved patch application in persistent workflow calls |
 | `--engine-time-cap <ms>` | — | Server workflow deadline ceiling (default 600000 ms) |
+| `--engine-rules <paths...>` | — | Operator-managed Semgrep or OpenGrep rule files or folders for engine-owned reviews |
 | `--engine-scanners <ids>` | — | Static scanners callers may explicitly select for engine-owned reviews, comma-separated (default foxguard) |
 | `--engine-cost-cap <usd>` | — | Server workflow estimated cost ceiling (default $5) |
 | `--server-mode` | — | Serve the console to a network behind a TLS proxy: requires sign-in, an allowed-host list and a single node (off by default) |

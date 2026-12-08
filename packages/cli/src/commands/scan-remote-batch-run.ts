@@ -37,9 +37,10 @@ export async function runRemoteWorkspaceBatches(input: {
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   const route = `/api/console/sessions/${sessionId}`;
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, {
-    version: 1, batchSize, mode: forced ? "on" : "auto", ...(paths ? { files: paths } : {}), ...(diff ? { diff } : {}),
+    version: 1, batchSize, mode: forced ? "on" : "auto", ...(paths ? { files: paths } : {}), ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
   }));
   if (plan.mode === "single") return false;
+  if (Boolean(plan.engineRulesDigest) !== Boolean(options.useEngineRules)) throw new UsageError("The engine batch plan did not bind the requested custom rule pack.");
   if (Boolean(plan.base) !== Boolean(diff)) throw new UsageError("The engine batch plan did not pin the requested diff.");
   if (options.prepass !== "off" && (!await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)
       || !await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY))) {
@@ -77,7 +78,7 @@ export async function runRemoteWorkspaceBatches(input: {
       ? createHash("sha256").update(JSON.stringify(policies.length ? [context, Boolean(options.repoContext), options.overview !== false, policies] : [context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
       : undefined;
     const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
-    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off", ...(paths ? [[...paths].sort()] : []), ...(diff ? [diff.pr] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(options.scanner?.length ? [{ scanners: parseScannerList(options.scanner) }] : [])])).digest("hex");
+    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off", ...(paths ? [[...paths].sort()] : []), ...(diff ? [diff.pr] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(options.scanner?.length ? [{ scanners: parseScannerList(options.scanner) }] : []), ...(plan.engineRulesDigest ? [{ engineRulesDigest: plan.engineRulesDigest }] : [])])).digest("hex");
     const key = `${previousKey}:settings-v2:${runtimeKey}`;
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
@@ -90,7 +91,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
-      remoteOnly: true, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined }, extras: {},
+      remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined }, extras: {},
       steering: { context, policies }, openClient: async () => client, budget, total: 1,
       deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, interrupt,
       scopeFiles: [...new Set(ledger.units(scan.id).flatMap(unit => unit.files ?? [unit.path]))],

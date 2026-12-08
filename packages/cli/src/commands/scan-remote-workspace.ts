@@ -1,3 +1,5 @@
+import { ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
+import { checkRulesScanners } from "../scan-rules.js";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { homeStateDir, parseScannerList } from "@0/engine/shared";
@@ -46,6 +48,10 @@ export async function scanRemoteWorkspace(
   target: string, options: ScanOptions, deps: ScanDeps, model: { model?: string }, writeReport: ReportWriter, batchRunner: RemoteBatchRunner,
 ): Promise<void> {
   assertSupported(options);
+  if (options.useEngineRules) {
+    try { checkRulesScanners(options.scanner, options.prepass); }
+    catch (error) { throw new UsageError(error instanceof Error ? error.message : String(error)); }
+  }
   if (options.diff && options.onlyFiles !== undefined) throw new UsageError("--only-files and --diff both limit the scan to some files; use one.");
   const paths = options.onlyFiles === undefined ? undefined : readOnlyFiles(options.onlyFiles);
   if (paths?.some(path => path.length > 256)) {
@@ -70,6 +76,7 @@ export async function scanRemoteWorkspace(
     if (repositoryContext) deps.err("Repository context comes from the reviewed commit. Changes under review can modify it. Use --context to supply a trusted copy.");
     const prepass = options.prepass !== "off";
     const remoteScanners = prepass && options.scanner?.length ? parseScannerList(options.scanner) : undefined;
+    if (options.useEngineRules && !await client.supportsCapability?.(ENGINE_RULES_CAPABILITY)) throw new UsageError("The selected engine lacks custom rule pack support.");
     if (remoteScanners && !await client.supportsCapability?.(REMOTE_SCANNERS_CAPABILITY)) {
       throw new UsageError("The selected engine does not support explicit static scanners.");
     }
@@ -85,7 +92,7 @@ export async function scanRemoteWorkspace(
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
     if (await runRemoteWorkspaceBatches({ target, paths, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, context, policies });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;

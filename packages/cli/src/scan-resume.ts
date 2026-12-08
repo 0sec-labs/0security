@@ -55,7 +55,7 @@ export function shellQuote(value: string): string {
 
 export function attachedResumeArgs(options: {
   reasoning?: string; onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
-  computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; scanner?: string[]; rules?: string[]; prepassTimeout?: string; repoIgnores?: boolean; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean;
+  computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; scanner?: string[]; useEngineRules?: boolean; rules?: string[]; prepassTimeout?: string; repoIgnores?: boolean; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean;
 }, pinned = false): string {
   if (!pinned && !options.computer && !options.engineUrl) return "";
   const entries = [
@@ -68,6 +68,7 @@ export function attachedResumeArgs(options: {
   for (const [flag, paths] of files) for (const path of paths ?? []) entries.push([flag, path]);
   return entries.flatMap(([flag, value]) => value ? [` ${flag} ${shellQuote(value)}`] : []).join("")
     + (options.serveLedger && !options.workers ? " --serve-ledger" : "")
+    + (options.useEngineRules ? " --use-engine-rules" : "")
     + (options.repoIgnores ? " --repo-ignores" : "")
     + (options.repoContext ? " --repo-context" : "") + (options.overview === false ? " --no-overview" : "");
 }

@@ -292,8 +292,9 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = vi.fn(async () => { throw new Error("No local checkout"); });
     Object.assign(f.client, { attachedEngineId: async () => "remote-plan-engine",
-      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1"].includes(id) });
-    const plan = { mode: "batched", head, summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
+      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1"].includes(id) });
+    const rulesDigest = "a".repeat(64);
+    const plan = { mode: "batched", head, ...(explicitScanner ? { engineRulesDigest: rulesDigest } : {}), summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
     })) };
     let sessions = 0;
@@ -304,11 +305,12 @@ describe("bounded committed-source scan", () => {
       const id = path.split("/")[4]!;
       if (method === "PATCH" || path.endsWith("/delete")) return { session: { id } };
       if (path.endsWith("/batch-plan")) {
+        if (explicitScanner) expect(body).toMatchObject({ engineRules: true });
         if (scoped) expect(body).toMatchObject({ files: ["a.ts", "b.ts"] });
         return { plan } as never;
       }
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
-      expect(selection).toMatchObject({ head, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["foxguard"] } : {}) });
+      expect(selection).toMatchObject({ head, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["semgrep"], engineRules: rulesDigest } : {}) });
       if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
       if (path.endsWith("/start")) {
         const reportId = `0548c530-383d-4c4d-9875-${id.slice(7).padStart(12, "0")}`;
@@ -320,11 +322,11 @@ describe("bounded committed-source scan", () => {
     });
     f.deps.loadReport = vi.fn(async (_client, id) => {
       expect(reports.has(id)).toBe(true);
-      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["foxguard"], leads: 0 } } : {}) } } as never;
+      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["semgrep"], leads: 0 } } : {}) } } as never;
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
-    const config = { computer: "attached", dbPath, batchSize: "1", ...(explicitScanner ? { scanner: ["foxguard"] } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
+    const config = { computer: "attached", dbPath, batchSize: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });

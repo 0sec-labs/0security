@@ -5,7 +5,7 @@ import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, resolvePinnedSourceDiff } fro
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput } from "../remote-batch-plan.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { assertRemoteReviewPolicy } from "./console-source-review.js";
+import { assertRemoteReviewPolicy, configuredEngineRulesDigest } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
 export async function planConsoleSourceBatches(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions) {
@@ -40,7 +40,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (head !== await cleanPinnedHead(workspacePath) || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
-  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(inventory.summary), batches });
+  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(inventory.summary), batches, ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
   if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
   return plan.data;
 }

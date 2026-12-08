@@ -39,6 +39,7 @@ export interface ConsoleGatewayOptions {
   sourceReviewCostCapUsd?: number;
   sourceReviewWorkspace?: string;
   sourceReviewScanners?: readonly string[];
+  sourceReviewRules?: readonly string[];
   skillDiscoveryOptions?: (workspaceRoot: string) => AgentSkillDiscoveryOptions;
   skillAuthoring?: (author: ConsoleMessageAuthor | undefined, workspaceRoot: string) => NonNullable<ConsoleSessionConfig["skillAuthoring"]>;
 }

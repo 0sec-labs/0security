@@ -14,7 +14,7 @@ import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
 import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
-import { preflightConsoleSourceReview } from "./console-source-review.js";
+import { configuredEngineRulesDigest, preflightConsoleSourceReview } from "./console-source-review.js";
 
 vi.mock("../console-execution.js", () => ({ consoleExecutionProfile: () => "local" }));
 
@@ -402,6 +402,25 @@ describe("durable server-owned bounded source review", () => {
       ...scannerLeads, leads: [{ ...lead, rule: "changed" }],
     } })).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("binds configured engine rules to the batch and refuses changes before inference", async () => {
+    const { managed, request, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    host.options.sourceReviewScanners = ["semgrep"];
+    const rules = join(dirname(host.options.dbPath!), "rules.yml");
+    writeFileSync(rules, "rules: []\n");
+    host.options.sourceReviewRules = [rules];
+    const digest = configuredEngineRulesDigest([rules]);
+    const scanner = vi.spyOn(prepass, "runPrePass").mockResolvedValue({ tools: ["semgrep"], total: 0, leads: [] });
+    const input = { ...request, remoteBatch: true, remotePrepass: true, remoteScanners: ["semgrep"], engineRules: digest };
+    await expect(preflightConsoleSourceReview(managed, input, host.options)).resolves.toMatchObject({ files: 1 });
+    expect(scanner).toHaveBeenCalledWith(expect.any(String), ["semgrep"], [rules], expect.any(Object));
+    writeFileSync(rules, "rules: [] # updated\n");
+    await expect(startConsoleSourceReview(host, managed, input)).resolves.toMatchObject({ state: "blocked" });
+    expect(scanner).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("rejects an engine-side scanner choice the operator did not allow", async () => {
