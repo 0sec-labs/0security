@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PROVIDER_MODELS } from "./providers/provider-detect.js";
-import { estimateCost, hasKnownPricing } from "../shared/pricing.js";
+import { DEFAULT_PROVIDER_MODELS } from "./provider-detect.js";
+import { estimateCost, hasKnownPricing } from "../../shared/pricing.js";
 
 // A default model with no price makes the per-run cost ceiling unenforceable, so every default we
 // ship for a metered provider must resolve to a price.
@@ -19,7 +19,7 @@ describe("default models are priced", () => {
 
 describe("Amazon Bedrock ids are priced as the wrapped model", () => {
   it("maps geography, vendor, date and version wrappers", async () => {
-    const { bedrockPriceKey, getRates } = await import("../shared/pricing.js");
+    const { bedrockPriceKey, getRates } = await import("../../shared/pricing.js");
     expect(bedrockPriceKey("global.anthropic.claude-sonnet-4-5-20250929-v1:0")).toBe("claude-sonnet-4-5");
     expect(bedrockPriceKey("anthropic.claude-haiku-4-5-20251001-v1:0")).toBe("claude-haiku-4-5");
     expect(bedrockPriceKey("eu.amazon.nova-pro-v1:0")).toBe("nova-pro");
