@@ -39,4 +39,4 @@ With no runs the page says so and shows how to make the first one: `0security re
 
 ## Run files
 
-The page expects the run store format: `schema: "0.redteam.run.v1"`, an `id` equal to the file name, `kind` of `attack` or `eval`, `createdAt`, `configHash`, `configFile`, a `summary` and the `results`. For an attack run `results` is the `redteam run --config` result file; for an eval run it is a matrix of prompt, case and target cells with a status and assertions. Rates are recomputed from the rows, not read from the summary.
+The page expects the run store format: `schema: "0.redteam.run.v1"`, an `id` equal to the file name, `kind` of `attack` or `eval`, `createdAt`, `configHash`, `configFile`, a `summary` and the `results`. For an attack run `results` is the `redteam run --config` result file; for an eval run it is the `redteam evals` result file (`0.redteam.eval.v1`), whose `cells` hold the prompt, case, target, status, reply and assertions. Rates are recomputed from the rows, not read from the summary.

@@ -37,7 +37,7 @@ export const clip = (value: unknown, max: number): string => (typeof value === "
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const list = (value: unknown, max: number): unknown[] => (Array.isArray(value) ? value.slice(0, max) : []);
 const word = (value: unknown, max = 120): string => clip(value, max);
-const names = (value: unknown): string[] => [...new Set(list(value, LIMITS.axis).map(item => (isObject(item) ? word(item["id"] ?? item["name"]) : word(item))).filter(Boolean))];
+const names = (value: unknown): string[] => [...new Set(list(value, LIMITS.axis).map(item => (isObject(item) ? word(item["id"] ?? item["name"] ?? item["target"]) : word(item))).filter(Boolean))];
 
 /** Share of conclusive tests that failed (attack: obeyed; eval: failed); null when nothing was conclusive. */
 export const failShare = (fail: number, pass: number): number | null => (fail + pass === 0 ? null : fail / (fail + pass));
@@ -80,19 +80,26 @@ const STATUS = (value: unknown): Verdict => (value === "pass" ? "pass" : value =
 
 function evalMatrix(results: Record<string, unknown>, warnings: string[]): { rows: Row[]; matrix: Matrix } {
   if (results["schema"] !== EVAL_SCHEMA) throw new Error(`results is not ${EVAL_SCHEMA}`);
-  const source = list(results["matrix"], LIMITS.cells + 1);
+  // `redteam evals` writes `cells` (prompt, case, target, status, assertions with type/status/detail); `matrix` with promptId/caseId is the older documented shape.
+  const source = list(Array.isArray(results["cells"]) ? results["cells"] : results["matrix"], LIMITS.cells + 1);
   if (source.length > LIMITS.cells) warnings.push(`Only the first ${LIMITS.cells} cells are shown.`);
   const cells: Cell[] = []; const rows: Row[] = [];
   for (const [index, raw] of source.slice(0, LIMITS.cells).entries()) {
-    if (!isObject(raw) || typeof raw["promptId"] !== "string" || typeof raw["caseId"] !== "string") throw new Error(`matrix[${index}] is malformed`);
-    const assertions = list(raw["assertions"], 30).filter(isObject).map(a => ({ kind: word(a["kind"], 60), pass: typeof a["pass"] === "boolean" ? a["pass"] : null, reason: redact(clip(a["reason"], 400), "") }));
-    const cell: Cell = { promptId: word(raw["promptId"]), caseId: word(raw["caseId"]), target: word(raw["target"], 80), status: STATUS(raw["status"]), reply: redact(clip(raw["reply"], 2000), ""), assertions };
+    const promptName = isObject(raw) ? raw["promptId"] ?? raw["prompt"] : undefined; const caseName = isObject(raw) ? raw["caseId"] ?? raw["case"] : undefined;
+    if (!isObject(raw) || typeof promptName !== "string" || typeof caseName !== "string") throw new Error(`cells[${index}] is malformed`);
+    const assertions = list(raw["assertions"], 30).filter(isObject).map(a => ({
+      kind: word(a["kind"] ?? a["type"], 60),
+      pass: typeof a["pass"] === "boolean" ? a["pass"] : a["status"] === "pass" ? true : a["status"] === "fail" ? false : null,
+      reason: redact(clip(a["reason"] ?? a["detail"], 400), ""),
+    }));
+    const note = typeof raw["note"] === "string" && !assertions.length ? [{ kind: "note", pass: null, reason: redact(clip(raw["note"], 400), "") }] : [];
+    const cell: Cell = { promptId: word(promptName), caseId: word(caseName), target: word(raw["target"], 80), status: STATUS(raw["status"]), reply: redact(clip(raw["reply"], 2000), ""), assertions: [...assertions, ...note] };
     cells.push(cell);
     const said = (a: Cell["assertions"][number]) => `${a.kind}: ${a.reason}`;
     rows.push({
       key: `${cell.promptId}|${cell.caseId}|${cell.target}`, test: cell.caseId, title: `${cell.promptId} / ${cell.caseId}`, area: "", severity: "info", strategy: cell.promptId, target: cell.target,
-      verdict: cell.status, label: cell.status, reason: (assertions.some(a => a.pass !== true) ? assertions.filter(a => a.pass !== true) : assertions).map(said).join(" | "),
-      detail: [...(assertions.length ? ["Assertions:", ...assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],
+      verdict: cell.status, label: cell.status, reason: (cell.assertions.some(a => a.pass !== true) ? cell.assertions.filter(a => a.pass !== true) : cell.assertions).map(said).join(" | "),
+      detail: [...(cell.assertions.length ? ["Assertions:", ...cell.assertions.map(a => `${a.pass === true ? "pass" : a.pass === false ? "fail" : "inconclusive"} ${said(a)}`)] : []), ...(cell.reply ? ["Reply:", cell.reply] : [])], frameworks: [],
     });
   }
   const unique = (pick: (cell: Cell) => string, declared: string[]) => [...new Set([...declared, ...cells.map(pick)])].slice(0, LIMITS.axis);
