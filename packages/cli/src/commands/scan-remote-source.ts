@@ -9,7 +9,14 @@ type SourceSelection = { head: string; base?: string; paths: readonly string[] }
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
 export const REMOTE_PREPASS_CAPABILITY = "source-review-remote-prepass-v1";
+const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 type RemoteDiff = { ref: string; pr: boolean };
+interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean }
+
+export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
+  if (selection.diff) return REMOTE_DIFF_CAPABILITY;
+  return selection.paths ? REMOTE_FILES_CAPABILITY : REMOTE_WORKSPACE_CAPABILITY;
+}
 const sourceStatus = z.object({
   version: z.literal(1),
   state: z.enum(["ineligible", "running", "complete", "unresolved", "blocked", "empty"]),
@@ -60,9 +67,9 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace?: { diff?: RemoteDiff; prepass?: boolean },
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace?: RemoteWorkspaceSelection,
 ): Promise<PassResult | undefined> {
-  if (!await client.supportsCapability?.(remoteWorkspace?.diff ? REMOTE_DIFF_CAPABILITY : remoteWorkspace ? REMOTE_WORKSPACE_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
+  if (!await client.supportsCapability?.(remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
@@ -76,7 +83,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -127,6 +134,7 @@ export async function tryAttachedSourceReview(
   const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
+    && (!remoteWorkspace?.paths || (state.files === remoteWorkspace.paths.length && receipt.base === undefined))
     && (!remoteWorkspace?.prepass || receipt.prepass !== undefined)
     && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))
     && (!selection || (state.head === selection.head && state.files === selection.paths.length && receipt.base === selection.base))

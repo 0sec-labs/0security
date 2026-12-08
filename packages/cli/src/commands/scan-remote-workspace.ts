@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 import { homeStateDir } from "@0/engine/shared";
 import { z } from "zod";
+import { readOnlyFiles } from "../inventory-options.js";
+import { MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
 import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
 import { trapInterrupts } from "../scan-interrupt.js";
 import { scanTimeout } from "../scan-timeout.js";
@@ -9,7 +11,7 @@ import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_DIFF_CAPABILITY, REMOTE_PREPASS_CAPABILITY, REMOTE_WORKSPACE_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -28,7 +30,7 @@ function assertSupported(options: ScanOptions): void {
       || (options.batches !== undefined && options.batches !== "auto")
       || (options.batchSize !== undefined && Number(options.batchSize) !== DEFAULT_BATCH_SIZE)
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
-      || options.onlyFiles || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
+      || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
       || options.businessContext || options.repository || options.repoContext || options.context?.length || options.policy?.length || options.orgPolicy?.length
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
@@ -42,13 +44,18 @@ export async function scanRemoteWorkspace(
   target: string, options: ScanOptions, deps: ScanDeps, model: { model?: string }, writeReport: ReportWriter,
 ): Promise<void> {
   assertSupported(options);
+  if (options.diff && options.onlyFiles !== undefined) throw new UsageError("--only-files and --diff both limit the scan to some files; use one.");
+  const paths = options.onlyFiles === undefined ? undefined : readOnlyFiles(options.onlyFiles);
+  if (paths && (paths.length > MAX_PINNED_SOURCE_FILES || paths.some(path => path.length > 256))) {
+    throw new UsageError(`A bounded remote-only file list can name at most ${MAX_PINNED_SOURCE_FILES} files, with paths up to 256 characters.`);
+  }
   const interrupt = trapInterrupts();
   const client = await deps.open(options).catch(error => { interrupt.dispose(); throw error; });
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
   try {
     const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
-    if (!await client.supportsCapability?.(diff ? REMOTE_DIFF_CAPABILITY : REMOTE_WORKSPACE_CAPABILITY)) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
+    if (!await client.supportsCapability?.(remoteWorkspaceCapability({ diff, paths }))) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
     const prepass = options.prepass !== "off";
     if (prepass && !await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)) {
       throw new UsageError("The selected engine cannot run the remote prepass. Update the engine to use the default prepass, or pass --prepass off.");
@@ -58,7 +65,7 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, undefined, { diff, prepass });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, undefined, { diff, paths, prepass });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;

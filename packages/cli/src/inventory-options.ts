@@ -42,6 +42,17 @@ export function checkMatchers(folder: string, flags: MatcherFlags, err: (text: s
 /** The most files `--only-files` takes: a list is a hand-made scope, not a way to name a whole repository. */
 const MAX_ONLY_FILES = 5000;
 
+export function readOnlyFiles(list: string): string[] {
+  let text: string;
+  try { text = readFileSync(list, "utf8"); } catch { throw new UsageError(`--only-files ${list}: the list cannot be read.`); }
+  const files = [...new Set(text.split("\n").map(line => line.trim().replace(/^\.\//, "")).filter(line => line && !line.startsWith("#")))];
+  if (!files.length) throw new UsageError(`--only-files ${list}: the list names no file.`);
+  if (files.length > MAX_ONLY_FILES) throw new UsageError(`--only-files takes at most ${MAX_ONLY_FILES} files.`);
+  const bad = files.find(file => file.startsWith("/") || file.includes("\\") || file.split("/").includes(".."));
+  if (bad) throw new UsageError(`--only-files: '${bad}' is not a path inside the folder (use paths relative to it, with forward slashes).`);
+  return files;
+}
+
 /**
  * The files a scan is limited to: the ones that differ from `--diff <ref>`, or the ones `--only-files <list>` names (one
  * path per line relative to the folder, blank lines and `#` lines ignored). Undefined when neither is given.
@@ -50,14 +61,7 @@ const MAX_ONLY_FILES = 5000;
 export async function scanScope(folder: string, label: string, options: { diff?: string | undefined; onlyFiles?: string | undefined }, diffFiles: (folder: string, ref: string) => Promise<string[]>): Promise<string[] | undefined> {
   if (options.onlyFiles !== undefined) {
     if (options.diff) throw new UsageError("--only-files and --diff both limit the scan to some files; use one.");
-    let text: string;
-    try { text = readFileSync(options.onlyFiles, "utf8"); } catch { throw new UsageError(`--only-files ${options.onlyFiles}: the list cannot be read.`); }
-    const files = [...new Set(text.split("\n").map(line => line.trim().replace(/^\.\//, "")).filter(line => line && !line.startsWith("#")))];
-    if (!files.length) throw new UsageError(`--only-files ${options.onlyFiles}: the list names no file.`);
-    if (files.length > MAX_ONLY_FILES) throw new UsageError(`--only-files takes at most ${MAX_ONLY_FILES} files.`);
-    const bad = files.find(file => file.startsWith("/") || file.includes("\\") || file.split("/").includes(".."));
-    if (bad) throw new UsageError(`--only-files: '${bad}' is not a path inside the folder (use paths relative to it, with forward slashes).`);
-    return files;
+    return readOnlyFiles(options.onlyFiles);
   }
   if (!options.diff) return undefined;
   try { return await diffFiles(folder, options.diff); }

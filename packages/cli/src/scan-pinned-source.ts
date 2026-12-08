@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { untrustedGitConfig } from "@0/engine";
 
 const exec = promisify(execFile);
-const MAX_FILES = 40;
+export const MAX_PINNED_SOURCE_FILES = 40;
 const MAX_BYTES = 64 * 1024;
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
@@ -57,7 +57,7 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string): Prom
 export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);
   const ignored = new Set(options.ignoredWorktreePaths);
-  if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_FILES || wanted.size !== paths.length
+  if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_PINNED_SOURCE_FILES || wanted.size !== paths.length
     || paths.some(path => !path || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path) || path.split("/").some(segment => !segment || segment === "." || segment === ".."))) return;
   try {
     const { run, resolve } = pinnedGit(folder);

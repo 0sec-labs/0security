@@ -313,6 +313,32 @@ describe("durable server-owned bounded source review", () => {
     expect(scanner).toHaveBeenCalledOnce();
   });
 
+  it("pins the exact remote file list and refuses an altered selection for the same session", async () => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    writeFileSync(join(workspacePath, "other.ts"), "export const outsideSelection = true;\n");
+    git("add", "other.ts");
+    git("commit", "-m", "more source");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const request = { version: 1, remoteWorkspace: true, remoteFiles: ["review.ts"] };
+    await expect(startConsoleSourceReview(host, managed, { ...request, remoteFiles: ["../outside.ts"] })).rejects.toMatchObject({ statusCode: 400 });
+    expect(await startConsoleSourceReview(host, managed, { ...request, remoteFiles: ["review.ts", "missing.ts"] }))
+      .toMatchObject({ state: "blocked" });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, files: 1 });
+    await managed.turn;
+    const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    expect(JSON.stringify(body.input)).toContain("retentionDays");
+    expect(JSON.stringify(body.input)).not.toContain("outsideSelection");
+    const restored = { ...managed, id: "restored", savedId: managed.id };
+    expect(await startConsoleSourceReview(host, restored, request)).toMatchObject({ state: "complete", head, opened: 1 });
+    await expect(startConsoleSourceReview(host, restored, { ...request, remoteFiles: ["other.ts"] }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("returns an empty diff without sending a provider request", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();
