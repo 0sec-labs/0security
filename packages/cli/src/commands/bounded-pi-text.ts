@@ -13,6 +13,13 @@ export interface BoundedPiTextOutcome {
   provider?: string;
 }
 
+/** Only these tested wire combinations are eligible for metered bounded requests. */
+export function supportsBoundedPiOutputCap(provider: string | undefined, wire: string | undefined): boolean {
+  return !(provider === "azure" && wire !== "responses")
+    && !(provider === "xai" && wire === "responses")
+    && !(provider === "deepseek" && wire === "anthropic_messages");
+}
+
 export async function runBoundedPiText(input: {
   model: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
   system: string; prompt: string; label: string; maxOutputTokens: number;
@@ -31,12 +38,12 @@ export async function runBoundedPiText(input: {
   const provider = runtime.resolvedProvider();
   const connection = runtime.connectionIdentity();
   const output = runtime.outputTokenLimit;
-  const resolvedWireApi = (runtime as typeof runtime & { resolvedWireApi?(): string | undefined }).resolvedWireApi?.bind(runtime);
-  const wire = resolvedWireApi?.();
+  const wire = runtime.resolvedWireApi?.();
   const selectionMatches = () => runtime.resolvedModel() === input.model && runtime.resolvedProvider() === provider
     && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
-    && resolvedWireApi?.() === wire;
+    && runtime.resolvedWireApi?.() === wire;
   if (!selectionMatches() || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
+      || !supportsBoundedPiOutputCap(provider, wire)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens || !await runtime.isAvailable()) return undefined;
   if (!selectionMatches() || signal.aborted) return undefined;
   const rates = getRates(pricing);

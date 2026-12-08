@@ -1,5 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -59,3 +61,81 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "c
     }
   },
 );
+
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned verdict through the packaged CLI", async () => {
+  const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  try {
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test",
+      "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+    git("init", "-q");
+    writeFileSync(join(repo, "settings.ts"), "export const retentionDays = 20;\n");
+    git("add", "settings.ts");
+    git("commit", "-qm", "Settings");
+    const sourceHead = git("rev-parse", "HEAD");
+    const dbPath = join(root, "findings.sqlite");
+    const { osecDB } = await import("@0/engine/storage");
+    const db = new osecDB(dbPath);
+    try {
+      db.createScan({ target: repo, depth: "default", format: "json" }, "fixture-scan");
+      db.saveFinding("fixture-scan", {
+        id: "fixture-finding", templateId: "review", title: "Retention is unbounded", description: "Review the configured retention.",
+        severity: "medium", category: "privacy", status: "confirmed", timestamp: Date.now(),
+        reviewAnnotation: { path: "settings.ts", startLine: 1 }, evidence: { request: "", response: "" },
+      });
+      db.completeScan("fixture-scan", { totalAttacks: 0 });
+    } finally { db.close(); }
+
+    const model = "gpt-4o-mini";
+    const reply = "\x60\x60\x60json\n" + JSON.stringify({
+      finding: "fixture-finding", verdict: "false-positive", confidence: "high", claim_matches_code: true,
+      control: "settings.ts:1", reasoning: "settings.ts:1 sets a 20-day limit.",
+    }) + "\n\x60\x60\x60";
+    const requests: string[] = [];
+    const server = createServer(async (request, response) => {
+      if (request.url === "/v1/models") {
+        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: model }] }));
+        return;
+      }
+      if (request.url !== "/v1/chat/completions") { response.writeHead(404).end(); return; }
+      const body: Buffer[] = [];
+      for await (const part of request) body.push(Buffer.from(part));
+      requests.push(Buffer.concat(body).toString());
+      const frame = (data: object) => "data: " + JSON.stringify({
+        id: "chatcmpl-verify-fixture", created: 1700000000, model, object: "chat.completion.chunk", ...data,
+      }) + "\n\n";
+      response.writeHead(200, { "content-type": "text/event-stream" }).end(
+        frame({ choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }] })
+        + frame({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })
+        + frame({ choices: [], usage: { prompt_tokens: 200, completion_tokens: 40, total_tokens: 240 } })
+        + "data: [DONE]\n\n",
+      );
+    });
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    try {
+      const port = (server.address() as { port: number }).port;
+      const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, [
+        "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
+        "--no-variants", "--model", model, "--format", "json",
+      ], {
+        cwd: repo, timeout: 30_000,
+        env: { PATH: process.env.PATH, HOME: root, OPENAI_API_KEY: "fixture-api-key", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
+          OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
+      });
+      expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: "finding-files" }] });
+      expect(requests).toHaveLength(1);
+      expect(requests[0]).toContain("1: export const retentionDays = 20;");
+      expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
+      const stored = new osecDB(dbPath);
+      try {
+        expect(stored.getFindingModelVerification("fixture-finding")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: "finding-files" });
+      } finally { stored.close(); }
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(done => server.close(() => done()));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 45_000);

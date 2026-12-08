@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { createNativeApiRuntime, isIaCYamlPath, isGitHubWorkflowPath, isReviewableGitHubWorkflow, isInventorySourceFile, isRecoverableOutputCap, isReviewableIaCYaml, MAX_IAC_YAML_BYTES, type NativeRuntimeResult } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost, type FixPolicy } from "@0/engine/shared";
 import type { FixDeps, FindingToFix } from "./fix.js";
+import { supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
 
 const MAX_SOURCE_BYTES = 24 * 1024;
 const MAX_PRIMARY_FILE_BYTES = 512 * 1024;
@@ -210,8 +211,7 @@ export async function proposePiFix(input: {
     && runtime.connectionIdentity?.() === connection && runtime.outputTokenLimit === outputLimit
     && runtime.resolvedWireApi?.() === wire;
   if (!connection || (input.provider && provider !== input.provider) || !hasKnownPricing(model)
-      || (provider === "azure" && wire !== "responses")
-      || (provider === "xai" && wire === "responses") || (provider === "deepseek" && wire === "anthropic_messages")
+      || !supportsBoundedPiOutputCap(provider, wire)
       || typeof outputLimit !== "number" || !Number.isSafeInteger(outputLimit) || outputLimit <= 0
       || outputLimit > MAX_OUTPUT_TOKENS || !await runtime.isAvailable()) {
     return refused("Pi needs the selected provider with known pricing and an enforced output limit.");
