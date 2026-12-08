@@ -14,7 +14,9 @@ A threat model records the system, actors and rules that must hold; a policy is 
 
 Writes `.0/threat-model.md` (or the `--output` path, a relative `.md` file inside the folder). It names only what it saw, with `path:line`; anything else is `unknown: confirm with the team` and listed under Open questions. A `## Scope` section in `SECURITY.md` is linked, and read as data.
 
-The same run writes `.0/overview.md`, a short background file for scans (`--no-overview` skips it). `## Threat map` is a Mermaid flowchart; 0 does not check that it renders, so preview it before you merge.
+The same run writes `.0/overview.md`, a short background file for scans (the scan's `--no-overview` option skips reading it). `## Threat map` is a Mermaid flowchart. Preview it before you merge.
+
+An eligible draft uses Pi with a bounded committed source snapshot. The model returns documents and 0 checks their structure and preserves human-marked sections before writing them. If the snapshot or model is ineligible before dispatch, the command uses the console workflow. An invalid response after a Pi request leaves both documents in place.
 
 ### Keep your edits
 
@@ -22,7 +24,7 @@ Put `<!-- human -->` on its own line before text you wrote or approved. It runs 
 
 ### Open a pull request
 
-`--pr` works in a separate git work tree on branch `0/threat-model` (from the default branch, or `--base <branch>`), commits only the threat model file and opens or updates a pull request with `gh`. It needs a git repository, a signed-in `gh` and the local console, and rejects `--computer` and `--engine-url`.
+`--pr` works in a separate git work tree on branch `0/threat-model` (from the default branch, or `--base <branch>`), commits the threat model and any overview or scope updates produced by the run, then opens or updates a pull request with `gh`. It needs a Git repository and a signed-in `gh`, and rejects `--computer` and `--engine-url`.
 
 ## Use a threat model in a scan
 

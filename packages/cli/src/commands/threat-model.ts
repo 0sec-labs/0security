@@ -28,6 +28,7 @@ import { findingsFromReport, latestScanFindings, loadReportFile, MAX_SCAN_AGE_DA
 import { finishWithError, UsageError } from "./output.js";
 import { defaultBase, defaultGitGh } from "./pull-request-file.js";
 import { checkThreatMap } from "./threat-map.js";
+import { draftThreatModelOnPi, type PiThreatModelDraft } from "./threat-model-pi.js";
 import { folderPathProblem, readFolderFile, writeFolderFile } from "../folder-files.js";
 import { checkOverview, headCommit, manifestHash, OVERVIEW_PATH, overviewPathProblem, overviewPrompt, stampOverview } from "../repo-overview.js";
 import { asJson, finishedThread, usageLine } from "./thread-output.js";
@@ -63,6 +64,7 @@ export interface ThreatModelDeps extends Pick<ScanDeps, "open" | "err" | "sleep"
   folderFiles?: { read(folder: string, rel: string): string | undefined; write(folder: string, rel: string, text: string, mode?: number): void };
   /** `--interview` needs a person at a terminal. */
   isTTY?(): boolean;
+  piDraft?: typeof draftThreatModelOnPi;
   /** The terminal the interview reads and writes. Tests give scripted answers. */
   openTerminal?(): InterviewIO & { close(): void };
   now?(): Date;
@@ -107,6 +109,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
   writePublic: (path, text) => writeFileSync(path, text),
   folderFiles: { read: (folder, rel) => { try { return readFolderFile(folder, rel, { maxBytes: MAX_FOLDER_FILE_BYTES }); } catch { return undefined; } }, write: (folder, rel, text, mode) => writeFolderFile(folder, rel, text, mode) },
   isTTY: () => Boolean(process.stdin.isTTY && process.stderr.isTTY),
+  piDraft: draftThreatModelOnPi,
   openTerminal: openStdioTerminal,
   now: () => new Date(),
   latestScan: (folder, now) => latestScanFindings(folder, { now }),
@@ -151,7 +154,7 @@ export interface ThreatModelOutcome {
   notices?: string[];
   /** The short overview written in the same thread (`.0/overview.md`). */
   overview?: { file: string; written: boolean; changed: boolean; problems: string[] };
-  branch?: string; pullRequest?: { url: string; created: boolean }; threadId?: string; costUsd?: number; budgetExhausted?: boolean; timedOut?: boolean; summary?: string;
+  branch?: string; pullRequest?: { url: string; created: boolean }; threadId?: string; modelRunner?: "pi"; sourceHead?: string; provider?: string; costUnknown?: true; costUsd?: number; budgetExhausted?: boolean; timedOut?: boolean; summary?: string;
 }
 
 /** What is wrong with a threat-model file the thread wrote, in words a person can act on. Empty when it is fine. */
@@ -374,14 +377,56 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     }
 
     let thread: Awaited<ReturnType<typeof runThread>> | undefined;
+    let piDraft: PiThreatModelDraft | undefined;
     let draftError: string | undefined;
     try {
-      if (!client) {
-        const connected = await connect(options, deps);
-        stopConsole = connected.stop;
-        client = connected.client;
+      if (!options.interview && !options.dbPath && !options.computersConfig
+        && (!options.output || folderPathProblem(workFolder, rel) === undefined)) {
+        piDraft = await deps.piDraft?.({
+          folder: workFolder, model: options.model ?? DEFAULT_SCAN_MODEL, budget, timeoutMs: Number(options.timeout) * 1000,
+          headings: REQUIRED_HEADINGS, draftPath: rel, ...(before !== undefined ? { previousDraft: before } : {}),
+          ...(overviewBlocked === undefined ? { overviewPath: OVERVIEW_PATH } : {}),
+          ...(overviewBefore !== undefined ? { previousOverview: overviewBefore } : {}),
+        });
       }
-      thread = await runThread(client, deps, workFolder, `${threatModelPrompt(folder, { exists: before !== undefined, ...(options.output ? { path: rel } : {}), ...(scopeFound ? { scopeLink: scopeLinkFor(rel) } : {}) })}${overviewBlocked === undefined ? `\n${overviewPrompt({ exists: overviewBefore !== undefined })}` : ""}`, options, budget, `Threat model ${folder}`, "drafting the threat model");
+      if (piDraft) {
+        draftError = piDraft.error;
+        if (!draftError) {
+          const copiedHumanBlocks = (prior: string | undefined, text: string): boolean =>
+            humanBlocks(prior ?? "").every(block => humanBlocks(text).includes(block));
+          const body = piDraft.threatModel;
+          const overviewBody = piDraft.overview;
+          const validBody = (text: string | undefined): text is string => Boolean(text && !/^\s*---\r?\n/.test(text));
+          if (!validBody(body) || (overviewBlocked === undefined
+            && (!validBody(overviewBody) || checkOverview(overviewBody).length || !copiedHumanBlocks(overviewBefore, overviewBody)))) {
+            draftError = "Pi returned malformed threat-model documents or changed human sections.";
+          } else {
+            const date = (deps.now ?? (() => new Date()))().toISOString().slice(0, 10);
+            const stamped = `---\ntitle: Threat model\ngenerated: ${date}\ncommit: ${piDraft.sourceHead}\ngenerator: 0 threat-model\nstatus: draft\n---\n${body}`;
+            const draft = scopeFound ? ensureScopeLink(stamped, scopeLinkFor(rel)) : stamped;
+            if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(piDraft.sourceHead)
+              || checkThreatModel(draft).length || !copiedHumanBlocks(before, draft)) {
+              draftError = "Pi returned a malformed threat model or changed human sections.";
+            } else if (readTarget() !== before
+              || (overviewBlocked === undefined && (overviewPathProblem(workFolder) !== undefined || readRel(OVERVIEW_PATH, true) !== overviewBefore))) {
+              draftError = "A threat-model document changed during drafting.";
+            } else {
+              if (draft !== before) writeRel(rel, draft, true);
+              if (overviewBody !== undefined && overviewBlocked === undefined) {
+                const next = stampOverview(overviewBody, { date, commit: piDraft.sourceHead, manifests: manifestHash(workFolder) });
+                if (next !== overviewBefore) writeRel(OVERVIEW_PATH, next, true);
+              }
+            }
+          }
+        }
+      } else {
+        if (!client) {
+          const connected = await connect(options, deps);
+          stopConsole = connected.stop;
+          client = connected.client;
+        }
+        thread = await runThread(client, deps, workFolder, `${threatModelPrompt(folder, { exists: before !== undefined, ...(options.output ? { path: rel } : {}), ...(scopeFound ? { scopeLink: scopeLinkFor(rel) } : {}) })}${overviewBlocked === undefined ? `\n${overviewPrompt({ exists: overviewBefore !== undefined })}` : ""}`, options, budget, `Threat model ${folder}`, "drafting the threat model");
+      }
     } catch (error) {
       // The interview still works without a model: it falls back to the fixed questionnaire.
       if (!options.interview) throw error;
@@ -431,6 +476,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
 
     const text = readTarget();
     const problems = checkThreatModel(text);
+    if (piDraft && draftError) problems.push(draftError);
     for (const warning of checkThreatMap(text)) notices.push(`diagram: ${warning}`);
     // The overview comes from the same thread; 0 stamps its front matter (commit and manifest hash) so the freshness check can trust it.
     let overview: ThreatModelOutcome["overview"];
@@ -438,7 +484,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     const blockedNow = overviewBlocked ?? overviewPathProblem(workFolder);
     if (blockedNow !== undefined) notices.push(`the overview was skipped: ${blockedNow}`);
     const overviewText = blockedNow === undefined ? readRel(OVERVIEW_PATH, true) : undefined;
-    if (text !== undefined && blockedNow === undefined) {
+    if (text !== undefined && blockedNow === undefined && (!piDraft || !draftError)) {
       if (overviewText === undefined) notices.push(`the overview was not written to ${OVERVIEW_PATH}; run 0security threat-model again to get it`);
       else {
         const overviewProblems = checkOverview(overviewText);
@@ -449,10 +495,15 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
       }
     }
     const humanKept = before !== undefined ? humanBlocks(before).every(block => text !== undefined && text.includes(block)) : undefined;
-    const costUsd = (thread?.costUsd ?? 0) + interviewCost + scanCost;
+    const costUsd = (piDraft?.costUsd ?? thread?.costUsd ?? 0) + interviewCost + scanCost;
     const common = {
       file: options.pr ? fileRel : target, written: text !== undefined || wroteSecurity, problems, ...(humanKept === undefined ? {} : { humanSectionsKept: humanKept }),
-      ...(thread ? { threadId: thread.id } : {}), ...(thread?.costUsd !== undefined || interviewCost || scanCost ? { costUsd } : {}), ...(thread?.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread?.timedOut ? { timedOut: true } : {}), ...(thread?.reply ? { summary: thread.reply } : {}),
+      ...(thread ? { threadId: thread.id } : {}),
+      ...(piDraft ? { modelRunner: "pi" as const, sourceHead: piDraft.sourceHead, ...(piDraft.provider ? { provider: piDraft.provider } : {}) } : {}),
+      ...(piDraft?.costUnknown ? { costUnknown: true as const } : {}),
+      ...(piDraft?.costUsd !== undefined || thread?.costUsd !== undefined || interviewCost || scanCost ? { costUsd } : {}),
+      ...(piDraft?.budgetExhausted || thread?.budgetExhausted ? { budgetExhausted: true } : {}),
+      ...(piDraft?.timedOut || thread?.timedOut ? { timedOut: true } : {}), ...(thread?.reply ? { summary: thread.reply } : {}),
       ...(interview ? { interview: { mode: interview.mode, ...(interview.fallbackReason ? { fallbackReason: interview.fallbackReason } : {}), asked: interview.asked, answered: interview.answered, entries: interview.entries.length, wroteSecurity, ...(wroteSecurity ? { securityFile: options.pr ? securityRel : securityPath } : {}), ...(interview.scan ? { scan: interview.scan } : {}) } } : {}),
       ...(overview ? { overview } : {}),
       ...(notices.length ? { notices } : {}),
@@ -479,7 +530,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     const others = status.split("\n").filter(line => line && !line.endsWith(fileRel) && !(overview && line.endsWith(OVERVIEW_PATH)) && !(wroteSecurity && line.endsWith(securityRel)));
     if (others.length) problems.push(`the thread also changed ${others.length} other file${others.length === 1 ? "" : "s"}; they were left out of the commit`);
     const malformed = problems.some(problem => problem.startsWith("it has no front matter") || problem.startsWith("missing sections"));
-    if ((text === undefined && !wroteSecurity) || (text !== undefined && malformed)) {
+    if ((piDraft && draftError) || (text === undefined && !wroteSecurity) || (text !== undefined && malformed)) {
       deps.err(`not opening a pull request: ${problems.join("; ") || "nothing was written"}`);
       return { ...common, changed: false };
     }
