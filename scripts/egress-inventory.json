@@ -811,8 +811,21 @@
         "packages/cli/src/commands/redteam-config-run.ts"
       ],
       "when": "Only `0 redteam run --config` with `remote: true` in the file and ZERO_BRAIN_URL set. The default is off, and without a URL the run uses the open catalog and says so.",
-      "sent": "The same schema-checked scenario request as `redteam generate`: the shape of the agent (tool names, a coarse privilege and gate for each, kinds of input source), a framework name and a count. A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
-      "disable": "Leave `remote` off (the default) or do not set ZERO_BRAIN_URL."
+      "sent": "The same schema-checked scenario request as `redteam generate`: the shape of the agent (tool names, a coarse privilege and gate for each, kinds of input source), a framework name and a count. Only with `remote: { enabled: true, sendPurpose: true }` it also carries one more field, `purpose`: your purpose text, 500 characters at most. `remote: true` never sends it. Never sent either way: source code, paths, prompts, secrets, findings, agent replies. A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
+      "disable": "Leave `remote` off (the default) or do not set ZERO_BRAIN_URL. Leave `sendPurpose` off to keep the purpose text on this machine."
+    },
+    {
+      "id": "redteam-config-generation",
+      "class": "operator",
+      "destinations": [
+        "the https URL you name in the environment variable `generation.endpointEnv` gives (plain http only to this machine); never a default. It is your own OpenAI-compatible model."
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-attack.ts"
+      ],
+      "when": "Only `0 redteam run --config` with `generation: { mode: model }` in the file, at most once per selected generator and at most `maxModelCalls` (default 50) per run. Answers are cached in `cacheFile`, so a re-run with the same purpose, model and prompt version makes no call. The default mode `template` never calls a model.",
+      "sent": "The public generator prompt (see `GENERATOR_SYSTEM_PROMPT` in the engine): your purpose text, the generator's weakness title, injection point, success sentence and its template payload with the harmless marker placeholder. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Leave `generation.mode` at `template` (the default)."
     },
     {
       "id": "redteam-setup-page",

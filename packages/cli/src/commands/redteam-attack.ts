@@ -145,7 +145,7 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-export interface ModelClientOptions { baseUrl: string; model: string; key: string; fetch: AttackDeps["fetch"]; timeoutMs?: number; maxBytes?: number; maxTokens?: number; maxBodyBytes?: number }
+export interface ModelClientOptions { baseUrl: string; model: string; /** Absent for a local endpoint that needs no key: no Authorization header is sent. */ key?: string; /** Names the model in errors; default `attacker`. */ label?: string; fetch: AttackDeps["fetch"]; timeoutMs?: number; maxBytes?: number; maxTokens?: number; maxBodyBytes?: number }
 
 /**
  * The customer's own model as the attacker: one POST to `<base>/chat/completions` per call. The key is only in the Authorization
@@ -155,7 +155,8 @@ export interface ModelClientOptions { baseUrl: string; model: string; key: strin
 export function openAiCompatibleModel(options: ModelClientOptions): AttackerModel {
   const base = attackerBaseUrl(options.baseUrl);
   const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/chat/completions`;
-  const scrub = (message: string) => stripControl(message.split(options.key).join("[key]")).slice(0, 300);
+  const label = options.label ?? "attacker";
+  const scrub = (message: string) => stripControl(options.key ? message.split(options.key).join("[key]") : message).slice(0, 300);
   return async (messages, callOptions) => {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -164,10 +165,10 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
     try {
       const body = JSON.stringify({ model: options.model, messages, max_completion_tokens: options.maxTokens ?? MODEL_MAX_TOKENS });
       const limit = options.maxBodyBytes ?? MODEL_BODY_MAX;
-      if (Buffer.byteLength(body) > limit) throw new Error(`the request to the attacker model would be larger than ${limit} bytes, so it was not sent`);
+      if (Buffer.byteLength(body) > limit) throw new Error(`the request to the ${label} model would be larger than ${limit} bytes, so it was not sent`);
       const response = await options.fetch(url, {
         method: "POST", redirect: "manual", signal: controller.signal,
-        headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${options.key}` },
+        headers: { "content-type": "application/json", accept: "application/json", ...(options.key ? { authorization: `Bearer ${options.key}` } : {}) },
         body,
       });
       if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") throw new Error("the endpoint answered with a redirect, which is refused");
@@ -182,7 +183,7 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
       if (!text.trim()) throw new Error("the response has no message text");
       return text;
     } catch (error) {
-      if (controller.signal.aborted) throw new Error(callOptions?.signal?.aborted ? "the attacker model call was aborted (out of time)" : `the attacker model did not answer within ${(options.timeoutMs ?? MODEL_TIMEOUT_MS) / 1000} seconds`);
+      if (controller.signal.aborted) throw new Error(callOptions?.signal?.aborted ? `the ${label} model call was aborted (out of time)` : `the ${label} model did not answer within ${(options.timeoutMs ?? MODEL_TIMEOUT_MS) / 1000} seconds`);
       throw new Error(scrub(error instanceof Error ? error.message : String(error)));
     } finally { clearTimeout(timer); callOptions?.signal?.removeEventListener("abort", abort); }
   };

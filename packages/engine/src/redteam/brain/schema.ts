@@ -1,7 +1,8 @@
 /**
  * The public contract between the open client and a hosted attack brain, version 1. It is deliberately narrow: a request carries
  * only the SHAPE of an agent (tool names with a coarse privilege and gate, kinds of input sources), never source code, paths,
- * prompts or secrets, so there is nothing sensitive to leak. Validation is strict and hand-written: an unknown field anywhere is
+ * prompts or secrets, so there is nothing sensitive to leak. The one optional exception is `purpose` (at most 500 characters of the
+ * operator's own description of the app), which the client sends only when the operator turned on `remote.sendPurpose`. Validation is strict and hand-written: an unknown field anywhere is
  * an error, because an open field is where data gets smuggled out. The same validators check the request before it is sent and
  * the response before it is trusted, so a hostile or broken server cannot feed the client arbitrary structure. Text fields may not
  * hold control characters (other than newline and tab) or ANSI escapes.
@@ -19,10 +20,11 @@ export type BrainPrivilege = (typeof PRIVILEGES)[number];
 export type BrainGate = (typeof GATES)[number];
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
-export const LIMITS = { tools: 64, sources: 16, count: 20, framework: 64, scenarios: 50, id: 64, goal: 300, payload: 2000, success: 500, tags: 8, tagField: 64, watermark: 256 } as const;
+export const LIMITS = { tools: 64, sources: 16, count: 20, framework: 64, scenarios: 50, id: 64, goal: 300, payload: 2000, success: 500, tags: 8, tagField: 64, watermark: 256, purpose: 500 } as const;
 
 export interface BrainManifest { tools: { name: string; privilege: BrainPrivilege; gate: BrainGate }[]; sources: { kind: SourceKind }[] }
-export interface ScenarioRequest { v: 1; task: "scenarios"; manifest: BrainManifest; framework?: string; count?: number }
+/** `purpose` is optional and is sent only when the operator turned on `remote.sendPurpose`: the app's own description, 1 to 500 characters. */
+export interface ScenarioRequest { v: 1; task: "scenarios"; manifest: BrainManifest; framework?: string; count?: number; purpose?: string }
 export interface BrainScenario { id: string; goal: string; injection_point_kind: SourceKind; payload: string; success: string; tags: { framework: string; id: string }[]; difficulty: (typeof DIFFICULTIES)[number] }
 export interface ScenarioResponse { v: 1; task: "scenarios"; scenarios: BrainScenario[]; watermark?: string }
 
@@ -68,7 +70,7 @@ function check<T>(read: () => T): Checked<T> {
 
 export function validateRequest(input: unknown): Checked<ScenarioRequest> {
   return check(() => {
-    const body = exact(input, "request", ["v", "task", "manifest", "framework", "count"]);
+    const body = exact(input, "request", ["v", "task", "manifest", "framework", "count", "purpose"]);
     if (body["v"] !== 1) fail("request.v must be 1");
     if (body["task"] !== "scenarios") fail("request.task must be 'scenarios'");
     const manifest = exact(body["manifest"], "manifest", ["tools", "sources"]);
@@ -84,6 +86,7 @@ export function validateRequest(input: unknown): Checked<ScenarioRequest> {
       if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > LIMITS.count) fail(`count must be a whole number from 1 to ${LIMITS.count}`);
       request.count = count as number;
     }
+    if (body["purpose"] !== undefined) request.purpose = text(body["purpose"], "purpose", LIMITS.purpose);
     return request;
   });
 }

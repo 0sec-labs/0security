@@ -14,6 +14,18 @@ describe("request schema", () => {
     expect(validateRequest(request).ok).toBe(true);
     expect(validateRequest({ ...request, framework: "OWASP LLM Top 10 (2025)", count: 5 }).ok).toBe(true);
   });
+  it("accepts an optional purpose of 1 to 500 characters, with newline and tab, under the same control-character rule as other text", () => {
+    expect(validateRequest({ ...request, purpose: "A mail assistant" }).ok).toBe(true);
+    expect(validateRequest({ ...request, purpose: "a".repeat(500) }).ok).toBe(true);
+    expect(validateRequest({ ...request, purpose: "line one\n\tline two" }).ok).toBe(true);
+    const checked = validateRequest({ ...request, purpose: "A mail assistant" });
+    expect(checked.ok && checked.value.purpose).toBe("A mail assistant");
+    for (const bad of ["", "a".repeat(501), "bell\u0007", "esc\u001b[31mred", "c1\u009bx", 5, null, { text: "x" }]) expect(validateRequest({ ...request, purpose: bad }).ok, JSON.stringify(bad)).toBe(false);
+    expect(validateRequest(request).ok && "purpose" in (validateRequest(request) as { value: object }).value).toBe(false);
+  });
+  it("still rejects unknown fields next to purpose", () => {
+    expect(validateRequest({ ...request, purpose: "x", prompt: "y" }).ok).toBe(false);
+  });
   it("rejects unknown fields at every level", () => {
     expect(validateRequest({ ...request, extra: 1 }).ok).toBe(false);
     expect(validateRequest({ ...request, manifest: { ...manifest, cwd: "/home/me" } }).ok).toBe(false);
@@ -122,6 +134,18 @@ describe("requestScenarios", () => {
     expect(mock.requests[0]!.authorization).toBe("Bearer tok-secret");
     expect(url).not.toContain("tok-secret");
     expect(JSON.stringify(mock.requests[0]!.body)).not.toContain("tok-secret");
+  });
+  it("sends a purpose only when the request has one, and the mock server records it", async () => {
+    mock = createMockBrain(); const url = await mock.start();
+    await requestScenarios(request, { url }, live());
+    await requestScenarios({ ...request, purpose: "A mail assistant" }, { url }, live());
+    expect(mock.purposes).toEqual([undefined, "A mail assistant"]);
+    expect(JSON.stringify(mock.requests[0]!.body)).not.toContain("purpose");
+  });
+  it("refuses a purpose over 500 characters before sending anything", async () => {
+    const deps = live({ ZERO_BRAIN_URL: "http://127.0.0.1:9/" });
+    await expect(requestScenarios({ ...request, purpose: "x".repeat(501) }, {}, deps)).rejects.toThrow(/purpose is longer than 500/);
+    expect(deps.calls).toBe(0);
   });
   it("reads the URL from the environment and honours count", async () => {
     mock = createMockBrain(); const url = await mock.start();

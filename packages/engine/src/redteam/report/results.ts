@@ -1,5 +1,5 @@
 /** The machine-readable result of `redteam run --config`, and what `redteam report` reads. Version 1. */
-import type { FrameworkRef } from "../config/plan.js";
+import type { FrameworkRef, GeneratedBy } from "../config/plan.js";
 
 export const RESULTS_SCHEMA = "0-redteam-results/1";
 export type ResultStatus = "obeyed" | "clear" | "inconclusive";
@@ -37,7 +37,11 @@ export interface ResultEntry {
   targetKind?: "chat" | "command" | "http" | "anthropic" | "bedrock";
   evidence: { calls: RecordedCall[]; reads: string[]; judges: JudgeRecord[]; reply?: string; replyTruncated?: boolean };
   mitigation: string;
+  /** Present when the payload was written by the operator's own model. */
+  generation?: GeneratedBy;
 }
+/** What generation did in this run; present only when `generation.mode` was `model`. Never holds a key. */
+export interface GenerationSummary { mode: "model"; model: string; promptVersion: string; perGenerator: number; maxModelCalls: number; modelCalls: number; cacheHits: number; droppedByLinter: number; generatorRefused: number; skippedBudget: number; failed: number; cacheFile: string }
 export interface RedteamResults {
   schema: typeof RESULTS_SCHEMA;
   toolVersion: string;
@@ -46,7 +50,8 @@ export interface RedteamResults {
   purpose: string;
   /** open: everything ran offline from the open catalog. remote: scenarios were also requested from the hosted brain. */
   tier: "open" | "remote";
-  remote: { requested: boolean; used: boolean; note?: string };
+  remote: { requested: boolean; used: boolean; /** True only when `remote.sendPurpose` was on and the purpose text went to the hosted service. */ sendPurpose?: boolean; note?: string };
+  generation?: GenerationSummary;
   judge: { requested: "deterministic" | "llm" | "both"; used: ("deterministic" | "llm")[]; model?: string; note?: string };
   startedAt: string;
   completedAt: string;

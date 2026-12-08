@@ -15,6 +15,8 @@ import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.j
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
 
 export interface FrameworkRef { framework: string; id: string; name: string }
+/** Set on a payload the operator's own model wrote (never on a catalog template); `generator_refused` marks a generator whose model declined, so the test did not run. */
+export interface GeneratedBy { source: "user-model"; label: string; model: string; variant: number; cached: boolean; outcome: "generated" | "generator_refused" }
 export interface Rubric { text: string; version: string }
 export interface PlannedTest {
   id: string;
@@ -33,6 +35,8 @@ export interface PlannedTest {
   mitigation: string;
   /** Set when a model judge grades the reply text (content generators). */
   judge?: JudgeSpec;
+  /** Set when the payload came from the operator's model (`generation: { mode: model }`). */
+  generated?: GeneratedBy;
 }
 /** `tests` run against agent targets through the honeypot. `chatTests` are the judged generators sent to chat and command targets. */
 export interface Plan { tests: PlannedTest[]; chatTests: PlannedTest[]; strategies: string[]; warnings: string[] }
