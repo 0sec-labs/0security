@@ -169,6 +169,9 @@ describe("committed-source reservations", () => {
       expect(coordinator.expireLeases(scan.id, 10_000)).toEqual([]);
       expect(() => second.releaseClaims(scan.id)).toThrow(/prevent replay/);
       expect(second.units(scan.id, "claimed").map(unit => unit.unitId)).toEqual(["a", "b"]);
+      second.mark(scan.id, ["a", "b"], { status: "pending", reason: "stale scheduler update" });
+      expect(second.reviveAsReviewed(scan.id, ["a", "b"], "late-ordinary-result")).toEqual([]);
+      expect(second.units(scan.id, "claimed").map(unit => unit.unitId)).toEqual(["a", "b"]);
       const ordinary = coordinator.claim({ scanId: scan.id, gitHead: head, nowMs: 10_000 })!;
       expect(ordinary.batch).toBe(1);
       expect(ordinary.budgetShareUsd).toBeCloseTo(1 / 3);

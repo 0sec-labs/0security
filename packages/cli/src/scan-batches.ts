@@ -72,7 +72,7 @@ export interface BatchOutcome {
   /** The findings and tokens of the thread, for the per-unit result log. */
   evidence?: BatchEvidence;
   /** This attempt owns its durable lease and settles the ledger in one transaction. */
-  durable?: "settled" | "pending";
+  durable?: "settled" | "pending" | "not-dispatched";
 }
 
 /** One batch that was tried more than once. */

@@ -99,6 +99,13 @@ export function coverageSentence(summary: CoverageSummary): string {
 }
 
 type Row = Record<string, unknown>;
+// A generic ledger write may observe a stale plan. Only the exact lease settlement can change these units.
+const WITHOUT_PINNED_CLAIM = `AND NOT EXISTS (
+  SELECT 1 FROM coverage_leases AS held
+  WHERE held.scanId = coverage_units.scanId AND held.state = 'active' AND held.pinnedRunId IS NOT NULL
+    AND coverage_units.reason = 'claimed by ' || held.leaseId
+)`;
+
 const optionalString = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const optionalNumber = (value: unknown): number | undefined => (typeof value === "number" ? value : undefined);
 
@@ -213,7 +220,7 @@ export class CoverageLedger {
   mark(scanId: string, unitIds: readonly string[], update: { status: CoverageStatus; reason?: string; threadId?: string }, now = new Date()): void {
     const stamp = now.toISOString();
     this.transaction(() => {
-      const statement = this.#db.prepare("UPDATE coverage_units SET status = ?, reason = ?, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ?");
+      const statement = this.#db.prepare(`UPDATE coverage_units SET status = ?, reason = ?, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ? ${WITHOUT_PINNED_CLAIM}`);
       for (const id of unitIds) statement.run(update.status, update.reason ?? null, update.threadId ?? null, stamp, scanId, id);
       this.#db.prepare("UPDATE coverage_scans SET updatedAt = ? WHERE id = ?").run(stamp, scanId);
     });
@@ -364,12 +371,12 @@ export class CoverageLedger {
     return this.transaction(() => {
       const changed: string[] = [];
       const select = this.#db.prepare("SELECT status FROM coverage_units WHERE scanId = ? AND unitId = ?");
-      const set = this.#db.prepare("UPDATE coverage_units SET status = 'reviewed', reason = NULL, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ?");
+      const set = this.#db.prepare(`UPDATE coverage_units SET status = 'reviewed', reason = NULL, threadId = COALESCE(?, threadId), updatedAt = ? WHERE scanId = ? AND unitId = ? ${WITHOUT_PINNED_CLAIM}`);
       for (const id of unitIds) {
         const status = (select.all(scanId, id)[0] as Row | undefined)?.["status"];
         if (status !== "pending" && status !== "claimed" && status !== "failed") continue;
-        set.run(threadId ?? null, stamp, scanId, id);
-        changed.push(id);
+        const updated = set.run(threadId ?? null, stamp, scanId, id);
+        if (updated.changes > 0) changed.push(id);
       }
       this.#db.prepare("UPDATE coverage_scans SET updatedAt = ? WHERE id = ?").run(stamp, scanId);
       return changed;

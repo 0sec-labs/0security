@@ -47,7 +47,7 @@ export async function runPinnedSourceBatch(input: {
   const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
   const empty = emptyStoredReport(startedAt);
   const blank = { report: empty, expected: files, unopened: files, usage: {} };
-  if (timeoutMs <= 0 || input.interrupt?.requested()) return { ...blank, outcome: { reviewed: false, failed: false, budgetExhausted: false, timedOut: timeoutMs <= 0, interrupted: input.interrupt?.requested() } };
+  if (timeoutMs <= 0 || input.interrupt?.requested()) return { ...blank, outcome: { durable: "not-dispatched", reviewed: false, failed: false, budgetExhausted: false, timedOut: timeoutMs <= 0, interrupted: input.interrupt?.requested() } };
   const coordinator = new LedgerCoordinator(setup.ledger, { batchCeilingUsd: budget });
   const controller = new AbortController();
   const watch = setInterval(() => { if (input.interrupt?.requested()) controller.abort(); }, 25);
@@ -76,7 +76,7 @@ export async function runPinnedSourceBatch(input: {
   if (!reserved) {
     if (!result && !interrupted) return undefined;
     return { ...blank, outcome: {
-      reviewed: false, failed: !result?.budgetExhausted && !interrupted, budgetExhausted: result?.budgetExhausted === true,
+      durable: "not-dispatched", reviewed: false, failed: !result?.budgetExhausted && !interrupted, budgetExhausted: result?.budgetExhausted === true,
       timedOut: result?.timedOut === true, interrupted,
       ...(result?.error ? { error: result.error } : {}),
     } };
@@ -138,7 +138,7 @@ export function pinnedBatchRunner(
   let unresolved = false;
   const checking = new Set<Promise<void>>();
   const blocked = (error: string) => ({ outcome: {
-    reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error,
+    durable: "not-dispatched" as const, reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error,
   } });
   return {
     async run(ctx: PassContext, batch: Batch, budget: number, files: string[], fileCount: number, prePass: PrePassLeads | undefined):
@@ -163,7 +163,7 @@ export function pinnedBatchRunner(
         } finally { ready(); }
         if (pinned) {
           const { outcome } = pinned;
-          if (unresolved && !outcome.durable) return blocked("An earlier committed-source reservation is unresolved.");
+          if (unresolved && outcome.durable === "not-dispatched") return blocked("An earlier committed-source reservation is unresolved.");
           const pass: PassResult | undefined = outcome.threadId ? {
             threadId: outcome.threadId, stored: pinned.report,
             done: { session: {}, usage: pinned.usage, failed: outcome.failed, claimBlocked: false, ...(outcome.error ? { error: outcome.error } : {}) },
