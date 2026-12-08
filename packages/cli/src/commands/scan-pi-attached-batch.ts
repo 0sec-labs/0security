@@ -22,7 +22,8 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     const context = ctx.remoteOnly ? ctx.steering.context : undefined;
     const repositoryContext: RepositoryContextMode | undefined = ctx.remoteOnly && ctx.options.repoContext
       ? (ctx.options.overview === false ? "threat-model" : "with-overview") : undefined;
-    const steering = { ...(context?.length ? { context } : {}), ...(repositoryContext ? { repositoryContext } : {}) };
+    const policies = ctx.remoteOnly ? ctx.steering.policies : undefined;
+    const steering = { ...(policies?.length ? { policies } : {}), ...(context?.length ? { context } : {}), ...(repositoryContext ? { repositoryContext } : {}) };
     const deadline = Math.min(ctx.deadline, Date.now() + timeoutMs);
     if (signal?.aborted || Date.now() >= deadline) return;
     const timeout = AbortSignal.timeout(Math.min(30_000, Math.max(1, deadline - Date.now())));
@@ -77,6 +78,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
       reviewed: fullyReviewed ? selection.paths : [],
       costUsd: remote.costUsd, model: actualModel, inputTokens: input, outputTokens: output,
       ...(input !== undefined && output !== undefined ? { tokens: input + output } : {}),
+      policyVerdicts: fullyReviewed ? remote.stored.sourceReview?.policyVerdicts : undefined,
       prepass: remote.stored.sourceReview?.prepass,
       budgetExhausted: remote.budgetExhausted, timedOut: remote.timedOut,
       ...(remote.done.error ? { error: remote.done.error } : {}),

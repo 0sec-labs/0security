@@ -53,7 +53,7 @@ export function shellQuote(value: string): string {
 }
 
 export function attachedResumeArgs(options: {
-  computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string;
+  computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean;
 }): string {
   if (!options.computer && !options.engineUrl) return "";
   const entries = [
@@ -61,7 +61,10 @@ export function attachedResumeArgs(options: {
     ["--engine-url", options.engineUrl], ["--engine-token-env", options.engineTokenEnv], ["--db-path", options.dbPath],
     ["--prepass", options.prepass === "off" ? "off" : undefined],
   ];
-  return entries.flatMap(([flag, value]) => value ? [` ${flag} ${shellQuote(value)}`] : []).join("");
+  const files = [["--context", options.context], ["--policy", options.policy], ["--org-policy", options.orgPolicy]] as const;
+  for (const [flag, paths] of files) for (const path of paths ?? []) entries.push([flag, path]);
+  return entries.flatMap(([flag, value]) => value ? [` ${flag} ${shellQuote(value)}`] : []).join("")
+    + (options.repoContext ? " --repo-context" : "") + (options.overview === false ? " --no-overview" : "");
 }
 
 /** The command that continues scan `scanId` of `folder`. */

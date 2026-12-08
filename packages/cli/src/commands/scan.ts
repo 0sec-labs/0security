@@ -21,7 +21,7 @@ import { prePassExtras, prepassFailureMessage, runPrePass, scannerVersion, type 
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
-import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
+import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
 import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
@@ -761,7 +761,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
     ...(changedError ? { error: changedError } : failed && hardError ? { error: hardError } : {}), ...(failure ? { failure } : {}),
     // The thread's own summary can say it covered everything; the ledger's account comes first.
     summary: `Coverage: ${statement}.${hint ? ` ${hint.sentence}` : ""}${lead?.done.reply ? `\n\n${lead.done.reply}` : ""}`,
-    coverage: { ...coverage, ...batchPrepass(stored) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
+    coverage: { ...coverage, ...batchPrepass(stored), ...batchPolicy(stored, ctx.remoteOnly ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
     ...(customLeads.length ? { customLeads } : {}),
     ...ctx.extras,
   };

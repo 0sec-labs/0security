@@ -1,4 +1,4 @@
-import type { ScanReport } from "@0/engine/shared";
+import type { PolicyEntry, ScanReport } from "@0/engine/shared";
 import type { ScanUsage } from "./scan-report.js";
 
 /** What one finished thread reported. */
@@ -36,4 +36,22 @@ export function batchPrepass(reports: readonly ScanReport[]): { prepass?: { tool
   if (!receipts.length) return {};
   return { prepass: { tools: [...new Set(receipts.flatMap(receipt => receipt.tools))],
     leads: receipts.reduce((count, receipt) => count + receipt.leads, 0), batches: receipts.length } };
+}
+
+/** Only complete receipts contribute to a policy pass. A verified failure survives partial coverage. */
+export function batchPolicy(reports: readonly Pick<ScanReport, "sourceReview" | "scanStatus">[], policies: readonly PolicyEntry[], coverage: Pick<NonNullable<ScanReport["coverage"]>, "complete" | "batches">): Pick<NonNullable<ScanReport["coverage"]>, "policyVerdicts"> {
+  if (!policies.length) return {};
+  const totalBatches = coverage.batches.total;
+  const receipts = reports.flatMap(report => {
+    const source = report.sourceReview;
+    return report.scanStatus === "complete" && source?.reviewed && source.reviewed === source.files && source.policyVerdicts
+      ? [source.policyVerdicts] : [];
+  });
+  return { policyVerdicts: policies.map(({ id, title, source }) => {
+    const results = receipts.flatMap(receipt => receipt.filter(result => result.id === id));
+    const failure = results.find(result => result.verdict === "fail");
+    const pass = results.find(result => result.verdict === "pass");
+    const verified = failure ?? (coverage.complete && results.length === totalBatches && totalBatches > 0 ? pass ?? results[0] : undefined);
+    return { id, title, source, ...(verified ?? { verdict: "incomplete" }), reviewedBatches: results.length, totalBatches };
+  }) };
 }
