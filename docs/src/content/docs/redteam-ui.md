@@ -35,7 +35,7 @@ It prints a URL such as `http://127.0.0.1:41873/#token=...`. Open it. The runs l
 
 ## Empty state
 
-With no runs the page says so and shows how to make the first one: `0security redteam init`, then `0security redteam run --config redteam.yaml --unsafe-no-isolation`. Reload the page after the run finishes.
+With no runs the page says so and shows how to make the first one: `0security redteam init`, then `0security redteam run --config redteam.yaml --unsafe-no-isolation`. Runs appear here only when a `0.redteam.run.v1` file for them is in the runs directory; this page reads that store and does not write it, and `redteam run` writes it only in versions that include the run store. Reload the page after a file is added.
 
 ## Run files
 
