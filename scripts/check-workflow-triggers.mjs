@@ -137,6 +137,15 @@ export function checkWorkflows(files) {
       if (name !== "docker-publish.yml" && /^\s*push:\s*true\s*$/.test(line)) errors.push(`${name}:${i + 1}: only docker-publish.yml may push container images`);
     });
   }
+  // Guard: release build/publish jobs must never set ZERO_E2E_TEST_LICENSE
+  if (files["release.yml"]) {
+    for (const jobName of ["build", "release"]) {
+      const block = jobBlock(files["release.yml"], jobName);
+      if (block && block.includes("ZERO_E2E_TEST_LICENSE")) {
+        errors.push(`release.yml: ${jobName} job must not set ZERO_E2E_TEST_LICENSE; this would embed test key in released binary`);
+      }
+    }
+  }
   const main = files["main.yml"];
   if (main !== undefined) {
     const push = child(onBlock(main), "push", 2);

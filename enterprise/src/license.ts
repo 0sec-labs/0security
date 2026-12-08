@@ -51,6 +51,11 @@ export const ENTERPRISE_FEATURES: readonly EnterpriseFeature[] = FEATURE_REGISTR
 /** Where to get a license key. */
 export const ENTERPRISE_URL = "https://0.security/enterprise/";
 
+// Compile-time test license public key, injected via bun --define.
+// Defaults to "" when not set (e.g. release builds); Bun strips the branch
+// and key string from the compiled binary when "__ZERO_TEST_LICENSE_PUBKEY__" is "".
+declare const __ZERO_TEST_LICENSE_PUBKEY__: string | undefined;
+
 /** Days after `expires` during which paid features keep working with a warning. */
 export const GRACE_DAYS = 30;
 
@@ -278,6 +283,10 @@ export interface VerifyOptions {
  * `keys` defaults to the production keys; tests pass their own.
  */
 export function verifyLicense(token: string, now: Date = new Date(), keys: PublicKeys = PRODUCTION_PUBLIC_KEYS, options: VerifyOptions = {}): LicenseVerdict {
+  const testPubkey = typeof __ZERO_TEST_LICENSE_PUBKEY__ === "string" && __ZERO_TEST_LICENSE_PUBKEY__.length > 0 ? __ZERO_TEST_LICENSE_PUBKEY__ : "";
+  const effectiveKeys: PublicKeys = keys === PRODUCTION_PUBLIC_KEYS && testPubkey
+    ? { ...PRODUCTION_PUBLIC_KEYS, "test-e2e-1": testPubkey }
+    : keys;
   if (typeof token !== "string" || token.trim() === "") return verdict({ state: "none", reason: "missing" });
   const parts = token.trim().split(".");
   if (parts.length !== 2) return invalid("malformed");
@@ -289,7 +298,7 @@ export function verifyLicense(token: string, now: Date = new Date(), keys: Publi
   if (parsed === "unsupported-version") return invalid("unsupported-version");
   if (!parsed) return invalid("malformed");
 
-  const keyText = Object.prototype.hasOwnProperty.call(keys, parsed.payload.kid) ? keys[parsed.payload.kid] : undefined;
+  const keyText = Object.prototype.hasOwnProperty.call(effectiveKeys, parsed.payload.kid) ? effectiveKeys[parsed.payload.kid] : undefined;
   const key = keyText === undefined ? null : importKey(keyText);
   if (!key) return invalid("unknown-key");
   let genuine = false;

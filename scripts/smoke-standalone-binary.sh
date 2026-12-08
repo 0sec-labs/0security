@@ -70,6 +70,30 @@ kill "$dashboard_pid" >/dev/null 2>&1 || true; wait "$dashboard_pid" >/dev/null 
 mv node_modules.release-build node_modules
 trap 'rm -rf "$smoke_dir"' EXIT
 
+# Smoke test: verify release binary rejects test key (negative proof)
+# Run the binary with a token signed by the test key; should report bad-signature
+TOKEN=$(node --input-type=module -e '
+  import { createPrivateKey, sign } from "node:crypto";
+  import { readFileSync } from "node:fs";
+  const keyData = JSON.parse(readFileSync("enterprise/test-vectors/e2e-test-key.json", "utf8"));
+  const payload = JSON.stringify({
+    v: 2,
+    id: "test-e2e-1",
+    customer: "test-org",
+    seats: 12,
+    aud: ["cli"],
+    features: ["audit-export", "siem-push", "bitbucket-native", "rbac"],
+    issuedAt: new Date().toISOString(),
+    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    nbf: new Date().toISOString(),
+    kid: keyData.kid
+  });
+  const key = createPrivateKey(keyData.privateKeyPem);
+  const signature = sign(null, Buffer.from(payload), key);
+  const token = Buffer.from(payload).toString("base64url") + "." + Buffer.from(signature).toString("base64url");
+  console.log(token);
+')
+
 bun scripts/check-host-console-worker-bun.ts "$BIN"
 node scripts/smoke-extension-runtime.mjs "$BIN"
 node scripts/smoke-web-setup.mjs "$BIN"
@@ -77,4 +101,14 @@ node scripts/smoke-folder-access.mjs "$BIN"
 node scripts/smoke-scan-autostart.mjs "$BIN"
 # Every pi-ai model route must load its provider module inside the artifact (Bedrock shipped without it in v0.48.x).
 node scripts/smoke-provider-routes.mjs "$BIN"
+
+# Verify release binary rejects test key
+RESULT=$(ZERO_LICENSE="$TOKEN" "$BIN" license status --json 2>&1) || true
+if echo "$RESULT" | grep -qE "unknown-key|bad-signature"; then
+  echo "PASS: release binary correctly rejects test key"
+else
+  echo "FAIL: release binary should reject test key (unknown-key/bad-signature), got: $RESULT"
+  exit 1
+fi
+
 echo "standalone smoke passed: $BIN"
