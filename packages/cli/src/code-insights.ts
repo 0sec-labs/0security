@@ -259,9 +259,9 @@ export function buildCodeInsights(findings: readonly InsightFinding[], platform:
   const cloud = platform === "bitbucket-cloud";
   const number = (title: string, value: number) => ({ title, type: "NUMBER", value });
   const data = cloud
-    ? [number("Findings", total), number("Critical", critical), number("High", high), number("Medium", medium), number("Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : []), ...(totals.dismissed ? [number("Dismissed", totals.dismissed)] : []), ...(totals.merged ? [number("Merged", totals.merged)] : [])]
+    ? [number("Findings", total), number("Critical", critical), number("High", high), number("Medium", medium), number(info ? "Low or info" : "Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : []), ...(totals.dismissed ? [number("Dismissed", totals.dismissed)] : []), ...(totals.merged ? [number("Merged", totals.merged)] : [])]
     // Data Center allows 6 data items and has no CRITICAL; dismissed and merged are in the details text.
-    : [number("Findings", total), number("High or critical", high + critical), number("Medium", medium), number("Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])];
+    : [number("Findings", total), number("High or critical", high + critical), number("Medium", medium), number(info ? "Low or info" : "Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])];
   const completion = scanCompletion(options.scan);
   // A scan that failed or stopped early never passes: no findings from it means nothing about the code.
   const stopped = completion === "failed" || completion === "incomplete";
