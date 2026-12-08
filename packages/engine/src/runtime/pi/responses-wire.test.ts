@@ -81,6 +81,14 @@ describe("Responses reasoning echo-back", () => {
     expect(input.filter((item) => item.type === "function_call")).toHaveLength(1);
   });
 
+  it("reconstructs from visible blocks when retained reasoning is disabled for an A/B run", async () => {
+    process.env["ZERO_FEATURE_RETAINED_REASONING"] = "0";
+    const input = (await twoTurns())[1]!.input as Array<Record<string, any>>;
+    expect(input.some((item) => item.type === "reasoning")).toBe(false);
+    expect(JSON.stringify(input)).not.toContain("gAAAAAB-opaque-blob");
+    expect(input.find((item) => item.type === "function_call")).toMatchObject({ call_id: "call_1", name: "list_dir" });
+  });
+
   it("falls back when the sidecar names another provider or wire", async () => {
     for (const mutate of [
       (m: NativeMessage) => { m.providerRaw = { ...m.providerRaw!, provider: "azure" }; },

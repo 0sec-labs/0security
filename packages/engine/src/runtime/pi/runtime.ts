@@ -795,8 +795,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const { models, model } = this.fixedModel
         ? { models: await this.getModels(), model: this.fixedModel }
         : await this.materialize(this.route!);
-      const target: PiTargetIdentity = { provider: model.provider, api: model.api, model: model.id };
-      const context = toPiContext(system, messages, tools, target);
+      const legacyWire = model.api === "openai-responses" ? "responses" : model.api === "anthropic-messages" ? "anthropic_messages" : undefined;
+      const target: PiTargetIdentity = { provider: model.provider, api: model.api, model: model.id, ...(this.route && legacyWire ? { legacy: { provider: this.route.zeroProvider, wireApi: legacyWire } } : {}) };
+      // ZERO_FEATURE_RETAINED_REASONING=0 (A/B runs): never replay retained reasoning; rebuild every turn from its visible blocks.
+      const context = toPiContext(system, features.retainedReasoning ? messages : messages.map(({ providerRaw: _dropped, ...rest }) => rest), tools, target);
       const effort = thinkingLevel(this.reasoningEffort) ?? thinkingLevel(this.env["ZERO_REASONING_EFFORT"]) ?? thinkingLevel(defaultReasoningEffort(model.id));
       const maxTokens = Math.min(model.maxTokens, completionTokenLimit(this.env, model.maxTokens), this.requestOptions.maxTokens ?? Number.POSITIVE_INFINITY);
       const rawFetch = this.requestOptions.fetch;
