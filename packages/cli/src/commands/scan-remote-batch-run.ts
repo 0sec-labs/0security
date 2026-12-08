@@ -1,3 +1,4 @@
+import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { loadContextFiles, loadPolicyFiles } from "../scan-steering.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
@@ -76,7 +77,7 @@ export async function runRemoteWorkspaceBatches(input: {
       ? createHash("sha256").update(JSON.stringify(policies.length ? [context, Boolean(options.repoContext), options.overview !== false, policies] : [context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
       : undefined;
     const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
-    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off", ...(paths ? [[...paths].sort()] : []), ...(diff ? [diff.pr] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : [])])).digest("hex");
+    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off", ...(paths ? [[...paths].sort()] : []), ...(diff ? [diff.pr] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(options.scanner?.length ? [{ scanners: parseScannerList(options.scanner) }] : [])])).digest("hex");
     const key = `${previousKey}:settings-v2:${runtimeKey}`;
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)

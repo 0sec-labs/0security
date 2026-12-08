@@ -218,7 +218,7 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it.each(["full", "diff", "empty diff", "default prepass", "file list", "operator context", "repository context"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
     const diff = mode === "diff" || mode === "empty diff";
@@ -227,12 +227,13 @@ describe("bounded committed-source scan", () => {
     const contextPath = mode === "operator context" ? join(folder(), "roles.md") : undefined;
     if (contextPath) writeFileSync(contextPath, "Only workspace owners can update retention.\n");
     const repositoryContext = mode === "repository context";
-    const prepass = mode === "default prepass";
+    const explicitScanner = mode === "explicit scanner";
+    const prepass = mode === "default prepass" || explicitScanner;
     const f = fakes(finishedSnapshot(), []);
     const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
     const reply = f.client.request.getMockImplementation()!;
     f.deps.changedFiles = vi.fn(async () => { throw new Error("The client cannot read the remote checkout"); });
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === (diff ? "source-review-remote-diff-v1" : onlyFiles ? "source-review-remote-files-v1" : "source-review-remote-workspace-v1") || (prepass && id === "source-review-remote-prepass-v1") || (Boolean(contextPath) && id === "source-review-context-v1") || (repositoryContext && id === "source-review-repo-context-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === (diff ? "source-review-remote-diff-v1" : onlyFiles ? "source-review-remote-files-v1" : "source-review-remote-workspace-v1") || (prepass && id === "source-review-remote-prepass-v1") || (explicitScanner && id === "source-review-remote-scanners-v1") || (Boolean(contextPath) && id === "source-review-context-v1") || (repositoryContext && id === "source-review-repo-context-v1") });
     f.client.request.mockImplementation(async (method, path, body) => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
@@ -241,12 +242,12 @@ describe("bounded committed-source scan", () => {
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
     f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
-    await runScan(target, options({ computer: "attached", dbPath, prepass: prepass ? "auto" : "off", batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    await runScan(target, options({ computer: "attached", dbPath, prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     expect(f.requests.slice(1)).toEqual([
       ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
-      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
+      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(explicitScanner ? { remoteScanners: ["foxguard"] } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
     ]);
     expect(JSON.parse(String(f.out[0]))).toMatchObject(mode === "empty diff"
       ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0 } }
@@ -285,13 +286,13 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { policyVerdicts: [{ id: "auth", verdict: "pass" }] } });
   });
 
-  it.each([false, true])("batches an engine-only checkout and retains the plan on resume (explicit file list: %s)", async scoped => {
+  it.each([[false, false], [true, false], [false, true]] as const)("batches an engine-only checkout and retains the plan on resume (explicit file list: %s)", async (scoped, explicitScanner) => {
     const target = join(folder(), "engine-only");
     const { head, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = vi.fn(async () => { throw new Error("No local checkout"); });
     Object.assign(f.client, { attachedEngineId: async () => "remote-plan-engine",
-      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1"].includes(id) });
+      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1"].includes(id) });
     const plan = { mode: "batched", head, summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
     })) };
@@ -307,7 +308,7 @@ describe("bounded committed-source scan", () => {
         return { plan } as never;
       }
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
-      expect(selection).toMatchObject({ head, remoteBatch: true });
+      expect(selection).toMatchObject({ head, remoteBatch: true, ...(explicitScanner ? { remotePrepass: true, remoteScanners: ["foxguard"] } : {}) });
       if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
       if (path.endsWith("/start")) {
         const reportId = `0548c530-383d-4c4d-9875-${id.slice(7).padStart(12, "0")}`;
@@ -319,11 +320,11 @@ describe("bounded committed-source scan", () => {
     });
     f.deps.loadReport = vi.fn(async (_client, id) => {
       expect(reports.has(id)).toBe(true);
-      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } } as never;
+      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1, ...(explicitScanner ? { prepass: { tools: ["foxguard"], leads: 0 } } : {}) } } as never;
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
-    const config = { computer: "attached", dbPath, batchSize: "1", prepass: "off", concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
+    const config = { computer: "attached", dbPath, batchSize: "1", ...(explicitScanner ? { scanner: ["foxguard"] } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });

@@ -1,3 +1,4 @@
+import { parseScannerList } from "@0/engine/shared";
 import { z } from "zod";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { ATTACHED_BATCH_CAP_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
@@ -5,7 +6,7 @@ import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
 import type { runPiSourceScan } from "./scan-pi-source.js";
-import { REMOTE_PREPASS_CAPABILITY, SCANNER_LEADS_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
 const preflight = z.object({ preflight: z.object({
@@ -24,6 +25,8 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     const scannerLeads = localScanner && ctx.prePass ? { tools: ctx.prePass.tools, leads: [...(leads ?? [])] } : undefined;
     if (scannerLeads && !await client.supportsCapability?.(SCANNER_LEADS_CAPABILITY)) return;
     const enginePrepass = engineBatch && !localScanner && ctx.options.prepass !== "off";
+    const remoteScanners = enginePrepass && ctx.remoteOnly && ctx.options.scanner?.length ? parseScannerList(ctx.options.scanner) : undefined;
+    if (remoteScanners && !await client.supportsCapability?.(REMOTE_SCANNERS_CAPABILITY)) return;
     if (enginePrepass && !await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)) return;
     const repositoryContext: RepositoryContextMode | undefined = ctx.remoteOnly && ctx.options.repoContext
       ? (ctx.options.overview === false ? "threat-model" : "with-overview") : undefined;
@@ -43,7 +46,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     let verdict: z.infer<typeof preflight>;
     try {
       await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
-      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(scannerLeads ? { scannerLeads } : {}), ...(engineBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
+      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(remoteScanners ? { remoteScanners } : {}), ...(scannerLeads ? { scannerLeads } : {}), ...(engineBatch ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
     } catch (error) {
       return refused(error instanceof ConsoleRequestError && error.status === 403
         ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
@@ -66,7 +69,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     }
     let declined = false;
     const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
-      selection, ...steering, scannerLeads, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
+      selection, ...steering, scannerLeads, remoteScanners, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
       ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; },
     });
     if (declined) return refused("The engine declined the pinned batch before inference.");

@@ -404,6 +404,22 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("rejects an engine-side scanner choice the operator did not allow", async () => {
+    const { managed, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const scanner = vi.spyOn(prepass, "runPrePass");
+    const input = { version: 1, remoteWorkspace: true, remotePrepass: true, remoteScanners: ["semgrep"] };
+    await expect(startConsoleSourceReview(host, managed, input)).resolves.toMatchObject({ state: "blocked" });
+    expect(scanner).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    host.options.sourceReviewScanners = ["semgrep"];
+    scanner.mockResolvedValueOnce({ tools: ["semgrep"], total: 0, leads: [] });
+    await expect(preflightConsoleSourceReview(managed, input, host.options)).resolves.toMatchObject({ files: 1 });
+    expect(scanner).toHaveBeenCalledWith(expect.any(String), ["semgrep"], [], expect.any(Object));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])("runs the default scanner on a private copy of the pinned blobs (remote workspace: %s)", async remoteWorkspace => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();

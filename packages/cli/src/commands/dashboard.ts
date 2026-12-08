@@ -39,7 +39,7 @@ import { SCIM_BASE, handleScimRequest } from "../web/scim-routes.js";
 import { authorizeTeamApi, handleTeamRequest, assertTeamConsoleMutation } from "../web/team-web.js";
 import { isTeamSsoRoute } from "../web/team-sso-routes.js";
 import { handleTeamPresenceStream } from "../web/team-presence-stream.js";
-import { homeStateDir, VERSION } from "@0/engine/shared";
+import { homeStateDir, parseScannerList, VERSION } from "@0/engine/shared";
 import { getSettings } from "../state/settings-store.js";
 import { UpdateManager } from "../web/update-manager.js";
 import { restartCommand, spawnRestart } from "../web/self-restart.js";
@@ -76,6 +76,7 @@ type DashboardOptions = {
   engineAllowApply?: boolean;
   engineTimeCap?: string;
   engineCostCap?: string;
+  engineScanners?: string;
   serverMode?: boolean;
   allowedHost?: string[];
   trustedProxy?: string[];
@@ -109,6 +110,7 @@ export function registerDashboardCommand(program: Command): void {
     .option("--engine-workspace <path>", "Engine-owned authorized workspace for persistent workflow calls")
     .option("--engine-allow-apply", "Admit explicitly approved patch application in persistent workflow calls")
     .option("--engine-time-cap <ms>", "Server workflow deadline ceiling (default 600000 ms)")
+    .option("--engine-scanners <ids>", "Static scanners callers may explicitly select for engine-owned reviews, comma-separated (default foxguard)")
     .option("--engine-cost-cap <usd>", "Server workflow estimated cost ceiling (default $5)")
     .option("--server-mode", "Serve the console to a network behind a TLS proxy: requires sign-in, an allowed-host list and a single node (off by default)")
     .option("--allowed-host <host...>", "Server mode: accepted Host header names (default: only the bind host); also ZERO_ALLOWED_HOSTS")
@@ -152,7 +154,7 @@ export function registerDashboardCommand(program: Command): void {
       }
 
 
-      const plainStart = !serverMode && port !== 0 && !opts.dbPath && !opts.assetDir && !opts.devUrl && !opts.enginesConfig && !opts.engineTokenEnv && !opts.engineWorkspace && !opts.engineAllowApply && !opts.engineTimeCap && !opts.engineCostCap;
+      const plainStart = !serverMode && port !== 0 && !opts.dbPath && !opts.assetDir && !opts.devUrl && !opts.enginesConfig && !opts.engineTokenEnv && !opts.engineWorkspace && !opts.engineAllowApply && !opts.engineTimeCap && !opts.engineCostCap && !opts.engineScanners;
       let runningOrigin: string | null = null;
       if (plainStart) {
         if (await findDashboardInstance(origin)) runningOrigin = origin;
@@ -173,8 +175,9 @@ export function registerDashboardCommand(program: Command): void {
       const engineBearer = backendBearerFromEnv(opts.engineTokenEnv);
       const explicitTeamConfig = opts.teamConfig ?? process.env.ZERO_TEAM_CONFIG;
       const teamConfigPath = findTeamConfigPath({ workspacePath: opts.engineWorkspace ?? process.cwd(), explicitConfigPath: explicitTeamConfig });
-      if (!engineBearer && !teamConfigPath && [opts.engineWorkspace, opts.engineAllowApply, opts.engineTimeCap, opts.engineCostCap].some(value => value !== undefined && value !== false)) throw new Error("Engine admission options require --engine-token-env or --team-config.");
+      if (!engineBearer && !teamConfigPath && [opts.engineWorkspace, opts.engineAllowApply, opts.engineTimeCap, opts.engineCostCap, opts.engineScanners].some(value => value !== undefined && value !== false)) throw new Error("Engine admission options require --engine-token-env or --team-config.");
       const timeCapMs = opts.engineTimeCap === undefined ? 600_000 : Number(opts.engineTimeCap);
+      const sourceReviewScanners = opts.engineScanners === undefined ? undefined : parseScannerList([opts.engineScanners]);
       const costCapUsd = opts.engineCostCap === undefined ? 5 : Number(opts.engineCostCap);
       if (!Number.isInteger(timeCapMs) || timeCapMs < 1 || timeCapMs > 86_400_000 || !Number.isFinite(costCapUsd) || costCapUsd <= 0 || costCapUsd > 1000) throw new Error("Engine limits must be positive, with time at most 86400000 ms and cost at most $1000.");
       const controlToken = randomUUID();
@@ -258,7 +261,7 @@ export function registerDashboardCommand(program: Command): void {
       }
       const imported = runStartupImport();
       if (imported && !imported.alreadyDone && (imported.migrated.length || imported.notMigrated.length)) process.stderr.write(`Imported ${imported.migrated.length} item(s) from your earlier setup; ${imported.notMigrated.length} could not be migrated. See the Extensions page.\n`);
-      const capabilities = ["sessions", "workflows", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "operator-services", "process-controls", "learning", "workflow-engine", "source-review-v1", "source-review-pr-v1", "source-review-remote-workspace-v1", "source-review-remote-diff-v1", "source-review-remote-prepass-v1", "source-review-pinned-prepass-v1", "source-review-scanner-leads-v1", "source-review-remote-files-v1", "source-review-context-v1", "source-review-policy-v1", "source-review-repo-context-v1", "source-review-recovery-v1", "source-review-remote-batches-v1", "source-review-batch-cap-v1", "source-review-remote-batch-files-v1", "source-review-remote-batch-diff-v1"];
+      const capabilities = ["sessions", "workflows", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "operator-services", "process-controls", "learning", "workflow-engine", "source-review-v1", "source-review-pr-v1", "source-review-remote-workspace-v1", "source-review-remote-diff-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-pinned-prepass-v1", "source-review-scanner-leads-v1", "source-review-remote-files-v1", "source-review-context-v1", "source-review-policy-v1", "source-review-repo-context-v1", "source-review-recovery-v1", "source-review-remote-batches-v1", "source-review-batch-cap-v1", "source-review-remote-batch-files-v1", "source-review-remote-batch-diff-v1"];
       let localHandshake = createBackendHandshake(opts.dbPath, capabilities);
       let backends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake });
       // Keep model frames independent of long-lived browser event subscriptions.
@@ -309,7 +312,7 @@ export function registerDashboardCommand(program: Command): void {
           console.log(chalk.gray("  Dashboard assets not found: serving the API only."));
         }
         startupAssetCleanup = cleanupAssetDir;
-        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd });
+        const buildServices = (auth: TeamAuth, dbPath = opts.dbPath, stateDir = teamDirectory, relayEpoch = localHandshake.serverInstanceId) => createWorkspaceServices({ ...(ha ? { mayPollSentinels: () => ha!.isLeader() } : {}), updates, relayEpoch, auth, dbPath, stateDir, workspace: opts.engineWorkspace, allowApply: opts.engineAllowApply, controlToken, engineBearer, timeCapMs, costCapUsd, sourceReviewScanners });
         let services = await buildServices(teamAuth);
         stopHostReconnect = watchManagedHosts();
         let { skills, gateway: consoleGateway, engagements, operator, workflows, github, sentinels } = services;

@@ -1,4 +1,4 @@
-import { SCANNERS } from "@0/engine/shared";
+import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
@@ -32,6 +32,8 @@ const requestSchema = z.object({
   remoteBatch: z.literal(true).optional(),
   remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
+  remoteScanners: z.array(z.string().refine(id => SCANNERS.some(scanner => scanner.id === id))).min(1).max(SCANNERS.length)
+    .refine(ids => new Set(ids).size === ids.length).optional(),
   scannerLeads: z.object({
     tools: z.array(z.string().refine(id => SCANNERS.some(scanner => scanner.id === id))).min(1).max(SCANNERS.length),
     leads: z.array(z.object({ path: z.string().max(256), line: z.number().int().positive(),
@@ -54,6 +56,7 @@ const requestSchema = z.object({
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
+  .refine(input => !input.remoteScanners || (input.remotePrepass && (input.remoteWorkspace || input.remoteBatch)), "Explicit scanners require an engine-owned prepass")
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
@@ -66,9 +69,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads) {
-    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined });
-    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads };
+  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners) {
+    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined });
+    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
@@ -103,6 +106,7 @@ interface ReviewAdmission {
   signal?: AbortSignal;
   sourceReviewCostCapUsd?: number;
   sourceReviewWorkspace?: string;
+  sourceReviewScanners?: readonly string[];
 }
 
 function assertReviewWorkspace(workspace: string, root: string | undefined): void {
@@ -173,6 +177,9 @@ export async function prepareConsoleSourceReview(
     }
   }
 
+  if (request.remoteScanners?.some(id => !(options.sourceReviewScanners ?? DEFAULT_SCANNERS).includes(id))) {
+    throw new ConsoleGatewayError("The engine operator did not allow a requested static scanner.", 403);
+  }
   const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref) : undefined;
   if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve the diff on a clean Git checkout.", 403);
   if (!ready() || options.signal?.aborted) throw notReady();
@@ -225,7 +232,10 @@ export async function prepareConsoleSourceReview(
   const context = boundedSteeringContext([...(request.context ?? []), ...repositoryFiles]);
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
   if (request.scannerLeads?.leads.some(lead => lead.line > (lines.get(lead.path) ?? 0))) throw notReady();
-  const prepass = request.remotePrepass ? await runPinnedPrepass(source, options.signal) : request.scannerLeads;
+  const prepass = request.remotePrepass ? await runPinnedPrepass(source, options.signal, request.remoteScanners) : request.scannerLeads;
+  if (request.remoteScanners && JSON.stringify(prepass?.tools) !== JSON.stringify(request.remoteScanners)) {
+    throw new ConsoleGatewayError("The selected engine could not run every requested static scanner.", 403);
+  }
   if (!ready() || options.signal?.aborted) throw notReady();
 
   let maximumCostUsd: number | undefined;

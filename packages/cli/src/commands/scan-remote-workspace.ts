@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
-import { homeStateDir } from "@0/engine/shared";
+import { homeStateDir, parseScannerList } from "@0/engine/shared";
 import { z } from "zod";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
@@ -14,7 +14,7 @@ import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -34,7 +34,7 @@ function assertSupported(options: ScanOptions): void {
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
       || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
       || options.businessContext || options.repository
-      || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
+      || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
       || options.rescan || options.triage || options.triageBudget !== undefined
       || options.coverageRounds !== undefined || options.retries !== undefined || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
@@ -69,6 +69,10 @@ export async function scanRemoteWorkspace(
     }
     if (repositoryContext) deps.err("Repository context comes from the reviewed commit. Changes under review can modify it. Use --context to supply a trusted copy.");
     const prepass = options.prepass !== "off";
+    const remoteScanners = prepass && options.scanner?.length ? parseScannerList(options.scanner) : undefined;
+    if (remoteScanners && !await client.supportsCapability?.(REMOTE_SCANNERS_CAPABILITY)) {
+      throw new UsageError("The selected engine does not support explicit static scanners.");
+    }
     if (prepass && !await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)) {
       throw new UsageError("The selected engine cannot run the remote prepass. Update the engine to use the default prepass, or pass --prepass off.");
     }
@@ -81,7 +85,7 @@ export async function scanRemoteWorkspace(
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
     if (await runRemoteWorkspaceBatches({ target, paths, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, context, policies });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;

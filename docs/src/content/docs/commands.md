@@ -645,6 +645,7 @@ Open the local browser workspace for threads and findings.
 | `--engine-workspace <path>` | — | Engine-owned authorized workspace for persistent workflow calls |
 | `--engine-allow-apply` | — | Admit explicitly approved patch application in persistent workflow calls |
 | `--engine-time-cap <ms>` | — | Server workflow deadline ceiling (default 600000 ms) |
+| `--engine-scanners <ids>` | — | Static scanners callers may explicitly select for engine-owned reviews, comma-separated (default foxguard) |
 | `--engine-cost-cap <usd>` | — | Server workflow estimated cost ceiling (default $5) |
 | `--server-mode` | — | Serve the console to a network behind a TLS proxy: requires sign-in, an allowed-host list and a single node (off by default) |
 | `--allowed-host <host...>` | — | Server mode: accepted Host header names (default: only the bind host); also ZERO_ALLOWED_HOSTS |
