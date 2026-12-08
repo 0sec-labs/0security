@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
+import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
@@ -11,12 +12,13 @@ const CAPABILITY = "source-review-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[] };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
+export const REPOSITORY_CONTEXT_CAPABILITY = "source-review-repo-context-v1";
 export const SOURCE_POLICY_CAPABILITY = "source-review-policy-v1";
 export const SOURCE_CONTEXT_CAPABILITY = "source-review-context-v1";
 export const REMOTE_PREPASS_CAPABILITY = "source-review-remote-prepass-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 type RemoteDiff = { ref: string; pr: boolean };
-interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean }
+interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
 interface SourceRequestOptions { selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
@@ -81,6 +83,7 @@ export async function tryAttachedSourceReview(
   if (!await client.supportsCapability?.(remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   if (context?.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) return;
   if (policies?.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) return;
+  if (remoteWorkspace?.repositoryContext && !await client.supportsCapability?.(REPOSITORY_CONTEXT_CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
@@ -94,7 +97,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -145,7 +148,8 @@ export async function tryAttachedSourceReview(
   const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
-    && (!context?.length || (receipt.contextFiles?.length === context.length && context.every((file, index) => receipt.contextFiles?.[index] === file.name)))
+    && (!remoteWorkspace?.repositoryContext || receipt.repositoryContext === remoteWorkspace.repositoryContext)
+    && (!context?.length || context.every((file, index) => receipt.contextFiles?.[index] === file.name))
     && (!policies?.length || receipt.reviewed === 0 || (receipt.policyVerdicts?.length === policies.length
       && policies.every((policy, index) => receipt.policyVerdicts?.[index]?.id === policy.id)))
     && (!remoteWorkspace?.paths || (state.files === remoteWorkspace.paths.length && receipt.base === undefined))

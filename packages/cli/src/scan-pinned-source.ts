@@ -53,6 +53,31 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string): Prom
   } catch { return undefined; }
 }
 
+/** Read optional text from the supplied commit, never using the worktree or following Git symlinks. */
+export async function readPinnedCommitText(
+  folder: string, commit: string, paths: readonly string[],
+): Promise<ReadonlyMap<string, string>> {
+  if (!SHA.test(commit)) throw new Error("Expected a pinned commit.");
+  if (!paths.length) return new Map();
+  const { run } = pinnedGit(folder);
+  const wanted = new Set(paths);
+  const entries = decode(await run("ls-tree", "-r", "-l", "-z", commit, "--", ...paths)).split("\0").filter(Boolean);
+  const result = new Map<string, string>();
+  for (const entry of entries) {
+    const delimiter = entry.indexOf("\t");
+    const path = entry.slice(delimiter + 1);
+    const [mode, type, object, size] = entry.slice(0, delimiter).trim().split(/ +/);
+    if (delimiter === -1 || !wanted.has(path) || (mode !== "100644" && mode !== "100755") || type !== "blob") continue;
+    if (!object || !SHA.test(object) || !size || !/^\d+$/.test(size) || Number(size) > 1024 * 1024) {
+      throw new Error("Committed review context is outside the text size limit.");
+    }
+    const blob = await run("cat-file", "blob", object);
+    if (blob.length !== Number(size) || blob.includes(0)) throw new Error("Committed review context is not valid text.");
+    result.set(path, decode(blob));
+  }
+  return result;
+}
+
 /** Capture exclusive, bounded committed input. Never invoke checkout filters for blob reads. */
 export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);

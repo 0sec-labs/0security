@@ -188,7 +188,7 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it.each(["full", "diff", "empty diff", "default prepass", "file list", "operator context"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "default prepass", "file list", "operator context", "repository context"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
     const diff = mode === "diff" || mode === "empty diff";
@@ -196,12 +196,13 @@ describe("bounded committed-source scan", () => {
     if (onlyFiles) writeFileSync(onlyFiles, "# Files to review\n./app.js\napp.js\n");
     const contextPath = mode === "operator context" ? join(folder(), "roles.md") : undefined;
     if (contextPath) writeFileSync(contextPath, "Only workspace owners can update retention.\n");
+    const repositoryContext = mode === "repository context";
     const prepass = mode === "default prepass";
     const f = fakes(finishedSnapshot(), []);
     const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
     const reply = f.client.request.getMockImplementation()!;
     f.deps.changedFiles = vi.fn(async () => { throw new Error("The client cannot read the remote checkout"); });
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === (diff ? "source-review-remote-diff-v1" : onlyFiles ? "source-review-remote-files-v1" : "source-review-remote-workspace-v1") || (prepass && id === "source-review-remote-prepass-v1") || (Boolean(contextPath) && id === "source-review-context-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === (diff ? "source-review-remote-diff-v1" : onlyFiles ? "source-review-remote-files-v1" : "source-review-remote-workspace-v1") || (prepass && id === "source-review-remote-prepass-v1") || (Boolean(contextPath) && id === "source-review-context-v1") || (repositoryContext && id === "source-review-repo-context-v1") });
     f.client.request.mockImplementation(async (method, path, body) => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
@@ -209,13 +210,13 @@ describe("bounded committed-source scan", () => {
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}) } }) as never);
-    await runScan(target, options({ computer: "attached", dbPath, prepass: prepass ? "auto" : "off", batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}) }), f.deps);
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
+    await runScan(target, options({ computer: "attached", dbPath, prepass: prepass ? "auto" : "off", batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     expect(f.requests.slice(1)).toEqual([
       ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
-      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
+      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
     ]);
     expect(JSON.parse(String(f.out[0]))).toMatchObject(mode === "empty diff"
       ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0 } }

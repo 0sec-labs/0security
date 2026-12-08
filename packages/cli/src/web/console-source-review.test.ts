@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
 import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
+import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
@@ -382,6 +383,41 @@ describe("durable server-owned bounded source review", () => {
       findings: [{ category: "policy-violation", severity: "high" }],
     });
     await expect(startConsoleSourceReview(host, managed, { ...request, policies: [{ ...rule, rule: "Changed rule." }] }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("uses repository context from the selected commit and honors the overview switch", async () => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    const directory = join(workspacePath, ".0");
+    mkdirSync(directory);
+    writeFileSync(join(directory, "threat-model.md"), "Committed access expectation.\n");
+    writeFileSync(join(directory, "overview.md"), "# Repository overview\n\nCommitted overview note.\n");
+    git("add", "-f", ".0");
+    git("commit", "-m", "repository context");
+    const head = git("rev-parse", "HEAD");
+    writeFileSync(join(directory, "threat-model.md"), "Uncommitted replacement.\n");
+    expect(await readPinnedRepoContext(workspacePath, head, "with-overview")).toMatchObject([
+      { name: "threat-model.md", text: "Committed access expectation.\n" },
+      { name: "overview.md", text: expect.stringContaining("Committed overview note") },
+    ]);
+    git("restore", ".0/threat-model.md");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const request = { version: 1, remoteWorkspace: true, repositoryContext: "threat-model" };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head });
+    await managed.turn;
+    const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    const input = JSON.stringify(body.input);
+    expect(input).toContain("Committed access expectation");
+    expect(input).not.toMatch(/Uncommitted replacement|Committed overview note/);
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { head, repositoryContext: "threat-model", contextFiles: ["threat-model.md"] },
+    });
+    await expect(startConsoleSourceReview(host, managed, { ...request, repositoryContext: "with-overview" }))
       .rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
   });

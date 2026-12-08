@@ -14,7 +14,7 @@ import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_PREPASS_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -35,7 +35,7 @@ function assertSupported(options: ScanOptions): void {
       || (options.batchSize !== undefined && Number(options.batchSize) !== DEFAULT_BATCH_SIZE)
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
       || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
-      || options.businessContext || options.repository || options.repoContext
+      || options.businessContext || options.repository
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
       || options.resume || options.rescan || options.serveLedger || options.workers || options.triage || options.triageBudget !== undefined
@@ -65,6 +65,11 @@ export async function scanRemoteWorkspace(
   try {
     const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
     if (!await client.supportsCapability?.(remoteWorkspaceCapability({ diff, paths }))) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
+    const repositoryContext = options.repoContext ? (options.overview === false ? "threat-model" : "with-overview") : undefined;
+    if (repositoryContext && !await client.supportsCapability?.(REPOSITORY_CONTEXT_CAPABILITY)) {
+      throw new UsageError("The selected engine lacks bounded Pi repository context support.");
+    }
+    if (repositoryContext) deps.err("Repository context comes from the reviewed commit. Changes under review can modify it. Use --context to supply a trusted copy.");
     const prepass = options.prepass !== "off";
     if (prepass && !await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)) {
       throw new UsageError("The selected engine cannot run the remote prepass. Update the engine to use the default prepass, or pass --prepass off.");
@@ -76,7 +81,7 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass }, context, policies });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;
