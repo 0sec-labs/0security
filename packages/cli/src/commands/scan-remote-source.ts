@@ -6,6 +6,7 @@ import type { PassContext, PassResult } from "./scan.js";
 
 const CAPABILITY = "source-review-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[] };
+export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 const sourceStatus = z.object({
   version: z.literal(1),
   state: z.enum(["ineligible", "running", "complete", "unresolved", "blocked"]),
@@ -55,9 +56,9 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection,
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace = false,
 ): Promise<PassResult | undefined> {
-  if (!await client.supportsCapability?.(selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
+  if (!await client.supportsCapability?.(remoteWorkspace ? REMOTE_WORKSPACE_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
@@ -71,7 +72,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? selection : undefined) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }

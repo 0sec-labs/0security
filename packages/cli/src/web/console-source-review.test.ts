@@ -135,6 +135,20 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("requires an explicit engine workspace for remote-only source selection", async () => {
+    const { managed, head, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    expect(await startConsoleSourceReview(host, managed, { version: 1, remoteWorkspace: true }))
+      .toMatchObject({ state: "blocked", error: expect.stringContaining("--engine-workspace") });
+    expect(fetch).not.toHaveBeenCalled();
+    host.options.sourceReviewWorkspace = workspacePath;
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, { version: 1, remoteWorkspace: true })).toMatchObject({ state: "running", head });
+    await managed.turn;
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete", head, opened: 1 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("enforces the bounded Messages payload and settles the captured Anthropic account once", async () => {
     const runtime = createNativeApiRuntime({ type: "api", provider: "anthropic", model: "claude-sonnet-4-6", timeout: 1000,
       env: { ANTHROPIC_API_KEY: "fixture-anthropic-key", ANTHROPIC_BASE_URL: "https://api.anthropic.com", ZERO_LLM_FALLBACK: "" } });

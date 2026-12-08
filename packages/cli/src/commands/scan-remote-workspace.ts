@@ -1,0 +1,78 @@
+import { existsSync } from "node:fs";
+import { posix, win32 } from "node:path";
+import { homeStateDir } from "@0/engine/shared";
+import { z } from "zod";
+import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
+import { trapInterrupts } from "../scan-interrupt.js";
+import { scanTimeout } from "../scan-timeout.js";
+import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
+import { loadTierMap } from "../scan-tiers.js";
+import { loadSettings } from "../state/settings.js";
+import { UsageError } from "./output.js";
+import { REMOTE_WORKSPACE_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
+import type { ScanDeps, ScanOptions } from "./scan.js";
+
+const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
+type ReportWriter = (outcome: ScanOutcome, findings: ReturnType<typeof mergePasses>, report: Awaited<ReturnType<ScanDeps["loadReport"]>>, name: string, options: ScanOptions, deps: ScanDeps) => Promise<void>;
+
+/** Absolute paths only. In particular, never resolve a server path against the CLI working directory. */
+export function remoteWorkspacePath(raw: string | undefined, options: ScanOptions): string | undefined {
+  const target = raw?.trim();
+  if (!target || !(options.computer || options.engineUrl) || existsSync(target) || target.length > 4096 || /[\x00-\x1f\x7f]/.test(target)) return;
+  if (posix.isAbsolute(target) || (/^[a-z]:[\\/]/i.test(target) && win32.isAbsolute(target))) return target;
+}
+
+function assertSupported(options: ScanOptions): void {
+  const settings = loadSettings();
+  if (options.prepass !== "off" || Number(options.passes) !== 1 || !["scan", "review"].includes(options.skill)
+      || (options.batches !== undefined && options.batches !== "auto")
+      || (options.batchSize !== undefined && Number(options.batchSize) !== DEFAULT_BATCH_SIZE)
+      || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
+      || options.diff || options.onlyFiles || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
+      || options.businessContext || options.repository || options.repoContext || options.context?.length || options.policy?.length || options.orgPolicy?.length
+      || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
+      || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
+      || options.resume || options.rescan || options.serveLedger || options.workers || options.triage || options.triageBudget !== undefined
+      || options.coverageRounds !== undefined || options.retries !== undefined || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
+    throw new UsageError("A remote-only checkout currently supports a single bounded source review with --prepass off. This request needs a checkout on the CLI machine to apply its scan settings.");
+  }
+}
+
+export async function scanRemoteWorkspace(
+  target: string, options: ScanOptions, deps: ScanDeps, model: { model?: string }, writeReport: ReportWriter,
+): Promise<void> {
+  assertSupported(options);
+  const interrupt = trapInterrupts();
+  const client = await deps.open(options).catch(error => { interrupt.dispose(); throw error; });
+  const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
+  const deadline = Date.now() + timeout.seconds * 1000;
+  try {
+    if (!await client.supportsCapability?.(REMOTE_WORKSPACE_CAPABILITY)) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
+    const budget = Number(options.budget);
+    const startedAt = deps.now().toISOString();
+    const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
+    const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
+    await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, undefined, true);
+    if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
+    const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
+    const { sourceReview, fileCoverage } = result.stored;
+    const { inputTokens, outputTokens } = result.done.usage;
+    const outcome: ScanOutcome = {
+      target: `source:${target}`, roots: [target], threadId: result.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
+      failed: result.done.failed, budgetExhausted: result.budgetExhausted, timedOut: result.timedOut, interrupted: result.interrupted,
+      ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+      ...(typeof inputTokens === "number" && typeof outputTokens === "number" ? { tokens: inputTokens + outputTokens } : {}),
+      ...(result.done.error ? { error: result.done.error } : {}),
+      ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
+      ...(options.allowPartial ? { allowPartial: true } : {}),
+    };
+    await writeReport(outcome, merged, { ...result.stored, findings: merged }, `0-scan-${outcome.threadId}`, options, { ...deps, scopeHint: undefined });
+    const code = scanExitCode(outcome, merged, options.failOn as Parameters<typeof scanExitCode>[2]);
+    if (code !== 0) process.exitCode = code;
+  } finally {
+    client.dispose();
+    if (interrupt.requested()) process.exitCode = interrupt.exitCode();
+    interrupt.dispose();
+  }
+}

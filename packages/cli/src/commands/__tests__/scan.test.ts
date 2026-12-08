@@ -188,6 +188,31 @@ describe("bounded committed-source scan", () => {
     },
   );
 
+  it("uses only the selected engine for a path absent from the CLI machine", async () => {
+    const target = join(folder(), "remote-only");
+    const { head, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
+    const reply = f.client.request.getMockImplementation()!;
+    f.deps.changedFiles = vi.fn(async () => { throw new Error("The client cannot read the remote checkout"); });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-remote-workspace-v1" });
+    f.client.request.mockImplementation(async (method, path, body) => {
+      if (!path.endsWith("/source-review/start")) return reply(method, path, body);
+      f.requests.push([method, path, body]);
+      return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, files: 1, reportId, opened: 1,
+        usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
+    });
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } }) as never);
+    await runScan(target, options({ computer: "attached", dbPath, prepass: "off", batches: "auto" }), f.deps);
+    expect(f.deps.changedFiles).not.toHaveBeenCalled();
+    expect(f.deps.startConsole).not.toHaveBeenCalled();
+    expect(f.requests.slice(1)).toEqual([
+      ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
+      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true }],
+    ]);
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", threadId: reportId, tokens: 15 });
+  });
+
   it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());

@@ -56,7 +56,7 @@ import { runPiSourceScan } from "./scan-pi-source.js";
 import { eligiblePinnedBatches, pinnedBatchRunner } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
-import { tryPiSourceReview } from "./scan-pi-flow.js";
+import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
@@ -924,6 +924,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Opt in to the executed PoC: the flag or the setting becomes ZERO_POC_IMAGE, which the console this scan starts inherits.
     const pocImage = applyPocImage(options.pocImage, loadSettings().executedPocImage);
     if (pocImage) deps.err("Executed PoC is on: high and critical findings get their proof of concept run in a container with the network off.");
+    const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport); return; }
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
     // The operator's tier map decides budget, batches and skill unless a flag was typed, and may skip the scan.
     let tier: ResolvedTier | undefined;

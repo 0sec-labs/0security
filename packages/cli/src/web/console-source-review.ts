@@ -1,6 +1,11 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { runtimeFromPrivateWorkerBinding } from "@0/engine";
+import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
+import { homeStateDir } from "@0/engine/shared";
+import { centralPolicyRequested } from "../central-policy/config.js";
+import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
+import { loadTierMap } from "../scan-tiers.js";
+import { loadSettings } from "../state/settings.js";
 import { z } from "zod";
 import { runBoundedPiText } from "../commands/bounded-pi-text.js";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
@@ -15,9 +20,11 @@ const requestSchema = z.object({
   version: z.literal(1),
   head: revision.optional(),
   base: revision.optional(),
+  remoteWorkspace: z.literal(true).optional(),
   paths: z.array(z.string().min(1).max(256)).min(1).max(40)
     .refine(paths => new Set(paths).size === paths.length, "Duplicate review paths").optional(),
-}).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head");
+}).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
+  .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -65,7 +72,7 @@ export async function prepareConsoleSourceReview(
   budget: number;
   provider: string;
 }> {
-  const { head, base, paths: requestedPaths } = validateSourceReviewInput(input);
+  const { head, base, remoteWorkspace, paths: requestedPaths } = validateSourceReviewInput(input);
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
   const identity = runtime?.connectionIdentity();
   const ready = () => managed.status === "ready" && managed.execution.backend === "local" && managed.execution.status === "ready"
@@ -84,6 +91,17 @@ export async function prepareConsoleSourceReview(
     throw new ConsoleGatewayError(`The requested scan budget is above this engine's $${costCap} review limit.`, 403);
   }
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
+
+  if (remoteWorkspace) {
+    if (!options.sourceReviewWorkspace) throw new ConsoleGatewayError("Remote-only review requires an engine configured with --engine-workspace.", 403);
+    const settings = loadSettings(options.homeDir, workspacePath);
+    if (centralPolicyRequested(process.env) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
+      throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
+    }
+    if (shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
+      throw new ConsoleGatewayError("This remote-only workspace requires batched review.", 403);
+    }
+  }
 
   let runtimeForReview: ReturnType<typeof runtimeFromPrivateWorkerBinding>;
   try {
