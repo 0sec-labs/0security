@@ -41,7 +41,7 @@ helm install zero deploy/helm/zero -n zero \
   --set secrets.existingSecret=zero-secrets \
   --set persistence.size=50Gi \
   --set model.provider=bedrock \
-  --set model.name=eu.anthropic.claude-sonnet-4-5-20250929-v1:0 \
+  --set model.name=eu.anthropic.claude-sonnet-5-5 \
   --set model.awsRegion=eu-central-1
 helm test zero -n zero
 kubectl port-forward svc/zero-zero 48123:80 -n zero
@@ -68,7 +68,7 @@ Give the container an AWS role or credentials in `.env`, then:
 
 ```bash
 ZERO_SELECTED_PROVIDER=bedrock
-ZERO_MODEL=eu.anthropic.claude-sonnet-4-5-20250929-v1:0
+ZERO_MODEL=eu.anthropic.claude-sonnet-5-5
 AWS_REGION=eu-central-1
 ```
 

@@ -14,6 +14,8 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- `scan`, `fix`, `verify`, `variants`, `threat-model` and `burndown` no longer send the OpenAI default `gpt-6-luna` to another provider. With no `--model`, `--provider`, `ZERO_MODEL` or pinned provider, the model now follows the credentials in the shell: an OpenAI key, a ChatGPT sign-in or an Azure OpenAI key keep `gpt-6-luna`; any other key (for example only `ANTHROPIC_API_KEY` in CI) sends no model, so the engine uses that provider's default (`claude-sonnet-5-5` for Anthropic) instead of failing with `not_found_error model: gpt-6-luna`. With no credential visible in the shell (a saved connection or a remote engine) the default stays `gpt-6-luna`. The CI templates document `ZERO_MODEL`.
+- The Amazon Bedrock default model is now `global.anthropic.claude-sonnet-5-5` (was the deprecated `global.anthropic.claude-sonnet-4-5-20250929-v1:0`); use `eu.` or `us.` inference profiles to stay in one geography. Bedrock ids without a `-v1:0` suffix are now priced as the wrapped model.
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed

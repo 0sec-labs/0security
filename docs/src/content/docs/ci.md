@@ -272,6 +272,8 @@ There is no Bitbucket Pipe: copy this plain template into `bitbucket-pipelines.y
 ```yaml
 # Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
 # Add OPENAI_API_KEY (or your model's key) as a secured repository variable.
+# Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a repository variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
+# Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
 # Add BITBUCKET_TOKEN as a deployment variable on the "security-report" environment, so only the publish step can read it.
 image: node:22
 
@@ -318,6 +320,7 @@ A declarative multibranch pipeline, kept in a trusted place, with the token and 
 // Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
 // Use a multibranch job and keep this file in a trusted place (the target branch or a separate repository).
 // Store the model key as a Jenkins credential "openai-api-key" and the Bitbucket token as "bitbucket-token".
+// Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL in environment {} to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
 pipeline {
   agent any
   environment {
@@ -373,6 +376,7 @@ Builds a Bitbucket Cloud or GitHub repository. Keep keys in an approval-gated va
 ```yaml
 # Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
 # Keep OPENAI_API_KEY and BITBUCKET_TOKEN in a variable group that needs approval. Each secret is mapped into one step only.
+# Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Map ZERO_MODEL into the scan step's env to choose the model, for example ZERO_MODEL=claude-sonnet-5-5. With another provider's key, map that key instead of OPENAI_API_KEY.
 trigger: none
 pr:
   branches:
@@ -432,6 +436,8 @@ GitLab has no Code Insights target: findings stay in the job log and the `scan.j
 ```yaml
 # Scan each merge request with 0 and fail the job on a finding at or above ZEROCI_FAIL_ON.
 # Add OPENAI_API_KEY (or your model's key) as a masked, protected CI/CD variable.
+# Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a CI/CD variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
+# Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
 # GitLab has no Code Insights target. The findings stay in the job log and in the scan.json artifact.
 stages: [scan]
 

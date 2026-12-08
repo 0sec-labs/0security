@@ -28,4 +28,15 @@ describe("Amazon Bedrock ids are priced as the wrapped model", () => {
     expect(getRates("bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0")).toMatchObject({ input: 3, output: 15 });
     expect(hasKnownPricing("bedrock/vendor.unlisted-v1:0")).toBe(false);
   });
+
+  it("prices the undated default and its eu. and us. profiles without a version suffix", async () => {
+    const { BEDROCK_DEFAULT_MODEL } = await import("./provider-config.js");
+    const { bedrockPriceKey, getRates } = await import("../../shared/pricing.js");
+    expect(BEDROCK_DEFAULT_MODEL).toBe("global.anthropic.claude-sonnet-5-5");
+    for (const model of [BEDROCK_DEFAULT_MODEL, "eu.anthropic.claude-sonnet-5-5", "us.anthropic.claude-sonnet-5-5"]) {
+      expect(bedrockPriceKey(model)).toBe("claude-sonnet-5-5");
+      expect(hasKnownPricing(`bedrock/${model}`)).toBe(true);
+      expect(getRates(`bedrock/${model}`)).toMatchObject({ input: 2, output: 10 });
+    }
+  });
 });

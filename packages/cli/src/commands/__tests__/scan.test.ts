@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { analyticsPipeline } from "@0/engine";
 import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
 import { UsageError } from "../output.js";
@@ -208,6 +208,9 @@ describe("runScan", () => {
   });
 
   it("uses the default model unless --model is given", async () => {
+    // Pin OpenAI so the result does not depend on the credentials of the shell that runs the tests.
+    vi.stubEnv("ZERO_SELECTED_PROVIDER", "openai"); vi.stubEnv("ZERO_FORCE_PROVIDER", undefined); vi.stubEnv("ZERO_MODEL", undefined);
+    onTestFinished(() => { vi.unstubAllEnvs(); });
     for (const [extra, expected] of [[{}, DEFAULT_SCAN_MODEL], [{ model: "other-model" }, "other-model"]] as const) {
       const { deps, requests } = fakes(finishedSnapshot());
       await runScan(folder(), options(extra), deps);
@@ -226,6 +229,49 @@ describe("runScan", () => {
     expect(scanModelField({ model: "explicit" }, { ZERO_SELECTED_PROVIDER: "bedrock" })).toEqual({ model: "explicit" });
     expect(scanModelLabel({}, { ZERO_SELECTED_PROVIDER: "bedrock", ZERO_MODEL: "eu.anthropic.example" })).toBe("eu.anthropic.example");
     expect(scanModelLabel({}, { ZERO_SELECTED_PROVIDER: "bedrock" })).toBe("provider default");
+  });
+
+  describe("default model from the credentials in the shell", () => {
+    // A HOME with no Codex sign-in, so a developer's own ~/.codex/auth.json does not decide the result.
+    const clean = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ HOME: join(folder(), "no-home"), ...extra });
+    const codexLogin = (): string => {
+      const path = join(folder(), "auth.json");
+      writeFileSync(path, JSON.stringify({ tokens: { access_token: "test-access", refresh_token: "test-refresh", account_id: "acct" } }));
+      return path;
+    };
+
+    it("requests no OpenAI model when only an Anthropic key is present, so the engine uses the Anthropic default", () => {
+      const env = clean({ ANTHROPIC_API_KEY: "sk-ant-test" });
+      expect(defaultScanModel({}, env)).toBeUndefined();
+      expect(scanModelField({}, env)).toEqual({});
+      expect(scanModelLabel({}, env)).toMatch(/^claude-/);
+    });
+
+    it("requests no OpenAI model for other non-OpenAI providers found in the shell", () => {
+      for (const key of ["OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "Z_AI_API_KEY", "XAI_API_KEY"]) {
+        expect(defaultScanModel({}, clean({ [key]: "test-key" })), key).toBeUndefined();
+      }
+    });
+
+    it("keeps the OpenAI default with an OpenAI key or a ChatGPT sign-in, also next to an Anthropic key", () => {
+      expect(defaultScanModel({}, clean({ OPENAI_API_KEY: "sk-test" }))).toBe(DEFAULT_SCAN_MODEL);
+      expect(defaultScanModel({}, clean({ OPENAI_API_KEY: "sk-test", ANTHROPIC_API_KEY: "sk-ant-test" }))).toBe(DEFAULT_SCAN_MODEL);
+      expect(defaultScanModel({}, clean({ ZERO_CODEX_AUTH_JSON_PATH: codexLogin(), ANTHROPIC_API_KEY: "sk-ant-test" }))).toBe(DEFAULT_SCAN_MODEL);
+      expect(defaultScanModel({}, clean({ AZURE_OPENAI_API_KEY: "azure-test" }))).toBe(DEFAULT_SCAN_MODEL);
+      expect(scanModelField({}, clean({ OPENAI_API_KEY: "sk-test" }))).toEqual({ model: DEFAULT_SCAN_MODEL });
+    });
+
+    it("keeps the OpenAI default when this shell sees no credential (saved connection or remote engine)", () => {
+      expect(defaultScanModel({}, clean())).toBe(DEFAULT_SCAN_MODEL);
+    });
+
+    it("lets ZERO_MODEL, --model and a pinned provider win over the detected default", () => {
+      expect(defaultScanModel({}, clean({ ANTHROPIC_API_KEY: "sk-ant-test", ZERO_MODEL: "claude-sonnet-5-5" }))).toBeUndefined();
+      expect(scanModelLabel({}, clean({ OPENAI_API_KEY: "sk-test", ZERO_MODEL: "claude-sonnet-5-5" }))).toBe("claude-sonnet-5-5");
+      expect(scanModelField({ model: "explicit" }, clean({ ANTHROPIC_API_KEY: "sk-ant-test" }))).toEqual({ model: "explicit" });
+      expect(defaultScanModel({}, clean({ ANTHROPIC_API_KEY: "sk-ant-test", ZERO_SELECTED_PROVIDER: "openai" }))).toBe(DEFAULT_SCAN_MODEL);
+      expect(defaultScanModel({}, clean({ OPENAI_API_KEY: "sk-test", ZERO_SELECTED_PROVIDER: "anthropic" }))).toBeUndefined();
+    });
   });
 
   it("deletes the thread and hints at --model when setup fails", async () => {
