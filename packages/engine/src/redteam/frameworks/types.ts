@@ -27,6 +27,8 @@ export interface FrameworkControl {
   areas?: string[];
   /** Why the mapping is partial, or why there is none. Shown next to gaps. */
   note?: string;
+  /** One line on why the mapped tests belong to this control. Required for every mapped control of the report frameworks (NIST AI RMF, EU AI Act, ISO/IEC 42001). */
+  rationale?: string;
 }
 
 export interface Framework {

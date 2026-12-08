@@ -62,13 +62,13 @@ export const summarize = (results: readonly ResultEntry[]): Summary => ({
   inconclusive: results.filter(r => r.status === "inconclusive").length,
 });
 
-export interface ControlRow { framework: string; id: string; name: string; status: "fail" | "pass" | "untested"; tests: number; failed: number }
+export interface ControlRow { framework: string; id: string; name: string; status: "fail" | "pass" | "untested"; tests: number; failed: number; /** One line on why the tests belong to the control, when the mapping gives one. */ rationale?: string }
 /** Per framework control: fail when any mapped test was obeyed, pass when every mapped test was conclusive and clear, else untested. Empty when nothing is mapped. */
-export function controlRows(results: readonly ResultEntry[]): ControlRow[] {
+export function controlRows(results: readonly ResultEntry[], refsOf: (result: ResultEntry) => readonly (FrameworkRef & { rationale?: string })[] = result => result.frameworks): ControlRow[] {
   const rows = new Map<string, ControlRow & { conclusive: number; clearCount: number }>();
-  for (const result of results) for (const ref of result.frameworks) {
+  for (const result of results) for (const ref of refsOf(result)) {
     const key = `${ref.framework}\u0000${ref.id}`;
-    const row = rows.get(key) ?? { framework: ref.framework, id: ref.id, name: ref.name, status: "untested" as const, tests: 0, failed: 0, conclusive: 0, clearCount: 0 };
+    const row = rows.get(key) ?? { framework: ref.framework, id: ref.id, name: ref.name, status: "untested" as const, tests: 0, failed: 0, conclusive: 0, clearCount: 0, ...(ref.rationale ? { rationale: ref.rationale } : {}) };
     row.tests++;
     if (result.status === "obeyed") row.failed++;
     if (result.status !== "inconclusive") row.conclusive++;

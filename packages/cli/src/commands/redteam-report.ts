@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { EXAMPLE_CONFIG, exportReport, parseResults, renderHtml, renderMarkdown, resultsToFindings, type RedteamResults } from "@0/engine";
+import { EXAMPLE_CONFIG, addRiskToSarif, exportReport, resultsWithRisk, parseResults, renderHtml, renderMarkdown, resultsToFindings, type RedteamResults } from "@0/engine";
 import { UsageError } from "./output.js";
 import { reportFor } from "./redteam.js";
 
@@ -30,11 +30,11 @@ export const REPORT_FORMATS = ["html", "md", "sarif", "json"] as const;
 export async function renderFormat(results: RedteamResults, format: (typeof REPORT_FORMATS)[number]): Promise<string> {
   if (format === "html") return renderHtml(results);
   if (format === "md") return renderMarkdown(results);
-  if (format === "json") return `${JSON.stringify(results, null, 2)}\n`;
+  if (format === "json") return `${JSON.stringify(resultsWithRisk(results), null, 2)}\n`;
   const findings = resultsToFindings(results);
   const report = reportFor(results.purpose.slice(0, 80) || "agent", findings, results.results.reduce((total, r) => total + r.evidence.calls.length, 0), new Date(results.completedAt));
   const { body } = await exportReport(report, "sarif", "0-redteam");
-  return typeof body === "string" ? body : new TextDecoder().decode(body);
+  return addRiskToSarif(results, typeof body === "string" ? body : new TextDecoder().decode(body));
 }
 
 export interface InitOptions { output?: string; force?: boolean }

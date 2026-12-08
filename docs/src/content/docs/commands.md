@@ -1623,7 +1623,7 @@ Writes a commented `redteam.yaml` to start from. It refuses to overwrite an exis
 0security redteam report [options] <results>
 ```
 
-Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. The report lists each category, severity, the triggering input, the evidence (the recorded calls, and the judge rubric, rubric version and reason), pass or fail per framework control where a test is mapped, and a plain-language suggested fix. It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety.
+Turns the result file written by `redteam run --config` into one self-contained HTML page (inline CSS, no script, no external request), markdown, SARIF or JSON. Every format carries a 0 to 10 risk score per test and per area, with its three components. The HTML nests area, test and failing run in collapsible sections that show the payload, strategy, reply excerpt or recorded calls, the judge rubric, rubric version and reason, and a plain-language suggested fix. Pass or fail is given per OWASP and ATLAS control and per NIST AI RMF, EU AI Act and ISO/IEC 42001 control where a test is mapped. See [Reading the report](/ai-security/#reading-the-red-team-report). It also records the tool version, config hash, tier and judge, so a run can be reproduced. A clear run is not proof of safety.
 
 ```bash
 0security redteam report redteam-results.json -o redteam-report.html

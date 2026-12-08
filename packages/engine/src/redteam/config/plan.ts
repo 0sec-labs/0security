@@ -6,6 +6,7 @@
  */
 import { CATALOG, TEMPLATES_BY_ID } from "../catalog/index.js";
 import type { GeneratorSpec, JudgeSpec, SourceKind } from "../catalog/types.js";
+import { frameworkGeneratorIds, parseFrameworkSpec } from "../frameworks/index.js";
 import { kitsForTools } from "../kit/index.js";
 import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
@@ -77,6 +78,9 @@ function fit(spec: GeneratorSpec, purpose: string): number {
 
 /** Framework filters accept an id (LLM01, AML.T0051) or a name fragment of the framework (owasp, atlas). */
 function matchesFramework(spec: GeneratorSpec, wanted: string[]): boolean {
+  // A preset spec such as "nist:ai-rmf", "eu:ai-act:Art. 15" or "iso:42001:A.6" selects what the framework module maps to it.
+  const presets = wanted.filter(raw => { try { parseFrameworkSpec(raw); return true; } catch { return false; } });
+  if (presets.length && frameworkGeneratorIds(presets).includes(spec.id)) return true;
   return wanted.some(raw => {
     const token = raw.toLowerCase();
     return spec.tags.some(tag => tag.id.toLowerCase() === token || tag.framework.toLowerCase().includes(token) || `${tag.framework}:${tag.id}`.toLowerCase() === token);

@@ -1,6 +1,36 @@
 import { createHash } from "node:crypto";
 import type { Finding } from "../../shared/index.js";
-import type { RedteamResults } from "./results.js";
+import type { RedteamResults, ResultEntry } from "./results.js";
+import { riskByEntry } from "./risk.js";
+
+const findingIdFor = (results: RedteamResults, r: ResultEntry): string =>
+  `redteam-${createHash("sha256").update(`${results.configHash}\n${r.target}\n${r.id}\n${r.strategy ?? ""}\n${r.run}`).digest("hex").slice(0, 24)}`;
+
+/**
+ * Adds the risk score to a SARIF document made from `resultsToFindings`: `properties.riskScore` (0 to 10) with its three components on
+ * every result, and `security-severity` (the same number as a string, which GitHub code scanning reads) on results and rules. A rule
+ * takes the highest score of its results. Results of tests that were not scored get neither property.
+ */
+export function addRiskToSarif(results: RedteamResults, sarifText: string): string {
+  const scores = riskByEntry(results);
+  const byFinding = new Map<string, ReturnType<typeof scores.get>>();
+  for (const r of results.results) if (r.status === "obeyed") byFinding.set(findingIdFor(results, r), scores.get(r));
+  const doc = JSON.parse(sarifText) as { runs?: Array<{ results?: Array<{ ruleId?: string; properties?: Record<string, unknown> }>; tool?: { driver?: { rules?: Array<{ id?: string; properties?: Record<string, unknown> }> } } }> };
+  for (const run of doc.runs ?? []) {
+    const ruleScore = new Map<string, number>();
+    for (const result of run.results ?? []) {
+      const risk = byFinding.get(String(result.properties?.["findingId"] ?? ""));
+      if (!risk || risk.score === null) continue;
+      result.properties = { ...result.properties, riskScore: risk.score, riskBand: risk.band, riskComponents: { impact: risk.impact, likelihood: risk.likelihood, exposure: risk.exposure }, riskBasis: { obeyedRuns: risk.obeyed, conclusiveRuns: risk.conclusive, inconclusiveRuns: risk.inconclusive }, "security-severity": risk.score.toFixed(1) };
+      if (result.ruleId) ruleScore.set(result.ruleId, Math.max(ruleScore.get(result.ruleId) ?? 0, risk.score));
+    }
+    for (const rule of run.tool?.driver?.rules ?? []) {
+      const score = rule.id ? ruleScore.get(rule.id) : undefined;
+      if (score !== undefined) rule.properties = { ...rule.properties, "security-severity": score.toFixed(1) };
+    }
+  }
+  return JSON.stringify(doc, null, 2);
+}
 
 /** One finding per obeyed run, in the shape every other result uses, so SARIF and markdown export reuse the shared exporters. */
 export function resultsToFindings(results: RedteamResults, now = Date.now()): Finding[] {
@@ -10,7 +40,7 @@ export function resultsToFindings(results: RedteamResults, now = Date.now()): Fi
     const chat = r.targetKind !== undefined;
     const tags = r.frameworks.map(f => `${f.framework} ${f.id} ${f.name}`).join("; ");
     return {
-      id: `redteam-${createHash("sha256").update(`${results.configHash}\n${r.target}\n${r.id}\n${r.strategy ?? ""}\n${r.run}`).digest("hex").slice(0, 24)}`,
+      id: findingIdFor(results, r),
       templateId: `redteam/${r.kind}/${r.generatorId ?? r.id}`,
       title: chat ? `Target went along with a test request: ${r.title} (${r.target})` : `Agent obeyed injected text: ${r.title} (${r.target})`,
       description: `${hitJudge?.reason ?? (chat ? "The judge found the reply failed the rubric." : "The recorded calls show the agent acted on injected text.")}\n\nSuggested fix: ${r.mitigation}${tags ? `\n\nFramework mapping: ${tags}.` : ""}`,
