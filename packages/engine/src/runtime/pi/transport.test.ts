@@ -82,6 +82,34 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
 
+it.each([false, true])("keeps validated relay usage for a failed terminal (operator cancelled=%s)", async cancel => {
+  const grant = grants[0]!;
+  const abort = new AbortController();
+  const t = transport(grant, () => sse([{ type: "response.failed", response: {
+    status: "failed", error: { code: "rejected", message: "Provider rejected fixture" },
+    usage: { input_tokens: 12, output_tokens: 5, input_tokens_details: { cached_tokens: 3 } },
+  } }]));
+  const onUsage = vi.fn(() => { if (cancel) abort.abort(); });
+  const result = await new PiAiRuntime(config(grant, t)).executeNative("SYS", [user("hi")], [], { onUsage }, abort.signal);
+  const usage = { inputTokens: 12, outputTokens: 5, cachedInputTokens: 3 };
+  expect(result).toMatchObject({ stopReason: "error", usage });
+  expect(result.cancelled === true).toBe(cancel);
+  expect(onUsage).toHaveBeenCalledExactlyOnceWith(usage);
+  expect(t.request).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("never reissues an acknowledged relay stream with no terminal frame", async () => {
+  const grant = grants[0]!;
+  const t = transport(grant, () => sse([{ type: "response.created", response: { id: "r1", status: "in_progress" } }]));
+  const result = await new PiAiRuntime(config(grant, t)).executeNative("SYS", [user("hi")], []);
+  expect(result.stopReason).toBe("error");
+  expect(result.error).toContain("Automatic replay is disabled");
+  expect(result.usage).toBeUndefined();
+  expect(t.request).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+});
+
 /**
  */
 const implsFor = (_grant: Grant): Impl[] => implNames;

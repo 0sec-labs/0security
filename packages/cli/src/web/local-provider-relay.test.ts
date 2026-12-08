@@ -112,18 +112,43 @@ describe("local inference relay", () => {
     expect(JSON.stringify(f.events)).not.toMatch(/sensitive-local-token|Users\/private/);
     await relay.close();
   });
-  it("ends a semantically completed Responses stream even when the upstream HTTP body stays open", async () => {
+  it("cancels the acquired upstream body if response headers are rejected by the host", async () => {
+    const f = fixture();
+    const cancel = vi.fn();
+    vi.mocked(f.provider.transport.request).mockResolvedValue(new Response(new ReadableStream({ cancel })));
+    const original = f.registry.request.getMockImplementation()!;
+    f.registry.request.mockImplementation(async (backend, path, options) => {
+      const event = (options.body as { events?: Array<{ kind: string }> } | undefined)?.events?.[0];
+      if (path.endsWith("/events") && event?.kind === "headers") return new Response("rejected", { status: 409 });
+      return original(backend, path, options);
+    });
+    f.batch.requests = [f.envelope];
+    const relay = await createLocalProviderRelay(f.options);
+    relay.start("chat-1");
+    try {
+      await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+      expect(relay.status()).toMatchObject({ activeRequests: 0, bytesForwarded: 0, error: "response_rejected",
+        lastFailureStage: "headers_post", lastFailureTransportStatus: 409 });
+      expect(f.provider.transport.request).toHaveBeenCalledOnce();
+      expect(f.events).toEqual([expect.objectContaining({ events: [{ kind: "error" }] })]);
+      expect(f.onError).not.toHaveBeenCalled();
+    } finally { await relay.close(); }
+  });
+
+  it.each([false, true])("ends a semantically completed Responses stream with explicit content type=%s", async explicitContentType => {
     const f = fixture(); const cancel = vi.fn();
-    const chunks = ["event: response.output_text.delta\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"RELAY_OK\"}\r\n\r\n", "event: response.completed\r\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\r\n\r\n"];
-    vi.mocked(f.provider.transport.request).mockResolvedValue(new Response(new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); /* The provider intentionally never closes the socket. */ }, cancel }), { headers: { "Content-Type": "text/event-stream" } }));
+    const chunks = ["event: response.output_text.delta\r", "\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"RELAY_OK 🦆\"}\r\n\r\n", "event: response.done\r\ndata: {\"type\":\"response.done\",\"response\":{\"status\":\"completed\"}}\r\n\r\n"];
+    vi.mocked(f.provider.transport.request).mockResolvedValue(new Response(new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); /* The provider intentionally never closes the socket. */ }, cancel }), explicitContentType ? { headers: { "Content-Type": "text/event-stream" } } : undefined));
     f.batch.requests = [f.envelope];
     const relay = await createLocalProviderRelay(f.options); relay.start("chat-1");
     await vi.waitFor(() => expect(JSON.stringify(f.events)).toContain('"kind":"end"'));
     const forwarded = f.events.flatMap(body => (body as { events: Array<Record<string, unknown>> }).events).filter(event => event.kind === "chunk").map(event => Buffer.from(event.data as string, "base64").toString()).join("");
-    expect(forwarded).toBe(chunks.join(""));
+    const normalized = chunks.join("").replaceAll("\r\n", "\n");
+    expect(forwarded).toBe(normalized);
+    expect(f.events.at(-1)).toMatchObject({ events: [{ kind: "chunk" }, { kind: "end" }] });
     expect(cancel).toHaveBeenCalledOnce();
     expect(f.onError).not.toHaveBeenCalled();
-    expect(relay.status()).toMatchObject({ seenRequests: 1, activeRequests: 0, lastUpstreamStatus: 200, bytesForwarded: Buffer.byteLength(chunks.join("")) });
+    expect(relay.status()).toMatchObject({ seenRequests: 1, activeRequests: 0, lastUpstreamStatus: 200, bytesForwarded: Buffer.byteLength(normalized) });
     await relay.close();
   });
 

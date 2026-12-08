@@ -692,10 +692,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   // ── NativeRuntime ─────────────────────────────────────────────────────
 
-  private cancelledResult(start: number, label: string): NativeRuntimeResult {
+  private cancelledResult(start: number, label: string, usage?: NativeRuntimeResult["usage"]): NativeRuntimeResult {
     return {
       content: [{ type: "text", text: "" }], stopReason: "error", cancelled: true,
-      durationMs: Date.now() - start, error: `${label} request cancelled by operator`,
+      durationMs: Date.now() - start, error: `${label} request cancelled by operator`, ...(usage ? { usage } : {}),
     };
   }
 
@@ -721,7 +721,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       diag.warn("provider_refusal", `${provider} (${model}) refused the request: ${refusal.signal}`, { provider, model, signal: refusal.id });
       return { ...result, error: providerRefusalMessage({ provider, model }, refusal, result.error ?? ""), refusal: { provider, model, signal: refusal.id, source: refusal.source } };
     }
-    if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && (result.stopReason === "error" || result.error)) {
+    const acknowledgedRelayWithoutTerminal = this.route?.auth?.kind === "grant"
+      && /stream ended before a terminal response event/i.test(result.error ?? "");
+    if ((acknowledgedRelayWithoutTerminal || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1") && (result.stopReason === "error" || result.error)) {
       return { ...result, error: `${result.error ?? "Incomplete gateway response"}. Request outcome may be unknown. Automatic replay is disabled` };
     }
     return result;
@@ -870,7 +872,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         options.onPayload = withServerCompactionPayload(options.onPayload, Math.max(1000, this.config.serverCompactionTokens));
       }
 
-      const maxAttempts = this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
+      const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
       let retriedTimes = 0;
       for (let attempt = 1; ; attempt++) {
@@ -930,7 +932,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       if (receipt ? receipt.usage !== undefined : usage!.inputTokens > 0 || usage!.outputTokens > 0) callbacks?.onUsage?.(usage!);
 
       if (final.stopReason === "aborted" || final.stopReason === "error") {
-        if (call.operatorAborted()) return this.cancelledResult(start, label);
+        if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage);
         if (state.failure) return this.failureResult(start, label, state.failure, redact, timeout.signal.aborted);
         // Some pi api modules (the Google SDK) drop the HTTP status from their message; keep it, as the default client did.
         const text = redact(final.errorMessage ?? "unknown error");
@@ -938,7 +940,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         return this.errorResult(start, label, `${status}${text}${retriedTimes ? ` (retried ${retriedTimes} times)` : ""}`, timeout.signal.aborted, usage);
       }
       // Operator pressed Esc after the provider finished but before we returned: honour it.
-      if (call.operatorAborted()) return this.cancelledResult(start, label);
+      if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage);
 
       const converted = fromPiAssistant(final, target);
       // kimi / z-ai / OpenCode-Claude never had their thinking replayed; keep it out of the sidecar.

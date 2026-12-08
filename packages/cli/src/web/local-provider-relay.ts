@@ -122,6 +122,21 @@ function failureTransportStatus(error: unknown, fallback?: number): number | und
   return fallback;
 }
 
+/** Preserve SSE event boundaries for downstream parsers that only split on LF. */
+function normalizeSseLineEndings() {
+  let previousCr = false;
+  return (chunk: Uint8Array): Uint8Array => {
+    if (!previousCr && !chunk.includes(13)) return chunk;
+    const normalized = new Uint8Array(chunk.byteLength);
+    let length = 0;
+    for (const byte of chunk) {
+      if (byte !== 10 || !previousCr) normalized[length++] = byte === 13 ? 10 : byte;
+      previousCr = byte === 13;
+    }
+    return normalized.subarray(0, length);
+  };
+}
+
 /** Responses SSE can finish semantically while the HTTP socket remains open. */
 export function providerSseCompletion(maximumBytes = 8 * 1024 * 1024) {
   const decoder = new TextDecoder();
@@ -139,7 +154,7 @@ export function providerSseCompletion(maximumBytes = 8 * 1024 * 1024) {
       if (data === "[DONE]") { completed = true; break; }
       try {
         const event = JSON.parse(data) as { type?: unknown } | null;
-        if (event && ["response.completed", "response.failed", "response.incomplete", "error"].includes(String(event.type))) { completed = true; break; }
+        if (event && ["response.completed", "response.done", "response.failed", "response.incomplete", "error"].includes(String(event.type))) { completed = true; break; }
       } catch { /* Non-JSON/comment events cannot terminate a response. */ }
     }
     if (Buffer.byteLength(buffer) > maximumBytes) throw new Error("Provider SSE event exceeds response limit.");
@@ -192,27 +207,39 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
     try {
       const response = await local.transport.request({ provider: request.provider, model: request.model, body: request.body }, requestSignal);
       diagnostic.lastUpstreamStatus = response.status;
+      reader = response.body?.getReader();
+      requestSignal.throwIfAborted();
+      const contentType = response.headers.get("content-type") || "text/event-stream";
       stage = "headers_post";
-      await send(request, [{ kind: "headers", status: response.status, contentType: response.headers.get("content-type") || "text/event-stream" }], requestSignal);
+      await send(request, [{ kind: "headers", status: response.status, contentType }], requestSignal);
       diagnostic.phase = "streaming";
-      if (response.body) {
-        reader = response.body.getReader();
+      if (reader) {
         let bytes = 0;
-        const completed = response.headers.get("content-type")?.toLowerCase().includes("text/event-stream") ? providerSseCompletion(local.grant.limits.maxResponseBytes) : undefined;
+        const sse = contentType.toLowerCase().includes("text/event-stream");
+        const normalize = sse ? normalizeSseLineEndings() : undefined;
+        const completed = sse ? providerSseCompletion(local.grant.limits.maxResponseBytes) : undefined;
         while (!requestSignal.aborted) {
           stage = "reader_read";
           const chunk = await reader.read();
           if (chunk.done) break;
           bytes += chunk.value.byteLength;
           if (bytes > local.grant.limits.maxResponseBytes) throw new Error("Provider output exceeds approval.");
-          stage = "chunk_post";
-          for (let offset = 0; offset < chunk.value.byteLength; offset += 32 * 1024) {
-            const portion = chunk.value.subarray(offset, offset + 32 * 1024);
-            await send(request, [{ kind: "chunk", data: Buffer.from(portion).toString("base64") }], requestSignal);
+          const data = normalize?.(chunk.value) ?? chunk.value;
+          for (let offset = 0; offset < data.byteLength; offset += 32 * 1024) {
+            const portion = data.subarray(offset, offset + 32 * 1024);
+            stage = "sse_parse";
+            const terminal = completed?.(portion);
+            const events: Array<{ kind: "chunk"; data: string } | { kind: "end" }> = [
+              { kind: "chunk", data: Buffer.from(portion).toString("base64") },
+            ];
+            // The consumer may cancel its reader as soon as it sees the
+            // terminal frame. Mark the transport complete in the same batch.
+            if (terminal) events.push({ kind: "end" });
+            stage = "chunk_post";
+            await send(request, events, requestSignal);
             diagnostic.bytesForwarded += portion.byteLength;
+            if (terminal) return;
           }
-          stage = "sse_parse";
-          if (completed?.(chunk.value)) break;
         }
         requestSignal.throwIfAborted();
       }
@@ -225,7 +252,7 @@ export async function createLocalProviderRelay(options: LocalProviderRelayOption
         const failure = safeRelayFailure(error);
         diagnostic.lastFailureStage = stage; diagnostic.lastFailureName = failure.name; diagnostic.lastFailureCode = failure.code;
         diagnostic.lastFailureTransportStatus = failureTransportStatus(error, diagnostic.lastTransportStatus);
-        diagnostic.error = diagnostic.phase === "requesting" ? "upstream_failed" : "response_rejected";
+        diagnostic.error = stage === "provider_request" ? "upstream_failed" : "response_rejected";
         // No local exception text, auth details or host paths cross this boundary.
         await send(request, [{ kind: "error" }], AbortSignal.any([signal, AbortSignal.timeout(5000)])).catch(() => {});
       }

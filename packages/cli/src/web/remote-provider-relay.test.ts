@@ -106,7 +106,10 @@ describe("remote execution / local provider relay", () => {
     const { broker, grant } = fixture(); const abort = new AbortController();
     const pending = broker.request(grant.id, "session-1", envelope, abort.signal); const rejected = pending.catch(error => error);
     const request = broker.poll(grant.id).requests[0]!; abort.abort();
-    expect(await rejected).toBeInstanceOf(Error); expect(broker.poll(grant.id).cancelled).toContain(request.requestId);
+    expect(await rejected).toBeInstanceOf(Error);
+    expect(broker.poll(grant.id).cancelled).toContain(request.requestId);
+    // A dropped poll response must not strand the request on the local host.
+    expect(broker.poll(grant.id).cancelled).toContain(request.requestId);
     expect(() => respond(broker, grant.id, request)).toThrow(/pending/);
   });
   it("exposes local model ownership before the first turn and uses it in an actual gateway session", async () => {

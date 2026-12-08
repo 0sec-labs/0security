@@ -90,13 +90,18 @@ export class RemoteProviderRelayBroker {
     const requests = [...state.requests.values()];
     const next = requests.find(request => !request.delivered) ?? requests.find(request => !request.headers && Date.now() - (request.deliveredAt ?? request.startedAt) >= REDELIVER_UNACKNOWLEDGED_MS);
     if (next) { next.delivered = true; next.deliveredAt = Date.now(); }
-    const cancelled = state.cancelled.splice(0);
+    // Poll responses can be lost after dispatch. The pump aborts each repeated request ID idempotently.
+    const cancelled = [...state.cancelled];
     return { grantId: id, epoch: this.epoch, sessionId: state.sessionId, expiresAt: state.grant.expiresAt, requests: next ? [{ requestId: next.requestId, grantId: id, epoch: this.epoch, sessionId: next.sessionId, provider: next.provider, model: next.model, body: next.body }] : [], cancelled };
   }
   #finish(state: GrantState, request: Pending, error?: Error) {
     if (request.ended) return;
     request.ended = true; clearTimeout(request.timer); request.cleanup(); state.requests.delete(request.requestId);
-    if (error) { state.cancelled.push(request.requestId); state.cancelled = state.cancelled.slice(-64); if (!request.headers) request.reject(error); request.controller?.error(error); }
+    if (error) {
+      if (request.delivered) { state.cancelled.push(request.requestId); state.cancelled = state.cancelled.slice(-64); }
+      if (!request.headers) request.reject(error);
+      request.controller?.error(error);
+    }
     else if (!request.headers) request.reject(new Error("Provider relay ended without response headers."));
     else if (request.queue.length === 0) request.controller?.close();
   }

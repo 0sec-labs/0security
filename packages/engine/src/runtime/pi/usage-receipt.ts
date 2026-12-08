@@ -24,7 +24,7 @@ export function createUsageObserver(): { wrap: (base: typeof fetch) => typeof fe
     observed = { usage: undefined };
     return observeSseEvents(response, (event) => {
       const envelope = event.response;
-      if ((event.type === "response.completed" || event.type === "response.incomplete") && envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
+      if ((event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") && envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
         observed = { usage: readResponsesUsage((envelope as { usage?: unknown }).usage) };
       } else if (Array.isArray(event.choices) && event.usage !== undefined && event.usage !== null) {
         observed = { usage: readChatUsage(event.usage) };
