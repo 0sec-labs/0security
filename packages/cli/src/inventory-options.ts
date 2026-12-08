@@ -64,6 +64,8 @@ export async function scanScope(folder: string, label: string, options: { diff?:
     return readOnlyFiles(options.onlyFiles);
   }
   if (!options.diff) return undefined;
+  const snapshotPaths = folder === "/workspace" ? (await import("./workbench-pinned-source.js")).workbenchDiffPaths(folder, options.diff) : undefined;
+  if (snapshotPaths) return snapshotPaths;
   try { return await diffFiles(folder, options.diff); }
   catch { throw new UsageError(`'${options.diff}' is not a git ref in ${label}, or the folder is not a git work tree.`); }
 }

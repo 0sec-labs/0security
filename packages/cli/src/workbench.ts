@@ -208,7 +208,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
       workbench: config, selection: { provider: providerId, model, ...routing }, provider: { ...broker.grant, request: broker.request, close: broker.close },
       assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(hostSettings),
       network, args: mapWorkbenchCliArguments(args, workspaceRoot), signal: controller.signal,
-      sourceManifest: command[0] === "scan" ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot) : undefined,
+      sourceManifest: command[0] === "scan" ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),
     });
   } finally {

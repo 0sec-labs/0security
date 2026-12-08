@@ -7,7 +7,7 @@ import { assertLocalEngineAvailable } from "../local-engine.js";
 import { trapInterrupts } from "../scan-interrupt.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
-import { readWorkbenchSource } from "../workbench-pinned-source.js";
+import { readWorkbenchPrDiff, readWorkbenchSource } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource } from "../scan-pinned-source.js";
@@ -46,9 +46,9 @@ export async function tryPiSourceReview(input: {
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
   if (options.onlyFiles && scope?.length !== files.length) return {};
   const source = (input.eligible ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope }) : undefined)
-    ?? (input.workbenchEligible && !options.diff ? readWorkbenchSource(resolved.folder, files) : undefined);
+    ?? (input.workbenchEligible ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined);
   if (!source) return {};
-  const prDiff = prReview ? await pinPrDiff(resolved.folder, source) : undefined;
+  const prDiff = prReview ? await pinPrDiff(resolved.folder, source) ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};
   const prePass = options.prepass === "off" ? undefined : { result: await input.runPrePass() };
 

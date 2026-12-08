@@ -255,7 +255,7 @@ The provider list above describes the shared API runtime. Engine-owned committed
 
 Azure Chat Completions, subscription connections, granted transports, and custom endpoints use Pi for general API inference. The attached source-review gate still excludes those routes. Azure key streaming and cancellation were exercised against the configured Chat Completions deployment. A live Azure Responses review also checked the output ceiling, metered batch receipts, and zero additional spend on resume. [Azure Responses API reference](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/responses?view=rest-microsoft-foundry-v1) Simulated provider tests cover the Azure Entra managed-identity handoff for attached reviews, ChatGPT subscription routing, and granted transport behavior. Live qualification for those routes is pending.
 
-In SmolVM, a bounded single source scan can use the host commit when the guest snapshot matches every selected file. The host sends the commit ID and file hashes through the admitted controller. Provider credentials and Git metadata stay on the host.
+In SmolVM, a bounded single source scan can use the host commit when the guest snapshot matches every selected file. The host sends commit IDs and file hashes through the admitted controller. For a single diff review it pins the base and head. PR reviews also carry the host-captured patch for added-line evidence. Provider credentials and Git metadata stay on the host.
 
 ## Cyber access programs
 
