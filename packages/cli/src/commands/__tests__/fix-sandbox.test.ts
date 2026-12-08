@@ -87,6 +87,17 @@ describe("runInSandbox with a fake docker", () => {
     expect(result.code).toBe(124);
     expect(readFileSync(fake.log, "utf8")).toContain("kill");
   });
+  it("removes only the interrupted Docker check container", async () => {
+    const fake = fakeDocker('case "$1" in rm) exit 0;; esac\nexec sleep 30');
+    const controller = new AbortController();
+    const check = runInSandbox(tree(), "x", spec, { env: fake.env, signal: controller.signal });
+    await expect.poll(() => existsSync(fake.log)).toBe(true);
+    controller.abort();
+    expect(await check).toMatchObject({ code: 130 });
+    const args = readFileSync(fake.log, "utf8").trim().split("\n");
+    const name = args[args.indexOf("--name") + 1];
+    expect(args.slice(-3)).toEqual(["rm", "--force", name]);
+  });
   it("stops output that is too large", async () => {
     const result = await runInSandbox(tree(), "x", spec, { env: fakeDocker("head -c 6000000 /dev/zero | tr '\\0' a").env });
     expect(result.output).toContain("printed more than");

@@ -112,9 +112,9 @@ export function dockerRunArgs(spec: SandboxSpec, name: string, dir: string, comm
   ];
 }
 
-function run(tool: "docker", args: string[], env: NodeJS.ProcessEnv, timeout: number): Promise<{ code: number; output: string; timedOut: boolean; missing: boolean; overflow: boolean }> {
+function run(tool: "docker", args: string[], env: NodeJS.ProcessEnv, timeout: number, signal?: AbortSignal): Promise<{ code: number; output: string; timedOut: boolean; missing: boolean; overflow: boolean }> {
   return new Promise(resolve => {
-    execFile(tool, args, { env, timeout, maxBuffer: SANDBOX_MAX_OUTPUT_BYTES, encoding: "utf8", windowsHide: true }, (error, stdout, stderr) => {
+    execFile(tool, args, { env, timeout, signal, maxBuffer: SANDBOX_MAX_OUTPUT_BYTES, encoding: "utf8", windowsHide: true }, (error, stdout, stderr) => {
       const output = `${stdout}${stderr}`;
       if (!error) return resolve({ code: 0, output, timedOut: false, missing: false, overflow: false });
       const failure = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string; stdout?: string; stderr?: string };
@@ -131,10 +131,11 @@ function run(tool: "docker", args: string[], env: NodeJS.ProcessEnv, timeout: nu
  * Run one command in the container. Never throws for a failing command. A Docker problem (no `docker`, no daemon, an image that
  * cannot be pulled) is a failed check with the reason in its output, never a pass.
  */
-export async function runInSandbox(cwd: string, command: string, spec: SandboxSpec, options: { env?: NodeJS.ProcessEnv; timeoutMs?: number } = {}): Promise<SandboxResult> {
+export async function runInSandbox(cwd: string, command: string, spec: SandboxSpec, options: { env?: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<SandboxResult> {
   const sandbox = sandboxLabel(spec);
   if (spec.backend === "smolvm") return runInSmolvmSandbox(cwd, command, sandbox, options);
   const fail = (code: number, output: string): SandboxResult => ({ command, code, output: spec.mavenSettingsFile ? `Credentialed setup output withheld (exit ${code}); rerun without credentials for diagnostic output.` : output, sandbox });
+  if (options.signal?.aborted) return fail(130, "Check cancelled.");
   // Docker on macOS and Windows runs in a VM that shares the home folder, not the system temp folder. ZERO_SANDBOX_DIR names another shared folder.
   const chosen = process.env["ZERO_SANDBOX_DIR"]?.trim();
   const parent = chosen ? resolve(chosen) : process.platform === "linux" ? tmpdir() : join(homedir(), ".0", "sandbox");
@@ -172,7 +173,12 @@ export async function runInSandbox(cwd: string, command: string, spec: SandboxSp
     closeSync(fd);
     const ids = typeof process.getuid === "function" && typeof process.getgid === "function" ? { uid: process.getuid(), gid: process.getgid() } : undefined;
     const timeout = options.timeoutMs ?? SANDBOX_TIMEOUT_MS;
-    const result = await run("docker", dockerRunArgs(prepared, name, copy, command, ids), env, timeout);
+    if (options.signal?.aborted) return fail(130, "Check cancelled.");
+    const result = await run("docker", dockerRunArgs(prepared, name, copy, command, ids), env, timeout, options.signal);
+    if (options.signal?.aborted) {
+      await run("docker", ["rm", "--force", name], env, 30_000);
+      return fail(130, "Check cancelled.");
+    }
     if (result.missing) return fail(127, "docker is not installed (or not on PATH). Install Docker, or run the check without --sandbox.");
     if (result.timedOut) {
       await run("docker", ["kill", name], env, 30_000);

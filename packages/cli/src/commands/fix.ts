@@ -139,7 +139,7 @@ const defaults: FixDeps = {
   },
   async check(cwd, command, sandbox, signal) {
     if (signal?.aborted) return { command, code: 130, output: "Check cancelled." };
-    if (sandbox) return runInSandbox(cwd, command, sandbox);
+    if (sandbox) return runInSandbox(cwd, command, sandbox, { signal });
     return new Promise<CheckResult>(resolveCheck => {
       const child = spawnOwned("/bin/sh", ["-c", command], { cwd, env: workspaceGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
       const output: Buffer[] = [];
