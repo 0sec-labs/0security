@@ -74,6 +74,26 @@ it("identifies a sole eligible committed source and rejects ambiguous or moved r
   expect(factory).not.toHaveBeenCalled();
 });
 
+it("pins explicit reasoning effort before dispatch and refuses unsupported effort without spending", async () => {
+  const input = await fixture();
+  const { factory: makeRuntime, executeNative } = runtime();
+  let effort = "medium";
+  const factory: typeof createNativeApiRuntime = config => Object.assign(makeRuntime(config), {
+    setReasoningEffort(value: string) {
+      if (value !== "low") throw new Error("unsupported");
+      effort = value;
+    },
+    reasoningConfiguration: () => ({ effort, options: ["low", "medium"] }),
+  });
+  expect(await proposePiFix({ ...input, reasoning: "max" }, factory)).toMatchObject({
+    failed: true, costUsd: 0, error: expect.stringContaining("do not support"),
+  });
+  expect(executeNative).not.toHaveBeenCalled();
+  expect(await proposePiFix({ ...input, reasoning: "low" }, factory)).toMatchObject({ failed: false, tokens: 240 });
+  expect(effort).toBe("low");
+  expect(executeNative).toHaveBeenCalledOnce();
+});
+
 it.each(["example.js", "example.mjs", "example.cjs", "example.mts", "example.cts"])("applies only a bounded Pi proposal to the disposable worktree for %s", async path => {
   const input = await fixture(path);
   const { factory, executeNative } = runtime();

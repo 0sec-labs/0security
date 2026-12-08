@@ -293,7 +293,7 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 
 export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string;
-  retryPublication?: boolean; pi?: boolean; provider?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
+  retryPublication?: boolean; pi?: boolean; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
 
@@ -417,14 +417,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const variantCap = Number(options.variantBudget ?? DEFAULT_VARIANT_BUDGET_USD);
     if (!Number.isFinite(variantCap) || variantCap <= 0) throw new UsageError("--variant-budget must be a positive number of USD.");
     if (options.retryPublication && (!options.pr || options.test?.length || options.sandbox || options.sourceFile ||
-        options.includeFile?.length || options.ready || options.variants)) {
+        options.includeFile?.length || options.reasoning || options.ready || options.variants)) {
       throw new UsageError("--retry-publication republishes the saved fix as a draft. Drop options that change the fix or its checks.");
     }
     const sandbox = sandboxSpec({ ...options, sandboxProfile: undefined });
     // Fail closed before any model spend: a missing KVM or a wrong image digest never falls back to the host.
     if (sandbox?.backend === "smolvm") await assertSmolvmLinuxReady(smolvmLinuxConfigFromEnv());
     if (options.computer || options.engineUrl) throw new UsageError("0security fix edits files on this machine; run it against the local console.");
-    const requirePi = options.pi || Boolean(options.provider || options.sourceFile || options.includeFile?.length);
+    const requirePi = options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
     const storedFinding = deps.loadFinding(id, options.dbPath);
     if (options.sourceFile && storedFinding.path) throw new UsageError("--source-file is for findings without a recorded source path.");
     let finding = options.sourceFile ? { ...storedFinding, path: options.sourceFile } : storedFinding;
@@ -574,7 +574,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     } else if (requirePi || (deps.proposePiFix && supportsPiSourceFix(finding))) {
       deps.err("requesting a bounded Pi source edit");
       proposal = await (deps.proposePiFix ?? proposePiFix)({
-        folder: tree, finding, ...scanModelField(options), provider: options.provider, budget,
+        folder: tree, finding, ...scanModelField(options), provider: options.provider, reasoning: options.reasoning, budget,
         timeoutMs: Number(options.timeout) * 1000, git: deps.git, signal: options.signal, policy,
         includeFile: options.includeFile, expectedHead: inferredSource?.head,
       });
@@ -916,6 +916,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--no-pr", "Commit on the fix branch but do not push or open a pull request")
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD", String(DEFAULT_BUDGET_USD))
     .option("--provider <provider>", "API provider for bounded Pi remediation")
+    .option("--reasoning <effort>", "Reasoning effort for bounded Pi remediation on a model that supports it")
     .option("--model <model>", `Model for the fix thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
     .option("--timeout <seconds>", "Maximum seconds to wait for the fix", String(DEFAULT_TIMEOUT_SECONDS))
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"]))

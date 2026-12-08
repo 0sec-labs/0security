@@ -141,7 +141,7 @@ async function applyEdits(patches: Array<{ source: SourceFile; text: string }>, 
 
 export async function proposePiFix(input: {
   folder: string; finding: FindingToFix; model?: string; budget: number; timeoutMs: number; policy?: FixPolicy;
-  git: FixDeps["git"]; includeFile?: readonly string[]; provider?: string; signal?: AbortSignal; expectedHead?: string;
+  git: FixDeps["git"]; includeFile?: readonly string[]; provider?: string; reasoning?: string; signal?: AbortSignal; expectedHead?: string;
 }, createRuntime = createNativeApiRuntime): Promise<PiFixOutcome> {
   const { folder, finding, git, includeFile = [] } = input;
   if (!supportsPiSourceFix(finding)) return refused("Pi needs a finding pinned to a supported source file.");
@@ -202,6 +202,10 @@ export async function proposePiFix(input: {
     ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: String(MAX_OUTPUT_TOKENS), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" };
   const runtime = createRuntime({ type: "api", ...(input.model ? { model: input.model } : {}), ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
     timeout: input.timeoutMs, env, singleModel: true, autoRoute: false });
+  if (input.reasoning) {
+    try { runtime.setReasoningEffort(input.reasoning); }
+    catch { return { ...refused("The selected model and connection do not support that reasoning effort."), costUsd: 0, tokens: 0 }; }
+  }
   const model = runtime.resolvedPricingModel();
   const provider = runtime.resolvedProvider?.();
   const resolvedModel = runtime.resolvedModel?.();
@@ -211,7 +215,8 @@ export async function proposePiFix(input: {
   const sameConnection = () => runtime.resolvedPricingModel() === model
     && runtime.resolvedProvider?.() === provider && runtime.resolvedModel?.() === resolvedModel
     && runtime.connectionIdentity?.() === connection && runtime.outputTokenLimit === outputLimit
-    && runtime.resolvedWireApi?.() === wire;
+    && runtime.resolvedWireApi?.() === wire
+    && (!input.reasoning || runtime.reasoningConfiguration()?.effort === input.reasoning);
   if (provider && resolvedModel && !isConnectionModelEnabled(provider, resolvedModel, input.model)) {
     return refused("That model is turned off for this connection.");
   }

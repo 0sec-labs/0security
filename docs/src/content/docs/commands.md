@@ -2778,6 +2778,7 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--no-pr` | — | Commit on the fix branch but do not push or open a pull request |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
 | `--provider <provider>` | — | API provider for bounded Pi remediation |
+| `--reasoning <effort>` | — | Reasoning effort for bounded Pi remediation on a model that supports it |
 | `--model <model>` | — | Model for the fix thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for the fix |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
