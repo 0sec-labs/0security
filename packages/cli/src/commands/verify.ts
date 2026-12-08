@@ -13,6 +13,7 @@ import { Option, type Command } from "commander";
 import { attackerImpactSentence, firstCitation, MAX_VERIFY_FINDINGS_PER_PROMPT, parseVerdicts, verifyPrompt, type RootCause, type VerifyPromptFinding } from "@0/engine/shared";
 import { CoverageLedger, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath, RecipeError, validateReplayRecipe, type FindingLiveVerification, type FindingModelVerification, type ModelVerdictConfidence, type ModelVerdict } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
+import { trapInterrupts } from "../scan-interrupt.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
@@ -85,7 +86,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; allowMutating?: string; recipe?: string;
   variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; provider?: string; reasoning?: string;
   /** Small/triage model for a first pass; unclear cases escalate to `--model`. Flag wins over ZERO_TRIAGE_MODEL and the triageModel setting. */
-  triageModel?: string; format?: string;
+  triageModel?: string; format?: string; signal?: AbortSignal;
 }
 
 export interface VerifyItem {
@@ -337,14 +338,19 @@ function readVerdicts(thread: ThreadOutcome, group: VerifyCandidate[]) {
 }
 
 async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number, modelOptions: Pick<VerifyOptions, "model" | "provider" | "reasoning"> = options): Promise<ThreadOutcome> {
+  if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
   const title = group.length === 1 ? `Verify: ${group[0]!.title}` : `Verify ${group.length} findings in ${group[0]!.path}`;
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(modelOptions), ...(modelOptions.provider ? { providerId: modelOptions.provider } : {}), ...(modelOptions.reasoning ? { reasoningEffort: modelOptions.reasoning } : {}) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
+  if (options.signal?.aborted) {
+    await client.request("POST", `${path}/delete`, {}).catch(() => undefined);
+    return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
+  }
   const prompt = verificationClaims(group);
   await client.request("POST", `${path}/messages`, { text: verifyPrompt(prompt) });
-  const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000);
+  const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
@@ -443,12 +449,14 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   };
   const localPi = !preset ? deps.piVerify : undefined;
   const requirePi = !preset && Boolean(options.provider || options.reasoning);
-  if (!options.dryRun && groups.length && !localPi && !requirePi) await getClient();
+  if (!options.dryRun && !options.signal?.aborted && groups.length && !localPi && !requirePi) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
+    if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
     const pi = await localPi?.({
-      folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
+      folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply, signal: options.signal,
     });
     if (pi) return pi;
+    if (options.signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
     if (requirePi) return { tokens: 0, costUsd: 0, error: "The selected provider or reasoning effort requires bounded Pi verification for this source." };
     return runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
@@ -526,6 +534,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
 
   const work = async () => {
     while (!options.dryRun) {
+      if (options.signal?.aborted) { stoppedReason = "verification interrupted"; return; }
       const group = groups[next];
       if (!group || stoppedReason) return;
       const allowance = Math.min(perFinding * group.length, total - spent - reserved);
@@ -540,6 +549,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       try { thread = await runCheck(group, allowance, smallOptions); }
       catch (error) { failure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
       reserved -= allowance; charge(thread, allowance);
+      if (options.signal?.aborted) failure = "Verification cancelled.";
       let failed = false;
       if (failure || !thread.reply) {
         // The thread itself did not run to an answer: nothing is stored, so the next run tries again.
@@ -581,6 +591,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
             try { fullThread = await runCheck(escalate, escalateAllowance, options); }
             catch (error) { fullFailure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
             reserved -= escalateAllowance; charge(fullThread, escalateAllowance);
+            if (options.signal?.aborted) fullFailure = "Verification cancelled.";
             if (fullFailure || !fullThread.reply) {
               failed = true;
               for (const c of escalate) items.set(c.id, { ...base(c), result: "failed", reason: fullFailure ?? threadErrorText(fullThread.error) ?? "the thread returned no answer", ...(!fullFailure && threadRefusal(fullThread.error) ? { refusal: threadRefusal(fullThread.error)! } : {}), ...(fullThread.id ? { threadId: fullThread.id } : {}) });
@@ -605,10 +616,10 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   try {
     await Promise.all(Array.from({ length: concurrency }, work));
     // A real finding is the seed of a hunt for the same bug at other sites. The hunts run one after another after the checks.
-    if (deps.variants && !options.dryRun && options.variants !== false) {
+    if (deps.variants && !options.signal?.aborted && !options.dryRun && options.variants !== false) {
       for (const group of groups) for (const c of group) {
         const item = items.get(c.id);
-        if (item?.verdict !== "true-positive" || c.variantOf) continue;
+        if (options.signal?.aborted || item?.verdict !== "true-positive" || c.variantOf) continue;
         const allowance = gate.allowance(variantCap);
         if (allowance <= 0) {
           item.variants = { created: [], skipped: 0, error: gate.stoppedReason };
@@ -625,6 +636,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       }
     }
   } finally { stop?.(); }
+  if (options.signal?.aborted) stoppedReason = "verification interrupted";
 
   for (const group of groups) for (const c of group) {
     if (items.has(c.id)) continue;
@@ -704,9 +716,15 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
           process.exitCode = live.counts.blocked > 0 ? 1 : 0;
           return;
         }
-        const report = await runVerify(findings ?? [], applyWorkflowDefaults("verify", options, command), { ...deps, err: json ? err : deps.err });
-        deps.out(json ? JSON.stringify(report, null, 2) : renderVerifyReport(report));
-        process.exitCode = report.stoppedReason === BUDGET_SPENT ? 3 : report.failed > 0 || report.stoppedReason || report.items.some(i => i.result === "verified" && i.reasoning?.startsWith("no verdict returned")) ? 1 : 0;
+        const controller = new AbortController();
+        const interrupt = trapInterrupts(undefined, () => controller.abort());
+        try {
+          const defaults = applyWorkflowDefaults("verify", options, command);
+          const report = await runVerify(findings ?? [], { ...defaults, signal: controller.signal }, { ...deps, err: json ? err : deps.err });
+          deps.out(json ? JSON.stringify(report, null, 2) : renderVerifyReport(report));
+          process.exitCode = interrupt.exitCode() ?? (report.stoppedReason === BUDGET_SPENT ? 3
+            : report.failed > 0 || report.stoppedReason || report.items.some(i => i.result === "verified" && i.reasoning?.startsWith("no verdict returned")) ? 1 : 0);
+        } finally { interrupt.dispose(); }
       } catch (error) { finishWithError(error, { err }, json); }
     });
 }

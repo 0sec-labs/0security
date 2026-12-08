@@ -96,9 +96,10 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
 
 export async function verifyOnPi(input: {
   folder: string; model?: string; provider?: string; reasoning?: string; findings: readonly VerifyPromptFinding[];
-  budget: number; timeoutMs: number; apply?: boolean;
+  budget: number; timeoutMs: number; apply?: boolean; signal?: AbortSignal;
 }, createRuntime = createNativeApiRuntime): Promise<PiVerificationOutcome | undefined> {
-  const signal = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
+  const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
+  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path) }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
   const fullSnapshot = input.apply ? await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined) : undefined;

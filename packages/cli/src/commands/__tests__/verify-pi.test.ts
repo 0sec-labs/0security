@@ -115,6 +115,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
       control: "settings.ts:1", reasoning: "settings.ts:1 sets a 20-day limit.",
     }) + "\n\x60\x60\x60";
     const requests: string[] = [];
+    let onInference: (() => void) | undefined;
     const server = createServer(async (request, response) => {
       if (request.url === "/v1/models") {
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: [{ id: model }] }));
@@ -124,6 +125,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
       const body: Buffer[] = [];
       for await (const part of request) body.push(Buffer.from(part));
       requests.push(Buffer.concat(body).toString());
+      if (onInference) { onInference(); return; }
       const frame = (data: object) => "data: " + JSON.stringify({
         id: "chatcmpl-verify-fixture", created: 1700000000, model, object: "chat.completion.chunk", ...data,
       }) + "\n\n";
@@ -137,18 +139,29 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
     try {
       const port = (server.address() as { port: number }).port;
-      const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, [
+      const args = [
         "findings", "verify", "fixture-finding", "--folder", repo, "--db-path", dbPath,
         "--no-variants", "--model", model, "--format", "json",
-      ], {
+      ];
+      const childOptions = {
         cwd: repo, timeout: 30_000,
         env: { PATH: process.env.PATH, HOME: root, OPENAI_API_KEY: "fixture-api-key", OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1`,
           OPENAI_WIRE_API: "chat_completions", ZERO_SKIP_UPDATE_CHECK: "1", DO_NOT_TRACK: "1" },
-      });
+      };
+      const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
       expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: "finding-files" }] });
       expect(requests).toHaveLength(1);
       expect(requests[0]).toContain("1: export const retentionDays = 20;");
       expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
+      const cancelled = await new Promise<{ code: unknown; stdout: string }>(done => {
+        const child = execFile(process.env.ZERO_VERIFY_RELEASE_CLI!, [...args, "--force"], childOptions,
+          (error, stdout) => done({ code: error?.code, stdout }));
+        onInference = () => { child.kill("SIGINT"); };
+      });
+      expect(cancelled.code).toBe(130);
+      expect(JSON.parse(cancelled.stdout)).toMatchObject({ costUsd: null, stoppedReason: "verification interrupted",
+        items: [{ result: "failed", reason: "Verification cancelled." }] });
+      expect(requests).toHaveLength(2);
       const stored = new osecDB(dbPath);
       try {
         expect(stored.getFindingModelVerification("fixture-finding")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: "finding-files" });
@@ -160,4 +173,4 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 45_000);
+}, 60_000);
