@@ -273,6 +273,7 @@ jobs:
       - name: Run package tests
         run: pnpm test:public:packages
         env:
+          TEST_TIMINGS_DIR: ${{ runner.temp }}/test-timings
           ZERO_CHATGPT_ACCESS_TOKEN: ""
           ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
           ZERO_CHATGPT_ACCOUNT_ID: ""
@@ -284,6 +285,15 @@ jobs:
           DEEPSEEK_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
           KIMI_API_KEY: ""
+      - name: Upload per-file test timings
+        # Rank the slowest test files from real CI runs (cli.json and web.json are vitest JSON reports).
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-timings-${{ github.run_id }}
+          path: ${{ runner.temp }}/test-timings
+          retention-days: 14
+          if-no-files-found: ignore
       - name: Run script tests
         # Always runs, even if the package tests failed: both results are reported.
         if: ${{ !cancelled() }}

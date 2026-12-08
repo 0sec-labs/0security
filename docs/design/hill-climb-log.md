@@ -1,6 +1,8 @@
 # Hill-climb log: model-layer scan, strict F1 on the hard fixtures
 
-Goal: more real bugs with fewer false positives at a sane cost, measured with the harness in `scripts/bench/compare/` (see [scanner-comparison.md](scanner-comparison.md)). Model `gpt-6-luna` through `chatgpt-codex`, fresh `HOME` per run, `--concurrency 3` (one scan at a time, so at most 3 concurrent model threads). Tuning sets: java-ledger, ts-workspace, DVNA, VAmPI. Held out and run once at the start on the unmodified baseline: variants-tenant, NodeGoat, Juice Shop, the 547 held-out OWASP ids. Raw results: `scripts/bench/compare/results/hill-climb/` (`baseline`, `baseline-extra`, `iter1`, `iter2`, `replay`). Summaries: `node scripts/bench/compare/hillclimb.mjs <folder> [--complete-only]`.
+Goal: more real bugs with fewer false positives at a sane cost, measured with the harness in `scripts/bench/compare/`. Model `gpt-6-luna` through `chatgpt-codex`, fresh `HOME` per run, `--concurrency 3` (one scan at a time, so at most 3 concurrent model threads). Tuning sets: java-ledger, ts-workspace, DVNA, VAmPI. Held out and run once at the start on the unmodified baseline: variants-tenant, NodeGoat, Juice Shop, the 547 held-out OWASP ids. Raw results: `scripts/bench/compare/results/hill-climb/` (`baseline`, `baseline-extra`, `iter1`, `iter2`, `replay`). Summaries: `node scripts/bench/compare/hillclimb.mjs <folder> [--complete-only]`.
+
+The raw per-run traces are no longer kept in this repository. The numbers in this log are the record.
 
 **Result: nothing beat the noise. No scan-behaviour change is kept and none is recommended for merge.** This PR carries tooling, the Foxguard reconciliation and this log only.
 
@@ -46,7 +48,7 @@ Other facts worth keeping:
 
 | # | hypothesis | diff | before (baseline) | after | decision |
 |---|---|---|---|---|---|
-| 0 | The two Foxguard OWASP numbers (22 percent, 91 percent) disagree | Reconciliation in `scanner-comparison.md`: Foxguard build and averaging, not the scorer or `--config` isolation | n/a | n/a | Documented; neither number to be quoted externally |
+| 0 | The two Foxguard OWASP numbers (22 percent, 91 percent) disagree | Reconciliation in the internal scanner comparison (no longer in this repository): Foxguard build and averaging, not the scorer or `--config` isolation | n/a | n/a | Documented; neither number to be quoted externally |
 | 1 | (c) Tightening the finding rubric (entry point, missing control cited at `path:line`, attacker action; unconfirmed ideas go to the summary, not to a finding) removes false positives | `scan.yaml` section 5 and one line of the scan prompt; two tests | F1 0.60 ± 0.08 on complete runs (n=5); 0.58 ± 0.08 on runs with a report (n=9) | 0.58 ± 0.07 (complete, n=5); 0.57 ± 0.06 (n=6) | **Reverted: no gain beyond noise.** Strict precision did not move (0.44 to 0.43): the model already writes all three elements, and the extras the key counts against it are mostly defensible findings, not pattern restatements |
 | 2 | (b) Giving each batch the routes the code graph flags `missingGuard` as a checklist beats hoping the model loads the tools | `missingGuardRoutes` plus a `<guard-leads>` block per batch (at most 12 routes), tests | same | F1 0.55 ± 0.11 (complete, n=3); 0.51 ± 0.08 (n=6) | **Reverted: no gain, and worse reliability**: 3 of 6 runs partial or timed out (one java-ledger run stopped at 93 of 235 entry points), ts-workspace time 2,136 s vs 737 s |
 | 3 | (a) A fresh-thread verification pass over the findings drops false positives | Offline replay (`verify-replay.mjs`) of `findings verify` over finished scans; no scan code changed | see below | see below | **Not adopted**: safe but nearly no effect. Candidate for a follow-up |
@@ -85,7 +87,7 @@ Not rerun: nothing was kept, so the baseline numbers are the result and nothing 
 - One shared Mac and one shared ChatGPT account. Other sessions' builds and scans ran during the baseline (load average up to 49 in the first part, 3 to 8 during iter1 and iter2). Timings are in the raw runs and the load average before and after each unit is in the `load.log` of each results folder.
 - The sample is small: 3 to 6 runs per arm and per fixture; a standard deviation from three runs is a rough spread only.
 - Strict precision cannot tell a false positive from a real bug the key does not list. Replay verdicts suggest most extras are defensible findings. "Fewer false positives" by this metric partly means "fewer real extras".
-- The baseline held-out and the iterations used the same fixtures as earlier work in this repository; prompts were adjusted while looking at some of them (see scanner-comparison.md).
+- The baseline held-out and the iterations used the same fixtures as earlier work in this repository; prompts were adjusted while looking at some of them.
 
 ## Follow-ups worth doing
 

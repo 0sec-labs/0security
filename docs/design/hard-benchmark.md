@@ -203,4 +203,4 @@ node scripts/bench/code-index/run.mjs --run --mode variants --label hard --varia
 node scripts/bench/code-index-hard/report.mjs scripts/bench/code-index-hard/results/scan-hard-*.json
 ```
 
-Raw per-run results (findings with titles, categories, descriptions and locations, strict and loose scores, counts, tokens, seconds): `scripts/bench/code-index-hard/results/scan-hard-2026-11-27T00-23-19-506Z.json` and `variants-hard-2026-11-27T01-22-08-713Z.json`. They contain no credentials.
+Raw per-run results (findings with titles, categories, descriptions and locations, strict and loose scores, counts, tokens, seconds) are no longer kept in this repository; they were run on 2026-11-27 and the tables above are the record. Re-running the commands above writes new ones to `scripts/bench/code-index-hard/results/`.
