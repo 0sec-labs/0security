@@ -57,12 +57,13 @@ export async function runBoundedPiText(input: {
   if (costCeiling > input.budget) return { budgetExhausted: true, tokens: 0, costUsd: 0, error: `${input.label} request does not fit its budget.` };
   const response = await runtime.executeNative(input.system, [{ role: "user", content: [{ type: "text", text: input.prompt }] }], [], undefined, signal)
     .catch(() => undefined);
+  const timedOut = response?.timedOut === true || timeout.aborted;
   const usage = response?.usage;
   const cached = usage?.cachedInputTokens ?? 0;
   const written = usage?.cacheWriteTokens ?? 0;
   if (!usage || !selectionMatches() || ![usage.inputTokens, usage.outputTokens, cached, written].every(count => Number.isSafeInteger(count) && count >= 0)
       || usage.inputTokens <= 0 || usage.inputTokens > inputCeiling || usage.outputTokens > output || cached + written > usage.inputTokens) {
-    return { costUnknown: true, error: `${input.label} did not return a valid usage receipt.` };
+    return { costUnknown: true, ...(timedOut ? { timedOut } : {}), error: `${input.label} did not return a valid usage receipt.` };
   }
   const cost = splitCost(usage, pricing);
   const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
@@ -71,7 +72,7 @@ export async function runBoundedPiText(input: {
   if (costUsd > input.budget) return { costUsd, tokens, budgetExhausted: true, error: `${input.label} exceeded its budget.` };
   if (!response || response.stopReason !== "end_turn" || response.error || response.cancelled || signal.aborted
       || response.content.some(block => block.type !== "text")) {
-    return { costUsd, tokens, timedOut: response?.timedOut || signal.aborted, error: `${input.label} did not complete.` };
+    return { costUsd, tokens, timedOut, error: `${input.label} did not complete.` };
   }
   return { costUsd, tokens, ...(provider ? { provider } : {}),
     reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };

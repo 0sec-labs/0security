@@ -9,7 +9,7 @@ import { verifyOnPi } from "../verify-pi.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
 
-it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
+it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
     const path = join(root, "settings.ts");
@@ -34,7 +34,7 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "c
         expect(tools).toEqual([]);
         if (mode === "changed during dispatch") writeFileSync(path, "// CHANGED_FIXTURE\n");
         return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn",
-          ...(mode === "unknown spend" ? {} : { usage: { inputTokens: 100, outputTokens: 10 } }) };
+          ...(mode.startsWith("unknown spend") ? { timedOut: mode === "unknown spend on timeout" } : { usage: { inputTokens: 100, outputTokens: 10 } }) };
       });
       const createRuntime = vi.fn(() => ({
         resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
@@ -52,7 +52,10 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "c
         expect(executeNative).not.toHaveBeenCalled();
       } else {
         expect(executeNative).toHaveBeenCalledOnce();
-        if (mode === "unknown spend") expect(result).toMatchObject({ costUnknown: true });
+        if (mode.startsWith("unknown spend")) {
+          expect(result).toMatchObject({ costUnknown: true });
+          expect(result?.timedOut ?? false).toBe(mode === "unknown spend on timeout");
+        }
         else if (mode === "changed during dispatch") {
           expect(result?.costUsd).toBeGreaterThan(0);
           expect(result?.reply).toBeUndefined();
