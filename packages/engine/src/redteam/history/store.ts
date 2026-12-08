@@ -176,6 +176,7 @@ export function parseRun(text: string, expectedId?: string): StoredRun {
   if (typeof id !== "string" || !isRunId(id) || (expectedId && id !== expectedId)) throw new HistoryError("bad run id");
   if (kind !== "attack" && kind !== "eval") throw new HistoryError("bad run kind");
   if (typeof createdAt !== "string" || typeof configHash !== "string" || typeof configFile !== "string" || !isObject(summary) || !isObject(results)) throw new HistoryError("missing fields");
+  if (typeof summary["total"] !== "number" || !Array.isArray(summary["targets"]) || !summary["targets"].every(t => typeof t === "string")) throw new HistoryError("bad summary");
   return { schema: RUN_SCHEMA, id, kind, createdAt, configHash, configFile, summary: summary as unknown as RunSummary, results };
 }
 

@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, readdirSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { compareRuns, DATASET_LIMITS, DatasetError, historyDir, HistoryError, isRunId, listRuns, loadDataset, newRunId, nodeHistoryFs, parseCsv, pruneRuns, readRun, renderComparison, saveRun, summarizeRun, type HistoryFs } from "../index.js";
+import { compareRuns, DATASET_LIMITS, DatasetError, historyDir, HistoryError, isRunId, listRuns, loadDataset, newRunId, nodeHistoryFs, parseCsv, pruneRuns, readRun, renderComparison, RUN_SCHEMA, saveRun, summarizeRun, type HistoryFs } from "../index.js";
 
 function memFs(opts: { failRename?: boolean } = {}): HistoryFs & { files: Map<string, string>; modes: Map<string, number>; dirs: Map<string, number> } {
   const files = new Map<string, string>(); const modes = new Map<string, number>(); const dirs = new Map<string, number>();
@@ -76,7 +76,8 @@ describe("run store", () => {
     const fs = memFs(); fs.dirs.set(DIR, 0o700);
     fs.files.set(`${DIR}/20261207T100001Z-aaaaaaaa.json`, "{nope");
     fs.files.set(`${DIR}/notes.txt`, "x");
-    expect(listRuns(DIR, fs)).toEqual({ runs: [], skipped: ["20261207T100001Z-aaaaaaaa"] });
+    fs.files.set(`${DIR}/20261207T100002Z-bbbbbbbb.json`, JSON.stringify({ schema: RUN_SCHEMA, id: "20261207T100002Z-bbbbbbbb", kind: "attack", createdAt: "x", configHash: "h", configFile: "c", summary: {}, results: {} }));
+    expect(listRuns(DIR, fs)).toEqual({ runs: [], skipped: ["20261207T100002Z-bbbbbbbb", "20261207T100001Z-aaaaaaaa"] });
     expect(() => readRun(DIR, "../../etc/passwd", fs)).toThrow(HistoryError);
     expect(() => readRun(DIR, "latest", memFs())).toThrow(/no runs/);
   });
