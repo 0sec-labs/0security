@@ -49,7 +49,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
       const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
         timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
-      if (mode === "dirty" || mode === "apply unrelated dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
+      if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
         expect(result).toBeUndefined();
         expect(createRuntime).not.toHaveBeenCalled();
       } else if (mode === "disabled model") {
@@ -60,6 +60,10 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
         expect(executeNative).not.toHaveBeenCalled();
       } else {
         expect(executeNative).toHaveBeenCalledOnce();
+        if (mode === "apply unrelated dirty") {
+          expect(result?.evidence?.head).toBe(head);
+          expect(result?.evidence?.applyCurrent).toBeUndefined();
+        }
         if (mode.startsWith("unknown spend")) {
           expect(result).toMatchObject({ costUnknown: true });
           expect(result?.timedOut ?? false).toBe(mode === "unknown spend on timeout");

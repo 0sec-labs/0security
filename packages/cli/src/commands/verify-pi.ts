@@ -101,7 +101,9 @@ export async function verifyOnPi(input: {
   const signal = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path) }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
-  const snapshot = await createSourceSnapshot(input.folder, findings, signal, input.apply === true).catch(() => undefined);
+  const fullSnapshot = input.apply ? await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined) : undefined;
+  const snapshot = fullSnapshot ?? (signal.aborted ? undefined :
+    await createSourceSnapshot(input.folder, findings, signal, false).catch(() => undefined));
   if (!snapshot || signal.aborted) return undefined;
   const claims = findings.map(finding => {
     const { path, startLine, endLine, ...claim } = finding;
@@ -110,8 +112,8 @@ export async function verifyOnPi(input: {
         && (endLine === undefined || (Number.isSafeInteger(endLine) && endLine >= startLine! && endLine <= lineCount))) return finding;
     return { ...claim, path };
   });
-  if (input.apply && claims.some(claim => claim.startLine === undefined)) return undefined;
-  const scope = input.apply ? "Only supported committed source files were supplied."
+  if (fullSnapshot && claims.some(claim => claim.startLine === undefined)) return undefined;
+  const scope = fullSnapshot ? "Only supported committed source files were supplied."
     : "Only cited files were supplied.";
   const prompt = verifyPrompt(claims, { sourceProvided: true }) + "\n" + scope
     + " Return uncertain if the claim depends on other files. Cite a current path and line for each conclusive verdict.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
