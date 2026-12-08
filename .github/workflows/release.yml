@@ -201,6 +201,7 @@ jobs:
           set -euo pipefail
           platform="${{ matrix.asset }}"; platform="${platform#0-}"
           bash scripts/check-glibc-baseline.sh "dist-bin/foxguard-${platform}"
+          ALLOW_STDCXX=1 bash scripts/check-glibc-baseline.sh "dist-bin/${{ matrix.asset }}"
           bash scripts/verify-foxguard-containers.sh "dist-bin/foxguard-${platform}" "dist-bin/${{ matrix.asset }}"
       - name: Smoke the binary
         # Dashboard embed, host console worker, extension install and web setup.

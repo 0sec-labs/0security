@@ -29,7 +29,12 @@ for image in $images; do
   if docker run --rm -v "$bin:/usr/local/bin/foxguard:ro" -v "$fixture:/fixture:ro" ${zero_mount[@]+"${zero_mount[@]}"} "$image" sh -ec '
       . /etc/os-release; echo "$PRETTY_NAME, $(uname -m)"
       foxguard --version
-      if [ -x /usr/local/bin/0 ]; then 0 --version; fi
+      if [ -x /usr/local/bin/0 ]; then
+        0 --version
+        HOME=/tmp DO_NOT_TRACK=1 0 license status --json >/dev/null
+        HOME=/tmp DO_NOT_TRACK=1 0 sbom generate /fixture --format cyclonedx --output /tmp/0-sbom.json
+        test -s /tmp/0-sbom.json
+      fi
       out="$(foxguard /fixture --format sarif 2>/tmp/err)" || rc=$?
       # Findings may exit non-zero; only a scan that ran and reported counts.
       echo "$out" | grep -q "\"ruleId\"" || { echo "scan produced no findings:"; cat /tmp/err; echo "$out" | head -c 600; exit 1; }
