@@ -20,6 +20,7 @@ on the GitHub Release tag.
 
 ### Changed
 
+- `scan` runs 4 batches at a time by default when a scan has more than 10 batches (1 at a time for smaller scans, never above `ZERO_SCAN_MAX_CONCURRENCY`); a typed `--concurrency` is used exactly, and the scan still slows itself down on rate limits and dropped connections. One at a time, a 61-batch scan of WebGoat took 81 minutes. `scan --plan` (text and JSON `time`) and the first line of a batched scan print how many batches run at a time, why, and an expected wall-time range, with a hint to pass `--concurrency 4` when a large scan runs one at a time.
 - pi-ai is now the only model runtime. The built-in legacy provider client no longer takes any route (Azure, ChatGPT Codex and plan, kimi, qwen, z-ai, OpenCode, granted transports and cyber access programs all run on pi-ai). `ZERO_RUNTIME` is deprecated and ignored: `legacy`, `pi-ai` and `auto` do nothing, and `ZERO_RUNTIME=legacy` prints one warning per process. Worker bindings saved by the legacy runtime are still accepted.
 - The legacy provider client is removed from the code base (`LlmApiRuntime` and everything only it used). Intentional behaviour differences from the old client, all pinned by tests:
   - kimi, z-ai, qwen and OpenCode (chat, messages and Gemini) and Azure chat completions keep the non-streaming JSON wire; the other routes stream.

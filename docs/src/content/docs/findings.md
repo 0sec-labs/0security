@@ -278,7 +278,7 @@ Rules checked on load:
 
 ### Running batches in parallel
 
-`--concurrency <n>` runs several batches at once (default 1, up to 8; `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16). `--passes` stays limited to 5.
+`--concurrency <n>` runs several batches at once (default 4 for a scan of more than 10 batches, else 1; up to 8; `ZERO_SCAN_MAX_CONCURRENCY` raises the limit to 16). `--passes` stays limited to 5.
 
 Each batch can start helpers, so the provider sees more requests than the number you typed. In one audit of a 35,000-line Java project, concurrency 8 took 11.5 minutes; at concurrency 6 the provider rate-limited and 4 batches stayed pending. Treat this as a range. Start with 4 and raise it only while no batch fails on a rate limit.
 

@@ -7,6 +7,8 @@ import type { ScanTierInfo } from "@0/engine/shared";
 import { shouldBatch } from "./scan-batched.js";
 import { estimateTriage, triagePlanLines, type TriageEstimate } from "./scan-triage.js";
 import { coverageFacts, coverageLines, coverageVerdict, type CoverageFacts } from "./scan-coverage-gate.js";
+import { AUTO_BATCH_CONCURRENCY, batchConcurrency } from "./scan-batches.js";
+import { BATCH_SECONDS_HIGH, BATCH_SECONDS_LOW, estimateWallTime, fasterHint, wallTimeRange } from "./scan-eta.js";
 
 /** About $0.28 for 8 batches of one fixture (docs/design/benchmark.md, batched scans on medium-app): $0.035 a batch. */
 export const MEASURED_USD_PER_BATCH = 0.035;
@@ -60,6 +62,8 @@ export interface ScanPlan {
   autoWouldBatch: boolean;
   budgetUsd: number;
   estimate: { lowUsd: number; highUsd: number; threads: number; verdict: BudgetVerdict; basis: string };
+  /** The expected wall time of a batched scan: batches run `concurrency` at a time (`source` says whether --concurrency set it). */
+  time?: { lowSeconds: number; highSeconds: number; concurrency: number; source: "flag" | "auto"; basis: string };
   notes: string[];
   /** What the inventory left out, and whether `--min-coverage` would refuse the scan. */
   coverage: CoverageFacts & { minCoverage?: number; gate?: "pass" | "refuse" };
@@ -72,7 +76,7 @@ export interface ScanPlan {
   triage?: TriageEstimate;
 }
 
-export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo; minCoverage?: number; triageBudgetUsd?: number; triageMin?: number }
+export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; /** --concurrency as typed; undefined lets the scan choose it from the batches. */ concurrency?: string; tier?: ScanTierInfo; minCoverage?: number; triageBudgetUsd?: number; triageMin?: number }
 
 /** The module map of a plan: files, entry points and batches per module. Empty when the plan was not split by module. */
 export function moduleRows(batches: ReadonlyArray<{ module?: string; units: readonly InventoryUnit[] }>): ModuleRow[] {
@@ -108,6 +112,8 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
   const wouldBatch = options.batchesMode === "on" ? inventory.units.length > 0 : options.batchesMode === "off" ? false : autoWouldBatch;
   const threads = wouldBatch ? batchCount : inventory.units.length ? 1 : 0;
   const estimate = estimateCost(threads, wouldBatch, options.budgetUsd);
+  const concurrency = batchConcurrency(options.concurrency, batchCount);
+  const wall = wouldBatch && batchCount ? estimateWallTime(batchCount, concurrency.value) : undefined;
   const byKind: Record<string, number> = {};
   for (const kind of UNIT_KINDS) if (kind !== "other" && summary.byKind[kind]) byKind[kind] = summary.byKind[kind]!;
   const facts = coverageFacts(inventory);
@@ -121,6 +127,7 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
     schemaVersion: 1, folder: options.folder, sourceFiles: summary.sourceFiles, entryPoints: summary.entryPoints, otherUnits: summary.otherUnits, byKind,
     batchSize: options.batchSize, batchCount, batchesMode: options.batchesMode, wouldBatch, autoWouldBatch, budgetUsd: options.budgetUsd,
     estimate: { lowUsd: Number(estimate.lowUsd.toFixed(4)), highUsd: Number(estimate.highUsd.toFixed(4)), threads, verdict: estimate.verdict, basis: estimate.basis },
+    ...(wall ? { time: { lowSeconds: wall.lowSeconds, highSeconds: wall.highSeconds, concurrency: wall.concurrency, source: concurrency.source, basis: TIME_BASIS } } : {}),
     notes,
     coverage: { ...facts, ...(options.minCoverage !== undefined ? { minCoverage: options.minCoverage, gate: facts.coveragePercent >= options.minCoverage ? "pass" as const : "refuse" as const } : {}) },
     ...(modules.length > 1 ? { modules } : {}),
@@ -128,6 +135,20 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
     ...(options.tier ? { tier: options.tier } : {}),
     ...(options.triageBudgetUsd !== undefined && wouldBatch ? { triage: estimateTriage(inventory.units.length, options.triageBudgetUsd, options.triageMin) } : {}),
   };
+}
+
+const TIME_BASIS = `Based on ${BATCH_SECONDS_LOW} to ${BATCH_SECONDS_HIGH} s per batch (60-80 s measured on a 43,700-line Java project); rate limits, retries and larger files make it longer.`;
+
+/** The plan's time lines: the range, how many batches run at a time and why, and a hint when one at a time is slow. */
+function timeLines(plan: ScanPlan): string[] {
+  if (!plan.time) return [];
+  const { concurrency, source } = plan.time;
+  const estimate = { lowSeconds: plan.time.lowSeconds, highSeconds: plan.time.highSeconds, batches: plan.batchCount, concurrency };
+  const hint = fasterHint(estimate, AUTO_BATCH_CONCURRENCY);
+  return [
+    `Estimated time: ${wallTimeRange(estimate)} at ${concurrency} batch${concurrency === 1 ? "" : "es"} at a time (${source === "flag" ? "--concurrency" : "the default for this many batches; --concurrency sets it"})${hint ? `; ${hint}` : ""}`,
+    plan.time.basis,
+  ];
 }
 
 /** The plan as text. */
@@ -153,6 +174,7 @@ export function planText(plan: ScanPlan): string {
       `Estimated cost: $${money(plan.estimate.lowUsd)} to $${money(plan.estimate.highUsd)} for ${plan.estimate.threads} thread${plan.estimate.threads === 1 ? "" : "s"}`,
       `At the ${budget} budget: ${plan.estimate.verdict}`,
       plan.estimate.basis,
+      ...timeLines(plan),
     );
   }
   if (plan.triage) lines.push(...triagePlanLines(plan.triage));
