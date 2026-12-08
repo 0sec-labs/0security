@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Changed
 
+- pi-ai is now the only model runtime. The built-in legacy provider client no longer takes any route (Azure, ChatGPT Codex and plan, kimi, qwen, z-ai, OpenCode, granted transports and cyber access programs all run on pi-ai). `ZERO_RUNTIME` is deprecated and ignored: `legacy`, `pi-ai` and `auto` do nothing, and `ZERO_RUNTIME=legacy` prints one warning per process. Worker bindings saved by the legacy runtime are still accepted.
 - `scan --triage` is reorder-only by default: it scores units and scans the highest scores first, and skips nothing unless you also pass `--triage-min <n>` (which skips units scoring below n). `--plan` and the triage summary say "ordered by score, none skipped".
 
 ### Added
