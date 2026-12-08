@@ -166,7 +166,7 @@ describe("redteam evals datasets", () => {
   it("expands a case into one cell per dataset row", withCsv("q\nrefund after 30 days?\ncan I return a gift?\n", async dir => {
     const h = harness(config("", "judge: deterministic", cases));
     h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
-    const code = await runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json", target: "bot-a", noHistory: true }, h.deps, extras(fakeFetch([])));
+    const code = await runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json", target: "bot-a" }, h.deps, extras(fakeFetch([])));
     expect(code).toBe(0);
     const r = results(h) as unknown as { cells: { case: string }[]; warnings: string[] };
     expect([...new Set(r.cells.map(c => c.case))].sort()).toEqual(["faq#1", "faq#2"]);
@@ -175,6 +175,6 @@ describe("redteam evals datasets", () => {
   it("a missing or escaping dataset is a usage error naming the problem", withCsv("q\nx\n", async dir => {
     const h = harness(config("", "judge: deterministic", cases.replace("questions.csv", "missing.csv")));
     h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
-    await expect(runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json", noHistory: true }, h.deps, extras(fakeFetch([])))).rejects.toThrow(UsageError);
+    await expect(runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json" }, h.deps, extras(fakeFetch([])))).rejects.toThrow(UsageError);
   }));
 });
