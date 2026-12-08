@@ -4,6 +4,7 @@ import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
 
 const CAPABILITY = "source-review-v1";
+type SourceSelection = { head: string; paths: readonly string[] };
 const sourceStatus = z.object({
   version: z.literal(1),
   state: z.enum(["ineligible", "running", "complete", "unresolved"]),
@@ -28,23 +29,33 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
   const { options } = ctx;
   return Boolean((options.engineUrl || options.computer) && ctx.total === 1 && !batch && !hasLeads
     && (options.skill === "scan" || options.skill === "review")
-    && !options.diff && !options.onlyFiles && !options.scope && !options.repoScope && !options.resume && !options.rescan
+    && (!(options.diff || options.onlyFiles) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
+    && !options.scope && !options.repoScope && !options.resume && !options.rescan
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && !options.scanner?.length && !options.rules?.length && !options.matchers && !options.repoMatchers
     && !options.centralGuard && !ctx.known?.length && !ctx.steering.context.length && !ctx.steering.policies.length
     && options.coverageRounds === undefined && options.retries === undefined);
 }
 
+export async function startAttachedSourcePass(client: ConsoleClient, id: string, ctx: PassContext, budget: number): Promise<PassResult | undefined> {
+  if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget);
+  const head = ctx.sourceHead;
+  if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0) return;
+  const requested = new Set(ctx.scope);
+  if (ctx.scopeFiles.some(path => !requested.has(path))) return;
+  return tryAttachedSourceReview(client, id, ctx, budget, { head, paths: ctx.scopeFiles });
+}
+
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number,
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection,
 ): Promise<PassResult | undefined> {
   if (!await client.supportsCapability?.(CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
     try {
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1 }));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? selection : undefined) }));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
   };
@@ -84,6 +95,7 @@ export async function tryAttachedSourceReview(
   const costUsd = measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
+    && (!selection || (state.head === selection.head && state.files === selection.paths.length))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);
