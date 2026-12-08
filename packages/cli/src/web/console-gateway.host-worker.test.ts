@@ -41,7 +41,7 @@ it.skipIf(process.platform === "win32" || !bunAvailable)("qualifies Bun gateway 
   const entry = join(root, "qualification.ts"), sentinel = join(root, "effects");
   const aliases = Object.fromEntries([["@0/engine", "index.ts"], ["@0/engine/storage", "storage/index.ts"], ["@0/engine/shared", "shared/index.ts"]].map(([name, file]) => [name, resolve(repository, `packages/engine/src/${file}`)]));
   writeFileSync(entry, `
-import{existsSync,readFileSync}from'node:fs';import assert from'node:assert/strict';
+import{existsSync,readFileSync,writeFileSync}from'node:fs';import assert from'node:assert/strict';
 
 const root=${JSON.stringify(root)},sentinel=${JSON.stringify(sentinel)};
 // Installed independently in both processes. No real fetch remains reachable.
@@ -52,8 +52,14 @@ globalThis.fetch=async(url,init)=>{const body=init?.body?JSON.parse(String(init.
  if(transcript.includes('PROGRAM-BLUE')&&!transcript.includes('PROGRAM-CLEAR'))assert.equal(body.access_programs?.cyber,'daybreak_blue');
  if(transcript.includes('PROGRAM-CLEAR'))assert.equal(body.access_programs,undefined);
  if(transcript.includes('MODEL-TWO'))assert.equal(body.model,'gpt-fixture-two');
+ if(transcript.includes('IMPACT-ONLY')){assert(process.argv.includes('--host-console-worker'));assert.equal(body.tools?.length??0,0);assert.equal(body.model,'gpt-6-luna');assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-reconnected');}
  if(transcript.includes('ACCOUNT-B'))assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-reconnected');
  if(transcript.includes('CONTINUE-SAFELY')){assert(transcript.includes('owned-tool'));assert(transcript.includes('interrupted'));assert(transcript.includes('function_call_output'));}
+ if(transcript.includes('CANCEL-IMPACT')&&!transcript.includes('RESUME-IMPACT')){
+  writeFileSync(root+'/impact-in-flight','started');
+  await new Promise((_,reject)=>{const abort=()=>{writeFileSync(root+'/impact-aborted','cancelled');reject(init.signal.reason)};
+   if(init.signal.aborted)abort();else init.signal.addEventListener('abort',abort,{once:true})});
+ }
  const output=hang?[{type:'function_call',call_id:'owned-tool',name:'bash',arguments:JSON.stringify({command:${JSON.stringify(`trap '' TERM; while true; do printf x >> '${sentinel}'; sleep 0.02; done`)},timeout:60000})}]:[{type:'message',content:[{type:'output_text',text:'Continued safely'}]}];
  // The pi-ai Responses parser builds content from the item events, so stream the full sequence a provider sends.
  const events=[{type:'response.created',response:{id:'synthetic',status:'in_progress',output:[]}}];
@@ -93,8 +99,20 @@ else{
  process.env.OPENAI_API_KEY='synthetic-reconnected';await g.reloadConnection(chat.id);
  await g.send(chat.id,'ACCOUNT-B');await wait(()=>g.get(chat.id).session.status==='ready');
  assert.equal(readFileSync(sentinel,'utf8'),after);
- const db=new osecDB(root+'/selected.db');assert.equal(db.getScan(chat.id)?.status,'failed');db.close();
- console.log(JSON.stringify({ok:true,retainedQueue:true,remainingQueue:continued.queuedMessages.length}));
+ const db=new osecDB(root+'/selected.db');assert.equal(db.getScan(chat.id)?.status,'failed');db.createScan({target:'source:fixture',depth:'default',format:'json'},'impact-scan');
+ db.saveFinding('impact-scan',{id:'impact-finding',templateId:'fixture',title:'Retention documentation',description:'Retention period is unspecified.',severity:'low',category:'other',status:'discovered',evidence:{request:'Static review',response:'No retention duration configured'},timestamp:Date.now()});db.close();
+ const impact=g.create({findingId:'impact-finding',findingIntent:'impact',runtime:{providerId:'openai',model:'gpt-6-luna',singleModel:true}});
+ await g.send(impact.id,'IMPACT-ONLY Explain the data retention impact.');await wait(()=>g.get(impact.id).session.status==='ready');
+ const impactDetail=g.get(impact.id);
+ assert.equal(impactDetail.session.role,'report');
+ assert.equal(impactDetail.usage.inputTokens,7);assert.equal(impactDetail.usage.outputTokens,2);
+ assert(impactDetail.usage.costUsd>0);assert(JSON.stringify(impactDetail.messages).includes('Continued safely'));
+ await g.send(impact.id,'CANCEL-IMPACT');await wait(()=>existsSync(root+'/impact-in-flight'));
+ await g.cancel(impact.id);await wait(()=>existsSync(root+'/impact-aborted')&&g.get(impact.id).session.status==='ready');
+ assert.equal(g.get(impact.id).usage.inputTokens,7);
+ await g.send(impact.id,'RESUME-IMPACT');await wait(()=>g.get(impact.id).session.status==='ready');
+ assert.equal(g.get(impact.id).usage.inputTokens,14);
+ console.log(JSON.stringify({ok:true,retainedQueue:true,remainingQueue:continued.queuedMessages.length,isolatedImpact:true}));
  }finally{await g.closeAll()}}
 `);
   const bundle = join(repository, "packages/cli", `.host-worker-qualification-${Date.now()}.mjs`);
@@ -111,6 +129,6 @@ else{
     const result = await promisify(execFile)("bun", [bundle], { cwd: repository, timeout: 60_000, maxBuffer: 2 * 1024 * 1024,
       env: { PATH: process.env.PATH, HOME: root, OPENAI_API_KEY: "synthetic", OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "", ZERO_DISABLE_HUNT_MEMORY: "1", DO_NOT_TRACK: "1", ZERO_0VERSE_MCP: "0" },
     });
-    expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toMatchObject({ ok: true, retainedQueue: true, remainingQueue: 0 });
+    expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toMatchObject({ ok: true, retainedQueue: true, remainingQueue: 0, isolatedImpact: true });
   } finally { rmSync(bundle, { force: true }); rmSync(root, { recursive: true, force: true }); }
 });
