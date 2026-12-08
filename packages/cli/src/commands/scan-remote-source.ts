@@ -37,7 +37,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deps" | "deadline" | "interrupt">, budget: number,
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number,
 ): Promise<PassResult | undefined> {
   if (!await client.supportsCapability?.(CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();

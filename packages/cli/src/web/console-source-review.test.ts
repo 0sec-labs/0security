@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
+import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
 import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
@@ -113,6 +114,38 @@ describe("durable server-owned bounded source review", () => {
     expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, files: 1, reviewed: 1 } });
     expect(await startConsoleSourceReview(host, managed, { version: 1 })).toEqual(done);
     await expect(startConsoleSourceReview(host, managed, { version: 1, head: "f".repeat(40), paths: ["review.ts"] })).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("returns the retained report to the CLI when the start acknowledgement is lost", async () => {
+    const { managed, head, fetch } = fixture();
+    const host = jobHost();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    const request = vi.fn(async (_method: string, path: string, body: unknown) => {
+      if (path.endsWith("/start")) {
+        await startConsoleSourceReview(host, managed, body);
+        throw new Error("Fixture dropped the acknowledgement");
+      }
+      if (!path.endsWith("/status")) throw new Error("Unexpected request");
+      return { sourceReview: consoleSourceReviewStatus(host, managed, body) };
+    });
+    const result = await tryAttachedSourceReview({
+      request, supportsCapability: async id => id === "source-review-v1", dispose() {},
+    }, managed.id, {
+      deps: {
+        now: () => new Date(),
+        sleep: async () => { await managed.turn; },
+        loadReport: async (_client, id) => {
+          const report = retainedScanSnapshot(id, host.options.dbPath);
+          if (!report) throw new Error("Report missing");
+          return report;
+        },
+      },
+      deadline: Date.now() + 5_000,
+    }, 1);
+    expect(result).toMatchObject({ stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } },
+      done: { failed: false, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } } });
+    expect(request.mock.calls.map(([, path]) => path.split("/").at(-1))).toEqual(["start", "status"]);
     expect(fetch).toHaveBeenCalledOnce();
   });
 
