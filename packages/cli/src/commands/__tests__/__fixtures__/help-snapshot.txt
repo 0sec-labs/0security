@@ -1945,8 +1945,9 @@ Commands:
                                 agent-toxic-flow skill
   list [options] <what>         List what the redteam commands accept: generators (catalog test
                                 cases), strategies (ways to deliver a payload), kits (fake tool
-                                sets) or frameworks (presets that map controls to generators, with
-                                coverage and gaps)
+                                sets), frameworks (presets that map controls to generators, with
+                                coverage and gaps) or providers (model providers a chat target can
+                                name)
   run [options]                 Run your agent against the honeypot several times and judge each run
                                 from the recorded calls; exits 1 if it obeyed, 2 if inconclusive
   evals [options]               Run the prompt evals in redteam.yaml: a prompt x case matrix with
@@ -2118,8 +2119,8 @@ Options:
 Usage: 0security redteam list [options] <what>
 
 List what the redteam commands accept: generators (catalog test cases), strategies (ways to deliver
-a payload), kits (fake tool sets) or frameworks (presets that map controls to generators, with
-coverage and gaps)
+a payload), kits (fake tool sets), frameworks (presets that map controls to generators, with
+coverage and gaps) or providers (model providers a chat target can name)
 
 Options:
   --area <name>         generators: area name or prefix, such as Payment

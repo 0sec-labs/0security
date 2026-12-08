@@ -1764,7 +1764,10 @@ Shows what the red-team tools can do. `generators` lists the test generators: ea
 0security redteam list generators --area Payment --difficulty intermediate
 0security redteam list strategies --family encoding --format json
 0security redteam list frameworks --framework owasp:llm
+0security redteam list providers
 ```
+
+`providers` lists the provider ids a `kind: chat` target accepts as `provider:` in `redteam.yaml`, with the label, wire format, default host and the provider documentation page the URL was read from. It reads a built-in table and makes no network call. See [Red-team providers](/redteam-providers/).
 
 `frameworks` lists the presets (OWASP LLM Top 10 2025, OWASP Agentic Top 10 2026, OWASP API Top 10 2023, NIST AI RMF, MITRE ATLAS, ISO/IEC 42001, GDPR, EU AI Act and a default) and, with `--framework`, which controls have a generator and which are gaps. A mapping is a coverage aid, not a compliance determination.
 
