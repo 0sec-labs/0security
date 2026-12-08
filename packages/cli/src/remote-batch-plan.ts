@@ -2,11 +2,15 @@ import { UNIT_KINDS } from "@0/engine";
 import { z } from "zod";
 
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
+export const REMOTE_BATCH_FILES_CAPABILITY = "source-review-remote-batch-files-v1";
 export const REMOTE_BATCH_CAPABILITY = "source-review-remote-batches-v1";
 export const remoteBatchPlanInput = z.object({
   version: z.literal(1),
   mode: z.enum(["auto", "on"]),
   batchSize: z.number().int().min(1).max(100),
+  files: z.array(z.string().min(1).max(256).refine(path => !/[\\\x00-\x1f\x7f]/.test(path) && !/^[A-Za-z]:/.test(path)
+    && path.split("/").every(segment => segment && segment !== "." && segment !== ".."))).min(1).max(5000)
+    .refine(files => new Set(files).size === files.length).optional(),
 }).strict();
 
 const unit = z.object({

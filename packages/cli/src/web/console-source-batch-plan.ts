@@ -22,11 +22,14 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine workspace changed.", 409);
   const head = await cleanPinnedHead(workspacePath);
   if (!head) throw new ConsoleGatewayError("A remote batch plan requires a clean Git checkout.", 409);
-  const inventory = buildInventory(workspacePath);
+  const { files } = parsed.data;
+  const reviewable = new Set(reviewScopeFiles(workspacePath, files));
+  if (files?.some(file => !reviewable.has(file))) throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
+  const inventory = buildInventory(workspacePath, files ? { only: new Set(files) } : undefined);
   const batchSize = parsed.data.batchSize;
-  if (parsed.data.mode === "auto" && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
+  if (parsed.data.mode === "auto" && (files?.length ?? 0) <= MAX_PINNED_SOURCE_FILES && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
   const batches = planBatches(inventory.units, batchSize, { shardOf: moduleShardOf(workspacePath) });
-  const reviewable = new Set(reviewScopeFiles(workspacePath));
+
   if (!batches.length || batches.some(batch => {
     const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
     return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path));

@@ -256,13 +256,13 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { policyVerdicts: [{ id: "auth", verdict: "pass" }] } });
   });
 
-  it("batches an engine-only checkout without local source reads and retains the plan on resume", async () => {
+  it.each([false, true])("batches an engine-only checkout and retains the plan on resume (explicit file list: %s)", async scoped => {
     const target = join(folder(), "engine-only");
     const { head, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = vi.fn(async () => { throw new Error("No local checkout"); });
     Object.assign(f.client, { attachedEngineId: async () => "remote-plan-engine",
-      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1"].includes(id) });
+      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1"].includes(id) });
     const plan = { mode: "batched", head, summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
     })) };
@@ -273,7 +273,10 @@ describe("bounded committed-source scan", () => {
       if (path === "/api/console/sessions") return { session: { id: `remote-${++sessions}` } };
       const id = path.split("/")[4]!;
       if (method === "PATCH" || path.endsWith("/delete")) return { session: { id } };
-      if (path.endsWith("/batch-plan")) return { plan } as never;
+      if (path.endsWith("/batch-plan")) {
+        if (scoped) expect(body).toMatchObject({ files: ["a.ts", "b.ts"] });
+        return { plan } as never;
+      }
       const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
       expect(selection).toMatchObject({ head, remoteBatch: true });
       if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
@@ -289,7 +292,9 @@ describe("bounded committed-source scan", () => {
       expect(reports.has(id)).toBe(true);
       return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } } as never;
     });
-    const config = { computer: "attached", dbPath, batchSize: "1", prepass: "off", concurrency: "2" };
+    const list = join(folder(), "selected.txt");
+    if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
+    const config = { computer: "attached", dbPath, batchSize: "1", prepass: "off", concurrency: "2", ...(scoped ? { onlyFiles: list } : {}) };
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });

@@ -7,7 +7,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY } from "../remote-batch-plan.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
@@ -19,21 +19,22 @@ export type BatchExecutionSetup = Omit<BatchedSetup, "inventory">;
 export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, before: undefined, startedAt: string, budget: number) => Promise<string[]>;
 
 export async function runRemoteWorkspaceBatches(input: {
-  target: string; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
+  target: string; paths?: string[]; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
   sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string;
 }): Promise<boolean> {
-  const { target, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
+  const { target, paths, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
   const forced = options.batches === "on" || options.resume !== undefined || options.serveLedger || options.workers !== undefined;
-  const plain = (options.skill === "scan" || options.skill === "policy-check") && !options.diff && !options.onlyFiles;
-  if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)) {
+  const plain = (options.skill === "scan" || options.skill === "policy-check") && !options.diff;
+  if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)
+      || (paths && !await client.supportsCapability?.(REMOTE_BATCH_FILES_CAPABILITY))) {
     if (forced) throw new UsageError("The selected engine or scan settings do not support remote-only batches.");
     return false;
   }
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   const route = `/api/console/sessions/${sessionId}`;
   const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, {
-    version: 1, batchSize, mode: forced ? "on" : "auto",
+    version: 1, batchSize, mode: forced ? "on" : "auto", ...(paths ? { files: paths } : {}),
   }));
   if (plan.mode === "single") return false;
   if (options.prepass !== "off" && (!await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)
@@ -59,6 +60,10 @@ export async function runRemoteWorkspaceBatches(input: {
       || new Set(plan.batches.map(batch => batch.index)).size !== plan.batches.length) {
     throw new UsageError("The selected engine returned an invalid batch plan.");
   }
+  const plannedFiles = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
+  if (paths && (paths.length !== plannedFiles.size || paths.some(path => !plannedFiles.has(path)))) {
+    throw new UsageError("The engine batch plan does not match the supplied file list.");
+  }
   assertLocalEngineAvailable(options.dbPath);
   const budget = Number(options.budget);
   const ledger = (deps.openLedger ?? (path => new CoverageLedger(path)))(options.dbPath);
@@ -68,12 +73,12 @@ export async function runRemoteWorkspaceBatches(input: {
       ? createHash("sha256").update(JSON.stringify(policies.length ? [context, Boolean(options.repoContext), options.overview !== false, policies] : [context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
       : undefined;
     const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
-    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off"])).digest("hex");
+    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off", ...(paths ? [[...paths].sort()] : [])])).digest("hex");
     const key = `${previousKey}:settings-v2:${runtimeKey}`;
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
-    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && old.attachedSelectionKey !== previousKey) || old.gitHead !== plan.head || old.executionMode !== "pinned-source")) {
+    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
     const scan = old ?? ledger.createScan({ folder: target, label: target, gitHead: plan.head,

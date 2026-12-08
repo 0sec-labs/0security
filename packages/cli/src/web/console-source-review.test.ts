@@ -202,6 +202,11 @@ describe("durable server-owned bounded source review", () => {
     if (plan.mode !== "batched") throw new Error("Expected a batch plan");
     expect(plan.batches.length).toBeGreaterThan(1);
     expect(JSON.stringify(plan)).not.toMatch(/retentionDays|fixture-account-key/);
+    const scoped = await planConsoleSourceBatches(managed, { ...request, files: ["route-0.ts", "route-2.ts"] }, { sourceReviewWorkspace: workspacePath });
+    if (scoped.mode !== "batched") throw new Error("Expected a scoped batch plan");
+    expect(new Set(scoped.batches.flatMap(batch => batch.units.flatMap(unit => unit.files ?? [unit.path])))).toEqual(new Set(["route-0.ts", "route-2.ts"]));
+    await expect(planConsoleSourceBatches(managed, { ...request, files: ["missing.ts"] }, { sourceReviewWorkspace: workspacePath }))
+      .rejects.toMatchObject({ statusCode: 403 });
     expect(fetch).not.toHaveBeenCalled();
   });
 

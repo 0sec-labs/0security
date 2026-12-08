@@ -48,8 +48,8 @@ export async function scanRemoteWorkspace(
   assertSupported(options);
   if (options.diff && options.onlyFiles !== undefined) throw new UsageError("--only-files and --diff both limit the scan to some files; use one.");
   const paths = options.onlyFiles === undefined ? undefined : readOnlyFiles(options.onlyFiles);
-  if (paths && (paths.length > MAX_PINNED_SOURCE_FILES || paths.some(path => path.length > 256))) {
-    throw new UsageError(`A bounded remote-only file list can name at most ${MAX_PINNED_SOURCE_FILES} files, with paths up to 256 characters.`);
+  if (paths?.some(path => path.length > 256)) {
+    throw new UsageError(`Remote-only file paths must be at most 256 characters.`);
   }
   const context = boundedSteeringContext(loadContextFiles(options.context ?? []));
   const policies = loadPolicyFiles(options, deps.err);
@@ -79,7 +79,8 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    if (await runRemoteWorkspaceBatches({ target, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
+    if (await runRemoteWorkspaceBatches({ target, paths, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
+    if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
     const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
