@@ -307,6 +307,9 @@ describe("bounded committed-source scan", () => {
       return { findings: [], reviewed: [], costUnknown: true as const };
     });
     await runScan(dir, options({ batches: "on", dbPath }), f.deps);
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+      coverage: { batches: { total: 1, reviewed: 0, pending: 1 }, pendingUnits: [{ reason: "claimed by a worker" }] },
+    });
     const ledger = new CoverageLedger(dbPath);
     try {
       const plan = ledger.latestScan(dir)!;

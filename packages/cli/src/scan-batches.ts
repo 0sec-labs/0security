@@ -445,7 +445,8 @@ export function unitFromLedger(row: LedgerUnit): InventoryUnit {
 
 /** The `coverage` object of a report: counts, the sentence, and the first units not reached. */
 export function coverageReport(summary: CoverageSummary, statement: string, units: readonly LedgerUnit[], run?: { retried: readonly BatchRetry[]; failures: readonly BatchFailure[]; retriesAllowed: number | { allowed: number; providerConnection: number }; files?: ScanFileCoverage; budget?: { totalUsd: number; spentUsd: number; reservedUsd?: number; batchCeilingUsd: number; perBatch: readonly BatchSpend[] } }): ScanCoverage {
-  const pending = units.filter(unit => unit.status === "pending");
+  const pending = units.filter(unit => unit.status === "pending" || unit.status === "claimed");
+  const pendingReason = (unit: LedgerUnit) => unit.status === "claimed" ? "claimed by a worker" : unit.reason;
   const batchIds = new Set(units.map(unit => unit.batch));
   const open = new Set(pending.map(unit => unit.batch));
   const batches = { total: batchIds.size, reviewed: batchIds.size - open.size };
@@ -453,7 +454,8 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
   const byBatch = new Map<number, Map<string, number>>();
   for (const unit of pending) {
     const reasons = byBatch.get(unit.batch) ?? new Map<string, number>();
-    reasons.set(unit.reason ?? "not reached", (reasons.get(unit.reason ?? "not reached") ?? 0) + 1);
+    const reason = pendingReason(unit) ?? "not reached";
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
     byBatch.set(unit.batch, reasons);
   }
   const notReviewed = [...byBatch.entries()].sort((a, b) => a[0] - b[0]).map(([batch, reasons]) => ({ batch: batch + 1, units: [...reasons.values()].reduce((a, b) => a + b, 0), reason: [...reasons.entries()].sort((a, b) => b[1] - a[1])[0]![0] }));
@@ -472,7 +474,7 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
     ...(run?.files ? run.files : {}),
     ...(run?.failures.some(item => item.cause === "provider_refusal") ? { refusedBatches: run.failures.filter(item => item.cause === "provider_refusal").length } : {}),
     ...(run?.failures.length ? { failures: run.failures.map(item => ({ batch: item.batch, cause: item.cause, message: item.message })) } : {}),
-    pendingUnits: pending.slice(0, 100).map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(unit.reason ? { reason: unit.reason } : {}) })),
+    pendingUnits: pending.slice(0, 100).map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(pendingReason(unit) ? { reason: pendingReason(unit) } : {}) })),
   };
 }
 
