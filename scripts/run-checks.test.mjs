@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GROUPS, runGroup, timedCommand } from "./run-checks.mjs";
+import { GROUPS, cliShard, runGroup, timedCommand } from "./run-checks.mjs";
 
 test("a failing check does not hide the checks after it", () => {
   const seen = [];
@@ -55,4 +55,21 @@ test("failures are still reported under the original command name", () => {
   }
   assert.match(seen[0], /exec vitest run .*--outputFile\.json=\/tmp\/t\/cli\.json/);
   assert.deepEqual(result.failed, [GROUPS.packages[0]]);
+});
+
+test("CLI_SHARD runs one vitest slice of the CLI suite and names its timing report after it", () => {
+  assert.equal(
+    timedCommand("pnpm --filter @0/cli test", undefined, { index: "2", count: "3" }),
+    "pnpm --filter @0/cli exec vitest run --shard=2/3",
+  );
+  assert.equal(
+    timedCommand("pnpm --filter @0/cli test", "/tmp/t", { index: "2", count: "3" }),
+    "pnpm --filter @0/cli exec vitest run --shard=2/3 --reporter=default --reporter=json --outputFile.json=/tmp/t/cli-2.json",
+  );
+  assert.equal(timedCommand("pnpm --filter @0/web test", undefined, { index: "2", count: "3" }), "pnpm --filter @0/web test");
+});
+
+test("cliShard accepts only n/m with 1 <= n <= m", () => {
+  assert.deepEqual(cliShard("2/3"), { index: "2", count: "3" });
+  for (const bad of [undefined, "", "0/3", "4/3", "a/b", "1/3; rm -rf /", "1"]) assert.equal(cliShard(bad), null, String(bad));
 });

@@ -261,11 +261,31 @@ jobs:
         run: node scripts/runtime-e2e/run-runtime-e2e.mjs
 
   unit:
+    # The CLI suite is the long pole (345 files), and on one runner its tests slowed 3-4x under
+    # load and failed by timeout. Three shards each run a third; shard 1 also runs the web suite
+    # and the script tests, so those still run once.
     name: package and script tests
     needs: [changes, build]
     if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.code == 'true')) }}
     runs-on: graphide
     timeout-minutes: 30
+    # No provider credentials reach the tests.
+    env:
+      ZERO_CHATGPT_ACCESS_TOKEN: ""
+      ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+      ZERO_CHATGPT_ACCOUNT_ID: ""
+      ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+      OPENAI_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      ANTHROPIC_API_KEY: ""
+      QWEN_API_KEY: ""
+      DEEPSEEK_API_KEY: ""
+      AZURE_OPENAI_API_KEY: ""
+      KIMI_API_KEY: ""
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-ci
@@ -279,34 +299,31 @@ jobs:
         if: steps.shared-build.outcome != 'success'
         run: pnpm build
       - name: Install browser for script tests
+        if: ${{ matrix.shard == 1 }}
         run: pnpm --filter @0/engine exec playwright install --with-deps chromium
-      - name: Run package tests
-        run: pnpm test:public:packages
+      - name: Run this shard of the CLI tests
+        run: node scripts/run-checks.mjs packages-cli
+        env:
+          CLI_SHARD: ${{ matrix.shard }}/3
+          TEST_TIMINGS_DIR: ${{ runner.temp }}/test-timings
+      - name: Run the web tests
+        # Runs even if the CLI shard failed, so both results are reported.
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        run: node scripts/run-checks.mjs packages-web
         env:
           TEST_TIMINGS_DIR: ${{ runner.temp }}/test-timings
-          ZERO_CHATGPT_ACCESS_TOKEN: ""
-          ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
-          ZERO_CHATGPT_ACCOUNT_ID: ""
-          ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
-          OPENAI_API_KEY: ""
-          OPENROUTER_API_KEY: ""
-          ANTHROPIC_API_KEY: ""
-          QWEN_API_KEY: ""
-          DEEPSEEK_API_KEY: ""
-          AZURE_OPENAI_API_KEY: ""
-          KIMI_API_KEY: ""
       - name: Upload per-file test timings
         # Rank the slowest test files from real CI runs (cli.json and web.json are vitest JSON reports).
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-${{ github.run_id }}
+          name: test-timings-${{ github.run_id }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/test-timings
           retention-days: 14
           if-no-files-found: ignore
       - name: Run script tests
-        # Always runs, even if the package tests failed: both results are reported.
-        if: ${{ !cancelled() }}
+        # Always runs on shard 1, even if the package tests failed: both results are reported.
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: pnpm test:public:scripts
 
   docker-server:
