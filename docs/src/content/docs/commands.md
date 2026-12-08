@@ -422,7 +422,7 @@ A folder with more than 8 entry points, or more than 150 source files, is review
 Continue with: 0security scan /home/you/code/app --resume scan-1f3a9c  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)
 ```
 
-Eligible local serial batches can review committed source directly with Pi. They reserve budget before each model request and settle coverage and spend from the stored receipt. Resume recovers completed receipts without resending the request. An attempt with unknown usage holds its reservation and blocks replay. Parallel, remote, and custom-policy batches continue through their existing execution paths.
+Eligible local serial and parallel batches can review committed source directly with Pi. They reserve budget before each model request and settle coverage and spend from the stored receipt. Resume recovers completed receipts without resending the request. An attempt with unknown usage holds its reservation and blocks replay. Remote and custom-policy batches continue through their existing execution paths.
 
 Run that command, or read the ledger with `--coverage`:
 
