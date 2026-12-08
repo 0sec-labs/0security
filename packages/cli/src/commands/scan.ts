@@ -29,10 +29,9 @@ import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startH
 import { scanFailure } from "../scan-failure.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
 import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
-import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
+import { DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
-import { planScan } from "../scan-plan.js";
-import { planOutput } from "../plan-matchers.js";
+import { printCoverage, printPlan } from "./scan-planning-output.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
 import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
@@ -54,6 +53,8 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
+import { eligiblePinnedBatches, pinnedBatchRunner } from "./scan-pi-batch.js";
+import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
@@ -366,7 +367,7 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
   throw new Error("Could not start a console within 30s. Start one with `0security --headless` and run the scan again.");
 }
 
-interface PassContext { /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; client: ConsoleClient; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
+export interface PassContext { /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
 /** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
 function measuredTokens(results: readonly PassResult[]): number | undefined {
   if (!results.length) return undefined;
@@ -379,7 +380,7 @@ function measuredTokens(results: readonly PassResult[]): number | undefined {
   return total;
 }
 
-interface PassResult { threadId: string; done: FinishedThread; stored: ScanReport; budgetExhausted: boolean; timedOut: boolean; /** The batch's own time limit passed before the scan's. */ batchTimedOut: boolean; /** The operator interrupted the scan and the thread was cancelled. */ interrupted?: boolean; /** Why the thread failed, when it did and it was not the budget or a time limit. */ failure?: ScanFailure; /** What the thread's tool calls named, across every attempt (a continued thread keeps one transcript). */ toolCalls: string; /** The in-scope files this thread was to open, the ones it did not open, and the follow-up rounds sent. */ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number }; /** The thread was asked to continue once after a transient failure. */ resumed?: boolean; costUsd?: number; /** Helper threads it started with spawn_agent. */ children: ScanChildThread[] }
+export interface PassResult { threadId: string; done: FinishedThread; stored: ScanReport; budgetExhausted: boolean; timedOut: boolean; /** The batch's own time limit passed before the scan's. */ batchTimedOut: boolean; /** The operator interrupted the scan and the thread was cancelled. */ interrupted?: boolean; /** Why the thread failed, when it did and it was not the budget or a time limit. */ failure?: ScanFailure; /** What the thread's tool calls named, across every attempt (a continued thread keeps one transcript). */ toolCalls: string; /** The in-scope files this thread was to open, the ones it did not open, and the follow-up rounds sent. */ files: { expected: readonly string[]; unopened: readonly string[]; rounds: number }; /** The thread was asked to continue once after a transient failure. */ resumed?: boolean; costUsd?: number; /** Helper threads it started with spawn_agent. */ children: ScanChildThread[] }
 
 const retryCount = (options: ScanOptions): number => Number(options.retries ?? DEFAULT_RETRIES); const retryInput = (options: ScanOptions): { retries?: number } => options.retries === undefined ? {} : { retries: Number(options.retries) }; // runBatches applies the default itself
 export const coverageRounds = (options: Pick<ScanOptions, "coverageRounds">): number => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
@@ -396,7 +397,8 @@ function threadFailure(done: FinishedThread, budgetExhausted: boolean, timedOut:
 /** One scan thread: start it, wait for it, and read what it stored. Throws when the thread cannot run or the console is lost. */
 interface PassExtra { /** The files this thread is expected to open (a batch's files); default: every in-scope file. */ files?: readonly string[]; batch?: BatchPromptInfo; budget?: number; prePass?: PrePassLeads | undefined; known?: KnownItem[] }
 async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): Promise<PassResult> {
-  const { client, deps, resolved, options, total, deadline } = ctx;
+  const { deps, resolved, options, total, deadline } = ctx;
+  const client = await ctx.openClient();
   const budget = extra.budget ?? ctx.budget;
   const prePass = "prePass" in extra ? extra.prePass : ctx.prePass;
   const runtime = { runtime: { ...scanModelField(options), ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) } };
@@ -634,36 +636,13 @@ async function unexpectedChanges(deps: Pick<ScanDeps, "changedFiles">, folder: s
     : undefined;
 }
 
-/** `--plan`: list the inventory, the batches and a rough cost, and start nothing: no console, no model, no scanner, no database. */
-async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, tier?: ResolvedTier): Promise<void> {
-  const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
-  checkMatchers(resolved.folder, options, deps.err);
-  const inventory = buildInventory(resolved.folder, inventoryOptions(scope, matcherFlags(options)));
-  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)), triageMin: triageMin(options) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
-  deps.out(planOutput(plan, inventory, options.format === "json"));
-}
-
-/** `--coverage`: print the ledger of a scan of this folder (the latest, or the id given) and start nothing. */
-async function printCoverage(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps): Promise<void> {
-  const ledger = (deps.openLedger ?? defaultScanDeps.openLedger!)(options.dbPath);
-  try {
-    const wanted = typeof options.coverage === "string" && options.coverage.trim() ? options.coverage.trim() : "latest";
-    const scan = wanted === "latest" ? ledger.latestScan(resolved.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
-    if (!scan) throw new UsageError(wanted === "latest" ? `No batched scan of ${resolved.folder} is recorded. A scan is batched when the folder has more entry points than one thread takes; see --batches.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}; a thread id of one of its batches also works.`);
-    const units = ledger.units(scan.id);
-    const extra = { rescan: ledger.rescanLink(scan.id), results: ledger.unitResults(scan.id) };
-    const body = options.format === "json" ? `${JSON.stringify(coverageJson(scan, units, extra), null, 2)}\n` : `${coverageText(scan, units, extra)}\n`;
-    if (options.output) deps.writeBytes(options.output, new TextEncoder().encode(body)); else deps.out(body);
-  } finally { ledger.close(); }
-}
-
-
 /**
  * The batched flow: one thread per batch of units, a ledger row per unit, and a report that says how much was reviewed.
  * A unit is reviewed only when its batch's thread finished normally; everything else stays pending with the reason.
  */
 async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set<string> | undefined, startedAt: string, budget: number): Promise<string[]> {
-  const { client, deps, resolved, options } = ctx;
+  const { deps, resolved, options } = ctx;
+  const pinnedBatches = ctx.pinnedBatch ? pinnedBatchRunner(setup, scanModelField, scanModelLabel) : undefined;
   const { ledger, scan } = setup;
   const ran = new Map<string, PassResult>();
   const count = setup.batches.length;
@@ -685,6 +664,13 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     const attemptStarted = deps.now().getTime();
     let pass: PassResult;
     try {
+      const scopedFiles = [...files].filter(file => inScope.has(file)).sort();
+      const pinned = await pinnedBatches?.run(passCtx, batch, batchBudget, scopedFiles, files.size, prePass);
+      if (pinned) {
+        if (pinned.pass) { ran.set(pinned.pass.threadId, pinned.pass); stats.threadIds.push(pinned.pass.threadId); }
+        stats.costUsd = pinned.outcome.costUsd ?? null;
+        return pinned.outcome;
+      }
       pass = await runPass(passCtx, batch.index, { batch: info, budget: batchBudget, prePass, files: [...files].filter(file => inScope.has(file)).sort(), ...(passCtx.known ? { known: knownIn(passCtx.known, files) } : {}) });
     } catch (error) { stats.costUsd = null; throw error; }
     finally { stats.durationMs += Math.max(0, deps.now().getTime() - attemptStarted); }
@@ -702,7 +688,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     run: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget),
   }, { ...(scan.gitHead !== undefined ? { gitHead: scan.gitHead } : {}), batchTimeoutSeconds: Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS) });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
-  if (count && !ran.size && run.outcomes.length) throw new Error(`No batch could run${firstError ? `: ${firstError}` : "."}`);
+  if (!ctx.pinnedBatch && count && !ran.size && run.outcomes.length) throw new Error(`No batch could run${firstError ? `: ${firstError}` : "."}`);
   for (const item of run.outcomes) if (!item.outcome.reviewed && item.outcome.error && item.outcome.threadId === undefined) deps.err(`batch ${item.batch.index + 1}: ${item.outcome.error}`);
 
   const refusedBatchesInitial = run.failures.filter(item => item.cause === "provider_refusal").length;
@@ -732,14 +718,17 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
   const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));
-  const summaryBatches = { total: batchIds.size, reviewed: batchIds.size - new Set(units.filter(unit => unit.status === "pending").map(unit => unit.batch)).size };
-  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } });
+  const summaryBatches = { total: batchIds.size, reviewed: batchIds.size - new Set(units.filter(unit => unit.status === "pending" || unit.status === "claimed").map(unit => unit.batch)).size };
+  const unresolvedRuns = new Set(run.outcomes.filter(item => item.outcome.durable === "pending").map(item => item.outcome.threadId));
+  const reservedSourceSpend = unresolvedRuns.size > 0;
+  const reservedUsd = reservedSourceSpend ? ledger.activeLeases(scan.id).filter(lease => unresolvedRuns.has(lease.pinnedRunId)).reduce((sum, lease) => sum + lease.budgetShareUsd, 0) : 0;
+  const hint: ResumeHint | undefined = reservedSourceSpend ? undefined : resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } });
   const unitResults = ledger.unitResults(scan.id).map(row => ({
     unitId: row.unitId, attempt: row.attempt, outcome: row.outcome, model: row.model, settingsHash: row.settingsHash, findingIds: row.findingIds,
     ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}), ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}),
     ...(row.threadId ? { threadId: row.threadId } : {}), startedAt: row.startedAt, finishedAt: row.finishedAt,
   }));
-  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
+  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: reservedSourceSpend ? run.perBatch.reduce((sum, batch) => sum + (batch.spentUsd ?? 0), 0) : run.spentUsd, reservedUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
     ...(children ? { children: childTotals(children) } : {}),
     ...(unitResults.length ? { unitResults } : {}),
     batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),
@@ -747,7 +736,13 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   // Findings of every thread of this scan, including the threads an earlier run started and partial batches.
   const threadIds = ledger.getScan(scan.id)?.threadIds ?? [...ran.keys()];
   let readThreads = 0;
-  const { stored, merged } = await withHeartbeat(deps.err, () => `reading the findings of the scan's threads (${readThreads} read of ${threadIds.length})`, () => mergeScanFindings({ ledger, scan, known: ran, load: id => { readThreads++; return deps.loadReport(client, id); }, roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err }));
+  const { stored, merged } = await withHeartbeat(deps.err, () => `reading the findings of the scan's threads (${readThreads} read of ${threadIds.length})`, () => mergeScanFindings({ ledger, scan, known: ran, load: async id => {
+    readThreads++;
+    if (ctx.pinnedBatch) {
+      try { return retainedScanSnapshot(id, options.dbPath); } catch { /* Older scans may live in a connected engine. */ }
+    }
+    return deps.loadReport(await ctx.openClient(), id);
+  }, roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err }));
   const changedError = await unexpectedChanges(deps, resolved.folder, before);
   if (changedError) deps.err(changedError);
 
@@ -756,14 +751,17 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const cost = results.reduce((sum, result) => sum + (result.costUsd ?? 0), 0);
   const attemptsComplete = [...batchRuns.values()].every(stats => stats.attempts === stats.threadIds.length);
   const costKnown = attemptsComplete && results.length > 0 && results.every(result => result.costUsd !== undefined);
-  const failed = (results.length > 0 && results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut && !result.interrupted) || (result.done.claimBlocked && !result.interrupted))) || changedError !== undefined;
+  const failed = (results.length > 0 && results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut && !result.interrupted) || (result.done.claimBlocked && !result.interrupted))) || changedError !== undefined
+    || (ctx.pinnedBatch === true && run.outcomes.length > 0 && run.outcomes.every(item => item.outcome.failed && !item.outcome.interrupted));
   const lead = results.reduce<PassResult | undefined>((best, result) => (!best || result.stored.findings.length > best.stored.findings.length ? result : best), undefined);
   const hardError = results.map(result => (!result.budgetExhausted && !result.timedOut && !result.interrupted ? result.done.error : undefined)).find(Boolean);
   const failure = scanFailure({ failed, changedError, budgetExhausted: run.budgetHit, timedOut: run.timedOut, batchFailures: run.failures, hardError, ceilingHits: run.ceilingHits });
   for (const item of run.retried) if (!item.recovered) deps.err(`batch ${item.batch}: still failing after ${item.attempts - 1} ${item.attempts === 2 ? "retry" : "retries"}`);
+  const usage = usageOf(results, scanModelLabel(options), ledger.getScan(scan.id)?.spentUsd, batchTally(units), attemptsComplete);
+  if (ctx.pinnedBatch && count === 0) { usage.costComplete = true; usage.tokensComplete = true; }
   const outcome: ScanOutcome = {
     target: resolved.reportTarget, roots: resolved.roots, threadId: threadIds[0] ?? "none", startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
-    ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, scanModelLabel(options), ledger.getScan(scan.id)?.spentUsd, batchTally(units), attemptsComplete), ...(attemptsComplete && measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted: run.budgetHit, ...(run.timedOut ? { timedOut: true } : {}), ...(run.interrupted ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
+    ...(costKnown ? { costUsd: cost } : {}), usage, ...(attemptsComplete && measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted: run.budgetHit, ...(run.timedOut ? { timedOut: true } : {}), ...(run.interrupted ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
     ...(changedError ? { error: changedError } : failed && hardError ? { error: hardError } : {}), ...(failure ? { failure } : {}),
     // The thread's own summary can say it covered everything; the ledger's account comes first.
     summary: `Coverage: ${statement}.${hint ? ` ${hint.sentence}` : ""}${lead?.done.reply ? `\n\n${lead.done.reply}` : ""}`,
@@ -779,7 +777,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   deps.err(`${totalsLine(scanTotals(outcome, merged))}; ${statement}${hint ? `\n${hint.text}` : ""}\nUsage: ${count} batch${count === 1 ? "" : "es"} in this run, cost ${costKnown ? `$${cost.toFixed(4)}` : "unknown"}${childLine(children)}`);
   const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
   if (code !== 0) process.exitCode = code;
-  deps.err(spendLine({ commandUsd: run.spentUsd, budgetUsd: budget, scanUsd: ledger.getScan(scan.id)?.spentUsd, reviewed: summaryBatches.reviewed, total: summaryBatches.total, elapsedSeconds: (deps.now().getTime() - Date.parse(startedAt)) / 1000, exit: exitMeaning({ code: run.interrupted ? 0 : code, signal: run.interrupted ? ctx.interrupt?.signal() : undefined, notReviewed: summaryBatches.total - summaryBatches.reviewed, total: summaryBatches.total }) }));
+  if (reservedSourceSpend) deps.err("A committed-source batch has unresolved spend. Its budget reservation remains held.");
+  else deps.err(spendLine({ commandUsd: run.spentUsd, budgetUsd: budget, scanUsd: ledger.getScan(scan.id)?.spentUsd, reviewed: summaryBatches.reviewed, total: summaryBatches.total, elapsedSeconds: (deps.now().getTime() - Date.parse(startedAt)) / 1000, exit: exitMeaning({ code: run.interrupted ? 0 : code, signal: run.interrupted ? ctx.interrupt?.signal() : undefined, notReviewed: summaryBatches.total - summaryBatches.reviewed, total: summaryBatches.total }) }));
   const status = stopStatusOf({ complete: summary.complete, interrupted: run.interrupted, budgetHit: run.budgetHit, tooSmall: run.tooSmall !== undefined, timedOut: run.timedOut, ceilingBatches: run.ceilingHits, failures });
   try { ledger.setStatus(scan.id, status); } catch { /* the ledger status is a label; the report already carries it */ }
   // Last line of the run, printed once the console is gone: what happened and the exact next command.
@@ -949,8 +948,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       if (sheet === root || sheet.startsWith(`${root}/`) || sheet.startsWith(`${root}\\`)) throw new UsageError("Choose an evaluation sheet folder outside the scanned folder.");
     }
     if (options.proposeMatchers) { await runProposeMatchers(resolved.folder, deps.proposeMatchers, deps.err); return; }
-    if (options.plan) { await printPlan(resolved, options, deps, tier); return; }
-    if (options.coverage !== undefined) { await printCoverage(resolved, options, deps); return; }
+    if (options.plan) { await printPlan(resolved, options, deps, tier ? tierInfo(tier) : undefined); return; }
+    if (options.coverage !== undefined) { await printCoverage(resolved, options, deps, deps.openLedger ?? defaultScanDeps.openLedger!); return; }
     const known: KnownSet | undefined = options.known?.length ? loadKnown(options.known, resolved.roots) : undefined;
     if (known) deps.err(`known: ${known.items.length} item${known.items.length === 1 ? "" : "s"} from ${known.tools.join(", ") || "the given files"}; the scan is told to look for what they missed`);
     // Read before any model starts, so a bad file stops the scan before it costs anything. A file named with --business-context
@@ -1002,7 +1001,9 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
+    const preferPinnedBatches = eligiblePinnedBatches(options, steering, Boolean(deps.runPiSourceScan && before?.size === 0 && total === 1 && !pocImage));
     batched = await planBatchedScan({
+      pinnedSource: preferPinnedBatches,
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: deps.gitHead ?? defaultScanDeps.gitHead!, err: deps.err,
@@ -1028,7 +1029,13 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (unbatched) deps.err(unbatched);
     // From here a SIGINT or SIGTERM winds the scan down: threads are cancelled, the partial report is written, and the last line says how to resume.
     if (batched) interrupt = trapInterrupts();
-    ({ client, stop: stopConsole } = await connect(options, deps));
+    const pinnedBatch = batched?.scan.executionMode === "pinned-source";
+    if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
+    const openClient = async (): Promise<ConsoleClient> => {
+      if (!client) ({ client, stop: stopConsole } = await connect(options, deps));
+      return client;
+    };
+    if (!pinnedBatch) await openClient();
     scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
@@ -1042,7 +1049,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = !keepsOneThread(options.skill) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
     const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1 });
-    const ctx: PassContext = { scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), client, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
+    const ctx: PassContext = { scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), openClient, pinnedBatch, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
     await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline }); if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];

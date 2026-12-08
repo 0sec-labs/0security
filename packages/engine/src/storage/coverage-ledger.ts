@@ -19,6 +19,7 @@ export interface LedgerScan {
   spentUsd: number;
   /** Every thread the scan started, in order (partial batches included). */
   threadIds: string[];
+  executionMode?: "pinned-source";
   /** How the last run of the scan ended: completed, budget_exhausted, ceiling_stop, timed_out, failed or interrupted. Absent for a scan recorded before the status existed or still running. */
   status?: string;
   createdAt: string;
@@ -112,7 +113,7 @@ function parseList(value: unknown): string[] {
 
 function scanFromRow(row: Row): LedgerScan {
   const head = optionalString(row["gitHead"]);
-  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), ...(optionalString(row["status"]) ? { status: optionalString(row["status"])! } : {}), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
+  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), ...(row["executionMode"] === "pinned-source" ? { executionMode: "pinned-source" as const } : {}), ...(optionalString(row["status"]) ? { status: optionalString(row["status"])! } : {}), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
 }
 
 function unitFromRow(row: Row): LedgerUnit {
@@ -145,6 +146,10 @@ export class CoverageLedger {
     // A ledger written before scans had a status gets the column.
     const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
     if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
+    this.transaction(() => {
+      const scanColumns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
+      if (!scanColumns.includes("executionMode")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN executionMode TEXT");
+    });
     this.#db.exec(UNIT_RESULTS_SQL);
     // A ledger written before unit results carried a failure cause or error gets the columns.
     const unitColumns = (this.#db.prepare("PRAGMA table_info(unit_results)").all() as Row[]).map(column => String(column["name"]));
@@ -152,15 +157,26 @@ export class CoverageLedger {
     if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
   }
 
-  createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
+  createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source" }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
     const id = `scan-${randomBytes(4).toString("hex")}`;
     const stamp = now.toISOString();
     this.#db.transaction(() => {
-      this.#db.prepare("INSERT INTO coverage_scans(id,folder,label,gitHead,batchSize,budgetUsd,spentUsd,createdAt,updatedAt) VALUES(?,?,?,?,?,?,0,?,?)").run(id, input.folder, input.label, input.gitHead ?? null, input.batchSize, input.budgetUsd, stamp, stamp);
+      this.#db.prepare("INSERT INTO coverage_scans(id,folder,label,gitHead,batchSize,budgetUsd,spentUsd,createdAt,updatedAt,executionMode) VALUES(?,?,?,?,?,?,0,?,?,?)").run(id, input.folder, input.label, input.gitHead ?? null, input.batchSize, input.budgetUsd, stamp, stamp, input.executionMode ?? null);
       const insert = this.#db.prepare("INSERT OR IGNORE INTO coverage_units(scanId,unitId,kind,path,startLine,name,files,batch,status,updatedAt) VALUES(?,?,?,?,?,?,?,?,'pending',?)");
       for (const unit of units) insert.run(id, unit.id, unit.kind, unit.path, unit.startLine ?? null, unit.name ?? null, unit.files ? JSON.stringify(unit.files) : null, unit.batch, stamp);
     })();
     return this.getScan(id)!;
+  }
+
+  /** Allow the original command to choose the compatibility path only before any durable attempt exists. */
+  disableUnusedPinnedSource(scanId: string): boolean {
+    return this.transaction(() => {
+      const scan = this.getScan(scanId);
+      if (scan?.executionMode !== "pinned-source" || scan.threadIds.length || scan.spentUsd !== 0
+        || this.#db.prepare("SELECT 1 FROM coverage_leases WHERE scanId = ? LIMIT 1").all(scanId).length) return false;
+      this.#db.prepare("UPDATE coverage_scans SET executionMode = NULL WHERE id = ?").run(scanId);
+      return true;
+    });
   }
 
   getScan(id: string): LedgerScan | undefined {

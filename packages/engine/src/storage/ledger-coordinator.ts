@@ -11,6 +11,7 @@ import {
   type ActiveLease,
   type BatchLease,
 } from "./batch-lease.js";
+import type { NewUnitResult } from "./unit-results.js";
 import { claimReason, type CoverageLedger, type LedgerUnit } from "./coverage-ledger.js";
 
 export class CoordinatorError extends Error {
@@ -51,6 +52,7 @@ export type PinnedSourceReceipt = {
   reviewed: boolean;
   failureCause?: string;
   unitIds: readonly string[];
+  unitResults?: readonly NewUnitResult[];
 };
 
 export type RenewRequest = {
@@ -259,20 +261,23 @@ export class LedgerCoordinator {
   }
 
   /** Reserve before local inference. Unlike an ordinary lease, expiry or resume must never authorize replay. */
-  claimPinnedSource(input: ClaimRequest & { gitHead: string }): PinnedSourceClaim | null {
+  claimPinnedSource(input: ClaimRequest & { gitHead: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean }): PinnedSourceClaim | null {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.gitHead)) bad("A pinned source claim needs an exact commit.", 409);
     const runId = randomUUID();
-    const { claim } = this.#claimOutcome(input, runId);
+    const { claim } = this.#claimOutcome(input, { runId, batch: input.batch, unitIds: input.unitIds, maxBudgetUsd: input.maxBudgetUsd, minBudgetUsd: input.minBudgetUsd, requirePinnedMode: input.requirePinnedMode });
     return claim ? { ...claim, runId } : null;
   }
 
-  #claimOutcome(input: ClaimRequest, pinnedRunId?: string): ClaimOutcome {
+  #claimOutcome(input: ClaimRequest, pinned?: { runId: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean }): ClaimOutcome {
     const nowMs = input.nowMs ?? Date.now();
     return this.#ledger.transaction((): ClaimOutcome => {
       this.expireLeases(input.scanId, nowMs);
       const scan = this.#ledger.getScan(input.scanId);
       if (!scan) throw new CoordinatorError("Scan not found.", 404);
-      if ((pinnedRunId || (scan.gitHead !== undefined && input.gitHead !== undefined)) && scan.gitHead !== input.gitHead) {
+      if ((!pinned && scan.executionMode === "pinned-source") || (pinned?.requirePinnedMode && scan.executionMode !== "pinned-source")) {
+        bad("The scan execution mode does not match the claimed worker.", 409);
+      }
+      if ((pinned || (scan.gitHead !== undefined && input.gitHead !== undefined)) && scan.gitHead !== input.gitHead) {
         throw new CoordinatorError(`Worker git HEAD ${input.gitHead} does not match scan ${scan.gitHead}.`, 409);
       }
 
@@ -280,10 +285,14 @@ export class LedgerCoordinator {
       const leasedBatches = new Set(live.map(lease => lease.batch));
       const groups = pendingByBatch(this.#ledger.units(input.scanId));
       if (groups.size === 0) return { claim: null, reason: live.length > 0 ? "all_leased" : "no_pending" };
-      const nextBatch = [...groups.keys()].sort((a, b) => a - b).find(batch => !leasedBatches.has(batch));
+      const nextBatch = [...groups.keys()].sort((a, b) => a - b).find(batch => !leasedBatches.has(batch) && (pinned?.batch === undefined || batch === pinned.batch));
       if (nextBatch === undefined) return { claim: null, reason: "all_leased" };
 
       const units = groups.get(nextBatch)!;
+      if (pinned?.unitIds && (pinned.unitIds.length !== units.length || new Set(pinned.unitIds).size !== units.length
+        || units.some(unit => !pinned.unitIds!.includes(unit.unitId)))) bad("Pinned source units do not match the pending batch.", 409);
+      if ((pinned?.maxBudgetUsd !== undefined && (!Number.isFinite(pinned.maxBudgetUsd) || pinned.maxBudgetUsd <= 0))
+        || (pinned?.minBudgetUsd !== undefined && (!Number.isFinite(pinned.minBudgetUsd) || pinned.minBudgetUsd < 0))) bad("Invalid pinned source budget.");
       const reserved = live.reduce((sum, lease) => sum + lease.budgetShareUsd, 0);
       const remainingBatches = [...groups.keys()].filter(batch => !leasedBatches.has(batch)).length;
       const remaining = Math.max(0, scan.budgetUsd - scan.spentUsd);
@@ -291,8 +300,8 @@ export class LedgerCoordinator {
       // Left minus live shares, divided by batches not started, then capped like batchBudget.
       const even = remainingBatches > 0 ? room / remainingBatches : 0;
       const ceiling = this.#batchCeilingUsd ?? defaultCeiling(scan.budgetUsd, live.length);
-      const budgetShareUsd = batchBudget(even, ceiling);
-      if (budgetShareUsd <= 0 || budgetShareUsd < this.#minBatchUsd) {
+      const budgetShareUsd = batchBudget(pinned?.batch !== undefined ? room : even, Math.min(ceiling, pinned?.maxBudgetUsd ?? Infinity));
+      if (budgetShareUsd <= 0 || budgetShareUsd < this.#minBatchUsd || (pinned?.minBudgetUsd !== undefined && budgetShareUsd < pinned.minBudgetUsd)) {
         // Dry only when nothing is left to spend; money held by live leases comes back when they finish.
         const dry = remaining <= 0 || remaining < this.#minBatchUsd;
         if (dry) this.#ledger.setStatus(input.scanId, "budget", new Date(nowMs));
@@ -307,7 +316,7 @@ export class LedgerCoordinator {
         budgetShareUsd,
         expiresAtMs: nowMs + this.#leaseTtlMs,
         createdAtMs: nowMs,
-        ...(pinnedRunId ? { pinnedRunId } : {}),
+        ...(pinned ? { pinnedRunId: pinned.runId } : {}),
       };
       this.#ledger.mark(input.scanId, lease.unitIds, { status: "claimed", reason: claimReason(lease.leaseId) }, new Date(nowMs));
       this.#ledger.putActiveLease(lease);
@@ -368,18 +377,23 @@ export class LedgerCoordinator {
           || new Set(receipt.unitIds).size !== lease.unitIds.length || !lease.unitIds.every(id => receipt.unitIds!.includes(id))
           || typeof receipt.costUsd !== "number" || !Number.isFinite(receipt.costUsd) || receipt.costUsd < 0
           || receipt.costUsd > lease.budgetShareUsd || (receipt.reviewed && receipt.costUsd === 0)) return "pending";
+      const unitResults = receipt.unitResults;
+      if (unitResults !== undefined && (!Array.isArray(unitResults) || unitResults.length !== lease.unitIds.length
+        || new Set(unitResults.map(row => row?.unitId)).size !== lease.unitIds.length
+        || unitResults.some(row => !row || row.scanId !== lease.scanId || row.threadId !== runId || !lease.unitIds.includes(row.unitId)
+          || (row.outcome === "reviewed") !== receipt.reviewed))) return "pending";
       this.#result({
         scanId: lease.scanId, batch: lease.batch, nowMs,
         result: {
           leaseId, threadId: runId, costUsd: receipt.costUsd, reviewed: receipt.reviewed,
           ...(typeof receipt.failureCause === "string" ? { failureCause: receipt.failureCause } : {}),
         },
-      }, { runId, gitHead: head });
+      }, { runId, gitHead: head, unitResults });
       return "settled";
     });
   }
 
-  #result(input: ResultRequest, pinned?: Pick<PinnedSourceReceipt, "runId" | "gitHead">): ResultResponse {
+  #result(input: ResultRequest, pinned?: Pick<PinnedSourceReceipt, "runId" | "gitHead" | "unitResults">): ResultResponse {
     const nowMs = input.nowMs ?? Date.now();
     const { result } = input;
     validateResultShape(result);
@@ -440,10 +454,13 @@ export class LedgerCoordinator {
         const opened = this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => !skipped.has(id)), { status: "reviewed", ...thread }, now);
         unitsMarkedReviewed = opened.length > 0;
         this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...thread }, now);
+      } else if (pinned?.unitResults) {
+        this.#ledger.settleClaimed(input.scanId, lease.leaseId, lease.unitIds, { status: "pending", reason: cleanCause(result.failureCause), ...thread }, now);
       } else {
         const cause = cleanCause(result.failureCause);
         this.#requeueOrPark(input.scanId, lease, "failed", cause, "thread failed", result.threadId, nowMs, result.permanent === true);
       }
+      if (pinned?.unitResults) this.#ledger.appendUnitResults(pinned.unitResults);
       return { accepted: "complete", lease: completed.lease, unitsMarkedReviewed };
     });
   }

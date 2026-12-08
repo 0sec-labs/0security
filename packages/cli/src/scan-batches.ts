@@ -71,6 +71,8 @@ export interface BatchOutcome {
   notOpenedUnitIds?: readonly string[];
   /** The findings and tokens of the thread, for the per-unit result log. */
   evidence?: BatchEvidence;
+  /** This attempt owns its durable lease and settles the ledger in one transaction. */
+  durable?: "settled" | "pending";
 }
 
 /** One batch that was tried more than once. */
@@ -354,12 +356,13 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         spent += charged;
         batchCharged += charged;
         batchSpent = batchSpent === null || (outcome.costUsd === undefined && outcome.threadId) ? null : batchSpent + charged;
-        if (outcome.threadId) input.ledger.addThread(input.scanId, outcome.threadId);
-        if (outcome.costUsd !== undefined) input.ledger.addSpend(input.scanId, outcome.costUsd);
+        if (!outcome.durable) {
+          if (outcome.threadId) input.ledger.addThread(input.scanId, outcome.threadId);
+          if (outcome.costUsd !== undefined) input.ledger.addSpend(input.scanId, outcome.costUsd);
+          recordAttempt(outcome, startedAt);
+        }
         if (outcome.failure && !outcome.reviewed) causes.push(outcome.failure.cause);
-        // Every finished attempt is a ledger row so retries show as attempt 2, 3, ... and keep their failure class.
-        recordAttempt(outcome, startedAt);
-        if (outcome.interrupted) break;
+        if (outcome.durable || outcome.interrupted) break;
         const rateLimited = !outcome.reviewed && outcome.failure?.cause === "provider_rate_limit";
         rateLimitStreak = rateLimited ? rateLimitStreak + 1 : outcome.reviewed ? 0 : rateLimitStreak;
         const allowedRetries = outcome.failure?.cause === "provider_connection" ? connectionRetries : maxRetries;
@@ -396,16 +399,20 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         // A thread that ended normally has reviewed the units whose files it opened; the others wait for a resume.
         const skipped = new Set(outcome.notOpenedUnitIds ?? []);
         const opened = ids.filter(id => !skipped.has(id));
-        if (opened.length) input.ledger.mark(input.scanId, opened, { status: "reviewed", ...(threadId ? { threadId } : {}) });
-        if (skipped.size) input.ledger.mark(input.scanId, ids.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...(threadId ? { threadId } : {}) });
+        if (!outcome.durable && opened.length) input.ledger.mark(input.scanId, opened, { status: "reviewed", ...(threadId ? { threadId } : {}) });
+        if (!outcome.durable && skipped.size) input.ledger.mark(input.scanId, ids.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...(threadId ? { threadId } : {}) });
         consecutiveFailures = 0;
       } else {
         const reason: StopReason = outcome.interrupted ? "interrupted" : outcome.budgetExhausted && poolDry ? "budget" : outcome.timedOut ? "time limit" : outcome.batchTimedOut ? "timeout" : "thread failed";
         // A refusal is not a failure to try again or to resume with the same model: the units say so, and the report lists them as not reviewed.
         const refused = outcome.failure?.cause === "provider_refusal";
-        input.ledger.mark(input.scanId, ids, { status: "pending", reason: refused ? REFUSED_REASON : ceilingHit ? CEILING_REASON : reason, ...(threadId ? { threadId } : {}) });
+        if (!outcome.durable) input.ledger.mark(input.scanId, ids, { status: "pending", reason: refused ? REFUSED_REASON : ceilingHit ? CEILING_REASON : reason, ...(threadId ? { threadId } : {}) });
         if (outcome.budgetExhausted && poolDry) budgetHit = true;
         if (outcome.interrupted) { interrupted = true; stopped = "interrupted"; }
+        else if (outcome.durable === "pending") {
+          stopped = "thread failed";
+          failures.push({ batch: batch.index + 1, cause: "unknown", message: outcome.error ?? "Source usage receipt is pending." });
+        }
         else if (outcome.timedOut) { timedOut = true; stopped = "time limit"; }
         else if ((outcome.failed || outcome.batchTimedOut) && !outcome.budgetExhausted) {
           if (outcome.failure || outcome.error || outcome.batchTimedOut) failures.push({ batch: batch.index + 1, cause: outcome.failure?.cause ?? (outcome.batchTimedOut ? "batch_timeout" : "unknown"), message: outcome.failure?.message ?? (outcome.error ?? (outcome.batchTimedOut ? "A batch reached its time limit" : "")).slice(0, 240) });
@@ -437,7 +444,7 @@ export function unitFromLedger(row: LedgerUnit): InventoryUnit {
 }
 
 /** The `coverage` object of a report: counts, the sentence, and the first units not reached. */
-export function coverageReport(summary: CoverageSummary, statement: string, units: readonly LedgerUnit[], run?: { retried: readonly BatchRetry[]; failures: readonly BatchFailure[]; retriesAllowed: number | { allowed: number; providerConnection: number }; files?: ScanFileCoverage; budget?: { totalUsd: number; spentUsd: number; batchCeilingUsd: number; perBatch: readonly BatchSpend[] } }): ScanCoverage {
+export function coverageReport(summary: CoverageSummary, statement: string, units: readonly LedgerUnit[], run?: { retried: readonly BatchRetry[]; failures: readonly BatchFailure[]; retriesAllowed: number | { allowed: number; providerConnection: number }; files?: ScanFileCoverage; budget?: { totalUsd: number; spentUsd: number; reservedUsd?: number; batchCeilingUsd: number; perBatch: readonly BatchSpend[] } }): ScanCoverage {
   const pending = units.filter(unit => unit.status === "pending");
   const batchIds = new Set(units.map(unit => unit.batch));
   const open = new Set(pending.map(unit => unit.batch));
@@ -460,7 +467,7 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
     notReached: summary.notReached,
     batches: { total: batches.total, reviewed: batches.reviewed, pending: batches.total - batches.reviewed },
     ...(notReviewed.length ? { notReviewed } : {}),
-    ...(run?.budget ? { budget: { runSpentUsd: run.budget.spentUsd, remainingUsd: Math.max(0, run.budget.totalUsd - run.budget.spentUsd), batchCeilingUsd: run.budget.batchCeilingUsd, perBatch: run.budget.perBatch.map(item => ({ batch: item.batch, spentUsd: item.spentUsd, allowedUsd: item.allowedUsd, attempts: item.attempts, ...(item.ceilingHit ? { ceilingHit: true } : {}) })) } } : {}),
+    ...(run?.budget ? { budget: { runSpentUsd: run.budget.spentUsd, ...(run.budget.reservedUsd ? { reservedUsd: run.budget.reservedUsd } : {}), remainingUsd: Math.max(0, run.budget.totalUsd - run.budget.spentUsd - (run.budget.reservedUsd ?? 0)), batchCeilingUsd: run.budget.batchCeilingUsd, perBatch: run.budget.perBatch.map(item => ({ batch: item.batch, spentUsd: item.spentUsd, allowedUsd: item.allowedUsd, attempts: item.attempts, ...(item.ceilingHit ? { ceilingHit: true } : {}) })) } } : {}),
     ...(run ? { retries: { ...(typeof run.retriesAllowed === "number" ? { allowed: run.retriesAllowed } : { allowed: run.retriesAllowed.allowed, ...(run.retriesAllowed.providerConnection !== run.retriesAllowed.allowed ? { providerConnection: run.retriesAllowed.providerConnection } : {}) }), total: run.retried.reduce((sum, item) => sum + item.attempts - 1, 0), batches: run.retried.map(item => ({ batch: item.batch, attempts: item.attempts, causes: [...item.causes], recovered: item.recovered })) } } : {}),
     ...(run?.files ? run.files : {}),
     ...(run?.failures.some(item => item.cause === "provider_refusal") ? { refusedBatches: run.failures.filter(item => item.cause === "provider_refusal").length } : {}),

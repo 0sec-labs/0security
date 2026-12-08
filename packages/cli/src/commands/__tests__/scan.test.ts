@@ -1,3 +1,4 @@
+import { CoverageLedger } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
 import { retainedScanSnapshot } from "../../web/report-artifacts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -135,6 +136,84 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
     expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
     expect(f.client.request).toHaveBeenCalled();
+  });
+
+  it("dispatches a pinned batch only after its durable reservation and retains unit finding metadata", async () => {
+    const { dir, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn(async input => {
+      expect(input.beforeDispatch?.(0.05)).toBe(true);
+      const ledger = new CoverageLedger(dbPath);
+      try {
+        const plan = ledger.latestScan(dir)!;
+        expect(plan.executionMode).toBe("pinned-source");
+        expect(ledger.activeLeases(plan.id)).toHaveLength(1);
+        expect(ledger.units(plan.id, "claimed").length).toBeGreaterThan(0);
+      } finally { ledger.close(); }
+      return {
+        findings: [storedFinding as never], reviewed: input.source.files.map(file => file.path),
+        costUsd: 0.02, tokens: 25, inputTokens: 20, outputTokens: 5, model: "gpt-6-luna",
+      };
+    });
+    await runScan(dir, options({ batches: "on", dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    const report = JSON.parse(String(f.out[0]));
+    const ledger = new CoverageLedger(dbPath);
+    let scanId: string;
+    try {
+      const plan = ledger.latestScan(dir)!;
+      scanId = plan.id;
+      expect(plan).toMatchObject({ spentUsd: 0.02, threadIds: [report.threadId] });
+      expect(ledger.activeLeases(plan.id)).toEqual([]);
+      expect(ledger.unitResults(plan.id)).toMatchObject([{ outcome: "reviewed", findingIds: ["f1"], inputTokens: 20, outputTokens: 5, costUsd: 0.02 }]);
+      expect(retainedScanSnapshot(report.threadId, dbPath)).toMatchObject({ sourceReview: { runner: "pi", head }, findings: [{ id: "f1" }] });
+    } finally { ledger.close(); }
+    await runScan(dir, options({ resume: scanId, batches: "auto", dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
+  });
+
+  it("blocks resume after unknown dispatched spend without calling either runner again", async () => {
+    const { dir, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn(async input => {
+      expect(input.beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [], reviewed: [], costUnknown: true as const };
+    });
+    await runScan(dir, options({ batches: "on", dbPath }), f.deps);
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const plan = ledger.latestScan(dir)!;
+      expect(ledger.activeLeases(plan.id)).toHaveLength(1);
+      expect(ledger.units(plan.id, "reviewed")).toEqual([]);
+      await runScan(dir, options({ resume: plan.id, batches: "auto", dbPath }), f.deps);
+      expect(f.err.join("\n")).toContain("prevent replay");
+      expect(f.client.request).not.toHaveBeenCalled();
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    } finally { ledger.close(); }
+  });
+
+  it("uses compatibility only if source preflight declined before reserving", async () => {
+    const { dir, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn(async () => undefined);
+    await runScan(dir, options({ batches: "on", dbPath }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    expect(f.client.request).toHaveBeenCalled();
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const plan = ledger.latestScan(dir)!;
+      expect(plan.executionMode).toBeUndefined();
+      expect(ledger.activeLeases(plan.id)).toEqual([]);
+    } finally { ledger.close(); }
   });
 
   it("fails a dispatched run with unknown spend without creating a replacement thread", async () => {

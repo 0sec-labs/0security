@@ -7,6 +7,9 @@ export interface BoundedPiTextOutcome {
   error?: string;
   costUsd?: number;
   tokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  model?: string;
   budgetExhausted?: boolean;
   timedOut?: boolean;
   costUnknown?: true;
@@ -23,6 +26,7 @@ export function supportsBoundedPiOutputCap(provider: string | undefined, wire: s
 export async function runBoundedPiText(input: {
   model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
   system: string; prompt: string; label: string; maxOutputTokens: number;
+  beforeDispatch?: (ceilingUsd: number) => boolean;
   admitProvider?: (provider: string, model: string) => boolean;
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
@@ -55,6 +59,7 @@ export async function runBoundedPiText(input: {
   const costCeiling = (inputCeiling * Math.max(rates.input, rates.cachedInput ?? rates.input, rates.cacheWrite ?? rates.input * 1.25)
     + output * rates.output) / 1_000_000;
   if (costCeiling > input.budget) return { budgetExhausted: true, tokens: 0, costUsd: 0, error: `${input.label} request does not fit its budget.` };
+  if (input.beforeDispatch && !input.beforeDispatch(costCeiling)) return { budgetExhausted: true, costUsd: 0, tokens: 0, error: `${input.label} could not reserve its budget.` };
   const response = await runtime.executeNative(input.system, [{ role: "user", content: [{ type: "text", text: input.prompt }] }], [], undefined, signal)
     .catch(() => undefined);
   const timedOut = response?.timedOut === true || timeout.aborted;
@@ -69,12 +74,13 @@ export async function runBoundedPiText(input: {
   const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
   const tokens = usage.inputTokens + usage.outputTokens;
   if (!Number.isFinite(costUsd) || costUsd < 0) return { costUnknown: true, error: `${input.label} spend could not be measured.` };
-  if (costUsd > input.budget) return { costUsd, tokens, budgetExhausted: true, error: `${input.label} exceeded its budget.` };
+  const measured = { costUsd, tokens, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model };
+  if (costUsd > input.budget) return { ...measured, budgetExhausted: true, error: `${input.label} exceeded its budget.` };
   if (!response || response.stopReason !== "end_turn" || response.error || response.cancelled || signal.aborted
       || response.content.some(block => block.type !== "text")) {
-    return { costUsd, tokens, timedOut, error: `${input.label} did not complete.` };
+    return { ...measured, timedOut, error: `${input.label} did not complete.` };
   }
-  return { costUsd, tokens, ...(provider ? { provider } : {}),
+  return { ...measured, ...(provider ? { provider } : {}),
     reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };
 }
 

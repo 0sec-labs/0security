@@ -1,0 +1,167 @@
+import type { Batch } from "@0/engine";
+import type { PrePassLeads, ScanReport } from "@0/engine/shared";
+import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
+import type { BatchedSetup } from "../scan-batched.js";
+import type { BatchOutcome } from "../scan-batches.js";
+import type { Interrupt } from "../scan-interrupt.js";
+import { assertLocalEngineAvailable } from "../local-engine.js";
+import { consoleExecutionProfile } from "../console-execution.js";
+import { pinScanSource } from "../scan-pinned-source.js";
+import { emptyStoredReport, toScanReport } from "../scan-report.js";
+import type { Steering } from "../scan-steering.js";
+import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
+import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
+
+export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
+  if (!eligible || (options.skill !== "scan" && options.skill !== "review")
+    || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
+    || options.diff || options.onlyFiles || options.rescan || options.force || options.serveLedger || options.workers
+    || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
+    || Number(options.concurrency ?? 1) !== 1 || options.scanner?.length || options.rules?.length
+    || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
+    || options.centralGuard || options.known?.length || steering.context.length || steering.policies.length
+    || consoleExecutionProfile() !== "local") return false;
+  try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
+}
+
+export interface PinnedBatchRun {
+  outcome: BatchOutcome;
+  report: ScanReport;
+  expected: readonly string[];
+  unopened: readonly string[];
+  usage: { inputTokens?: number; outputTokens?: number; costUsd?: number };
+}
+
+/** The worker reserves only after runtime/pricing preflight, immediately before inference. */
+export async function runPinnedSourceBatch(input: {
+  setup: BatchedSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
+  model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
+  interrupt?: Interrupt; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
+}): Promise<PinnedBatchRun | undefined> {
+  const { setup, batch, budget, files, options, model, deps } = input;
+  if (!deps.runPiSourceScan || !files.length) return;
+  const source = await pinScanSource(setup.scan.folder, files);
+  if (!source || source.head !== setup.scan.gitHead) return;
+  const startedAt = deps.now().toISOString();
+  const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
+  const empty = emptyStoredReport(startedAt);
+  const blank = { report: empty, expected: files, unopened: files, usage: {} };
+  if (timeoutMs <= 0 || input.interrupt?.requested()) return { ...blank, outcome: { reviewed: false, failed: false, budgetExhausted: false, timedOut: timeoutMs <= 0, interrupted: input.interrupt?.requested() } };
+  const coordinator = new LedgerCoordinator(setup.ledger, { batchCeilingUsd: budget });
+  const controller = new AbortController();
+  const watch = setInterval(() => { if (input.interrupt?.requested()) controller.abort(); }, 25);
+  let claim: PinnedSourceClaim | null = null;
+  let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
+  try {
+    result = await deps.runPiSourceScan({
+      source, model, budget, timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
+      beforeDispatch: ceilingUsd => {
+        if (claim || input.interrupt?.requested() || Date.now() >= input.deadline) return false;
+        claim = coordinator.claimPinnedSource({
+          scanId: setup.scan.id, gitHead: source.head, batch: batch.index, unitIds: batch.units.map(unit => unit.id),
+          minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true,
+        });
+        return claim !== null;
+      },
+    });
+  } catch (error) {
+    if (!claim) throw error;
+    result = { findings: [], reviewed: [], costUnknown: true };
+  } finally { clearInterval(watch); }
+
+  const reserved = claim as PinnedSourceClaim | null;
+  const interrupted = input.interrupt?.requested() === true;
+  if (!reserved) {
+    if (!result && !interrupted) return undefined;
+    return { ...blank, outcome: {
+      reviewed: false, failed: !result?.budgetExhausted && !interrupted, budgetExhausted: result?.budgetExhausted === true,
+      timedOut: result?.timedOut === true, interrupted,
+      ...(result?.error ? { error: result.error } : {}),
+    } };
+  }
+  const pending = (): PinnedBatchRun => ({ ...blank, outcome: {
+    threadId: reserved.runId, durable: "pending", reviewed: false, failed: true, budgetExhausted: false, timedOut: false,
+    interrupted, error: "Committed-source batch usage is unresolved. Its reservation is held and cannot be replayed.",
+  } });
+  const cost = result?.costUsd;
+  if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > reserved.budgetShareUsd) return pending();
+
+  const reviewed = !interrupted && !result.error && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
+  const findings = reviewed ? result.findings : [];
+  const timedOut = result.timedOut === true && Date.now() >= input.deadline;
+  const batchTimedOut = result.timedOut === true && !timedOut;
+  const failed = !reviewed && !interrupted && !result.budgetExhausted && !result.timedOut;
+  const usage = { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: cost };
+  const outcome: BatchOutcome = {
+    threadId: reserved.runId, durable: "settled", reviewed, failed, costUsd: cost, interrupted,
+    budgetExhausted: result.budgetExhausted === true, timedOut, batchTimedOut,
+    ...(result.error ? { error: result.error } : {}),
+    evidence: unitEvidence({ stored: { findings }, done: { usage } }),
+  };
+  const completedAt = deps.now().toISOString();
+  const report = toScanReport({
+    target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
+    failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
+    sourceReview: { runner: "pi", head: source.head, files: files.length, reviewed: reviewed ? files.length : 0 },
+    fileCoverage: { inScope: files.length, opened: reviewed ? files.length : 0, unopened: reviewed ? [] : files, unopenedCount: reviewed ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
+    ...(result.error ? { error: result.error } : {}),
+  }, { ...empty, findings });
+  const receipt: PinnedSourceReceipt = {
+    runId: reserved.runId, leaseId: reserved.leaseId, scanId: setup.scan.id, batch: batch.index, gitHead: source.head,
+    unitIds: batch.units.map(unit => unit.id), costUsd: cost, reviewed,
+    ...(!reviewed ? { failureCause: interrupted ? "cancelled" : timedOut || batchTimedOut ? "timeout" : outcome.budgetExhausted ? "budget" : "incomplete" } : {}),
+    unitResults: unitResultRows({ scanId: setup.scan.id, units: batch.units, outcome, record: unitRecord(result.model ?? input.modelLabel, options, input.roots), startedAt, finishedAt: completedAt }),
+  };
+  try {
+    const db = new osecDB(options.dbPath);
+    try {
+      db.transaction(() => {
+        db.createScan({ target: input.reportTarget, depth: "default", format: "json", runtime: "api" }, reserved.runId);
+        for (const finding of findings) db.saveFinding(reserved.runId, finding);
+        db.completeScan(reserved.runId, { source: "pi-committed-batch", receipt, originalReport: { ...report, findings: [] } });
+      });
+    } finally { db.close(); }
+    if (coordinator.reconcilePinnedSource(reserved.leaseId) === "pending") return pending();
+  } catch { return pending(); }
+  return { outcome, report, usage, expected: files, unopened: reviewed ? [] : files };
+}
+
+
+/** Fence the whole invocation: compatibility can run only before the first bounded dispatch. */
+export function pinnedBatchRunner(
+  setup: BatchedSetup, modelField: (options: ScanOptions) => { model?: string }, modelLabel: (options: ScanOptions) => string,
+) {
+  let dispatched = false;
+  let ordinaryStarted = false;
+  return {
+    async run(ctx: PassContext, batch: Batch, budget: number, files: string[], fileCount: number, prePass: PrePassLeads | undefined):
+      Promise<{ outcome: BatchOutcome; pass?: PassResult } | undefined> {
+      if (ordinaryStarted) return;
+      if (!prePass && files.length === fileCount) {
+        const pinned = await runPinnedSourceBatch({
+          setup, batch, budget, files, options: ctx.options, model: modelField(ctx.options).model,
+          modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
+          batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, deps: ctx.deps,
+        });
+        if (pinned) {
+          const { outcome } = pinned;
+          if (outcome.durable) dispatched = true;
+          const pass: PassResult | undefined = outcome.threadId ? {
+            threadId: outcome.threadId, stored: pinned.report,
+            done: { session: {}, usage: pinned.usage, failed: outcome.failed, claimBlocked: false, ...(outcome.error ? { error: outcome.error } : {}) },
+            budgetExhausted: outcome.budgetExhausted, timedOut: outcome.timedOut, batchTimedOut: outcome.batchTimedOut === true,
+            interrupted: outcome.interrupted, costUsd: outcome.costUsd, children: [], toolCalls: "",
+            files: { expected: pinned.expected, unopened: pinned.unopened, rounds: 0 }, failure: outcome.failure,
+          } : undefined;
+          return { outcome, pass };
+        }
+      }
+      if (dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) return { outcome: {
+        reviewed: false, budgetExhausted: false, timedOut: false, failed: true,
+        error: "The pending batch is ineligible for bounded source review and its scan has durable execution state.",
+      } };
+      ordinaryStarted = true;
+      return undefined;
+    },
+  };
+}

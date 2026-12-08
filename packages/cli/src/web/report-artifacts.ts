@@ -32,7 +32,7 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
     if (original) return finish({ ...structuredClone(original), findings, summary: { ...original.summary, ...summary(findings, original.summary.totalAttacks) } });
     let retained: Record<string, unknown> = {};
     try { const value = JSON.parse(scan.summary ?? "{}"); if (value && typeof value === "object" && !Array.isArray(value)) retained = value; } catch { /* older summaries are not report documents */ }
-    if (retained.source === "pi-committed-review" && retained.originalReport && typeof retained.originalReport === "object") {
+    if ((retained.source === "pi-committed-review" || retained.source === "pi-committed-batch") && retained.originalReport && typeof retained.originalReport === "object") {
       const source = retained.originalReport as ScanReport;
       return finish({ ...source, findings, summary: summary(findings, 0) });
     }
