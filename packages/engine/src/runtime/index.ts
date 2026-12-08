@@ -13,8 +13,8 @@ export type {
   NativeRuntimeResult,
   NativeOutputCapCheckpoint,
 } from "./types.js";
-export { LlmApiRuntime, QuotaExhaustedError, OperatorAbortError, parseUsageLimitReached } from "./llm-api.js";
-export type { UsageLimitDetails } from "./llm-api.js";
+export { QuotaExhaustedError, OperatorAbortError, parseUsageLimitReached } from "./providers/retry.js";
+export type { UsageLimitDetails } from "./providers/retry.js";
 export { ProcessRuntime } from "./process.js";
 export { CliNativeRuntime } from "./cli-native.js";
 export { PiAiRuntime } from "./pi/index.js";

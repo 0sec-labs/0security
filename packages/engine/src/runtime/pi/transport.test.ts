@@ -1,10 +1,9 @@
 /**
  * Granted provider transports through pi-ai, against a mocked relay and a global fetch that must never be called.
- * Every scenario also runs through the legacy client; the relay must receive the same envelope (provider, model,
- * body) from both, and failures, cancellation and refusals must map the same way.
+ * The relay must receive the envelope (provider, model, body) the removed legacy client sent, captured as fixtures
+ * below, and failures, cancellation and refusals must map the same way.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "../llm-api.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
 import type { GrantedProviderTransport, NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
@@ -47,8 +46,21 @@ const grants: Grant[] = [
   { name: "qwen (chat completions)", provider: "qwen", model: "qwen3.7-max", reply: chatReply, wire: "chat" },
 ];
 
-const impls = { legacy: (c: RuntimeConfig): NativeRuntime => new LlmApiRuntime(c), "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
+const impls = { "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
 type Impl = keyof typeof impls;
+const CODEX_ENVELOPE_BODY: Record<number, Record<string, unknown>> = {
+  1: { model: "gpt-5.5", input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }], store: false, instructions: "SYS", reasoning: { effort: "medium", summary: "auto" }, include: ["reasoning.encrypted_content"], stream: true },
+  3: {
+    model: "gpt-5.5",
+    input: [
+      { role: "user", content: [{ type: "input_text", text: "go" }] }, { role: "assistant", content: [{ type: "output_text", text: "calling" }] },
+      { type: "function_call", call_id: "call_9", name: "echo", arguments: "{\"text\":\"x\"}" }, { type: "function_call_output", call_id: "call_9", output: "x-result" },
+    ],
+    store: false, instructions: "SYS", reasoning: { effort: "medium", summary: "auto" }, include: ["reasoning.encrypted_content"],
+    tools: [{ type: "function", name: "echo", description: "echo", strict: false, parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } }],
+    tool_choice: "auto", parallel_tool_calls: true, stream: true,
+  },
+};
 const implNames = Object.keys(impls) as Impl[];
 
 let envelopes: Envelope[] = [];
@@ -71,10 +83,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
 
 /**
- * The legacy client can only serve a Codex grant: for every other provider it stops at its "no API key" guard before the
- * relay is consulted. Those routes are checked on pi alone (against the legacy wire shape); Codex is compared both ways.
  */
-const implsFor = (grant: Grant): Impl[] => (grant.provider === "chatgpt-codex" ? implNames : ["pi-ai"]);
+const implsFor = (_grant: Grant): Impl[] => implNames;
 
 describe.each(grants)("granted transport: $name", (grant) => {
   describe.each(implsFor(grant))("%s", (impl) => {
@@ -136,7 +146,7 @@ describe.each(grants)("granted transport: $name", (grant) => {
       expect(() => impls[impl](config(grant, t, { model: "not-granted" }))).toThrow("Model is outside the explicit provider transport grant");
       expect(() => impls[impl](config(grant, t, { model: undefined }))).toThrow("Model is outside the explicit provider transport grant");
       expect(() => impls[impl](config(grant, t, { agentModels: { scout: "not-granted" } }))).toThrow("Worker model is outside the explicit provider transport grant");
-      const rt = impls[impl](config(grant, t)) as LlmApiRuntime | PiAiRuntime;
+      const rt = impls[impl](config(grant, t)) as PiAiRuntime;
       expect(() => rt.reconfigure({ model: "not-granted" })).toThrow("Selection is outside the explicit provider transport grant");
       expect(() => rt.reconfigure({ provider: "xai" })).toThrow("Selection is outside the explicit provider transport grant");
       expect(rt.resolvedModel()).toBe(grant.model);
@@ -144,7 +154,7 @@ describe.each(grants)("granted transport: $name", (grant) => {
 
     it("identity, providers, models and availability are the grant's; there is nothing to discover or refresh", async () => {
       const t = transport(grant, () => grant.reply("x"), [grant.model, "second"]);
-      const rt = impls[impl](config(grant, t)) as LlmApiRuntime | PiAiRuntime;
+      const rt = impls[impl](config(grant, t)) as PiAiRuntime;
       expect(rt.connectionIdentity()).toBe(`grant-${grant.provider}`);
       expect(rt.accessibleProviders()).toEqual([grant.provider]);
       expect(rt.accessibleModels()).toEqual([grant.model, "second"]);
@@ -154,20 +164,16 @@ describe.each(grants)("granted transport: $name", (grant) => {
     });
   });
 
-  it("pi puts the same body in the relay envelope as legacy", async () => {
-    const seen: Record<string, Envelope> = {};
+  it("puts the captured body in the relay envelope", async () => {
     for (const scenario of [{ messages: [user("hi")], tools: [] as NativeToolDef[] }, { messages: history, tools: [tool] }]) {
-      for (const impl of implsFor(grant)) {
-        envelopes = [];
-        const t = transport(grant, () => grant.reply("ok"));
-        await impls[impl](config(grant, t)).executeNative("SYS", scenario.messages, scenario.tools);
-        seen[`${scenario.messages.length}/${impl}`] = envelopes[0]!;
-      }
-      const legacy = seen[`${scenario.messages.length}/legacy`];
-      const pi = seen[`${scenario.messages.length}/pi-ai`]!;
+      envelopes = [];
+      const t = transport(grant, () => grant.reply("ok"));
+      await new PiAiRuntime(config(grant, t)).executeNative("SYS", scenario.messages, scenario.tools);
+      const pi = envelopes[0]!;
       const body = JSON.parse(pi.body) as Record<string, any>;
-      if (legacy) expect({ ...pi, body }).toEqual({ ...legacy, body: JSON.parse(legacy.body) });
-      // The legacy wire shape, whichever wire the grant speaks (no pi streaming extras, no store/prompt-cache keys).
+      // Captured from the legacy client for the Codex grant (every other grant was never reachable through it).
+      if (grant.provider === "chatgpt-codex") expect({ ...pi, body }).toEqual({ provider: "chatgpt-codex", model: "gpt-5.5", body: CODEX_ENVELOPE_BODY[scenario.messages.length] });
+      // The wire shape, whichever wire the grant speaks (no pi streaming extras, no store/prompt-cache keys).
       expect(body.model).toBe(grant.model);
       if (grant.wire === "responses") expect(body).toMatchObject({ stream: true, input: expect.any(Array) });
       if (grant.wire === "messages") {
@@ -179,13 +185,6 @@ describe.each(grants)("granted transport: $name", (grant) => {
       if (grant.wire !== "responses") expect(body.stream).toBeUndefined();
       expect(Object.keys(body).filter((k) => ["store", "prompt_cache_key", "stream_options", "metadata"].includes(k) && !(k === "store" && grant.provider === "chatgpt-codex"))).toEqual([]);
     }
-  });
-
-  it("is a pi-only route unless it is Codex: legacy stops at its credential guard", async () => {
-    if (grant.provider === "chatgpt-codex") return;
-    const result = await new LlmApiRuntime(config(grant, transport(grant, () => grant.reply("x")))).executeNative("", [user("a")], []);
-    expect(result.error).toContain("No provider credential found");
-    expect(envelopes).toHaveLength(0);
   });
 
   it("forks stay inside the grant", async () => {
@@ -238,7 +237,7 @@ describe("the facade moves a live runtime onto a transport grant in place", () =
 
   it("a relay is not a credential: the broker cannot be fed from it and the workbench cannot move it", () => {
     const t = transport(grant, () => responsesReply("x"));
-    for (const rt of [new LlmApiRuntime(config(grant, t)), new PiAiRuntime(config(grant, t))]) {
+    for (const rt of [new PiAiRuntime(config(grant, t))]) {
       expect(() => rt.workbenchCredentialResolver()).toThrow("captured chatgpt-codex account");
       expect(rt.getConfigurationDiagnostics().valid).toBe(true);
     }

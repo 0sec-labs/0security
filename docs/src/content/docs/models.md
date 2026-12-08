@@ -247,7 +247,7 @@ Provider programs (0 cannot promise access): OpenAI [Trusted Access for Cyber](h
 
 ## Advanced settings
 
-pi-ai is the only model runtime and serves every provider. `ZERO_RUNTIME` is deprecated and ignored (`legacy`, `pi-ai` and `auto` all do nothing); `ZERO_RUNTIME=legacy` prints one warning per process. `ZERO_RUNTIME_TRACE=1` prints the runtime, provider and model to stderr. `ZERO_MAX_COMPLETION_TOKENS` (default `8192`, max `131072`); very small values truncate tool calls.
+pi-ai is the only model runtime and serves every route (API keys, Azure with a key or Entra ID, ChatGPT Codex and plan, Bedrock, granted transports, the workbench provider proxy and cyber access programs); the old built-in client is removed. `ZERO_RUNTIME` is deprecated and ignored (`legacy`, `pi-ai` and `auto` all do nothing); `ZERO_RUNTIME=legacy` prints one warning per process. `ZERO_RUNTIME_TRACE=1` prints the runtime, provider and model to stderr. `ZERO_MAX_COMPLETION_TOKENS` (default `8192`, max `131072`); very small values truncate tool calls.
 
 ## Cyber access programs
 

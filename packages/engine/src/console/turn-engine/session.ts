@@ -42,7 +42,7 @@ import { executionPolicy, legacyAskedFirst, type ApprovalsChoice } from "../../s
  */
 /**
  * True when the runtime performs SERVER-SIDE context compaction (it opted in via
- * a compaction threshold — see `LlmApiRuntime`'s `serverCompactionTokens`, wired
+ * a compaction threshold — see `PiAiRuntime`'s `serverCompactionTokens`, wired
  * through as `compactionTokens`). Client-side compaction must stand down in that
  * case, exactly as the scan loop does, so the two never fight over the same
  * history. Read defensively: the field is not on the `NativeRuntime` interface,

@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "../llm-api.js";
+import { PiAiRuntime } from "../pi/runtime.js";
 import { assertAzureEntraEndpoint, azureEntraEnabled, azureEntraSource, createAzureEntraTokenProvider } from "./azure-entra.js";
 import { detectProvider } from "./provider-detect.js";
 
@@ -146,7 +146,7 @@ describe("azure openai with entra id through the runtime", () => {
     }
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json(ENTRA_BODY));
     vi.stubGlobal("fetch", fetchMock);
-    const rt = new LlmApiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env: { ...env, AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1" } });
+    const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env: { ...env, AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1" } });
     const result = await rt.executeNative("sys", [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }], []);
     expect(result.error).toMatch(/only to an Azure OpenAI endpoint/);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -158,7 +158,7 @@ describe("azure openai with entra id through the runtime", () => {
       return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 1 } });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const rt = new LlmApiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env });
+    const rt = new PiAiRuntime({ type: "api", timeout: 1000, provider: "azure", model: "gpt-deploy", env });
     const msgs = [{ role: "user" as const, content: [{ type: "text" as const, text: "hi" }] }];
     await rt.executeNative("sys", msgs, []);
     await rt.executeNative("sys", msgs, []);

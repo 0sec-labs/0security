@@ -22,8 +22,6 @@ import type {
 import type { CodexCatalogModel } from "./codex-models.js";
 import type { ApiRuntimeDiagnostics } from "./providers/provider-detect.js";
 import type { ApiProvider } from "./providers/provider-config.js";
-// Imported through the runtime/llm-api.js barrel on purpose: it is the module tests mock to stub the legacy client.
-import { LlmApiRuntime } from "./llm-api.js";
 import type { PrivateWorkerRuntimeBinding } from "./providers/worker-binding.js";
 import { PiAiRuntime } from "./pi/runtime.js";
 
@@ -119,8 +117,8 @@ export class ApiRuntime implements Runtime, NativeRuntime {
 }
 
 /** Any runtime the console can manage: the facade, or a raw implementation handed in by an embedder/test. */
-export type ConsoleRuntime = ApiRuntime | LlmApiRuntime | PiAiRuntime;
+export type ConsoleRuntime = ApiRuntime | PiAiRuntime;
 
 export function isApiRuntime(value: unknown): value is ConsoleRuntime {
-  return value instanceof ApiRuntime || value instanceof LlmApiRuntime || value instanceof PiAiRuntime;
+  return value instanceof ApiRuntime || value instanceof PiAiRuntime;
 }

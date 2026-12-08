@@ -1,18 +1,18 @@
 /**
  * Azure OpenAI (key and Entra), ChatGPT Codex and the ChatGPT plan through pi-ai, against a mocked fetch (no network,
- * no credentials). Every scenario also runs through the legacy client; the two must put the same request on the wire
- * (URL, auth headers, body) and map the same reply to the same result.
+ * no credentials). Each scenario asserts the request on the wire (URL, auth headers, body), pinned to the fixtures
+ * captured from the removed legacy client, and the result mapped from the reply.
  */
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "../llm-api.js";
 import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { PiAiRuntime } from "./runtime.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { resolvePiRoute } from "./route.js";
 import { legacyResponsesBody } from "./provider-routes.js";
+import { LEGACY_CODEX_BODY, LEGACY_PLAN_BODY, LEGACY_WIRE } from "./provider-route-fixtures.js";
 import type { SiwcConnection } from "../siwc-connection.js";
 import type { NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
 
@@ -129,7 +129,7 @@ const toolReply = (route: Route, namespace?: string): Reply => {
   };
 };
 
-const impls = { legacy: (c: RuntimeConfig): NativeRuntime => new LlmApiRuntime(c), "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
+const impls = { "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
 type Impl = keyof typeof impls;
 const implNames = Object.keys(impls) as Impl[];
 const saved = { ...process.env };
@@ -212,19 +212,18 @@ describe.each(routes)("$name", (route) => {
     });
   });
 
-  it("pi puts the same request on the wire as legacy", async () => {
-    const seen: Record<string, { body: unknown; headers: Array<[string, string]> }> = {};
+  it("puts the captured request on the wire (body and headers)", async () => {
     for (const scenario of [{ messages: [user("hi")], tools: [] as NativeToolDef[] }, { messages: history, tools: [tool] }]) {
-      for (const impl of implNames) {
-        __resetChatGptCodexAuthStateForTests();
-        installFetch([textReply("ok")(route)]);
-        await impls[impl](route.config()).executeNative("SYS", scenario.messages, scenario.tools);
-        const post = inference()[0]!;
-        const wire = ["content-type", "api-key", "authorization", "chatgpt-account-id", "session_id", "openai-beta", "originator", "version", "x-codex-routing-hint", "user-agent", "accept"];
-        seen[`${scenario.messages.length}/${impl}`] = { body: post.body, headers: [...post.headers.entries()].filter(([k]) => wire.includes(k)).sort() };
-      }
-      expect(seen[`${scenario.messages.length}/pi-ai`]!.body).toEqual(seen[`${scenario.messages.length}/legacy`]!.body);
-      expect(seen[`${scenario.messages.length}/pi-ai`]!.headers).toEqual(seen[`${scenario.messages.length}/legacy`]!.headers);
+      __resetChatGptCodexAuthStateForTests();
+      installFetch([textReply("ok")(route)]);
+      await new PiAiRuntime(route.config()).executeNative("SYS", scenario.messages, scenario.tools);
+      const post = inference()[0]!;
+      const wire = ["content-type", "api-key", "authorization", "chatgpt-account-id", "session_id", "openai-beta", "originator", "version", "x-codex-routing-hint", "user-agent", "accept"];
+      const expected = LEGACY_WIRE[`${route.name}|${scenario.messages.length}`]!;
+      expect(post.body).toEqual(expected.body);
+      const headers = Object.fromEntries([...post.headers.entries()].filter(([k]) => wire.includes(k)));
+      expect(headers).toEqual(Object.fromEntries(Object.entries(expected.headers).map(([k, v]) =>
+        [k, v === "@SESSION" ? expect.stringMatching(/^0-/) : v === "@JWT" ? expect.stringMatching(/^Bearer h\./) : v])));
     }
   });
 });
@@ -241,13 +240,13 @@ describe("azure specifics", () => {
         out[`${name}/${impl}/${effort ?? "none"}`] = name === "chat" ? body.reasoning_effort : body.reasoning;
       }
     }
-    for (const name of ["responses", "chat"]) for (const effort of ["none", "high"]) expect(out[`${name}/pi-ai/${effort}`]).toEqual(out[`${name}/legacy/${effort}`]);
+    expect(out["responses/pi-ai/none"]).toEqual({ effort: "medium", summary: "auto" });
     expect(out["chat/pi-ai/none"]).toBeUndefined();
     expect(out["chat/pi-ai/high"]).toBe("high");
     expect(out["responses/pi-ai/high"]).toEqual({ effort: "high", summary: "auto" });
   });
 
-  it("uses the Azure config's effort and drops it on a model change, like legacy", async () => {
+  it("uses the Azure config's effort and drops it on a model change", async () => {
     const env = { ...azureEnv("responses"), ZERO_REASONING_EFFORT: "low" };
     const bodies: Record<string, any> = {};
     for (const impl of implNames) {
@@ -258,7 +257,7 @@ describe("azure specifics", () => {
       await rt.executeNative("S", [user("a")], []);
       bodies[impl] = inference().map((c) => [c.body!.model, c.body!.reasoning]);
     }
-    expect(bodies["pi-ai"]).toEqual(bodies.legacy);
+    expect(bodies["pi-ai"]).toEqual([["dep-1", { effort: "low", summary: "auto" }], ["dep-2", undefined]]);
     expect(bodies["pi-ai"][0][1]).toEqual({ effort: "low", summary: "auto" });
   });
 
@@ -271,14 +270,13 @@ describe("azure specifics", () => {
     }
   });
 
-  it("sends server-side compaction on Responses, as legacy does", async () => {
+  it("sends server-side compaction on Responses", async () => {
     const bodies: Record<string, unknown> = {};
     for (const impl of implNames) {
       installFetch([textReply("a")(key)]);
       await impls[impl](key.config({ serverCompactionTokens: 500 })).executeNative("S", [user("a")], []);
       bodies[impl] = inference()[0]!.body!.context_management;
     }
-    expect(bodies["pi-ai"]).toEqual(bodies.legacy);
     expect(bodies["pi-ai"]).toEqual([{ type: "compaction", compact_threshold: 1000 }]);
   });
 
@@ -291,22 +289,25 @@ describe("azure specifics", () => {
         const body = inference()[0]!.body!;
         out.push(body.max_output_tokens ?? body.max_completion_tokens ?? body.max_tokens);
       }
-      expect(out).toEqual([777, 777]);
+      expect(out).toEqual([777]);
     }
   });
 
-  it("diagnostics and identity match legacy for a key and for Entra", () => {
-    for (const cfg of [key.config(), routes[2]!.config()]) {
-      const legacy = new LlmApiRuntime(cfg);
+  it("diagnostics and identity match the captured values for a key and for Entra", () => {
+    const captured: Array<[RuntimeConfig, string]> = [
+      [key.config(), "53d9c8022961ffd2d5424e0d81f78de4d7c9d2e7bc75562b339dca138c99018d"],
+      [routes[2]!.config(), "b0e03f6d755595abc7fc1f5ffc651dd854d9d6e24562196d726df4233bd9cda4"],
+    ];
+    for (const [cfg, identity] of captured) {
       const pi = new PiAiRuntime(cfg);
-      expect(pi.getConfigurationDiagnostics()).toEqual(legacy.getConfigurationDiagnostics());
-      expect(pi.connectionIdentity()).toBe(legacy.connectionIdentity());
+      expect(pi.getConfigurationDiagnostics()).toEqual({ valid: true, provider: "azure", providerLabel: "Azure OpenAI" });
+      expect(pi.connectionIdentity()).toBe(identity);
     }
   });
 
-  it("reports reasoning options for a Responses deployment like legacy", () => {
+  it("reports reasoning options for a Responses deployment", () => {
     const cfg = key.config({ model: "gpt-5.6-sol" });
-    expect(new PiAiRuntime(cfg).reasoningConfiguration()).toEqual(new LlmApiRuntime(cfg).reasoningConfiguration());
+    expect(new PiAiRuntime(cfg).reasoningConfiguration()).toEqual({ effort: "medium", options: ["none", "low", "medium", "high", "xhigh", "max"] });
   });
 });
 
@@ -346,7 +347,7 @@ describe("azure entra", () => {
       expect(inference()).toHaveLength(0);
       errors.push(result.error ?? "");
     }
-    // Legacy wraps this credential-side error in its transport "unknown outcome" text; pi reports the cause itself.
+    // The credential-side error is reported as itself, not wrapped in a transport "unknown outcome" text.
     for (const error of errors) expect(error).toContain("Entra ID sign-in sends its token only to an Azure OpenAI endpoint");
   });
 
@@ -379,7 +380,7 @@ describe("chatgpt-codex", () => {
       await impls[impl](route.config()).executeNative("SYS", [user("a")], [tool]);
       out[impl] = body(impl);
     }
-    expect(out["pi-ai"]).toEqual(out.legacy);
+    expect(out["pi-ai"]).toEqual(LEGACY_CODEX_BODY);
     expect(out["pi-ai"]).toMatchObject({ store: false, instructions: "SYS", stream: true, tool_choice: "auto", parallel_tool_calls: true });
     expect(out["pi-ai"]!.max_output_tokens).toBeUndefined();
     expect(out["pi-ai"]!.input.some((item: any) => item.role === "system" || item.role === "developer")).toBe(false);
@@ -419,10 +420,9 @@ describe("chatgpt-codex", () => {
       errors.push(result.error ?? "");
     }
     expect(errors[0]).toContain("ChatGPT Codex token refresh failed: 400");
-    expect(errors[1]).toContain("ChatGPT Codex token refresh failed: 400");
-  });
+      });
 
-  it("a 401 from the backend is reported, not retried and does not trigger a refresh (as legacy)", async () => {
+  it("a 401 from the backend is reported, not retried and does not trigger a refresh (the backend decides)", async () => {
     for (const impl of implNames) {
       installFetch([() => json({ detail: "token_expired" }, 401)]);
       const result = await impls[impl](route.config()).executeNative("", [user("a")], []);
@@ -443,20 +443,18 @@ describe("chatgpt-codex", () => {
     expect(ids[1]).toBe(ids[0]);
   });
 
-  it("has no output-token cap to offer, like legacy", () => {
+  it("has no output-token cap to offer", () => {
     expect(new PiAiRuntime(route.config()).outputTokenLimit).toBeUndefined();
-    expect(new LlmApiRuntime(route.config()).outputTokenLimit).toBeUndefined();
   });
 
-  it("identity, pricing id, availability and diagnostics match legacy", async () => {
-    const cfg = route.config();
-    const [legacy, pi] = [new LlmApiRuntime(cfg), new PiAiRuntime(cfg)];
-    expect(pi.connectionIdentity()).toBe(legacy.connectionIdentity());
-    expect(pi.resolvedPricingModel()).toBe(legacy.resolvedPricingModel());
-    expect(await pi.isAvailable()).toBe(await legacy.isAvailable());
-    expect(pi.getConfigurationDiagnostics()).toEqual(legacy.getConfigurationDiagnostics());
-    expect(pi.reasoningConfiguration()).toEqual(legacy.reasoningConfiguration());
-    expect(pi.workbenchBrokerRoute()).toEqual(legacy.workbenchBrokerRoute());
+  it("identity, pricing id, availability and diagnostics match the captured values", async () => {
+    const pi = new PiAiRuntime(route.config());
+    expect(pi.connectionIdentity()).toBe("1441492f45f66f8ddd8bf22ecf26b45955994b90e71badc50d0bf31a409fd8de");
+    expect(pi.resolvedPricingModel()).toBe("gpt-5.5");
+    expect(await pi.isAvailable()).toBe(true);
+    expect(pi.getConfigurationDiagnostics()).toEqual({ valid: true, provider: "chatgpt-codex", providerLabel: "ChatGPT (Codex backend)" });
+    expect(pi.reasoningConfiguration()).toBeNull();
+    expect(pi.workbenchBrokerRoute()).toEqual({ baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses" });
   });
 
   it("lists the account's models with the refreshed bearer", async () => {
@@ -498,7 +496,7 @@ describe("chatgpt-codex", () => {
     expect(binding).toMatchObject({ runtimeKind: "pi-ai", provider: "chatgpt-codex", wireApi: "responses", apiKey: "" });
     expect(binding.codexAuthState).toMatchObject({ accountId: "acct_codex" });
     expect(binding.codexAuthState).not.toHaveProperty("inflightRefresh");
-    expect(new LlmApiRuntime(route.config()).connectionIdentity()).toBe(binding.identity);
+    expect(binding.identity).toBe("1441492f45f66f8ddd8bf22ecf26b45955994b90e71badc50d0bf31a409fd8de");
     const worker = PiAiRuntime.fromPrivateWorkerBinding(binding);
     expect(worker.connectionIdentity()).toBe(rt.connectionIdentity());
     expect(worker.resolvedProvider()).toBe("chatgpt-codex");
@@ -524,7 +522,7 @@ describe("chatgpt-plan (SIWC)", () => {
       await impls[impl](route.config()).executeNative("SYS", history, [tool]);
       out[impl] = inference()[0]!.body!;
     }
-    expect(out["pi-ai"]).toEqual(out.legacy);
+    expect(out["pi-ai"]).toEqual(LEGACY_PLAN_BODY);
     const sent = out["pi-ai"]!;
     expect(sent).toMatchObject({ store: false, stream: true, instructions: "SYS" });
     expect(sent.max_output_tokens).toBeUndefined();
@@ -556,8 +554,7 @@ describe("chatgpt-plan (SIWC)", () => {
       errors.push(result.error ?? "");
     }
     expect(errors[0]).toContain("ChatGPT plan permission is not enabled");
-    expect(errors[1]).toContain("ChatGPT plan permission is not enabled");
-  });
+      });
 
   it("ignores ambient credentials and fallback chains: the plan environment is sealed", async () => {
     process.env["OPENAI_API_KEY"] = "ambient";
@@ -570,13 +567,13 @@ describe("chatgpt-plan (SIWC)", () => {
 
   it("identity, availability, catalog and providers follow the verified connection", async () => {
     const cfg = route.config();
-    const [legacy, pi] = [new LlmApiRuntime(cfg), new PiAiRuntime(cfg)];
-    expect(pi.connectionIdentity()).toBe(legacy.connectionIdentity());
+    const pi = new PiAiRuntime(cfg);
+    expect(pi.connectionIdentity()).toBe("7e53da5e6e4cdac42d6ee431dd51c44b338e2607785848236906fc0d4cd8eacf");
     expect(await pi.isAvailable()).toBe(true);
     expect(pi.accessibleProviders()).toEqual(["chatgpt-plan"]);
-    expect(pi.getConfigurationDiagnostics()).toEqual(legacy.getConfigurationDiagnostics());
+    expect(pi.getConfigurationDiagnostics()).toEqual({ valid: true, provider: "chatgpt-plan", providerLabel: "ChatGPT plan" });
     expect(pi.outputTokenLimit).toBeUndefined();
-    expect(pi.reasoningConfiguration()).toEqual(legacy.reasoningConfiguration());
+    expect(pi.reasoningConfiguration()).toBeNull();
     catalog = ["gpt-5.5"];
     installFetch([() => json({})]);
     expect(await pi.availableModelCatalog()).toEqual([{ id: "gpt-5.5", source: "catalog" }]);
@@ -592,7 +589,7 @@ describe("chatgpt-plan (SIWC)", () => {
     expect(rt.resolvedModel()).toBe("gpt-5.6-luna");
   });
 
-  it("the factory serves the plan with pi-ai and legacy reports an invalid plan", () => {
+  it("the factory serves the plan with pi-ai and reports an invalid plan", () => {
     expect(new ApiRuntime(route.config()).resolvedProvider()).toBe("chatgpt-plan");
     expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).resolvedProvider()).toBe("chatgpt-plan");
     expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "pi-ai" })).resolvedProvider()).toBe("chatgpt-plan");

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, w
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LlmApiRuntime, PiAiRuntime } from "@0/engine";
+import { PiAiRuntime } from "@0/engine";
 import { saveSession, loadSession, type StoredSession } from "../state/session-store.js";
 import { syncModelCatalog } from "../state/model-catalog-sync.js";
 import * as nativePlanStore from "../state/chatgpt-plan-store.js";
@@ -55,7 +55,7 @@ describe("web model connection inspection", () => {
   afterEach(() => { vi.unstubAllEnvs(); });
   it("uses captured Go context metadata for the active display without discovery and preserves an explicit limit", async () => {
     const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "deepseek-v4.1-flash", env: {
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "deepseek-v4.1-flash", env: {
       OPENAI_API_KEY: "synthetic-go-key", OPENAI_BASE_URL: "https://opencode.ai/inference/go/openai/v1", OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "",
     } });
     const discover = vi.spyOn(runtime, "availableModelCatalog");
@@ -70,7 +70,7 @@ describe("web model connection inspection", () => {
   });
 
   it("does not apply Go active-display metadata to another custom endpoint", () => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "deepseek-v4.1-flash", env: {
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "deepseek-v4.1-flash", env: {
       OPENAI_API_KEY: "synthetic-other-key", OPENAI_BASE_URL: "https://other.example/v1", OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "",
     } });
     expect(runtime.publishedContextWindowTokens()).toBeUndefined();
@@ -149,7 +149,7 @@ describe("web model connection inspection", () => {
     expect(calls).toBe(3);
   });
   it.each(["gpt-6.1-sol", "gpt-4o"])("round-trips effective runtime selection for %s without undefined fields", model => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 300_000, provider: "openai", model });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 300_000, provider: "openai", model });
     if (model === "gpt-6.1-sol") runtime.setReasoningEffort("high");
     const selection = savedWebRuntimeSelection({ reasoningEffort: "max" }, describeWebConsoleRuntime(runtime));
     expect(selection.reasoningEffort).toBe(model === "gpt-6.1-sol" ? "high" : undefined);
@@ -175,7 +175,7 @@ describe("web model connection inspection", () => {
   });
 
   it("applies a supported effort atomically and rejects unsupported effort", async () => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 300_000, provider: "openai", model: "gpt-6.1-sol" });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 300_000, provider: "openai", model: "gpt-6.1-sol" });
     const snapshot = await applyWebConsoleRuntimeSelection(runtime, { reasoningEffort: "high" });
     expect(snapshot.reasoning).toEqual({ effort: "high", options: ["low", "medium", "high", "xhigh", "max"] });
     await expect(applyWebConsoleRuntimeSelection(runtime, { reasoningEffort: "none" })).rejects.toThrow("available thinking effort");
@@ -296,7 +296,7 @@ describe("web model connection inspection", () => {
   });
 
   it("applies the selected cross-provider model while retaining routing settings", async () => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 300_000, provider: "deepseek", model: "deepseek-chat", singleModel: true, autoRoute: true });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 300_000, provider: "deepseek", model: "deepseek-chat", singleModel: true, autoRoute: true });
     const snapshot = await applyWebConsoleRuntimeSelection(runtime, { providerId: "openai", model: "gpt-6.1-sol" });
     expect(snapshot).toMatchObject({ providerId: "openai", model: "gpt-6.1-sol", singleModel: true, autoRoute: true, configured: true });
   });
@@ -305,13 +305,13 @@ describe("web model connection inspection", () => {
 
 describe("provider switch inside a mission", () => {
   it("clears role pins that name the previous provider's models", async () => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 300_000, provider: "deepseek", model: "deepseek-chat", agentModels: { audit: "deepseek-chat" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 300_000, provider: "deepseek", model: "deepseek-chat", agentModels: { audit: "deepseek-chat" } });
     expect(runtime.modelSelection().agentModels).toEqual({ audit: "deepseek-chat" });
     await applyWebConsoleRuntimeSelection(runtime, { providerId: "openai", model: "gpt-6.1-sol" });
     expect(runtime.modelSelection().agentModels).toEqual({});
   });
   it("keeps role pins when the caller sets them with the switch", async () => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 300_000, provider: "deepseek", model: "deepseek-chat", agentModels: { audit: "deepseek-chat" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 300_000, provider: "deepseek", model: "deepseek-chat", agentModels: { audit: "deepseek-chat" } });
     await applyWebConsoleRuntimeSelection(runtime, { providerId: "openai", model: "gpt-6.1-sol", agentModels: { audit: "gpt-6.1-sol" } });
     expect(runtime.modelSelection().agentModels).toEqual({ audit: "gpt-6.1-sol" });
   });
@@ -319,7 +319,7 @@ describe("provider switch inside a mission", () => {
 
 it("refuses an explicit selection of a removed provider but never touches its stored credential", async () => {
   vi.stubEnv("CLINE_API_KEY", "synthetic-cline-key");
-  const runtime = new LlmApiRuntime({ type: "api", provider: "openai", model: "gpt-4o", timeout: 1000, env: { OPENAI_API_KEY: "synthetic-openai-key", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
+  const runtime = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-4o", timeout: 1000, env: { OPENAI_API_KEY: "synthetic-openai-key", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
   for (const providerId of ["cline", "copilot", "google"]) {
     await expect(applyWebConsoleRuntimeSelection(runtime, { providerId, model: "m" })).rejects.toMatchObject({ status: 400, code: "provider_removed" });
   }
@@ -329,17 +329,17 @@ it("refuses an explicit selection of a removed provider but never touches its st
 
 describe("explicit captured connection refresh", () => {
   it("uses current credentials without losing the selected model or reasoning", async () => {
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", OPENAI_API_KEY: "synthetic-old-key" }, agentModels: { review: "gpt-6.1-sol" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", OPENAI_API_KEY: "synthetic-old-key" }, agentModels: { review: "gpt-6.1-sol" } });
     runtime.setReasoningEffort("high"); const prior = runtime.connectionIdentity();
     const result = await reloadWebConsoleRuntimeConnection(runtime);
     expect(result).toMatchObject({ model: "gpt-6.1-sol", providerId: "openai", reasoning: { effort: "high" }, agentModels: { review: "gpt-6.1-sol" } });
     expect(result.connectionIdentity).not.toBe(prior);
-    const expected = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol" });
+    const expected = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol" });
     expect(result.connectionIdentity).toBe(expected.connectionIdentity());
   });
   it("retains the captured runtime if a fresh ChatGPT account cannot validate its catalog", async () => {
     vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "synthetic-reconnected-token"); vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "new-account");
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-old-token", ZERO_CHATGPT_ACCOUNT_ID: "old-account", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-old-token", ZERO_CHATGPT_ACCOUNT_ID: "old-account", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "" } });
     const prior = runtime.connectionIdentity();
     vi.spyOn(PiAiRuntime.prototype, "codexModelCatalog").mockRejectedValue(new Error("Codex model discovery failed (HTTP 401)"));
     await expect(reloadWebConsoleRuntimeConnection(runtime)).rejects.toThrow("expired");
@@ -445,7 +445,7 @@ describe("local native ChatGPT operator boundary", () => {
 describe("private host worker runtime bootstrap", () => {
   it("captures the live account and settings despite ambient replacement and hydrates without auth discovery", async () => {
     const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol", agentModels: { review: "gpt-6.1-sol" }, singleModel: true, env: { OPENAI_API_KEY: "fixture-account-a", OPENAI_BASE_URL: "https://provider-a.invalid/v1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", NODE_OPTIONS: "fixture-do-not-forward", UNRELATED_SECRET: "fixture-private" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol", agentModels: { review: "gpt-6.1-sol" }, singleModel: true, env: { OPENAI_API_KEY: "fixture-account-a", OPENAI_BASE_URL: "https://provider-a.invalid/v1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", NODE_OPTIONS: "fixture-do-not-forward", UNRELATED_SECRET: "fixture-private" } });
     runtime.setReasoningEffort("high");
     const identityA = runtime.connectionIdentity();
     vi.stubEnv("OPENAI_API_KEY", "fixture-account-b");
@@ -479,7 +479,7 @@ describe("private host worker runtime bootstrap", () => {
 
   it("preserves captured OAuth state and expiry without adopting a replacement account", async () => {
     const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_CHATGPT_ACCESS_TOKEN: "fixture-token-a", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "fixture-refresh-a", ZERO_CHATGPT_ACCOUNT_ID: "fixture-account-a" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_CHATGPT_ACCESS_TOKEN: "fixture-token-a", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "fixture-refresh-a", ZERO_CHATGPT_ACCOUNT_ID: "fixture-account-a" } });
     const identity = runtime.connectionIdentity();
     vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "fixture-token-b");
     vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "fixture-account-b");
@@ -496,7 +496,7 @@ describe("private host worker runtime bootstrap", () => {
 
   it("accepts rotated tokens only for the same captured account and current model", async () => {
     const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap, applyWebConsoleRuntimeBootstrap } = await import("./operator-services.js");
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_CHATGPT_ACCESS_TOKEN: "fixture-original-access", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "fixture-original-refresh", ZERO_CHATGPT_ACCOUNT_ID: "fixture-fixed-account" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_CHATGPT_ACCESS_TOKEN: "fixture-original-access", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "fixture-original-refresh", ZERO_CHATGPT_ACCOUNT_ID: "fixture-fixed-account" } });
     const child = createWebConsoleRuntimeFromBootstrap(captureWebConsoleRuntimeBootstrap(runtime)).runtime;
     const rotated = captureWebConsoleRuntimeBootstrap(child);
     rotated.binding.codexAuthState!.accessToken = "fixture-rotated-access";
@@ -504,7 +504,7 @@ describe("private host worker runtime bootstrap", () => {
     rotated.binding.codexAuthState!.accessTokenExpiresAt = 9_999_999_999_999;
     applyWebConsoleRuntimeBootstrap(runtime, rotated);
     expect(captureWebConsoleRuntimeBootstrap(runtime).binding.codexAuthState).toEqual(rotated.binding.codexAuthState);
-    const other = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_CHATGPT_ACCESS_TOKEN: "fixture-other-access", ZERO_CHATGPT_ACCOUNT_ID: "fixture-other-account" } });
+    const other = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_CHATGPT_ACCESS_TOKEN: "fixture-other-access", ZERO_CHATGPT_ACCOUNT_ID: "fixture-other-account" } });
     expect(() => applyWebConsoleRuntimeBootstrap(runtime, captureWebConsoleRuntimeBootstrap(other))).toThrow("current session");
     runtime.reconfigure({ model: "gpt-6.1-terra" });
     expect(() => applyWebConsoleRuntimeBootstrap(runtime, rotated)).toThrow("current session");
@@ -512,11 +512,11 @@ describe("private host worker runtime bootstrap", () => {
 
   it("rejects altered identity and nonserializable granted transports", async () => {
     const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");
-    const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol" });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "openai", model: "gpt-6.1-sol" });
     const bootstrap = captureWebConsoleRuntimeBootstrap(runtime);
     bootstrap.binding.identity = "fixture-wrong-identity";
     expect(() => createWebConsoleRuntimeFromBootstrap(bootstrap)).toThrow("identity");
-    const granted = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "fixture-model", providerTransport: { provider: "chatgpt-codex", models: ["fixture-model"], identity: "fixture-grant", request: async () => new Response() } });
+    const granted = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "fixture-model", providerTransport: { provider: "chatgpt-codex", models: ["fixture-model"], identity: "fixture-grant", request: async () => new Response() } });
     expect(() => captureWebConsoleRuntimeBootstrap(granted)).toThrow("in-process transport");
   });
 });
@@ -556,7 +556,7 @@ describe("explicit cyber program selection", () => {
 
 it("exposes confirmation only after an actual owned response receipt and clears it on selection", async () => {
   const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(`data: ${JSON.stringify({ type: "response.completed", response: { id: "synthetic-receipt", status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "Done" }] }], usage: { input_tokens: 2, output_tokens: 1 }, access_programs: { cyber: "daybreak_blue" } } })}\n\n`, { headers: { "content-type": "text/event-stream" } }));
-  const runtime = new LlmApiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env: { OPENAI_API_KEY: "synthetic", OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" } });
+  const runtime = new PiAiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env: { OPENAI_API_KEY: "synthetic", OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" } });
   expect(describeWebConsoleRuntime(runtime).accessProgram?.confirmed).toBeUndefined();
   await runtime.executeNative("Synthetic fixture only", [], []);
   expect(fetchMock).toHaveBeenCalledOnce();
@@ -587,7 +587,7 @@ it.each(["openai", "chatgpt-codex"] as const)("preserves explicit Daybreak in pr
   const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap, applyWebConsoleRuntimeBootstrap } = await import("./operator-services.js");
   const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => { throw new Error("No provider calls permitted in private binding qualification"); });
   const env = { OPENAI_API_KEY: "synthetic-api-a", OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "responses", ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-oauth-a", ZERO_CHATGPT_ACCOUNT_ID: "synthetic-account-a", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" };
-  const selected = new LlmApiRuntime({ type: "api", timeout: 1000, provider, model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env });
+  const selected = new PiAiRuntime({ type: "api", timeout: 1000, provider, model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env });
   const captured = captureWebConsoleRuntimeBootstrap(selected);
   expect(captured.binding.config.cyberAccessProgram).toBe("daybreak_blue");
   vi.stubEnv("OPENAI_API_KEY", "ambient-unselected-key"); vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "ambient-unselected-account");
@@ -598,7 +598,7 @@ it.each(["openai", "chatgpt-codex"] as const)("preserves explicit Daybreak in pr
   expect(info.accessProgram?.confirmed).toBeUndefined();
   const fork = await worker.forkForSubagent(1000);
   expect(fork.getCyberAccessProgram?.()).toBe("daybreak_blue");
-  expect((fork as LlmApiRuntime).exportPrivateWorkerBinding().opencodeConversationId).not.toBe(captured.binding.opencodeConversationId);
+  expect((fork as PiAiRuntime).exportPrivateWorkerBinding().opencodeConversationId).not.toBe(captured.binding.opencodeConversationId);
   applyWebConsoleRuntimeBootstrap(selected, captureWebConsoleRuntimeBootstrap(worker));
   selected.setCyberAccessProgram("daybreak_red");
   expect(() => applyWebConsoleRuntimeBootstrap(selected, captured)).toThrow(/current session/);

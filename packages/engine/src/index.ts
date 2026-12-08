@@ -19,7 +19,6 @@ export {
   validateCyberAccessProgram,
   createRuntime,
   ProcessRuntime,
-  LlmApiRuntime,
   PiAiRuntime,
   createNativeApiRuntime,
   runtimeFromPrivateWorkerBinding,
@@ -262,7 +261,7 @@ export { reproduceFinding } from "./reproduction/index.js";
 export type { ReproduceInput } from "./reproduction/index.js";
 
 // ── Interactive operator console: unified conversational front-end that drives
-// the full tool registry through the real ToolExecutor + LlmApiRuntime. ──
+// the full tool registry through the real ToolExecutor + PiAiRuntime. ──
 export { configureSubagentLimits, subagentBatchLimit, subagentConcurrency, subagentDepthLimit, SUBAGENT_LIMIT_DEFAULTS } from "./agent/subagent-limits.js";
 export {
   DEFAULT_MAX_TOOL_ITERATIONS,
@@ -336,7 +335,7 @@ export {
 export type { ConsoleRuntime } from "./runtime/index.js";
 export { RECOMMENDED_MODEL_ROLES, recommendModels } from "./runtime/providers/recommended-models.js";
 export type { RecommendedPick, RecommendedRole, RecommendedRoleSpec } from "./runtime/providers/recommended-models.js";
-export { parseLlmFallbackChain, resolveFailoverProvider, FALLBACK_PROVIDERS } from "./runtime/llm-api.js";
+export { parseLlmFallbackChain, resolveFailoverProvider, FALLBACK_PROVIDERS } from "./runtime/providers/fallback.js";
 
 export * from "./sbom/index.js";
 export * from "./agentconfig/index.js";

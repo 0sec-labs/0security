@@ -4,8 +4,7 @@
  * Guest: a runtime inside an admitted workbench holds no credential; its request goes to the fixed loopback proxy as a
  * `{ provider, model, body }` envelope. Host: a runtime that holds the real credential feeds the broker
  * (`workbenchCredentialResolver` / `workbenchBrokerRoute`), which owns the allow-lists and the SSRF checks. These tests
- * run the whole round trip over a real loopback HTTP server, with legacy as the reference on the guest side, and never
- * weaken a broker check.
+ * run the whole round trip over a real loopback HTTP server and never weaken a broker check.
  */
 import { createServer, type Server } from "node:http";
 import { once } from "node:events";
@@ -16,7 +15,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const guest = vi.hoisted(() => ({ admitted: true }));
 vi.mock("../smolvm-broker.js", () => ({ isAdmittedSmolvmWorkbench: () => guest.admitted }));
-import { LlmApiRuntime } from "../llm-api.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
 import { createWorkbenchProviderBroker, type WorkbenchProviderBroker } from "../workbench-provider-broker.js";
@@ -48,7 +46,7 @@ let server: Server | undefined;
 let proxyCalls: Array<{ body: string; authorization: string | undefined }> = [];
 
 /** A loopback proxy in front of a host broker whose upstream is a mock, as the controller runs it. */
-async function startProxy(host: PiAiRuntime | LlmApiRuntime, provider: "chatgpt-codex" | "openai", model: string, reply: () => Response = () => responsesReply("brokered reply")): Promise<string> {
+async function startProxy(host: PiAiRuntime, provider: "chatgpt-codex" | "openai", model: string, reply: () => Response = () => responsesReply("brokered reply")): Promise<string> {
   const route = host.workbenchBrokerRoute();
   broker = createWorkbenchProviderBroker({
     provider, models: [model], resolveCredentials: host.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi,
@@ -91,7 +89,7 @@ const proxyEnv = (url: string, extra: Record<string, string> = {}): Record<strin
 const hostCodex = (): PiAiRuntime => new PiAiRuntime({ type: "api", timeout: 5_000, provider: "chatgpt-codex", model: "gpt-5.6-sol",
   env: { ...quiet, ZERO_CHATGPT_ACCESS_TOKEN: jwt({ exp: Math.floor(Date.now() / 1000) + 3600, chatgpt_account_id: "acct_host", sub: hostSecret }) } });
 
-const guests = { legacy: (c: RuntimeConfig): NativeRuntime & LlmApiRuntime => new LlmApiRuntime(c) as never, "pi-ai": (c: RuntimeConfig): NativeRuntime & PiAiRuntime => new PiAiRuntime(c) as never };
+const guests = { "pi-ai": (c: RuntimeConfig): NativeRuntime & PiAiRuntime => new PiAiRuntime(c) as never };
 
 describe.each(Object.keys(guests) as Array<keyof typeof guests>)("guest runtime on %s over a real loopback proxy and a pi-ai host broker", (impl) => {
   it("round-trips a Codex request without a guest credential and keeps the host secret out of the proxy traffic", async () => {
@@ -140,9 +138,9 @@ describe.each(Object.keys(guests) as Array<keyof typeof guests>)("guest runtime 
   });
 });
 
-describe("guest proxy runtime on pi-ai: selection and policy rules match legacy", () => {
+describe("guest proxy runtime on pi-ai: selection and policy rules", () => {
   const url = "http://127.0.0.1:43210/provider/request";
-  const makers = { legacy: (c: RuntimeConfig) => new LlmApiRuntime(c), "pi-ai": (c: RuntimeConfig) => new PiAiRuntime(c) };
+  const makers = { "pi-ai": (c: RuntimeConfig) => new PiAiRuntime(c) };
   for (const impl of Object.keys(makers) as Array<keyof typeof makers>) {
     it(`${impl}: refuses proxy markers outside an admitted guest and refuses remote or alternate routes`, () => {
       guest.admitted = false;
@@ -175,11 +173,10 @@ describe("guest proxy runtime on pi-ai: selection and policy rules match legacy"
     });
   }
 
-  it("connection identity is the same hash across implementations", () => {
-    for (const extra of [{}, { ZERO_WORKBENCH_PROVIDER: "anthropic", ZERO_SELECTED_PROVIDER: "anthropic", ZERO_FORCE_PROVIDER: "anthropic", ZERO_WORKBENCH_PROVIDER_MODEL: "claude-sonnet-4-5" }]) {
-      const [a, b] = [new LlmApiRuntime({ type: "api", timeout: 5_000, env: proxyEnv(url, extra) }), new PiAiRuntime({ type: "api", timeout: 5_000, env: proxyEnv(url, extra) })];
-      expect(b.connectionIdentity()).toBe(a.connectionIdentity());
-    }
+  it("connection identity is the hash the removed legacy client reported", () => {
+    const anthropic = { ZERO_WORKBENCH_PROVIDER: "anthropic", ZERO_SELECTED_PROVIDER: "anthropic", ZERO_FORCE_PROVIDER: "anthropic", ZERO_WORKBENCH_PROVIDER_MODEL: "claude-sonnet-4-5" };
+    const hashes: Array<[Record<string, string>, string | undefined]> = [[{}, undefined], [anthropic, "748fc2d0e792d5cdfd4c0eb5dccb207ace9ff9a21902a69c4fa2e6906d5ab913"]];
+    for (const [extra, identity] of hashes) expect(new PiAiRuntime({ type: "api", timeout: 5_000, env: proxyEnv(url, extra) }).connectionIdentity()).toBe(identity);
   });
 
   it("the factory serves the guest proxy with pi-ai and fails closed (no direct client) when it is invalid", () => {
@@ -208,7 +205,7 @@ describe("host broker fed by a pi-ai runtime", () => {
     const runtime = new PiAiRuntime({ type: "api", timeout: 5_000, env: { ZERO_WORKBENCH_PROVIDER_PROXY: url, ZERO_WORKBENCH_PROVIDER_MODEL: "gpt-6-luna", ZERO_WORKBENCH_PROVIDER: "openai", OPENAI_WIRE_API: "responses" } });
     expect(runtime.resolvedProvider()).toBe("openai");
     // The broker's Responses allow-list wants `instructions`, which only the Codex body carries: an Azure-style
-    // OpenAI body is refused by the broker, exactly as with the legacy guest, and nothing reaches the upstream.
+    // OpenAI body is refused by the broker, as the legacy guest did, and nothing reaches the upstream.
     const result = await runtime.executeNative("SYS", [user("hi")], []);
     expect(result.stopReason).toBe("error");
     expect(upstream).toHaveLength(0);

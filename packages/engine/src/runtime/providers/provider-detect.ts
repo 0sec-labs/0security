@@ -101,7 +101,7 @@ export const DEFAULT_PROVIDER_MODELS: Record<ApiProvider, string | undefined> = 
  * for an unmapped role): let the orchestrator pick the subagent's model for this
  * role, bounded to what is actually reachable. Never a real model id — it must
  * never flow into a selected model — it only WIDENS the operator-approved fork
- * guard to also accept any accessible model (see `LlmApiRuntime.forkForSubagent`).
+ * guard to also accept any accessible model (see `PiAiRuntime.forkForSubagent`).
  */
 export const AUTO_MODEL_SENTINEL = "auto";
 
@@ -270,7 +270,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
       };
     }
     // z-ai (GLM) and kimi (Moonshot) ride the Anthropic Messages wire (routed by
-    // LlmApiRuntime.isAnthropicWire — NOT by this `wireApi` field). The
+    // PiAiRuntime.isAnthropicWire — NOT by this `wireApi` field). The
     // "chat_completions" below is an inert default that is intentionally UNUSED
     // for these two providers; do NOT add them to isOpenAICompat.
     case "z-ai":
@@ -405,7 +405,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
   // before Anthropic so Anthropic remains the final provider fallback.
   //
   // Z.ai GLM — Anthropic-compatible wire. Rides the anthropic
-  // header/url/parser paths (routed by LlmApiRuntime.isAnthropicWire). The
+  // header/url/parser paths (routed by PiAiRuntime.isAnthropicWire). The
   // `wireApi` below is an inert default that is intentionally UNUSED for z-ai;
   // do NOT add z-ai to isOpenAICompat.
   const zaiKey = env.Z_AI_API_KEY;
@@ -420,7 +420,7 @@ export function detectProvider(configApiKey: string | undefined, preferredModel:
   }
 
   // Moonshot Kimi — Anthropic-compatible wire, same treatment as z-ai. Rides
-  // the Anthropic wire (routed by LlmApiRuntime.isAnthropicWire); the `wireApi`
+  // the Anthropic wire (routed by PiAiRuntime.isAnthropicWire); the `wireApi`
   // below is an inert default that is intentionally UNUSED for kimi — do NOT
   // add kimi to isOpenAICompat.
   const kimiKey = env.KIMI_API_KEY;

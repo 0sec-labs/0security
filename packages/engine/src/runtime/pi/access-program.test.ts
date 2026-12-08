@@ -1,14 +1,12 @@
 /**
  * Cyber access programs on the pi-ai Responses routes (OpenAI API key, ChatGPT Codex OAuth), against a mocked fetch.
- * Each scenario also runs through the legacy client: the program must ride the request body in the same way, the
- * provider's confirmation must be observed from the terminal event in the same way, and every unsupported route must
- * keep the same error.
+ * The program must ride the request body exactly as the removed legacy client sent it, the provider's confirmation must
+ * be observed from the terminal event, and every unsupported route must keep the same error.
  */
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "../llm-api.js";
 import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
@@ -54,7 +52,7 @@ const routes: Route[] = [
       env: { ...quiet, ZERO_CHATGPT_ACCESS_TOKEN: jwt({ exp: Math.floor(Date.now() / 1000) + 3600, chatgpt_account_id: "acct_codex" }), ...env }, ...extra }) },
 ];
 
-const impls = { legacy: (c: RuntimeConfig): NativeRuntime & LlmApiRuntime => new LlmApiRuntime(c) as never, "pi-ai": (c: RuntimeConfig): NativeRuntime & PiAiRuntime => new PiAiRuntime(c) as never };
+const impls = { "pi-ai": (c: RuntimeConfig): NativeRuntime & PiAiRuntime => new PiAiRuntime(c) as never };
 type Impl = keyof typeof impls;
 const implNames = Object.keys(impls) as Impl[];
 const saved = { ...process.env };
@@ -134,18 +132,21 @@ describe.each(routes)("cyber access program on $name", (route) => {
     });
   });
 
-  it("pi puts the same program body on the wire as legacy", async () => {
-    const seen: Record<string, Record<string, any>> = {};
-    for (const impl of implNames) {
-      __resetChatGptCodexAuthStateForTests();
-      installFetch([reply("ok", { cyber: "standard" })]);
-      await impls[impl](route.config({ cyberAccessProgram: "daybreak_red" })).executeNative("SYS", [user("hi")], []);
-      seen[impl] = calls[0]!.body!;
-    }
-    // The program fragment and its position are what this feature owns; the rest is the route's own wire (see provider-routes.test.ts).
-    expect(seen["pi-ai"]!.access_programs).toEqual(seen.legacy!.access_programs);
-    expect(Object.keys(seen["pi-ai"]!).at(-1)).toBe(Object.keys(seen.legacy!).at(-1));
-    if (route.name.includes("Codex")) expect(seen["pi-ai"]).toEqual(seen.legacy);
+  it("puts the program body on the wire as the removed legacy client did", async () => {
+    // Captured from the legacy client: the program fragment is the last key; the Codex body matches it exactly.
+    __resetChatGptCodexAuthStateForTests();
+    installFetch([reply("ok", { cyber: "standard" })]);
+    await new PiAiRuntime(route.config({ cyberAccessProgram: "daybreak_red" })).executeNative("SYS", [user("hi")], []);
+    const body = calls[0]!.body!;
+    expect(body.access_programs).toEqual({ cyber: "daybreak_red" });
+    expect(Object.keys(body).at(-1)).toBe("access_programs");
+    if (route.name.includes("Codex")) expect(body).toEqual({
+      model: "gpt-5.5", input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }], store: false, instructions: "SYS",
+      reasoning: { effort: "medium", summary: "auto" }, include: ["reasoning.encrypted_content"], stream: true, access_programs: { cyber: "daybreak_red" },
+    });
+    // The rest of the OpenAI key route's body is the route's own wire (see provider-routes.test.ts).
+    else expect(body.model).toBe("gpt-6-luna");
+
   });
 
   it("is carried by pi: the factory keeps the program on pi-ai and the facade selects in place", async () => {
@@ -172,8 +173,8 @@ describe.each(routes)("cyber access program on $name", (route) => {
   });
 });
 
-describe("cyber access program on unsupported routes keeps the legacy error", () => {
-  // Legacy words the constructor and the route check differently; both runtimes use both.
+describe("cyber access program on unsupported routes keeps the original error", () => {
+  // The constructor and the route check word the refusal differently; the runtime uses both.
   const message = /^Cyber access program requires explicit OpenAI /;
   const env = { ...quiet, OPENAI_API_KEY: "sk-openai-0123456789", ANTHROPIC_API_KEY: "sk-ant-0123456789" };
   const cases: Array<[string, Partial<RuntimeConfig>, Record<string, string>]> = [

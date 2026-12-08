@@ -11,7 +11,7 @@ import { hasBedrockCredentialSignals } from "@0/engine";
  * and how to configure the ones that are dark.
  *
  * The mapping below is transcribed from the provider detection in
- * packages/engine/src/runtime/llm-api.ts — `resolveFailoverProvider`
+ * packages/engine/src/runtime/providers/fallback.ts — `resolveFailoverProvider`
  * (~L660-712), `providerForModel` (~L1152-1200), and the env-priority chain
  * in `detectProvider` (~L1386-1533). It is DERIVED, not guessed: several
  * providers deviate from the `<VENDOR>_API_KEY` pattern (`Z_AI_API_KEY`,
@@ -88,10 +88,10 @@ interface ProviderState extends ProviderInfo {
 
 /**
  * Ordered by the runtime's real env-priority chain (detectProvider,
- * ~L1386-1533): chatgpt-codex wins outright as an explicit opt-in, then the
+ * in providers/provider-detect.ts): chatgpt-codex wins outright as an explicit opt-in, then the
  * metered keys, with anthropic last because it doubles as the final fallback.
- * Note the prose comments at llm-api.ts L1205-1207 and L1548 state a
- * DIFFERENT order; the code above is what actually runs, so this follows it.
+ * Some prose comments in the engine state a DIFFERENT order; the detection code
+ * is what actually runs, so this follows it.
  */
 
 const PROVIDER_DEFS: readonly Omit<ProviderInfo, "auth">[] = [
@@ -106,7 +106,7 @@ const PROVIDER_DEFS: readonly Omit<ProviderInfo, "auth">[] = [
     label: "ChatGPT Codex",
     methods: ["oauth"],
     // OAuth, not an API key. Both tokens are accepted and the access token is
-    // read first (llm-api.ts L874-875, L1386-1394), so it leads the list.
+    // read first (provider-detect.ts), so it leads the list.
     envVars: ["ZERO_CHATGPT_ACCESS_TOKEN", "ZERO_CHATGPT_OAUTH_REFRESH_TOKEN"],
     fileSource: "~/.codex/auth.json (override with ZERO_CODEX_AUTH_JSON_PATH)",
     hint: "run `codex login` to write ~/.codex/auth.json, or invoke 0 with env ZERO_CHATGPT_OAUTH_REFRESH_TOKEN=...",
@@ -132,7 +132,7 @@ const PROVIDER_DEFS: readonly Omit<ProviderInfo, "auth">[] = [
     // OAuth (PKCE browser sign-in) is preferred; a pasted OPENROUTER_API_KEY
     // remains a secondary path. The browser flow provisions a durable
     // `sk-or-...` key and stores it as an api_key record written to
-    // OPENROUTER_API_KEY (envVars[0], which llm-api already reads), so — unlike
+    // OPENROUTER_API_KEY (envVars[0], which the engine already reads), so — unlike
     // the xai/kimi device flows — the credential is a key, not OAuth tokens.
     methods: ["oauth", "api-key"],
     envVars: ["OPENROUTER_API_KEY"],
@@ -184,7 +184,7 @@ const PROVIDER_DEFS: readonly Omit<ProviderInfo, "auth">[] = [
     label: "xAI Grok",
     // OAuth (device sign-in) is preferred; a pasted XAI_API_KEY remains a
     // secondary path. The OAuth access token is written to XAI_API_KEY as a
-    // Bearer (llm-api.ts reads it there, no change needed), and the refresh
+    // Bearer (the engine reads it there, no change needed), and the refresh
     // token to the 0-owned var so the store can round-trip it.
     methods: ["oauth", "api-key"],
     envVars: ["XAI_API_KEY", "ZERO_XAI_OAUTH_REFRESH_TOKEN"],

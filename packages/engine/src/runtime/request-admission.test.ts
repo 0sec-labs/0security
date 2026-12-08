@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { assertRequestAdmission, parseRequestAdmission, isLocalAdmissionLimit } from "./request-admission.js";
-import { LlmApiRuntime } from "./llm-api.js";
+import { PiAiRuntime } from "./pi/runtime.js";
+import { responsesSse } from "./pi/stream-fixtures.js";
 const contract = { schema: "0-inference-request-admission-v1", max_body_bytes: 1048576,
   max_serialized_input_bytes: 262144, counting: "utf8_json_body_plus_framing",
   framing: { base_bytes: 1024, per_message_bytes: 64, per_tool_bytes: 64 } };
@@ -20,17 +21,19 @@ it("fails closed for absent, malformed or wrong model contracts", () => {
   }
   expect(() => parseRequestAdmission(catalog(), "other")).toThrow("contract");
 });
-function runtime(required = true) { return new LlmApiRuntime({ type: "api", provider: "openai", model: "auto", timeout: 1000,
+function runtime(required = true) { return new PiAiRuntime({ type: "api", provider: "openai", model: "auto", timeout: 1000,
   env: { OPENAI_API_KEY: "fixture", OPENAI_BASE_URL: "http://127.0.0.1:3001/api/inference/v1", OPENAI_WIRE_API: "responses",
     ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_REQUIRE_REQUEST_ADMISSION: required ? "1" : "0" } }); }
-function post(rt: LlmApiRuntime, body: string) { return (rt as unknown as { postWithRetry(body: () => string, signal: AbortSignal): Promise<Response> })
-  .postWithRetry(() => body, new AbortController().signal); }
+const ok = () => responsesSse({ items: [{ type: "message", text: "ok" }] });
+const task = (text: string, rt: PiAiRuntime, signal?: AbortSignal) => rt.executeNative("Task", [{ role: "user", content: [{ type: "text", text }] }], [], undefined, signal);
 it("rejects an oversized actual wire body before any POST, and remeasures a compacted body using the same catalog", async () => {
-  const fetch = vi.fn(async (_url, init) => init?.method === "POST" ? new Response("ok") : Response.json(catalog())); vi.stubGlobal("fetch", fetch);
+  const fetch = vi.fn(async (_url, init) => init?.method === "POST" ? ok() : Response.json(catalog())); vi.stubGlobal("fetch", fetch);
   const rt = runtime();
-  await expect(post(rt, JSON.stringify({ input: [{ content: "é".repeat(140000) }] }))).rejects.toThrow("LOCAL_REQUEST_ADMISSION_LIMIT");
+  const oversized = await task("é".repeat(140000), rt);
+  expect(isLocalAdmissionLimit(oversized.error)).toBe(true); expect(oversized.error).toContain("LOCAL_REQUEST_ADMISSION_LIMIT");
   expect(fetch).toHaveBeenCalledTimes(1); expect(fetch.mock.calls[0][0]).toMatch(/\/models$/);
-  await expect(post(rt, JSON.stringify({ input: [{ content: "Compacted" }] }))).resolves.toHaveProperty("status", 200);
+  const compacted = await task("Compacted", rt);
+  expect(compacted.error).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(2); expect(fetch.mock.calls[1][1]?.method).toBe("POST");
 });
 it("keeps local rejection distinct from unknown provider outcomes through native runtime", async () => {
@@ -40,17 +43,17 @@ it("keeps local rejection distinct from unknown provider outcomes through native
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 it("does not fetch catalogs for ordinary external-provider behavior", async () => {
-  const fetch = vi.fn().mockResolvedValue(new Response("ok")); vi.stubGlobal("fetch", fetch);
-  await post(runtime(false), JSON.stringify({ input: "Fixture" })); expect(fetch).toHaveBeenCalledTimes(1);
+  const fetch = vi.fn().mockImplementation(async () => ok()); vi.stubGlobal("fetch", fetch);
+  expect((await task("Fixture", runtime(false))).error).toBeUndefined(); expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][1]?.method).toBe("POST");
 });
 it("clears failed catalog reads without retrying inference, so a later explicit call can recover", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
-    .mockResolvedValueOnce(Response.json(catalog())).mockResolvedValueOnce(new Response("ok"));
-  vi.stubGlobal("fetch", fetch); const rt = runtime(); const body = JSON.stringify({ input: "Fixture" });
-  await expect(post(rt, body)).rejects.toThrow("LOCAL_REQUEST_ADMISSION_UNAVAILABLE");
+    .mockResolvedValueOnce(Response.json(catalog())).mockImplementation(async () => ok());
+  vi.stubGlobal("fetch", fetch); const rt = runtime();
+  expect((await task("Fixture", rt)).error).toContain("LOCAL_REQUEST_ADMISSION_UNAVAILABLE");
   expect(fetch).toHaveBeenCalledTimes(1);
-  await expect(post(rt, body)).resolves.toHaveProperty("status", 200);
+  expect((await task("Fixture", rt)).error).toBeUndefined();
   expect(fetch.mock.calls.map(c => c[1]?.method ?? "GET")).toEqual(["GET", "GET", "POST"]);
 });
 it("preserves proof of no POST when cancellation interrupts the catalog GET", async () => {

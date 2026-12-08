@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime, type NativeMessage } from "@0/engine";
+import { PiAiRuntime, type NativeMessage } from "@0/engine";
 import { createHostConsoleSession, hostConsoleSessionSupport } from "./host-console-session.js";
 import { HostConsoleFrameReader, encodeHostConsoleFrames } from "./host-console-protocol.js";
 
 function runtime() {
-  return new LlmApiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "fixture-selected-model", env: {
+  return new PiAiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "fixture-selected-model", env: {
     OPENAI_API_KEY: "synthetic-not-a-real-provider-key", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
   } });
 }

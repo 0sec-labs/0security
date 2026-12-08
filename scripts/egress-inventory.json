@@ -227,9 +227,7 @@
         "inside an admitted workbench guest, the fixed loopback provider proxy (127.0.0.1) that relays to the host credential broker"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/request-admission-gateway.ts",
         "packages/engine/src/runtime/providers/transport.ts",
-        "packages/engine/src/runtime/llm-api/azure-region.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
         "packages/engine/src/runtime/pi/runtime.ts",
         "packages/engine/src/runtime/pi/policy.ts",

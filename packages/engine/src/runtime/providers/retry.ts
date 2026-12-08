@@ -53,7 +53,7 @@ export function retryNoticeFor(status: number, delayMs: number, attempt: number,
 /**
  * Substrings that identify a transient "the stream ended without a usable final
  * response" outcome — the ONLY error class {@link shouldRetryNativeStream}
- * retries. These are produced verbatim by {@link LlmApiRuntime.consumeResponsesStream}.
+ * retries. These are produced verbatim by {@link PiAiRuntime.consumeResponsesStream}.
  */
 export const TRANSIENT_STREAM_ERROR_PATTERNS: readonly string[] = [
   "stream completed without final response",

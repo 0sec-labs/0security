@@ -15,6 +15,15 @@ on the GitHub Release tag.
 ### Changed
 
 - pi-ai is now the only model runtime. The built-in legacy provider client no longer takes any route (Azure, ChatGPT Codex and plan, kimi, qwen, z-ai, OpenCode, granted transports and cyber access programs all run on pi-ai). `ZERO_RUNTIME` is deprecated and ignored: `legacy`, `pi-ai` and `auto` do nothing, and `ZERO_RUNTIME=legacy` prints one warning per process. Worker bindings saved by the legacy runtime are still accepted.
+- The legacy provider client is removed from the code base (`LlmApiRuntime` and everything only it used). Intentional behaviour differences from the old client, all pinned by tests:
+  - kimi, z-ai, qwen and OpenCode (chat, messages and Gemini) and Azure chat completions keep the non-streaming JSON wire; the other routes stream.
+  - DeepSeek chat completions go straight to DeepSeek's own endpoint.
+  - Responses tool-use ids are `call_id|item_id` (for example `call_1|fc_1`), not the bare call id.
+  - The system prompt goes out as a `developer` role message on chat completions.
+  - Usage from a failed Responses terminal (`response.failed`) is not reported; an incomplete terminal's usage is.
+  - A Responses stream that completed is read until the server closes it; a server that completes and then holds the connection open ends at the idle timeout.
+  - A saved `ZERO_SELECTED_PROVIDER=google` (from the removed Gemini Code Assist sign-in) uses pi-ai's Google route and needs `GEMINI_API_KEY` or `GOOGLE_API_KEY`; with no Google key it falls back to the configured provider, as before.
+- `OPENROUTER_WIRE_API=responses` and `XAI_WIRE_API=responses` select the Responses endpoint on pi-ai, as they did on the old client.
 - `scan --triage` is reorder-only by default: it scores units and scans the highest scores first, and skips nothing unless you also pass `--triage-min <n>` (which skips units scoring below n). `--plan` and the triage summary say "ordered by score, none skipped".
 
 ### Added

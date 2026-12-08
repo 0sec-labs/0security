@@ -72,7 +72,7 @@ this is not a mandatory one-shot phase of every loop.
 
 The package provides multiple LLM runtime backends in `src/runtime/`:
 
-- **LlmApiRuntime** — direct API requests and native tool-use loops.
+- **PiAiRuntime** (behind `ApiRuntime`) — the only API runtime: direct API requests and native tool-use loops on every provider route.
 - **ProcessRuntime** — subprocess adapters for Claude and Codex CLIs.
 - **CliNativeRuntime** — CLI-native session execution.
 

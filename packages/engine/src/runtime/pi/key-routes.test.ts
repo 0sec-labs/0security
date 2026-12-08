@@ -1,10 +1,9 @@
 /**
  * kimi, z-ai, qwen and OpenCode (Zen, Go) through pi-ai, against a mocked fetch (no network, no credentials).
- * Every scenario also runs through the legacy client; the two must put the same request on the wire (URL, auth,
- * body) and map the same reply to the same result.
+ * Each scenario asserts the exact request on the wire (URL, auth, body fields) and the result mapped from the reply.
+ * The wire fixtures below were captured from the removed legacy client, whose requests these routes must keep sending.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "../llm-api.js";
 import { PiAiRuntime } from "./runtime.js";
 import { resolvePiRoute } from "./route.js";
 import { chatJsonToSse, messagesJsonToSse } from "./json-wire.js";
@@ -88,7 +87,7 @@ const replyFor = (r: Route, text: string, usage?: { in: number; out: number; cac
   ]);
 };
 
-const impls = { legacy: (c: RuntimeConfig): NativeRuntime => new LlmApiRuntime(c), "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
+const impls = { "pi-ai": (c: RuntimeConfig): NativeRuntime => new PiAiRuntime(c) };
 const saved = { ...process.env };
 beforeEach(() => {
   for (const k of Object.keys(process.env)) if (/^(KIMI|Z_AI|QWEN|OPENCODE|OPENAI|ANTHROPIC|OPENROUTER|DEEPSEEK|XAI|AZURE_OPENAI|TOGETHER|GMI)_|^ZERO_(MODEL|SELECTED_PROVIDER|FORCE_PROVIDER|LLM_|REASONING_EFFORT|RUNTIME|ZAI|REQUIRE|PROMPT_CACHE|MAX_COMPLETION)/.test(k)) delete process.env[k];
@@ -176,55 +175,63 @@ describe.each(routes)("$name", (route) => {
     });
   });
 
-  it("pi puts the same body on the wire as legacy", async () => {
-    const bodies: Record<string, unknown> = {};
-    for (const impl of Object.keys(impls) as Array<keyof typeof impls>) {
-      installFetch([replyFor(route, "ok")]);
-      await impls[impl](config(route)).executeNative("SYS", history, [tool]);
-      const post = calls.find((c) => c.method === "POST")!;
-      bodies[impl] = post.body;
-      bodies[`${impl}-headers`] = Object.fromEntries([...post.headers.entries()].filter(([k]) => ["content-type", "anthropic-version", route.auth[0], "x-opencode-session"].includes(k) && k !== "x-opencode-session"));
-    }
+  it("puts the captured request on the wire (URL, auth headers, body fields)", async () => {
+    installFetch([replyFor(route, "ok")]);
+    await new PiAiRuntime(config(route)).executeNative("SYS", history, [tool]);
+    const post = calls.find((c) => c.method === "POST")!;
+    const body = post.body as any;
+    expect(post.url).toBe(route.url);
+    const wireHeaders = Object.fromEntries([...post.headers.entries()].filter(([k]) => ["content-type", "anthropic-version", route.auth[0]].includes(k)));
+    const echoMessages = { name: "echo", description: "echo", input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } };
     if (route.kind === "responses") {
-      // Streaming wire: pi's own serializer. The fields the endpoint cares about must match.
-      const [l, p] = [bodies.legacy as any, bodies["pi-ai"] as any];
-      expect(p.model).toBe(l.model);
-      expect(p.max_output_tokens).toBe(l.max_output_tokens);
-      expect(p.stream).toBe(true);
-      expect(p.store).toBeUndefined();
-      expect(p.input[0]).toEqual(l.input[0]);
-      expect(p.tools.map((t: any) => [t.name, t.type])).toEqual(l.tools.map((t: any) => [t.name, t.type]));
+      expect(wireHeaders).toEqual({ authorization: "Bearer key-1", "content-type": "application/json" });
+      expect(body.model).toBe("gpt-5.5");
+      expect(body.max_output_tokens).toBe(8192);
+      expect(body.stream).toBe(true);
+      expect(body.store).toBeUndefined();
+      expect(body.input[0]).toEqual({ role: "system", content: [{ type: "input_text", text: "SYS" }] });
+      expect(body.tools.map((t: any) => [t.name, t.type])).toEqual([["echo", "function"]]);
     } else if (route.kind === "google") {
-      expect((bodies["pi-ai"] as any).generationConfig).toEqual((bodies.legacy as any).generationConfig);
-      expect((bodies["pi-ai"] as any).systemInstruction).toEqual((bodies.legacy as any).systemInstruction);
-      expect((bodies["pi-ai"] as any).tools[0].functionDeclarations.map((d: any) => d.name)).toEqual(["echo"]);
+      expect(wireHeaders).toEqual({ "content-type": "application/json", "x-goog-api-key": "key-1" });
+      expect(body.generationConfig).toEqual({ maxOutputTokens: 8192 });
+      expect(body.systemInstruction).toEqual({ parts: [{ text: "SYS" }] });
+      expect(body.tools[0].functionDeclarations.map((d: any) => d.name)).toEqual(["echo"]);
+    } else if (route.kind === "chat") {
+      expect(wireHeaders).toEqual({ authorization: "Bearer key-1", "content-type": "application/json" });
+      expect(body.model).toBe(route.model);
+      expect(body.max_tokens ?? body.max_completion_tokens).toBe(8192);
+      expect(body.stream).toBeUndefined();
+      expect(body.system).toBeUndefined();
+      expect(body.thinking).toBeUndefined();
+      expect(body.reasoning_effort).toBeUndefined();
+      expect(body.tools).toEqual([{ type: "function", function: { name: "echo", description: "echo", parameters: echoMessages.input_schema } }]);
+      expect(body.messages).toHaveLength(4);
+      expect(body.messages[0]).toMatchObject({ content: "SYS" });
     } else {
-      const [l, p] = [bodies.legacy as any, bodies["pi-ai"] as any];
-      expect(p.model).toBe(l.model);
-      expect(p.max_tokens ?? p.max_completion_tokens).toBe(l.max_tokens ?? l.max_completion_tokens);
-      expect(p.stream).toBeUndefined();
-      expect(p.system).toEqual(l.system);
-      expect(p.thinking).toEqual(l.thinking);
-      expect(p.reasoning_effort).toEqual(l.reasoning_effort);
-      expect(p.tools).toEqual(l.tools);
-      expect(p.messages.length).toBe(l.messages.length);
+      expect(wireHeaders).toEqual({ "anthropic-version": "2023-06-01", "content-type": "application/json", "x-api-key": "key-1" });
+      expect(body.model).toBe(route.model);
+      expect(body.max_tokens ?? body.max_completion_tokens).toBe(8192);
+      expect(body.stream).toBeUndefined();
+      expect(body.system).toEqual("SYS");
+      expect(body.thinking).toEqual(route.name === "z-ai" ? { type: "enabled" } : undefined);
+      expect(body.reasoning_effort).toEqual(route.name === "z-ai" ? "low" : undefined);
+      expect(body.tools).toEqual([echoMessages]);
+      expect(body.messages).toHaveLength(3);
     }
-    expect(bodies["pi-ai-headers"]).toEqual(bodies["legacy-headers"]);
   });
 });
 
 describe("route specifics", () => {
   const zai = routes[1]!;
-  it("z-ai enables thinking exactly as legacy does; kimi sends none", async () => {
+  it("z-ai enables thinking; kimi sends none", async () => {
     const out: Record<string, unknown> = {};
-    for (const route of [zai, routes[0]!]) for (const impl of Object.keys(impls) as Array<keyof typeof impls>) {
+    for (const route of [zai, routes[0]!]) {
       installFetch([replyFor(route, "ok")]);
-      await impls[impl](config(route)).executeNative("S", [user("a")], []);
-      out[`${route.name}/${impl}`] = { thinking: calls[0]!.body!.thinking, effort: calls[0]!.body!.reasoning_effort };
+      await new PiAiRuntime(config(route)).executeNative("S", [user("a")], []);
+      out[route.name] = { thinking: calls[0]!.body!.thinking, effort: calls[0]!.body!.reasoning_effort };
     }
-    expect(out["z-ai/pi-ai"]).toEqual(out["z-ai/legacy"]);
-    expect(out["z-ai/pi-ai"]).toEqual({ thinking: { type: "enabled" }, effort: "low" });
-    expect(out["kimi/pi-ai"]).toEqual({ thinking: undefined, effort: undefined });
+    expect(out["z-ai"]).toEqual({ thinking: { type: "enabled" }, effort: "low" });
+    expect(out["kimi"]).toEqual({ thinking: undefined, effort: undefined });
   });
 
   it("never sends cache_control to kimi or z-ai by default", async () => {
@@ -233,7 +240,7 @@ describe("route specifics", () => {
     expect(JSON.stringify(calls[0]!.body)).not.toContain("cache_control");
   });
 
-  it("ZERO_PROMPT_CACHE_EXTRA_PROVIDERS opts z-ai into cache_control like legacy", async () => {
+  it("ZERO_PROMPT_CACHE_EXTRA_PROVIDERS opts z-ai into cache_control", async () => {
     process.env["ZERO_PROMPT_CACHE_EXTRA_PROVIDERS"] = "z-ai";
     installFetch([replyFor(zai, "ok")]);
     await new PiAiRuntime(config(zai)).executeNative("S", history, [tool]);
@@ -315,7 +322,7 @@ describe("route specifics", () => {
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
   });
 
-  it("gateway admission is checked against the final legacy body and URL root", async () => {
+  it("gateway admission is checked against the final request body and URL root", async () => {
     const qwen = routes[2]!;
     const catalog = { data: [{ id: "qwen3.8-max", request_admission: { schema: "0-inference-request-admission-v1", counting: "utf8_json_body_plus_framing", max_body_bytes: 50, max_serialized_input_bytes: null, framing: { base_bytes: 0, per_message_bytes: 0, per_tool_bytes: 0 } } }] };
     installFetch([(c) => (c.method === "GET" ? json(catalog) : replyFor(qwen, "x")(c))]);
@@ -332,7 +339,7 @@ describe("JSON to SSE framing", () => {
     expect(text).toContain("\"stop_reason\":\"end_turn\"");
     expect(text).toContain("weird");
   });
-  it("uses reasoning as the text when a chat reply has no content, like legacy", async () => {
+  it("uses reasoning as the text when a chat reply has no content,", async () => {
     const text = await chatJsonToSse({ choices: [{ message: { content: null, reasoning: "thought" }, finish_reason: "stop" }] }, "m").text();
     expect(text).toContain("\"content\":\"thought\"");
     expect(text.trim().endsWith("[DONE]")).toBe(true);

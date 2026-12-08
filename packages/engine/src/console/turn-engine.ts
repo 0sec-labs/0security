@@ -10,8 +10,8 @@
  * them:
  *   - the real tool registry + dispatcher (`getToolsForRole` + `ToolExecutor`
  *     from `agent/tools.ts`),
- *   - the real LLM runtime (`LlmApiRuntime.executeNative` from
- *     `runtime/llm-api.ts`, the same native tool_use client the autonomous
+ *   - the real LLM runtime (`PiAiRuntime.executeNative` from
+ *     `runtime/pi/runtime.ts`, the same native tool_use client the autonomous
  *     `runNativeAgentLoop` drives).
  *
  * What it adds is the thin turn-orchestration glue that `runNativeAgentLoop`

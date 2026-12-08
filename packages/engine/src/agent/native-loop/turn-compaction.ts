@@ -40,7 +40,7 @@ export function createTurnCompaction(host: TurnCompactionHost) {
     // rewrite of a prefix-matched cache voids it by definition — and it is
     // still the right trade: compaction only fires once the transcript is large
     // enough that carrying it is worse than re-establishing it. Recovery is
-    // automatic and needs no bookkeeping here: `llm-api.ts` re-plans breakpoints
+    // automatic and needs no bookkeeping here: the pi-ai runtime re-plans breakpoints
     // from the CURRENT message array on every request, so the next call writes a
     // fresh set over the rewritten transcript and the turn after that reads it
     // back. The system prompt + tool schemas keep hitting throughout — compaction

@@ -106,7 +106,7 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | `ZERO_DB_PATH` | Database file. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
 | `ZERO_SUPPRESS_PROVIDER_STARTUP_LOG=1`, `ZERO_RUNTIME_TRACE=1` | Hide the `Provider:` startup line; print runtime, provider and model to stderr. |
-| `ZERO_RUNTIME` | Deprecated, ignored. pi-ai is the only runtime; `legacy` prints one warning per process. |
+| `ZERO_RUNTIME` | Deprecated no-op. pi-ai serves every route and the old client is removed; `legacy` prints one warning per process. |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
 | `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable` (optional `KEENABLE_API_KEY` raises the rate limit). |

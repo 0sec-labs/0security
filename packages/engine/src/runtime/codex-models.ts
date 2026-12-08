@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { CODEX_CLIENT_VERSION, CODEX_PROTOCOL_HEADERS, getChatGptCodexAccessToken } from "./llm-api.js";
+import { CODEX_CLIENT_VERSION, CODEX_PROTOCOL_HEADERS } from "./providers/provider-config.js";
+import { getChatGptCodexAccessToken } from "./providers/codex-auth.js";
 
 export interface CodexCatalogModel {
   id: string;
