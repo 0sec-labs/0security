@@ -1,5 +1,5 @@
 // A CI template or the CI docs must not tell people to pull an image that is not published.
-// The list lives in ci/published-images.json.
+// The list lives in deploy/ci/published-images.json.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -17,7 +17,7 @@ function templateFiles() {
       else if (/\.(ya?ml|md|groovy)$/.test(name) || name === "Jenkinsfile") files.push(path);
     }
   };
-  walk(join(root, "ci"));
+  walk(join(root, "deploy/ci"));
   return files;
 }
 
@@ -30,13 +30,13 @@ function badImageReferences(registry, sources) {
       const image = line.match(IMAGE_LINE)?.[1];
       if (!image || registry.published.includes(image)) return;
       const why = registry.unpublished[image];
-      problems.push(`${rel}:${i + 1}: ${image} ${why ? `is not published. ${why}` : "is not listed in ci/published-images.json"}`);
+      problems.push(`${rel}:${i + 1}: ${image} ${why ? `is not published. ${why}` : "is not listed in deploy/ci/published-images.json"}`);
     });
   }
   return problems;
 }
 
-const registry = () => JSON.parse(readFileSync(join(root, "ci/published-images.json"), "utf8"));
+const registry = () => JSON.parse(readFileSync(join(root, "deploy/ci/published-images.json"), "utf8"));
 
 test("no CI template or CI doc points a pipe: or image: line at an unpublished image", () => {
   const sources = templateFiles().map((file) => [relative(root, file), readFileSync(file, "utf8")]);
@@ -51,9 +51,9 @@ test("the contract catches an unlisted image and ignores published and foreign o
     "image: ghcr.io/0sec-labs/0security:0.48.0",
     "image: node:22",
   ].join("\n");
-  const problems = badImageReferences(registry(), [["ci/x.yml", text]]);
+  const problems = badImageReferences(registry(), [["deploy/ci/x.yml", text]]);
   assert.equal(problems.length, 2);
   assert.match(problems[0], /ci\/x\.yml:1: .* is not listed/);
   assert.match(problems[1], /ci\/x\.yml:2: .* is not listed/);
-  assert.match(badImageReferences({ ...registry(), unpublished: { "ghcr.io/0sec-labs/other": "why" } }, [["ci/x.yml", text]])[1], /other is not published. why/);
+  assert.match(badImageReferences({ ...registry(), unpublished: { "ghcr.io/0sec-labs/other": "why" } }, [["deploy/ci/x.yml", text]])[1], /other is not published. why/);
 });

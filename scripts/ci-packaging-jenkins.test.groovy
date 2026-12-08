@@ -3,7 +3,7 @@
 // java -cp /path/to/groovy.jar groovy.ui.GroovyMain scripts/ci-packaging-jenkins.test.groovy REPO_ROOT
 assert args.length == 1
 File root = new File(args[0])
-String source = new File(root, 'ci/jenkins-library/vars/zeroSecurity.groovy').text
+String source = new File(root, 'deploy/ci/jenkins-library/vars/zeroSecurity.groovy').text
 
 def runLibrary = { Map config, boolean samePhysicalNode = false ->
   Map environment = [BUILD_NUMBER: '7', NODE_NAME: '', CHANGE_TARGET: 'main']
@@ -13,7 +13,7 @@ def runLibrary = { Map config, boolean samePhysicalNode = false ->
   script.metaClass.libraryResource = { String name ->
     assert name.startsWith('0security/')
     def filename = name.substring('0security/'.length())
-    filename == 'VERSION' ? '0.45.0\n' : new File(root, filename == 'install.sh' ? filename : "ci/scripts/${filename}").text
+    filename == 'VERSION' ? '0.45.0\n' : new File(root, filename == 'install.sh' ? filename : "deploy/ci/scripts/${filename}").text
   }
   script.metaClass.node = { String label, Closure body ->
     def previous = environment.NODE_NAME

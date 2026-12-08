@@ -10,10 +10,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { workingTreePath } from "./bump-docs-pins.mjs";
 
 const repo = new URL("..", import.meta.url).pathname;
-const scan = join(repo, "ci/scripts/0-ci-scan.sh");
-const publish = join(repo, "ci/scripts/0-ci-publish.sh");
+const scan = join(repo, "deploy/ci/scripts/0-ci-scan.sh");
+const publish = join(repo, "deploy/ci/scripts/0-ci-publish.sh");
 const { parse } = createRequire(join(repo, "packages/cli/package.json"))("yaml");
 const cliVersion = JSON.parse(readFileSync(join(repo, "packages/cli/package.json"), "utf8")).version;
 const read = (path) => readFileSync(join(repo, path), "utf8");
@@ -231,7 +232,7 @@ test("publish on a release without `findings push` says so, skips the push and f
 });
 
 test("the GitLab template and the Action check for `findings push` before calling it", () => {
-  const gitlab = read("ci/" + "git" + "lab-ci.yml");
+  const gitlab = read("deploy/ci/" + "git" + "lab-ci.yml");
   assert.match(gitlab, /findings push --help[^\n]*grep -q[^\n]*skipping the push[^\n]*exit 1[^\n]*findings push scan\.json/);
   const action = read("action.yml");
   assert.ok(action.indexOf("findings push --help") > 0 && action.indexOf("findings push --help") < action.indexOf('0 "$@"'));
@@ -244,7 +245,7 @@ test("both scripts are valid POSIX shell", () => {
 
 // ---- the templates ----
 
-const templates = ["ci/bitbucket-pipelines.yml", "ci/azure-pipelines.yml", "ci/gitlab-ci.yml", "ci/Jenkinsfile"];
+const templates = ["deploy/ci/bitbucket-pipelines.yml", "deploy/ci/azure-pipelines.yml", "deploy/ci/gitlab-ci.yml", "deploy/ci/Jenkinsfile"];
 
 test("every template pins the CLI to this release and fetches only that tag", () => {
   for (const file of templates) {
@@ -259,13 +260,13 @@ test("every template pins the CLI to this release and fetches only that tag", ()
 });
 
 test("the Bitbucket token is in the publish step only and the model key in the scan step only", () => {
-  const pipelines = parse(read("ci/bitbucket-pipelines.yml"));
+  const pipelines = parse(read("deploy/ci/bitbucket-pipelines.yml"));
   const [scanStep, publishStep] = pipelines.pipelines["pull-requests"]["**"].map((entry) => entry.step);
   assert.equal(publishStep.deployment, "security-report");
   assert.ok(!JSON.stringify(scanStep).includes("BITBUCKET_TOKEN"));
   assert.ok(!JSON.stringify(publishStep).includes("OPENAI_API_KEY"));
 
-  const azure = parse(read("ci/azure-pipelines.yml"));
+  const azure = parse(read("deploy/ci/azure-pipelines.yml"));
   const [, azureScan, azurePublish] = azure.steps;
   assert.ok(azureScan.env.OPENAI_API_KEY && !azureScan.env.BITBUCKET_TOKEN);
   assert.ok(azurePublish.env.BITBUCKET_TOKEN && !azurePublish.env.OPENAI_API_KEY);
@@ -273,7 +274,7 @@ test("the Bitbucket token is in the publish step only and the model key in the s
   assert.equal(azurePublish.condition, "always()");
   assert.equal(azureScan.env.TARGET_BRANCH, "$(System.PullRequest.TargetBranch)");
 
-  const jenkins = read("ci/Jenkinsfile");
+  const jenkins = read("deploy/ci/Jenkinsfile");
   const [scanStage, publishStage] = [jenkins.slice(jenkins.indexOf("stage('scan')"), jenkins.indexOf("stage('publish')")), jenkins.slice(jenkins.indexOf("stage('publish')"))];
   assert.ok(scanStage.includes("openai-api-key") && !scanStage.includes("bitbucket-token"));
   assert.ok(publishStage.includes("bitbucket-token") && !publishStage.includes("openai-api-key"));
@@ -282,9 +283,9 @@ test("the Bitbucket token is in the publish step only and the model key in the s
 
 test("templates call only scripts that exist, and the publish step does not run the checkout", () => {
   for (const file of templates) {
-    for (const name of read(file).match(/ci\/scripts\/[\w.-]+\.sh/g) ?? []) assert.ok(existsSync(join(repo, name)), `${file} uses ${name}`);
+    for (const name of read(file).match(/(?:deploy\/)?ci\/scripts\/[\w.-]+\.sh/g) ?? []) assert.ok(existsSync(join(repo, workingTreePath(name))), `${file} uses ${name}`);
   }
-  for (const file of ["ci/bitbucket-pipelines.yml", "ci/azure-pipelines.yml", "ci/Jenkinsfile"]) {
+  for (const file of ["deploy/ci/bitbucket-pipelines.yml", "deploy/ci/azure-pipelines.yml", "deploy/ci/Jenkinsfile"]) {
     assert.ok(!/(?:^|\s)(?:\.\/|sh \.\/)/.test(read(file).split("0-ci-publish.sh")[1] ?? ""), `${file}: nothing from the checkout runs after publish starts`);
   }
 });
@@ -300,7 +301,7 @@ test("the docs show every template as it is in ci/", () => {
 // ---- the test environment and the rehearsal ----
 
 test("the test environment pins versions, binds to this machine and takes secrets from the environment", () => {
-  const compose = parse(read("ci/test-env/docker-compose.yml"));
+  const compose = parse(read("deploy/ci/test-env/docker-compose.yml"));
   for (const [name, service] of Object.entries(compose.services)) {
     assert.ok(/:[\w.-]+$/.test(service.image) && !service.image.endsWith(":latest"), `${name} pins an image tag`);
     for (const port of service.ports ?? []) assert.ok(String(port).startsWith("127.0.0.1:"), `${name} port ${port} is loopback only`);
@@ -328,13 +329,13 @@ const rehearse = (env, args = [], opts) => {
   const root = mkdtempSync(join(tmpdir(), "0-rehearsal-"));
   const bin = rehearsalBin(root, opts);
   const log = join(root, "log.txt");
-  const result = spawnSync("sh", [join(repo, "ci/rehearsal/bitbucket-cloud.sh"), ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, ...env }, encoding: "utf8" });
+  const result = spawnSync("sh", [join(repo, "deploy/ci/rehearsal/bitbucket-cloud.sh"), ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, ...env }, encoding: "utf8" });
   return { result, log: logOf(log) };
 };
 const rehearsalEnv = { BITBUCKET_TOKEN: "r".repeat(20), REHEARSAL_REPO: "ws/test", REHEARSAL_COMMIT: "d".repeat(40) };
 
 test("the rehearsal fixture holds three findings", () => {
-  assert.equal(JSON.parse(read("ci/rehearsal/fixture-scan.json")).findings.length, 3);
+  assert.equal(JSON.parse(read("deploy/ci/rehearsal/fixture-scan.json")).findings.length, 3);
 });
 
 test("the rehearsal passes when Bitbucket answers as documented, and fails when annotations are missing or doubled", () => {
@@ -355,7 +356,7 @@ test("the rehearsal checks its settings and can run dry", () => {
   const dry = rehearse(rehearsalEnv, ["--dry-run"]);
   assert.equal(dry.result.status, 0);
   assert.equal(dry.log, "");
-  assert.equal(spawnSync("sh", ["-n", join(repo, "ci/rehearsal/bitbucket-cloud.sh")]).status, 0);
+  assert.equal(spawnSync("sh", ["-n", join(repo, "deploy/ci/rehearsal/bitbucket-cloud.sh")]).status, 0);
 });
 
 // ---- pinned script digests ----
@@ -373,7 +374,7 @@ test("templates download scripts only through the checksummed fetch, and the pin
 });
 
 test("fetch keeps a script whose digest matches and exits non-zero on a different one", () => {
-  const fn = read("ci/gitlab-ci.yml").split("\n").find((l) => l.includes("fetch() {")).replace(/^\s*- /, "");
+  const fn = read("deploy/ci/gitlab-ci.yml").split("\n").find((l) => l.includes("fetch() {")).replace(/^\s*- /, "");
   const work = mkdtempSync(join(tmpdir(), "fetch-"));
   const bin = join(work, "bin");
   mkdirSync(bin);

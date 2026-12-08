@@ -14,6 +14,6 @@
     { "id": "evidence-verify", "since": "v0.45.0", "summary": "Evidence bundle and signature verification", "paths": ["packages/cli/src/commands/evidence.ts", "packages/cli/src/commands/evidence-signature.ts"] },
     { "id": "audit-verify", "since": "v0.45.0", "summary": "Audit log chain verification. The same file holds the proof export and retention flags and the audit export command, whose gates are the only ones allowed in it.", "paths": ["packages/cli/src/commands/audit-log.ts"], "allowedGates": ["auditProofRefusal", "auditPruneRefusal", "auditExportRefusal"] },
     { "id": "jira-export", "since": "v0.46.0", "summary": "Jira export", "paths": ["packages/cli/src/jira"] },
-    { "id": "bitbucket-pipelines-template", "since": "v0.46.0", "summary": "Bitbucket Pipelines template. It replaced the packaged Bitbucket Pipe, which was removed in the next release after v0.48.0 (see the changelog).", "paths": ["ci/bitbucket-pipelines.yml"] }
+    { "id": "bitbucket-pipelines-template", "since": "v0.46.0", "summary": "Bitbucket Pipelines template. It replaced the packaged Bitbucket Pipe, which was removed in the next release after v0.48.0 (see the changelog).", "paths": ["deploy/ci/bitbucket-pipelines.yml"] }
   ]
 }

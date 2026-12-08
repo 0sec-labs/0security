@@ -44,7 +44,7 @@ test("the release manifest includes the checksums of the CI scripts from the che
     assert.equal(run.status, 0, run.stderr);
     const lines = readFileSync(join(dir, "checksums.txt"), "utf8").trim().split("\n");
     for (const name of ciScripts) {
-      const source = join(import.meta.dirname, "..", name === "install.sh" ? "" : "ci/scripts", name);
+      const source = join(import.meta.dirname, "..", name === "install.sh" ? "" : "deploy/ci/scripts", name);
       const bytes = readFileSync(source);
       assert.deepEqual(readFileSync(join(dir, name)), bytes);
       assert.ok(lines.includes(`${sha(bytes)}  ${name}`), name);

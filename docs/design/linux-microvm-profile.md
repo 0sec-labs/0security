@@ -28,7 +28,7 @@ Design for issue #821. Status: proposal, nothing here is built. Claims marked
   host when no sandbox is available (`docs/src/content/docs/sentinels.md:149`).
 - The GitHub Action has no sandbox. Redteam mode says so and demands
   `redteam-unsafe-no-isolation` (`action.yml:83-84`). `ci/` templates use plain
-  `node:22` containers (`ci/gitlab-ci.yml:8`, `ci/bitbucket-pipelines.yml:4`).
+  `node:22` containers (`deploy/ci/gitlab-ci.yml:8`, `deploy/ci/bitbucket-pipelines.yml:4`).
 - The enterprise no-egress mode is gone (#862). Egress control must be built on
   the broker grant, not on a global switch.
 

@@ -263,7 +263,7 @@ The scan step runs a model agent over what the pull request's author wrote, so t
 
 ### Use the templates
 
-`ci/` holds a template per CI and two scripts: `0-ci-scan.sh` scans, `0-ci-publish.sh` publishes and exits with the scan's code. Both read `ZEROCI_*` variables (for example `ZEROCI_BASE_BRANCH`, `ZEROCI_FAIL_ON`, `ZEROCI_BUDGET`); see the script headers.
+`deploy/ci/` holds a template per CI and two scripts: `0-ci-scan.sh` scans, `0-ci-publish.sh` publishes and exits with the scan's code. Both read `ZEROCI_*` variables (for example `ZEROCI_BASE_BRANCH`, `ZEROCI_FAIL_ON`, `ZEROCI_BUDGET`); see the script headers.
 
 ### Bitbucket Pipelines
 
@@ -572,4 +572,4 @@ Add `--product`, `--affected-versions`, `--mitigation`, `--contact` or `--facts 
 
 ## Packaged Jenkins library
 
-`ci/jenkins-library/` keeps the model key (scan) apart from the Bitbucket token (publish); build it with the [packaging guide](https://github.com/0sec-labs/0security/tree/main/ci/packaging).  Tested with stand-ins only.
+`deploy/ci/jenkins-library/` keeps the model key (scan) apart from the Bitbucket token (publish); build it with the [packaging guide](https://github.com/0sec-labs/0security/tree/main/deploy/ci/packaging).  Tested with stand-ins only.

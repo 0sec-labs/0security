@@ -7,6 +7,28 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { join, relative, sep } from "node:path";
 
+// Repository paths that moved. A release tag is immutable, so a pin to a version below `firstVersion` must keep naming
+// the OLD path (the file at that tag), and a pin to `firstVersion` or later names the NEW one. The bump rewrites the
+// path prefix together with the version. MAINTAINER: set `firstVersion` to the release that actually ships the move
+// (it is the next minor after the CLI version that was current when the move landed); if it is wrong, `--check` fails
+// once the pins reach that tag because the file is not at the path it names.
+export const PATH_MOVES = [{ from: "ci/", to: "deploy/ci/", firstVersion: "0.49.0" }];
+
+const versionCompare = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+
+/** The path a pin to release `version` must name for `path` (accepts either layout). */
+export function pathAtVersion(path, version, moves = PATH_MOVES) {
+  for (const { from, to, firstVersion } of moves) {
+    const moved = versionCompare(version, firstVersion) >= 0;
+    if (moved && path.startsWith(from)) path = to + path.slice(from.length);
+    else if (!moved && path.startsWith(to)) path = from + path.slice(to.length);
+  }
+  return path;
+}
+
+/** Where the file lives in the working tree (the newest layout). */
+export const workingTreePath = (path, moves = PATH_MOVES) => moves.reduce((p, { from, to }) => (p.startsWith(from) ? to + p.slice(from.length) : p), path);
+
 const SKIP_FILES = new Set(["changelog.md"]);
 // Each rule captures a prefix, then a version of `parts` numeric components (3 = X.Y.Z, 2 = the X.Y image tag).
 const RULES = [
@@ -33,9 +55,9 @@ export function pinFiles(root) {
   };
   walk(join(root, "docs/src/content/docs"));
   for (const name of ["bitbucket-pipelines.yml", "azure-pipelines.yml", "gitlab-ci.yml", "Jenkinsfile"]) {
-    if (existsSync(join(root, "ci", name))) out.push(join(root, "ci", name));
+    if (existsSync(join(root, "deploy/ci", name))) out.push(join(root, "deploy/ci", name));
   }
-  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md", "ci/packaging/README.md"]) {
+  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md", "deploy/ci/packaging/README.md"]) {
     if (existsSync(join(root, extra))) out.push(join(root, extra));
   }
   return out;
@@ -78,9 +100,13 @@ export function digestPins(text) {
   return pins;
 }
 
-function rewriteDigests(text, digest) {
+// `version` is the release the text is being bumped to: the pin names the path as it is at that tag.
+function rewriteDigests(text, digest, version) {
   const lines = text.split("\n");
-  for (const pin of digestPins(text)) lines[pin.line] = lines[pin.line].replaceAll(pin.hex, digest(pin.path));
+  for (const pin of digestPins(text)) {
+    const path = pathAtVersion(pin.path, version);
+    lines[pin.line] = lines[pin.line].replace(pin.path, path).replaceAll(pin.hex, digest(workingTreePath(pin.path)));
+  }
   return lines.join("\n");
 }
 
@@ -103,13 +129,15 @@ function fetchTag(root, version) {
 
 /** The bytes of `path` at tag v<version> (fetching the tag into a local one if missing); falls back to the working tree only for the version being released. */
 function fileAtTag(root, path, version, current) {
+  const treePath = workingTreePath(path);
+  path = pathAtVersion(path, version);
   const show = () => execFileSync("git", ["show", `v${version}:${path}`], { cwd: root, stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 26 });
   try { return show(); } catch { /* a checkout without tags: fetch just this one before trusting the working tree */ }
   try {
     if (fetchTag(root, version)) return show();
   } catch { /* the file is not in that tag */ }
   // Only a version that is not tagged yet (being released) may fall back to the working tree.
-  if (version === current) return readFileSync(join(root, path));
+  if (version === current) return readFileSync(join(root, treePath));
   return null;
 }
 
@@ -119,7 +147,9 @@ export function findStaleDigests(root, current = cliVersion(root)) {
     for (const pin of digestPins(readFileSync(file, "utf8"))) {
       const where = `${relative(root, file)}:${pin.line + 1}: ${pin.path}`;
       const bytes = pin.version ? fileAtTag(root, pin.path, pin.version, current) : null;
-      if (!bytes) stale.push(`${where}: tag v${pin.version} not available locally (git fetch --tags)`);
+      const expected = pin.version ? pathAtVersion(pin.path, pin.version) : pin.path;
+      if (expected !== pin.path) stale.push(`${where}: at v${pin.version} the file is ${expected}`);
+      else if (!bytes) stale.push(`${where}: tag v${pin.version} not available locally (git fetch --tags)`);
       else if (digestOf(bytes) !== pin.hex) stale.push(`${where}: pinned ${pin.hex.slice(0, 12)}, file at v${pin.version} is ${digestOf(bytes).slice(0, 12)}`);
     }
   }
@@ -150,7 +180,7 @@ export function findStaleActionPin(root) {
   return findLaggingActionPin(root, version);
 }
 
-const compareVersions = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+const compareVersions = versionCompare;
 
 /**
  * A release cannot name its own commit, so the pin may trail the CLI version by one release. It may not trail further:
@@ -187,7 +217,7 @@ export function bump(root, version) {
     return digestOf(readFileSync(real));
   };
   for (const file of pinFiles(root)) {
-    const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version), digest);
+    const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version), digest, version);
     if (next !== text) { writeFileSync(file, next); changed.push(relative(root, file)); }
   }
   return changed;

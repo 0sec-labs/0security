@@ -44,8 +44,8 @@ on:
       - "scripts/verify-foxguard-containers.sh"
       - "scripts/fixtures/foxguard-smoke/**"
       - "scripts/stage-release-assets.sh"
-      - "ci/scripts/0-ci-scan.sh"
-      - "ci/scripts/0-ci-publish.sh"
+      - "deploy/ci/scripts/0-ci-scan.sh"
+      - "deploy/ci/scripts/0-ci-publish.sh"
       - "install.sh"
       - "packages/foxguard/**"
   schedule:
