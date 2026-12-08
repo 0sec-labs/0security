@@ -83,7 +83,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
   folder?: string; severity?: string; category?: string; tool?: string; scan?: string; limit?: string; force?: boolean; apply?: boolean; dryRun?: boolean;
   /** `--live`: replay recipes against this running preview instead of the code-only check. */
   live?: string; targets?: string; skipOwnershipProof?: boolean; allowProduction?: string; acknowledgeHost?: string; allowMutating?: string; recipe?: string;
-  variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string;
+  variants?: boolean; variantBudget?: string; budget: string; perFinding: string; concurrency: string; batch: string; maxConsecutiveFailures: string; timeout: string; model?: string; provider?: string; reasoning?: string;
   /** Small/triage model for a first pass; unclear cases escalate to `--model`. Flag wins over ZERO_TRIAGE_MODEL and the triageModel setting. */
   triageModel?: string; format?: string;
 }
@@ -336,9 +336,9 @@ function readVerdicts(thread: ThreadOutcome, group: VerifyCandidate[]) {
   return parsed;
 }
 
-async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number, modelOptions: { model?: string | undefined } = options): Promise<ThreadOutcome> {
+async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number, modelOptions: Pick<VerifyOptions, "model" | "provider" | "reasoning"> = options): Promise<ThreadOutcome> {
   const title = group.length === 1 ? `Verify: ${group[0]!.title}` : `Verify ${group.length} findings in ${group[0]!.path}`;
-  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(modelOptions) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
+  const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(modelOptions), ...(modelOptions.provider ? { providerId: modelOptions.provider } : {}), ...(modelOptions.reasoning ? { reasoningEffort: modelOptions.reasoning } : {}) }, title: title.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
@@ -445,7 +445,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   if (!options.dryRun && groups.length && !localPi) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     const pi = await localPi?.({
-      folder, ...scanModelField(modelOptions, deps.env), findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
+      folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
     });
     return pi ?? runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
@@ -675,6 +675,8 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--per-finding <usd>", "Spend cap for one finding, in USD", "0.3")
     .option("--max-consecutive-failures <n>", "Stop after this many checks in a row that return no verdict", "3")
     .option("--model <model>", `Model for the threads (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--provider <id>", "Provider to use for code verification")
+    .option("--reasoning <effort>", "Reasoning effort for code verification on a model that supports it")
     .option("--triage-model <model>", "Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run")
     .option("--timeout <seconds>", "Maximum seconds to wait for one thread", "600")
     .option("--no-variants", "Do not hunt for the same bug at other sites after a true-positive verdict")

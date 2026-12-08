@@ -3320,6 +3320,8 @@ Exit codes:
 | `--per-finding <usd>` | `0.3` | Spend cap for one finding, in USD |
 | `--max-consecutive-failures <n>` | `3` | Stop after this many checks in a row that return no verdict |
 | `--model <model>` | — | Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--provider <id>` | — | Provider to use for code verification |
+| `--reasoning <effort>` | — | Reasoning effort for code verification on a model that supports it |
 | `--triage-model <model>` | — | Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |

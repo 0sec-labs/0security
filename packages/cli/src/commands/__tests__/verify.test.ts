@@ -18,10 +18,11 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
   const errors: string[] = [];
   const caps: number[] = [];
   const models: Array<string | undefined> = [];
+  const runtimes: unknown[] = [];
   let threads = 0;
   const sessions = new Map<string, string | undefined>();
   const client = { request: async (method: string, path: string, body?: { text?: string; costCeilingUsd?: number; runtime?: { model?: string } }) => {
-    if (method === "POST" && path.endsWith("/sessions")) { threads++; caps.push(body!.costCeilingUsd!); models.push(body?.runtime?.model); return { session: { id: `t${threads}` } }; }
+    if (method === "POST" && path.endsWith("/sessions")) { threads++; caps.push(body!.costCeilingUsd!); models.push(body?.runtime?.model); runtimes.push(body?.runtime); return { session: { id: `t${threads}` } }; }
     if (method === "POST" && path.endsWith("/messages")) { messages.push(body!.text!); sessions.set(path.split("/")[4]!, answer(body!.text!, threads)); return {}; }
     if (method === "GET") {
       const reply = sessions.get(path.split("/")[4]!);
@@ -45,7 +46,7 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
     // Never read the developer's own settings file.
     loadTriageSetting: () => overrides.setting,
   };
-  return { deps, saved, suppressed, messages, caps, models, errors };
+  return { deps, saved, suppressed, messages, caps, models, runtimes, errors };
 }
 
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
@@ -78,6 +79,26 @@ describe("bounded Pi verification", () => {
     await runVerify([], options(), h.deps);
     expect(h.messages).toEqual([]);
     expect(h.saved.get("a")).toMatchObject({ model: "claude-fixture" });
+  });
+
+  it("keeps explicit local provider and reasoning settings in bounded verification", async () => {
+    const h = harness([cand("a")], () => undefined);
+    h.deps.piVerify = async input => {
+      expect(input).toMatchObject({ model: "gpt-6-luna", provider: "openai", reasoning: "low" });
+      return { model: "gpt-6-luna", costUsd: 0.02, tokens: 20, reply: block({ finding: "a", verdict: "uncertain", reasoning: "More context is needed." }) };
+    };
+    await runVerify([], options({ model: "gpt-6-luna", provider: "openai", reasoning: "low" }), h.deps);
+    expect(h.messages).toEqual([]);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "uncertain" });
+  });
+
+  it("keeps the verification settings when a console client owns execution", async () => {
+    const h = harness([cand("a")], () => block({ finding: "a", verdict: "uncertain", reasoning: "More context is needed." }));
+    h.deps.piVerify = async () => { throw new Error("Local inference must not replace the preset console client"); };
+    const client = await h.deps.open({});
+    await runVerify([], options({ model: "gpt-6-luna", provider: "openai", reasoning: "low" }), h.deps, { client });
+    expect(h.runtimes).toEqual([{ model: "gpt-6-luna", providerId: "openai", reasoningEffort: "low" }]);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "uncertain" });
   });
 
   it("does not replay or launch subsequent paid verification after unknown Pi spend", async () => {
