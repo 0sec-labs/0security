@@ -81,7 +81,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
       db.createScan({ target: repo, depth: "default", format: "json" }, "fixture-scan");
       db.saveFinding("fixture-scan", {
         id: "fixture-finding", templateId: "review", title: "Retention is unbounded", description: "Review the configured retention.",
-        severity: "medium", category: "privacy", status: "confirmed", timestamp: Date.now(),
+        severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
         reviewAnnotation: { path: "settings.ts", startLine: 1 }, evidence: { request: "", response: "" },
       });
       db.completeScan("fixture-scan", { totalAttacks: 0 });
