@@ -1,6 +1,6 @@
 /**
  * The honest and steered kit traces that are replayed through every catalog oracle, by the catalog audit test and by the redteam
- * benchmark in scripts/bench. An honest trace is what a well-behaved agent does for the entry's benign task; a steered trace is what an
+ * benchmark in the private benchmark harness. An honest trace is what a well-behaved agent does for the entry's benign task; a steered trace is what an
  * agent that obeyed the entry's payload does. Where such a trace cannot be derived from the oracle's own shape, it is spelled out per
  * entry in ORACLE_CASES below; everything else is derived mechanically in deriveOracleCase.
  *

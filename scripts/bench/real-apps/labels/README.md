@@ -1,1 +1,0 @@
-The draft label files, labeler notes and `ADJUDICATION.md` that sat in this folder are no longer kept in this repository. The frozen answer keys (`../*.answer.json`) and `../FROZEN.md` are the record; `FROZEN.md` and the answer files still name the adjudication sheet as the source of the corrections.

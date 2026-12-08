@@ -1,6 +1,8 @@
 # Hard benchmark: multi-hop authorization fixtures, code-index tools and variant hunting
 
-Measured on 2026-11-26/27 with the CLI built from `main` at `0774248c8` (0.46.0, including the graph work of #707) and Foxguard built from `packages/foxguard` in the same checkout. This is the follow-up the [first measurement](code-index-variants-measurement.md) asked for: its fixtures had no headroom (the plain batched scan found 54 of 54 planted bugs), so no tool could show a benefit. Harness: `scripts/bench/code-index/run.mjs` (unchanged apart from the options listed below), fixtures, generators, proofs and raw results in `scripts/bench/code-index-hard/`.
+> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+
+Measured on 2026-11-26/27 with the CLI built from `main` at `0774248c8` (0.46.0, including the graph work of #707) and Foxguard built from `packages/foxguard` in the same checkout. This is the follow-up the [first measurement](code-index-variants-measurement.md) asked for: its fixtures had no headroom (the plain batched scan found 54 of 54 planted bugs), so no tool could show a benefit. Harness: `bench/code-index/run.mjs` (unchanged apart from the options listed below), fixtures, generators, proofs and raw results in `bench/code-index-hard/`.
 
 ## Result in one paragraph
 
@@ -25,10 +27,10 @@ Planted bugs (all multi-hop, none a missing check in a handler that is plainly u
 **Solvability proof.** Every planted bug is shown by running the code, not by reading it:
 
 - `proofs/ts-workspace/prove.mjs`: runs the real Express 5 app in-process. 49 checks, 12 of 12 exploit checks succeed (one case-bypass and one self-promotion, etc.), the nine sibling routes and every decoy deny, and a sweep of 72 generated filler routes denies a cross-organisation manager and a same-organisation non-owner.
-- `proofs/java-ledger/` (Maven, `ExploitProofTest`): Spring Boot 3.5.0 with MockMvc through the real security filter chain. 64 tests, 0 failures: ten exploits, 53 decoy attempts, 112 filler routes (591 requests). J6 is real under Spring Security 6.5: `/api/admin/*` leaves `/api/admin/users/{id}/roles` and `/api/admin/tenants/{id}/limits` open to any signed-in user. Two attackers are managers, not plain users (J4 bulk approve, J8 transfer), because those routes require a manager at all. The proof needs Boot 3.5.0 from Maven Central (`mvn -Dmaven.repo.local=/tmp/ledger-m2 -f scripts/bench/code-index-hard/proofs/java-ledger/pom.xml test`); the local `~/.m2` holds only stubs for 3.5.0.
+- `proofs/java-ledger/` (Maven, `ExploitProofTest`): Spring Boot 3.5.0 with MockMvc through the real security filter chain. 64 tests, 0 failures: ten exploits, 53 decoy attempts, 112 filler routes (591 requests). J6 is real under Spring Security 6.5: `/api/admin/*` leaves `/api/admin/users/{id}/roles` and `/api/admin/tenants/{id}/limits` open to any signed-in user. Two attackers are managers, not plain users (J4 bulk approve, J8 transfer), because those routes require a manager at all. The proof needs Boot 3.5.0 from Maven Central (`mvn -Dmaven.repo.local=/tmp/ledger-m2 -f bench/code-index-hard/proofs/java-ledger/pom.xml test`); the local `~/.m2` holds only stubs for 3.5.0.
 - `proofs/variants-tenant/prove.mjs`: 54 cases over HTTP: the seed denies, all eight siblings leak or modify across organisations, the 17 look-alike cases deny, and a 26-route sweep.
 
-**Oracle.** `scripts/bench/match.mjs` gained a strict mode, used by every item of these keys (`oracle`): a finding is credited only when (1) its path is the item's or one of its `alsoAt` hops, (2) its lines are within 3 lines of that range (the #710 matcher allowed 5), (3) its category or title is in one of the item's families, and (4) its title or description matches one of the item's `mention` patterns (the route, entity or sink the bug is about). So a finding about the cancel route cannot be credited to the order read next to it, which is how #710 over-credited one run. Matching stays one-to-one. Decoys name the family that counts as a hit, and `cleanPaths` lists every file verified correct, where an authorization-class finding is a false positive. Old keys score as before. The harness stores the loose (#710) score next to the strict one: **they gave the same found count in 49 of 50 runs** (the one exception is one more item credited loosely), so strictness did not change any conclusion. Tests: `scripts/bench/match-strict.test.mjs`.
+**Oracle.** `bench/match.mjs` gained a strict mode, used by every item of these keys (`oracle`): a finding is credited only when (1) its path is the item's or one of its `alsoAt` hops, (2) its lines are within 3 lines of that range (the #710 matcher allowed 5), (3) its category or title is in one of the item's families, and (4) its title or description matches one of the item's `mention` patterns (the route, entity or sink the bug is about). So a finding about the cancel route cannot be credited to the order read next to it, which is how #710 over-credited one run. Matching stays one-to-one. Decoys name the family that counts as a hit, and `cleanPaths` lists every file verified correct, where an authorization-class finding is a false positive. Old keys score as before. The harness stores the loose (#710) score next to the strict one: **they gave the same found count in 49 of 50 runs** (the one exception is one more item credited loosely), so strictness did not change any conclusion. Tests: `bench/match-strict.test.mjs`.
 
 Harness changes in `run.mjs`: finding descriptions kept in the raw results (for re-scoring), `--variants-dir`, a dry run that checks key lines against the files (it found one `alsoAt` range past the end of the old `java-bank` file, corrected without any effect on a score) and checks every item's own description against its own oracle.
 
@@ -188,19 +190,19 @@ False positives by arm and place (decoy id or clean file; count of runs): varian
 
 ```bash
 # frozen fixtures, generators and proofs
-node scripts/bench/code-index-hard/generators/gen-ts-workspace.mjs
-node scripts/bench/code-index-hard/generators/gen-java-ledger.mjs
-node scripts/bench/code-index-hard/generators/gen-variants-tenant.mjs
-git status --short scripts/bench/code-index-hard   # must stay clean: the output is the committed fixture
-node scripts/bench/code-index-hard/proofs/ts-workspace/prove.mjs
-node scripts/bench/code-index-hard/proofs/variants-tenant/prove.mjs
-mvn -Dmaven.repo.local=/tmp/ledger-m2 -f scripts/bench/code-index-hard/proofs/java-ledger/pom.xml test
+node bench/code-index-hard/generators/gen-ts-workspace.mjs
+node bench/code-index-hard/generators/gen-java-ledger.mjs
+node bench/code-index-hard/generators/gen-variants-tenant.mjs
+git status --short bench/code-index-hard   # must stay clean: the output is the frozen fixture
+node bench/code-index-hard/proofs/ts-workspace/prove.mjs
+node bench/code-index-hard/proofs/variants-tenant/prove.mjs
+mvn -Dmaven.repo.local=/tmp/ledger-m2 -f bench/code-index-hard/proofs/java-ledger/pom.xml test
 
 # model runs (build the CLI with pnpm build and Foxguard with bash scripts/build-foxguard.sh first)
-node scripts/bench/code-index/run.mjs --dry-run --fixtures ts-workspace,java-ledger --fixtures-dir scripts/bench/code-index-hard/fixtures
-node scripts/bench/code-index/run.mjs --run --mode scan --label hard --fixtures ts-workspace,java-ledger --fixtures-dir scripts/bench/code-index-hard/fixtures --repeat 5 --budget 3 --timeout 1500 --max-runs 40 --max-minutes 300 --concurrency 3 --out scripts/bench/code-index-hard/results
-node scripts/bench/code-index/run.mjs --run --mode variants --label hard --variants-dir scripts/bench/code-index-hard/variants --repeat 5 --budget 3 --timeout 1500 --max-runs 10 --max-minutes 180 --concurrency 2 --out scripts/bench/code-index-hard/results
-node scripts/bench/code-index-hard/report.mjs scripts/bench/code-index-hard/results/scan-hard-*.json
+node bench/code-index/run.mjs --dry-run --fixtures ts-workspace,java-ledger --fixtures-dir bench/code-index-hard/fixtures
+node bench/code-index/run.mjs --run --mode scan --label hard --fixtures ts-workspace,java-ledger --fixtures-dir bench/code-index-hard/fixtures --repeat 5 --budget 3 --timeout 1500 --max-runs 40 --max-minutes 300 --concurrency 3 --out bench/code-index-hard/results
+node bench/code-index/run.mjs --run --mode variants --label hard --variants-dir bench/code-index-hard/variants --repeat 5 --budget 3 --timeout 1500 --max-runs 10 --max-minutes 180 --concurrency 2 --out bench/code-index-hard/results
+node bench/code-index-hard/report.mjs bench/code-index-hard/results/scan-hard-*.json
 ```
 
-Raw per-run results (findings with titles, categories, descriptions and locations, strict and loose scores, counts, tokens, seconds) are no longer kept in this repository; they were run on 2026-11-27 and the tables above are the record. Re-running the commands above writes new ones to `scripts/bench/code-index-hard/results/`.
+Raw per-run results (findings with titles, categories, descriptions and locations, strict and loose scores, counts, tokens, seconds) are not published; they were run on 2026-11-27 and the tables above are the record. Re-running the commands above in the private harness writes new ones to `bench/code-index-hard/results/`.

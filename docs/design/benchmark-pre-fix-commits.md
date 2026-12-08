@@ -1,19 +1,21 @@
 # Plan: public, reproducible benchmark on pre-fix commits with known CVEs (issue #822)
 
+> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+
 Status: design plus model-free preparation (selection scripts, scope lists, matcher families, frozen answer keys; see
 sections 12 and 13). Keys and scope lists were frozen on 2026-12-04. No model calls made, nothing scanned. The numbers below came from `gh api` on 2026-11-30 and were re-verified the same day
 (section 12.1: two corrections, no change of targets). The labelers re-check them once more before the key is frozen.
 
 ## 1. Reused formats (in this repository)
 
-- Key file: `scripts/bench/real-apps/<fixture>.answer.json` with `fixture, name, repo, sha, language, exclude, excludeWhy,
+- Key file: `bench/real-apps/<fixture>.answer.json` with `fixture, name, repo, sha, language, exclude, excludeWhy,
   docSource, items[], decoys[], nearMissIgnore, nearMissReject, notCovered, mismatches`. Item = `{id, path, startLine,
   endLine, anchor, category (family or list), description, docRef, source, alsoAt[]}`. `docRef` becomes the GHSA id plus fix
   commit/PR; `source` becomes `advisory-fix-diff` (accepted by the harness since the prep). A key that has no labels yet
   carries `"draft": true` and a `"scope"` file name (section 12).
-- Matcher `scripts/bench/match.mjs`: same file (path suffix ok), line distance <= `LINE_TOLERANCE` (5), finding in the item's
+- Matcher `bench/match.mjs`: same file (path suffix ok), line distance <= `LINE_TOLERANCE` (5), finding in the item's
   category family, one-to-one (Kuhn), near misses reported, decoys (`DECOY_TOLERANCE` 2).
-- Harness `scripts/bench/real-apps.mjs`: `--clone` (pinned SHA, text only, never installed or run), `--dry-run`, `--run
+- Harness `bench/real-apps.mjs`: `--clone` (pinned SHA, text only, never installed or run), `--dry-run`, `--run
   --repeat N --budget --total-budget --configs`, `--report`. Comment scrub (`scrubComments`) keeps line numbers. Untrusted
   code rule stays: scan a scratch copy without `.git`.
 - Gaps to fill in code (small, listed in section 9): resource-exhaustion family (CWE-400/770/1333 map to `rate-limit` only
@@ -122,7 +124,7 @@ Picked: #1 and #2. Directus is the reserve (clean single-release batch, 12 is sh
 2. An entry-point file is one that (a) registers an HTTP route, WebSocket or webhook handler, (b) is called by one directly
    and handles request data (auth, permission, file, URL, regex, code execution helpers), or (c) renders untrusted data
    in the browser (`{@html}`, `innerHTML`, link `href`, document preview).
-3. The rule is written as a script (`scripts/bench/real-apps/select-<fixture>.mjs`), deterministic over the tree, and must
+3. The rule is written as a script (`bench/real-apps/select-<fixture>.mjs`), deterministic over the tree, and must
    run BEFORE labelers see the fix diffs. Output committed as `<fixture>.scope.txt`. Target 40-60 files; if the rule
    gives more, cap by taking the top N by (route count + sink-keyword count) with N fixed in the script, not by hand.
 4. Fix-site files must not be selected because they are fix sites. Report separately how many golden items fall outside
@@ -177,7 +179,7 @@ Inputs per labeler: the pre-fix tree, the fix diff `git diff <base> <fixed> -- <
 | arm | what it is | harness config |
 |---|---|---|
 | A plain scan | `0security scan` default | `--configs default` |
-| B scan + verify | arm A then `0security findings verify` (second-pass); findings it rejects are dropped. Recall can only drop; precision should rise. Report both | new config `verify`, reuse `scripts/bench/verify-score.mjs` ideas |
+| B scan + verify | arm A then `0security findings verify` (second-pass); findings it rejects are dropped. Recall can only drop; precision should rise. Report both | new config `verify`, reuse `bench/verify-score.mjs` ideas |
 | C prepass-only | foxguard/semgrep prepass, no model | `foxguard-semgrep` / `prepass-off` inverse; need a "prepass only" config that stops before the agent (no cost, deterministic, one run suffices) |
 | D optional negative control | arm A on the post-fix commit | same, key = fixed ranges as decoys |
 
@@ -269,7 +271,7 @@ Corrections to the plan above (already applied in the text):
 
 ### 12.2 File selection
 
-`scripts/bench/real-apps/select-open-webui.mjs` and `select-flowise.mjs` implement section 4 over a text-only clone and write
+`bench/real-apps/select-open-webui.mjs` and `select-flowise.mjs` implement section 4 over a text-only clone and write
 `open-webui.scope.txt` and `flowise.scope.txt` next to the answer keys. They read the pre-fix tree only (no diff, no advisory
 text), are deterministic (two runs are byte-identical) and rank by route count plus sink keyword count with ties broken by
 path. Caps are constants in the scripts (the table shows the v1 caps; section 13 replaces them).
@@ -286,9 +288,9 @@ scan at the scope list is still open (section 4, rule 5) and needs support in th
 
 ### 12.3 Harness changes
 
-- New matcher families in `scripts/bench/match.mjs`: `resource-exhaustion` (engine category `denial-of-service`),
+- New matcher families in `bench/match.mjs`: `resource-exhaustion` (engine category `denial-of-service`),
   `sandbox-escape`, `session-revocation`, `cors-origin` (engine category `cors`). `redos` stays separate.
-- `scrubComments` in `scripts/bench/real-apps.mjs` gained `svelte` (script block as JavaScript or TypeScript, style block, HTML
+- `scrubComments` in `bench/real-apps.mjs` gained `svelte` (script block as JavaScript or TypeScript, style block, HTML
   comments in markup) and reads `.ts`, `.tsx`, `.jsx`, `.mts`, `.cts` with the JavaScript rules. Line counts never change.
 - Keys may carry `draft: true` (no labels yet; `--dry-run` passes, `--run` leaves them out unless named and then refuses) and
   `scope` (a list the dry run checks against the clone). Item `source` also accepts `advisory-fix-diff`.
@@ -296,9 +298,9 @@ scan at the scope list is still open (section 4, rule 5) and needs support in th
 
 ### 12.4 Draft labels (not the key)
 
-Two model labelers per repo each produced an independent draft label file, committed in `scripts/bench/real-apps/labels/`
+Two model labelers per repo each produced an independent draft label file, kept with the private harness in `bench/real-apps/labels/`
 (see the README there). Open WebUI: 18 and 19 items; Flowise: 24 and 27 items. They are unadjudicated, are not the frozen
-key, and were produced by models, not humans. `scripts/bench/real-apps/compare-labels.mjs` reports how the two drafts of a
+key, and were produced by models, not humans. `bench/real-apps/compare-labels.mjs` reports how the two drafts of a
 repo agree. A human adjudicates, freezes and hashes the key before any scored run (section 5). Scope lists are unchanged;
 whether to widen them was decided in section 13.
 
@@ -339,7 +341,7 @@ Both are under 90%. Items outside the scope count as misses for every arm, so ev
   unreported fixes reported separately and not scored). The decisions are listed in each key's `decisions`.
 - Provenance: two independent model labelers per repository; the adjudication was applied by the assistant on the maintainer's
   delegation, not by a second human. This is not a human-labeled benchmark and no kappa was computed.
-- `scripts/bench/real-apps/FROZEN.md` holds the sha256 of both keys and both scope lists, the model (`gpt-6-luna`), the budget cap
+- `bench/real-apps/FROZEN.md` holds the sha256 of both keys and both scope lists, the model (`gpt-6-luna`), the budget cap
   ($60 total), runs per arm (3), the arms (A plain scan, B scan plus findings verify, C prepass-only) and the decisions. A test fails
   when one of the four files changes without that note changing. Later corrections go to `mismatches` with a reason.
 - The dry-run synthetic findings now know the new families (`resource-exhaustion`, `sandbox-escape`, `session-revocation`,

@@ -2,7 +2,7 @@
  * Second-opinion support for `0 scan --known <sarif>`: what other tools already reported, how a scan's findings are
  * matched against it, and the block that tells the scan thread about it.
  *
- * The matching idea is the one the planted-bug benchmark scores with (scripts/bench/match.mjs): same file, lines within
+ * The matching idea is the one the planted-bug benchmark scores with (in the private benchmark harness): same file, lines within
  * a few lines of each other, and the same category family. It is pure: no I/O, no model.
  */
 import { neutraliseDelimiters } from "./scan-prompt.js";

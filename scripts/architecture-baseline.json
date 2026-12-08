@@ -41,8 +41,6 @@
     "packages/engine/src/runtime/llm-api/runtime.ts": 2000,
     "packages/engine/src/telemetry/analytics-pipeline.ts": 1209,
     "packages/web/src/console/conversation.tsx": 1602,
-    "packages/web/src/pages/console-page.tsx": 1801,
-    "scripts/bench/code-index-hard/generators/gen-java-ledger.mjs": 3291,
-    "scripts/bench/code-index-hard/generators/gen-variants-tenant.mjs": 2483
+    "packages/web/src/pages/console-page.tsx": 1801
   }
 }

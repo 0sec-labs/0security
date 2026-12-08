@@ -6,8 +6,6 @@ dist-bin/
 .DS_Store
 .cache/
 .claude/
-# The agent-config benchmark fixtures hold a planted .claude folder of their own
-!scripts/bench/fixtures/agent-config-repo/**/.claude/
 .omx/
 pnpm-publish-summary.json
 *.sync-conflict-*
@@ -20,11 +18,6 @@ pnpm-publish-summary.json
 
 # Private managed control-plane — not part of the public engine
 services/
-# The benchmark fixtures include a services folder of their own
-!scripts/bench/fixtures/**/services/
-!scripts/bench/code-index/fixtures/**/services/
-!scripts/bench/code-index-hard/fixtures/**/services/
-!scripts/bench/code-index-hard/variants/**/services/
 # Local build artifacts
 *.tgz
 .workbench/

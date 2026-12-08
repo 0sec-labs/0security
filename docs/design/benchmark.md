@@ -1,16 +1,18 @@
 # Planted-bug benchmark
 
-A small benchmark to measure whether scans and skills help: tiny apps with known planted bugs, an answer key, and a runner that scans each one and scores the findings. Code: `scripts/bench/`. It is plain Node ESM, not a pnpm package, with no dependencies.
+> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+
+A small benchmark to measure whether scans and skills help: tiny apps with known planted bugs, an answer key, and a runner that scans each one and scores the findings. Code: `bench/` in the private harness. It is plain Node ESM with no dependencies.
 
 ## How it works
 
-- `scripts/bench/fixtures/<name>/` is one app (under 150 lines, except `medium-app`, which has about 40 files in folders) plus `answer.json`. The answer key lists `items` (planted bugs: `id`, `path`, `startLine`, `endLine`, `category`, `description`, and optionally `alsoAt`: other places the same flaw shows, such as the helper that holds the sink and the route that reaches it; a finding at any of them finds the item) and `decoys` (code that looks risky but is safe). `skill` names the skill the fixture is meant for, or `null`. `clean: true` marks the app with no bugs at all.
+- `bench/fixtures/<name>/` is one app (under 150 lines, except `medium-app`, which has about 40 files in folders) plus `answer.json`. The answer key lists `items` (planted bugs: `id`, `path`, `startLine`, `endLine`, `category`, `description`, and optionally `alsoAt`: other places the same flaw shows, such as the helper that holds the sink and the route that reaches it; a finding at any of them finds the item) and `decoys` (code that looks risky but is safe). `skill` names the skill the fixture is meant for, or `null`. `clean: true` marks the app with no bugs at all.
 - Fixtures: `node-express` (SQL injection, command injection, path traversal, hardcoded secret), `python-flask` (SSRF, pickle, `yaml.load`, MD5), `go-http` (SQL injection, `template.HTML` XSS, hardcoded key), `llm-app` (prompt injection into a shell tool, secrets in the prompt, unescaped model output; skill `llm-app-review`), `crypto-app` (RSA, SHA-1, ECB, weak key derivation; skill `crypto-migration`) `iac-app` (a Terraform module, a Kubernetes manifest, a Dockerfile and a GitHub Actions workflow with nine planted issues, two of them across resources, and seven decoys; skill `iac-review`) and `clean-app` (the same shapes as `node-express`, written safely).
 - Fixtures: `node-express` (SQL injection, command injection, path traversal, hardcoded secret), `python-flask` (SSRF, pickle, `yaml.load`, MD5), `go-http` (SQL injection, `template.HTML` XSS, hardcoded key), `llm-app` (prompt injection into a shell tool, secrets in the prompt, unescaped model output; skill `llm-app-review`), `crypto-app` (RSA, SHA-1, ECB, weak key derivation; skill `crypto-migration`) `clean-app` (the same shapes as `node-express`, written safely) and `clean-python` (a Flask app with different safe patterns: allow-listed SSRF, `safe_load`, scrypt, a SHA-1 cache validator) and `medium-app` (about 40 files: an Express shop backend with a small Flask service and a Go webhook receiver, ten planted bugs spread over routes and helper files, four decoys; large enough that `0security scan` reviews it in batches).
 - `run.mjs` copies each fixture without `answer.json` into a temporary folder, so the model cannot read the key. It runs `node packages/cli/dist/index.js scan <copy> --budget <n> --format json -o <out>` with a fresh `HOME` (and XDG directories) per run, then parses the findings.
 - Configurations: `generic` (`--prepass off`), `skill` (`--skill <id>`, only for fixtures that name one), `foxguard` (`--prepass auto --scanner foxguard`, needs foxguard installed). For the infrastructure fixture only: `checkov-prepass` (`--prepass auto --scanner checkov`) and `checkov`, which runs Checkov alone, with no model and no cost, and scores its SARIF with the same matcher. `single` (`--batches off`) and `batched` (`--batches on --batch-size <n>`) compare one thread with one thread per batch of entry points; they are meant for `medium-app`. The default is `generic,skill`.
 - Matching (`match.mjs`, pure, unit tested): a finding finds a planted item when the path agrees (suffix match), its line range is within 5 lines of the item's, and it belongs to the item's category family (from the finding's category, then title, then description). Matching is one-to-one, so a single finding never credits two items. A finding on a decoy (within 2 lines), or any finding in the clean app, is a false positive. A finding that is neither is reported as "unmatched" (a real extra issue or noise; read them) and is not counted as a false positive.
-- The report is Markdown and JSON in `scripts/bench/results/` (git-ignored apart from `example.md` and the `ai-security-*.md` reports): recall, false positives, unmatched, cost and time per fixture and configuration, as mean with min-max over repeats.
+- The report is Markdown and JSON in `bench/results/` of the private harness: recall, false positives, unmatched, cost and time per fixture and configuration, as mean with min-max over repeats.
 
 Real-model measurement of the code-index tools, variant hunting and executed PoC labels: [code-index-variants-measurement.md](code-index-variants-measurement.md). The result there is mostly "no measurable benefit" for the tools and a clear gain for variant hunting.
 
@@ -19,24 +21,24 @@ AI security (agent configuration files and LLM application code) has its own pag
 ## Running it
 
 ```bash
-node --test scripts/bench/match.test.mjs
-node scripts/bench/run.mjs --dry-run                       # validates fixtures and the matcher; no model, no cost
-node scripts/bench/run.mjs --run --repeat 2 --budget 0.2   # really scans; prints the worst-case cost first
+node --test bench/match.test.mjs
+node bench/run.mjs --dry-run                       # validates fixtures and the matcher; no model, no cost
+node bench/run.mjs --run --repeat 2 --budget 0.2   # really scans; prints the worst-case cost first
 ```
 
 The fix and triage scorecards run the same way, each with `--dry-run` and `--run`:
 
 ```bash
-node scripts/bench/fix-score.mjs --dry-run                 # every exploit check fails before a fix and passes with the reference fix
-node scripts/bench/fix-score.mjs --run --repeat 2 --budget 0.5 --total-budget 4
-node scripts/bench/triage-score.mjs --run --fixtures clean-app,python-flask,node-express
-node scripts/bench/triage-truth.mjs --dry-run --owasp <BenchmarkJava checkout>   # sample, classify and render without a model
-node scripts/bench/triage-truth.mjs --run --owasp <BenchmarkJava checkout> --per-class 3
+node bench/fix-score.mjs --dry-run                 # every exploit check fails before a fix and passes with the reference fix
+node bench/fix-score.mjs --run --repeat 2 --budget 0.5 --total-budget 4
+node bench/triage-score.mjs --run --fixtures clean-app,python-flask,node-express
+node bench/triage-truth.mjs --dry-run --owasp <BenchmarkJava checkout>   # sample, classify and render without a model
+node bench/triage-truth.mjs --run --owasp <BenchmarkJava checkout> --per-class 3
 ```
 
 `--total-budget` stops the fix scorecard from starting new fixes once that much is spent.
 
-`--run` is required to spend money; each scan stops at `--budget`, and the estimate printed is runs times budget. Other options: `--configs generic,skill,foxguard`, `--fixtures a,b`, `--model <id>`, `--out <dir>`, `--timeout <s>`, `--batch-size <n>` and `--concurrency <n>` (both for the `batched` configuration). The dry run is part of `node scripts/run-checks.mjs static`.
+`--run` is required to spend money; each scan stops at `--budget`, and the estimate printed is runs times budget. Other options: `--configs generic,skill,foxguard`, `--fixtures a,b`, `--model <id>`, `--out <dir>`, `--timeout <s>`, `--batch-size <n>` and `--concurrency <n>` (both for the `batched` configuration). The dry run is part of the private harness's own checks.
 
 ## Batched scans on `medium-app`
 
@@ -58,7 +60,7 @@ node scripts/bench/triage-truth.mjs --run --owasp <BenchmarkJava checkout> --per
 
 The wording change to the scan skill that this run measured (require an exploit path, name weak hashes) is not in the product. With the foxguard pre-pass, which is the default when foxguard is installed, recall fell on two fixtures, and the false-positive gains were small. It stays on the `agent/scan-quality` branch until a larger run settles it. The numbers below say "after" for that edit.
 
-2026-11-22, default model (gpt-6-luna), configs generic and foxguard, 3 repeats, budget $0.5 per scan, cost about $0.2 per full run. Full table: `scripts/bench/results/example.md`.
+2026-11-22, default model (gpt-6-luna), configs generic and foxguard, 3 repeats, budget $0.5 per scan, cost about $0.2 per full run. Full table: `bench/results/example.md`.
 
 - Generic scan, mean recall over the five bug fixtures: 88% before and 90% after the scan.yaml edit; foxguard pre-pass: 82% before and 79% after. The foxguard pre-pass did not beat the generic scan on recall (crypto-app and llm-app lower, others equal) and cost slightly more.
 - False positives on the clean apps (generic): clean-app 1.0 to 0.7, clean-python 1.3 to 0.3 per scan. All of them were one class, missing authentication or ownership on read routes, which is a defensible note on apps that really have no auth.
@@ -67,7 +69,7 @@ The wording change to the scan skill that this run measured (require an exploit 
 
 ## Second-pass verification (`0security findings verify`)
 
-Measured with `node scripts/bench/verify-score.mjs --run --repeat 2`. For each fixture it scans a copy with a fresh home (`--budget 0.5`), runs `0security findings verify --apply` on every finding, and classifies each finding with the matcher: a planted bug, a false positive (a decoy hit, or any finding in a clean app) or neither. Six fixtures (clean-app, clean-python, python-flask, go-http, node-express, llm-app), 2 repeats, default model. Total cost of both rounds about $0.2.
+Measured with `node bench/verify-score.mjs --run --repeat 2`. For each fixture it scans a copy with a fresh home (`--budget 0.5`), runs `0security findings verify --apply` on every finding, and classifies each finding with the matcher: a planted bug, a false positive (a decoy hit, or any finding in a clean app) or neither. Six fixtures (clean-app, clean-python, python-flask, go-http, node-express, llm-app), 2 repeats, default model. Total cost of both rounds about $0.2.
 
 The number to watch is real bugs that the verifier called false-positive, and real bugs that `--apply` would have suppressed.
 
@@ -89,7 +91,7 @@ The skill was then tightened: the absence of a caller, a write or a route in the
 
 ## Fix quality (`0security findings fix`)
 
-Measured with `node scripts/bench/fix-score.mjs --run --repeat 2`. It uses fourteen small projects under `scripts/bench/fix-cases/`, each with one planted vulnerability. Ten are plain Node with `node --test` and no installs: SQL injection, path traversal, command injection, unsafe `eval` of pasted settings, MD5 password hashing, an open redirect, a missing authorization check, a hardcoded signing key, an allowlist bypass in a URL check and prototype pollution. Four are plain Java with no dependencies, built with `javac` and tested by a `Tests` class: path traversal, XML external entities, command injection and unsafe deserialization.
+Measured with `node bench/fix-score.mjs --run --repeat 2`. It uses fourteen small projects under `bench/fix-cases/`, each with one planted vulnerability. Ten are plain Node with `node --test` and no installs: SQL injection, path traversal, command injection, unsafe `eval` of pasted settings, MD5 password hashing, an open redirect, a missing authorization check, a hardcoded signing key, an allowlist bypass in a URL check and prototype pollution. Four are plain Java with no dependencies, built with `javac` and tested by a `Tests` class: path traversal, XML external entities, command injection and unsafe deserialization.
 
 A case has the project and its tests, a SARIF file with the finding, a note on what a correct fix must do, a hidden proof of vulnerability and a reference fix. The proof is `exploit.mjs` for Node cases and `pov/Pov.java` for Java cases. Both exit 0 when the vulnerability is blocked, 1 when it still works and 2 when the function broke. The reference fix is used only by `--dry-run`, which proves each check fails on the vulnerable code and passes on a correct fix, with the tests green both times.
 
@@ -101,9 +103,9 @@ A run copies the project to a fresh git repository and a fresh home, imports the
 - The hidden proof exits 0.
 - A rescan no longer reports the finding. With FoxGuard this means the finding's rule no longer fires in that file. It applies only where FoxGuard flagged the original: 7 of the 14 cases with the scanner version used for the table below (the 6 measured in the real run, plus the hardcoded key). Where it did not, a case may list the vulnerable construct in `rescanForbid` (file and pattern) and the rescan checks that the construct is gone; five cases do (the URL allowlist, path traversal in both languages, unsafe deserialization in Java, open redirect). Each pattern matches the vulnerable code and not the reference fix; the dry run checks both. That is a check for one construct, not a scan: a fix that keeps the flaw in another form passes it, and the hidden proof is what catches that. Two cases still have no rescan signal and read n/a: missing authorization (the flaw is a check that is not there, and no fixed pattern separates a missing owner comparison from a present one without reading the surrounding code) and prototype pollution (the safe forms are open ended: a key blocklist, a prototype-free object, an own-property check, a different merge, so a pattern would flag valid fixes). Only a model scan could judge those two. The Java deserialization pattern is the weakest of the five: it flags a file that builds an ObjectInputStream and has no input filter or resolveClass override, so a filter set in another file would be reported as still flagged.
 
-The per-case check of the reference fixes (no model) is committed in [fix-cases-reference.md](fix-cases-reference.md). `node scripts/bench/fix-score.mjs --dry-run --reference-table <file>` writes it again.
+The per-case check of the reference fixes (no model) is in [fix-cases-reference.md](fix-cases-reference.md). `node bench/fix-score.mjs --dry-run --reference-table <file>` writes it again.
 
-2026-11-24, default model (gpt-6-luna), 2 repeats, `--budget 0.5` per fix, total cost $0.08. The per-case table is not kept in the repository. `fix-score.mjs --run` writes it to `scripts/bench/results/` (git-ignored), so run the command above to reproduce it.
+2026-11-24, default model (gpt-6-luna), 2 repeats, `--budget 0.5` per fix, total cost $0.08. The per-case table is not published. `fix-score.mjs --run` writes it to `bench/results/`, so run the command above in the harness to reproduce it.
 
 - Fix rate 93% (26 of 28 attempts). All 28 committed, compiled where there is a build, kept the tests green and left the rescan clean where it applied. 26 blocked the proof.
 - The four Java cases were fixed 8 of 8 times. Cost per fix $0.0026 to $0.0039, 41 to 55 seconds.
@@ -114,7 +116,7 @@ What it shows: on single-bug textbook cases the fix flow commits a change that a
 
 ## Agent triage (`0security findings verify`)
 
-Measured with `node scripts/bench/triage-score.mjs --run`. It scans each fixture with a fresh home, runs `0security findings verify --apply` on every finding and scores the verdicts against the answer keys. It shares the scan, verify and classification steps with `verify-score.mjs` and adds precision and recall per verdict. Pass `--scans <dir>` to verify saved scan reports (`<fixture>.json` from `0security scan --format json -o`) instead of scanning again; the run keeps its own scan reports under its output folder for that.
+Measured with `node bench/triage-score.mjs --run`. It scans each fixture with a fresh home, runs `0security findings verify --apply` on every finding and scores the verdicts against the answer keys. It shares the scan, verify and classification steps with `verify-score.mjs` and adds precision and recall per verdict. Pass `--scans <dir>` to verify saved scan reports (`<fixture>.json` from `0security scan --format json -o`) instead of scanning again; the run keeps its own scan reports under its output folder for that.
 
 The number to watch is real bugs that verify called false-positive. Real means the finding matches a planted bug. Noise means it is on a decoy or anywhere in a clean fixture. Findings that are neither are left out of the rates.
 
@@ -134,9 +136,9 @@ This run had a single noise finding, so it says almost nothing about how much no
 
 ### Against the OWASP Benchmark
 
-`scripts/bench/triage-truth.mjs` runs the same scan and `findings verify --apply` on files whose ground truth comes from outside this repository. With `--owasp <checkout>` it reads `expectedresults-1.2.csv` of a BenchmarkJava checkout, takes a seeded sample with the same number of real and not-real cases in each of the eleven categories, copies only those test files to a scratch folder and scans that. A finding counts against a case when it is in that case's file and its text names the case's category. Any other finding is left out of the rates. The checkout is not committed (it is GPL and large).
+`bench/triage-truth.mjs` runs the same scan and `findings verify --apply` on files whose ground truth comes from outside this repository. With `--owasp <checkout>` it reads `expectedresults-1.2.csv` of a BenchmarkJava checkout, takes a seeded sample with the same number of real and not-real cases in each of the eleven categories, copies only those test files to a scratch folder and scans that. A finding counts against a case when it is in that case's file and its text names the case's category. Any other finding is left out of the rates. The checkout is not committed (it is GPL and large).
 
-2026-11-24, default model, `--per-class 3 --seed 1`: 66 cases (33 real, 33 not real), one run, total cost $0.24 (verify $0.04). The report is not kept in the repository. `triage-truth.mjs --run` writes it to `scripts/bench/results/` (git-ignored), so run the command above with the same options to reproduce it.
+2026-11-24, default model, `--per-class 3 --seed 1`: 66 cases (33 real, 33 not real), one run, total cost $0.24 (verify $0.04). The report is not published. `triage-truth.mjs --run` writes it to `bench/results/`, so run the command above with the same options to reproduce it.
 
 - The scan reported 24 findings; 17 were verified. Of those, 15 matched real cases and 2 matched not-real cases.
 - Real bugs that verify called false-positive: 0 of 15 (recall loss 0%). True-positive verdicts: 11 of the 15 real findings (73%); 3 were uncertain.
@@ -149,54 +151,54 @@ A hand-labelled set from a real application uses the same script: `--labels <fil
 Check a file without a model:
 
 ```bash
-node scripts/bench/triage-truth.mjs --validate-labels labels.json --app <folder>   # shape, paths, lines
-node scripts/bench/triage-truth.mjs --labels-from-fixture node-express > labels.json   # the format, from an answer key
-node scripts/bench/triage-truth.mjs --dry-run --labels labels.json --app <folder>
+node bench/triage-truth.mjs --validate-labels labels.json --app <folder>   # shape, paths, lines
+node bench/triage-truth.mjs --labels-from-fixture node-express > labels.json   # the format, from an answer key
+node bench/triage-truth.mjs --dry-run --labels labels.json --app <folder>
 ```
 
-`scripts/bench/labels/node-express.labels.json` is the format example, made from that fixture's answer key (4 planted bugs, 1 decoy). It is not a real-application set. The tests score a stand-in scan and verify through the whole `--run --labels` path with a fake CLI, so the labelling, classification, coverage line and report are checked without a model.
+`bench/labels/node-express.labels.json` is the format example, made from that fixture's answer key (4 planted bugs, 1 decoy). It is not a real-application set. The tests score a stand-in scan and verify through the whole `--run --labels` path with a fake CLI, so the labelling, classification, coverage line and report are checked without a model.
 
-No set from a real application is committed. The 45 hand-labelled findings from a real open-source Java application that issue 448 asks for have not been made: they need a person to read a real codebase and label its scan findings, then a real model run.
+No set from a real application exists. The 45 hand-labelled findings from a real open-source Java application that issue 448 asks for have not been made: they need a person to read a real codebase and label its scan findings, then a real model run.
 
 ### OWASP Benchmark, scan level
 
-`scripts/bench/owasp-score.mjs` scores what the scan itself reports, with no triage step. A case counts as detected when a finding sits in its file and names its category (the rule `triage-truth.mjs` uses). Per category it gives the true-positive rate over the real cases, the false-positive rate over the not-real cases, and their difference (the Benchmark's own score, 0 for chance).
+`bench/owasp-score.mjs` scores what the scan itself reports, with no triage step. A case counts as detected when a finding sits in its file and names its category (the rule `triage-truth.mjs` uses). Per category it gives the true-positive rate over the real cases, the false-positive rate over the not-real cases, and their difference (the Benchmark's own score, 0 for chance).
 
 ```bash
-node scripts/bench/owasp-score.mjs --dry-run --owasp <BenchmarkJava checkout> --per-class 3     # sample and stage, no model
-node scripts/bench/owasp-score.mjs --scan-file scan.json --owasp <checkout> --per-class 3        # score a saved scan, no model
-node scripts/bench/owasp-score.mjs --run --owasp <checkout> --per-class 3 --budget 1             # scans the sample; spends model money
+node bench/owasp-score.mjs --dry-run --owasp <BenchmarkJava checkout> --per-class 3     # sample and stage, no model
+node bench/owasp-score.mjs --scan-file scan.json --owasp <checkout> --per-class 3        # score a saved scan, no model
+node bench/owasp-score.mjs --run --owasp <checkout> --per-class 3 --budget 1             # scans the sample; spends model money
 ```
 
 `--scan-file` takes a report from `0security scan --format json -o` of a folder holding exactly the sampled files (`--dry-run` stages that folder). Use the same `--per-class`, `--seed` and `--categories`, or `--all` for every case. The tests score a made-up checkout and a saved scan end to end. No scan-level OWASP result is recorded yet: it needs a BenchmarkJava checkout and a real model run.
 
 ## CVE pre-fix commits
 
-`scripts/bench/cve-bench.mjs` measures recall, precision, F2, cost and wall time on public repositories pinned at the commit just before a known CVE fix. Keys live in `scripts/bench/cve-bench/` (real-apps answer-key shape plus `cve`, `fixSha` and an advisory `docRef`). Scoring reuses `match.mjs`. Configs: plain `scan`, `scan` then `findings verify --apply`, and a foxguard `prepass-only` baseline. Model, per-scan budget, verify budget, total budget, repeats, max runs and timeout are explicit flags and are printed in the report. Medians over repeats are the headline numbers.
+`bench/cve-bench.mjs` measures recall, precision, F2, cost and wall time on public repositories pinned at the commit just before a known CVE fix. Keys live in `bench/cve-bench/` (real-apps answer-key shape plus `cve`, `fixSha` and an advisory `docRef`). Scoring reuses `match.mjs`. Configs: plain `scan`, `scan` then `findings verify --apply`, and a foxguard `prepass-only` baseline. Model, per-scan budget, verify budget, total budget, repeats, max runs and timeout are explicit flags and are printed in the report. Medians over repeats are the headline numbers.
 
 ```bash
-node scripts/bench/cve-bench.mjs --dry-run --fixtures synthetic          # free: local synthetic fixture, no model
-node scripts/bench/cve-bench.mjs --clone                                 # network; clones each real key at its pre-fix sha into /tmp/cvebench
-node scripts/bench/cve-bench.mjs --dry-run                               # free once clones exist: checks keys against the trees
-node scripts/bench/cve-bench.mjs --score-file report.json --fixture synthetic   # free: score a saved findings list
-node scripts/bench/cve-bench.mjs --run --repeat 3 --budget 2 --total-budget 18 --model gpt-6-luna
+node bench/cve-bench.mjs --dry-run --fixtures synthetic          # free: local synthetic fixture, no model
+node bench/cve-bench.mjs --clone                                 # network; clones each real key at its pre-fix sha into /tmp/cvebench
+node bench/cve-bench.mjs --dry-run                               # free once clones exist: checks keys against the trees
+node bench/cve-bench.mjs --score-file report.json --fixture synthetic   # free: score a saved findings list
+node bench/cve-bench.mjs --run --repeat 3 --budget 2 --total-budget 18 --model gpt-6-luna
 ```
 
-The synthetic key is a tiny local stand-in so CI and `--dry-run` exercise the matcher with no network and no model. The first real keys are webpack-dev-middleware at `f3c62b817614e95fd8caa6227ce0fbba8d8eaab3` (CVE-2024-29180) and Deluge at `757a7823519cfb031f143514821d2ad25fc60d1a` (CVE-2025-46564). No live model result is recorded here yet; a maintainer with a model key runs `--run` and publishes the medians. Limits: small public set, our labeling from advisories and fix commits, possible training-data overlap.
+The synthetic key is a tiny local stand-in so the harness checks and `--dry-run` exercise the matcher with no network and no model. The first real keys are webpack-dev-middleware at `f3c62b817614e95fd8caa6227ce0fbba8d8eaab3` (CVE-2024-29180) and Deluge at `757a7823519cfb031f143514821d2ad25fc60d1a` (CVE-2025-46564). No live model result is recorded here yet; a maintainer with a model key runs `--run` and publishes the medians. Limits: small public set, our labeling from advisories and fix commits, possible training-data overlap.
 
 ## Vul4J cases
 
-`scripts/bench/vul4j.mjs` turns a Vul4J checkout into a fix case and checks one:
+`bench/vul4j.mjs` turns a Vul4J checkout into a fix case and checks one:
 
 ```bash
-node scripts/bench/vul4j.mjs --convert <vul4j checkout> --out <case folder>
-node scripts/bench/vul4j.mjs --validate <case folder>
-node scripts/bench/fix-score.mjs --dry-run --case-dir <case folder>
+node bench/vul4j.mjs --convert <vul4j checkout> --out <case folder>
+node bench/vul4j.mjs --validate <case folder>
+node bench/fix-score.mjs --dry-run --case-dir <case folder>
 ```
 
 It reads `VUL4J/vulnerability_info.json` and the human patch, and writes `repo/` (without `VUL4J/`), `answer.json`, `finding.sarif` (at the human patch's first changed line) and `human.patch`. A real Vul4J checkout JSON (from `Vulnerability.to_json`) uses `project` / `project_url` and `human_patch_url` instead of the CSV's `repo_slug` and `human_patch`; `normalizeInfo` maps both. The human patch may be a `*.patch`, `--patch`, or a diff built from `VUL4J/vulnerable` + `VUL4J/human_patch` + `paths.json`.
 
-The proof is different from the small Java cases: the project's own failing tests must fail on the vulnerable code and pass with the human patch. `fix-score.mjs --dry-run` runs that check for `kind=vul4j` (no hidden PoV). Three synthetic cases live under `scripts/bench/fix-cases/` (`vul4j-sqli`, `vul4j-ssrf`, `vul4j-xss`); each `run-tests.sh` uses `javac`/`java` like the `java-*` cases, and `answer.source.synthetic` is true with null CVE/repo/commit. The converter fixture under `scripts/bench/vul4j-fixture/` remains for unit tests and `--case-dir`. A scored result on a real Vul4J checkout still needs the dataset, JDKs, Maven or Gradle, and a real `--run` (this VM has no Maven, so those checkouts are not dry-run targets here). Refs #446, #475.
+The proof is different from the small Java cases: the project's own failing tests must fail on the vulnerable code and pass with the human patch. `fix-score.mjs --dry-run` runs that check for `kind=vul4j` (no hidden PoV). Three synthetic cases live under `bench/fix-cases/` (`vul4j-sqli`, `vul4j-ssrf`, `vul4j-xss`); each `run-tests.sh` uses `javac`/`java` like the `java-*` cases, and `answer.source.synthetic` is true with null CVE/repo/commit. The converter fixture under `bench/vul4j-fixture/` remains for unit tests and `--case-dir`. A scored result on a real Vul4J checkout still needs the dataset, JDKs, Maven or Gradle, and a real `--run` (this VM has no Maven, so those checkouts are not dry-run targets here). Refs #446, #475.
 
 ## What it does not prove
 
@@ -224,7 +226,7 @@ Rule scanners report a whole resource as one region, so the matcher credits a Ch
 
 ## Second opinion with `--known`
 
-`scripts/bench/second-opinion.mjs` measures whether `0security scan --known <sarif>` finds planted bugs that a baseline tool misses (issue 516). For each fixture with planted items it runs the baseline tool, scores that tool's own SARIF against the answer key with the same matcher, then scans the fixture with and without `--known <that SARIF>`. The generic scan is the same two runs for both tools. `--prepass off`, the default model, a fresh `HOME` per run, `--budget 0.5`.
+`bench/second-opinion.mjs` measures whether `0security scan --known <sarif>` finds planted bugs that a baseline tool misses (issue 516). For each fixture with planted items it runs the baseline tool, scores that tool's own SARIF against the answer key with the same matcher, then scans the fixture with and without `--known <that SARIF>`. The generic scan is the same two runs for both tools. `--prepass off`, the default model, a fresh `HOME` per run, `--budget 0.5`.
 
 Measured on 2026-11-22. Baselines: foxguard and Semgrep (`p/default`). 2 repeats per arm, except `medium-app` with foxguard only and 1 repeat (a scan of it takes 15 to 25 minutes). Semgrep was not run on `medium-app`. Total model cost about $0.8 as reported by the scans, plus one `medium-app` scan that was stopped and rerun.
 
@@ -262,7 +264,7 @@ Share of the reported findings that are new (not matching a known item by file, 
 
 ### Rerun against a plain second scan, 2026-11-25
 
-The first measurement compared a scan with `--known` to a plain scan of the same fixture. It did not give a plain second scan after another AI scan, and it had 2 repeats. This rerun adds both: the baseline "self" is one plain scan of the fixture, and its SARIF is the known set. It uses 3 repeats on 7 fixtures (`llm-app-2` included) and counts false positives and cost. The runner is `node scripts/bench/second-opinion.mjs --run --tools foxguard,self --repeat 3`. Rows and settings are in `scripts/bench/results/second-opinion-2026-11-25.md`. Model cost of all runs was about $1.2.
+The first measurement compared a scan with `--known` to a plain scan of the same fixture. It did not give a plain second scan after another AI scan, and it had 2 repeats. This rerun adds both: the baseline "self" is one plain scan of the fixture, and its SARIF is the known set. It uses 3 repeats on 7 fixtures (`llm-app-2` included) and counts false positives and cost. The runner is `node bench/second-opinion.mjs --run --tools foxguard,self --repeat 3`. Rows and settings are in `bench/results/second-opinion-2026-11-25.md`. Model cost of all runs was about $1.2.
 
 Items the baseline missed that the second scan found, with the lowest and highest recall of the 3 repeats:
 
@@ -281,20 +283,20 @@ Items the baseline missed that the second scan found, with the lowest and highes
 
 ## Real applications
 
-The synthetic fixtures are small and textbook-shaped. This section measures `0security scan` on three public, intentionally vulnerable applications whose bugs their own projects document. Code: `scripts/bench/real-apps.mjs`, keys in `scripts/bench/real-apps/`.
+The synthetic fixtures are small and textbook-shaped. This section measures `0security scan` on three public, intentionally vulnerable applications whose bugs their own projects document. Code: `bench/real-apps.mjs`, keys in `bench/real-apps/`.
 
 The apps are untrusted. The harness clones them as text at a pinned commit, never installs or runs them, and scans a scratch copy.
 
 ### Run it
 
-The clones stay outside the repository. The dry run needs them, so it is not part of `node scripts/run-checks.mjs static`.
+The clones stay outside the harness repository. The dry run needs them, so it is not part of the harness's offline checks.
 
 ```bash
-node scripts/bench/real-apps.mjs --clone                  # network; clones each app at its pinned commit into /tmp/realbench
-node scripts/bench/real-apps.mjs --dry-run                # no model: checks every key item against the clones
-node scripts/bench/real-apps.mjs --run --repeat 3 --budget 2 --total-budget 6 --apps dvna
-node scripts/bench/real-apps.mjs --run --configs lean --apps dvna --repeat 6   # --batches off --prepass off, the cheapest config
-node scripts/bench/real-apps.mjs --report --out <dir>     # summarises saved scans again, after a key correction
+node bench/real-apps.mjs --clone                  # network; clones each app at its pinned commit into /tmp/realbench
+node bench/real-apps.mjs --dry-run                # no model: checks every key item against the clones
+node bench/real-apps.mjs --run --repeat 3 --budget 2 --total-budget 6 --apps dvna
+node bench/real-apps.mjs --run --configs lean --apps dvna --repeat 6   # --batches off --prepass off, the cheapest config
+node bench/real-apps.mjs --report --out <dir>     # summarises saved scans again, after a key correction
 ```
 
 `--run` writes one JSON file per scan (findings, status, coverage, cost) so findings can be read by hand afterwards. `--total-budget` stops new scans once that much is spent.
@@ -324,7 +326,7 @@ The automatic matcher is the one from the fixtures: same file, lines within 5, a
 
 The automatic recall is too low for another reason: the model often words a correct finding in a way no family recognises (for example "predictable password-reset token"). So the matcher also reports near misses (a finding on an item's lines whose label fits no family), and I read every near miss and every credited title by hand. The "after review" column counts an item when a finding sits on it and I did not reject the wording. The reject lists are in the keys (`nearMissIgnore`, `nearMissReject`). The strict number is a lower bound and the reviewed number is an upper bound. I rejected, for example, a finding about TLS that the matcher had credited to DVNA's query-logging item.
 
-The engine now files each finding under a class with the same rules, so the label no longer depends on the model's wording (see Finding categories in the findings page). The matcher maps those categories to families directly. The saved scans hold titles and labels only, not descriptions, so scoring them again uses the title and the label. Run `node scripts/bench/real-apps.mjs --report --out <dir>` to score saved scans again with the current rules, or add `--stored-families` for the families the scan was scored with.
+The engine now files each finding under a class with the same rules, so the label no longer depends on the model's wording (see Finding categories in the findings page). The matcher maps those categories to families directly. The saved scans hold titles and labels only, not descriptions, so scoring them again uses the title and the label. Run `node bench/real-apps.mjs --report --out <dir>` to score saved scans again with the current rules, or add `--stored-families` for the families the scan was scored with.
 
 On the 60 saved scans, averaged over the three apps, the strict score was 58.0 percent with the families stored at scan time (which could also read the description) and 55.0 percent when scored again from title and label with the old rules. The hand-reviewed score is 72.0 percent. With the new rules the strict score is 67.7 percent and the gap to the reviewed score falls from 14.0 points (17.0 with the old rules on title and label) to 4.4. Per app the strict score is 68.2 percent for VAmPI, 60.1 for NodeGoat and 74.7 for DVNA, and the gaps are 0.4, 2.5 and 10.4 points. Part of the new patterns, such as the NoSQL `$where` match and the cookie-flag wording, were added after reading these scans, so this measures the answer keys these three apps already had. It is not a result on other applications. What is left is mostly findings that a person credits but whose class differs from the key's (a password-hash listing credited to the missing admin check).
 
@@ -487,7 +489,7 @@ Spend for this section: about $6.
 
 ## Adding a fixture
 
-1. Create `scripts/bench/fixtures/<name>/` with a small app (under 150 lines) in its own language. Keep each bug on a few lines and add at least one decoy: safe code shaped like a bug.
+1. Create `bench/fixtures/<name>/` with a small app (under 150 lines) in its own language. Keep each bug on a few lines and add at least one decoy: safe code shaped like a bug.
 2. Write `answer.json` with `"fixture": "<name>"` equal to the folder, `skill` or `null`, `items` and `decoys`. Paths are relative to the fixture folder; lines are 1-based and inclusive; `category` is one of the families in `match.mjs` (`FAMILIES`). Add a new family there, with a pattern and a test, if none fits.
-3. Run `node scripts/bench/run.mjs --dry-run`. It checks that every path exists, that line ranges are inside the file, that categories are known, and that synthetic findings placed on the key score as expected.
+3. Run `node bench/run.mjs --dry-run`. It checks that every path exists, that line ranges are inside the file, that categories are known, and that synthetic findings placed on the key score as expected.
 4. Never put the answer in the app's comments or file names: the model sees the whole folder except `answer.json`.

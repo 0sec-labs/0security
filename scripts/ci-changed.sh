@@ -48,7 +48,6 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/foxguard/*|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;
-    scripts/bench/compare/owasp-guard.*|scripts/bench/compare/score.mjs|scripts/bench/compare/normalize.mjs|scripts/bench/compare/datasets.mjs) rust=true ;;  # the OWASP precision guard runs in the rust group
   esac
   case "$f" in
     packages/engine/src/sandbox/*|packages/engine/src/plugins/extensions/*|scripts/ci-netns-live.sh) netns=true ;;

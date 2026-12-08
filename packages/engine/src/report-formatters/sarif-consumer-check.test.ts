@@ -57,8 +57,6 @@ describe("checkSarifForConsumers on 0's own output", () => {
 describe("checkSarifForConsumers on SARIF from other tools", () => {
   const files = [
     join(here, "../shared/__fixtures__"),
-    join(here, "../../../../scripts/bench/fix-cases/sqli"),
-    join(here, "../../../../scripts/bench/fix-cases/java-xxe"),
   ].flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith(".sarif")).map((f) => join(dir, f)));
 
   it("finds sample files to check", () => { expect(files.length).toBeGreaterThanOrEqual(5); });

@@ -1,6 +1,8 @@
 # Hill-climb log: model-layer scan, strict F1 on the hard fixtures
 
-Goal: more real bugs with fewer false positives at a sane cost, measured with the harness in `scripts/bench/compare/`. Model `gpt-6-luna` through `chatgpt-codex`, fresh `HOME` per run, `--concurrency 3` (one scan at a time, so at most 3 concurrent model threads). Tuning sets: java-ledger, ts-workspace, DVNA, VAmPI. Held out and run once at the start on the unmodified baseline: variants-tenant, NodeGoat, Juice Shop, the 547 held-out OWASP ids. Raw results: `scripts/bench/compare/results/hill-climb/` (`baseline`, `baseline-extra`, `iter1`, `iter2`, `replay`). Summaries: `node scripts/bench/compare/hillclimb.mjs <folder> [--complete-only]`.
+> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+
+Goal: more real bugs with fewer false positives at a sane cost, measured with the harness in `bench/compare/`. Model `gpt-6-luna` through `chatgpt-codex`, fresh `HOME` per run, `--concurrency 3` (one scan at a time, so at most 3 concurrent model threads). Tuning sets: java-ledger, ts-workspace, DVNA, VAmPI. Held out and run once at the start on the unmodified baseline: variants-tenant, NodeGoat, Juice Shop, the 547 held-out OWASP ids. Raw results: `bench/compare/results/hill-climb/` (`baseline`, `baseline-extra`, `iter1`, `iter2`, `replay`). Summaries: `node bench/compare/hillclimb.mjs <folder> [--complete-only]`.
 
 The raw per-run traces are no longer kept in this repository. The numbers in this log are the record.
 
