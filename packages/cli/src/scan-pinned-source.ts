@@ -1,0 +1,72 @@
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { untrustedGitConfig } from "@0/engine";
+
+const exec = promisify(execFile);
+const MAX_FILES = 40;
+const MAX_BYTES = 64 * 1024;
+const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+export interface PinnedScanSource {
+  head: string;
+  base?: string;
+  files: readonly { path: string; content: string }[];
+}
+
+/** Capture exclusive, bounded committed input. Never invoke checkout filters for blob reads. */
+export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
+  const wanted = new Set(paths);
+  const ignored = new Set(options.ignoredWorktreePaths);
+  if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_FILES || wanted.size !== paths.length
+    || paths.some(path => !path || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path) || path.split("/").some(segment => !segment || segment === "." || segment === ".."))) return;
+  const deadline = Date.now() + 10_000;
+  try {
+    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+    const env = { ...inherited, GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0" };
+    const selection = untrustedGitConfig(folder, args => execFileSync("git", args, {
+      env, encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
+    }));
+    const run = async (...args: string[]) => {
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) throw new Error("Committed source capture timed out.");
+      return (await exec("git", ["--literal-pathspecs", ...selection, ...args], {
+        cwd: folder, env, timeout, maxBuffer: 2 * 1024 * 1024, encoding: "buffer",
+      })).stdout;
+    };
+    const decode = (value: Buffer): string => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
+    const resolve = async (ref: string) => decode(await run("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`)).trim();
+    const clean = async () => decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")).split("\0")
+      .every(entry => entry === "" || ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(entry.slice(3))));
+    if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;
+    const head = await resolve("HEAD");
+    const base = diff === undefined ? undefined : await resolve(diff);
+    if (!SHA.test(head) || (base !== undefined && !SHA.test(base))) return;
+    if (base) {
+      const changed = new Set(decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0"));
+      if (paths.some(path => !changed.has(path))) return;
+    }
+
+    const inventory = new Map<string, { object: string; size: number }>();
+    for (const entry of decode(await run("ls-tree", "-r", "-l", "-z", head, "--", ...paths)).split("\0")) {
+      if (!entry) continue;
+      const delimiter = entry.indexOf("\t");
+      const path = entry.slice(delimiter + 1);
+      if (delimiter === -1 || !wanted.has(path)) return;
+      const [mode, type, object, size] = entry.slice(0, delimiter).trim().split(/ +/);
+      if ((mode !== "100644" && mode !== "100755") || type !== "blob" || !object || !SHA.test(object) || !size || !/^\d+$/.test(size)) return;
+      inventory.set(path, { object, size: Number(size) });
+    }
+    if (inventory.size !== wanted.size || [...inventory.values()].reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) return;
+    const files = [];
+    for (const path of [...wanted].sort()) {
+      const { object, size } = inventory.get(path)!;
+      const blob = await run("cat-file", "blob", object);
+      if (blob.length !== size || blob.includes(0)) return;
+      files.push({ path, content: decode(blob) });
+    }
+    if (head !== await resolve("HEAD") || (diff !== undefined && base !== await resolve(diff)) || !await clean()) return;
+    return { head, ...(base ? { base } : {}), files };
+  } catch {
+    return undefined;
+  }
+}

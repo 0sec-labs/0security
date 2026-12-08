@@ -1,0 +1,57 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { pinScanSource } from "./scan-pinned-source.js";
+
+const folders: string[] = [];
+function repo() {
+  const folder = mkdtempSync(join(tmpdir(), "0-pinned-review-"));
+  folders.push(folder);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init");
+  const write = (path: string, text: string) => writeFileSync(join(folder, path), text);
+  const commit = () => { git("add", "."); git("commit", "--quiet", "-m", "fixture"); return git("rev-parse", "HEAD"); };
+  return { folder, write, commit, git };
+}
+afterEach(() => { while (folders.length) rmSync(folders.pop()!, { recursive: true, force: true }); });
+
+describe("pinScanSource", () => {
+  it("pins exact head and base and reads only requested committed paths", async () => {
+    const { folder, write, commit } = repo();
+    write("a file.ts", "export const value = 'before';\n");
+    write("untouched.ts", "export const retained = true;\n");
+    const base = commit();
+    const content = "export const value = 'after';\n";
+    write("a file.ts", content);
+    const head = commit();
+    expect(await pinScanSource(folder, ["a file.ts"], base)).toEqual({ head, base, files: [{ path: "a file.ts", content }] });
+    expect(await pinScanSource(folder, ["untouched.ts"], base)).toBeUndefined();
+    write("a file.ts", "working tree differs");
+    expect(await pinScanSource(folder, ["a file.ts"], base)).toBeUndefined();
+  });
+
+  it("ignores only exact unstaged or untracked output paths", async () => {
+    const { folder, write, commit, git } = repo();
+    write("app.ts", "export const enabled = true;");
+    write("generated.md", "Initial");
+    const head = commit();
+    write("generated.md", "Generated");
+    const opts = { ignoredWorktreePaths: ["generated.md"] };
+    expect((await pinScanSource(folder, ["app.ts"], undefined, opts))?.head).toBe(head);
+    expect(await pinScanSource(folder, ["generated.md"], undefined, opts)).toBeUndefined();
+    git("add", "generated.md");
+    expect(await pinScanSource(folder, ["app.ts"], undefined, opts)).toBeUndefined();
+  });
+
+  it("rejects symlinks, oversized source, and paths outside the declared root", async () => {
+    const { folder, write, commit } = repo();
+    write("large.ts", "x".repeat(65537));
+    symlinkSync("large.ts", join(folder, "link.ts"));
+    commit();
+    expect(await pinScanSource(folder, ["link.ts"])).toBeUndefined();
+    expect(await pinScanSource(folder, ["large.ts"])).toBeUndefined();
+    expect(await pinScanSource(folder, ["../large.ts"])).toBeUndefined();
+  });
+});
