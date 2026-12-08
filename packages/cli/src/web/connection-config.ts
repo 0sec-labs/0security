@@ -11,7 +11,7 @@ const BASE_URL_VARS: Readonly<Record<string, string>> = {
   bedrock: "BEDROCK_BASE_URL", xai: "XAI_BASE_URL", opencode: "OPENCODE_BASE_URL", together: "TOGETHER_BASE_URL",
 };
 export function connectionBaseUrlVar(providerId: string): string | undefined { return BASE_URL_VARS[providerId]; }
-interface ConnectionConfig { baseUrl?: string; model?: string; region?: string }
+interface ConnectionConfig { baseUrl?: string; model?: string; region?: string; profile?: string }
 
 export function validateConnectionConfig(providerId: string, value: ConnectionConfig): ConnectionConfig {
   const result: ConnectionConfig = {};
@@ -33,6 +33,11 @@ export function validateConnectionConfig(providerId: string, value: ConnectionCo
     if (providerId !== "bedrock" || !/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(value.region)) throw new Error("Choose a valid AWS region for Bedrock.");
     result.region = value.region;
   }
+  if (value.profile !== undefined) {
+    // A profile NAME only (never a secret); the AWS SDK resolves it from the host's shared config.
+    if (providerId !== "bedrock" || !/^[A-Za-z0-9_.-]{1,128}$/.test(value.profile)) throw new Error("Use an AWS profile name (letters, digits, dot, dash, underscore) for Bedrock.");
+    result.profile = value.profile;
+  }
   return result;
 }
 
@@ -50,6 +55,7 @@ export function loadConnectionConfigs(homeDir?: string): Record<string, Connecti
         ...(typeof config.baseUrl === "string" ? { baseUrl: config.baseUrl } : {}),
         ...(typeof config.model === "string" ? { model: config.model } : {}),
         ...(typeof config.region === "string" ? { region: config.region } : {}),
+        ...(typeof config.profile === "string" ? { profile: config.profile } : {}),
       });
     } catch { /* A malformed persisted endpoint cannot redirect requests. */ }
   }
@@ -86,6 +92,7 @@ export function connectionConfigEnvPatch(env: NodeJS.ProcessEnv, homeDir?: strin
     const variable = BASE_URL_VARS[id];
     if (variable && config.baseUrl && !env[variable]) patch[variable] = config.baseUrl;
     if (id === "bedrock" && config.region && !env.AWS_REGION && !env.AWS_DEFAULT_REGION) patch.AWS_REGION = config.region;
+    if (id === "bedrock" && config.profile && !env.AWS_PROFILE) patch.AWS_PROFILE = config.profile;
     if (id === "bedrock" && config.model && !env.ZERO_BEDROCK_MODEL) patch.ZERO_BEDROCK_MODEL = config.model;
     if (id === "azure" && config.model && !env.AZURE_OPENAI_MODEL) patch.AZURE_OPENAI_MODEL = config.model;
     if (id === "openai" && config.model && !env.OPENAI_MODEL) patch.OPENAI_MODEL = config.model;

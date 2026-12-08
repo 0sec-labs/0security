@@ -250,6 +250,17 @@ Replace the region and account. A `foundation-model/*` entry alone does not cove
 
 The model must support tool use through the Converse API. Prices for Bedrock models show as unknown. In **Connections → AWS identity → Amazon Bedrock**, save a region and a model or inference-profile ID. The model then appears in the picker with an unknown rate. This is an operator-configured choice, not a list of models your account is entitled to invoke. AWS credentials stay on the host; the browser accepts only non-secret region, model and endpoint settings. Saving does not make an AWS request, verify access or establish that credentials have not expired. The connection badge stays **AWS chain · unverified**. Existing host region settings take precedence. CLI users can still pass `--model` or `ZERO_MODEL`. You can use `bedrock:<model>` in [`ZERO_LLM_FALLBACK`](#failover) when AWS credentials are set. To reach Bedrock through a LiteLLM proxy instead, use an [OpenAI-compatible gateway](#custom-and-local-providers).
 
+Bedrock has no API key, so `models connect` never asks for one. It saves non-secret settings and tells you what this host is missing:
+
+```bash
+0security models connect bedrock --region eu-central-1 --profile audit-prod --model eu.anthropic.claude-sonnet-4-5-20250929-v1:0
+0security models connect bedrock --test
+```
+
+- `--region` is validated offline (for example `eu-central-1`). `--profile` takes a profile name, never a key. `amazon-bedrock` and `aws-bedrock` work as aliases. `--key-env` and `--stdin` are refused.
+- `connect` lists which credential sources it sees in the environment (names only, never values), the region, the model, and whether `ZERO_SELECTED_PROVIDER=bedrock` is set. It does not contact AWS. An EC2 instance role or `~/.aws` files cannot be detected offline.
+- `--test` sends one real minimal request with the model you would scan with. It can cost a fraction of a cent. Exit 0 means AWS answered it. On failure it names the step (no credentials, credentials rejected, not allowed to invoke the model, expired session, model ID not accepted in the region, or AWS not reachable) and says when no credential check happened because AWS could not be reached.
+
 ### Together AI
 
 Connect **Together AI** or export `TOGETHER_API_KEY`. The default endpoint is `https://api.together.ai/v1`. Set `TOGETHER_BASE_URL` to change it.

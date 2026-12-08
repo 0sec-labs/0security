@@ -61,6 +61,7 @@
     "test:dashboard-browser": "node --test scripts/dashboard-browser-imports.test.mjs scripts/dashboard-finding-context.test.mjs",
     "test:team-workspace-api": "node scripts/smoke-team-workspace.mjs",
     "test:bundle-skills": "node --test scripts/bundle-skills-assets.test.mjs",
+    "test:bundle-pi-providers": "node --test scripts/bundle-pi-providers.test.mjs",
     "test:install-e2e": "bash scripts/install-e2e.sh",
     "test:docs-pointers": "node --test scripts/docs-code-pointers.test.mjs",
     "test:dashboard": "node --test scripts/dashboard-*.test.mjs",

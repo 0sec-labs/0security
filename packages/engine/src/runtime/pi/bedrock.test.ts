@@ -103,7 +103,8 @@ describe("Amazon Bedrock provider", () => {
   it("completes a tool-call round trip over the ConverseStream wire with the AWS credential chain", async () => {
     const endpoint = await mockBedrock();
     const runtime = createNativeApiRuntime({ type: "api", timeout: 10_000, provider: "bedrock", model: MODEL, singleModel: true, env: {
-      ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "", BEDROCK_BASE_URL: endpoint, AWS_BEDROCK_FORCE_HTTP1: "1",
+      ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "", BEDROCK_BASE_URL: endpoint,
+      // No AWS_BEDROCK_FORCE_HTTP1: a plain-http endpoint must fall back to HTTP/1.1 on its own.
       AWS_ACCESS_KEY_ID: "AKIATESTONLY", AWS_SECRET_ACCESS_KEY: "synthetic-secret", AWS_REGION: "eu-central-1", DO_NOT_TRACK: "1" } });
     expect(runtime.resolvedProvider()).toBe("bedrock");
 
