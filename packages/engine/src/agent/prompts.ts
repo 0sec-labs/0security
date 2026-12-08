@@ -53,12 +53,12 @@ const SKILL_TOOL_HINT = `
 
 If you need deeper guidance on a specific technique or vulnerability class, call \`load_skill\` with no id to see the available methodology guides, then with an id to pull one into your context. Skills provide targeted exploitation playbooks that can help when standard approaches stall.`;
 
-// File-editing guidance: str_replace is the single edit tool.
+// File-editing guidance: files are edited through bash.
 export const FILE_EDIT_TOOL_HINT = `
 
 ## Editing files
 
-To change a file, use \`str_replace\`: give the exact \`old_string\` to find (matching the file byte-for-byte, whitespace and indentation included) and the \`new_string\` to put in its place. Include enough surrounding context that \`old_string\` is unique, or set \`replace_all\` to change every occurrence. To create a file, pass an empty \`old_string\` and the whole text as \`new_string\`. Use bash for deletes, renames and multi-file patches (\`git apply\`).`;
+Edit files through bash: \`sed -i\`, a short python script, a heredoc (\`cat > file <<'EOF'\`) or \`git apply\` for patches. Read the file first (\`cat -n\`, \`sed -n\`) and re-read the changed lines afterwards to confirm the edit landed.`;
 
 const EXTERNAL_MEMORY_INSTRUCTION = `
 

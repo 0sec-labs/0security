@@ -1,6 +1,6 @@
 import { eventBus } from "../../events/bus.js";
 import type { Finding } from "../../shared/index.js";
-import { formatFindingTailLine } from "../coordinator-rails.js";
+import { formatFindingTailLine } from "./finding-tail.js";
 import type { FindingHook } from "../finding-hooks.js";
 import type { ShadowJournal } from "../journal/shadow.js";
 
@@ -14,7 +14,6 @@ export interface LoopFindingHookDeps {
   shadowJournal: ShadowJournal;
   onFindingSaved?: (finding: Finding) => void | Promise<void>;
   onEvent?: (eventType: string, payload: Record<string, unknown>) => void;
-  coordinatorRailsEnabled: boolean;
   turn: () => number;
 }
 
@@ -82,13 +81,12 @@ export function loopFindingHooks(deps: LoopFindingHookDeps): FindingHook[] {
       },
     },
     {
-      // Live findings tail (data path for a `tail -f findings.md`-style view). Gated on the coordinator-rails flag;
+      // Live findings tail (data path for a `tail -f findings.md`-style view).
       // one sanitized single-line summary through `onEvent` as each finding lands. Best-effort.
       id: "finding-tail-line",
       phase: "saved",
       order: 330,
       run({ finding }) {
-        if (!deps.coordinatorRailsEnabled) return;
         try {
           const tailLine = formatFindingTailLine(finding as Finding);
           if (tailLine) {

@@ -150,10 +150,10 @@ collisions actually happen), then the leaf tools, then subagents.
 | 51-223 | entry, option destructuring, `ToolContext` construction (`executedPoc`, `loot`, tool lists, pack loading) |
 | 224-408 | execution-journal shadow mode and context routing (#494) |
 | 409-480 | specialist skill pre-loading (#557) |
-| 481-692 | coordinator rails (supervisor, driver authority, user-message drain) |
+| 481-692 | driver authority, user-message drain |
 | 693-860 | main-loop setup, `publishSavedFinding` (finding_ingested, shadow journal, `onFindingSaved`, findings tail), cost ceiling |
-| 860-1656 | per-turn work: sub-agent supervision, queued user messages, budget warnings, compaction, model call, tool batch execution, action log, loot harvest, rule injection |
-| 1657-1850 | playbook detection and injection, loot injection, task-drift, oscillation, early stop |
+| 860-1656 | per-turn work: sub-agent supervision, queued user messages, budget warnings, compaction, model call, tool batch execution, action log, loot harvest |
+| 1657-1850 | loot injection, oscillation, early stop |
 | 1850-2062 | continuation/maintenance, trust-graph persistence, summary, return value |
 
 ### Proposed split (inside `agent/native-loop/`)
@@ -163,10 +163,9 @@ collisions actually happen), then the leaf tools, then subagents.
 | `run.ts` | entry plus the loop skeleton calling phase functions | ~600 |
 | `run-context.ts` | `ToolContext` build and pack/tool-list resolution (lines 51-223) | ~250 |
 | `journal-routing.ts` | shadow journal and context routing | ~250 |
-| `coordinator-rails.ts` | rails, driver authority, user injection drain | ~330 |
 | `turn-model-call.ts` | request preparation, compaction call, model call, transient-retry budget | ~500 |
 | `turn-tools.ts` | tool batch execution, action log, tool-result blocks | ~500 |
-| `turn-injections.ts` | budget warnings, playbook, loot, rules, drift, oscillation, early stop | ~400 |
+| `turn-injections.ts` | budget warnings, loot, oscillation, early stop | ~400 |
 | `finding-ingest.ts` | `publishSavedFinding`, moved onto the hook registry | ~150 |
 
 Phase functions take a single explicit `LoopState` object (the existing `NativeAgentState` plus the loop-local
@@ -328,7 +327,7 @@ Rules, so the seam stays safe:
 | `finding_ingested` bus event | `run.ts` `publishSavedFinding` | `saved`, 300 | must still skip when `config.suppressFindingEvents` and only for `message === "Finding saved"` |
 | shadow-journal `finding` entry | `run.ts` | `saved`, 310 | needs `{...f, ...input}`: pass through `args` |
 | `onFindingSaved` callback | `run.ts` | `saved`, 320 | caller-supplied sink; failures already swallowed |
-| `findings_tail` line | `run.ts` | `saved`, 330 | gated on `coordinatorRailsEnabled` |
+| `findings_tail` line | `run.ts` | `saved`, 330 | ungated; formatter in `finding-hooks/finding-tail.ts` |
 | delegated status update (`updateDelegatedFinding`) | `tools.ts` `updateFinding` | `updated`, 100 | second step, after `saved` is in place |
 | code-index variant search seeded from a saved finding | not wired today | new `saved` hook | the first feature to add by file, not by editing `tools.ts` |
 
@@ -361,7 +360,7 @@ Status is checked against `git log` on `main`.
 7. `console-gateway.ts`: class-bound parts (saved sessions, workflows, turns, decisions). Done (#866).
 8. `tools.ts`: subagent lifecycle, run and spawn modules (`tools/subagent-{lifecycle,run,spawn,host}.ts`). Done (#867).
 9. `run.ts`: `publishSavedFinding` onto the hooks, then one phase at a time. Done in this change as
-   `native-loop/{coordinator-supervision,finding-ingest,run-context,journal-routing,turn-injections,turn-tools,turn-compaction}.ts`
+   `native-loop/{finding-ingest,run-context,journal-routing,turn-injections,turn-tools,turn-compaction}.ts`
    (each a factory or function over an explicit host view; 1,986 to 1,093 lines). Left in place: option handling,
    the pack-tool refresh, the model call, usage accounting, error and overflow recovery, the early-stop check and
    the end-of-run summary, because they are `break`/`continue` control flow over loop-local counters.

@@ -58,16 +58,6 @@ workflow-specific prerequisites.
 Named presets (e.g. `fp-moat`) are defined in `src/config/feature-presets.ts`.
 Applying a preset never overwrites a flag already set in the environment.
 
-## Playbooks
-
-Playbooks live in `src/agent/playbooks.ts`. Each playbook is a string keyed by
-vulnerability type (`sqli`, `ssti`, `idor`, `xss`, `cve_exploitation`, …) plus
-a set of regex `INDICATORS` that pattern-match against recent tool-result text.
-When `ZERO_FEATURE_DYNAMIC_PLAYBOOKS=1`, the native agent loop matches
-indicators from about 30% of the turn budget onward and injects matching
-playbooks. It tracks injected content and can re-inject after compaction;
-this is not a mandatory one-shot phase of every loop.
-
 ## Agent runtimes
 
 The package provides multiple LLM runtime backends in `src/runtime/`:

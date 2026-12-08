@@ -156,6 +156,8 @@ export interface NativeAgentState {
    * actual input spend.
    */
   totalUsage: { inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteTokens?: number };
+  /** Prompt tokens of the most recent model call: the live context size the compaction gate reads. 0 until the first call and after a compaction. */
+  lastInputTokens: number;
   /** Set to true when the loop stopped early because no finding was called by the halfway point. */
   earlyStopNoProgress: boolean;
   /** Brief description of tools/approaches used before the early stop (for retry context). */

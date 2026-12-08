@@ -13,15 +13,14 @@ import type { ToolDefinition } from "./types.js";
 export type Toolset = "core" | "full";
 
 /**
- * The model-visible default: a shell, file read and edit, findings, a way to ask the
- * operator, skills, web search and visual cards.
+ * The model-visible default: a shell (files are read and edited through it), findings, a way
+ * to ask the operator, web search and sub-agents. `str_replace` and `load_skill` stay registered
+ * (ZERO_TOOLSET=full, stored sessions) but are not advertised.
  */
 export const CORE_TOOL_NAMES: readonly string[] = [
   "bash",
-  "str_replace",
   "finding",
   "ask_operator",
-  "load_skill",
   "web_search",
   "spawn_agent",
 ];

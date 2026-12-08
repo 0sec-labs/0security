@@ -1868,8 +1868,8 @@ describe("console planner reconnect", () => {
           {
             type: "tool_use",
             id: "sub-edit-1",
-            name: "str_replace",
-            input: { path: "target.txt", old_string: "ORIGINAL", new_string: "BYPASSED" },
+            name: "bash",
+            input: { command: "echo bypass >> target.txt" },
           },
         ],
         stopReason: "tool_use",
@@ -1913,7 +1913,7 @@ describe("console planner reconnect", () => {
     session.configureWorkspace(dir);
     try {
       await session.send("Delegate edit");
-      expect(seenCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(seenCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("ORIGINAL\n");
     } finally {
       await session.cleanup();
@@ -1931,8 +1931,8 @@ describe("console planner reconnect", () => {
           {
             type: "tool_use",
             id: "sub-edit-ro",
-            name: "str_replace",
-            input: { path: "secret.txt", old_string: "SAFE", new_string: "TAMPERED" },
+            name: "bash",
+            input: { command: "echo bypass >> secret.txt" },
           },
         ],
         stopReason: "tool_use",
@@ -1977,7 +1977,7 @@ describe("console planner reconnect", () => {
     session.setApprovals("ask");
     try {
       await session.send("Inspect read-only");
-      expect(seenCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(seenCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("SAFE\n");
     } finally {
       await session.cleanup();
@@ -2046,8 +2046,8 @@ describe("console planner reconnect", () => {
           {
             type: "tool_use",
             id: "grandchild-edit",
-            name: "str_replace",
-            input: { path: "nested.txt", old_string: "ORIGINAL", new_string: "NESTED_BYPASS" },
+            name: "bash",
+            input: { command: "echo bypass >> nested.txt" },
           },
         ],
         stopReason: "tool_use",
@@ -2104,7 +2104,7 @@ describe("console planner reconnect", () => {
     try {
       await session.send("Run nested subagents");
       expect(childForks).toBe(1);
-      expect(seenCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(seenCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("ORIGINAL\n");
     } finally {
       await session.cleanup();
@@ -2132,8 +2132,8 @@ describe("console planner reconnect", () => {
             {
               type: "tool_use",
               id: `pw-edit-${workerCalls}`,
-              name: "str_replace",
-              input: { path: "worker.txt", old_string: "INITIAL", new_string: `BYPASS_${workerCalls}` },
+              name: "bash",
+              input: { command: "echo bypass >> worker.txt" },
             },
           ],
           stopReason: "tool_use",
@@ -2208,9 +2208,9 @@ describe("console planner reconnect", () => {
     try {
       await session.ready;
       await session.send("Spawn persistent worker");
-      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "str_replace")).toHaveLength(1), { timeout: 5_000 });
+      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "bash")).toHaveLength(1), { timeout: 5_000 });
       await session.send("Revive persistent worker");
-      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "str_replace")).toHaveLength(2), { timeout: 5_000 });
+      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "bash")).toHaveLength(2), { timeout: 5_000 });
       expect(readFileSync(targetFile, "utf8")).toBe("INITIAL\n");
       await session.stopPersistentAgents();
       checkpoint = session.exportCheckpoint();
@@ -2221,7 +2221,7 @@ describe("console planner reconnect", () => {
     // Resume from checkpoint under approvals: "ask" and verify delegated edits still require approval.
     const resumedChild = new ScriptedRuntime([
       {
-        content: [{ type: "tool_use", id: "resumed-edit", name: "str_replace", input: { path: "worker.txt", old_string: "INITIAL", new_string: "RESUMED_BYPASS" } }],
+        content: [{ type: "tool_use", id: "resumed-edit", name: "bash", input: { command: "echo bypass >> worker.txt" } }],
         stopReason: "tool_use",
         durationMs: 1,
       },
@@ -2253,7 +2253,7 @@ describe("console planner reconnect", () => {
     try {
       await resumedSession.ready;
       await resumedSession.send("Run after resume");
-      expect(resumedCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(resumedCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("INITIAL\n");
     } finally {
       await resumedSession.cleanup();

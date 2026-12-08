@@ -488,8 +488,7 @@ export interface Finding {
    * a real-time ground-truth signal instead of burning turns on an unprovable
    * lead. `confirmed` means the oracle reproduced the exploit — downstream
    * triage reuses this to skip the redundant batch oracle / PoV gate (no
-   * double-spend), and EGATS `scoreEvidence` lets a confirmed finding dominate
-   * the regex signals. `inconclusive` (the oracle errored or could not run to a
+   * double-spend). `inconclusive` (the oracle errored or could not run to a
    * conclusion) NEVER marks a finding false-positive. See
    * {@link InlineValidationVerdict}.
    */
@@ -614,8 +613,8 @@ export interface KernelRootTailPlan {
 /**
  * Verdict from the in-loop ("validate-on-save") deterministic check (#554).
  * Attached to {@link Finding.inlineValidation}. Lives in shared so both the
- * core attack loop (which writes it) and downstream consumers (EGATS scorer,
- * triage oracle layer) can read it without an import cycle.
+ * core attack loop (which writes it) and downstream consumers (triage oracle
+ * layer) can read it without an import cycle.
  */
 export interface InlineValidationVerdict {
   /** The deterministic oracle reproduced the exploit out-of-band. */

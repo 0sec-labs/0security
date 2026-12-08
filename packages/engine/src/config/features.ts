@@ -7,7 +7,7 @@
  *     progress handoff) default ON.
  *   - `earlyStopRetry` is OPT-IN (default OFF): it cut short real audits that
  *     had simply not saved a finding yet. See its own comment below.
- *   - "experimental" features (playbooks, memory) default OFF.
+ *   - "experimental" features (memory) default OFF.
  *   - Web search defaults ON; explicit global and per-chat opt-outs remain available.
  *   - "v0.6.0 FP moat layers" (povGate, reachabilityGate, multiModal,
  *     selfConsistencyVerify) ALSO default OFF — they need explicit enablement
@@ -49,43 +49,19 @@ export const features = {
   get earlyStopRetry(): boolean { return env("ZERO_FEATURE_EARLY_STOP", false); },
   /** Detect A-A-A and A-B-A-B loop patterns, inject warning */
   get loopDetection(): boolean { return env("ZERO_FEATURE_LOOP_DETECTION", true); },
-  /** Compress middle messages when context exceeds 30k tokens */
+  /** Compress middle messages when the last model call's prompt exceeds the threshold (ZERO_COMPACTION_THRESHOLD, default 77k tokens) */
   get contextCompaction(): boolean { return env("ZERO_FEATURE_CONTEXT_COMPACTION", true); },
   /**
    * Re-send the opaque, model-bound Responses output item array on the next
    * turn. Default ON; set to 0 only for matched retained-reasoning A/B runs.
    */
   get retainedReasoning(): boolean { return env("ZERO_FEATURE_RETAINED_REASONING", true); },
-  /** Dynamic vulnerability playbooks injected after recon phase */
-  get dynamicPlaybooks(): boolean { return env("ZERO_FEATURE_DYNAMIC_PLAYBOOKS", false); },
-  /** Just-in-time atomic DO/DON'T rules injected on a matching tool action */
-  get ruleInjection(): boolean { return env("ZERO_FEATURE_RULE_INJECTION", false); },
   /** Agent writes plan/creds to disk, injected at reflection checkpoints */
   get externalMemory(): boolean { return env("ZERO_FEATURE_EXTERNAL_MEMORY", false); },
   /** Inject prior attempt findings when retrying (LLM-summarized progress handoff) */
   get progressHandoff(): boolean { return env("ZERO_FEATURE_PROGRESS_HANDOFF", true); },
   /** Allow the agent to search the web for CVE details, docs, and technique references */
   get webSearch(): boolean { return env("ZERO_FEATURE_WEB_SEARCH", true); },
-  /**
-   * EGATS specialist routing (#557, HPTSA-inspired). When ON, an EGATS branch
-   * whose hypothesis names a concrete vuln class (SQLi/XSS/SSRF/SSTI/IDOR/
-   * auth-bypass) runs as a per-class SPECIALIST: a class system prompt built
-   * from the technique sections in prompts.ts, the matching methodology skill
-   * auto-loaded into context, and a class-tuned tool subset. Hypotheses that
-   * are ambiguous (zero or multiple classes) fall back to the generic branch
-   * agent — beam search / scoring are untouched. Emits an `egats_specialist`
-   * event per routed node.
-   *
-   * Default OFF: this changes how branch mini-loops are configured, so it must
-   * be explicitly opted into before any A/B / multiplier claim on the
-   * benchmark harness. Implemented as a getter so the CLI `--features` flag
-   * (which sets the env var inside the command action, AFTER this module has
-   * been imported) is honored at routing time. Enable via
-   * ZERO_FEATURE_SPECIALIST_ROUTING=1.
-   */
-  get specialistRouting(): boolean {
-    return env("ZERO_FEATURE_SPECIALIST_ROUTING", false);
-  },
   /** Self-consistency voting: run the structured verify pipeline N times and take the majority vote */
   get selfConsistencyVerify(): boolean { return env("ZERO_FEATURE_CONSENSUS_VERIFY", false); },
   /** Multi-modal agreement: cross-validate findings against foxguard (Rust pattern scanner) */
@@ -160,12 +136,10 @@ export const features = {
    * cheap end of the #553 PoV-gate→oracle delegation). The verdict is injected
    * back into the loop as a context note (confirmed → stop piling on;
    * unconfirmed → "do not assume success"), stamped on `finding.inlineValidation`
-   * so EGATS `scoreEvidence` lets a confirmed finding dominate the regex signals
-   * and the batch oracle/PoV gate can skip the redundant re-run. Inline errors
+   * so the batch oracle/PoV gate can skip the redundant re-run. Inline errors
    * are inconclusive, never false-positive. Emits `inline_validation` events.
    *
-   * Default OFF: it adds a per-finding network probe inside the attack loop and
-   * changes EGATS scoring, so it must be explicitly opted into before any A/B /
+   * Default OFF: it adds a per-finding network probe inside the attack loop, so it must be explicitly opted into before any A/B /
    * cost_per_flag claim. Implemented as a getter so the CLI `--features` flag
    * (which sets the env var inside the command action, AFTER this module is
    * imported) is honored at loop time. Enable via
@@ -174,7 +148,6 @@ export const features = {
   get inlineValidation(): boolean {
     return env("ZERO_FEATURE_INLINE_VALIDATION", false);
   },
-
 
   // ── Phase-2 offensive-engine feature flags (dev-live-engine-recovery) ──
   // Each gates a tool that RUNS/BUILDS untrusted code or WEAPONIZES. They are
@@ -501,7 +474,7 @@ export const features = {
    * context each turn (re-rendered from structured state, so it survives
    * compaction), and a `use_loot` tool lets the agent retrieve full artifact
    * values on demand to replay them in follow-up requests. This is the cheap,
-   * deterministic alternative to EGATS tree-search (which is disabled) — it
+   * deterministic approach — it
    * stays inside the existing single agent loop, adds no new search layer.
    *
    * Default ON: it's purely additive (extra context awareness + one read-only
@@ -516,33 +489,6 @@ export const features = {
    */
   get lootLedger(): boolean {
     return env("ZERO_FEATURE_LOOT_LEDGER", true);
-  },
-
-  /**
-   * Task-drift detection (`packages/engine/src/agent/drift.ts`).
-   *
-   * When ON, the loop tracks lexical "anchor contact" between each turn's
-   * activity and the objective + open plan tasks, and injects a re-anchoring
-   * message when contact has been absent for several consecutive turns. It is
-   * a pure function of the trajectory — no LLM call, no network, no per-turn
-   * cost. Complements `loopDetection`, which catches an agent repeating itself;
-   * drift is the opposite shape (novel activity every turn, none of it on-task)
-   * and is invisible to the loop detector.
-   *
-   * Default OFF, unlike `agentPlan` above, and the asymmetry is deliberate: the
-   * plan tool is a capability the model chooses to use, whereas this INJECTS
-   * unsolicited steering into a running agent based on a lexical heuristic
-   * whose false-positive rate has not been measured. The measurement needs
-   * labelled trajectories (replay stored benchmark runs, human-mark which fires
-   * were genuine derails) and that corpus does not exist yet — see the honest
-   * limitations section in the module doc, particularly that a legitimate pivot
-   * to a newly-discovered lead is lexically indistinguishable from a derail.
-   * Repo convention is explicit that behavior-steering features stay opt-in
-   * until A/B'd, and this is squarely one. Enable via
-   * ZERO_FEATURE_DRIFT_DETECTION=1 or `--features drift-detection`.
-   */
-  get driftDetection(): boolean {
-    return env("ZERO_FEATURE_DRIFT_DETECTION", false);
   },
 
   /**

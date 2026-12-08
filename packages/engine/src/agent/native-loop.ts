@@ -3,4 +3,4 @@ export type { NativeAgentConfig, NativeAgentLoopOptions, NativeAgentState } from
 export { runNativeAgentLoop } from "./native-loop/run.js";
 export { CRITICAL_MESSAGE_PATTERNS, DEFAULT_COMPACTION_THRESHOLD, DEFAULT_COMPACTION_REGROW, resolveCompactionThresholds, SCAN_SUMMARIZER_INSTRUCTION, ContextSummaryReceiptError, compactMessagesWithLLM, dropOldestMessages } from "./native-loop/compaction.js";
 export type { CompactMessagesOptions, CompactMessagesResult } from "./native-loop/compaction.js";
-export { PLAYBOOK_MARKER, BUDGET_WARNING_SOFT, BUDGET_WARNING_HARD, computeBudgetWarningTurns } from "./native-loop/loop-detector.js";
+export { BUDGET_WARNING_SOFT, BUDGET_WARNING_HARD, computeBudgetWarningTurns } from "./native-loop/loop-detector.js";

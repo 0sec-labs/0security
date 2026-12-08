@@ -95,7 +95,7 @@ export type {
 } from "./review-checks.js";
 
 // Agent system
-export { runAgentLoop, runNativeAgentLoop, ToolExecutor, getToolsForRole, TOOL_DEFINITIONS, features, estimateCost } from "./agent/index.js";
+export { runNativeAgentLoop, ToolExecutor, getToolsForRole, TOOL_DEFINITIONS, features, estimateCost } from "./agent/index.js";
 export {
   McpHost,
   parseMcpConfig,
@@ -110,9 +110,6 @@ export {
   FEATURE_PRESETS,
   resolveFeaturePreset,
 } from "./config/feature-presets.js";
-export {
-  scoreEvidence,
-} from "./agent/egats.js";
 export {
   clearSkillRegistry,
   formatJitSkillsInstruction,

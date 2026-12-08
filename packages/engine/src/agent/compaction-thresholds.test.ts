@@ -5,6 +5,7 @@ import {
   DEFAULT_COMPACTION_THRESHOLD,
   DEFAULT_COMPACTION_REGROW,
 } from "./native-loop.js";
+import { shouldCompactByTokens } from "./native-loop/compaction.js";
 
 describe("resolveCompactionThresholds", () => {
   it("defaults when the env is unset", () => {
@@ -38,5 +39,27 @@ describe("resolveCompactionThresholds", () => {
 
   it("floors fractional values", () => {
     expect(resolveCompactionThresholds({ "ZERO_COMPACTION_THRESHOLD": "90000.9" }).threshold).toBe(90000);
+  });
+});
+
+describe("shouldCompactByTokens (gates on the last call, not the cumulative sum)", () => {
+  const base = { tokensAtLastCompaction: 0, messageCount: 40, threshold: 77_000, regrow: 30_000 };
+
+  it("does not fire when the live context is small, however many calls were made", () => {
+    // 50 turns of ~5k prompts sum to 250k cumulative; the context itself is 5k.
+    expect(shouldCompactByTokens({ ...base, lastInputTokens: 5_000 })).toBe(false);
+  });
+
+  it("fires when the last prompt exceeds the threshold", () => {
+    expect(shouldCompactByTokens({ ...base, lastInputTokens: 90_000 })).toBe(true);
+  });
+
+  it("respects the regrow margin and the message-count floor", () => {
+    expect(shouldCompactByTokens({ ...base, lastInputTokens: 90_000, tokensAtLastCompaction: 80_000 })).toBe(false);
+    expect(shouldCompactByTokens({ ...base, lastInputTokens: 90_000, messageCount: 15 })).toBe(false);
+  });
+
+  it("does not fire right after a compaction reset (lastInputTokens 0)", () => {
+    expect(shouldCompactByTokens({ ...base, lastInputTokens: 0 })).toBe(false);
   });
 });
