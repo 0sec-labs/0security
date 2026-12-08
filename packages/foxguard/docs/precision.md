@@ -244,7 +244,9 @@ context to confirm. They are where most known false positives live.
   user-controlled. `java/no-sql-injection` looks only at the SQL text (the
   first argument) of JDBC, JPA and Spring `JdbcTemplate` /
   `NamedParameterJdbcTemplate` calls, follows a local variable or
-  `StringBuilder` assembled earlier in the same method, and treats
+  `StringBuilder` assembled earlier in the same method when the text comes
+  from a method parameter (request reads in the same method are left to
+  `java/taint-sql-injection`), and treats
   `ALL_CAPS` constants and numeric, boolean, date and UUID values as safe, so
   values bound to `?` placeholders never fire.
 - `js/no-hardcoded-secret`, `py/no-hardcoded-secret`, and the per-language
