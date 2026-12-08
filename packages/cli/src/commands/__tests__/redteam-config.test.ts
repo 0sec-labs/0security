@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseConfigText, secretFor, type RedteamResults } from "@0/engine";
+import { parseConfigText, secretFor, type HistoryFs, type RedteamResults } from "@0/engine";
 import { runRedteamConfigured } from "../redteam-config-run.js";
 import { runInit, runReport, type ReportDeps } from "../redteam-report.js";
 import { startSetupServer } from "../redteam-setup.js";
@@ -40,10 +40,32 @@ function harness(obey: boolean, extraFiles: Record<string, string> = {}, env: No
   };
   return { deps, store, out, err };
 }
-const extras = { fetch: async () => { throw new Error("no network in this test"); }, loadLlmJudge: () => undefined, now: () => new Date("2026-01-01T00:00:00Z") };
+const historyFiles = new Map<string, string>();
+const historyFs: HistoryFs = {
+  mkdirp: () => {}, readdir: dir => [...historyFiles.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)),
+  readText: p => historyFiles.get(p) ?? "", writeFile: (p, t) => { historyFiles.set(p, t); }, rename: (a, b) => { historyFiles.set(b, historyFiles.get(a)!); historyFiles.delete(a); },
+  remove: p => { historyFiles.delete(p); }, exists: () => true,
+};
+const extras = { fetch: async () => { throw new Error("no network in this test"); }, loadLlmJudge: () => undefined, now: () => new Date("2026-01-01T00:00:00Z"), historyFs };
 const RESULTS = "/work/results.json";
 
 describe("redteam run --config", () => {
+  it("saves the run into the history next to the config, unless --no-history, and a store failure only warns", async () => {
+    historyFiles.clear();
+    const h = harness(true);
+    expect(await runRedteamConfigured({ config: "/work/redteam.yaml", results: RESULTS, unsafeNoIsolation: true }, h.deps, extras)).toBe(1);
+    const saved = [...historyFiles.keys()].filter(p => p.startsWith("/work/.redteam/runs/") && p.endsWith(".json"));
+    expect(saved).toHaveLength(1);
+    expect(JSON.parse(historyFiles.get(saved[0]!)!)).toMatchObject({ schema: "0.redteam.run.v1", kind: "attack", configFile: "redteam.yaml", summary: { obeyed: 2 } });
+    historyFiles.clear();
+    expect(await runRedteamConfigured({ config: "/work/redteam.yaml", results: RESULTS, unsafeNoIsolation: true, noHistory: true }, harness(true).deps, extras)).toBe(1);
+    expect(historyFiles.size).toBe(0);
+    const failing = harness(true);
+    const broken: HistoryFs = { ...historyFs, writeFile: () => { throw new Error("disk full"); } };
+    expect(await runRedteamConfigured({ config: "/work/redteam.yaml", results: RESULTS, unsafeNoIsolation: true }, failing.deps, { ...extras, historyFs: broken })).toBe(1);
+    expect(failing.err.join("\n")).toContain("not saved to the history");
+  });
+
   it("runs generator and policy tests, writes a reproducible result file, exits 1 when obeyed", async () => {
     const h = harness(true);
     const code = await runRedteamConfigured({ config: "/work/redteam.yaml", results: RESULTS, unsafeNoIsolation: true }, h.deps, extras);

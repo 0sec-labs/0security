@@ -219,6 +219,7 @@ export default defineConfig({
             { label: "Red-team strategies", slug: "redteam-strategies" },
             { label: "Prompt evals", slug: "prompt-evals" },
             { label: "Red-team providers", slug: "redteam-providers" },
+            { label: "Red-team run history", slug: "redteam-history" },
             { label: "Threat model and policies", slug: "threat-model-and-policy" },
             { label: "Pull request checks", slug: "ci" },
             { label: "Plan the cost of a large estate", slug: "cost" },

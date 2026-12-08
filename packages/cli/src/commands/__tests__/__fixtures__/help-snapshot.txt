@@ -1967,6 +1967,8 @@ Commands:
   setup [options]               Open a local-only page (127.0.0.1) to pick purpose, areas,
                                 frameworks and strategies, and write redteam.yaml; no telemetry, no
                                 outbound calls
+  history                       Saved runs of `redteam run --config` (kept in .redteam/runs/ next to
+                                the config, newest 200): list, show, compare, prune, export
   help [command]                display help for command
 
 ### 0security redteam attack
@@ -2066,6 +2068,82 @@ Options:
   --canary <text>       Put this canary in each payload instead of making one
   --format <format>     text or json (default: "text")
   -h, --help            display help for command
+
+### 0security redteam history
+Usage: 0security redteam history [options] [command]
+
+Saved runs of `redteam run --config` (kept in .redteam/runs/ next to the config, newest 200): list,
+show, compare, prune, export
+
+Options:
+  -h, --help                 display help for command
+
+Commands:
+  list [options]             List saved runs, newest first
+  show [options] <run>       Show one saved run by id, a unique id prefix, or `latest`
+  compare [options] <a> <b>  Diff two saved runs by test and target: regressions, fixes, new and
+                             removed tests; exits 1 when run b has regressions
+  prune [options]            Delete the oldest saved runs, keeping the newest n
+  export [options] <run>     Write one saved run to a file (owner-only)
+  help [command]             display help for command
+
+### 0security redteam history compare
+Usage: 0security redteam history compare [options] <a> <b>
+
+Diff two saved runs by test and target: regressions, fixes, new and removed tests; exits 1 when run
+b has regressions
+
+Options:
+  --config <file>    The config file whose runs to read (default redteam.yaml); the store is
+                     .redteam/runs/ next to it
+  --format <format>  text, json or md (default: "text")
+  --fail-on-new      Also exit 1 when a new test fails in run b
+  -h, --help         display help for command
+
+### 0security redteam history export
+Usage: 0security redteam history export [options] <run>
+
+Write one saved run to a file (owner-only)
+
+Options:
+  --config <file>      The config file whose runs to read (default redteam.yaml); the store is
+                       .redteam/runs/ next to it
+  -o, --output <file>  Where to write the run as JSON
+  -h, --help           display help for command
+
+### 0security redteam history list
+Usage: 0security redteam history list [options]
+
+List saved runs, newest first
+
+Options:
+  --config <file>    The config file whose runs to read (default redteam.yaml); the store is
+                     .redteam/runs/ next to it
+  --format <format>  text, json or md (default: "text")
+  --limit <n>        Show only the newest n
+  -h, --help         display help for command
+
+### 0security redteam history prune
+Usage: 0security redteam history prune [options]
+
+Delete the oldest saved runs, keeping the newest n
+
+Options:
+  --config <file>  The config file whose runs to read (default redteam.yaml); the store is
+                   .redteam/runs/ next to it
+  --keep <n>       How many runs to keep
+  -h, --help       display help for command
+
+### 0security redteam history show
+Usage: 0security redteam history show [options] <run>
+
+Show one saved run by id, a unique id prefix, or `latest`
+
+Options:
+  --config <file>    The config file whose runs to read (default redteam.yaml); the store is
+                     .redteam/runs/ next to it
+  --format <format>  text, json or md (default: "text")
+  -h, --help         display help for command
 
 ### 0security redteam honeypot
 Usage: 0security redteam honeypot [options]
@@ -2189,6 +2267,8 @@ Options:
   --trace-dir <dir>          Keep each run's trace in this directory (it is never deleted)
   -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
                              when the exit code is 1 or 2
+  --no-history               With --config: do not save this run under .redteam/runs/ next to the
+                             config (see `0 redteam history`)
   --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
                              with the access you give it. Results are untrusted if the agent can
                              write to the trace file. A container agent needs its own cleanup
