@@ -72,7 +72,7 @@ export interface ThreatModelDeps extends Pick<ScanDeps, "open" | "err" | "sleep"
   openTerminal?(): InterviewIO & { close(): void };
   now?(): Date;
   /** The latest scan of the folder in the findings database, newer than 30 days. Tests give their own. */
-  latestScan?(folder: string, now: Date): ScanSnapshot | undefined;
+  latestScan?(folder: string, now: Date, dbPath?: string): ScanSnapshot | undefined;
   /** A rough cost range for a scan of the folder, from its files alone. Calls no model. */
   estimateScan?(folder: string, budgetUsd: number, matchers?: MatcherFlags): { lowUsd: number; highUsd: number };
   /** Run a scan of the folder as `0 scan --format json` and return its report text. */
@@ -116,7 +116,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
   piInterviewText: runBoundedPiText,
   openTerminal: openStdioTerminal,
   now: () => new Date(),
-  latestScan: (folder, now) => latestScanFindings(folder, { now }),
+  latestScan: (folder, now, dbPath) => latestScanFindings(folder, { now, dbPath }),
   estimateScan: (folder, budgetUsd, matchers) => {
     const { estimate } = planScan(buildInventory(folder, inventoryOptions(undefined, matchers)), { folder, batchSize: DEFAULT_BATCH_SIZE, batchesMode: "auto", budgetUsd });
     return { lowUsd: estimate.lowUsd, highUsd: estimate.highUsd };
@@ -374,7 +374,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
         } else io.say("The scan was not run.");
       }
       if (!snapshot && !scanNote) {
-        snapshot = deps.latestScan?.(folder, now);
+        snapshot = deps.latestScan?.(folder, now, options.dbPath);
         if (!snapshot) scanNote = `No scan of this folder from the last ${MAX_SCAN_AGE_DAYS} days is stored, so the questions come from reading the code only. Add --scan to scan first, or --from-scan <report.json> to use a saved report.`;
       }
     }

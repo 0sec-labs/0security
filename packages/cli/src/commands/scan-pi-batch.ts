@@ -143,7 +143,7 @@ export async function runPinnedSourceBatch(input: {
     unitResults: unitResultRows({ scanId: setup.scan.id, units: batch.units, outcome, record: unitRecord(result.model ?? input.modelLabel, options, input.roots), startedAt, finishedAt: completedAt }),
   };
   try {
-    if (settlePinnedBatchReport(setup.ledger, options.dbPath, report, receipt) === "pending") return pending();
+    if (settlePinnedBatchReport(setup.ledger, options.dbPath, report, receipt, setup.scan.folder) === "pending") return pending();
   } catch { return pending(); }
   return { outcome, report, usage, expected: files, unopened: reviewed ? [] : files };
 }

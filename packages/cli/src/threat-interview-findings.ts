@@ -9,7 +9,7 @@
  * It also merges these with the questions the model wrote from reading the code, and holds the one-line hint `0 scan` prints.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative } from "node:path";
+import { basename, isAbsolute, relative } from "node:path";
 import {
   ALWAYS_IN_SCOPE_CATEGORIES, classifyFinding, isAlwaysInScope, matchesScope, MAX_INTERVIEW_QUESTIONS, SCOPE_QUESTION_CATEGORIES, parseScope,
   type AttackCategory, type ScopeEntry,
@@ -91,31 +91,54 @@ export function loadReportFile(path: string, folder: string): ScanSnapshot {
   catch (error) { throw new Error(`${path}: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
-export interface DatabaseOptions { now: Date; home?: string; maxDatabases?: number }
+export interface DatabaseOptions { now: Date; home?: string; dbPath?: string; maxDatabases?: number }
 
 /**
- * The findings of the latest scan of this folder, found the way the findings commands find them: scans keep one console
- * thread per pass or batch, whose working folder is the folder scanned; the findings are in the shared database or a run
- * database. Scan threads that started within 30 minutes of the newest one count as the same scan. Undefined when the
- * folder has no scan newer than 30 days, or the scan has no findings stored.
+ * Read the newest scan for this checkout. Pi receipts record the canonical folder and batch group. Older console
+ * results use saved session folders and group passes within 30 minutes. Ignore scans older than 30 days.
  */
 export function latestScanFindings(folder: string, options: DatabaseOptions): ScanSnapshot | undefined {
   let real: string;
   try { real = realpathSync(folder); } catch { return undefined; }
   const scans = listSessions(options.home, { cwd: real }).filter(session => /^Scan\b/.test(session.summary ?? ""));
-  const newest = scans[0];
+  const paths = [...new Set([resolveOsecDbPath(options.dbPath), ...(options.dbPath ? [] : listOsecRunDatabasePaths(options.home))])]
+    .filter(path => existsSync(path)).slice(0, options.maxDatabases ?? 200);
+  const receipts: Array<{ id: string; dbPath: string; group: string; savedAt: number }> = [];
+  for (const dbPath of paths) {
+    let db: osecDB | undefined;
+    try {
+      db = new osecDB(dbPath);
+      const labels = new Set([basename(real) || real, basename(folder) || folder]);
+      for (const row of [...labels].flatMap(label => db!.listScansByTarget(label, { limit: 1000 }))) {
+        if (!row.summary || !row.completedAt) continue;
+        let summary;
+        try { summary = JSON.parse(row.summary); } catch { continue; }
+        if (summary?.folder !== real || !["pi-committed-review", "pi-committed-batch"].includes(summary.source)) continue;
+        const group = summary.source === "pi-committed-batch" ? summary.receipt?.scanId : row.id;
+        const savedAt = Date.parse(row.completedAt);
+        if (typeof group === "string" && Number.isFinite(savedAt)) receipts.push({ id: row.id, dbPath, group, savedAt });
+      }
+    } catch { /* A database that cannot be read has no receipts for this interview. */ }
+    finally { db?.close(); }
+  }
+  const latestReceipt = receipts.sort((a, b) => b.savedAt - a.savedAt)[0];
+  const latestSession = scans[0];
+  const useReceipts = latestReceipt && (!latestSession || latestReceipt.savedAt > latestSession.savedAt);
+  const newest = useReceipts ? latestReceipt : latestSession;
   if (!newest || options.now.getTime() - newest.savedAt > MAX_SCAN_AGE_DAYS * 24 * 3600 * 1000) return undefined;
   const ids = new Set(scans.filter(session => newest.savedAt - session.savedAt <= SAME_SCAN_MS).map(session => session.id));
-  const paths = [...new Set([resolveOsecDbPath(), ...listOsecRunDatabasePaths(options.home)])].filter(path => existsSync(path)).slice(0, options.maxDatabases ?? 200);
   const findings: ScanFinding[] = [];
   const seen = new Set<string>();
   let found = 0;
   for (const dbPath of paths) {
-    if (found >= ids.size) break;
+    if (!useReceipts && found >= ids.size) break;
     let db: osecDB | undefined;
     try {
       db = new osecDB(dbPath);
-      for (const id of ids) {
+      const scanIds = useReceipts
+        ? receipts.filter(row => row.dbPath === dbPath && row.group === latestReceipt.group).map(row => row.id)
+        : ids;
+      for (const id of scanIds) {
         const rows = db.getScanFindings(id) as Array<Record<string, unknown>>;
         if (!rows.length) continue;
         found++;
@@ -136,7 +159,7 @@ export function latestScanFindings(folder: string, options: DatabaseOptions): Sc
     } catch { /* a database that cannot be read has no findings for us */ }
     finally { db?.close(); }
   }
-  if (!findings.length) return undefined;
+  if (!findings.length && !useReceipts) return undefined;
   const day = new Date(newest.savedAt).toISOString().slice(0, 10);
   return { findings, source: "database", label: `the scan of ${day}` };
 }

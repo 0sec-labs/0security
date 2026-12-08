@@ -64,7 +64,7 @@ export async function recoverAttachedBatchReceipts(
             timedOut: status.timedOut, evidence: unitEvidence({ stored: { findings }, done: { usage: status.usage } }) },
         }),
       };
-      if (settlePinnedBatchReport(ledger, ctx.options.dbPath, { ...report, findings }, receipt) !== "pending") recovered++;
+      if (settlePinnedBatchReport(ledger, ctx.options.dbPath, { ...report, findings }, receipt, scan.folder) !== "pending") recovered++;
     } catch { /* A missing or mismatched receipt never releases the reservation. */ }
   }
   if (recovered) ctx.deps.err(`Recovered ${recovered} attached batch receipt${recovered === 1 ? "" : "s"} without another model request.`);
