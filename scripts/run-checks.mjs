@@ -61,6 +61,7 @@ export const GROUPS = {
     "pnpm test:public-source-export",
     "pnpm test:dev-engine",
     "node --test scripts/cli-process-smoke.test.mjs",
+    "node --test scripts/runtime-e2e/fake-providers.test.mjs",
     "node --test scripts/sonar-to-sarif.test.mjs",
     "node --test scripts/docker-telemetry-embed.test.mjs",
     "pnpm test:docs-pointers",
