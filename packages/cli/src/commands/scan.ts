@@ -43,6 +43,8 @@ import { loadSuppressions } from "../committed-suppressions-load.js";
 import { loadScope, loadSteering, type Steering } from "../scan-steering.js";
 import { applyTierSettings, loadTierMap, repoIdentifier, resolveTier, settingsSentence, tierSentence, type ResolvedTier } from "../scan-tiers.js";
 import { knownIn, leadsToFindings, loadKnown, type KnownSet } from "../scan-known.js";
+import { codexInstalled, modelUsable } from "../scan-no-model.js";
+import { noModelAndNoConsole, runNoModel } from "./scan-no-model.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyPocImage } from "../executed-poc-image.js";
 import { loadSettings } from "../state/settings.js";
@@ -122,6 +124,10 @@ export interface ScanDeps {
   writeBytes(path: string, bytes: Uint8Array): void;
   /** The findings stored under a thread id, as the shared report type, from the engine the thread ran on. */
   loadReport(client: ConsoleClient, threadId: string): Promise<ScanReport>;
+  /** True when a model can be reached from this process (environment and saved connections only, no network). Optional: without it the scan always starts a console. */
+  modelUsable?(options: { provider?: string | undefined; model?: string | undefined }): Promise<boolean>;
+  /** True when the Codex CLI is installed, so `codex login` is a way in. Only asked when no model is connected. */
+  codexInstalled?(): Promise<boolean>;
   /** Start a headless console for this scan; returns how to stop it. Used only when none is running. */
   startConsole(dbPath?: string): Promise<(() => void) & { failure?: () => string | undefined }>;
   /** What `git status` lists in the folder, or undefined when it is not a git work tree. A scan must leave it as it found it. */
@@ -162,6 +168,8 @@ export const defaultScanDeps: ScanDeps = {
   saveTargetFindings: (jsonl, dbPath) => { const path = resolveOsecDbPath(dbPath); assertLocalEngineAvailable(dbPath); return importSarif({ sarifJson: jsonl, dbPath: path, tool: "Nuclei" }); },
   saveBusinessContext: saveBusinessContextLabels,
   startConsole: startHeadlessConsole,
+  modelUsable: options => modelUsable(options),
+  codexInstalled,
   saveScope: saveScopeLabels,
   scopeHint: interactiveScopeHint,
   open: options => openConsole(options),
@@ -271,7 +279,6 @@ export function resolveSkillId(skill: string): string {
 }
 
 function validate(target: string | undefined, options: ScanOptions): void {
-  if (options.provider && !options.model) throw new UsageError("--provider requires an explicit --model.");
   const fallbackProblem = refusalFallbackProblem(options);
   if (fallbackProblem) throw new UsageError(fallbackProblem);
   if (options.plan) {
@@ -331,7 +338,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.failOn !== undefined && !(SEVERITIES as readonly string[]).includes(options.failOn)) throw new UsageError(`--fail-on must be one of: ${SEVERITIES.join(", ")}.`);
 }
 
-const NO_CONSOLE = /No console running/;
+export const NO_CONSOLE = /No console running/;
 
 /** The engine to run on: the one the options name or that is already running, else a headless one started for this scan. */
 export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanDeps, "open" | "err" | "sleep" | "startConsole">): Promise<{ client: ConsoleClient; stop?: () => void }> {
@@ -811,7 +818,7 @@ async function runPrePassFor(deps: ScanDeps, folder: string, options: ScanOption
 }
 
 /** A tier that runs the pattern scanners only: no console, no model. The leads become findings that say so. */
-async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string): Promise<void> {
+export async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, deps: ScanDeps, scope: string[] | undefined, extras: Partial<ScanOutcome>, startedAt: string, noModel = false): Promise<number | undefined> {
   const skipped: PrePassSkip[] = []; let prePass = await runPrePassFor(deps, resolved.folder, options, skipped);
   if (prePass && scope) {
     const inScope = new Set(scope);
@@ -820,16 +827,20 @@ async function runPrePassOnly(resolved: ResolvedTarget, options: ScanOptions, de
   }
   const budget = Number(options.budget);
   const base = { target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget, budgetExhausted: false, ...(options.allowPartial ? { allowPartial: true } : {}) };
+  // With no model connected and no scanner either there is nothing to report: the caller says how to connect a model.
+  if (noModel && !prePass) return undefined;
   // With no scanner at all nothing was reviewed: that is a failure, not a clean result.
   const outcome: ScanOutcome = prePass
-    ? { ...base, failed: false, prepassTools: prePass.tools, summary: `Pre-pass only (${extras.tier?.name ?? "tier"}): ${prePass.tools.join(", ")} reported ${prePass.total} hit${prePass.total === 1 ? "" : "s"}. No model reviewed the code.`, ...extras }
+    ? { ...base, failed: false, prepassTools: prePass.tools, summary: `${noModel ? "Pre-pass leads, not verified" : `Pre-pass only (${extras.tier?.name ?? "tier"})`}: ${prePass.tools.join(", ")} reported ${prePass.total} hit${prePass.total === 1 ? "" : "s"}. No model reviewed the code.`, ...extras }
     : { ...base, failed: true, error: prepassFailureMessage(extras.tier?.name ?? "", skipped), ...extras };
   const findings = prePass ? leadsToFindings(prePass.leads, deps.now()) : [];
   await writeReport(outcome, findings, { ...emptyStoredReport(startedAt), findings }, "0-scan-prepass", options, deps);
   noteKnown(outcome, findings, deps);
-  deps.err(prePass ? `${findings.length} pre-pass finding${findings.length === 1 ? "" : "s"}, not reviewed by a model` : outcome.error!);
+  deps.err(prePass ? `${findings.length} pre-pass ${noModel ? "lead" : "finding"}${findings.length === 1 ? "" : "s"}, not ${noModel ? "verified" : "reviewed"} by a model` : outcome.error!);
+  if (noModel) return findings.length;
   const code = scanExitCode(outcome, findings, options.failOn as typeof SEVERITIES[number] | undefined);
   if (code !== 0) process.exitCode = code;
+  return undefined;
 }
 
 /** Flags that only make sense for a folder or repository scan; a target scan refuses them rather than ignore them. */
@@ -982,6 +993,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err, matcherFlags(options))) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
+    // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
+    if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     batched = await planBatchedScan({
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
@@ -1126,7 +1139,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--poc-image <image>", "Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman")
     .option("--skill <id>", "Skill that holds the scan method", "scan")
     .option("--model <model>", `Model for the scan thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
-    .option("--provider <id>", "Explicit model provider for this scan (use with --model)")
+    .option("--provider <id>", "Explicit model provider for this scan (its default model unless --model is given)")
     .option("--fallback-model <model>", "Opt in: re-run the batches the model provider refused, once, on this model (provider:model, split at the first colon, or a bare model on the scan's provider). The provider needs credentials configured. Spends only the remaining --budget")
     .option("--rerun-refused", "Opt in: re-run the refused batches, once, on the first entry of ZERO_LLM_FALLBACK, within the remaining --budget. Without this or --fallback-model, 0 never switches models")
     .option("--reasoning <effort>", "Reasoning effort for a model that supports it")

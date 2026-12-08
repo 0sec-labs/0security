@@ -51,8 +51,16 @@
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh | bash
-export OPENAI_API_KEY="your-api-key"
 ```
+
+Connect a model, either way:
+
+```bash
+export ANTHROPIC_API_KEY="your-api-key"   # or OPENAI_API_KEY, or another provider's key
+0security models connect                  # lists providers; or run 0security and use Settings → Models
+```
+
+Signed in to ChatGPT through the Codex CLI? `codex login` works too ([models](https://docs.0.security/models/)). With no model connected, `scan` returns the free pattern-scanner leads, marked as not verified, and tells you how to connect one.
 
 Then pick one:
 

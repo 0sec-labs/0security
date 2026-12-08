@@ -79,10 +79,3 @@ export async function connectConsoleMcp(workspaceRoot: string, env: NodeJS.Proce
     skipZeroverse(error); return connectMcpServers([]);
   }
 }
-
-/** Shared interpreter/environment for direct local CLI commands; MCP overrides do not affect it. */
-export function localZeroverseRuntime(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): { pythonPath: string; cwd: string; env: Record<string, string> } | undefined {
-  const config = consoleMcpConfig(workspaceRoot, { ...env, ZERO_MCP: undefined, ZERO_0VERSE_MCP: undefined })[0];
-  if (!config || "url" in config) return undefined;
-  return { pythonPath: config.command, cwd: config.cwd!, env: config.env! };
-}

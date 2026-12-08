@@ -61,6 +61,7 @@ jobs:
       deps: ${{ steps.diff.outputs.deps }}
       rust: ${{ steps.diff.outputs.rust }}
       netns: ${{ steps.diff.outputs.netns }}
+      windows: ${{ steps.diff.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -578,9 +579,44 @@ jobs:
           ZERO_NETNS_LIVE_DISPOSABLE: "1"
         run: bash scripts/ci-netns-live.sh
 
+  windows-sandbox-live:
+    name: live windows sandbox
+    # Runs the real Windows sandbox script (powershell.exe + Win32 Job Object) on a
+    # Windows runner. Path-gated like netns-live; always runs on tags. Actions pinned by SHA.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.windows == 'true')) }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Run the Windows sandbox unit tests
+        run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/windows-sandbox.test.ts
+        env:
+          ZERO_CHATGPT_ACCESS_TOKEN: ""
+          ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+          ZERO_CHATGPT_ACCOUNT_ID: ""
+          ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+          OPENAI_API_KEY: ""
+          OPENROUTER_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          QWEN_API_KEY: ""
+          DEEPSEEK_API_KEY: ""
+          AZURE_OPENAI_API_KEY: ""
+          KIMI_API_KEY: ""
+
   verify:
     name: verify
-    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, netns-live]
+    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, netns-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

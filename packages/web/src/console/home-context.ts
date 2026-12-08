@@ -90,9 +90,9 @@ export function homeSuggestions(
     {
       icon: "code",
       label: "Whitebox pentest",
-      hint: "Choose a source repository",
+      hint: "Choose a repository or folder",
       prompt:
-        "Help me start a whitebox pentest. First ask me to choose the source repository or folder.",
+        "Help me start a whitebox pentest. First ask me to choose the repository or folder.",
     },
     {
       icon: "shield",

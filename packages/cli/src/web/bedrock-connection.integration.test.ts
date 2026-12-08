@@ -9,7 +9,7 @@ import { reloadSettings } from "../state/settings-store.js";
 vi.mock("../state/model-catalog-sync.js", async original => ({ ...await original<typeof import("../state/model-catalog-sync.js")>(), syncModelCatalog: async () => null }));
 let home: string;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "0-bedrock-ui-")); vi.stubEnv("HOME", home); vi.stubEnv("ZERO_HOME", join(home, ".0"));
+  home = mkdtempSync(join(tmpdir(), "0-bedrock-ui-")); vi.stubEnv("HOME", home);
   for (const info of PROVIDERS) for (const key of info.envVars) vi.stubEnv(key, undefined);
   for (const key of ["BEDROCK_BASE_URL", "ZERO_BEDROCK_MODEL", "ZERO_MODEL", "ZERO_SELECTED_PROVIDER", "ZERO_FORCE_PROVIDER", "ZERO_WORKBENCH_PROVIDER_PROXY", "ZERO_WORKBENCH_PROVIDER_PROXY_TOKEN"]) vi.stubEnv(key, undefined);
   vi.stubEnv("ZERO_SUPPRESS_PROVIDER_STARTUP_LOG", "1"); vi.stubEnv("ZERO_LLM_FALLBACK", "");

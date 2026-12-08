@@ -3,7 +3,7 @@ export type BrowsableSkill = { id: string; name: string; description: string; sc
 
 export const YOURS = "Your skills";
 const OTHER = "Other";
-const CATEGORY_ORDER = ["Web", "Injection", "Identity", "LLM", "Native & crypto", "Code review", "Supply chain", "Reporting", "Development"];
+const CATEGORY_ORDER = ["Web", "Injection", "Identity", "LLM", "Native & crypto", "Code review", "Supply chain", "Infrastructure", "Reporting", "Development"];
 const FALLBACK = "Reusable instructions for the agent.";
 const MAX_SUMMARY = 90;
 

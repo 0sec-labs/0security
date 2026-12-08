@@ -1046,14 +1046,6 @@ pub(super) trait TaintLanguageAdapter<CF> {
         return_taint: &mut Option<String>,
     );
 
-    /// Evaluate whether `expr` is tainted. Returns `(description, line)` or `None`.
-    #[allow(dead_code)]
-    fn expression_taint(
-        expr: Node<'_>,
-        ctx: &AnalysisContext<'_, CF>,
-        state: &TaintState,
-    ) -> Option<(String, usize)>;
-
     /// Seed taint state from function parameters that match source matchers.
     fn seed_params(func_node: Node<'_>, ctx: &AnalysisContext<'_, CF>, state: &mut TaintState);
 

@@ -14,7 +14,7 @@ export const WORKSPACE_DESTINATIONS = [
 ] as const;
 
 /**
- * The sidebar: "New thread" (an action, not a route) followed by these five destinations, in this order. There is no More menu.
+ * The sidebar: "New thread" (an action, not a route) followed by these four destinations, in this order. There is no More menu.
  * Sentinels are their own sidebar section below these (header, "+" and one row per Sentinel); automations live inside a Sentinel.
  * Skills is active on /skills* (installed, browse, catalog detail); Extensions on /extensions.
  */
@@ -76,7 +76,6 @@ export const PAGE_ROUTES: readonly { readonly path: string; readonly variant: Pa
   { path: "/sentinels/:sentinelId", variant: "list" },
   { path: "/skills", variant: "list" },
   { path: "/skills/catalog/:id", variant: "list" },
-  { path: "/memory", variant: "list" },
   { path: "/computers", variant: "list" },
   { path: "/extensions", variant: "list" },
   { path: "/findings", variant: "full" },

@@ -2488,7 +2488,8 @@ Options:
   --skill <id>                 Skill that holds the scan method (default: "scan")
   --model <model>              Model for the scan thread (default: gpt-6-luna; ZERO_MODEL or a
                                pinned provider's default when set)
-  --provider <id>              Explicit model provider for this scan (use with --model)
+  --provider <id>              Explicit model provider for this scan (its default model unless
+                               --model is given)
   --fallback-model <model>     Opt in: re-run the batches the model provider refused, once, on this
                                model (provider:model, split at the first colon, or a bare model on
                                the scan's provider). The provider needs credentials configured.

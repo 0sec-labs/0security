@@ -3,7 +3,7 @@
 //   owasp  OWASP Benchmark Java v1.2beta (2,740 cases): expectedresults CSV, scored per category by score.mjs
 //   hard   our frozen hard fixtures (scripts/bench/code-index-hard): strict matcher from scripts/bench/match.mjs
 //   apps   known-vulnerable apps: DVNA, NodeGoat, VAmPI (keys in scripts/bench/real-apps) and Juice Shop (derived key)
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -134,5 +134,4 @@ export function stageApp(key) {
   return { root, folder, stats };
 }
 
-export const listDir = (d) => (existsSync(d) ? readdirSync(d) : []);
 export { writeFileSync };

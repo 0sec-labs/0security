@@ -201,14 +201,6 @@ impl PrPolicyDecision {
             Self::Fail => 1,
         }
     }
-
-    pub fn github_check_conclusion(self) -> &'static str {
-        match self {
-            Self::Pass => "success",
-            Self::Neutral => "neutral",
-            Self::Fail => "failure",
-        }
-    }
 }
 
 impl std::fmt::Display for PrPolicyDecision {

@@ -16,7 +16,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps rust netns"
+KEYS="code engine docs docker deps rust netns windows"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -30,7 +30,7 @@ while IFS= read -r f; do
     .github/workflows/main.yml|scripts/ci-changed.sh) all ;;
   esac
   case "$f" in
-    docs/*|*.md|company-brain/*|LICENSE*) ;;                       # docs only: no test group
+    docs/*|*.md|LICENSE*) ;;                       # docs only: no test group
     packages/foxguard/*) ;;                                        # Rust only: the rust group, not the TypeScript groups
     packages/web/*) code=true ;;                                   # dashboard: engine suite cannot see it
     *) code=true; engine=true ;;                                   # engine, cli, root, scripts, workflows: everything
@@ -44,7 +44,7 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/foxguard/*) docker=true ;;  # the image builds Foxguard from source
-    deploy/docker/*|scripts/docker/*|scripts/smoke-server-mode.mjs|deploy/compose/*|packages/cli/src/web/server-mode*|packages/cli/src/web/dashboard-http.ts|packages/cli/src/commands/dashboard.ts) docker=true ;;
+    deploy/docker/*|scripts/smoke-server-mode.mjs|deploy/compose/*|packages/cli/src/web/server-mode*|packages/cli/src/web/dashboard-http.ts|packages/cli/src/commands/dashboard.ts) docker=true ;;
   esac
   case "$f" in
     packages/foxguard/*|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;
@@ -52,6 +52,9 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/engine/src/sandbox/*|packages/engine/src/plugins/extensions/*|scripts/ci-netns-live.sh) netns=true ;;
+  esac
+  case "$f" in
+    packages/engine/src/sandbox/windows.ts|packages/engine/src/sandbox/backend.ts|packages/engine/src/sandbox/policy.ts|packages/engine/src/plugins/extensions/__tests__/windows-sandbox.test.ts|packages/engine/src/sandbox/__tests__/*) windows=true ;;
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;

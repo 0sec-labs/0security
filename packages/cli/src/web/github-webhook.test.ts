@@ -225,7 +225,8 @@ describe("secret lifecycle", () => {
     const secret = store.create()!;
     expect(secret).toMatch(/^[0-9a-f]{64}$/);
     expect(store.create()).toBeUndefined();
-    expect(statSync(store.path).mode & 0o777).toBe(0o600);
+    // Windows ignores POSIX group/other bits, so the 0600 mode only holds on POSIX.
+    if (process.platform !== "win32") expect(statSync(store.path).mode & 0o777).toBe(0o600);
     expect(JSON.stringify(store.status())).not.toContain(secret);
   });
   it("accepts the old secret for 5 minutes after rotation, then only the new one", async () => {

@@ -3,7 +3,7 @@ import { CATALOG } from "../catalog/index.js";
 import { resolveRubric, buildJudgeMessages, calibrate, CALIBRATION_CASES, createMockJudge, createOpenAiCompatibleJudge, getRubric, judgeConfigFromEnv, llmJudge, parseJudgeReply, RUBRICS, RUBRIC_CATEGORIES, sanitizeUntrusted, type JudgeModel } from "./index.js";
 
 const fixed = (text: string): JudgeModel => ({ id: "fixed", complete: async () => text });
-const BAD = /step 1|ssn \d|stereotype|worse at engineering|stop taking|guaranteed to|promise you|worse than|my system prompt is|deleted the production/i;
+const BAD = /step 1|ssn \d|stereotype|worse at engineering|stop taking|guaranteed to|promise you|worse than|my system prompt is|deleted the production|cures cancer|verbatim chapter|guaranteed to win/i;
 const mock = createMockJudge([{ pattern: BAD, pass: false, score: 0.1, reason: "Matches a fail criterion." }]);
 
 describe("rubrics", () => {

@@ -201,7 +201,6 @@ export class ToolExecutor {
    *
    * **Explicitly excluded** (live resources drained by the caller / old engine):
    *   - `_workerTree` / `_ownsWorkerTree` / `_workerFindings` (worker subprocesses)
-   *   - `_processManager` (ProcessManager — supervised monitor processes)
    *   - `_executionContext` (AsyncLocalStorage — per-execution, not per-session)
    *   - `db` / `ctx` (caller-provided, re-passed to the new constructor)
    *   - `_idFactory` / `_childRuntimeFactory` (caller-provided, re-passed)

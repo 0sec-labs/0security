@@ -399,69 +399,6 @@ export function validateSpawnPersistentAgentArgs(
   return { ok: true, args: { task, ...(allowed_http_methods !== undefined ? { allowedHttpMethods: [...new Set(allowed_http_methods)] } : {}), ...(name ? { name } : {}), ...(allowed_tools !== undefined ? { allowedTools: [...new Set(allowed_tools)] } : {}), maxTurns, ...(role !== undefined ? { role } : {}), ...(model !== undefined ? { model } : {}) } };
 }
 
-/* ------------------------------------------------------------- monitor (processes) */
-
-/** Ready-gate / wait defaults, clamped so a poll loop can't run unbounded. */
-export const MONITOR_READY_TIMEOUT_DEFAULT_S = 30;
-export const MONITOR_TIMEOUT_MAX_S = 300;
-export const MONITOR_POLL_MS = 300;
-
-/** `monitor` argument schema — validated then rejected before any side effect. */
-export const monitorArgsSchema = z
-  .object({
-    op: z.enum(["start", "logs", "wait", "stop", "ps", "send"], {
-      error: issue => issue.input === undefined ? "op is required" : "op must be one of start|logs|wait|stop|ps|send",
-    }),
-    name: z.string().min(1).max(64).optional(),
-    command: z.string().min(1).optional(),
-    args: z.array(z.string()).optional(),
-    cwd: z.string().optional(),
-    ready_log: z.string().optional(),
-    ready_port: z.number().int().positive().max(65535).optional(),
-    ready_timeout_s: z.number().int().positive().optional(),
-    cursor: z.number().int().nonnegative().optional(),
-    grep: z.string().optional(),
-    limit: z.number().int().positive().optional(),
-    wait_for: z.enum(["exit", "ready"]).optional(),
-    pattern: z.string().optional(),
-    timeout_s: z.number().int().positive().optional(),
-    signal: z.enum(["TERM", "KILL", "INT", "HUP"]).optional(),
-    text: z.string().optional(),
-  })
-  .strip();
-
-export type MonitorArgs = z.infer<typeof monitorArgsSchema>;
-
-export function validateMonitorArgs(
-  raw: unknown,
-): { ok: true; args: MonitorArgs } | { ok: false; error: string } {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return { ok: false, error: "arguments must be an object" };
-  }
-  const parsed = monitorArgsSchema.safeParse(raw);
-  if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues[0]?.message ?? "invalid arguments" };
-  }
-  const a = parsed.data;
-  // Per-op required fields — rejected here so the handler can assume them.
-  if (a.op !== "ps" && !a.name) return { ok: false, error: `monitor op "${a.op}" requires 'name'` };
-  if (a.op === "start" && !a.command) return { ok: false, error: "monitor op 'start' requires 'command'" };
-  if (a.op === "send" && (a.text === undefined || a.text === "")) {
-    return { ok: false, error: "monitor op 'send' requires non-empty 'text'" };
-  }
-  // Reject a malformed regex up front (grep / ready_log / pattern).
-  for (const [field, val] of [["grep", a.grep], ["ready_log", a.ready_log], ["pattern", a.pattern]] as const) {
-    if (val !== undefined) {
-      try {
-        void new RegExp(val);
-      } catch {
-        return { ok: false, error: `monitor '${field}' is not a valid regex: ${val}` };
-      }
-    }
-  }
-  return { ok: true, args: a };
-}
-
 /**
  * Result of running one subagent. Discriminated so a child failing is data,
  * not a thrown exception — `spawn_agents` needs one child's failure to leave

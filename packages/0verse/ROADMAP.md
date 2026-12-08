@@ -34,7 +34,7 @@ Architecture per [docs/DESIGN-NOTES.md](docs/DESIGN-NOTES.md): deterministic sch
 - [x] **Open oracles** (reimplemented from prior *concepts*, not code): differential crash oracle (target crashes / control clean); **canary-marker capability oracle** + 5 false-confirm guards; dedup vs **public** CVE/GHSA/OSV (`stage:poc`, `oracle`)
 - [x] **PoV emitter**: crashing stdin/argv + crash class via pwntools (`stage:poc`)
 - [x] **Report**: markdown + SARIF + JSON finding with embedded PoV; NDJSON streaming headless contract (`stage:report`)
-- [x] Green on a corpus of known-vuln binaries; CI gate on PoV reproduction (`benchmark`) — cmdi + overflow + heap_overflow all confirmed end-to-end (3/3); Docker `benchmark-gate` workflow + `make benchmark`; angr proof in `benchmarks/angr_proof.py`
+- [x] Green on a corpus of known-vuln binaries; PoV-reproduction gate (`benchmarks/run.sh`) — cmdi + overflow + heap_overflow all confirmed end-to-end (3/3); `make benchmark` (Docker; not a CI job); angr proof in `benchmarks/angr_proof.py`
 
 ## M2 — Fuzzing backbone + harness synthesis (Atlantis orchestration patterns)
 Traditional fuzzing is the floor; LLM is a selective multiplier gated behind cheap signals.
@@ -70,7 +70,7 @@ live-proven or operational.
   and its controlled evidence remain in-tree, but no live-proven or operational
   worker lane is claimed. WinAFL discovery and further Windows execution work are
   **parked**. The lane degrades honestly and never fakes a crash
-  (`benchmarks/m3_pe_proof.py`, `benchmarks/windows_oracle/`)
+  (`benchmarks/m3_pe_proof.py`, `src/zeroverse/windows_oracle.py`)
 - [x] **ARM64 / ARMv7 support** (#19) (`arch:arm`) — arch-aware `Abi` (AAPCS64 X0–X7 /
   AAPCS32 R0–R3) keyed off the Ghidra processor; the high-P-Code SSA slice +
   pointer-taint summaries carry over unchanged. **Full pipeline proven on AArch64

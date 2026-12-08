@@ -2,7 +2,7 @@ id: cloud-iac-review
 name: "Cloud and IaC Posture Review"
 description: "Review infrastructure-as-code and cloud configuration files for misconfigurations: public storage, over-broad IAM, open security groups, missing encryption and logging, exposed secrets. Read-only; pairs with entra-id for Microsoft tenants."
 summary: "Review infrastructure-as-code for public storage, broad IAM and open ports."
-category: "Code review"
+category: "Infrastructure"
 version: 1
 applicable_roles:
   - attack

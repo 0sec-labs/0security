@@ -14,6 +14,10 @@ import { detectSandbox, planSandbox, sandboxMode, whichIn, withLimits, type Dete
 import { parseSandboxDecl, resolveDeclaredPath, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "../../../sandbox/policy.js";
 import { seatbeltArgs, seatbeltProfile } from "../../../sandbox/seatbelt.js";
 
+// These suites assert POSIX paths (/usr/bin, /bin/sh) and Seatbelt/bwrap argument layouts that
+// only exist on POSIX hosts. They run unchanged on macOS and Linux.
+const posixOnly = process.platform === "win32" ? describe.skip : describe;
+
 const run = promisify(execFile);
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sbx-test-")));
 const ext = path.join(tmp, "ext"); const scratch = path.join(tmp, "scratch"); const outside = path.join(tmp, "outside");
@@ -73,7 +77,7 @@ describe("path resolution", () => {
   });
 });
 
-describe("Seatbelt profile", () => {
+posixOnly("Seatbelt profile", () => {
   it("has no network rule when the network is off, and no home access", () => {
     const { profile, params } = seatbeltProfile(policy());
     expect(profile).toContain("(deny default)");
@@ -109,7 +113,7 @@ describe("Seatbelt profile", () => {
   });
 });
 
-describe("bubblewrap arguments", () => {
+posixOnly("bubblewrap arguments", () => {
   const layout = (links: Record<string, string>, dirs: string[]): HostLayout => ({ kind: p => (p in links ? "symlink" : dirs.includes(p) ? "dir" : null), readlink: p => links[p] ?? null });
   const merged = layout({ "/bin": "usr/bin", "/sbin": "usr/sbin", "/lib": "usr/lib", "/lib64": "usr/lib64" }, ["/usr", "/usr/lib", "/usr/lib64", "/usr/bin/bash", "/etc/ssl", "/etc/ld.so.cache", "/etc/resolv.conf"]);
   const args = (p: ResolvedSandbox, cwd = ext) => bwrapArgs(p, { cwd, layout: merged });
@@ -143,7 +147,7 @@ describe("bubblewrap arguments", () => {
   it("starts in the given folder", () => { const a = args(policy(), scratch); expect(a.slice(a.indexOf("--chdir"), a.indexOf("--chdir") + 2)).toEqual(["--chdir", scratch]); });
 });
 
-describe("mode and backend selection", () => {
+posixOnly("mode and backend selection", () => {
   const none: SandboxStatus = { platform: "linux", seatbelt: { present: false, detail: "" }, bwrap: { present: false, detail: "bwrap not found in PATH" }, docker: { present: false, detail: "" }, backend: null, reason: "bwrap not found in PATH" };
   const req = (d: SandboxDecl | null) => ({ decl: d, extensionDir: ext, workspace: null, argv: ["/bin/sh", path.join(ext, "scripts", "x.sh")], interpreters: ["sh"], env: { PATH: "/usr/bin:/bin" }, cwd: tmp, label: "script x of extension demo" });
   it("parses ZERO_SANDBOX", () => {
@@ -302,7 +306,7 @@ describe.skipIf(!linuxReal)("real Linux bubblewrap programs allowlist (needs bwr
   });
 });
 
-describe("per-binary program allowlist and host filtering", () => {
+posixOnly("per-binary program allowlist and host filtering", () => {
   const ok: SandboxStatus = { platform: "linux", seatbelt: { present: false, detail: "" }, bwrap: { present: true, path: "/usr/bin/bwrap", usable: true, detail: "works" }, docker: { present: false, detail: "" }, backend: "bwrap", reason: "" };
   const noOs: SandboxStatus = { ...ok, backend: null, bwrap: { present: false, detail: "none" }, reason: "none" };
   const bin = path.join(tmp, "bin");

@@ -14,7 +14,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 
 | Task | Commands | Guide |
 | --- | --- | --- |
-| Scan code | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
+| Scan a repository | [scan](#scan) · [threat-model](#threat-model) · [ci init](#ci-init) | [Findings](/findings/), [Threat model and policies](/threat-model-and-policy/) |
 | Audit dependencies | [sbom](#sbom) · [sbom check](#sbom-check) · [sbom licenses](#sbom-licenses) | [Dependency audit](/dependency-audit/) |
 | Check AI apps and agent files | [probe](#probe) · [redteam](#redteam) · [redteam attack](#redteam-attack) · [eval](#eval) · [sbom agent-config](#sbom-agent-config) · [sbom scan-models](#sbom-scan-models) | [AI security](/ai-security/) |
 | Review, fix and prove findings | [findings](#findings) · [findings update](#findings-update) · [findings fix](#findings-fix) · [evidence](#evidence) · [threads](#threads) | [Findings](/findings/), [Threads](/threads/) |
@@ -215,7 +215,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--poc-image <image>` | — | Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman |
 | `--skill <id>` | `scan` | Skill that holds the scan method |
 | `--model <model>` | — | Model for the scan thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
-| `--provider <id>` | — | Explicit model provider for this scan (use with --model) |
+| `--provider <id>` | — | Explicit model provider for this scan (its default model unless --model is given) |
 | `--fallback-model <model>` | — | Opt in: re-run the batches the model provider refused, once, on this model (provider:model, split at the first colon, or a bare model on the scan's provider). The provider needs credentials configured. Spends only the remaining --budget |
 | `--rerun-refused` | — | Opt in: re-run the refused batches, once, on the first entry of ZERO_LLM_FALLBACK, within the remaining --budget. Without this or --fallback-model, 0 never switches models |
 | `--reasoning <effort>` | — | Reasoning effort for a model that supports it |

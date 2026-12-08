@@ -31,7 +31,7 @@ printf '<html><body>stale checkout dashboard</body></html>' > "$smoke_dir/packag
 (
   cd "$smoke_dir"
   ./0 --version
-  ./0 --help | grep -q "A security agent for your code"
+  ./0 --help | grep -q "AI security agents for code, dependencies"
   # Run the dashboard from the same empty directory. This must use the
   # manifest embedded by bun-compile, not workspace assets.
   ./0 --db-path dashboard.db --port 48123 --no-open --ready-json > dashboard.log 2>&1 &
@@ -42,7 +42,7 @@ dashboard_pid="$(cat "$smoke_dir/dashboard.pid")"
   cd "$smoke_dir"
   node --input-type=module -e '
     import { readFileSync } from "node:fs";
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + 30_000; // a cold Windows runner scans a fresh 100 MB executable before it runs
     while (Date.now() < deadline) {
       try {
         if (readFileSync("dashboard.log", "utf8").includes("ZERO_DASHBOARD_READY")) process.exit(0);
@@ -50,7 +50,13 @@ dashboard_pid="$(cat "$smoke_dir/dashboard.pid")"
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     throw new Error(`Dashboard did not become ready:\n${readFileSync("dashboard.log", "utf8")}`);
-  '
+  ' || {
+    # Say what the process was doing: an empty log with a live process is a slow or hung start, not a crash.
+    echo "--- dashboard.log ($(wc -c < dashboard.log) bytes)"; cat dashboard.log
+    echo "--- dashboard pid $dashboard_pid alive: $(kill -0 "$dashboard_pid" 2>/dev/null && echo yes || echo no)"
+    { tasklist //FI "IMAGENAME eq 0*" 2>/dev/null || ps -ef 2>/dev/null | grep -F "/0" | head; } | head -20
+    exit 1
+  }
   node --input-type=module -e '
     const response = await fetch("http://127.0.0.1:48123/findings");
     const html = await response.text();

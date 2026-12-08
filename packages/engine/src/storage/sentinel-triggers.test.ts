@@ -67,6 +67,25 @@ describe("Sentinel triggers", () => {
     expect(store.updateTrigger(t.id, { enabled: true }, 2, NOW).enabled).toBe(true);
     store.close();
   });
+
+  it("create/update round-trip keeps deploymentStatus", () => {
+    const store = new SentinelStore(":memory:");
+    const s = store.create({ name: "Deploy" });
+    const created = store.createTrigger(s.id, {
+      automationId: "wf1",
+      kind: "deployment-status",
+      deploymentStatus: { repo: "acme/app", environment: "production", states: ["success"] },
+      enabled: true,
+    }, NOW);
+    expect(created.deploymentStatus).toMatchObject({ repo: "acme/app", environment: "production", states: ["success"] });
+    const updated = store.updateTrigger(created.id, {
+      deploymentStatus: { repo: "acme/app", environment: "staging", states: ["failure", "error"] },
+    }, created.version, NOW);
+    expect(updated.enabled).toBe(false);
+    expect(updated.deploymentStatus).toMatchObject({ repo: "acme/app", environment: "staging", states: ["failure", "error"] });
+    expect(store.getTrigger(created.id)?.deploymentStatus).toMatchObject({ repo: "acme/app", environment: "staging", states: ["failure", "error"] });
+    store.close();
+  });
 });
 
 describe("Sentinel review gate, ledger and ownership", () => {

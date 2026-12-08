@@ -2,7 +2,7 @@ id: iac-review
 name: "Review infrastructure as code for what rule scanners cannot see"
 description: "Experimental until it beats the generic scan on the planted-bug benchmark. Review Terraform, CloudFormation, Bicep or ARM, Kubernetes manifests and Helm output, Dockerfiles, docker-compose files and GitHub Actions workflows for flaws that need reasoning across resources: IAM policies that look scoped but allow escalation, networks exposed through a route or a referenced group, secrets in variables and state, unpinned images and actions, workflows that run untrusted pull request code with secrets, and Kubernetes settings that give a pod the node. Use when asked to review infrastructure code, a cluster manifest, a Dockerfile or a CI workflow."
 summary: "Experimental: trace IAM, network and CI trust across IaC, with the exploit for each."
-category: "Code review"
+category: "Infrastructure"
 version: 1
 applicable_roles:
   - attack

@@ -65,12 +65,6 @@ export function relativeUntil(iso: string | undefined, now: number): string {
   return `in ${Math.floor(hours / 24)}d`;
 }
 
-export function executionDurationMs(execution: Pick<ExecutionSummary, "createdAt" | "updatedAt">): number | null {
-  const start = new Date(execution.createdAt).getTime();
-  const end = new Date(execution.updatedAt).getTime();
-  return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
-}
-
 export function formatDuration(ms: number | null): string {
   if (ms === null) return "-";
   const seconds = Math.round(ms / 1000);
@@ -140,14 +134,6 @@ export function duplicateName(name: string, existing: readonly string[] = []): s
   let candidate = `${stem} copy`;
   for (let index = 2; taken.has(candidate.toLowerCase()); index += 1) candidate = `${stem} copy ${index}`;
   return candidate.length > 160 ? candidate.slice(-160) : candidate;
-}
-
-/** Plain wording for a failed run's raw error. Anything unrecognised is passed through. */
-export function executionErrorText(error: string): string {
-  const missing = /ENOENT[^']*'([^']+)'/.exec(error);
-  if (missing) return `The folder "${missing[1]}" was not found on this computer.`;
-  if (/EACCES/.test(error)) return "This computer cannot read the folder. Check its permissions.";
-  return error;
 }
 
 /** Inline validation for the editable header fields. Empty object means valid. */

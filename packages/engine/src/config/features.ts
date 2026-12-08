@@ -27,16 +27,6 @@
  * test. Applying it never overwrites a flag that is already set, so
  * `env ZERO_FEATURE_POV_GATE=0 0 …` alongside the preset gives you a clean
  * single-layer ablation.
- *
- * Enabling layers is only half of a defensible claim; the other half is being
- * able to show which layers ran on a given finding. That is
- * `triage/provenance.ts` (`summarizeTriageProvenance`), which reads the
- * recorded `layerVerdicts` rather than these flags — deliberately, since a
- * finding is usually re-read under a different environment than it was
- * produced in. It also reports which layers emit no telemetry at all
- * (`structured_verify`, `consensus`, `kernel_oracle` — see
- * `UNINSTRUMENTED_LAYERS`), because a layer we cannot observe cannot be part
- * of a moat claim.
  */
 import { parseFlag, type FlagParseOptions } from "./env.js";
 import { FEATURE_PRESETS, resolveFeaturePreset } from "./feature-presets.js";

@@ -6,7 +6,7 @@ import { SentinelStore, type SecurityWorkflowStore } from "@0/engine/storage";
 import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { audit } from "./audit.js";
 import {
-  CHECKS_JQ, RELEASES_JQ, TAGS_JQ, checksFromPoll, isCommitSha, isSafeRef, matchesCheck, matchesRelease, releasesFromPoll, statusContext, statusFor, tagsFromPoll,
+  CHECKS_JQ, RELEASES_JQ, TAGS_JQ, checksFromPoll, isCommitSha, isSafeRef, matchesCheck, matchesDeploymentStatus, matchesRelease, releasesFromPoll, statusContext, statusFor, tagsFromPoll,
   type GithubEvent,
 } from "./sentinel-github-events.js";
 import { runGh } from "../host/gh.js";
@@ -220,7 +220,11 @@ export class SentinelRunner {
 
   /** Enabled release and check triggers this event belongs to. Used only to locate triggers for a webhook delivery. */
   eventTriggers(event: GithubEvent): SentinelTrigger[] {
-    return this.#store.listTriggers().filter(trigger => trigger.enabled && (trigger.kind === "release" ? trigger.release !== undefined && matchesRelease(trigger.release, event) : trigger.kind === "check-completed" && trigger.check !== undefined && matchesCheck(trigger.check, event)));
+    return this.#store.listTriggers().filter(trigger => trigger.enabled && (
+      trigger.kind === "release" ? trigger.release !== undefined && matchesRelease(trigger.release, event)
+        : trigger.kind === "check-completed" ? trigger.check !== undefined && matchesCheck(trigger.check, event)
+        : trigger.kind === "deployment-status" && trigger.deploymentStatus !== undefined && matchesDeploymentStatus(trigger.deploymentStatus, event)
+    ));
   }
 
   /** Starts one release or check trigger for an event a signed webhook delivered. Same gates and idempotency key as polling. */
@@ -344,7 +348,7 @@ export class SentinelRunner {
     const sentinel = this.#store.get(due.sentinelId);
     if (!sentinel) { this.#store.deleteTrigger(due.id); return; }
     const nextFireAt = due.kind === "schedule" && due.schedule ? isoAt(nextSentinelFire(due.schedule, nowMs))
-      : (due.kind === "github-pr" || due.kind === "release" || due.kind === "check-completed" || due.kind === "bitbucket-pr") && sentinelPollMs(due) !== undefined ? isoAt(nowMs + sentinelPollMs(due)!) : null;
+      : (due.kind === "github-pr" || due.kind === "release" || due.kind === "check-completed" || due.kind === "bitbucket-pr" || due.kind === "deployment-status") && sentinelPollMs(due) !== undefined ? isoAt(nowMs + sentinelPollMs(due)!) : null;
     const claimed = this.#store.claimTrigger(due.id, nextFireAt, nowMs);
     if (!claimed?.activeClaim) return;
     const release = (update: Parameters<SentinelStore["releaseTrigger"]>[2]) => this.#store.releaseTrigger(claimed.id, claimed.activeClaim!, update, this.#now());
@@ -357,7 +361,7 @@ export class SentinelRunner {
       if (due.kind === "github-pr") { await this.#pollPullRequests(claimed, sentinel, automation, release, via); return; }
       if (due.kind === "bitbucket-pr") { this.#startBitbucket(claimed, sentinel, automation, release, via, bitbucket); return; }
       if (due.kind === "webhook") { await this.#runSignedWebhook(claimed, sentinel, automation, release, signed); return; }
-      if (due.kind === "release" || due.kind === "check-completed") { await this.#runGithubEvents(claimed, sentinel, automation, release, via, pushed); return; }
+      if (due.kind === "release" || due.kind === "check-completed" || due.kind === "deployment-status") { await this.#runGithubEvents(claimed, sentinel, automation, release, via, pushed); return; }
       if (this.#persistent()) {
         const outcome = await this.#deliverSafely({ sentinel, origin: "schedule", via: "schedule", trigger: { id: due.id, kind: "schedule" }, automation, idempotencyKey: `schedule:${due.id}:${due.nextFireAt ?? nowMs}`, ...(due.nextFireAt ? { scheduledFor: due.nextFireAt } : {}) });
         release(this.#turnRelease(outcome, due.id));
@@ -530,6 +534,7 @@ export class SentinelRunner {
         : tagsFromPoll(config.repo, await run(["api", "--paginate", `repos/${config.repo}/git/matching-refs/tags/${config.tagPrefix}`, "--jq", TAGS_JQ]));
       return found.filter(event => matchesRelease(config, event));
     }
+    if (trigger.kind === "deployment-status") return [];
     const config = trigger.check!;
     const branch = config.branch ?? (await run(["api", `repos/${config.repo}`, "--jq", ".default_branch"])).trim();
     if (!isSafeRef(branch)) throw new Error("The default branch name is not usable.");
@@ -556,7 +561,7 @@ export class SentinelRunner {
     const config = trigger.release ?? trigger.check;
     const results = config?.results ?? "off";
     // `results: comment` asks for the same one comment as `report: comment`.
-    const mode = config?.report && config.report !== "none" ? config.report : resultsComment(results) ? "comment" : "none";
+    const mode = config && "report" in config && config.report !== "none" ? config.report : resultsComment(results) ? "comment" : "none";
     const sarifRef = resultsSarif(results) ? this.#sarifRefFor(event, polled) : undefined;
     let target: SummaryTarget | undefined;
     if (mode === "comment" && event.pr) target = { repo: event.repo, pr: event.pr, headSha: event.sha ?? "", fork: false };
@@ -602,7 +607,7 @@ export class SentinelRunner {
     let events: GithubEvent[];
     if (pushed) {
       // Only what this trigger's own settings accept: a delivery is never trusted to say which trigger it is for.
-      const fits = trigger.release ? matchesRelease(trigger.release, pushed) : trigger.check ? matchesCheck(trigger.check, pushed) : false;
+      const fits = trigger.release ? matchesRelease(trigger.release, pushed) : trigger.check ? matchesCheck(trigger.check, pushed) : trigger.deploymentStatus ? matchesDeploymentStatus(trigger.deploymentStatus, pushed) : false;
       if (!fits) { release({}); return; }
       // A check_run delivery also comes for a fork pull request's CI: its head_branch is whatever the fork named its branch
       // and its pull_requests list is empty. Only a commit GitHub confirms is on the trigger's branch may start a run.
@@ -639,7 +644,7 @@ export class SentinelRunner {
       const remember = () => { if (trigger.cursor) seen[event.key] = event.sha ?? "seen"; };
       if (this.#persistent()) {
         const outcome = await this.#deliverSafely({
-          sentinel, origin: "github", via, trigger: { id: trigger.id, kind: trigger.kind as "release" | "check-completed" }, automation, event: event.fields, idempotencyKey,
+          sentinel, origin: "github", via, trigger: { id: trigger.id, kind: trigger.kind as "release" | "check-completed" | "deployment-status" }, automation, event: event.fields, idempotencyKey,
           ...(target ? { comment: target } : {}),
         });
         const update = this.#turnRelease(outcome, trigger.id);
@@ -651,7 +656,7 @@ export class SentinelRunner {
         continue;
       }
       const result = await this.#launchSafely(sentinel.id, {
-        trigger: { kind: trigger.kind as "release" | "check-completed", automationId: automation.id, triggerId: trigger.id, event: event.fields },
+        trigger: { kind: trigger.kind as "release" | "check-completed" | "deployment-status", automationId: automation.id, triggerId: trigger.id, event: event.fields },
         automation, autonomous: true, via, idempotencyKey, ...(target ? { comment: target } : {}),
       });
       if (!result.ok) { lastStatus = result.kind; lastError = result.reason; break; }
@@ -994,7 +999,7 @@ function prTarget(github: SentinelGithubPrConfig, pr: { number: number; headRefO
   const base = { repo: github.repo, pr: pr.number, headSha: pr.headRefOid, fork, ...sarifRef };
   return { comment: comment ? base : { ...base, mode: "sarif" } };
 }
-const isGithubKind = (kind: string) => kind === "github-pr" || kind === "release" || kind === "check-completed";
+const isGithubKind = (kind: string) => kind === "github-pr" || kind === "release" || kind === "check-completed" || kind === "deployment-status";
 /** One line for GitHub: no links, markup, @mentions or #123 references. */
 const oneLine = neutralise;
 const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"];
