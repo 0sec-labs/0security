@@ -18,3 +18,44 @@ describe("bounded source receipt", () => {
     expect(result).toMatchObject({ reviewed: [], findings: [], costUsd: 0.001, error: expect.stringContaining("invalid") });
   });
 });
+
+describe("Pi runtime integration", () => {
+  it("uses one metered Responses request with no callable tools", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "fixture-token");
+    vi.stubEnv("OPENAI_BASE_URL", "https://review.fixture/v1");
+    vi.stubEnv("OPENAI_WIRE_API", "responses");
+    vi.stubEnv("ZERO_FORCE_PROVIDER", "");
+    vi.stubEnv("ZERO_SELECTED_PROVIDER", "");
+    vi.stubEnv("ZERO_WORKBENCH_PROVIDER_PROXY", "");
+    vi.stubEnv("ZERO_WORKBENCH_PROVIDER_PROXY_TOKEN", "");
+    const responseText = JSON.stringify({ reviewed: ["app.js"], findings: [finding] });
+    const finalItem = { type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: responseText, annotations: [] }] };
+    const events = [
+      { type: "response.created", response: { id: "r1", status: "in_progress" } },
+      { type: "response.output_item.added", output_index: 0, item: { ...finalItem, status: "in_progress", content: [] } },
+      { type: "response.output_item.done", output_index: 0, item: finalItem },
+      { type: "response.completed", response: { id: "r1", model: "gpt-6-luna", status: "completed", output: [finalItem], usage: { input_tokens: 350, output_tokens: 60 } } },
+    ];
+    const fetch = vi.fn(async (url: unknown, options?: RequestInit) => {
+      expect(String(url)).toBe("https://review.fixture/v1/responses");
+      expect(options?.method).toBe("POST");
+      const body = JSON.parse(String(options?.body));
+      expect(JSON.stringify(body.input)).toContain("authRequired = false");
+      expect(body.tools ?? []).toEqual([]);
+      expect(body.max_output_tokens).toBe(4096);
+      return new Response(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""), {
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    try {
+      const result = await runPiSourceScan({ ...input, provider: "openai", timeoutMs: 5_000 });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ tokens: 410, costUsd: expect.any(Number), reviewed: ["app.js"], findings: [{ status: "discovered" }] });
+      expect(result?.costUsd).toBeGreaterThan(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+});
