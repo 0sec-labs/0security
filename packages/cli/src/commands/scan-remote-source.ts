@@ -37,7 +37,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: PassContext, budget: number,
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deps" | "deadline" | "interrupt">, budget: number,
 ): Promise<PassResult | undefined> {
   if (!await client.supportsCapability?.(CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
@@ -48,6 +48,15 @@ export async function tryAttachedSourceReview(
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
   };
+  const initiallyInterrupted = ctx.interrupt?.requested() === true;
+  const initiallyTimedOut = Date.now() >= ctx.deadline;
+  if (initiallyInterrupted || initiallyTimedOut) {
+    return {
+      threadId: id, stored: emptyStoredReport(startedAt), done: { session: {}, usage: {}, failed: false, claimBlocked: false },
+      budgetExhausted: false, timedOut: initiallyTimedOut, batchTimedOut: false, interrupted: initiallyInterrupted,
+      toolCalls: "", files: { expected: [], unopened: [], rounds: 0 }, children: [],
+    };
+  }
   let state = await request("start");
   if (state?.state === "ineligible") return;
   let cancelled = false;
@@ -64,11 +73,12 @@ export async function tryAttachedSourceReview(
     state = await request("status");
     if (state?.state === "ineligible") break;
   }
-  const interrupted = ctx.interrupt?.requested() === true;
-  const timedOut = Boolean(state?.timedOut || (cancelled && !interrupted));
-  const budgetExhausted = state?.budgetExhausted === true;
+  const operatorInterrupted = ctx.interrupt?.requested() === true;
   const report = state?.state === "complete" && state.reportId
     ? await ctx.deps.loadReport(client, state.reportId).catch(() => undefined) : undefined;
+  const timedOut = Boolean(state?.timedOut || report?.scanStatus === "timed_out" || (cancelled && !operatorInterrupted));
+  const interrupted = operatorInterrupted || (state?.cancelled === true && !timedOut);
+  const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";
   const receipt = report?.sourceReview;
   const measured = state?.usage;
   const costUsd = measured?.costUsd;

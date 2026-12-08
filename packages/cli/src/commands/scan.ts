@@ -1085,7 +1085,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const children = summarizeChildren(results.map(result => result.children));
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId: results[0]!.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
-      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
+      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() || results.some(result => result.interrupted) ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
       ...(changedError ? { error: changedError } : failed && firstError ? { error: firstError } : {}), ...(failure ? { failure } : {}), ...(lead.done.reply ? { summary: lead.done.reply } : {}),
       ...(customLeads?.length ? { customLeads } : {}),
       ...(lead.stored.sourceReview ? { sourceReview: lead.stored.sourceReview } : {}),
