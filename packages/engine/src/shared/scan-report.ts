@@ -164,7 +164,10 @@ export interface ScanKnownSummary {
   hidden?: number;
 }
 
+export interface CommittedSourceReview { runner: "pi"; head: string; base?: string; files: number; reviewed: number }
+
 export interface ScanReport extends ScanPlanExecution {
+  sourceReview?: CommittedSourceReview;
   /** Present when the scan ran in batches: what was and was not reviewed. */
   coverage?: ScanCoverage;
   /** Present when the scan ran as one thread: which source files it opened. */

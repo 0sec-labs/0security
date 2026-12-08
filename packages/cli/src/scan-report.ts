@@ -40,6 +40,7 @@ export interface ScanUsage {
 }
 
 export interface ScanOutcome {
+  sourceReview?: ScanReport["sourceReview"];
   /** A label that is the same on every machine: a git URL without credentials, or the folder's name. Never an absolute path. */
   target: string;
   /** Explicit operator declarations, used for work ordering only. */
@@ -301,6 +302,7 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
     ...(outcome.failure ? { scanFailure: failureJson(outcome.failure) } : {}),
     ...(outcome.coverage ? { coverage: outcome.coverage } : {}),
     ...(outcome.fileCoverage ? { fileCoverage: outcome.fileCoverage } : {}),
+    ...(outcome.sourceReview ? { sourceReview: outcome.sourceReview } : {}),
     ...(outcome.children ? { children: outcome.children } : {}),
     ...(outcome.tier ? { tier: outcome.tier } : {}),
     ...(known.summary ? { known: known.summary } : {}),
@@ -367,6 +369,7 @@ export function scanJson(outcome: ScanOutcome, stored: readonly Finding[]): Reco
     ...(outcome.failure ? { failure: failureJson(outcome.failure) } : {}),
     ...(outcome.coverage ? { coverage: outcome.coverage } : {}),
     ...(outcome.fileCoverage ? { fileCoverage: outcome.fileCoverage } : {}),
+    ...(outcome.sourceReview ? { sourceReview: outcome.sourceReview } : {}),
     ...(outcome.children ? { children: outcome.children } : {}),
     ...(outcome.tier ? { tier: outcome.tier } : {}),
     ...(known.summary ? { known: known.summary } : {}),

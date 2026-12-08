@@ -14,7 +14,7 @@ export interface PinnedScanSource {
 }
 
 /** Capture exclusive, bounded committed input. Never invoke checkout filters for blob reads. */
-export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
+export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);
   const ignored = new Set(options.ignoredWorktreePaths);
   if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_FILES || wanted.size !== paths.length
@@ -35,15 +35,16 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
     };
     const decode = (value: Buffer): string => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
     const resolve = async (ref: string) => decode(await run("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`)).trim();
-    const clean = async () => decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")).split("\0")
+    const clean = async () => decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")).split("\0")
       .every(entry => entry === "" || ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(entry.slice(3))));
     if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;
     const head = await resolve("HEAD");
     const base = diff === undefined ? undefined : await resolve(diff);
     if (!SHA.test(head) || (base !== undefined && !SHA.test(base))) return;
     if (base) {
-      const changed = new Set(decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0"));
+      const changed = new Set(decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0").filter(Boolean));
       if (paths.some(path => !changed.has(path))) return;
+      if (options.changedPaths && (changed.size !== options.changedPaths.length || options.changedPaths.some(path => !changed.has(path)))) return;
     }
 
     const inventory = new Map<string, { object: string; size: number }>();

@@ -23,6 +23,7 @@ export function supportsBoundedPiOutputCap(provider: string | undefined, wire: s
 export async function runBoundedPiText(input: {
   model: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
   system: string; prompt: string; label: string; maxOutputTokens: number;
+  admitProvider?: (provider: string) => boolean;
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
@@ -42,7 +43,8 @@ export async function runBoundedPiText(input: {
   const selectionMatches = () => runtime.resolvedModel() === input.model && runtime.resolvedProvider() === provider
     && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
     && runtime.resolvedWireApi?.() === wire;
-  if (!selectionMatches() || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
+  if (!selectionMatches() || (input.admitProvider && !input.admitProvider(provider))
+      || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
       || !supportsBoundedPiOutputCap(provider, wire)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens || !await runtime.isAvailable()) return undefined;
   if (!selectionMatches() || signal.aborted) return undefined;

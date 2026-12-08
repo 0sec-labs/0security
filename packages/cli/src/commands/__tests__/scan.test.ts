@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { retainedScanSnapshot } from "../../web/report-artifacts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -70,6 +72,49 @@ it.each(["openai", "azure"])("passes provider %s and reasoning through the actua
     expect(runtime).toMatchObject({ providerId: provider, model: "gpt-6-luna", reasoningEffort: "medium" });
     expect(runtime).not.toHaveProperty("reasoning");
   } finally { await gateway.closeAll(); }
+});
+
+describe("bounded committed-source scan", () => {
+  function committed() {
+    const dir = folder();
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim();
+    git("init");
+    const write = (source: string) => writeFileSync(join(dir, "app.js"), source);
+    const commit = () => { git("add", "app.js"); git("commit", "-m", "fixture"); return git("rev-parse", "HEAD"); };
+    write("export const authRequired = true;\n");
+    const base = commit();
+    write("export const authRequired = false;\n");
+    const head = commit();
+    return { dir, base, head, dbPath: join(folder(), "scans.db") };
+  }
+
+  it("uses the default bounded route for a clean committed diff and retains the report", async () => {
+    const { dir, base, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 }));
+    await runScan(dir, options({ diff: base, dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      source: { head, base, files: [{ path: "app.js", content: "export const authRequired = false;\n" }] },
+    }));
+    const immediate = JSON.parse(String(f.out[0]));
+    expect(immediate.sourceReview).toEqual({ runner: "pi", head, base, files: 1, reviewed: 1 });
+    expect(immediate).toMatchObject({ costUsd: 0.02, tokens: 25, fileCoverage: { opened: 1 } });
+    expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
+  });
+
+  it("fails a dispatched run with unknown spend without creating a replacement thread", async () => {
+    const { dir, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: [], error: "Unknown usage", costUnknown: true as const }));
+    await runScan(dir, options({ dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ error: "Unknown usage", fileCoverage: { opened: 0 } });
+  });
 });
 
 describe("scan status polling", () => {
