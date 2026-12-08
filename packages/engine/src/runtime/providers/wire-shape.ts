@@ -156,9 +156,10 @@ export function buildUrl(this: WireView): string {
   // so an unmapped provider fails loudly instead of silently hitting
   // `/v1/messages`.
   if (this.isAnthropicWire) {
-    return this.provider === "opencode"
-      ? `${this.baseUrl}/messages`
-      : `${this.baseUrl}/v1/messages`;
+    if (this.provider === "opencode") return `${this.baseUrl}/messages`;
+    // Kimi's documented base used to carry /v1 (the old default); drop it so KIMI_BASE_URL=.../coding/v1 does not become /v1/v1.
+    const base = this.provider === "kimi" ? this.baseUrl.replace(/\/v1\/?$/, "") : this.baseUrl;
+    return `${base}/v1/messages`;
   }
   throw new Error(`buildUrl: provider ${this.provider} is not mapped to a wire`);
 }

@@ -31,6 +31,18 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
 
 describe("kimi (Moonshot) wire round-trip", () => {
+  it.each([
+    ["the default base", undefined],
+    ["a legacy KIMI_BASE_URL that still ends in /v1", "https://api.kimi.com/coding/v1"],
+    ["a trailing slash after /v1", "https://api.kimi.com/coding/v1/"],
+  ])("posts to https://api.kimi.com/coding/v1/messages for %s", async (_name, base) => {
+    const { inference } = installStreamFetch([messagesReply([{ type: "text", text: "ok" }])]);
+    const cfg = kimi();
+    if (base) cfg.env = { ...cfg.env, KIMI_BASE_URL: base };
+    await new PiAiRuntime(cfg).executeNative("S", [user("a")], []);
+    expect(inference()[0]!.url).toBe("https://api.kimi.com/coding/v1/messages");
+  });
+
   it("routes to /v1/messages with x-api-key + anthropic-version, never a Bearer header", async () => {
     const { inference } = installStreamFetch([messagesReply([{ type: "text", text: "ok" }])]);
     await new PiAiRuntime(kimi()).executeNative("S", [user("a")], []);

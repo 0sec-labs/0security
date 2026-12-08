@@ -52,7 +52,7 @@ const ZEN = "https://opencode.ai/zen/v1";
 const GO_OPENAI = "https://opencode.ai/inference/go/openai/v1";
 const GO_ANTHROPIC = "https://opencode.ai/inference/go/anthropic/v1";
 const routes: Route[] = [
-  { name: "kimi", provider: "kimi", keyEnv: "KIMI_API_KEY", model: "k3", url: "https://api.kimi.com/coding/v1/v1/messages", auth: ["x-api-key", "key-1"], kind: "messages", label: "Kimi (Moonshot)" },
+  { name: "kimi", provider: "kimi", keyEnv: "KIMI_API_KEY", model: "k3", url: "https://api.kimi.com/coding/v1/messages", auth: ["x-api-key", "key-1"], kind: "messages", label: "Kimi (Moonshot)" },
   { name: "z-ai", provider: "z-ai", keyEnv: "Z_AI_API_KEY", model: "glm-5.3", url: "https://api.z.ai/api/anthropic/v1/messages", auth: ["x-api-key", "key-1"], kind: "messages", label: "Z.ai (GLM)" },
   { name: "qwen", provider: "qwen", keyEnv: "QWEN_API_KEY", model: "qwen3.8-max", url: "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions", auth: ["authorization", "Bearer key-1"], kind: "chat", label: "Qwen (Alibaba Model Studio)" },
   { name: "opencode zen chat", provider: "opencode", keyEnv: "OPENCODE_API_KEY", model: "big-pickle", url: `${ZEN}/chat/completions`, auth: ["authorization", "Bearer key-1"], kind: "chat", label: "OpenCode Zen" },

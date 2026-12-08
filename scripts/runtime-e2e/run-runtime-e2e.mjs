@@ -48,7 +48,16 @@ export const ROUTES = [
   // provider-detect says wireApi "responses" for deepseek, but the runtime posts /chat/completions today.
   { id: "deepseek", wire: "openaiChat", provider: "deepseek", model: "deepseek-flash", env: k("DEEPSEEK") },
   { id: "xai-chat", wire: "openaiChat", provider: "xai", model: "grok-4.7", env: (o) => ({ XAI_API_KEY: KEY, XAI_BASE_URL: `${o}/v1`, XAI_WIRE_API: "chat_completions" }) },
-  { id: "kimi", wire: "anthropic", provider: "kimi", model: "k3", env: k("KIMI") },
+  // No KIMI_BASE_URL: exercises the DEFAULT base (https://api.kimi.com/coding) via the redirect preload and pins the exact path.
+  {
+    id: "kimi", wire: "anthropic", provider: "kimi", model: "k3", env: () => ({ KIMI_API_KEY: KEY }),
+    redirect: (o) => ({ "api.kimi.com": o }),
+    notes: "default base URL; api.kimi.com redirected to the fake, path asserted",
+    extraCheck: (r) => {
+      const bad = r.wire.requests.filter((q) => q.method === "POST" && q.path !== "/coding/v1/messages").map((q) => q.path);
+      return bad.length > 0 || !r.wire.requests.some((q) => q.path === "/coding/v1/messages") ? [`kimi must POST /coding/v1/messages, saw ${[...new Set(r.wire.requests.map((q) => q.path))].join(", ")}`] : [];
+    },
+  },
   { id: "z-ai", wire: "anthropic", provider: "z-ai", model: "glm-5.3", env: (o) => ({ Z_AI_API_KEY: KEY, Z_AI_BASE_URL: o }) },
   { id: "qwen", wire: "openaiChat", provider: "qwen", model: "qwen3.8-max", env: (o) => ({ QWEN_API_KEY: KEY, QWEN_BASE_URL: `${o}/compatible-mode/v1` }) },
   { id: "together", wire: "openaiChat", provider: "together", model: "together/openai/gpt-oss-120b", env: (o) => ({ TOGETHER_API_KEY: KEY, TOGETHER_BASE_URL: `${o}/v1` }) },

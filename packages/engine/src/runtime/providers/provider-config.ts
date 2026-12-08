@@ -268,7 +268,7 @@ export function zaiThinkingBudget(): number {
 // The only kimi-specific config is the default base URL + model below
 // (override via KIMI_BASE_URL / ZERO_MODEL); note the base URL differs
 // from z.ai so kimi requests never hit api.z.ai.
-export const KIMI_DEFAULT_BASE_URL = "https://api.kimi.com/coding/v1";
+export const KIMI_DEFAULT_BASE_URL = "https://api.kimi.com/coding";
 export const KIMI_DEFAULT_MODEL = "k3";
 
 // ── Alibaba Model Studio Qwen (Token Plan subscription key) ────────────
