@@ -122,6 +122,10 @@ export function backendCapabilitiesForApiPath(pathname: string): BackendCapabili
       if (operation === "events") add("events");
       if (["models", "providers", "connections", "accounts", "runtime"].includes(operation ?? "")) add("model-connections");
       if (["files", "directories", "paths", "workspace", "project"].includes(operation ?? "")) add("workspaces");
+      if (family === "sessions" && operation === "source-review" && parts.length === 5 && parts[4] === "preflight") {
+        add("workspaces");
+        add("model-connections");
+      }
     } else if (family === "learning") add("learning");
     else if (["workflow-triggers", "workflow-schedules"].includes(family ?? "")) add("schedules");
     else if (["workflows", "workflow-definitions", "workflow-executions", "workflow-tool-catalog", "fixes"].includes(family ?? "")) {

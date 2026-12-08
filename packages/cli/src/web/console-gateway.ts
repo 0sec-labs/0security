@@ -21,6 +21,7 @@ import { describeWebConsoleRuntime } from "./operator-services.js";
 import { applyPendingConfiguration, configure, reloadConnection } from "./console-gateway-configuration.js";
 import { approveModeDecisions, canApproveModeDecision, decisionCallbacks, denyDecisions, requestDecision, resolveDecision } from "./console-gateway-decisions.js";
 import { exportWorker, nativeSavedMessages, privateTranscript, resume, save, search } from "./console-gateway-saved.js";
+import { preflightConsoleSourceReview, type SourceReviewPreflight } from "./console-source-review.js";
 import { ensureSession, skillAuthoring, subscribeBus, workflowAuthoring } from "./console-gateway-session.js";
 import { autoTitle, cancelTurn, chargeAuxiliary, clearCancellation, consoleTurnOutcome, forceStop, generateTitle, regenerateTitle, saveTurnStart, startTurn, syncSessionRuntime } from "./console-gateway-turns.js";
 import { drainWorkflowRequest, processIdleWork, workflowCallbacks, workflowRequestView } from "./console-gateway-workflows.js";
@@ -342,6 +343,11 @@ export class ConsoleGateway {
       : text(raw.text, "Remaining task", MAX_MESSAGE_LENGTH);
     return this.send(id, remaining, author);
   }
+  async preflightSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewPreflight> {
+    const managed = this.#requireOpen(id);
+    return preflightConsoleSourceReview(managed, input, { homeDir: this.#options.homeDir, signal });
+  }
+
   configure(id: string, value: unknown): Promise<DesktopConsoleSession> { return configure(this.#host, id, value); }
   reloadConnection(id: string): Promise<DesktopConsoleSession> { return reloadConnection(this.#host, id); }
   async setRuntime(id: string, value: unknown): Promise<DesktopConsoleSession> { return this.configure(id, { runtime: value }); }
