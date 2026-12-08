@@ -76,7 +76,7 @@ export interface ThreatModelDeps extends Pick<ScanDeps, "open" | "err" | "sleep"
   /** A rough cost range for a scan of the folder, from its files alone. Calls no model. */
   estimateScan?(folder: string, budgetUsd: number, matchers?: MatcherFlags): { lowUsd: number; highUsd: number };
   /** Run a scan of the folder as `0 scan --format json` and return its report text. */
-  runScan?(folder: string, options: { budget: number; model?: string; timeout: string; client?: ConsoleClient; matchers?: MatcherFlags }): Promise<{ text?: string; costUsd?: number; note?: string }>;
+  runScan?(folder: string, options: { budget: number; model?: string; timeout: string; dbPath?: string; matchers?: MatcherFlags }): Promise<{ text?: string; costUsd?: number; note?: string }>;
 }
 
 /** Lines typed at the terminal, one per question. Prompts and notes go to standard error so standard output stays for the result. */
@@ -127,11 +127,8 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
     const exitBefore = process.exitCode;
     try {
       const program = new Command().exitOverride();
-      // The scan runs on the console this command already connected to; stopping a console of its own would leave a stale registration behind.
-      const shared = options.client;
-      const scanClient: ConsoleClient | undefined = shared && { request: (method, path, body) => shared.request(method, path, body), dispose: () => {} };
-      registerScanCommand(program, { ...defaultScanDeps, scopeHint: () => undefined, ...(scanClient ? { open: async () => scanClient } : {}) });
-      await program.parseAsync(["scan", folder, "--budget", String(options.budget), "--format", "json", "--output", out, "--timeout", options.timeout, ...(options.model ? ["--model", options.model] : []), ...(options.matchers?.matchers !== undefined ? ["--matchers", options.matchers.matchers] : []), ...(options.matchers?.repoMatchers ? ["--repo-matchers"] : [])], { from: "user" });
+      registerScanCommand(program, { ...defaultScanDeps, scopeHint: () => undefined });
+      await program.parseAsync(["scan", folder, "--budget", String(options.budget), "--format", "json", "--output", out, "--timeout", options.timeout, ...(options.dbPath ? ["--db-path", options.dbPath] : []), ...(options.model ? ["--model", options.model] : []), ...(options.matchers?.matchers !== undefined ? ["--matchers", options.matchers.matchers] : []), ...(options.matchers?.repoMatchers ? ["--repo-matchers"] : [])], { from: "user" });
       const failed = process.exitCode === 2 || process.exitCode === 1 && !existsSync(out);
       if (!existsSync(out)) return { note: failed ? "the scan failed before it wrote a report" : "the scan wrote no report" };
       const text = readFileSync(out, "utf8");
@@ -268,6 +265,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     if (!Number.isFinite(Number(options.timeout)) || Number(options.timeout) <= 0) throw new UsageError("--timeout must be a positive number of seconds.");
     const interviewBudget = Number(options.interviewBudget ?? DEFAULT_INTERVIEW_BUDGET_USD);
     if (!Number.isFinite(interviewBudget) || interviewBudget <= 0) throw new UsageError("--interview-budget must be a positive number of USD.");
+    if (options.computersConfig && !options.computer) throw new UsageError("--computers-config requires --computer.");
     if (options.computer || options.engineUrl) throw new UsageError("0security threat-model writes a file on this machine; run it against the local console.");
     if (options.interviewBudget !== undefined && !options.interview) throw new UsageError("--interview-budget applies to --interview.");
     if ((options.scan || options.fromScan !== undefined || options.scanBudget !== undefined) && !options.interview) throw new UsageError("--scan, --from-scan and --scan-budget apply to --interview.");
@@ -364,9 +362,9 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
         io.say(`Scan first: about $${estimate.lowUsd.toFixed(2)} to $${estimate.highUsd.toFixed(2)} for the scan (stops at $${Number(scanBudget.toFixed(4))}), plus up to $${Number(budget.toFixed(4))} for the threat model and $${Number(interviewBudget.toFixed(4))} for the interview. This is a rough estimate, not a quote.`);
         const go = ((await io.ask("Run the scan now? [y/N]: ")) ?? "n").trim().toLowerCase();
         if (go === "y" || go === "yes") {
-          try { const connected = await connect(options, deps); stopConsole = connected.stop; client = connected.client; }
-          catch (error) { deps.err(`could not reach a console for the scan: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 200)}`); }
-          const ran = (await deps.runScan?.(folder, { budget: scanBudget, ...(options.model ? { model: options.model } : {}), timeout: options.timeout, matchers, ...(client ? { client } : {}) })) ?? { note: "no scan runner" };
+          const ran = (await deps.runScan?.(folder, {
+            budget: scanBudget, model: options.model, timeout: options.timeout, matchers, dbPath: options.dbPath,
+          })) ?? { note: "no scan runner" };
           scanCost = ran.costUsd ?? 0;
           if (ran.text) {
             try { snapshot = { findings: findingsFromReport(ran.text, folder), source: "new", label: "the scan that just ran" }; }
@@ -384,8 +382,7 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
     let piDraft: PiThreatModelDraft | undefined;
     let draftError: string | undefined;
     try {
-      if (!options.dbPath && !options.computersConfig
-        && (!options.output || folderPathProblem(workFolder, rel) === undefined)) {
+      if (!options.dbPath && (!options.output || folderPathProblem(workFolder, rel) === undefined)) {
         piDraft = await deps.piDraft?.({
           folder: workFolder, ...scanModelField(options), provider: options.provider, reasoning: options.reasoning, budget, timeoutMs: Number(options.timeout) * 1000,
           headings: REQUIRED_HEADINGS, draftPath: rel, retainSources: options.interview === true, ...(before !== undefined ? { previousDraft: before } : {}),

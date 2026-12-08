@@ -273,8 +273,8 @@ describe("0 threat-model --interview with scan findings", () => {
     const accepted = fakes({ answers: ["y", "3", "3"] });
     const runAgain = vi.fn(async () => ({ text: report, costUsd: 0.2 }));
     accepted.deps.runScan = runAgain; accepted.deps.estimateScan = () => ({ lowUsd: 0.1, highUsd: 0.6 });
-    const outcome = await runThreatModel(dir, options({ interview: true, scan: true }), accepted.deps);
-    expect(runAgain).toHaveBeenCalledWith(expect.stringContaining("tmi-test-"), expect.objectContaining({ budget: 3, client: expect.anything() }));
+    const outcome = await runThreatModel(dir, options({ interview: true, scan: true, dbPath: "custom.db" }), accepted.deps);
+    expect(runAgain).toHaveBeenCalledWith(expect.stringContaining("tmi-test-"), expect.objectContaining({ budget: 3, dbPath: "custom.db" }));
     expect(outcome.interview?.scan).toMatchObject({ source: "new", findings: 3, questions: 2 });
     expect(outcome.costUsd).toBeCloseTo(0.2 + 0.01 * 2, 5);
   });
