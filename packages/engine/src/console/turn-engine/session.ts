@@ -42,16 +42,15 @@ export const MAX_PLANNER_RECONNECTS = 6;
 export { usesScopedPiReview } from "./pi-review-history.js";
 
 export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSession {
-  const config: ConsoleSessionConfig = requested.analysisOnly ? {
-    ...requested, role: "report", tools: [], webSearchEnabled: false, refineObjective: false,
+  const cp = requested.initialCheckpoint === undefined
+    ? undefined
+    : consoleSessionCheckpointSchema.parse(requested.initialCheckpoint);
+  const config: ConsoleSessionConfig = requested.analysisOnly || cp?.analysisOnly ? {
+    ...requested, analysisOnly: true, role: "report", tools: [], webSearchEnabled: false, refineObjective: false,
     conversationHistory: undefined, agentMessaging: undefined,
     workflowAuthoring: undefined, workflowLifecycle: undefined, skillAuthoring: undefined,
     skillEditor: undefined, mcpHost: undefined, extensionRuns: undefined,
   } : requested;
-  const cp = config.initialCheckpoint === undefined
-    ? undefined
-    : consoleSessionCheckpointSchema.parse(config.initialCheckpoint);
-
   const scanId = cp?.scanId ?? config.scanId ?? `console-${randomUUID()}`;
   let workspaceRoot = cp?.workspaceRoot ?? resolve(config.workspaceRoot ?? process.cwd());
   const role: AgentRole = config.analysisOnly ? "report" : cp?.role ?? config.role ?? "audit";
@@ -1358,6 +1357,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         messages: structuredClone(messages),
         autonomyMode: "changes",
         webSearchEnabled,
+        ...(config.analysisOnly ? { analysisOnly: true as const } : {}),
         ...(workerPolicy !== undefined ? { workerPolicy: workerPolicySchema.parse(workerPolicy) } : {}),
         systemPrompt: customSystemPrompt ?? null,
         objective: objectiveService.snapshot(),

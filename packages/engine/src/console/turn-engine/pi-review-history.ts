@@ -120,7 +120,7 @@ export function hasScopedReviewTools(config: ConsoleSessionConfig, role: AgentRo
 
 /** Scoped defensive sessions have no ambient extension tools. */
 export function usesScopedPiReview(config: ConsoleSessionConfig): boolean {
-  return config.runtime.type === "api" && (config.analysisOnly === true
+  return config.runtime.type === "api" && (config.analysisOnly === true || config.initialCheckpoint?.analysisOnly === true
     || hasScopedReviewTools(config, config.initialCheckpoint?.role ?? config.role ?? "audit",
       config.webSearchEnabled ?? config.initialCheckpoint?.webSearchEnabled ?? features.webSearch));
 }

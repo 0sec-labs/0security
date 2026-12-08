@@ -2433,6 +2433,42 @@ it("uses the Pi scheduler with no callable tools for finding impact analysis", a
   } finally { scheduler.mockRestore(); await session.cleanup(); }
 });
 
+it("keeps restored finding-impact reviews tool free even when a generic report host offers tools", async () => {
+  const initial = createConsoleSession({ runtime: new ScriptedRuntime([endTurn("Stored impact analysis.")]), analysisOnly: true });
+  let checkpoint: ReturnType<typeof initial.exportCheckpoint>;
+  try {
+    await initial.send("Assess the supplied evidence.");
+    checkpoint = JSON.parse(JSON.stringify(initial.exportCheckpoint()));
+    expect(checkpoint).toMatchObject({ role: "report", analysisOnly: true, webSearchEnabled: false });
+  } finally { await initial.cleanup(); }
+
+  const read = vi.fn(async () => ({ messages: [] }));
+  const invoke = vi.fn(async () => ({}));
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", name: "read_conversation", id: "unadvertised-resume", input: { session_id: "outside" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 13, outputTokens: 3 } },
+    endTurn("Continued using the existing evidence."),
+  ]);
+  const config = { runtime, initialCheckpoint: checkpoint, webSearchEnabled: true,
+    conversationHistory: { read, list: async () => [] }, workflowLifecycle: { invoke } };
+  expect(usesScopedPiReview(config)).toBe(true);
+  const restored = createConsoleSession(config);
+  try {
+    expect(() => restored.setWebSearchEnabled?.(true)).toThrow(/unavailable/);
+    expect(await restored.send("Continue the review.", undefined, { generateTitle: true })).toMatchObject({
+      stopReason: "error", toolCalls: [], usage: { inputTokens: 13, outputTokens: 3 },
+    });
+    expect(await restored.send("Use the available analysis.")).toMatchObject({ stopReason: "end_turn" });
+    expect(runtime.calls.map(call => call.tools)).toEqual([[], []]);
+    expect(runtime.calls[0]?.messages.flatMap(message => message.content)).toContainEqual({ type: "text", text: "Stored impact analysis." });
+    expect(scheduler).toHaveBeenCalledTimes(2);
+    expect(read).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(restored.exportCheckpoint()).toMatchObject({ analysisOnly: true, webSearchEnabled: false });
+  } finally { scheduler.mockRestore(); await restored.cleanup(); }
+});
+
 describe("caller-owned workflow lifecycle tools", () => {
   it.each([
     { approvals: "ask", scoped: true },
