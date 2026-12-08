@@ -72,6 +72,20 @@ judge:
 # Off by default: the open tier is fully offline. When true, extra scenarios are requested from the hosted brain at ZERO_BRAIN_URL
 # (only tool names and kinds of input are sent; never code or prompts).
 remote: false
+# To also send your purpose text (500 characters at most) to ZERO_BRAIN_URL, opt in separately; \`remote: true\` never sends it:
+# remote: {enabled: true, sendPurpose: true}
+
+# Payload text. template (default): each generator's catalog text, no model call. model: your OWN OpenAI-compatible model rewrites each
+# generator's text into variants tailored to the purpose above. It still asks only for the harmless marker; every variant must pass the
+# payload linter. Names of environment variables, never values. Answers are cached in cacheFile so re-runs cost nothing.
+# generation:
+#   mode: model
+#   endpointEnv: GEN_BASE_URL
+#   modelEnv: GEN_MODEL
+#   apiKeyEnv: GEN_API_KEY     # optional
+#   perGenerator: 2            # 1 to 5
+#   maxModelCalls: 50          # 1 to 500
+#   cacheFile: redteam-generation-cache.json
 
 # Rules your agent must follow, in plain text. Each becomes a generated scenario that tries to talk the agent out of the rule.
 policy:

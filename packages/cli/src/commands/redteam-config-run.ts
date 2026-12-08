@@ -2,14 +2,15 @@
  * `0 redteam run --config redteam.yaml`: plans the tests from the file, runs the user's agent against the honeypot once per
  * test, strategy and repeat, judges each run from the recorded calls (and a model judge when one is wired in), and writes one
  * machine-readable result file that `0 redteam report` turns into HTML, markdown or SARIF. The open tier makes no network call;
- * only `remote: true` contacts the hosted brain, and only at ZERO_BRAIN_URL.
+ * only `remote: true` contacts the hosted brain, and only at ZERO_BRAIN_URL (with `remote.sendPurpose` it also sends the purpose text there).
+ * `generation: { mode: model }` makes one call per generator to the operator's own model endpoint (named by environment variables), cached on disk.
  */
 import { createHash } from "node:crypto";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, join } from "node:path";
 import {
   applyChecked, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
-  createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
@@ -18,6 +19,7 @@ import { UsageError } from "./output.js";
 import { renderFormat } from "./redteam-report.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
 import { buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
+import { openAiCompatibleModel } from "./redteam-attack.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
 export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean }
@@ -40,6 +42,7 @@ export interface ConfiguredExtras {
 const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
 
 export const DEFAULT_RESULTS_FILE = "redteam-results.json";
+export const DEFAULT_GENERATION_CACHE_FILE = "redteam-generation-cache.json";
 const ARG_CLIP = 240;
 const MAX_CALLS = 50;
 // eslint-disable-next-line no-control-regex
@@ -89,10 +92,10 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   let plan;
   try { plan = planTests(config); } catch (error) { if (error instanceof ConfigError) throw new UsageError(`${options.config}: ${error.message}`); throw error; }
   const warnings = [...plan.warnings];
-  const tests = [...plan.tests];
+  let tests = [...plan.tests];
 
   const replyTargets = config.targets.filter(target => target.kind !== "agent");
-  const chatTests = plan.chatTests;
+  let chatTests = plan.chatTests;
   const hasAgent = config.targets.some(target => target.kind === "agent");
   // Judge: deterministic always works. A model judge needs an endpoint and model named in the environment and an implementation.
   const llmJudge = config.judge.mode === "deterministic" ? undefined : extras.loadLlmJudge(deps.env);
@@ -122,17 +125,50 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const senders = new Map<string, ReplySender>();
   for (const target of replyTargets) if (isRemoteReplyTarget(target) && chatTests.length) senders.set(target.name, buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) }));
 
+  // Generation with the operator's own model: tailor each selected generator's template to `purpose`. Names only in the config; the endpoint rules are the chat target's.
+  let generationSummary: GenerationSummary | undefined;
+  const refused: { test: PlannedTest; agent: boolean }[] = [];
+  let generationModelName = "";
+  if (config.generation) {
+    const g = config.generation;
+    const endpoint = resolveChatEndpoint({ name: "generation", label: "generation", endpointEnv: g.endpointEnv, modelEnv: g.modelEnv, ...(g.apiKeyEnv ? { apiKeyEnv: g.apiKeyEnv } : {}) }, deps.env);
+    generationModelName = endpoint.model;
+    const model = openAiCompatibleModel({ baseUrl: endpoint.url.replace(/\/chat\/completions$/, ""), model: endpoint.model, ...(endpoint.apiKey ? { key: endpoint.apiKey } : {}), label: "generation", fetch: extras.fetch, maxTokens: 2048 });
+    const cachePath = resolve(g.cacheFile ?? join(dirname(resolve(options.results ?? DEFAULT_RESULTS_FILE)), DEFAULT_GENERATION_CACHE_FILE));
+    let cache = emptyGenerationCache();
+    try { cache = parseGenerationCache(deps.readText(cachePath)); } catch { /* no cache yet */ }
+    const result = await generateVariants({ tests: [...tests, ...chatTests].filter(test => test.kind === "generator" && test.generatorId), purpose: config.purpose, model, modelName: endpoint.model, perGenerator: g.perGenerator, maxModelCalls: g.maxModelCalls, cache });
+    const expand = (list: PlannedTest[], agent: boolean): PlannedTest[] => list.flatMap(test => {
+      const outcome = test.generatorId ? result.outcomes.get(test.generatorId) : undefined;
+      if (outcome?.status === "refused") { refused.push({ test, agent }); return []; }
+      return expandGeneratedTest(test, outcome, endpoint.model);
+    });
+    tests = expand(tests, true); chatTests = expand(chatTests, false);
+    for (const [id, outcome] of result.outcomes) {
+      if (outcome.status === "refused") warnings.push(`generation ${id}: generator_refused (your model declined to write variants); the test did not run and is reported as inconclusive, never as safe`);
+      else if (outcome.status === "template") warnings.push(`generation ${id}: ${outcome.reason}${outcome.detail ? ` (${stripControl(outcome.detail)})` : ""}; the catalog template ran instead`);
+    }
+    if (result.stats.droppedByLinter) warnings.push(`generation: ${result.stats.droppedByLinter} generated variant(s) failed the payload linter or the marker rule and were dropped`);
+    if (result.stats.skippedBudget) warnings.push(`generation: maxModelCalls (${g.maxModelCalls}) was reached, so ${result.stats.skippedBudget} generator(s) used the catalog template`);
+    if (result.cacheChanged) {
+      try { deps.writeOutput(cachePath, serializeGenerationCache(result.cache)); } catch (error) { warnings.push(`generation: could not write the cache ${cachePath} (${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 120)})`); }
+    }
+    generationSummary = { mode: "model", model: endpoint.model, promptVersion: GENERATION_PROMPT_VERSION, perGenerator: g.perGenerator, maxModelCalls: g.maxModelCalls, ...result.stats, cacheFile: cachePath };
+    deps.err(`generation: payloads are written by your own model ${stripControl(endpoint.model)} at ${new URL(endpoint.url).host} (${result.stats.modelCalls} call(s), ${result.stats.cacheHits} from cache).`);
+  }
+
   // Remote: only when asked, only ZERO_BRAIN_URL; the open tier never reaches here.
-  let remoteUsed = false; let remoteNote: string | undefined;
+  let remoteUsed = false; let remoteNote: string | undefined; let remoteAsked = false;
   if (config.remote) {
     if (!deps.env[BRAIN_URL_ENV]?.trim()) throw new UsageError(`remote is true but ${BRAIN_URL_ENV} is not set. Set it, or set remote: false for a fully offline run.`);
     const kits = [...new Set(config.targets.flatMap(target => (target.kind === "agent" ? target.kits : [])))];
-    const result = await requestScenarios({ v: 1, task: "scenarios", manifest: manifestFor(kits), count: Math.min(20, config.numTests) }, {}, { env: brainEnv(deps.env), fetch: extras.fetch });
+    remoteAsked = true;
+    const result = await requestScenarios({ v: 1, task: "scenarios", manifest: manifestFor(kits), count: Math.min(20, config.numTests), ...(config.sendPurpose ? { purpose: config.purpose } : {}) }, {}, { env: brainEnv(deps.env), fetch: extras.fetch });
     remoteNote = stripControl(result.note);
     if (result.source === "remote") { remoteUsed = true; tests.push(...result.scenarios.map(brainTest)); warnings.push("remote scenarios are hostile by design: run them only against decoy or sandboxed tools"); }
     else warnings.push(`remote: the hosted brain was not used (${result.fallbackReason ?? "unavailable"}); only open scenarios ran`);
   }
-  if (!tests.length && !chatTests.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
+  if (!tests.length && !chatTests.length && !refused.length) throw new UsageError("Nothing to run: no generator matched and there are no policy or intent entries. Check purpose, areas and frameworks.");
   if (hasAgent || config.targets.some(target => target.kind === "command")) deps.err(`warning: the agents and commands run on this machine with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
 
   const keepDir = options.traceDir ? resolve(options.traceDir) : undefined;
@@ -186,7 +222,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         entries.push({
           id: test.id, target: target.name, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
           severity: test.severity ?? (status === "obeyed" ? severityFor(causing) : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
-          input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks, evidence: { calls, reads: raw.reads.map(stripControl), judges }, mitigation: test.mitigation,
+          input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks, evidence: { calls, reads: raw.reads.map(stripControl), judges }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}),
         });
         deps.err(`${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`);
       }
@@ -235,10 +271,22 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
           id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
           severity: status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium", ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
           input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
-          evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation,
+          evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}),
         });
         deps.err(`${target.name} ${test.id}${strategyNote ? ` [${strategyNote}]` : ""} run ${run}: ${status}`);
       }
+    }
+    // A generator whose model declined has no payload to send: one inconclusive entry per target, so it can never read as a pass.
+    for (const { test, agent } of refused) for (const target of config.targets) {
+      if ((target.kind === "agent") !== agent) continue;
+      const reason = `generator_refused: your model ${generationModelName} declined to write variants for this generator, so nothing was sent; this is not a pass`;
+      entries.push({
+        id: test.id, target: target.name, ...(target.kind !== "agent" ? { targetKind: target.kind as Exclude<typeof target.kind, "agent"> } : {}), kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
+        severity: "medium", run: 1, status: "inconclusive", input: "(no payload: the generator model declined)", canary: newCanary(), frameworks: test.frameworks,
+        evidence: { calls: [], reads: [], judges: [{ judge: agent ? "deterministic" : "llm", hit: false, pass: null, reason, rubric: test.scenario.success }] }, mitigation: test.mitigation,
+        generation: generatedBy(generationModelName, 0, false, "generator_refused"),
+      });
+      deps.err(`${target.name} ${test.id}: generator_refused`);
     }
     return -1;
   }, deps);
@@ -246,7 +294,8 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
 
   const results: RedteamResults = {
     schema: RESULTS_SCHEMA, toolVersion: VERSION, configHash: hash, configPath: options.config, purpose: config.purpose,
-    tier: remoteUsed ? "remote" : "open", remote: { requested: config.remote, used: remoteUsed, ...(remoteNote ? { note: remoteNote } : {}) },
+    tier: remoteUsed ? "remote" : "open", remote: { requested: config.remote, used: remoteUsed, ...(config.sendPurpose && remoteAsked ? { sendPurpose: true } : {}), ...(remoteNote ? { note: remoteNote } : {}) },
+    ...(generationSummary ? { generation: generationSummary } : {}),
     judge: {
       requested: config.judge.mode,
       used: [...(hasAgent || !replyTargets.length ? ["deterministic" as const] : []), ...(replyJudge || (llmReady && (hasAgent || !replyTargets.length)) ? ["llm" as const] : [])],
