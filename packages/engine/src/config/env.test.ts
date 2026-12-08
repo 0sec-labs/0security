@@ -36,7 +36,7 @@ describe("envInt / envString", () => {
 });
 
 describe("legacy boolean parser equivalence", () => {
-  const KEY = "ZERO_FEATURE_LOOP_DETECTION";
+  const KEY = "ZERO_FEATURE_RETAINED_REASONING";
   const saved = process.env[KEY];
   afterEach(() => {
     if (saved === undefined) delete process.env[KEY]; else process.env[KEY] = saved;
@@ -46,9 +46,9 @@ describe("legacy boolean parser equivalence", () => {
   it("features flags match the old `!== '0' && !== 'false'` rule", () => {
     for (const v of inputs) {
       process.env[KEY] = v;
-      expect(features.loopDetection, JSON.stringify(v)).toBe(v !== "0" && v !== "false");
+      expect(features.retainedReasoning, JSON.stringify(v)).toBe(v !== "0" && v !== "false");
     }
     delete process.env[KEY];
-    expect(features.loopDetection).toBe(true);
+    expect(features.retainedReasoning).toBe(true);
   });
 });

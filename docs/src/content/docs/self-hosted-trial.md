@@ -41,7 +41,7 @@ helm install zero deploy/helm/zero -n zero \
   --set secrets.existingSecret=zero-secrets \
   --set persistence.size=50Gi \
   --set model.provider=bedrock \
-  --set model.name=eu.anthropic.claude-sonnet-4-5-20250929-v1:0 \
+  --set model.name=eu.anthropic.claude-sonnet-5-5 \
   --set model.awsRegion=eu-central-1
 helm test zero -n zero
 kubectl port-forward svc/zero-zero 48123:80 -n zero
@@ -68,7 +68,7 @@ Give the container an AWS role or credentials in `.env`, then:
 
 ```bash
 ZERO_SELECTED_PROVIDER=bedrock
-ZERO_MODEL=eu.anthropic.claude-sonnet-4-5-20250929-v1:0
+ZERO_MODEL=eu.anthropic.claude-sonnet-5-5
 AWS_REGION=eu-central-1
 ```
 
@@ -120,7 +120,7 @@ git checkout 4e98f1cbbf896fdd06edcc9930515ebe0ade7c69
 0security scan . --plan
 ```
 
-**2. Scan.** Keep `--concurrency` at its default of 1; at 3, some batches failed on v0.47.0.
+**2. Scan.** A scan of more than 10 batches runs 4 at a time by default and slows down by itself on rate limits and dropped connections. On a provider with a tight rate limit, pass `--concurrency 1`; at 3, some batches failed on v0.47.0, before that slowdown existed.
 
 ```bash
 0security scan . --batches on --budget 8 --format json -o first.json

@@ -86,11 +86,23 @@ export function cweNumbers(...sources: unknown[]): number[] {
   return [...found];
 }
 
+const SEVERITY_NAMES = new Set<string>(["critical", "high", "medium", "low", "info"]);
+/** A severity named in a properties bag (`properties.severity`, as 0's own SARIF writes it), or undefined. */
+const namedSeverity = (properties: Json): Severity | undefined => {
+  const name = clean(properties.severity, 12).toLowerCase();
+  return SEVERITY_NAMES.has(name) ? name as Severity : undefined;
+};
+const scoredSeverity = (properties: Json): Severity | undefined => {
+  const score = Number(properties["security-severity"]);
+  return Number.isFinite(score) && score > 0 ? score >= 9 ? "critical" : score >= 7 ? "high" : score >= 4 ? "medium" : "low" : undefined;
+};
+
 function severityOf(level: unknown, rule: Json | undefined, result: Json): Severity {
   const properties = isObject(rule?.properties) ? rule.properties : {};
   const resultProperties = isObject(result.properties) ? result.properties : {};
-  const score = Number(resultProperties["security-severity"] ?? properties["security-severity"]);
-  if (Number.isFinite(score) && score > 0) return score >= 9 ? "critical" : score >= 7 ? "high" : score >= 4 ? "medium" : "low";
+  // The result's own severity before the rule's: a rule spans many results of different severity.
+  const stated = scoredSeverity(resultProperties) ?? namedSeverity(resultProperties) ?? scoredSeverity(properties) ?? namedSeverity(properties);
+  if (stated) return stated;
   switch (level) {
     case "error": return "high";
     case "warning": return "medium";
@@ -217,8 +229,12 @@ export function parseSarif(text: string, options: { tool?: string; roots?: reado
       const ruleId = clean(raw.ruleId, 200) || clean(isObject(raw.rule) ? raw.rule.id : "", 200) || clean(indexedRule?.id, 200) || "unknown-rule";
       const rule = byId.get(ruleId) ?? indexedRule;
       const message = scrubText(raw.message, 4000);
+      // The title is this result's own: a scanner fills the rule text once per rule (foxguard from the rule's first hit), so
+      // every result of a rule would otherwise share one title. A title the writer stored on the result (0's own SARIF) comes
+      // first, then the first line of the message; the rule text only when the result says nothing.
+      const resultTitle = isObject(raw.properties) ? scrub(raw.properties.title, 300) : "";
       const ruleTitle = scrubText(rule?.shortDescription, 300) || scrub(rule?.name, 300);
-      const title = (ruleTitle || message.split("\n")[0] || ruleId).slice(0, 300);
+      const title = (resultTitle || message.split("\n").find(line => line.trim())?.trim() || ruleTitle || ruleId).slice(0, 300);
       const help = scrubText(rule?.fullDescription, 2000) || scrubText(rule?.help, 2000);
       const description = [message, help && help !== message ? help : ""].filter(Boolean).join("\n\n").slice(0, 6000) || title;
 

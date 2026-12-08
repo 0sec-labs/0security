@@ -1,6 +1,7 @@
 // Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
 // Use a multibranch job and keep this file in a trusted place (the target branch or a separate repository).
 // Store the model key as a Jenkins credential "openai-api-key" and the Bitbucket token as "bitbucket-token".
+// Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL in environment {} to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
 pipeline {
   agent any
   environment {
