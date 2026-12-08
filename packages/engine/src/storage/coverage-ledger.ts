@@ -358,8 +358,10 @@ export class CoverageLedger {
   releaseClaims(scanId: string, now = new Date()): void {
     const stamp = now.toISOString();
     this.transaction(() => {
-      if (this.activeLeases(scanId).some(lease => lease.pinnedRunId !== undefined)) {
-        throw new Error("This scan has a committed-source batch without a settled usage receipt. Resume is blocked to prevent replay.");
+      const unresolved = this.activeLeases(scanId).filter(lease => lease.pinnedRunId !== undefined);
+      if (unresolved.length) {
+        const reserved = unresolved.reduce((total, lease) => total + lease.budgetShareUsd, 0);
+        throw new Error(`Scan ${scanId} has ${unresolved.length} committed-source batch${unresolved.length === 1 ? "" : "es"} with unresolved usage and $${Number(reserved.toFixed(6))} reserved. Resume is blocked to prevent replay.`);
       }
       this.#db.prepare("UPDATE coverage_leases SET state = 'released', closedAtMs = ? WHERE scanId = ? AND state = 'active'").run(now.getTime(), scanId);
       this.#db.prepare("UPDATE coverage_units SET status = 'pending', reason = 'claim released on resume', updatedAt = ? WHERE scanId = ? AND status = 'claimed'").run(stamp, scanId);
