@@ -27,6 +27,8 @@ import { asJson, finishedThread } from "./thread-output.js";
 import { loadGlobalSettings } from "../state/settings.js";
 import { resolveTriageModel, triageProviderNotice } from "../triage-model.js";
 import { classifyVerifyClarity } from "../verify-clarity.js";
+import { consoleExecutionProfile } from "../console-execution.js";
+import { verifyOnPi, type PiVerificationOutcome } from "./verify-pi.js";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -63,6 +65,7 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
   /** Replaces the scoped fetch for the live target, for tests. */
   liveTransport?: LiveRunOptions["transport"];
   env?: NodeJS.ProcessEnv;
+  piVerify?(input: Parameters<typeof verifyOnPi>[0]): Promise<PiVerificationOutcome | undefined>;
   /** Replaces reading the operator triageModel setting from the settings file, for tests. */
   loadTriageSetting?(): string | undefined;
   /** Suppress the finding's family with a note, the way `0 findings suppress` does. */
@@ -87,6 +90,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
 
 export interface VerifyItem {
   finding: string; title: string; severity: string; result: "verified" | "failed" | "skipped" | "planned";
+  sourceHead?: string; sourceScope?: "finding-files";
   verdict?: ModelVerdict; confidence?: ModelVerdictConfidence; claimMatchesCode?: boolean; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
   applied?: boolean; applyRefused?: string; reason?: string; /** Set when the model provider refused this check: nothing was reviewed. */ refusal?: ProviderRefusalRecord; rootCause?: RootCause; variants?: HuntResult;
 }
@@ -166,6 +170,7 @@ export const defaultVerifyDeps: VerifyDeps = {
   open: defaultScanDeps.open, err: defaultScanDeps.err, sleep: defaultScanDeps.sleep, startConsole: defaultScanDeps.startConsole,
   out: text => process.stdout.write(`${text}\n`),
   loadCandidates: readCandidates,
+  piVerify: input => consoleExecutionProfile() === "local" ? verifyOnPi(input) : Promise.resolve(undefined),
   save(candidate, record) {
     const db = new osecDB(candidate.dbPath);
     try { db.setFindingModelVerification(candidate.id, record); } finally { db.close(); }
@@ -276,7 +281,29 @@ export function groupFindings(findings: VerifyCandidate[], size: number): Verify
   return groups;
 }
 
-interface ThreadOutcome { id?: string; reply?: string; error?: string; costUsd?: number; tokens?: number; budgetExhausted?: boolean; timedOut?: boolean }
+interface ThreadOutcome extends PiVerificationOutcome { id?: string }
+
+function verificationClaims(group: VerifyCandidate[]): VerifyPromptFinding[] {
+  return group.map(({ id, title, category, description, path, startLine, endLine, impact }) => ({
+    id, title, category, description, path, startLine, endLine, impact,
+  }));
+}
+
+function readVerdicts(thread: ThreadOutcome, group: VerifyCandidate[]) {
+  const parsed = parseVerdicts(thread.reply, group.map(c => c.id));
+  if (!thread.evidence) return parsed;
+  const citesSource = (text?: string) => {
+    const citation = firstCitation(text);
+    return citation && citation.line >= 1 && citation.line <= (thread.evidence!.lines.get(citation.path) ?? 0);
+  };
+  for (const [id, result] of parsed) {
+    if (result.verdict !== "uncertain" && (!citesSource(result.reasoning)
+        || (result.verdict === "false-positive" && !citesSource(result.control)))) {
+      parsed.set(id, { finding: id, verdict: "uncertain", reasoning: "The verdict did not cite sufficient evidence in the pinned source." });
+    }
+  }
+  return parsed;
+}
 
 async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string, group: VerifyCandidate[], options: VerifyOptions, budget: number, modelOptions: { model?: string | undefined } = options): Promise<ThreadOutcome> {
   const title = group.length === 1 ? `Verify: ${group[0]!.title}` : `Verify ${group.length} findings in ${group[0]!.path}`;
@@ -284,7 +311,7 @@ async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
-  const prompt: VerifyPromptFinding[] = group.map(c => ({ id: c.id, title: c.title, category: c.category, description: c.description, ...(c.path ? { path: c.path } : {}), ...(c.startLine ? { startLine: c.startLine } : {}), ...(c.endLine ? { endLine: c.endLine } : {}), ...(c.impact ? { impact: c.impact } : {}) }));
+  const prompt = verificationClaims(group);
   await client.request("POST", `${path}/messages`, { text: verifyPrompt(prompt) });
   const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000);
   const done = finishedThread(snapshot);
@@ -375,9 +402,23 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   }
   const groups = groupFindings(queue, batch);
 
-  let client = preset?.client;
+  let connection: ReturnType<typeof connect> | undefined;
   let stop: (() => void) | undefined;
-  if (!options.dryRun && groups.length && !client) { const connection = await connect(options, deps); client = connection.client; stop = connection.stop; }
+  const getClient = async (): Promise<ConsoleClient> => {
+    if (preset) return preset.client;
+    const connected = await (connection ??= connect(options, deps));
+    stop = connected.stop;
+    return connected.client;
+  };
+  const localPi = !preset && !options.apply ? deps.piVerify : undefined;
+  if (!options.dryRun && groups.length && !localPi) await getClient();
+  const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
+    const model = scanModelLabel(modelOptions);
+    const pi = model === "provider default" ? undefined : await localPi?.({
+      folder, model, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000,
+    });
+    return pi ?? runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
+  };
 
   let stoppedReason: string | undefined;
   let tokensKnown = true;
@@ -411,7 +452,9 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         else { verdict = "uncertain"; reasoning = `the thread called this a duplicate of a finding that is not in the same batch (${got.duplicateOf ?? "none named"}). ${reasoning}`; }
       }
     }
+    const source = thread.evidence ? { sourceHead: thread.evidence.head, sourceScope: "finding-files" as const } : {};
     const stored: FindingModelVerification = {
+      ...source,
       verdict, reasoning, verifiedAt: deps.now().toISOString(), model: modelLabel,
       ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(advisory ? { advisorySeverity: advisory } : {}),
       ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}),
@@ -432,17 +475,17 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       try { deps.variants.saveRootCause(toParent(c, rootCause), rootCause); c.rootCause = rootCause; }
       catch (error) { deps.err(`warning: could not store the root cause (${error instanceof Error ? error.message.split("\n")[0] : "unknown error"})`); }
     }
-    return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
+    return { failed, item: { ...base(c), result: "verified", verdict, reasoning, ...source, ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}), ...(rootCause ? { rootCause } : {}), ...(advisory ? { advisorySeverity: advisory } : {}), ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}), ...(applied ? { applied } : {}), ...(applyRefused ? { applyRefused } : {}) } };
   };
 
   const charge = (thread: ThreadOutcome, allowance: number) => {
-    gate.record(thread.costUsd, thread.tokens === 0 ? 0 : allowance); spent = gate.spent; tokens += thread.tokens ?? 0;
+    gate.record(thread.costUsd, thread.costUnknown ? undefined : thread.tokens === 0 ? 0 : allowance); spent = gate.spent; tokens += thread.tokens ?? 0;
     if (thread.tokens === undefined) tokensKnown = false;
     if (!gate.known) stoppedReason = gate.stoppedReason;
   };
 
   const work = async () => {
-    while (!options.dryRun && client) {
+    while (!options.dryRun) {
       const group = groups[next];
       if (!group || stoppedReason) return;
       const allowance = Math.min(perFinding * group.length, total - spent - reserved);
@@ -454,7 +497,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       next++; reserved += allowance;
       let thread: ThreadOutcome = {};
       let failure: string | undefined;
-      try { thread = await runThread(client, deps, folder, group, options, allowance, smallOptions); }
+      try { thread = await runCheck(group, allowance, smallOptions); }
       catch (error) { failure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
       reserved -= allowance; charge(thread, allowance);
       let failed = false;
@@ -463,7 +506,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         failed = true;
         for (const c of group) items.set(c.id, { ...base(c), result: "failed", reason: failure ?? threadErrorText(thread.error) ?? "the thread returned no answer", ...(!failure && threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}), ...(thread.id ? { threadId: thread.id } : {}) });
       } else {
-        const parsed = parseVerdicts(thread.reply, group.map(c => c.id));
+        const parsed = readVerdicts(thread, group);
         const escalate: VerifyCandidate[] = [];
         for (const c of group) {
           if (!smallFirst) {
@@ -495,14 +538,14 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
             reserved += escalateAllowance;
             let fullThread: ThreadOutcome = {};
             let fullFailure: string | undefined;
-            try { fullThread = await runThread(client, deps, folder, escalate, options, escalateAllowance, options); }
+            try { fullThread = await runCheck(escalate, escalateAllowance, options); }
             catch (error) { fullFailure = error instanceof Error ? error.message.split("\n")[0]! : String(error); }
             reserved -= escalateAllowance; charge(fullThread, escalateAllowance);
             if (fullFailure || !fullThread.reply) {
               failed = true;
               for (const c of escalate) items.set(c.id, { ...base(c), result: "failed", reason: fullFailure ?? threadErrorText(fullThread.error) ?? "the thread returned no answer", ...(!fullFailure && threadRefusal(fullThread.error) ? { refusal: threadRefusal(fullThread.error)! } : {}), ...(fullThread.id ? { threadId: fullThread.id } : {}) });
             } else {
-              const fullParsed = parseVerdicts(fullThread.reply, escalate.map(c => c.id));
+              const fullParsed = readVerdicts(fullThread, escalate);
               for (const c of escalate) {
                 const outcome = record(c, escalate, fullThread, fullParsed, fullLabel);
                 items.set(c.id, outcome.item);
@@ -522,7 +565,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   try {
     await Promise.all(Array.from({ length: concurrency }, work));
     // A real finding is the seed of a hunt for the same bug at other sites. The hunts run one after another after the checks.
-    if (client && deps.variants && !options.dryRun && options.variants !== false) {
+    if (deps.variants && !options.dryRun && options.variants !== false) {
       for (const group of groups) for (const c of group) {
         const item = items.get(c.id);
         if (item?.verdict !== "true-positive" || c.variantOf) continue;
@@ -532,7 +575,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
           deps.err(`variants skipped: ${gate.stoppedReason}`);
           continue;
         }
-        const hunt = await huntVariants(client, { store: deps.variants, err: deps.err, sleep: deps.sleep }, folder, toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
+        const hunt = await huntVariants(await getClient(), { store: deps.variants, err: deps.err, sleep: deps.sleep }, folder, toParent(c, c.rootCause), { timeout: options.timeout, budget: String(allowance), ...(options.model ? { model: options.model } : {}) });
         item.variants = hunt;
         gate.record(hunt.costUsd, hunt.tokens === 0 ? 0 : allowance); spent = gate.spent;
         if (hunt.tokens === undefined) tokensKnown = false;

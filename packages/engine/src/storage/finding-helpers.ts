@@ -346,6 +346,9 @@ export interface FindingModelVerification {
   claimMatchesCode?: boolean;
   model?: string;
   threadId?: string;
+  /** Exact Git revision used for a bounded source verdict, when available. */
+  sourceHead?: string;
+  sourceScope?: "finding-files";
   costUsd?: number;
   verifiedAt: string;
   /** True when `--apply` suppressed the finding on the strength of this verdict. */
@@ -358,11 +361,13 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   if (!parsed) return undefined;
   if (!(MODEL_VERDICTS as readonly string[]).includes(String(parsed.verdict))) return undefined;
   if (typeof parsed.reasoning !== "string" || typeof parsed.verifiedAt !== "string") return undefined;
-  const { confidence, claimMatchesCode, ...rest } = parsed;
+  const { confidence, claimMatchesCode, sourceHead, sourceScope, ...rest } = parsed;
   const okConfidence = confidenceSchema.safeParse(confidence);
   const okClaim = claimMatchesCodeSchema.safeParse(claimMatchesCode);
   return {
     ...rest,
+    ...(typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
+      && sourceScope === "finding-files" ? { sourceHead, sourceScope } : {}),
     ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
     ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
   } as unknown as FindingModelVerification;

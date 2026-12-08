@@ -45,6 +45,36 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
 
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
 
+describe("bounded Pi verification", () => {
+  it("keeps the source receipt and escalates a verdict whose citation is outside the snapshot", async () => {
+    const h = harness([cand("a")], () => undefined);
+    const sourceHead = "a".repeat(40);
+    const called: string[] = [];
+    h.deps.piVerify = async input => {
+      called.push(input.model);
+      return { tokens: 15, costUsd: 0.03, evidence: { head: sourceHead, lines: new Map([["src/a.ts", 3]]) },
+        reply: block({ finding: "a", verdict: "false-positive", confidence: "high", claim_matches_code: true,
+          control: "src/a.ts:2", reasoning: input.model === "small-model" ? "Control at src/a.ts:4." : "Control at src/a.ts:2." }) };
+    };
+    const report = await runVerify([], options({ model: "full-model", triageModel: "small-model" }), h.deps);
+    expect(called).toEqual(["small-model", "full-model"]);
+    expect(h.messages).toEqual([]);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: "finding-files", model: "full-model" });
+    expect(report).toMatchObject({ costUsd: 0.06, items: [{ sourceHead, sourceScope: "finding-files" }] });
+  });
+
+  it("does not replay or launch subsequent paid verification after unknown Pi spend", async () => {
+    const h = harness([cand("a"), cand("b")], () => undefined);
+    let calls = 0;
+    h.deps.piVerify = async () => { calls++; return { costUnknown: true, error: "no usage receipt" }; };
+    const report = await runVerify([], options({ model: "full-model" }), h.deps);
+    expect(calls).toBe(1);
+    expect(h.messages).toEqual([]);
+    expect(h.saved.size).toBe(0);
+    expect(report).toMatchObject({ costUsd: null, failed: 1, skipped: 1 });
+  });
+});
+
 describe("runVerify triage-model escalate", () => {
   it("keeps a clear small-model verdict without calling the full model", async () => {
     const h = harness([cand("a")], m => block({

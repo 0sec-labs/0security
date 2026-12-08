@@ -35,6 +35,14 @@ describe("finding model verification", () => {
     expect(parseFindingModelVerification(null)).toBeUndefined();
   });
 
+  it("stores exact bounded source provenance and drops malformed scope", () => {
+    const sourceHead = "b".repeat(40);
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead, sourceScope: "finding-files" })))
+      .toMatchObject({ sourceHead, sourceScope: "finding-files" });
+    expect(parseFindingModelVerification(JSON.stringify({ ...record, sourceHead: "moving-branch", sourceScope: "finding-files" })))
+      .not.toHaveProperty("sourceScope");
+  });
+
   it("parses a verdict with and without confidence and claimMatchesCode, and drops invalid values", () => {
     const old = parseFindingModelVerification(JSON.stringify(record));
     expect(old).toMatchObject({ verdict: "false-positive" });
