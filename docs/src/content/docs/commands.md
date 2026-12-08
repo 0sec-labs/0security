@@ -924,6 +924,8 @@ Verify and save an API key for a provider. Exit code 2 means no key source was g
 | --- | --- | --- |
 | `--key-env <VAR>` | — | Read the API key from this environment variable |
 | `--stdin` | — | Read the API key from stdin |
+| `--region <region>` | — | Amazon Bedrock: AWS region, for example eu-central-1 |
+| `--profile <name>` | — | Amazon Bedrock: AWS profile name (never a key) |
 | `--account-id <id>` | — | Name this saved account |
 | `--base-url <url>` | — | Custom API endpoint |
 | `--model <model>` | — | Deployment model, where required |
