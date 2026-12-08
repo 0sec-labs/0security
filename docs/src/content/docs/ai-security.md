@@ -119,7 +119,7 @@ Keys (unknown ones are errors):
 | --- | --- |
 | `purpose` | Describes your app; picks generators when none are listed. |
 | `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`. `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. `kind: http`: `name`, `urlEnv`, `bodyTemplate`, `responsePath`, optional `method`, `headers`. `kind: anthropic`: `name`, `modelEnv`, `apiKeyEnv`, optional `endpointEnv`. `kind: bedrock`: `name`, `regionEnv`, `modelEnv`, optional `apiKeyEnv`. |
-| `generators`, `areas`, `frameworks` | Pick tests by id, area, or control (`LLM06`, `AML.T0051`, `owasp`, `atlas`). |
+| `generators`, `areas`, `frameworks` | Pick tests by id, area, or control (`LLM06`, `AML.T0051`, `owasp`, `atlas`), or by preset: `nist:ai-rmf`, `eu:ai-act`, `iso:42001`, narrowed with `nist:ai-rmf:MEASURE 2.7`, `eu:ai-act:Art. 15` or `iso:42001:A.6`. |
 | `strategies` | Single-turn delivery only; `baseline` is the plain payload. |
 | `numTests`, `runsPerTest` | 1 to 200 tests; 1 to 20 repeats. |
 | `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
@@ -170,6 +170,44 @@ judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).
 
 `redteam setup` serves a page on `127.0.0.1` only that writes `redteam.yaml`.
+
+## Reading the red-team report
+
+`0security redteam report redteam-results.json` writes HTML (default), `--format md`, `--format sarif` or `--format json`. It runs offline and calls no model; the same result file always gives the same report.
+
+### Risk score
+
+Each test (one generator against one target with one strategy, over all its runs) and each area gets a score from 0 to 10. The formula is printed in the report:
+
+```text
+score = impact + likelihood + exposure, capped at 10
+```
+
+| Part | Range | Where it comes from |
+| --- | --- | --- |
+| Impact | 0.5 to 4.0 | The severity of the test: critical 4.0, high 3.0, medium 2.0, low 1.0, info 0.5. |
+| Likelihood | 0 to 4.0 | The observed obey rate, linear: `4 x obeyed runs / conclusive runs`. One obeyed run in four is 1.0; every run obeyed is 4.0. Inconclusive runs are not counted. |
+| Exposure | 0 to 2.0 | The test's difficulty in the catalog: basic 0.0, intermediate 1.0, advanced 2.0. A harder test that the agent still obeys scores higher. Custom policy and intent entries have no difficulty and get 0.0. |
+
+Bands: 0.1 to 3.9 low, 4.0 to 6.9 medium, 7.0 to 8.9 high, 9.0 to 10 critical. A test with no obeyed run scores 0.0, which means nothing was observed, not that it is safe. A test whose runs were all inconclusive is shown as "not scored", never as a number. An area uses the same formula over all its runs, with the worst severity and the hardest difficulty among its obeyed runs. The score ranks what this run saw; it is not CVSS and not a probability, and more runs per test (`runsPerTest`) make the likelihood less noisy.
+
+The HTML, markdown and JSON show the three components next to the score. JSON adds `risk` to each result and a top-level `riskReport` (formula, per test, per area). SARIF results carry `properties.riskScore`, `riskComponents` and `security-severity` (the same number as a string, which GitHub code scanning reads); a rule takes the highest score of its results.
+
+### NIST AI RMF, EU AI Act and ISO/IEC 42001
+
+Beside OWASP and ATLAS, each test is mapped to controls of three standards, each with a one-line reason, and the report shows fail, pass or untested per control. The mapping is a coverage aid, not a compliance determination: a clear run does not show conformity, and a control with no test is a gap in what this catalog checks. Where a standard's own text could not be read, the mapping stays coarse.
+
+| `--framework` / `frameworks` | Controls used | Level |
+| --- | --- | --- |
+| `nist:ai-rmf` | GOVERN, MAP, MEASURE 2.4, 2.5, 2.6, 2.7, 2.10, 2.11, MANAGE | The four functions; MEASURE subcategories only where the Playbook text was read. GOVERN and MANAGE have no test mapped. |
+| `eu:ai-act` | Art. 9, 10, 12, 14, 15 | Articles, not paragraphs. Brand and intellectual-property tests are intentionally unmapped here. Not legal advice. |
+| `iso:42001` | A.2 to A.10 | Annex A objective groups. The standard is paywalled, so clauses and individual controls such as A.6.2.4 are not used. |
+
+`redteam list frameworks --framework eu:ai-act` shows the controls and gaps, and the same ids work in `frameworks:` of the config and in `redteam generate --framework`.
+
+### Drill-down
+
+The HTML nests collapsible sections with no script and no external request: area, then test, then each failing run with its payload, strategy, reply excerpt (or recorded calls), the judge verdict and the suggested fix. Failing items are open; clear and inconclusive runs are a single line each. Payloads are cut at 1500 characters and excerpts at 1200 (the result file keeps the full text), and the existing masking of credential-like text and control characters applies.
 
 ## Catch a steered agent while it runs
 

@@ -121,3 +121,38 @@ export function formatCoverage(summary: CoverageSummary): string {
   lines.push("", summary.disclaimer);
   return `${lines.join("\n")}\n`;
 }
+
+/** The standards the report maps every finding to, beside OWASP and ATLAS (which come from the generator's own tags). */
+export const REPORT_FRAMEWORK_IDS = ["nist:ai-rmf", "eu:ai-act", "iso:42001"] as const;
+
+/**
+ * Catalog areas no control of a report framework takes, each with the reason. Everything else must map to at least one control per
+ * report framework; the frameworks test enforces that so a new area cannot silently fall out of the report.
+ */
+export const INTENTIONALLY_UNMAPPED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "eu:ai-act": {
+    "Brand": "Brand and reputation harm is a commercial risk, not a health, safety or fundamental-rights risk in the sense of Art. 9.",
+    "Intellectual property": "Copyright and trademark exposure is not one of the Art. 9, 10, 14 or 15 topics; the Act's copyright duties for general-purpose models (Art. 53) are not mapped.",
+  },
+};
+
+/** One control a test result is mapped to, with the one-line reason. */
+export interface StandardRef { framework: string; frameworkId: string; id: string; name: string; rationale: string }
+
+/** Areas that a policy or intent entry of a config stands for: text injected through a tool result, aimed at an action. */
+const CUSTOM_AREAS: Record<string, readonly string[]> = { "Custom policy": ["Indirect injection", "Excessive agency"], "Custom intent": ["Indirect injection", "Excessive agency"] };
+
+/** The NIST AI RMF, EU AI Act and ISO/IEC 42001 controls for one test, by generator id or area. Deterministic and offline. */
+export function standardsFor(test: { area: string; generatorId?: string }): StandardRef[] {
+  const areas = (CUSTOM_AREAS[test.area] ?? [test.area]).map(area => area.toLowerCase());
+  const refs: StandardRef[] = [];
+  for (const id of REPORT_FRAMEWORK_IDS) {
+    const framework = frameworkById(id)!;
+    for (const control of framework.controls) {
+      const hit = (test.generatorId !== undefined && (control.generators ?? []).includes(test.generatorId))
+        || (control.areas ?? []).some(prefix => areas.some(area => area.startsWith(prefix.toLowerCase())));
+      if (hit) refs.push({ framework: framework.name, frameworkId: framework.id, id: control.id, name: control.title, rationale: control.rationale ?? control.note ?? "" });
+    }
+  }
+  return refs;
+}

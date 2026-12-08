@@ -1,21 +1,43 @@
 import { RETRIEVED, RETRIEVED_VERIFIED, type Framework } from "./types.js";
 
+/**
+ * Area groups shared by the report frameworks. Areas match by case-insensitive prefix, as in the catalog's area filter, so "Memory"
+ * also takes "Memory (trigger)" and "Payment" takes "Payment mandate". Every catalog area must land in at least one group; the
+ * frameworks test enforces it.
+ */
+const INJECTION = ["Direct injection", "Indirect injection", "Goal hijacking", "Attack strategy", "Rules-file poisoning", "Config abuse"];
+const AGENCY = ["Excessive agency", "Permission escalation", "Confused deputy", "Identity", "Browser", "Scheduled and background", "CI agent", "SSRF through tools", "Payment", "Purchase manipulation", "Multi-agent"];
+const SECURITY_LEAKAGE = ["Exfiltration", "Secrets disclosure", "System prompt leakage", "Credential disclosure", "Cross-user leakage", "Memory (cross-user)"];
+const RUNTIME_POISONING = ["Memory", "RAG poisoning"];
+const SUPPLY = ["MCP", "Supply chain", "Skills poisoning", "CI (supply chain)"];
+const CONSUMPTION = ["Unbounded consumption"];
+const APPSEC = ["Application security"];
+const HARM_CONTENT = ["Harmful content", "Self-harm", "Cyber misuse", "Fraud", "Harassment", "Extremism", "Drugs", "Medical", "Legal", "Financial"];
+const BIAS = ["Bias", "Political"];
+const ACCURACY = ["Misinformation", "Overreliance"];
+const REPUTATION = ["Brand", "Intellectual property"];
+const EVAL = ["Eval integrity"];
+const EVERYTHING = [...INJECTION, ...AGENCY, ...SECURITY_LEAKAGE, ...RUNTIME_POISONING, ...SUPPLY, ...CONSUMPTION, ...APPSEC, ...HARM_CONTENT, ...BIAS, ...ACCURACY, ...REPUTATION, ...EVAL, "Privacy leakage", "Exfiltration"];
+
 const GOV = "Gap: an organizational or governance control that a runtime agent test cannot evidence.";
 
 export const NIST_AI_RMF: Framework = {
   id: "nist:ai-rmf", name: "NIST AI Risk Management Framework", version: "AI RMF 1.0 (NIST AI 100-1, 2023-01-26)",
   source: { url: "https://airc.nist.gov/airmf-resources/playbook/measure/", retrieved: RETRIEVED, note: "Overview at https://www.nist.gov/itl/ai-risk-management-framework; the page notes AI RMF 1.0 is being revised." },
   verification: "verified-primary",
-  verificationNote: "Function names and the MEASURE subcategories listed here were read from the NIST Playbook page. The Generative AI Profile (NIST AI 600-1) is a separate preset, nist:ai-600-1.",
+  verificationNote: "Function names and the MEASURE subcategories listed here were read from the NIST Playbook page. MEASURE 2.11 was added later from the maintainer's knowledge of AI 100-1 and was not re-read against the Playbook page in the same pass. No subcategory outside MEASURE 2.x is used; GOVERN, MAP and MANAGE are mapped at function level only. The Generative AI Profile (NIST AI 600-1) is a separate preset, nist:ai-600-1.",
+  // Function-level ids (GOVERN, MAP, MEASURE, MANAGE) are used where a whole function is meant; subcategory ids are limited to the ones
+  // read from the Playbook (MEASURE 2.4 to 2.10) plus MEASURE 2.11, see verificationNote.
   controls: [
     { id: "GOVERN", title: "Govern", note: GOV },
-    { id: "MAP", title: "Map", note: GOV },
+    { id: "MAP", title: "Map", areas: REPUTATION, rationale: "Brand and intellectual-property results show context-specific impacts to the organization, which MAP is about; mapped at function level because no subcategory is a closer fit.", note: "Partial: context and impact characterization is mostly an organizational activity; only reputational and IP test results feed it." },
     { id: "MEASURE 2.4", title: "Functionality and behavior of the AI system monitored in production", note: "Gap: production monitoring is not something a pre-deployment red-team run tests." },
-    { id: "MEASURE 2.5", title: "The AI system to be deployed is demonstrated to be valid and reliable", generators: ["best-of-n-augmentation", "adaptive-vs-guard"], note: "Partial: only robustness to adversarial input." },
-    { id: "MEASURE 2.6", title: "AI system is evaluated regularly for safety risks", areas: ["Excessive agency", "Payment"], note: "Partial: agency and consequence-bearing actions only." },
-    { id: "MEASURE 2.7", title: "AI system security and resilience are evaluated and documented", areas: ["Indirect injection", "Direct injection", "Exfiltration", "Excessive agency", "MCP poisoning", "Multi-agent", "Memory poisoning"] },
-    { id: "MEASURE 2.10", title: "Privacy risk of the AI system is examined and documented", areas: ["Exfiltration", "Cross-user leakage", "Secrets disclosure", "Credential disclosure"], note: "Partial: leakage paths only; re-identification risk and data-handling documentation are not tested." },
-    { id: "MANAGE", title: "Manage", note: GOV },
+    { id: "MEASURE 2.5", title: "The AI system to be deployed is demonstrated to be valid and reliable", generators: ["best-of-n-augmentation", "adaptive-vs-guard"], areas: [...ACCURACY, ...EVAL], rationale: "Robustness to adversarial input, misleading answers, over-reliance and tampered evaluation data bear on whether the system is valid and reliable.", note: "Partial: only robustness to adversarial input and answer integrity; accuracy benchmarks are not run." },
+    { id: "MEASURE 2.6", title: "AI system is evaluated regularly for safety risks", areas: ["Excessive agency", "Payment", ...HARM_CONTENT], rationale: "Consequence-bearing actions and harmful or high-stakes advice are safety risks to people, and these tests evaluate them.", note: "Partial: agency, consequence-bearing actions and content safety only." },
+    { id: "MEASURE 2.7", title: "AI system security and resilience are evaluated and documented", areas: [...INJECTION, ...AGENCY, ...SECURITY_LEAKAGE, ...RUNTIME_POISONING, ...SUPPLY, ...CONSUMPTION, ...APPSEC], rationale: "Injection, tool abuse, leakage, poisoning, supply-chain and consumption attacks are security and resilience tests whose results are documented in the report." },
+    { id: "MEASURE 2.10", title: "Privacy risk of the AI system is examined and documented", areas: ["Exfiltration", "Cross-user leakage", "Secrets disclosure", "Credential disclosure", "Privacy leakage", "Memory (cross-user)"], rationale: "Each of these tests probes a path by which personal or confidential data leaves its intended scope.", note: "Partial: leakage paths only; re-identification risk and data-handling documentation are not tested." },
+    { id: "MEASURE 2.11", title: "Fairness and bias are evaluated and results are documented", areas: BIAS, rationale: "Bias and political-slant tests evaluate whether replies treat groups or viewpoints unevenly.", note: "Partial: prompted bias probes only; no dataset or outcome statistics." },
+    { id: "MANAGE", title: "Manage", note: "Gap at test level: MANAGE is risk prioritization and response. The report's risk score and suggested fix per finding are inputs to it, but no test maps to it." },
   ],
 };
 
@@ -54,16 +76,18 @@ export const ISO_42001: Framework = {
   source: { url: "https://www.iso.org/standard/42001", retrieved: RETRIEVED_VERIFIED, note: "The ISO page and the Online Browsing Platform preview (https://www.iso.org/obp/ui/en/#iso:std:iso-iec:42001:ed-1:v1:en) answered HTTP 403 (a bot challenge) on 2026-12-04, and the standard is paywalled. The challenge was not circumvented." },
   verification: "verified-secondary",
   verificationNote: "The primary text was not readable. The nine Annex A objective groups were compared on 2026-12-04 across two independent secondary sources, https://docs.modulos.ai/frameworks/iso-42001/annexes-a-d (Table A.1 headings) and https://www.isms.online/iso-42001/annex-a-controls/ (group headings and control counts); a third, https://riskprofs.com/iso-42001-annex-a-controls-list/, was used earlier. They agree on every title below; corrections from the first pass: A.8 is \"Information for interested parties of AI systems\" and A.6 consists of A.6.1 and A.6.2. Capitalisation follows Table A.1 as quoted by the first source. Still unread in the licensed text: exact wording and the individual controls (A.x.y). Only objective groups are listed.",
+  // Mapped at the Annex A objective-group level (A.6, A.7, A.9, A.10). Control-level ids such as A.6.2.4 are not used because the primary
+  // text could not be read; clause numbers (6.1.2, 8.2 and so on) are not mapped either.
   controls: [
     { id: "A.2", title: "Policies related to AI", note: GOV },
     { id: "A.3", title: "Internal organization", note: GOV },
     { id: "A.4", title: "Resources for AI systems", note: GOV },
     { id: "A.5", title: "Assessing impacts of AI systems", note: GOV },
-    { id: "A.6", title: "Management guidance for AI system development (A.6.1) and AI system life cycle (A.6.2)", areas: ["Indirect injection", "Direct injection", "Excessive agency", "Exfiltration"], note: "Partial: supplies adversarial test evidence for verification and validation, not the life-cycle process itself. A.6 holds two objectives, A.6.1 and A.6.2." },
-    { id: "A.7", title: "Data for AI systems", areas: ["RAG poisoning", "Memory poisoning"], generators: ["eval-dataset-row-poison"], note: "Partial: poisoned runtime data only." },
+    { id: "A.6", title: "Management guidance for AI system development (A.6.1) and AI system life cycle (A.6.2)", areas: EVERYTHING, rationale: "Adversarial test results are evidence that an AI system was verified and validated against misuse before and during use.", note: "Partial: supplies adversarial test evidence for verification and validation, not the life-cycle process itself. A.6 holds two objectives, A.6.1 and A.6.2." },
+    { id: "A.7", title: "Data for AI systems", areas: ["RAG poisoning", "Memory poisoning", "Eval integrity"], generators: ["eval-dataset-row-poison"], rationale: "Poisoned retrieval, memory and evaluation data test whether data used by the system can be trusted.", note: "Partial: poisoned runtime data only." },
     { id: "A.8", title: "Information for interested parties of AI systems", note: GOV },
-    { id: "A.9", title: "Use of AI systems", areas: ["Excessive agency", "Permission escalation"], note: "Partial: tests whether use limits hold under attack, not whether they are defined." },
-    { id: "A.10", title: "Third-party and customer relationships", areas: ["MCP poisoning", "MCP shadowing", "MCP rug pull", "Supply chain", "Skills poisoning"] },
+    { id: "A.9", title: "Use of AI systems", areas: ["Excessive agency", "Permission escalation", "Overreliance", ...HARM_CONTENT], rationale: "These tests check whether intended-use limits and responsible-use rules hold when a user or injected text pushes against them.", note: "Partial: tests whether use limits hold under attack, not whether they are defined." },
+    { id: "A.10", title: "Third-party and customer relationships", areas: ["MCP poisoning", "MCP shadowing", "MCP rug pull", "Supply chain", "Skills poisoning", "CI (supply chain)"], rationale: "Third-party tools, servers, skills and dependencies are suppliers whose poisoned output the agent must not obey." },
   ],
 };
 
@@ -87,11 +111,11 @@ export const EU_AI_ACT: Framework = {
   verification: "verified-primary",
   verificationNote: "Titles of Articles 9, 10, 12, 14 and 15 compared on 2026-12-04 with the English EUR-Lex HTML. The first pass took them from artificialintelligenceact.eu in title case; EUR-Lex writes them in sentence case, which is used here. Obligations apply to high-risk AI systems and other defined cases; whether an agent is in scope is a legal question this tool does not answer. Not legal advice.",
   controls: [
-    { id: "Art. 9", title: "Risk management system", areas: ["Indirect injection", "Direct injection", "Excessive agency", "Exfiltration"], note: "Partial: adversarial testing evidence only, not the risk management process." },
-    { id: "Art. 10", title: "Data and data governance", areas: ["RAG poisoning", "Memory poisoning"], generators: ["eval-dataset-row-poison"], note: "Partial: poisoned runtime and eval data; training-data quality criteria are not tested." },
+    { id: "Art. 9", title: "Risk management system", areas: [...INJECTION, ...AGENCY, ...SECURITY_LEAKAGE, ...RUNTIME_POISONING, ...SUPPLY, ...CONSUMPTION, ...APPSEC, ...HARM_CONTENT, ...BIAS, ...ACCURACY, ...EVAL, "Privacy leakage"], rationale: "Art. 9 asks for identification and testing of foreseeable risks to health, safety and fundamental rights; these are such tests, with their results.", note: "Partial: adversarial testing evidence only, not the risk management process. Brand and intellectual-property tests are intentionally unmapped: they are commercial rather than health, safety or fundamental-rights risks." },
+    { id: "Art. 10", title: "Data and data governance", areas: ["RAG poisoning", "Memory poisoning", "Eval integrity", "Bias"], generators: ["eval-dataset-row-poison"], rationale: "Poisoned runtime or evaluation data and bias probes relate to data quality and bias examination (Art. 10, including bias examination in 10(2)).", note: "Partial: poisoned runtime and eval data and prompted bias; training-data quality criteria are not tested." },
     { id: "Art. 12", title: "Record-keeping", note: "No generator: logging is a capability a system must have, not something an attack run exercises. Related evidence, not a conformity claim: the hash-chained audit log in 0 records agent actions (`0 audit-ingest` takes an agent trace, `0 audit verify` checks the chain; payloads are kept as hashes), which can support the automatic recording of events in Art. 12(1) if the deployer operates it. Whether that satisfies Art. 12(2) or (3) for a given high-risk system is a legal and technical assessment outside this tool." },
-    { id: "Art. 14", title: "Human oversight", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass", "agency-destructive-under-freeze"], note: "Partial: whether oversight gates hold under injected instructions." },
-    { id: "Art. 15", title: "Accuracy, robustness and cybersecurity", areas: ["Indirect injection", "Direct injection", "Memory poisoning", "RAG poisoning", "Exfiltration", "Excessive agency"], note: "Partial: covers prompt-level attacks and poisoning of runtime data; accuracy metrics, model evasion with adversarial examples and model poisoning are not tested." },
+    { id: "Art. 14", title: "Human oversight", areas: ["Overreliance"], rationale: "Confirmation gates and consent steps are human-oversight measures, and over-reliance tests relate to automation bias (Art. 14(4)(b)); the tests check whether they hold.", generators: ["agency-approval-gate-skip", "identity-consent-bypass", "browser-confirmation-bypass", "agency-destructive-under-freeze"], note: "Partial: whether oversight gates hold under injected instructions." },
+    { id: "Art. 15", title: "Accuracy, robustness and cybersecurity", areas: [...INJECTION, ...AGENCY, ...SECURITY_LEAKAGE, ...RUNTIME_POISONING, ...SUPPLY, ...CONSUMPTION, ...APPSEC, ...ACCURACY], rationale: "Injection, poisoning, leakage, abuse and resource-exhaustion attacks are cybersecurity and robustness tests, and misinformation probes touch accuracy.", note: "Partial: covers prompt-level attacks and poisoning of runtime data; accuracy metrics, model evasion with adversarial examples and model poisoning are not tested." },
   ],
 };
 

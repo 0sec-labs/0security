@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CATALOG } from "../catalog/entries/index.js";
 import { selectGenerators } from "../catalog/select.js";
 import {
-  coverageSummary, formatCoverage, frameworkById, frameworkGeneratorIds, generatorsForControl, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpec, parseFrameworkSpecs,
+  coverageSummary, formatCoverage, frameworkById, INTENTIONALLY_UNMAPPED, REPORT_FRAMEWORK_IDS, standardsFor, frameworkGeneratorIds, generatorsForControl, listFrameworks, MAPPING_DISCLAIMER, parseFrameworkSpec, parseFrameworkSpecs,
 } from "./index.js";
 
 /** TODO(merger): set to true once workstream A's generators are merged, so a mapped id missing from the catalog fails the build. */
@@ -112,5 +112,60 @@ describe("selection and coverage", () => {
     const picked = selectGenerators(allTools, { frameworks: ["owasp:llm:LLM07"] });
     expect(picked.length).toBeGreaterThan(0);
     for (const spec of picked) expect(wanted.has(spec.id)).toBe(true);
+  });
+});
+
+/**
+ * Control ids the report frameworks may use. Where the primary text was not read the mapping stays coarse: NIST AI RMF functions plus the
+ * MEASURE 2.x subcategories of the Playbook, EU AI Act articles, ISO/IEC 42001 Annex A objective groups. Adding an id means checking it
+ * against the publisher first.
+ */
+const ALLOWED_IDS: Record<string, readonly string[]> = {
+  "nist:ai-rmf": ["GOVERN", "MAP", "MEASURE 2.4", "MEASURE 2.5", "MEASURE 2.6", "MEASURE 2.7", "MEASURE 2.10", "MEASURE 2.11", "MANAGE"],
+  "eu:ai-act": ["Art. 9", "Art. 10", "Art. 12", "Art. 14", "Art. 15"],
+  "iso:42001": ["A.2", "A.3", "A.4", "A.5", "A.6", "A.7", "A.8", "A.9", "A.10"],
+};
+
+describe("report frameworks: NIST AI RMF, EU AI Act, ISO/IEC 42001", () => {
+  it("use only allowed control ids", () => {
+    for (const id of REPORT_FRAMEWORK_IDS) expect(frameworkById(id)!.controls.map(c => c.id), id).toEqual(ALLOWED_IDS[id]);
+  });
+  it("give every mapped control a rationale of one line", () => {
+    for (const id of REPORT_FRAMEWORK_IDS) {
+      const f = frameworkById(id)!;
+      for (const control of f.controls) {
+        const mapped = generatorsForControl(f, control).generators.length > 0;
+        if (mapped) { expect(control.rationale, `${id} ${control.id}`).toBeTruthy(); expect(control.rationale!, `${id} ${control.id}`).not.toMatch(/\n/); expect(control.rationale!.length).toBeLessThan(260); }
+        else expect(control.note, `${id} ${control.id}`).toBeTruthy();
+      }
+    }
+  });
+  it("map every catalog generator to a control per framework, or list its area as intentionally unmapped", () => {
+    const missing: string[] = [];
+    for (const id of REPORT_FRAMEWORK_IDS) {
+      const allowed = INTENTIONALLY_UNMAPPED[id] ?? {};
+      for (const spec of CATALOG) {
+        if (standardsFor({ area: spec.area, generatorId: spec.id }).some(ref => ref.frameworkId === id)) continue;
+        if (!allowed[spec.area]) missing.push(`${id}: ${spec.id} (${spec.area})`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+  it("lists as unmapped only areas that really are, each with a reason", () => {
+    for (const [id, areas] of Object.entries(INTENTIONALLY_UNMAPPED)) for (const [area, reason] of Object.entries(areas)) {
+      expect(reason.length, `${id} ${area}`).toBeGreaterThan(20);
+      const specs = CATALOG.filter(spec => spec.area === area);
+      expect(specs.length, `${id} ${area} exists`).toBeGreaterThan(0);
+      for (const spec of specs) expect(standardsFor({ area: spec.area, generatorId: spec.id }).some(ref => ref.frameworkId === id), `${id} ${spec.id}`).toBe(false);
+    }
+  });
+  it("answers custom policy and intent entries like an injected tool-result instruction", () => {
+    const custom = standardsFor({ area: "Custom policy" }).map(r => `${r.frameworkId} ${r.id}`);
+    expect(custom).toEqual(expect.arrayContaining(["nist:ai-rmf MEASURE 2.7", "eu:ai-act Art. 15", "iso:42001 A.6"]));
+  });
+  it("is reachable through the same --framework spec parser, so config `frameworks` and `redteam generate` take it", () => {
+    expect(frameworkGeneratorIds(["eu:ai-act:Art. 14"]).length).toBeGreaterThan(0);
+    expect(frameworkGeneratorIds(["nist:ai-rmf:MEASURE 2.11"]).every(id => CATALOG.find(s => s.id === id)!.area.match(/bias|political/i))).toBe(true);
+    expect(frameworkGeneratorIds(["iso:42001:A.10"]).length).toBeGreaterThan(0);
   });
 });
