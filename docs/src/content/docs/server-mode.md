@@ -256,7 +256,7 @@ Accounts live in the server database. On start, 0 adds team-file accounts the da
 
 ### Team seats
 
-The free tier holds 5 accounts. A license with `rbac` sets the limit to the key's `seats` (never below 5). Seats are checked when an account is created or re-enabled (browser, `add-user`, first OIDC sign-in, SCIM); the account over the limit is refused. Disabled or deleted accounts hold no seat. Nobody is locked out: after expiry (and 30 days of grace) a workspace keeps its accounts but cannot add more. No key, an unverified key or a key without `rbac` gives 5.
+The free tier holds 5 accounts. A license with `rbac` sets the limit to the key's `seats` (never below 5). Seats are checked when an account is created or re-enabled (browser, `add-user`, first OIDC sign-in, SCIM); the account over the limit is refused. Disabled or deleted accounts hold no seat. `add-user` counts what the server counts: the enabled accounts in the server database (browser, OIDC and SCIM accounts included) plus team-file accounts the server has not imported yet. Nobody is locked out: after expiry (and 30 days of grace) a workspace keeps its accounts but cannot add more. No key, an unverified key or a key without `rbac` gives 5.
 
 ```bash
 0security license status
