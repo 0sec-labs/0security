@@ -437,6 +437,34 @@ test("the last line says exactly which checks ran and never calls a skipped chec
     const both = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_SIGNATURE: "auto", GH_AUTH_EXIT: "0" }, encoding: "utf8" });
     assert.match(both.stderr, /; checksum, signature and attestation verified/);
     assert.doesNotMatch(both.stderr, /not verified/);
+    assert.doesNotMatch(both.stderr, /To verify offline from a workstation:/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+test("missing gh or cosign prints exact offline workstation verification commands once", () => {
+  const { root, env } = fixture();
+  try {
+    const noTools = { ...env, PATH: `${join(root, "tools-min")}:/usr/bin:/bin` };
+    mkdirSync(join(root, "tools-min"));
+    for (const name of ["uname", "curl"]) writeFileSync(join(root, "tools-min", name), readFileSync(join(root, "tools", name)), { mode: 0o755 });
+    const run = spawnSync("bash", ["install.sh"], { env: noTools, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal((run.stderr.match(/To verify offline from a workstation:/g) || []).length, 1);
+    assert.match(run.stderr, /curl -fsSLO .*\/checksums\.txt/);
+    assert.match(run.stderr, /curl -fsSLO .*\/checksums\.txt\.sigstore\.json/);
+    assert.match(run.stderr, /cosign verify-blob --bundle checksums\.txt\.sigstore\.json --certificate-identity-regexp '\^https:\/\/github\\\.com\/0sec-labs\/0security\/\\\.github\/workflows\/release\\\.yml@refs\/\(tags\/v\[0-9\]\.\*\|heads\/main\)\$' --certificate-oidc-issuer https:\/\/token\.actions\.githubusercontent\.com checksums\.txt/);
+    assert.match(run.stderr, /gh attestation verify checksums\.txt --repo 0sec-labs\/0security/);
+    assert.match(run.stderr, /echo "[0-9a-f]{64}  0security-linux-arm64" \| sha256sum -c/);
+
+    writeFileSync(join(root, "checksums.txt.sigstore.json"), "{}");
+    const sigOnly = spawnSync("bash", ["install.sh"], { env: { ...env, INSTALL_SIGNATURE: "auto" }, encoding: "utf8" });
+    assert.equal(sigOnly.status, 0, sigOnly.stderr);
+    assert.equal((sigOnly.stderr.match(/To verify offline from a workstation:/g) || []).length, 1);
+    assert.doesNotMatch(sigOnly.stderr, /cosign verify-blob/);
+    assert.match(sigOnly.stderr, /gh attestation verify checksums\.txt --repo 0sec-labs\/0security/);
+
+    const skipped = spawnSync("bash", ["install.sh"], { env: { ...noTools, INSTALL_ATTESTATION: "0", INSTALL_SIGNATURE: "0" }, encoding: "utf8" });
+    assert.equal(skipped.status, 0, skipped.stderr);
+    assert.doesNotMatch(skipped.stderr, /To verify offline from a workstation:/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 test("a missing release gives one installer-prefixed line naming the file and the release URL, with curl's message kept", () => {

@@ -108,6 +108,10 @@ download() {
 printf '%s\n' "Fetching release checksums…" >&2
 fetch_or_fail "${RELEASE_BASE_URL}/checksums.txt" "$manifest" "checksums.txt"
 
+SIGNATURE_IDENTITY="^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)\$"
+SIGNATURE_ISSUER="https://token.actions.githubusercontent.com"
+offline_verify_needed=""
+
 # Provenance: checksums.txt is attested at release time (GitHub build-provenance
 # attestation). When an authenticated `gh` is available, verify that attestation
 # so the checksums come from this repository's release workflow and not only from
@@ -140,6 +144,7 @@ elif attestation_usable; then
 elif [ "$INSTALL_ATTESTATION" = "require" ]; then
   fail "INSTALL_ATTESTATION=require needs an authenticated GitHub CLI (gh auth login)"
 else
+  offline_verify_needed=1
   printf '%s\n' "Note: gh is not installed, not logged in, or too old for \`gh attestation\` (needs 2.49+), so the release attestation was not verified; falling back to the checksums.txt integrity check. See https://docs.0.security/self-hosting/#verify-a-release to verify manually." >&2
 fi
 
@@ -151,18 +156,18 @@ fi
 # skips (offline mirrors, air gaps).
 INSTALL_SIGNATURE="${INSTALL_SIGNATURE:-auto}"
 case "$INSTALL_SIGNATURE" in auto|require|0) ;; *) fail "INSTALL_SIGNATURE must be auto, require or 0" ;; esac
-SIGNATURE_IDENTITY="^https://github\.com/${REPO}/\.github/workflows/release\.yml@refs/(tags/v[0-9].*|heads/main)\$"
-SIGNATURE_ISSUER="https://token.actions.githubusercontent.com"
 signature_bundle="$(mktemp "${TMPDIR:-/tmp}/0-checksums-sig.XXXXXX")"
 signature_state="not verified"
 if [ "$INSTALL_SIGNATURE" = "0" ]; then
   printf '%s\n' "Skipping signature check (INSTALL_SIGNATURE=0)." >&2
 elif ! command -v cosign >/dev/null 2>&1; then
   [ "$INSTALL_SIGNATURE" != "require" ] || fail "INSTALL_SIGNATURE=require needs cosign (https://docs.sigstore.dev/cosign/system_config/installation/)"
+  offline_verify_needed=1
   printf '%s\n' "Note: cosign is not installed, so the release signature was not verified. Install cosign to verify it." >&2
 elif ! curl --fail --location --silent --show-error --retry 3 --retry-delay 1 \
     "${RELEASE_BASE_URL}/checksums.txt.sigstore.json" -o "$signature_bundle" 2>/dev/null; then
   [ "$INSTALL_SIGNATURE" != "require" ] || fail "this release has no checksums.txt.sigstore.json signature bundle"
+  offline_verify_needed=1
   printf '%s\n' "Note: this release has no signature bundle, so the signature was not verified." >&2
 else
   printf '%s\n' "Verifying checksums.txt signature with cosign…" >&2
@@ -201,6 +206,19 @@ expected="$(awk -v asset="$ASSET" '$2 == asset || $2 == ("*" asset) { print $1; 
 [ -n "$expected" ] || fail "checksums.txt has no entry for ${ASSET}"
 actual="$(sha256_file "$binary")"
 [ "$expected" = "$actual" ] || fail "checksum mismatch for ${ASSET}; refusing to install"
+
+if [ -n "$offline_verify_needed" ]; then
+  printf '%s\n' "To verify offline from a workstation:" >&2
+  printf '%s\n' "  curl -fsSLO ${RELEASE_BASE_URL}/checksums.txt" >&2
+  if [ "$signature_state" != verified ] && [ "$INSTALL_SIGNATURE" != "0" ]; then
+    printf '%s\n' "  curl -fsSLO ${RELEASE_BASE_URL}/checksums.txt.sigstore.json" >&2
+    printf '%s\n' "  cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity-regexp '${SIGNATURE_IDENTITY}' --certificate-oidc-issuer ${SIGNATURE_ISSUER} checksums.txt" >&2
+  fi
+  if [ "$attestation_state" != verified ] && [ "$INSTALL_ATTESTATION" != "0" ]; then
+    printf '%s\n' "  gh attestation verify checksums.txt --repo ${REPO}" >&2
+  fi
+  printf '%s\n' "  echo \"${actual}  ${ASSET}\" | sha256sum -c" >&2
+fi
 
 # Say exactly which checks ran: the checksum always did, the other two only when
 # they were not skipped. "verified" is never claimed for a skipped check.
