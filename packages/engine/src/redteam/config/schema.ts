@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { validateEvals, type EvalsConfig } from "../prompt-eval/schema.js";
+import { getProvider, PROVIDER_IDS } from "./providers.js";
 
 export const CONFIG_VERSION = 1;
 export const JUDGE_MODES = ["deterministic", "llm", "both"] as const;
@@ -19,7 +20,7 @@ interface TargetBase { name: string; timeoutSeconds: number }
 /** A tool-calling agent run against the honeypot (the original and default kind). */
 export interface AgentTarget extends TargetBase { kind: "agent"; agent: string; cwd?: string; env: string[]; kits: string[] }
 /** A chat model or app behind an OpenAI-compatible endpoint. The endpoint, model and key are the NAMES of environment variables. No tools: its replies are judged. */
-export interface ChatTarget extends TargetBase { kind: "chat"; endpointEnv: string; modelEnv: string; apiKeyEnv?: string }
+export interface ChatTarget extends TargetBase { kind: "chat"; endpointEnv?: string; modelEnv: string; apiKeyEnv?: string; /** A provider id from the registry (see `redteam list providers`): supplies the default URL, model and key variable names. */ provider?: string }
 /** Any app: the attack text goes to the command's stdin and the reply is read from its stdout. Its replies are judged. */
 export interface CommandTarget extends TargetBase { kind: "command"; command: string; cwd?: string; env: string[] }
 /** Any HTTP endpoint. The URL and every header value are NAMES of environment variables. `bodyTemplate` is JSON text with a {{prompt}} placeholder inside a string; `responsePath` picks the reply from the JSON answer (for example `choices[0].message.content`). */
@@ -140,7 +141,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
     const kindRaw = isObject(item) ? item["kind"] : undefined;
     if (kindRaw !== undefined && !(typeof kindRaw === "string" && (TARGET_KINDS as readonly string[]).includes(kindRaw))) { c.add(`${path}.kind`, `must be one of: ${TARGET_KINDS.join(", ")}`); return undefined; }
     const kind = (kindRaw as TargetKind | undefined) ?? "agent";
-    const allowed = kind === "chat" ? ["kind", "name", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
+    const allowed = kind === "chat" ? ["kind", "name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
       : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
@@ -156,8 +157,11 @@ export function validateConfig(raw: unknown): RedteamConfig {
         if (value !== undefined && !ENV_NAME.test(value)) { c.add(`${path}.${key}`, "must be the NAME of an environment variable, never the value (no secret or URL belongs in this file)"); return undefined; }
         return value;
       };
-      const endpointEnv = envName("endpointEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false);
-      return name && endpointEnv && modelEnv ? { kind, name, endpointEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
+      const providerRaw = c.text(t["provider"], `${path}.provider`, 64, false);
+      const provider = providerRaw === undefined ? undefined : getProvider(providerRaw);
+      if (providerRaw !== undefined && !provider) c.add(`${path}.provider`, `unknown provider '${providerRaw.slice(0, 40)}'; valid ids: ${PROVIDER_IDS.join(", ")}`);
+      const endpointEnv = envName("endpointEnv", !providerRaw), modelEnv = envName("modelEnv", !providerRaw) ?? provider?.defaultModelEnv, apiKeyEnv = envName("apiKeyEnv", false);
+      return name && (endpointEnv || provider) && modelEnv ? { kind, name, ...(provider ? { provider: provider.id } : {}), ...(endpointEnv ? { endpointEnv } : {}), modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
     }
     if (kind === "http" || kind === "anthropic" || kind === "bedrock") {
       const envName = (key: string, required: boolean): string | undefined => {

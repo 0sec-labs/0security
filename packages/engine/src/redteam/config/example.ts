@@ -26,6 +26,10 @@ targets:
 #     endpointEnv: CHAT_BASE_URL  # for example https://host/v1 (http only for localhost)
 #     modelEnv: CHAT_MODEL
 #     apiKeyEnv: CHAT_API_KEY     # optional
+#   - name: groq-model
+#     kind: chat
+#     provider: groq              # URL and key variable come from the registry (\`0security redteam list providers\`)
+#     modelEnv: GROQ_MODEL
 #   - name: claude
 #     kind: anthropic             # the Anthropic Messages API; endpointEnv (optional) names a gateway base URL
 #     modelEnv: ANTHROPIC_MODEL

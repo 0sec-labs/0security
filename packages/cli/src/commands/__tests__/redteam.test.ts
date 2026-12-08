@@ -312,3 +312,24 @@ describe("0 redteam list", () => {
     expect(() => run("kits", { framework: "owasp:llm" })).toThrow(/does not apply to kits/);
   });
 });
+
+describe("0 redteam list providers", () => {
+  const run = (options: Parameters<typeof runList>[1] = {}) => {
+    const out: string[] = []; const err: string[] = [];
+    const code = runList("providers", options, { out: t => out.push(t), err: t => err.push(t) });
+    return { code, out: out.join(""), err: err.join("") };
+  };
+  it("shows id, label, kind, host and the doc URL", () => {
+    const r = run();
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^ID\s+LABEL\s+KIND\s+HOST\s+DOCS/);
+    expect(r.out).toMatch(/groq\s+Groq\s+openai-compatible\s+api\.groq\.com\s+https:\/\/console\.groq\.com\/docs\/openai/);
+    expect(r.out).toMatch(/ollama .*localhost:11434/);
+  });
+  it("prints JSON and refuses filters that do not apply", () => {
+    const rows = JSON.parse(run({ format: "json" }).out) as { id: string; docs: string; verified: string }[];
+    expect(rows.length).toBeGreaterThan(20);
+    expect(rows.every(row => row.docs.startsWith("https://") && row.verified === "2026-12-07")).toBe(true);
+    expect(() => run({ tier: "open" })).toThrow(/does not apply/);
+  });
+});

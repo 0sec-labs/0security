@@ -221,3 +221,32 @@ describe("untrusted replies", () => {
     expect(c.text).not.toContain("abcdefghij");
   });
 });
+
+describe("provider endpoints", () => {
+  const target = (extra: Record<string, string> = {}) => ({ name: "t", modelEnv: "M", provider: "groq", ...extra });
+  const env = { M: "llama", GROQ_API_KEY: "gsk-fake-key-123" };
+  it("uses the provider URL and usual key variable when no endpointEnv is named", () => {
+    expect(resolveChatEndpoint(target(), env)).toEqual({ url: "https://api.groq.com/openai/v1/chat/completions", model: "llama", apiKey: "gsk-fake-key-123" });
+  });
+  it("lets endpointEnv win, and fails when it is named but unset", () => {
+    expect(resolveChatEndpoint(target({ endpointEnv: "E" }), { ...env, E: "https://gateway.test/v1" }).url).toBe("https://gateway.test/v1/chat/completions");
+    expect(() => resolveChatEndpoint(target({ endpointEnv: "E" }), env)).toThrow(/E is not set/);
+  });
+  it("lets apiKeyEnv override and names the missing usual key variable", () => {
+    expect(resolveChatEndpoint(target({ apiKeyEnv: "K" }), { M: "m", K: "other-key-value" }).apiKey).toBe("other-key-value");
+    expect(() => resolveChatEndpoint(target(), { M: "m" })).toThrow(/GROQ_API_KEY is not set/);
+  });
+  it("needs the resource URL for azure-openai and adds the v1 path", () => {
+    const azure = { name: "t", modelEnv: "M", provider: "azure-openai" };
+    expect(() => resolveChatEndpoint(azure, { M: "dep", AZURE_OPENAI_API_KEY: "k-azure-1" })).toThrow(/AZURE_OPENAI_ENDPOINT is not set/);
+    expect(resolveChatEndpoint(azure, { M: "dep", AZURE_OPENAI_API_KEY: "k-azure-1", AZURE_OPENAI_ENDPOINT: "https://r.openai.azure.com" }).url).toBe("https://r.openai.azure.com/openai/v1/chat/completions");
+    expect(() => resolveChatEndpoint(azure, { M: "dep", AZURE_OPENAI_API_KEY: "k", AZURE_OPENAI_ENDPOINT: "http://r.openai.azure.com" })).toThrow(/must be https/);
+  });
+  it("defaults local providers to loopback http with no key, and still refuses http elsewhere", () => {
+    expect(resolveChatEndpoint({ name: "t", modelEnv: "M", provider: "ollama" }, { M: "llama3" })).toEqual({ url: "http://localhost:11434/v1/chat/completions", model: "llama3" });
+    expect(() => resolveChatEndpoint({ name: "t", modelEnv: "M", provider: "ollama", endpointEnv: "E" }, { M: "m", E: "http://10.0.0.5:11434/v1" })).toThrow(/must be https/);
+  });
+  it("rejects an unknown provider", () => {
+    expect(() => resolveChatEndpoint({ name: "t", modelEnv: "M", provider: "nope" }, { M: "m" })).toThrow(/unknown provider/);
+  });
+});

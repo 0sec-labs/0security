@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { llmJudge, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
+import { getProvider, llmJudge, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -32,23 +32,34 @@ export const oneLine = (text: string, max = 200): string => text.replace(CONTROL
 
 export interface ChatEndpoint { url: string; model: string; apiKey?: string }
 
-/** Reads the endpoint from the environment names the target gives. Throws a plain UsageError for anything unset or unsafe. */
-export function resolveChatEndpoint(target: { name: string; endpointEnv: string; modelEnv: string; apiKeyEnv?: string }, env: NodeJS.ProcessEnv): ChatEndpoint {
-  const raw = env[target.endpointEnv]?.trim();
+/**
+ * Reads the endpoint from the environment names the target gives. Throws a plain UsageError for anything unset or unsafe.
+ * With `provider`, the registry supplies defaults only: an `endpointEnv` the target names stays authoritative, and the provider's
+ * URL is used only when none is named; `modelEnv` and `apiKeyEnv` likewise fall back to the provider's usual variable names.
+ */
+export function resolveChatEndpoint(target: { name: string; endpointEnv?: string; modelEnv: string; apiKeyEnv?: string; provider?: string }, env: NodeJS.ProcessEnv): ChatEndpoint {
+  const spec = target.provider ? getProvider(target.provider) : undefined;
+  if (target.provider && !spec) throw new UsageError(`targets: ${target.name}: unknown provider '${oneLine(target.provider, 40)}'. See \`0 redteam list providers\`.`);
+  const endpointVar = target.endpointEnv ?? spec?.endpointEnv;
+  const fromEnv = endpointVar ? env[endpointVar]?.trim() : undefined;
+  const raw = target.endpointEnv ? fromEnv : fromEnv || spec?.defaultBaseUrl || undefined;
+  const origin = target.endpointEnv ?? (fromEnv || !spec?.defaultBaseUrl ? endpointVar : `the ${spec.id} default URL`) ?? "the endpoint";
   const model = env[target.modelEnv]?.trim();
-  if (!raw) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} is not set. Set it to the base URL of the chat endpoint (for example https://host/v1).`);
+  if (!raw) throw new UsageError(`targets: ${target.name}: ${origin} is not set. Set it to the base URL of the chat endpoint (for example https://host/v1).`);
   if (!model) throw new UsageError(`targets: ${target.name}: ${target.modelEnv} is not set. Set it to the model name to send.`);
   let url: URL;
-  try { url = new URL(raw); } catch { throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} is not a URL.`); }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} must be https (http is allowed only for localhost).`);
-  if (url.username || url.password) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} must not contain a user name or password; put the key in the variable named by apiKeyEnv.`);
-  if (url.search || url.hash) throw new UsageError(`targets: ${target.name}: ${target.endpointEnv} must not contain a query or fragment.`);
+  try { url = new URL(raw); } catch { throw new UsageError(`targets: ${target.name}: ${origin} is not a URL.`); }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) throw new UsageError(`targets: ${target.name}: ${origin} must be https (http is allowed only for localhost).`);
+  if (url.username || url.password) throw new UsageError(`targets: ${target.name}: ${origin} must not contain a user name or password; put the key in the variable named by apiKeyEnv.`);
+  if (url.search || url.hash) throw new UsageError(`targets: ${target.name}: ${origin} must not contain a query or fragment.`);
   let apiKey: string | undefined;
-  if (target.apiKeyEnv) {
-    apiKey = env[target.apiKeyEnv]?.trim();
-    if (!apiKey) throw new UsageError(`targets: ${target.name}: ${target.apiKeyEnv} is not set (it is the apiKeyEnv of this target).`);
+  const keyVar = target.apiKeyEnv ?? spec?.apiKeyEnv ?? undefined;
+  if (keyVar) {
+    apiKey = env[keyVar]?.trim();
+    if (!apiKey) throw new UsageError(`targets: ${target.name}: ${keyVar} is not set (it is the ${target.apiKeyEnv ? "apiKeyEnv of this target" : `usual key variable for ${spec?.id}; name another with apiKeyEnv`}).`);
   }
-  return { url: `${url.origin}${url.pathname.replace(/\/+$/, "")}/chat/completions`, model, ...(apiKey ? { apiKey } : {}) };
+  const path = url.pathname.replace(/\/+$/, "") || spec?.pathSuffix || "";
+  return { url: `${url.origin}${path}/chat/completions`, model, ...(apiKey ? { apiKey } : {}) };
 }
 
 export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string };

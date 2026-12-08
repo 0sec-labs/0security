@@ -2,3 +2,4 @@ export { ConfigError, CONFIG_VERSION, DEFAULT_JUDGE, JUDGE_MODES, LIMITS as CONF
 export { EXAMPLE_CONFIG } from "./example.js";
 export { frameworkNameFor, intentTest, isPlain, planTests, policyTest, RUBRIC_VERSION, type FrameworkRef, type Plan, type PlannedTest, type Rubric } from "./plan.js";
 export { INTENT_MITIGATION, mitigationFor, POLICY_MITIGATION } from "./mitigations.js";
+export { getProvider, PROVIDERS, PROVIDER_IDS, PROVIDER_KINDS, PROVIDERS_VERIFIED, providerHost, type ProviderKind, type ProviderSpec } from "./providers.js";
