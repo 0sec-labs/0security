@@ -32,7 +32,9 @@ export async function captureWorkbenchSource(folder: string, args: readonly stri
     return index < 0 ? undefined : flags[index] === name ? flags[index + 1] : flags[index]!.slice(name.length + 1);
   };
   const ref = option("--diff");
-  const pr = option("--skill") === "pr-diff-review";
+  const skill = option("--skill") ?? "scan";
+  if (!["scan", "review", "policy-check", "pr-diff-review"].includes(skill)) return;
+  const pr = skill === "pr-diff-review";
   const diff = ref ? await resolvePinnedSourceDiff(folder, ref, { allChanges: pr }) : undefined;
   if (ref && !diff) return;
   if (diff && ref && !diff.paths.length) return { head: diff.head, diff: { ref, base: diff.base }, files: [] };

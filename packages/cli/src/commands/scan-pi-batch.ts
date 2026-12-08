@@ -37,9 +37,9 @@ export async function localPinnedBatchBase(folder: string, options: ScanOptions,
   if (diff && scope && new Set(scope).size === diff.paths.length && diff.paths.every(path => scope.includes(path))) return diff.base;
 }
 
-export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[]): string | undefined {
-  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : [])])).digest("hex")}`;
+export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false): string | undefined {
+  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !bindRuntime) return;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {

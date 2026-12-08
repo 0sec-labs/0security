@@ -1,3 +1,4 @@
+import { isAdmittedSmolvmWorkbench } from "@0/engine";
 /**
  * What a scan that ended before it reviewed everything tells the reader: what stopped it, how much is left and the exact
  * command that continues it. Pure, so the text can be tested without a console.
@@ -72,7 +73,8 @@ export function attachedResumeArgs(options: {
 
 /** The command that continues scan `scanId` of `folder`. */
 export function resumeCommand(folder: string, scanId: string, args = ""): string {
-  return `0security scan ${shellQuote(folder)} --resume ${shellQuote(scanId)}${args}`;
+  const target = folder === "/workspace" && isAdmittedSmolvmWorkbench() ? "." : folder;
+  return `0security scan ${shellQuote(target)} --resume ${shellQuote(scanId)}${args}`;
 }
 
 const usd = (value: number): string => `$${Number(value.toFixed(4))}`;
