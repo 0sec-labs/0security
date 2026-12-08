@@ -226,7 +226,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--coverage-rounds <n>` | `1` | After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to 5; 0 turns it off). Each round counts against --budget |
 | `--batch-ceiling <usd>` | — | The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency) |
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan |
-| `--concurrency <n>` | `4` above 10 batches, else `1` | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
+| `--concurrency <n>` | — | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). Default: 4 for a scan of more than 10 batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--serve-ledger` | — | Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database |
 | `--workers <n>` | — | In-process claim workers (1 to 16); implies --serve-ledger. Default without the flag: runBatches |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
