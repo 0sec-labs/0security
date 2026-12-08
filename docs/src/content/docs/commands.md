@@ -2765,8 +2765,13 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--repo-policy` | — | Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default) |
 | `--no-variants` | — | Do not rescan the recorded variants or hunt for the same bug at other sites after the fix |
 | `--variant-budget <usd>` | `1` | Spend cap for each variant thread, in USD |
+| `--retry-publication` | — | Republish the exact saved Pi fix commit as a draft without another model call |
+| `--pi` | — | Require a bounded Pi proposal for a model-backed fix |
+| `--source-file <path>` | — | Select a tracked source file for a finding without a recorded location |
+| `--include-file <path>` | — | Approve up to two additional tracked files for the proposal |
 | `--no-pr` | — | Commit on the fix branch but do not push or open a pull request |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
+| `--provider <provider>` | — | API provider for bounded Pi remediation |
 | `--model <model>` | — | Model for the fix thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for the fix |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
@@ -3005,6 +3010,8 @@ Exit codes:
 | `--max-consecutive-failures <n>` | `3` | Stop after this many failed fixes in a row |
 | `--max-failure-rate <fraction>` | `0.5` | Stop when the share of failed fixes is above this (after --min-attempts) |
 | `--min-attempts <n>` | `4` | Fixes to attempt before the failure share can stop the run |
+| `--pi` | — | Require bounded Pi proposals for model-backed fixes |
+| `--provider <provider>` | — | API provider for bounded Pi remediation |
 | `--model <model>` | — | Model for the fix threads (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for one fix |
 | `--retry` | — | Work again on findings that already have a fix branch or pull request |
