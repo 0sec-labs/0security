@@ -1969,6 +1969,9 @@ Commands:
                                 outbound calls
   history                       Saved runs of `redteam run --config` (kept in .redteam/runs/ next to
                                 the config, newest 200): list, show, compare, prune, export
+  serve [options]               Browse saved red-team runs in a local-only page (127.0.0.1):
+                                history, trends, compare, eval matrix, export; read-only, no
+                                telemetry, no outbound calls
   help [command]                display help for command
 
 ### 0security redteam attack
@@ -2285,6 +2288,19 @@ Options:
   --canary <text>    Put this canary in each payload instead of making one
   --format <format>  text or json (default: "text")
   -h, --help         display help for command
+
+### 0security redteam serve
+Usage: 0security redteam serve [options]
+
+Browse saved red-team runs in a local-only page (127.0.0.1): history, trends, compare, eval matrix,
+export; read-only, no telemetry, no outbound calls
+
+Options:
+  --config <file>  Find the runs next to this config file (.redteam/runs/)
+  --dir <runsDir>  The runs directory itself
+  --port <n>       Port on 127.0.0.1 (default: any free port)
+  --open           Open the page in your default browser
+  -h, --help       display help for command
 
 ### 0security redteam setup
 Usage: 0security redteam setup [options]

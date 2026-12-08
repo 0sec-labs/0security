@@ -102,7 +102,7 @@ Tokens and keys go in the Authorization header only (git pushes use your own git
 
 ## Local only
 
-`redteam-setup-page` (`127.0.0.1`), `dashboard-dev-proxy` (loopback) and `local-socket` (unix socket) send nothing off the machine. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
+`redteam-setup-page` and `redteam-serve-page` (`127.0.0.1`), `dashboard-dev-proxy` (loopback) and `local-socket` (unix socket) send nothing off the machine. `no-network-matches` is source text that parses git commands and PR URLs. The license check is local.
 
 ## Keeping this page honest
 

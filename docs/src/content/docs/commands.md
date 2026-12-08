@@ -1521,7 +1521,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history) · [serve](#redteam-serve).
 
 #### redteam honeypot
 
@@ -1752,6 +1752,25 @@ Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks
 | --- | --- | --- |
 | `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
 | `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+
+#### redteam serve
+
+```text
+0security redteam serve [options]
+```
+
+Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file) and never runs anything. It listens on the loopback address only, makes no outbound request, loads nothing from elsewhere and sends no telemetry. The printed URL carries a random token after the `#`; keep it private. Press Ctrl-C to stop it. See [Browse runs in the browser](/redteam-ui/).
+
+```bash
+0security redteam serve --config redteam.yaml
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | Find the runs next to this config file (.redteam/runs/) |
+| `--dir <runsDir>` | — | The runs directory itself |
+| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+| `--open` | — | Open the page in your default browser |
 
 #### redteam run
 

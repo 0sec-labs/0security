@@ -826,6 +826,19 @@
       "when": "Only `0 redteam setup`, which serves one page on 127.0.0.1 and writes redteam.yaml. The page's own requests go to that local server, checked by Host and Origin and a per-start token.",
       "sent": "The options you pick in the form, to the local server. Nothing leaves the machine and there is no telemetry.",
       "disable": "Do not run `0 redteam setup`; write redteam.yaml by hand or with `redteam init`."
+    },
+    {
+      "id": "redteam-serve-page",
+      "class": "local",
+      "destinations": [
+        "this machine only (127.0.0.1), from the run browser page to the local read-only server"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-serve-ui.ts"
+      ],
+      "when": "Only `0 redteam serve`, which serves one page on 127.0.0.1 and reads saved runs. The page's own requests go to that local server, checked by Host and Origin and a per-start token. The server never writes and runs nothing.",
+      "sent": "Run ids and filter choices, to the local server. Nothing leaves the machine and there is no telemetry.",
+      "disable": "Do not run `0 redteam serve`."
     }
   ],
   "knownHosts": [
