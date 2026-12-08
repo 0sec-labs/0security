@@ -2,7 +2,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { osecDB } from "@0/engine/storage";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -444,7 +444,7 @@ it("retains measured provider usage on timeout without applying valid-looking ou
 });
 
 const dockerImage = process.env.ZERO_FIX_REHEARSAL_DOCKER_IMAGE;
-const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Caddy configuration", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
+const verificationProfiles = ["portable patch", "ES module", "host", "interrupted proposal", "terminated host check", "capped Responses", "multi-file host", "unlocated finding", "sole source", "directory scan target", "directory-relative finding path", "directory absent from checkout", "file scan target", "absolute finding path", "Kubernetes YAML", "GitHub Actions workflow", "SQL migration", "Maven manifest", "NGINX configuration", "Caddy configuration", "Containerfile", ...(dockerImage ? ["docker setup", "network-enabled Docker"] : [])];
 it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)("commits the metered Pi remediation through the release CLI with %s verification", async profile => {
   const root = mkdtempSync(join(tmpdir(), "0-pi-fix-release-"));
   folders.push(root);
@@ -601,7 +601,12 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     const checkConfig = multi ? ` && grep -Fq 'const debug = false;' '${configPath}'` : "";
     const setup = profile === "docker setup";
     const online = profile === "network-enabled Docker";
-    const verificationArgs = portable ? [] : setup ? [
+    const checkStarted = join(root, "check-started");
+    const checkTerminated = profile === "terminated host check";
+    const verificationArgs = checkTerminated ? [
+      "--test", `printf started > ${quote(checkStarted)}; sleep 60`,
+      "--test", `printf unexpected > ${quote(join(root, "second-check"))}`,
+    ] : portable ? [] : setup ? [
       "--sandbox", "docker", "--sandbox-image", dockerImage!,
       "--sandbox-setup", `grep -Fq 'console.log(info.apiToken);' ${quote(sourcePath)} && printf ready > /cache/fixture-ready`,
       "--test", `test "$(cat /cache/fixture-ready)" = ready && ${checkPatch}`,
@@ -628,6 +633,22 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
       expect(received).toHaveLength(1);
       expect(git("for-each-ref", "--format=%(refname)", "refs/heads/")).toBe("refs/heads/main");
       expect(git("status", "--porcelain")).toBe("");
+      expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+      return;
+    }
+    if (checkTerminated) {
+      const result = execution.then(() => undefined, error => error);
+      const interval = setInterval(() => {
+        if (existsSync(checkStarted)) { clearInterval(interval); execution.child.kill("SIGTERM"); }
+      }, 20);
+      const failed = await result.finally(() => clearInterval(interval));
+      expect(failed).toMatchObject({ code: 143 });
+      const cancelled = JSON.parse(failed.stdout);
+      expect(cancelled).toMatchObject({ cancelled: true, committed: false, checks: [{ code: 130 }] });
+      expect(cancelled.costUsd).toBeGreaterThan(0);
+      expect(received).toHaveLength(1);
+      expect(existsSync(join(root, "second-check"))).toBe(false);
+      expect(git("for-each-ref", "--format=%(refname)", "refs/heads/")).toBe("refs/heads/main");
       expect(git("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
       return;
     }

@@ -23,6 +23,8 @@ import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, rescanSummary, rescanVariants, type VariantParent, type VariantStore } from "./variants.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
+import { spawnOwned, stopTree } from "../child-lifecycle.js";
+import { trapInterrupts } from "../scan-interrupt.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
@@ -37,7 +39,7 @@ import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 
 export { DEFAULT_FIX_POLICY_FILES, parseFixPolicy, loadFixPolicyFile } from "./fix-policy.js";
-import { asJson, finishedThread, usageLine } from "./thread-output.js";
+import { asJson, finishedThread } from "./thread-output.js";
 
 const exec = promisify(execFile);
 const DEFAULT_BUDGET_USD = 3;
@@ -59,7 +61,7 @@ export interface FixDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "star
   git(cwd: string, args: string[]): Promise<string>;
   gh(cwd: string, args: string[], input?: string): Promise<string>;
   /** Run one check command in the work tree through the shell, or in a container with `sandbox`. Never throws on a failing command. */
-  check(cwd: string, command: string, sandbox?: SandboxSpec): Promise<CheckResult>;
+  check(cwd: string, command: string, sandbox?: SandboxSpec, signal?: AbortSignal): Promise<CheckResult>;
   loadFinding(id: string, dbPath: string | undefined): FindingToFix;
   loadFixRecord?(repo: string, fingerprint: string): Promise<FindingRecord | undefined>;
   loadPolicy(repoRoot: string, options: FixPolicyOptions): LoadedFixPolicy | undefined;
@@ -135,15 +137,32 @@ const defaults: FixDeps = {
     running.child.stdin?.end(input ?? "");
     return (await running).stdout;
   },
-  async check(cwd, command, sandbox) {
+  async check(cwd, command, sandbox, signal) {
+    if (signal?.aborted) return { command, code: 130, output: "Check cancelled." };
     if (sandbox) return runInSandbox(cwd, command, sandbox);
-    try {
-      const { stdout, stderr } = await exec("/bin/sh", ["-c", command], { cwd, env: workspaceGitEnv(), timeout: CHECK_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
-      return { command, code: 0, output: `${stdout}${stderr}` };
-    } catch (error) {
-      const failure = error as { code?: number | string; stdout?: string; stderr?: string; killed?: boolean };
-      return { command, code: typeof failure.code === "number" ? failure.code : failure.killed ? 124 : 1, output: `${failure.stdout ?? ""}${failure.stderr ?? ""}` };
-    }
+    return new Promise<CheckResult>(resolveCheck => {
+      const child = spawnOwned("/bin/sh", ["-c", command], { cwd, env: workspaceGitEnv(), stdio: ["ignore", "pipe", "pipe"] });
+      const output: Buffer[] = [];
+      let bytes = 0;
+      let forcedCode: number | undefined;
+      const stop = (code: number) => { forcedCode ??= code; stopTree(child); };
+      const cancel = () => stop(130);
+      const timer = setTimeout(() => stop(124), CHECK_TIMEOUT_MS);
+      signal?.addEventListener("abort", cancel, { once: true });
+      const collect = (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > 8 * 1024 * 1024) stop(1);
+        else output.push(chunk);
+      };
+      child.stdout?.on("data", collect);
+      child.stderr?.on("data", collect);
+      child.once("error", error => { output.push(Buffer.from(error.message)); });
+      child.once("close", code => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", cancel);
+        resolveCheck({ command, code: forcedCode ?? code ?? 1, output: Buffer.concat(output).toString("utf8") });
+      });
+    });
   },
   loadFinding(id, dbPath) {
     const db = new osecDB(resolveOsecDbPath(dbPath));
@@ -587,7 +606,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       thread = await runThread(client, deps, tree, finding, options, budget, policy, Boolean(sandbox));
     }
     const status = (await deps.git(tree, ["status", "--porcelain", "--untracked-files=all"])).trim();
-    const common = { ...outcomeBase, ...(options.signal?.aborted ? { cancelled: true as const } : {}), ...(proposal?.costUnknown ? { costUnknown: true as const } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}), ...(threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}) };
+    const common = { ...outcomeBase, ...(options.signal?.aborted ? { cancelled: true as const } : {}), ...(thread.costUnknown ? { costUnknown: true as const } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}), ...(threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}) };
     if (!status || proposal?.failed || options.signal?.aborted) {
       deps.err(threadErrorText(thread.error) ?? "The thread made no change; no pull request was opened.");
       const advisory = thread.failed || thread.timedOut || thread.budgetExhausted || !isJavaDependencyFinding(finding) ? undefined : javaAdvisoryNote(finding, direct.applied ? "" : (direct.reason ?? ""));
@@ -627,21 +646,28 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       }
       let ready = true;
       for (const command of options.sandboxSetup) {
+        if (options.signal?.aborted) { ready = false; break; }
         deps.err(`setup in a sandbox (${sandboxLabel(online)}): ${command}`);
-        const result = await deps.check(setupTree ?? tree, command, online);
+        const result = await deps.check(setupTree ?? tree, command, online, options.signal);
         if (result.code !== 0) { checks.push({ ...result, command: `setup: ${command}` }); ready = false; break; }
       }
-      if (ready) {
+      if (ready && !options.signal?.aborted) {
         deps.err("checking that the sandbox has no network");
-        const canary = await deps.check(tree, NETWORK_CANARY, offline);
+        const canary = await deps.check(tree, NETWORK_CANARY, offline, options.signal);
         checks.push({ ...canary, command: "network-off canary" });
         ready = canary.code === 0;
       }
-      if (ready) for (const command of options.test ?? []) { deps.err(`running in a sandbox (${sandboxLabel(offline)}): ${command}`); checks.push(await deps.check(tree, command, offline)); }
+      if (ready) for (const command of options.test ?? []) { if (options.signal?.aborted) break; deps.err(`running in a sandbox (${sandboxLabel(offline)}): ${command}`); checks.push(await deps.check(tree, command, offline, options.signal)); }
     } else {
       if (sandbox) sandboxNotes = { setup: false, pinned: isPinnedImage(sandbox.image) };
-      for (const command of options.test ?? []) { deps.err(`running${sandbox ? ` in a sandbox (${sandboxLabel(sandbox)})` : ""}: ${command}`); checks.push(await deps.check(tree, command, sandbox)); }
+      for (const command of options.test ?? []) { if (options.signal?.aborted) break; deps.err(`running${sandbox ? ` in a sandbox (${sandboxLabel(sandbox)})` : ""}: ${command}`); checks.push(await deps.check(tree, command, sandbox, options.signal)); }
     }
+    const cancelledBeforeCommit = async (): Promise<FixOutcome> => {
+      const outcome: FixOutcome = { ...common, cancelled: true, changed: false, committed: false, verified: false, checks };
+      await remember(outcome);
+      return outcome;
+    };
+    if (options.signal?.aborted) return cancelledBeforeCommit();
     const verified = checks.every(check => check.code === 0) && !thread.failed;
 
     if (proposedPatch && checks.length) {
@@ -662,7 +688,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         throw new Error("The staged change differs from the approved Pi fix. No commit was created.");
       }
     }
-    options.signal?.throwIfAborted();
+    if (options.signal?.aborted) return cancelledBeforeCommit();
     await deps.git(tree, [...identity, ...(proposedPatch ? ["-c", "core.hooksPath=/dev/null"] : []), "commit", "--quiet", "-m", `${commitSubject(named, conventions)}\n\nFinding ${finding.id}`]);
     let verifiedCommit: string | undefined;
     let verifiedParent: string | undefined;
@@ -853,7 +879,7 @@ export function javaAdvisoryNote(finding: Pick<FindingToFix, "title" | "descript
   ].join("\n");
 }
 
-type ThreadOutcome = { id?: string; reply?: string; error?: string; failed: boolean; tokens?: number; timedOut: boolean; budgetExhausted: boolean; costUsd?: number };
+type ThreadOutcome = { id?: string; reply?: string; error?: string; failed: boolean; tokens?: number; timedOut: boolean; budgetExhausted: boolean; costUsd?: number; costUnknown?: true };
 
 /** Edit the version of a Maven or Gradle dependency named by a dependency finding. `reason` is empty when the finding is not one. */
 export function directJavaBump(tree: string, finding: Pick<FindingToFix, "title" | "description">): { applied: true; log: string; summary: string } | { applied: false; reason: string } {
@@ -865,18 +891,22 @@ export function directJavaBump(tree: string, finding: Pick<FindingToFix, "title"
   return { applied: true, log: `changed ${parsed.name} to ${parsed.fixedVersion} directly (no model call): ${lines.join("; ")}`, summary: `0 changed the version of ${parsed.name} from ${parsed.currentVersion} to the lowest fixed version, ${parsed.fixedVersion}, where the repository sets it. The version edit used no model.\n\n${lines.map(line => `- ${line}`).join("\n")}` };
 }
 
-async function runThread(client: ConsoleClient, deps: FixDeps, folder: string, finding: FindingToFix, options: FixOptions, budget: number, policy?: FixPolicy, sandboxed = false) {
+async function runThread(client: ConsoleClient, deps: FixDeps, folder: string, finding: FindingToFix, options: FixOptions, budget: number, policy?: FixPolicy, sandboxed = false): Promise<ThreadOutcome> {
   const created = asJson(asJson(await client.request("POST", "/api/console/sessions", { runtime: { ...scanModelField(options) }, title: `Fix: ${finding.title}`.slice(0, 120), costCeilingUsd: budget })).session);
   const id = String(created.id);
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   await client.request("PATCH", `${path}/configuration`, { workspacePath: folder });
+  if (options.signal?.aborted) {
+    await client.request("POST", `${path}/delete`, {}).catch(() => undefined);
+    return { id, failed: true, costUsd: 0, tokens: 0, timedOut: false, budgetExhausted: false };
+  }
   await client.request("POST", `${path}/messages`, { text: fixPrompt(finding, { tests: options.test ?? [], policy, sandboxed, ...(isJavaDependencyFinding(finding) ? { skill: "java-dependency-fix" } : options.sandboxProfile === "java" ? { skill: "java-security-fix" } : {}) }) });
   deps.err(`working in thread ${id} (budget $${Number(budget.toFixed(4))})`);
-  const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000);
+  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
-  return { id, reply: done.reply, error: done.error, failed: done.failed && !timedOut, ...(tokens !== undefined ? { tokens } : {}), timedOut, budgetExhausted: asJson(done.session).costCeilingExceeded === true, usage: usageLine(done.usage), ...(costUsd !== undefined ? { costUsd } : {}) };
+  return { id, reply: done.reply, error: done.error, failed: done.failed && !timedOut, ...(tokens !== undefined ? { tokens } : {}), timedOut, budgetExhausted: asJson(done.session).costCeilingExceeded === true, ...(interrupted && costUsd === undefined ? { costUnknown: true as const } : {}), ...(costUsd !== undefined ? { costUsd } : {}) };
 }
 
 /** One report per failed check: exit code, command and the last 15 lines. Check output comes from the sandboxed build, so terminal control characters (escape sequences) are dropped. */
@@ -924,8 +954,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nWithout --sandbox, --test commands run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
     .action(async (finding: string, options: FixOptions, command: Command) => {
       const cancellation = new AbortController();
-      const cancel = () => cancellation.abort();
-      process.once("SIGINT", cancel);
+      const interrupt = trapInterrupts(undefined, () => cancellation.abort());
       try {
         const typed = (name: string): boolean => ["cli", "env"].includes(String(command.getOptionValueSource(name)));
         const outcome = await runFix(finding, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(applyWorkflowDefaults("fix", { ...options, signal: cancellation.signal }, command), { typedBudget: typed("budget"), typedTimeout: typed("timeout"), git: deps.git, err: deps.err }), deps);
@@ -937,6 +966,9 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
         else deps.out(outcome.advisory ? `No change was made.\n\n${outcome.advisory}` : "No change was made.");
         process.exitCode = outcome.budgetExhausted || outcome.timedOut ? 3 : outcome.changed && outcome.verified ? 0 : 1;
       } catch (error) { finishWithError(error, { err: deps.err }, options.format === "json"); }
-      finally { process.removeListener("SIGINT", cancel); if (cancellation.signal.aborted) process.exitCode = 130; }
+      finally {
+        if (interrupt.requested()) process.exitCode = interrupt.exitCode();
+        interrupt.dispose();
+      }
     });
 }
