@@ -12,7 +12,7 @@ import type { Command } from "commander";
 import { looksLikeSarif } from "@0/engine/shared";
 import { runGh } from "../host/gh.js";
 import { selectHost } from "../host/index.js";
-import { buildCodeInsights, postCodeInsights, readInsightFindings, type CodeInsightsPlatform, type FetchLike } from "../code-insights.js";
+import { buildCodeInsights, postCodeInsights, readInsightFindings, readScanState, scanCompletion, type CodeInsightsPlatform, type FetchLike, type ScanState } from "../code-insights.js";
 import { finishWithError, UsageError } from "./output.js";
 import { runJiraExport } from "../jira/export.js";
 import type { JiraSeverity } from "../jira/findings.js";
@@ -102,27 +102,32 @@ const REPORT_ID = /^[A-Za-z0-9._-]{1,100}$/;
  * The request bodies are printed as one JSON document: the steps in order (DELETE the old report, PUT, POST), the report and
  * the annotation batches, ready for a CI step to send.
  */
-export async function runBitbucketUpload(file: string, options: UploadOptions, deps: UploadDeps = defaults): Promise<{ published: boolean; total: number; emitted: number; dropped: number; requests?: number }> {
+export async function runBitbucketUpload(file: string, options: UploadOptions, deps: UploadDeps = defaults): Promise<{ published: boolean; total: number; emitted: number; dropped: number; requests?: number; scanStatus?: string }> {
   const platform = BITBUCKET_TARGETS[options.to ?? ""];
   if (!platform) throw new UsageError("--to must be github, jira-cloud, jira-dc, bitbucket-cloud or bitbucket-dc.");
   const env = deps.env ?? process.env;
   let findings;
+  let scan: ScanState | undefined;
   try {
     const filtered = options.includeOutOfScope ? { text: deps.readText(file), dropped: 0 } : withoutOutOfScope(deps.readText(file));
     if (filtered.dropped) deps.err(`${filtered.dropped} finding(s) outside the declared scope were left out; add --include-out-of-scope to send them.`);
     findings = readInsightFindings(filtered.text);
+    scan = readScanState(filtered.text);
   } catch (error) { if (error instanceof UsageError) throw error; throw new UsageError(`${error instanceof Error ? error.message : String(error)} Make one with \`0security scan --format json -o scan.json\`.`); }
   const reportId = options.reportId ?? "0-security";
   if (!REPORT_ID.test(reportId)) throw new UsageError("--report-id may hold letters, digits, dots, dashes and underscores (at most 100).");
-  const payload = buildCodeInsights(findings, platform, { reportId });
+  const payload = buildCodeInsights(findings, platform, { reportId, ...(scan ? { scan } : {}) });
+  const completion = scanCompletion(scan);
+  if (completion === "failed" || completion === "incomplete") deps.err(`The scan did not complete (status ${scan!.status}${scan!.message ? `: ${scan!.message}` : ""}), so the Code Insights report says FAILED whatever it found.`);
+  const status = scan ? { scanStatus: scan.status } : {};
   const token = (env.BITBUCKET_TOKEN ?? "").trim();
   if (options.print || !token) {
     // The order a CI step must follow: without the DELETE, annotations from an earlier upload to this commit stay on the report.
     const steps = [`DELETE reports/${reportId} (a 404 means there is none yet; this also removes its old annotations)`, `PUT reports/${reportId} with report`, ...(payload.batches.length ? [`POST reports/${reportId}/annotations with each annotationBatches entry`] : [])];
-    deps.out(JSON.stringify({ platform, reportId, steps, report: payload.report, annotationBatches: payload.batches, annotationsTotal: payload.total, annotationsEmitted: payload.emitted, annotationsDropped: payload.dropped }, null, 2));
+    deps.out(JSON.stringify({ platform, reportId, steps, report: payload.report, annotationBatches: payload.batches, annotationsTotal: payload.total, annotationsEmitted: payload.emitted, annotationsDropped: payload.dropped, ...status }, null, 2));
     if (!options.print) deps.err("BITBUCKET_TOKEN is not set: printed the payload instead of posting it.");
     if (payload.dropped) deps.err(`${payload.dropped} less severe finding(s) are over Bitbucket's ${payload.emitted}-annotation limit and were left out.`);
-    return { published: false, total: payload.total, emitted: payload.emitted, dropped: payload.dropped };
+    return { published: false, total: payload.total, emitted: payload.emitted, dropped: payload.dropped, ...status };
   }
 
   const cloud = platform === "bitbucket-cloud";
@@ -143,7 +148,7 @@ export async function runBitbucketUpload(file: string, options: UploadOptions, d
   const fetcher = deps.fetch ?? ((url, init) => fetch(url, init));
   const result = await postCodeInsights(payload, { owner, repo, commit, ...(baseUrl ? { baseUrl } : {}) }, token, fetcher);
   deps.err(`published ${payload.emitted} annotation(s) to ${owner}/${repo} at ${commit.slice(0, 7)}${payload.dropped ? `; ${payload.dropped} less severe finding(s) were over the limit` : ""}`);
-  return { published: true, total: payload.total, emitted: payload.emitted, dropped: payload.dropped, requests: result.requests };
+  return { published: true, total: payload.total, emitted: payload.emitted, dropped: payload.dropped, requests: result.requests, ...status };
 }
 
 /** The SARIF as GitHub wants it: gzip, then base64. */
@@ -160,6 +165,10 @@ export async function runUpload(file: string, options: UploadOptions, deps: Uplo
   if (filtered.dropped) deps.err(`${filtered.dropped} finding(s) outside the declared scope were left out; add --include-out-of-scope to upload them.`);
   const text = filtered.text;
   if (!looksLikeSarif(text)) throw new UsageError("This is not a SARIF 2.1.0 file. Make one with `0security scan --format sarif -o scan.sarif`.");
+  // GitHub marks an open alert fixed when a later analysis of the same tool leaves it out. A scan that failed reports
+  // nothing it did not get to, so uploading it would close real alerts: refuse it, and fail the step.
+  const scan = readScanState(text);
+  if (scanCompletion(scan) === "failed") throw new Error(`The scan in this SARIF file did not complete (status ${scan!.status}${scan!.message ? `: ${scan!.message}` : ""}), so it was not uploaded: GitHub would mark open alerts it did not report as fixed. Fix the failure and scan again.`);
 
   const host = selectHost({ run: deps.gh });
   const repo = options.repo ?? await host.currentRepo();

@@ -115,6 +115,24 @@ describe("estimateTokens", () => {
   });
 });
 
+describe("formatTruncated spill", () => {
+  it("calls spill with the full text only when truncated and names the path", () => {
+    const text = "x".repeat(2000);
+    const seen: string[] = [];
+    const out = formatTruncated(text, { limit: 500, mode: "bytes", spill: (full) => { seen.push(full); return "/tmp/full.txt"; } });
+    expect(seen).toEqual([text]);
+    expect(out).toContain("Full output saved to /tmp/full.txt");
+    expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(500);
+    formatTruncated("short", { limit: 500, mode: "bytes", spill: () => { throw new Error("must not spill"); } });
+  });
+
+  it("still truncates when spilling fails", () => {
+    const out = formatTruncated("y".repeat(2000), { limit: 500, mode: "bytes", spill: () => { throw new Error("disk full"); } });
+    expect(out).toContain("truncated output");
+    expect(out).not.toContain("Full output saved");
+  });
+});
+
 describe("formatTruncated", () => {
   it("returns untruncated text with no header", () => {
     expect(formatTruncated("short", { limit: 100, mode: "bytes" })).toBe("short");

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Finding, ScanReport } from "../shared/index.js";
+import { parseSarif } from "../shared/sarif-import.js";
 import { formatSarif } from "./sarif.js";
 
 function physicalLocation(reviewAnnotation?: Finding["reviewAnnotation"], target = "/home/runner/work/app/app"): unknown {
@@ -169,5 +170,42 @@ describe("formatSarif custom rules", () => {
     }]);
     delete report.findings[0]!.reviewAnnotation!.fixExplanation;
     expect(JSON.parse(formatSarif(report)).runs[0].results[0].fixes).toBeUndefined();
+  });
+});
+
+describe("formatSarif titles, rule names and severity", () => {
+  const finding = (id: string, title: string, severity: Finding["severity"], extra: Partial<Finding> = {}): Finding => ({
+    id, templateId: "foxguard/java/unsafe-deserialization", title, description: `Pre-pass only, not reviewed by a model. ${title}`, severity, category: "unsafe-deserialization",
+    status: "discovered", evidence: { request: "", response: "" }, timestamp: 1, reviewAnnotation: { path: `src/${id}.java`, startLine: 10 }, ...extra,
+  });
+  const report: ScanReport = {
+    target: "source:app", scanDepth: "quick", startedAt: "", completedAt: "", durationMs: 0, warnings: [],
+    summary: { totalAttacks: 0, totalFindings: 3, critical: 1, high: 1, medium: 0, low: 0, info: 1 },
+    findings: [
+      finding("a", "Untrusted object deserialization in lesson endpoint", "high", { status: "false-positive" }),
+      finding("b", "Session cookie read into ObjectInputStream", "critical"),
+      finding("c", "Serialized blob read from a trusted config file", "info", { templateId: "foxguard/java/info-note" }),
+    ],
+  };
+
+  it("names a rule from its id, not from the title of its first (here dismissed) finding, with the highest severity of its findings", () => {
+    const rules = JSON.parse(formatSarif(report)).runs[0].tool.driver.rules;
+    const rule = rules.find((entry: { id: string }) => entry.id === "foxguard/java/unsafe-deserialization");
+    expect(rule).toMatchObject({ name: "Unsafe deserialization", shortDescription: { text: "Unsafe deserialization" }, defaultConfiguration: { level: "error" }, properties: { severity: "critical", "security-severity": "9.5" } });
+  });
+
+  it("writes each result's own title and a security-severity, so a reader gets both back", () => {
+    const results = JSON.parse(formatSarif(report)).runs[0].results;
+    const byId = new Map(results.map((result: { properties: { findingId: string } }) => [result.properties.findingId, result.properties]));
+    expect(byId.get("b")).toMatchObject({ title: "Session cookie read into ObjectInputStream", severity: "critical", "security-severity": "9.5" });
+    expect(byId.get("c")).toMatchObject({ severity: "info" });
+    expect((byId.get("c") as Record<string, unknown>)["security-severity"]).toBeUndefined();
+
+    const imported = parseSarif(formatSarif(report)).findings;
+    // The dismissed finding is a suppressed result and is not read back.
+    expect(imported.map(item => [item.title, item.severity])).toEqual([
+      ["Session cookie read into ObjectInputStream", "critical"],
+      ["Serialized blob read from a trusted config file", "info"],
+    ]);
   });
 });

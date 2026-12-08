@@ -193,7 +193,9 @@ function operands(name: string, args: string[]): string[] {
 }
 
 /** The source files that one shell command reads. */
-function openedByCommand(command: string, matcher: Matcher, into: Set<string>): void {
+function openedByCommand(rawCommand: string, matcher: Matcher, into: Set<string>): void {
+  // A shell line continuation (backslash, newline) joins lines and is not an escaped character; strip it for every heuristic below (words, segments, bulkFeeds).
+  const command = rawCommand.replace(/\\\r?\n/g, " ");
   const parts = segments(command).map(words);
   let cwd = "";
   const readerWords = (part: string[]): boolean => part.some(word => READERS.has(posix.basename(word)));
