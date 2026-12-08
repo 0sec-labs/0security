@@ -51,6 +51,20 @@ function parseWinCommandLine(line: string): string[] {
   return out;
 }
 
+/** Cold Windows runners compile the C# (Add-Type) on every launch, so give live runs a generous budget. */
+const LIVE_TIMEOUT_MS = 90_000;
+
+/** Run a sandboxed command; on a null exit status (timeout/signal) the message carries the evidence. */
+function runLive(cmd: { file: string; args: string[] }, input?: string) {
+  const t0 = Date.now();
+  const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: LIVE_TIMEOUT_MS, input });
+  const ms = Date.now() - t0;
+  const timedOut = (res.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+  const detail = `status=${res.status} signal=${res.signal} timedOut=${timedOut} error=${res.error?.message ?? ""} elapsedMs=${ms}\nstderr=${res.stderr}\nstdout=${res.stdout}`;
+  console.log(`[windows-sandbox live] elapsedMs=${ms}`);
+  return { res, detail };
+}
+
 function findPwsh(): string | null {
   for (const exe of ["pwsh", "powershell"]) {
     const r = spawnSync(exe, ["-NoProfile", "-Command", "exit 0"], { encoding: "utf8" });
@@ -159,7 +173,7 @@ describe("windows sandbox backend", () => {
     expect(res.status, res.stderr).toBe(0);
     const quoted = JSON.parse(res.stdout) as string[];
     expect(parseWinCommandLine(quoted.join(" "))).toEqual(adversarial);
-  });
+  }, LIVE_TIMEOUT_MS + 30_000);
 
   it("refuses a command line over the CreateProcess-safe limit instead of failing obscurely", () => {
     const huge = ["node", "-e", "x".repeat(WINDOWS_MAX_COMMAND_LINE)];
@@ -224,28 +238,28 @@ describe("windows sandbox backend", () => {
 
   it.skipIf(process.platform !== "win32")("actually parses and runs a process suspended-then-assigned on Windows", () => {
     const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.exit(42)"]);
-    const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: 15_000 });
-    expect(res.status, res.stderr).toBe(42);
-  });
+    const { res, detail } = runLive(cmd);
+    expect(res.status, detail).toBe(42);
+  }, LIVE_TIMEOUT_MS + 30_000);
 
   it.skipIf(process.platform !== "win32")("stdio pipe: child inherits stdin/stdout/stderr from the PowerShell host", () => {
     const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(require('node:fs').readFileSync(0, 'utf8'))"]);
-    const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", input: "stdio-piped", timeout: 15_000 });
-    expect(res.status, res.stderr).toBe(0);
+    const { res, detail } = runLive(cmd, "stdio-piped");
+    expect(res.status, detail).toBe(0);
     expect(res.stdout).toBe("stdio-piped");
-  });
+  }, LIVE_TIMEOUT_MS + 30_000);
 
   it.skipIf(process.platform !== "win32")("cwd: child starts in the declared working directory", () => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "0-win-cwd-"));
     try {
       const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(process.cwd())"], cwd);
-      const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: 15_000 });
-      expect(res.status, res.stderr).toBe(0);
+      const { res, detail } = runLive(cmd);
+      expect(res.status, detail).toBe(0);
       expect(res.stdout).toBe(cwd);
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
-  });
+  }, LIVE_TIMEOUT_MS + 30_000);
 
   it.skipIf(process.platform !== "win32")("real PowerShell Quote-WinArg preserves adversarial arguments verbatim", () => {
     const adversarial = [
@@ -263,8 +277,8 @@ describe("windows sandbox backend", () => {
       'x'.repeat(5000),
     ];
     const cmd = sandboxedCommand("windows", makePolicy(), [process.execPath, "-e", "process.stdout.write(JSON.stringify(process.argv.slice(1)))", ...adversarial]);
-    const res = spawnSync(cmd.file, cmd.args, { encoding: "utf8", timeout: 20_000 });
-    expect(res.status, res.stderr).toBe(0);
+    const { res, detail } = runLive(cmd);
+    expect(res.status, detail).toBe(0);
     expect(JSON.parse(res.stdout)).toEqual(adversarial);
-  });
+  }, LIVE_TIMEOUT_MS + 30_000);
 });
