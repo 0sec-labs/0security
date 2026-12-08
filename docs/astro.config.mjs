@@ -215,6 +215,8 @@ export default defineConfig({
             { label: "Dependency audit", slug: "dependency-audit" },
             { label: "AI security", slug: "ai-security" },
             { label: "Judging red-team results", slug: "redteam-judging" },
+            { label: "Red-team generators", slug: "redteam-generators" },
+            { label: "Red-team strategies", slug: "redteam-strategies" },
             { label: "Threat model and policies", slug: "threat-model-and-policy" },
             { label: "Pull request checks", slug: "ci" },
             { label: "Plan the cost of a large estate", slug: "cost" },
