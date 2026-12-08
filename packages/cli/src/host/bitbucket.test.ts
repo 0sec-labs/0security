@@ -16,7 +16,7 @@ const git = (cwd: string, args: string[]) => execFileSync("git", ["-C", cwd, ...
 function originRunner(origin: string, push = origin) { return async (args: string[]) => args[0] === "config" ? "" : args.includes("--push") ? push : origin; }
 
 describe("origin-aware fix host selection", () => {
-  it.each(["https://bitbucket.org/team/repo.git", "git@bitbucket.org:team/repo.git", "ssh://git@bitbucket.org/team/repo.git"])("selects Cloud from %s", async origin => {
+  it.each(["https://bitbucket.org/team/repo.git", "git@bitbucket.org:team/repo.git", "ssh://git@bitbucket.org/team/repo.git", "git@ssh.bitbucket.org:team/repo.git", "ssh://git@ssh.bitbucket.org/team/repo.git", "ssh://git@altssh.bitbucket.org:443/team/repo.git"])("selects Cloud from %s", async origin => {
     const host = await selectFixHost({ git: originRunner(origin), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } });
     expect(host.name).toBe("bitbucket-cloud"); expect(await host.currentRepo()).toBe("team/repo");
   });
@@ -29,6 +29,11 @@ describe("origin-aware fix host selection", () => {
     await expect(selectFixHost({ git: originRunner("https://user:token@bitbucket.org/a/b.git"), run: async () => "" })).rejects.toThrow("credentials");
     await expect(selectFixHost({ git: originRunner("https://bitbucket.org/a/b.git"), run: async () => "", env: {} })).rejects.toThrow("BITBUCKET_TOKEN");
     await expect(selectFixHost({ git: originRunner("https://code.example/scm/P/r.git"), run: async () => "", env: { BITBUCKET_TOKEN: "secret", BITBUCKET_URL: "https://evil.example" } })).rejects.toThrow("match origin");
+  });
+  it("treats ssh.bitbucket.org only as an SSH host and refuses odd Cloud ports", async () => {
+    // A web origin on ssh.bitbucket.org is not Cloud; without BITBUCKET_URL it falls to Data Center and stops there.
+    await expect(selectFixHost({ git: originRunner("https://ssh.bitbucket.org/team/repo.git"), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } })).rejects.toThrow("BITBUCKET_URL");
+    await expect(selectFixHost({ git: originRunner("ssh://git@ssh.bitbucket.org:2222/team/repo.git"), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } })).rejects.toThrow("match origin");
   });
   it("keeps GitHub and rejects unsupported hosts", async () => {
     expect((await selectFixHost({ git: originRunner("git@github.com:a/b.git"), run: async () => "" })).name).toBe("github");
