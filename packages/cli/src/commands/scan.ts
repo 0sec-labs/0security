@@ -53,7 +53,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, pinnedBatchRunner, pinnedBatchSettings } from "./scan-pi-batch.js";
+import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { tryPiSourceReview } from "./scan-pi-flow.js";
@@ -327,7 +327,6 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.known?.length && (options.policy?.length || options.orgPolicy?.length)) throw new UsageError("--known is for scans; it cannot be combined with --policy or --org-policy.");
   if (options.resume !== undefined) {
     if (options.batches === "off") throw new UsageError("--resume continues a batched scan; drop --batches off.");
-    if ((options.diff || options.onlyFiles) && !remoteWorkspacePath(target, options)) throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
     if (GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--resume works on a folder on this machine, not a git URL.");
   }
   if (options.coverage !== undefined && GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--coverage reads the ledger of a folder on this machine, not a git URL.");
@@ -985,7 +984,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const sourceHead = (options.computer || options.engineUrl) && (options.diff || options.onlyFiles) && before?.size === 0 ? await deps.gitHead?.(resolved.folder) : undefined;
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
     if (options.diff && scope) {
-      if (!scope.length) {
+      if (!scope.length && options.resume === undefined) {
         // Nothing changed: a valid, empty report, so a pipeline that reads the file keeps working.
         deps.err(`no files differ from ${options.diff}; nothing to scan`);
         const empty = { target: "", scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], warnings: [] } as unknown as ScanReport;
@@ -999,11 +998,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
-    const preferPinnedBatches = eligiblePinnedBatches(options, steering, Boolean((deps.runPiSourceScan || options.engineUrl || options.computer) && before?.size === 0 && total === 1 && !pocImage));
+    const pinnedBase = before?.size === 0 ? await localPinnedBatchBase(resolved.folder, options, scope) : undefined;
+    const preferPinnedBatches = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase) && (deps.runPiSourceScan || options.engineUrl || options.computer) && before?.size === 0 && total === 1 && !pocImage));
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
     batched = await planBatchedScan({
-      pinnedSource: preferPinnedBatches, pinnedSettingsKey: pinnedBatchSettings(steering), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
+      pinnedSource: preferPinnedBatches, pinnedBase, pinnedSettingsKey: pinnedBatchSettings(steering, options, scope), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: deps.gitHead ?? defaultScanDeps.gitHead!, err: deps.err,

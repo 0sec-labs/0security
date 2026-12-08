@@ -10,7 +10,8 @@ import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { pinScanSource } from "../scan-pinned-source.js";
+import { pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { pinScanSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
@@ -19,8 +20,8 @@ import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
-  if (!eligible || (!["scan", "review"].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
-    || options.diff || options.onlyFiles || options.rescan || options.force
+  if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
+    || (options.diff && (options.computer || options.engineUrl)) || options.rescan || options.force
     || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
     || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
@@ -29,9 +30,15 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
 
-export function pinnedBatchSettings(steering: Steering): string | undefined {
-  if (!steering.context.length && !steering.policies.length) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies])).digest("hex")}`;
+export async function localPinnedBatchBase(folder: string, options: ScanOptions, scope: readonly string[] | undefined): Promise<string | undefined> {
+  if (!options.diff) return;
+  const diff = await resolvePinnedSourceDiff(folder, options.diff, { allChanges: options.skill === "pr-diff-review" });
+  if (diff && scope && new Set(scope).size === diff.paths.length && diff.paths.every(path => scope.includes(path))) return diff.base;
+}
+
+export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[]): string | undefined {
+  if (!steering.context.length && !steering.policies.length && !scope) return;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : [])])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {
@@ -54,8 +61,11 @@ export async function runPinnedSourceBatch(input: {
   if (!deps.runPiSourceScan || !files.length) return;
   const source = input.remoteOnly && setup.scan.gitHead
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
-    : await pinScanSource(setup.scan.folder, files);
-  if (!source || source.head !== setup.scan.gitHead || input.canReserve?.() === false) return;
+    : await pinScanSource(setup.scan.folder, files, setup.scan.gitBase);
+  if (!source || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
+  const localPr = !input.remoteOnly && options.skill === "pr-diff-review";
+  const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) : undefined;
+  if (localPr && !prDiff) return;
   const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
   const startedAt = deps.now().toISOString();
   const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
@@ -69,7 +79,7 @@ export async function runPinnedSourceBatch(input: {
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
   try {
     result = await deps.runPiSourceScan({
-      source, model, budget,
+      source, model, budget, ...(prDiff ? { prDiff } : {}),
       ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
       ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
       ...(leads ? { leads } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,

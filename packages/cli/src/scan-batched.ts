@@ -65,6 +65,7 @@ export interface PlanInput {
   /** The scan has a reason to stay one thread (another skill, policies). */
   singleThread: boolean;
   pinnedSource?: boolean;
+  pinnedBase?: string;
   pinnedSettingsKey?: string;
   scope?: readonly string[];
   /** The operator's matcher flags (--matchers, --repo-matchers): the inventory is built with them. */
@@ -115,7 +116,8 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       const scan = wanted === "latest" || wanted === "" ? ledger.latestScan(input.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
       if (!scan) throw new UsageError(wanted === "latest" || wanted === "" ? `No batched scan of ${input.folder} to resume. Run \`0security scan\` on it first.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}; a thread id of one of its batches also works. List what a folder has with \`0security scan <folder> --coverage\`.`);
       if (scan.folder !== input.folder) throw new UsageError(`Scan ${scan.id} was of ${scan.folder}, not ${input.folder}.`);
-      if (scan.executionMode === "pinned-source" && (scan.attachedSelectionKey !== input.pinnedSettingsKey || !input.pinnedSource)) {
+      if (input.scope && scan.executionMode !== "pinned-source") throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
+      if (scan.executionMode === "pinned-source" && (scan.attachedSelectionKey !== input.pinnedSettingsKey || scan.gitBase !== input.pinnedBase || !input.pinnedSource)) {
         throw new UsageError("Resume requires the original committed-source review settings.");
       }
       if ((scan.gitHead ?? undefined) !== head) {
@@ -137,12 +139,16 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
 
   if (input.mode === "auto" && !shouldBatch(inventory, input.batchSize)) return undefined;
   if (!inventory.units.length) return undefined;
+  if (input.pinnedSource && input.scope) {
+    const plannedFiles = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    if (input.scope.some(file => !plannedFiles.has(file))) throw new UsageError("The pinned scan could not plan every file in the selected scope.");
+  }
   const batches = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
   const batchOf = new Map<string, number>();
   for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
   const ledger = input.openLedger(input.dbPath);
   try {
-    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd, ...(input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ? { executionMode: "pinned-source" as const, attachedSelectionKey: input.pinnedSettingsKey } : {}) }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
+    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd, ...(input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ? { executionMode: "pinned-source" as const, attachedSelectionKey: input.pinnedSettingsKey, ...(input.pinnedBase ? { gitBase: input.pinnedBase } : {}) } : {}) }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
     return { ledger, scan, inventory, summaryText, resumed: false, batches };
   } catch (error) { ledger.close(); throw error; }
 }

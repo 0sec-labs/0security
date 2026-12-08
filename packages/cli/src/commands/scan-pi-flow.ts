@@ -33,7 +33,7 @@ export async function tryPiSourceReview(input: {
   const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
   if (!deps.runPiSourceScan || !input.eligible || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
-    || options.reasoning || options.onlyFiles || options.resume || options.rescan || options.force || options.serveLedger
+    || options.reasoning || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
     || options.scanner?.length || options.rules?.length
@@ -42,6 +42,7 @@ export async function tryPiSourceReview(input: {
 
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
+  if (options.onlyFiles && scope?.length !== files.length) return {};
   const source = await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope });
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) : undefined;

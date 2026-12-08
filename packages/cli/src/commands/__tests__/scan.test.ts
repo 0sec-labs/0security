@@ -337,6 +337,36 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).toHaveBeenCalled();
   });
 
+  it.each(["files", "diff", "pr"] as const)("pins local %s batches and resumes the same selection", async kind => {
+    const { dir, base, head, dbPath } = committed(3);
+    const list = join(folder(), "selected.txt");
+    writeFileSync(list, "route-0.js\nroute-2.js\n");
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js"];
+    const seen = new Set<string>();
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.source.head).toBe(head);
+      expect(input.source.base).toBe(kind === "files" ? undefined : base);
+      expect(Boolean(input.prDiff)).toBe(kind === "pr");
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      const reviewed = input.source.files.map(file => file.path);
+      for (const file of reviewed) seen.add(file);
+      return { findings: [], reviewed, costUsd: 0.01 };
+    });
+    const config = { dbPath, batches: "on", batchSize: "1", prepass: "off",
+      ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
+    await runScan(dir, options(config), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete" });
+    if (kind !== "files") expect(report.coverage.pinnedDiff).toEqual({ head, base });
+    expect(seen.size).toBe(kind === "files" ? 2 : 4);
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("runs local policy batches with operator context and retains verdicts on resume", async () => {
     const { dir, head, dbPath } = committed(3);
     const policy = join(folder(), "auth.md");
