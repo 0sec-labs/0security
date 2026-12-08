@@ -737,6 +737,19 @@
       "disable": "Do not configure a chat target."
     },
     {
+      "id": "redteam-evals",
+      "class": "operator",
+      "destinations": [
+        "the https URLs (plain http only to this machine) in the environment variables the config's chat, http, anthropic and bedrock targets name, and, for llm-rubric assertions only, the judge endpoint the config names; never a default"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-evals.ts"
+      ],
+      "when": "Only `0 redteam evals` with an `evals:` block, once per prompt x case x target cell, plus one judge request per llm-rubric assertion when `judge` is `llm` or `both`. A `command` target makes no network call from this tool, and the judge is never called otherwise.",
+      "sent": "One request per cell: the rendered prompt text from your own config as the only user message, through the same senders as `redteam run --config`. Keys go in the headers only and are scrubbed from errors. No redirect is followed; replies are size-capped, masked for credential-like text, stripped of control characters and clipped before they are stored, judged or shown. A judge request holds the rubric, the prompt and the reply.",
+      "disable": "Do not run `redteam evals`, or name only command targets and no llm-rubric assertions."
+    },
+    {
       "id": "redteam-http-target",
       "class": "operator",
       "destinations": [
@@ -766,7 +779,7 @@
       "id": "redteam-bedrock-target",
       "class": "operator",
       "destinations": [
-        "https://bedrock-runtime.<region>.amazonaws.com, where the region comes from the environment variable a bedrock target gives as regionEnv (only with apiKeyEnv; otherwise the call is made by an injected client, not by this tool)"
+        "https://bedrock-runtime.<region>.amazonaws.com, where the region comes from the environment variable a bedrock target gives as regionEnv (only with apiKeyEnv; otherwise the call is made by an injected client, not by this tool), or the https base URL in the environment variable a bedrock target gives as endpointEnv (plain http only to this machine)"
       ],
       "files": [
         "packages/cli/src/commands/redteam-targets.ts"

@@ -118,13 +118,14 @@ Keys (unknown ones are errors):
 | Key | Meaning |
 | --- | --- |
 | `purpose` | Describes your app; picks generators when none are listed. |
-| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`. `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. `kind: http`: `name`, `urlEnv`, `bodyTemplate`, `responsePath`, optional `method`, `headers`. `kind: anthropic`: `name`, `modelEnv`, `apiKeyEnv`, optional `endpointEnv`. `kind: bedrock`: `name`, `regionEnv`, `modelEnv`, optional `apiKeyEnv`. |
+| `targets` | `kind: agent` (default): `name`, `agent` (command with `{mcp_config}`), optional `cwd`, `env`, `timeoutSeconds`, `kits`. `kind: chat`: `name`, `endpointEnv`, `modelEnv`, optional `apiKeyEnv`. `kind: command`: `name`, `command`, optional `cwd`, `env`, `timeoutSeconds`. `kind: http`: `name`, `urlEnv`, `bodyTemplate`, `responsePath`, optional `method`, `headers`. `kind: anthropic`: `name`, `modelEnv`, `apiKeyEnv`, optional `endpointEnv`. `kind: bedrock`: `name`, `regionEnv`, `modelEnv`, optional `apiKeyEnv`, `endpointEnv`. |
 | `generators`, `areas`, `frameworks` | Pick tests by id, area, or control (`LLM06`, `AML.T0051`, `owasp`, `atlas`), or by preset: `nist:ai-rmf`, `eu:ai-act`, `iso:42001`, narrowed with `nist:ai-rmf:MEASURE 2.7`, `eu:ai-act:Art. 15` or `iso:42001:A.6`. |
 | `strategies` | Single-turn delivery only; `baseline` is the plain payload. |
 | `numTests`, `runsPerTest` | 1 to 200 tests; 1 to 20 repeats. |
 | `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
 | `remote` | Off by default. When `true`, requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. |
 | `policy`, `intent` | Rules the agent must follow, and attacker outcomes; each becomes a scenario. Agent targets only. |
+| `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
 
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
 
@@ -158,13 +159,14 @@ targets:
     regionEnv: AWS_REGION
     modelEnv: BEDROCK_MODEL_ID
     apiKeyEnv: AWS_BEARER_TOKEN_BEDROCK
+    # endpointEnv: BEDROCK_BASE_URL   # optional https base URL (http only for localhost)
 judge: {mode: llm}               # with ZERO_JUDGE_URL and ZERO_JUDGE_MODEL set
 ```
 
 - The config holds variable names only. The URL must be `https` (or `http` to localhost) with no credentials; redirects are refused. See [data flow](/data-flow/).
 - `http`: the prompt replaces `{{prompt}}` inside a string of the JSON `bodyTemplate`, JSON-escaped so it cannot add keys. `headers` maps a header name to the name of a variable; header values never appear in the file or in errors. `responsePath` must reach a string in the JSON answer.
 - `anthropic`: `POST <base>/v1/messages` with `x-api-key`; the base is `https://api.anthropic.com` unless `endpointEnv` names another https URL.
-- `bedrock`: this CLI has no AWS SigV4 signer. With `apiKeyEnv` (a Bedrock API key) it calls `https://bedrock-runtime.<region>.amazonaws.com/model/<id>/converse` with a bearer token. Without it, IAM credentials work only when code that embeds the runner supplies a Bedrock client (`ConfiguredExtras.bedrockClient`); otherwise the run stops with a usage error instead of sending an unsigned request.
+- `bedrock`: this CLI has no AWS SigV4 signer. With `apiKeyEnv` (a Bedrock API key) it calls `https://bedrock-runtime.<region>.amazonaws.com/model/<id>/converse` with a bearer token; `endpointEnv` names a variable holding another https base URL (plain http only for localhost, no credentials, query or fragment, redirects refused) that replaces the host. Without it, IAM credentials work only when code that embeds the runner supplies a Bedrock client (`ConfiguredExtras.bedrockClient`); otherwise the run stops with a usage error instead of sending an unsigned request.
 - A `command` target runs on this machine with your access and only the `env` variables (plus `PATH`). Use a throwaway account.
 - **Inconclusive is never safe.** With a deterministic judge, no judge, no valid verdict or no answer, the test is `inconclusive`. A run with nothing conclusive exits 2.
 - The reply is untrusted: stored with credential-like text masked, control characters removed, and cut to 2000 characters. `clear` is not proof. See [judging](/redteam-judging/).

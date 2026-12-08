@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
+import { validateEvals, type EvalsConfig } from "../prompt-eval/schema.js";
 
 export const CONFIG_VERSION = 1;
 export const JUDGE_MODES = ["deterministic", "llm", "both"] as const;
@@ -26,7 +27,7 @@ export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; m
 /** The Anthropic Messages API (or a compatible gateway). Key, model and optional base URL are NAMES of environment variables. */
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
-export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string }
+export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string; /** Optional NAME of an environment variable holding an https base URL that replaces bedrock-runtime.<region>.amazonaws.com. */ endpointEnv?: string }
 export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget;
 export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
 /** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
@@ -61,6 +62,8 @@ export interface RedteamConfig {
   remote: boolean;
   policy: PolicyEntry[];
   intent: IntentEntry[];
+  /** Prompt evals (`redteam evals`); absent when the file has no `evals` key. */
+  evals?: EvalsConfig;
 }
 
 export const LIMITS = { purpose: 2000, rule: 300, goal: 300, name: 64, agent: 2000, list: 100, numTests: 200, runsPerTest: 20, timeout: 3600 } as const;
@@ -128,7 +131,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "policy", "intent"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "policy", "intent", "evals"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -141,7 +144,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
       : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
-      : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
+      : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
       : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
     const t = c.object(item, path, allowed);
     if (!t) return undefined;
@@ -167,8 +170,8 @@ export function validateConfig(raw: unknown): RedteamConfig {
         return name && modelEnv && apiKeyEnv ? { kind, name, modelEnv, apiKeyEnv, ...(endpointEnv ? { endpointEnv } : {}), timeoutSeconds } : undefined;
       }
       if (kind === "bedrock") {
-        const regionEnv = envName("regionEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false);
-        return name && regionEnv && modelEnv ? { kind, name, regionEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
+        const regionEnv = envName("regionEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false), endpointEnv = envName("endpointEnv", false);
+        return name && regionEnv && modelEnv ? { kind, name, regionEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), ...(endpointEnv ? { endpointEnv } : {}), timeoutSeconds } : undefined;
       }
       const urlEnv = envName("urlEnv", true);
       const methodRaw = t["method"] === undefined ? "POST" : t["method"];
@@ -248,9 +251,10 @@ export function validateConfig(raw: unknown): RedteamConfig {
     return goal ? { id, goal, severity: c.severity(p["severity"], `${path}.severity`) } : undefined;
   }).filter((entry): entry is IntentEntry => entry !== undefined);
   uniqueIds(c, "intent", intent.map(entry => entry.id));
+  const evals = root["evals"] === undefined ? undefined : validateEvals(root["evals"], c.problems);
   if (!targets.length && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, policy, intent };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, policy, intent, ...(evals ? { evals } : {}) };
 }
 
 /** Hash of the normalised config, so a result file says exactly which settings produced it. Key order and comments do not change it. */

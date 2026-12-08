@@ -2,11 +2,7 @@
 
 Fast local security scanning for code, secrets, dependencies, and crypto risk.
 
-foxguard is the static analysis engine of [0security](https://github.com/0sec-labs/0security).
-It lives in this repository as `packages/foxguard`, and `0 scan` runs it first and hands
-its findings to the scan as leads. It also works on its own as a CLI and an MCP server.
-
-This directory is the one place where foxguard's scanner source, rules and tests are developed, and where its issues and pull requests are handled. The older repository [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) only keeps what lives outside the scanner for now (the GitHub App, the GitHub Action, the pre-commit hook, the VS Code extension and the standalone package publishing) and points here.
+foxguard is the static analysis engine of [0security](https://github.com/0sec-labs/0security). It lives here as `packages/foxguard`; `0 scan` runs it first and uses its findings as leads. It also works standalone as a CLI and an MCP server. Issues and PRs are handled in this repository; the archived [0sec-labs/foxguard](https://github.com/0sec-labs/foxguard) only points here.
 
 ## Why
 
@@ -51,108 +47,11 @@ foxguard --format sarif . > results.sarif
 foxguard --format semgrep-json .        # Semgrep CLI-compatible JSON
 ```
 
-Use `foxguard --fix src/` or `foxguard --fix src/app.py` to apply supported taint
-fixes in place. Targets are checked against the canonical scan directory or the
-selected file; findings outside that scope are skipped. Python command-injection
-fixes add `import subprocess` when needed, preserving module docstrings and future
-imports. Review generated changes before committing.
-
-File read, metadata, and directory-traversal failures in the native code scanner
-exit `2` instead of producing a successful report or overwriting a baseline.
-Intentional exclusions and unsupported, binary, or oversized files remain skips;
-inspect the skipped-file notices when checking scan coverage.
+`foxguard --fix src/` applies supported taint fixes in place (review them before committing). Read or traversal failures exit `2`; unsupported, binary or oversized files are skipped with a notice.
 
 ## Terminal Review
 
-Run `foxguard tui .` and choose **Scan**, **Diff**, **Secrets**, or **PQC** with
-the arrows or Tab. In Diff mode, type the target branch before pressing Enter.
-Wide terminals show findings beside their detail; smaller terminals use a list
-with an expandable detail view. Source context, dataflow, and fixes remain
-scrollable whenever the finding provides them.
-
-The header separates scan statistics from baseline categories. Selected source
-ranges are highlighted inline, without extra annotation rows. Opening controls
-stay below the live detail pane while its content scrolls, and shortened file
-locations retain their line and column suffixes. Search and dialogs own their
-shortcuts while active.
-
-If source context cannot be loaded, the saved finding snippet remains available.
-Secrets use redacted snippets rather than loading raw source into the detail pane.
-
-The loading card shows indeterminate activity and actual elapsed time, not a
-percentage estimate. Ctrl+C exits during scanning.
-
-| Key | Action |
-|-----|--------|
-| `j` / `k`, arrows, Home / End | Move between findings |
-| `v` | Expand detail or return to the list/split view |
-| PageUp / PageDown | Page the list, or scroll visible detail |
-| `/`, Enter | Edit and apply a search |
-| Ctrl+U | Clear the search being edited |
-| Esc | Close a modal, cancel search edits, leave expanded detail, or clear applied filters |
-| `0`–`4`, `c`, Shift+C | Minimum severity, confidence threshold, and sort order |
-| `f` | Cycle All → Unreviewed → Todo → Reviewed → Ignore |
-| `i` | Preview and apply triage actions |
-| Space, `a`, `x` | Check one finding, toggle visible selections, and preview a batch action |
-| Shift+F | Save, load, replace, or delete named filters; recover review storage |
-| `b` | Cycle baseline categories when a comparison is available |
-| Tab, Enter / `o` | Choose finding/source/sink and open it in your editor |
-| `w`, `[` / `]` | Show notices and scroll their history; newest notices appear first |
-| `e` | Export CBOM, JSON, or SARIF |
-| `?`, `q` / Ctrl+C | Help and quit; Ctrl+C also works inside every modal |
-
-Enter and `o` use a nonblank `$VISUAL`, then `$EDITOR`. Without either setting,
-foxguard looks for `nvim`, `vim`, `nano`, or `vi` on `PATH` before considering an
-available desktop opener. Headless terminals do not require `xdg-open`.
-For example, run `VISUAL="nvim" foxguard tui .` or set
-`EDITOR='code --wait'`. A broken explicit editor setting is reported rather than
-silently replaced; if no editor is available, the TUI stays open with setup
-guidance. Supported editors jump to the selected finding/source/sink line.
-
-Review marks persist automatically in per-user storage, scoped to the canonical
-project root and scan mode (including the target in Diff mode). Named filters
-restore search, severity, confidence, review status, sorting, and baseline category
-when loaded with Shift+F. They do not change repository scan configuration.
-The list shows visible/total findings and review progress; changing filters or
-sorting keeps the same finding selected when it remains visible. Canceling search
-edits restores the previously applied query.
-
-Checked findings survive filter changes. `x` opens batch actions; Enter shows the
-exact targets, hidden-selection count, destination, and effect scope. Only `y`
-applies the preview; Enter again does not confirm it, and Esc cancels without
-writing. Baseline actions add exact fingerprints. Rule/file and project-wide
-configuration actions can also affect unselected findings, as the preview warns.
-If a configuration target fails, successful writes remain and outcomes are
-reported; the batch is not a transaction.
-
-Storage uses `$XDG_STATE_HOME/foxguard/tui` (or
-`~/.local/state/foxguard/tui`) on Linux, Application Support on macOS, and
-`%LOCALAPPDATA%` on Windows. Atomic writes and revision checks prevent one terminal
-from silently overwriting another. Storage errors leave local changes visibly
-**UNSAVED**. In Shift+F, `w` retries saving, `r` explicitly reloads from disk, and
-Shift+R confirms a backup-and-reset of the current project/mode. Reload/reset can
-discard unsaved changes; reset preserves the previous on-disk bytes, not unsaved
-marks. Review storage contains fingerprints and filter settings, not source code.
-
-Exports include the current scan's results, not just the visible filtered rows,
-and are written to the current working directory. Existing regular files require
-an explicit `y` confirmation; Esc cancels. Writes are atomic and destination
-symlinks, including dangling links, are rejected.
-
-Use `foxguard tui --baseline .foxguard/baseline.json .` to review a saved
-baseline comparison. Unlike CLI suppression, terminal review retains current
-findings and separates **introduced**, **recurring**, and **resolved** entries.
-Resolved means absent from the current scan's output, not verified remediation:
-compare equivalent scope, rules, and thresholds. Baseline entries written by this
-version also carry a line-insensitive `stable_fingerprint` (rule, file,
-whitespace-normalised snippet, description), so inserting lines above a
-finding does not make it new. Older baselines (positional fingerprint only)
-still load and match as before; re-run `foxguard baseline` to add the stable
-fingerprints. Editing the flagged code itself, or moving it to another file,
-still appears as introduced plus resolved. Resolved rows are read-only historical metadata; only search applies,
-and `v` expands their scrollable details. Switch back to a current-finding category
-to triage or export the current scan.
-Git Diff remains a separate comparison against a branch.
+`foxguard tui .` opens an interactive review of scan, diff, secrets or PQC findings, with persistent triage marks, saved filters, baseline comparison and export. Keys, storage and baseline details are in [docs/terminal-review.md](docs/terminal-review.md).
 
 ## Language Coverage
 
@@ -176,13 +75,7 @@ Taint tracking also covers C, Bash, and Solidity. Config, manifest, and external
 
 ## Security Modes
 
-```sh
-foxguard sca .
-foxguard pqc .
-foxguard --rules ./semgrep-rules .
-```
-
-SCA supports `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `requirements.txt`, `poetry.lock`, and `Pipfile.lock`. The PQC audit is a two-sided scorecard: it flags quantum-vulnerable primitives (RSA, ECDSA/DSA, ECDH/DH) with CNSA 2.0 migration deadlines, and it also detects post-quantum algorithms already in use (ML-KEM, ML-DSA, SLH-DSA, FN-DSA, HQC, and hybrids like X25519MLKEM768) as informational, quantum-resistant inventory — reporting a migration-readiness percentage. Both sides export to a CycloneDX 1.6 CBOM, where post-quantum algorithms appear as quantum-resistant assets rather than vulnerabilities.
+SCA reads `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `requirements.txt`, `poetry.lock` and `Pipfile.lock`. The PQC audit flags quantum-vulnerable primitives (RSA, ECDSA/DSA, ECDH/DH) with CNSA 2.0 deadlines and inventories post-quantum algorithms already in use (ML-KEM, ML-DSA, SLH-DSA, hybrids), exporting both to a CycloneDX 1.6 CBOM. Use `--rules ./semgrep-rules` to load external Semgrep/OpenGrep rules.
 
 ## Configuration
 
