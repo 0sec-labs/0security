@@ -123,6 +123,7 @@ export function main(argv, root = ROOT) {
   const o = parseArgs(argv);
   root = o.root ?? root;
   const to = o.to ?? "HEAD";
+  if (to.startsWith("-") || (o.from ?? "").startsWith("-")) throw new Error("--from and --to must be refs, not options");
   const from = o.from ?? previousTag(root, to);
   const version = (o.version ?? nextMinor(from)).replace(/^v/, "");
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`"${version}" is not x.y.z`);
