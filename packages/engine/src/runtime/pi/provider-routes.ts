@@ -218,3 +218,28 @@ export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePl
     transformsBody: true, retainsReasoning: true, options,
   };
 }
+
+/**
+ * Add `context_management` last. The shape is load-bearing (verified live on the Codex backend): an array of tagged
+ * objects, never the object form the public docs show and never an empty array.
+ */
+export function withServerCompactionPayload(onPayload: SimpleStreamOptions["onPayload"], tokens: number): NonNullable<SimpleStreamOptions["onPayload"]> {
+  return async (body, model) => {
+    const payload = (await onPayload?.(body, model)) ?? body;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+    return { ...(payload as Record<string, unknown>), context_management: [{ type: "compaction", compact_threshold: tokens }] };
+  };
+}
+
+/**
+ * pi sends `thinking: {type: "disabled"}` for a Claude turn made with no reasoning level. The default client always asked
+ * a Claude model for adaptive thinking (the model decides how much), which is what makes retained reasoning exist at all.
+ */
+export function withAdaptiveThinkingPayload(onPayload: SimpleStreamOptions["onPayload"]): NonNullable<SimpleStreamOptions["onPayload"]> {
+  return async (body, model) => {
+    const payload = (await onPayload?.(body, model)) ?? body;
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return payload;
+    const thinking = (payload as { thinking?: { type?: unknown } }).thinking;
+    return thinking?.type === "disabled" ? { ...(payload as Record<string, unknown>), thinking: { type: "adaptive" } } : payload;
+  };
+}

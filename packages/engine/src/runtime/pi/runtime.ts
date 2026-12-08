@@ -45,7 +45,8 @@ import type { SiwcConnection } from "../siwc-connection.js";
 import type { CodexCatalogModel } from "../codex-models.js";
 import type { PrivateWorkerRuntimeBinding } from "../providers/worker-binding.js";
 import { completionTokenLimit } from "../providers/usage-parsing.js";
-import { QuotaExhaustedError, composeCallAbort, llmStreamMaxAttempts, withRetryListener } from "../providers/retry.js";
+import { QuotaExhaustedError, composeCallAbort, llmStreamMaxAttempts, providerRefusalOf, withRetryListener } from "../providers/retry.js";
+import { providerRefusalMessage } from "../../shared/provider-refusal.js";
 import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "../providers/fallback.js";
 import { isLocalAdmissionFailure, type RequestAdmission } from "../request-admission.js";
 import { diag } from "../../diagnostics/channel.js";
@@ -53,8 +54,11 @@ import { publishedOpenCodeGoContext } from "../opencode-go.js";
 import { modelFetch } from "../providers/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../providers/diagnostics.js";
-import { goEndpointHeaders, planKeyRoute } from "./key-routes.js";
+import { planKeyRoute, sessionHeaders } from "./key-routes.js";
 import { planGrantRoute } from "./transport.js";
+import { features } from "../../config/features.js";
+import { withAdaptiveThinkingPayload, withServerCompactionPayload } from "./provider-routes.js";
+import { createUsageObserver, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
@@ -670,6 +674,15 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       () => this.executeWithFailover(system, messages, tools, callbacks, signal),
     ));
     if (isLocalAdmissionFailure(result.error)) return result;
+    // A provider refusal is terminal (it never retries or fails over: a weaker model would run the scan unannounced).
+    // The error names who refused so the scan layer reports the work as not reviewed.
+    const refusal = signal?.aborted ? undefined : providerRefusalOf(result);
+    if (refusal) {
+      const model = this.resolvedModel();
+      const provider = this.route?.label ?? "pi-ai";
+      diag.warn("provider_refusal", `${provider} (${model}) refused the request: ${refusal.signal}`, { provider, model, signal: refusal.id });
+      return { ...result, error: providerRefusalMessage({ provider, model }, refusal, result.error ?? ""), refusal: { provider, model, signal: refusal.id, source: refusal.source } };
+    }
     if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && (result.stopReason === "error" || result.error)) {
       return { ...result, error: `${result.error ?? "Incomplete gateway response"}. Request outcome may be unknown. Automatic replay is disabled` };
     }
@@ -777,6 +790,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const planFetch = keyPlan?.baseFetch ?? rawFetch;
       // A program's confirmation is read off the reply stream as it passes; the program itself rides the request body.
       const baseFetch = cyber !== undefined ? observeAccessProgramFetch(planFetch ?? modelFetch, (response) => this.accessProgram.observe(response)) : planFetch;
+      // pi coerces a missing or malformed usage into numbers; the receipt is validated off the raw stream instead.
+      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) ? createUsageObserver() : undefined;
+      const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
         ...this.requestOptions,
@@ -790,22 +806,33 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         fetch: createPolicyFetch({
           env: this.env, label, baseUrl: keyPlan ? rawBase : this.route?.baseUrl ?? model.baseUrl, state, signal: call.signal, operatorAborted: () => call.operatorAborted(),
           tryFailover: (reason) => this.tryFailover(reason), admissionCache: this.admissionCache,
-          ...(baseFetch ? { baseFetch } : {}),
+          ...(wireFetch ? { baseFetch: wireFetch } : {}),
           ...(keyPlan?.transformsBody ? { admissionAfterTransform: true } : {}),
           ...(this.relay && !this.relay.proxy ? { remoteTransport: true } : {}),
         }),
         // pi owns Anthropic cache_control breakpoint placement; "short" is its 5-minute tier (our 1.25x write rate).
-        ...(model.provider === "anthropic" ? { cacheRetention: "short" as const } : {}),
+        ...(model.provider === "anthropic" ? { cacheRetention: features.promptCache ? "short" as const : "none" as const } : {}),
         // Attribution headers the default runtime sends to OpenRouter; Go session headers keyed on the destination.
-        ...(this.route?.zeroProvider === "openrouter" ? { headers: { ...this.requestOptions.headers, "HTTP-Referer": "https://0.security", "X-Title": "0 Security Scanner" } } : {}),
-        ...(this.route && Object.keys(goEndpointHeaders(this.route, this.conversationId)).length ? { headers: { ...this.requestOptions.headers, ...goEndpointHeaders(this.route, this.conversationId) } } : {}),
+        ...(this.route ? { headers: {
+          ...this.requestOptions.headers,
+          ...(this.route.zeroProvider === "openrouter" ? { "HTTP-Referer": "https://0.security", "X-Title": "0 Security Scanner" } : {}),
+          ...sessionHeaders(this.route, this.conversationId),
+        } } : {}),
         ...(model.reasoning && effort ? { reasoning: effort } : {}),
         ...keyPlan?.options,
       };
       if (cyber !== undefined) options.onPayload = withAccessProgramPayload(options.onPayload, cyber);
+      if (model.provider === "anthropic" && model.api === "anthropic-messages" && model.reasoning && (model.compat as { forceAdaptiveThinking?: boolean } | undefined)?.forceAdaptiveThinking === true && features.retainedReasoning) {
+        options.onPayload = withAdaptiveThinkingPayload(options.onPayload);
+      }
+      // Opt-in server-side compaction on any Responses wire; routes that rebuild the body (Azure, Codex, plan) already carry it.
+      if (this.config.serverCompactionTokens !== undefined && model.api === "openai-responses") {
+        options.onPayload = withServerCompactionPayload(options.onPayload, Math.max(1000, this.config.serverCompactionTokens));
+      }
 
       const maxAttempts = this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
+      let retriedTimes = 0;
       for (let attempt = 1; ; attempt++) {
         let emitted = false;
         const stream = models.streamSimple(model, context, options);
@@ -836,20 +863,27 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         // A fallback entry was engaged inside the fetch layer: re-issue the whole request on the new route.
         if (state.failover && !call.operatorAborted() && !signal?.aborted) return "failover";
         const unknownOutcome = /automatic replay (?:is )?disabled|outcome.{0,30}unknown/i.test(state.failure?.message ?? final.errorMessage ?? "");
-        const transient = final.stopReason === "error" && !state.failure && state.httpStatus === undefined && !unknownOutcome && !call.operatorAborted() && !signal?.aborted
-          && !timeout.signal.aborted && !emitted && attempt < maxAttempts && (await isRetryable(final));
-        if (!transient) break;
+        const retryable = final.stopReason === "error" && !state.failure && state.httpStatus === undefined && !unknownOutcome && !call.operatorAborted() && !signal?.aborted
+          && !timeout.signal.aborted && !emitted && (await isRetryable(final));
+        if (!retryable) break;
+        // Budget spent on a still-transient outcome: keep failing the turn, but say it retried (a persistent empty stream is not a blip).
+        if (attempt >= maxAttempts) { if (maxAttempts > 1) retriedTimes = maxAttempts; break; }
+        const backoff = attempt === 1 ? 500 : 1000;
+        diag.warn("stream_retry", `${label} stream ended without a final response — retrying (attempt ${attempt + 1}/${maxAttempts}) after ${backoff}ms`,
+          { provider: label, attempt: attempt + 1, max_attempts: maxAttempts, backoff_ms: backoff });
         final = undefined;
-        await sleep(attempt === 1 ? 500 : 1000, call.signal);
+        await sleep(backoff, call.signal);
         if (call.signal.aborted) break;
       }
       if (!final) return call.operatorAborted() ? this.cancelledResult(start, label) : this.errorResult(start, label, "request aborted", timeout.signal.aborted);
 
-      const usage = mapPiUsage(final.usage);
-      const cost = final.usage.cost?.total ?? 0;
+      const receipt = receiptObserver?.observed();
+      // A receipt seen on the stream is authoritative (invalid means unknown); otherwise fall back to pi's own count.
+      const usage = receipt ? receipt.usage : mapPiUsage(final.usage);
+      const cost = receipt && !receipt.usage ? 0 : final.usage.cost?.total ?? 0;
       this.lastCostUsd = cost;
       this.totalCostUsd += cost;
-      if (usage.inputTokens > 0 || usage.outputTokens > 0) callbacks?.onUsage?.(usage);
+      if (receipt ? receipt.usage !== undefined : usage!.inputTokens > 0 || usage!.outputTokens > 0) callbacks?.onUsage?.(usage!);
 
       if (final.stopReason === "aborted" || final.stopReason === "error") {
         if (call.operatorAborted()) return this.cancelledResult(start, label);
@@ -857,7 +891,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         // Some pi api modules (the Google SDK) drop the HTTP status from their message; keep it, as the default client did.
         const text = redact(final.errorMessage ?? "unknown error");
         const status = state.httpStatus !== undefined && !text.includes(String(state.httpStatus)) ? `${state.httpStatus} ` : "";
-        return this.errorResult(start, label, `${status}${text}`, timeout.signal.aborted, usage);
+        return this.errorResult(start, label, `${status}${text}${retriedTimes ? ` (retried ${retriedTimes} times)` : ""}`, timeout.signal.aborted, usage);
       }
       // Operator pressed Esc after the provider finished but before we returned: honour it.
       if (call.operatorAborted()) return this.cancelledResult(start, label);
@@ -868,7 +902,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const result: NativeRuntimeResult = {
         content: converted.content,
         stopReason: mapPiStopReason(final.stopReason, converted.content.some((b) => b.type === "tool_use")),
-        usage,
+        ...(usage ? { usage } : {}),
         durationMs: Date.now() - start,
         ...(converted.providerRaw ? { providerRaw: converted.providerRaw } : {}),
       };
@@ -926,7 +960,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const failed = result.stopReason === "error";
     return {
       output,
-      exitCode: failed ? 1 : 0,
+      exitCode: result.cancelled ? null : failed ? 1 : 0,
       timedOut: result.timedOut === true,
       durationMs: Date.now() - start,
       ...(result.usage ? { usage: result.usage } : {}),

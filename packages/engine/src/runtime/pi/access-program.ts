@@ -55,34 +55,42 @@ export function withAccessProgramPayload(onPayload: SimpleStreamOptions["onPaylo
 const TERMINAL = new Set(["response.completed", "response.failed", "response.incomplete", "error"]);
 const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 
-function observeBlock(block: string, observe: (response: unknown) => void): void {
+function eventOfBlock(block: string): Record<string, unknown> | undefined {
   const data = block.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
-  if (!data || data === "[DONE]") return;
+  if (!data || data === "[DONE]") return undefined;
   try {
-    const event = JSON.parse(data) as { type?: unknown; response?: unknown };
-    if (typeof event.type === "string" && TERMINAL.has(event.type) && event.response && typeof event.response === "object" && !Array.isArray(event.response)) observe(event.response);
-  } catch { /* a malformed event is the stream consumer's concern, not the observer's */ }
+    const event: unknown = JSON.parse(data);
+    return event && typeof event === "object" && !Array.isArray(event) ? event as Record<string, unknown> : undefined;
+  } catch { return undefined; /* a malformed event is the stream consumer's concern, not the observer's */ }
 }
 
-/** Wrap a successful streamed reply so the access program on its terminal event is observed. Bytes pass through untouched. */
-export function observeAccessProgramResponse(response: Response, observe: (response: unknown) => void): Response {
+/** Pass a successful SSE reply through untouched while `onEvent` sees every parsed `data:` event. */
+export function observeSseEvents(response: Response, onEvent: (event: Record<string, unknown>) => void): Response {
   if (!response.ok || !response.body) return response;
   const decoder = new TextDecoder();
   let pending = "";
+  const emit = (block: string): void => { const event = eventOfBlock(block); if (event) onEvent(event); };
   const scan = (text: string): void => {
     pending += text;
     for (let at = pending.search(/\r?\n\r?\n/); at >= 0; at = pending.search(/\r?\n\r?\n/)) {
       const end = pending.slice(at).match(/^\r?\n\r?\n/)![0].length;
-      observeBlock(pending.slice(0, at), observe);
+      emit(pending.slice(0, at));
       pending = pending.slice(at + end);
     }
     if (pending.length > MAX_PENDING_BYTES) pending = "";
   };
   const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) { scan(decoder.decode(chunk, { stream: true })); controller.enqueue(chunk); },
-    flush() { scan(decoder.decode()); if (pending.trim()) observeBlock(pending, observe); },
+    flush() { scan(decoder.decode()); if (pending.trim()) emit(pending); },
   }));
   return new Response(body, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
+/** Wrap a successful streamed reply so the access program on its terminal event is observed. Bytes pass through untouched. */
+export function observeAccessProgramResponse(response: Response, observe: (response: unknown) => void): Response {
+  return observeSseEvents(response, (event) => {
+    if (typeof event.type === "string" && TERMINAL.has(event.type) && event.response && typeof event.response === "object" && !Array.isArray(event.response)) observe(event.response);
+  });
 }
 
 export function observeAccessProgramFetch(base: typeof fetch, observe: (response: unknown) => void): typeof fetch {
