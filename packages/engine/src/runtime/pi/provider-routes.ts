@@ -118,7 +118,7 @@ function legacyItem(item: unknown, plan: boolean, hasReasoning: boolean): unknow
 }
 
 /** Format Pi's rendered request for the Azure and ChatGPT Responses wire contracts. */
-export function formatProviderResponsesBody(provider: string, piBody: unknown, route: Pick<PiRoute, "model">, ctx: Pick<AuthRouteContext, "system" | "tools" | "completionLimit" | "responsesEffort" | "compactionTokens">): Record_ {
+export function formatProviderResponsesBody(provider: string, piBody: unknown, route: Pick<PiRoute, "model">, ctx: Pick<AuthRouteContext, "system" | "tools" | "completionLimit" | "responsesEffort" | "compactionTokens">, statelessBroker = false): Record_ {
   const pi = record(piBody);
   if (!pi || !Array.isArray(pi.input)) throw new Error("Invalid Responses request");
   const plan = provider === "chatgpt-plan";
@@ -127,13 +127,14 @@ export function formatProviderResponsesBody(provider: string, piBody: unknown, r
   const rest = pi.input.filter((item, index) => index !== 0 || (record(item)?.role !== "system" && record(item)?.role !== "developer"));
   const hasReasoning = rest.some((item) => record(item)?.type === "reasoning");
   const input = rest.map((item) => legacyItem(item, plan, hasReasoning));
-  if (!codex && !plan) input.unshift({ role: "system", content: [{ type: "input_text", text: ctx.system }] });
+  if (!codex && !plan && !statelessBroker) input.unshift({ role: "system", content: [{ type: "input_text", text: ctx.system }] });
   const effort = ctx.responsesEffort;
   const body: Record_ = {
     model: route.model,
     ...(plan ? { store: false, stream: true } : {}),
     input,
-    ...(codex || plan ? { store: false, instructions: ctx.system } : { max_output_tokens: ctx.completionLimit }),
+    ...(codex || plan || statelessBroker ? { store: false, instructions: ctx.system } : {}),
+    ...(!codex && !plan ? { max_output_tokens: ctx.completionLimit } : {}),
     ...(effort ? { reasoning: { effort, summary: "auto" }, include: ["reasoning.encrypted_content"] } : {}),
     ...(ctx.compactionTokens ? { context_management: [{ type: "compaction", compact_threshold: ctx.compactionTokens }] } : {}),
   };

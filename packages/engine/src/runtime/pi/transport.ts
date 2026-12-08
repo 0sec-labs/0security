@@ -139,7 +139,7 @@ export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRouteP
   if (route.api !== "openai-responses") return planJsonWire(route, { ...ctx, baseFetch: relay, admit: async () => {} });
   const options: Partial<SimpleStreamOptions> = {
     cacheRetention: "none",
-    onPayload: async (body, model) => formatProviderResponsesBody(route.zeroProvider, (await ctx.innerOnPayload?.(body, model)) ?? body, route, ctx),
+    onPayload: async (body, model) => formatProviderResponsesBody(route.zeroProvider, (await ctx.innerOnPayload?.(body, model)) ?? body, route, ctx, Boolean(auth.proxy)),
   };
   return {
     // The relay ignores URL and headers (the host injects the credential); the wire fetch only has to be well formed.

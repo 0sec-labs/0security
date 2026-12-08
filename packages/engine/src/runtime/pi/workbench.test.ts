@@ -204,15 +204,14 @@ describe("host broker fed by a pi-ai runtime", () => {
     vi.stubEnv("OPENAI_API_KEY", "guest-ambient-must-not-forward");
     const runtime = new PiAiRuntime({ type: "api", timeout: 5_000, env: { ZERO_WORKBENCH_PROVIDER_PROXY: url, ZERO_WORKBENCH_PROVIDER_MODEL: "gpt-6-luna", ZERO_WORKBENCH_PROVIDER: "openai", OPENAI_WIRE_API: "responses" } });
     expect(runtime.resolvedProvider()).toBe("openai");
-    // The broker's Responses allow-list wants `instructions`, which only the Codex body carries: an Azure-style
-    // OpenAI body is refused by the broker, as the legacy guest did, and nothing reaches the upstream.
     const result = await runtime.executeNative("SYS", [user("hi")], []);
-    expect(result.stopReason).toBe("error");
-    expect(upstream).toHaveLength(0);
-    expect(proxyCalls.every((c) => !c.body.includes("sk-openai-host") && !c.body.includes("guest-ambient"))).toBe(true);
-    // Direct broker use with a hand-built, allow-listed request still injects the host key and only on the OpenAI host.
-    const direct = await broker!.request({ provider: "openai", model: "gpt-6-luna", body: JSON.stringify({ model: "gpt-6-luna", instructions: "SYS", input: [], store: false, stream: true }) });
-    expect(await direct.text()).toContain("brokered reply");
+    expect(result.error).toBeUndefined();
+    expect(result).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 11, outputTokens: 3 },
+      content: [{ type: "text", text: "brokered reply" }] });
+    expect(upstream).toHaveLength(1);
+    expect(proxyCalls.every(c => c.authorization === undefined && !c.body.includes("sk-openai-host") && !c.body.includes("guest-ambient"))).toBe(true);
+    expect(upstream[0]!.body).toMatchObject({ instructions: "SYS", store: false, stream: true, max_output_tokens: expect.any(Number),
+      input: [{ role: "user" }] });
     expect(upstream[0]!.url).toBe("https://api.openai.com/v1/responses");
     expect(upstream[0]!.headers.get("authorization")).toBe("Bearer sk-openai-host-0123456789");
   });
