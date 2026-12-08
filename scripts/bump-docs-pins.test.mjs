@@ -76,19 +76,6 @@ test("the ci init Action pin may trail the CLI by one release but not two", () =
   assert.deepEqual(findStaleActionPin(root), []);
 });
 
-test("the packaged Bitbucket Pipe files are pinned too: image tag, Dockerfile ARG and the guide's CLI version", () => {
-  const text = "image: ghcr.io/0sec-labs/0security-pipe:0.45.0\n# docker build -t 0security-pipe:0.45.0 .\nFROM debian\nARG VERSION=0.45.0\nThe image installs CLI 0.45.0 from its release.\n";
-  assert.equal(rewrite(text, "0.47.0"), text.replaceAll("0.45.0", "0.47.0"));
-  const root = fixture("0.47.0", "nothing\n");
-  mkdirSync(join(root, "ci/bitbucket-pipe"), { recursive: true });
-  writeFileSync(join(root, "ci/bitbucket-pipe/Dockerfile"), "ARG VERSION=0.45.0\n");
-  writeFileSync(join(root, "ci/bitbucket-pipe/pipe.yml"), "image: ghcr.io/0sec-labs/0security-pipe:0.45.0\n");
-  assert.equal(findStale(root).length, 2);
-  bump(root, "0.47.0");
-  assert.deepEqual(findStale(root), []);
-  assert.equal(readFileSync(join(root, "ci/bitbucket-pipe/Dockerfile"), "utf8"), "ARG VERSION=0.47.0\n");
-});
-
 test("bump refuses to hash a pinned path that leaves the repository", () => {
   const root = fixture("0.37.0", "VERSION=0.37.0 # Pin the CLI\n  fetch ../outside.sh " + "a".repeat(64) + "\n");
   assert.throws(() => bump(root, "0.37.0"), /outside the repository/);

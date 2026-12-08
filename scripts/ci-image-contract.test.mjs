@@ -1,5 +1,5 @@
 // A CI template or the CI docs must not tell people to pull an image that is not published.
-// The list lives in ci/published-images.json; pipe.yml is metadata that names where the release job publishes the Pipe.
+// The list lives in ci/published-images.json.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -44,16 +44,16 @@ test("no CI template or CI doc points a pipe: or image: line at an unpublished i
   assert.deepEqual(badImageReferences(registry(), sources), []);
 });
 
-test("the contract catches an unpublished image, an unknown image and ignores published and foreign ones", () => {
+test("the contract catches an unlisted image and ignores published and foreign ones", () => {
   const text = [
-    "- pipe: docker://ghcr.io/0sec-labs/0security-pipe:0.48.0",
+    "- pipe: docker://ghcr.io/0sec-labs/other-pipe:1",
     "image: ghcr.io/0sec-labs/other:1",
     "image: ghcr.io/0sec-labs/0security:0.48.0",
     "image: node:22",
   ].join("\n");
   const problems = badImageReferences(registry(), [["ci/x.yml", text]]);
   assert.equal(problems.length, 2);
-  assert.match(problems[0], /ci\/x\.yml:1: ghcr\.io\/0sec-labs\/0security-pipe is not published/);
+  assert.match(problems[0], /ci\/x\.yml:1: .* is not listed/);
   assert.match(problems[1], /ci\/x\.yml:2: .* is not listed/);
-  assert.deepEqual(badImageReferences(registry(), [["ci/bitbucket-pipe/pipe.yml", text]]), []);
+  assert.match(badImageReferences({ ...registry(), unpublished: { "ghcr.io/0sec-labs/other": "why" } }, [["ci/x.yml", text]])[1], /other is not published. why/);
 });

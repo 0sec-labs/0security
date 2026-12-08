@@ -205,8 +205,8 @@ test("the Bitbucket harness stays on the free list and the moved review trigger 
   const root = j(import.meta.dirname, "..");
   const list = JSON.parse(readFileSync(j(root, FREE_FEATURES_FILE), "utf8"));
   const ids = list.features.map((f) => f.id);
-  // Free for good: the Pipe, Code Insights upload from CI, findings upload, SARIF and scan.
-  for (const id of ["bitbucket-pipe", "code-insights", "findings-upload", "sarif", "scan"]) assert.ok(ids.includes(id), `${id} must stay on the free list`);
+  // Free for good: the Bitbucket Pipelines template, Code Insights upload from CI, findings upload, SARIF and scan.
+  for (const id of ["bitbucket-pipelines-template", "code-insights", "findings-upload", "sarif", "scan"]) assert.ok(ids.includes(id), `${id} must stay on the free list`);
   // Moved behind the bitbucket-native license feature; the changelog names it.
   assert.ok(!ids.includes("bitbucket-review"));
   // The entry is either its own "Moved to the paid edition" section or, once a release folds it into the

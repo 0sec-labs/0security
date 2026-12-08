@@ -1,21 +1,6 @@
 # Packaged CI integrations
 
-Build the Pipe from the repository root:
-
-```sh
-docker build -f ci/bitbucket-pipe/Dockerfile -t 0security-pipe:0.48.0 .
-sh ci/packaging/qualify-pipe.sh 0security-pipe:0.48.0
-```
-
-Set `QUALIFICATION_ARTIFACTS=/absolute/new-directory` to retain the synthetic report, exit code and commit after the rehearsal. The image installs CLI 0.48.0 from its release, verifies its published SHA-256 and embeds the trusted scan/publish scripts. Change `--build-arg VERSION=X.Y.Z` for another explicit release. No `latest` is fetched. The Pipe metadata and example are in `ci/bitbucket-pipe/`. The example references `registry.example.com/YOUR-TEAM/0security-pipe`: push your build to your own registry and replace both references. The public `ghcr.io/0sec-labs/0security-pipe` image is not pullable anonymously until the maintainer step below is done; `ci/published-images.json` records that and `scripts/ci-image-contract.test.mjs` fails when a template points at an unpublished image.
-
-**One-time maintainer step.** A new GHCR package starts private, so the first **Publish Bitbucket Pipe** run pushes the image and then fails its anonymous-pull check with an explanatory error. A maintainer must open the `0security-pipe` package settings (github.com/orgs/0sec-labs/packages/container/0security-pipe/settings), change visibility to Public, and re-run the release workflow's Pipe job by dispatching `release.yml` for the same tag with `overwrite_pipe` enabled. Later releases need nothing.
-
-**No silent overwrite.** The job inspects `ghcr.io/0sec-labs/0security-pipe:X.Y.Z` before building and fails if it exists, so a rerun cannot move a published version. Set the `overwrite_pipe` workflow_dispatch input only when replacing that tag is intended; the immutable digest pin in the run summary is what users should reference. The image is built with the same pinned Buildx setup as the main Docker image, with default provenance.
-
-Use two pipeline steps. The scan receives only the model key. Keep `BITBUCKET_TOKEN` in a deployment variable available only to the publish step, which disables checkout and consumes only `.zero-ci/scan.*` artifacts. Scan mode refuses a token rather than silently exposing it to repository code. Publish mode runs from an empty temporary directory, accepts only regular artifacts below the clone, and clears model keys and execution settings from the child environment. Configure trusted pipeline definitions and deployment permissions so an untrusted PR cannot rewrite the publisher.
-
-`qualification-pipelines.yml` is a manual Bitbucket test pipeline. For a paid model qualification after approving a cap, set `OPENAI_API_KEY` and pass `--model` to the rehearsal script (budget 1 USD). Its script creates a real local git origin and synthetic PR, runs the actual CLI and installed FoxGuard scanner in the image without a model key or charge, then exercises publish isolation **without a Bitbucket token**. A separate live test must verify Code Insights on the intended Cloud plan/DC version, rerun the same commit to check idempotency, push a new commit, and confirm severity/partial failures. Never use a production repository for qualification.
+Bitbucket Pipelines has no packaged image: use the plain template `ci/bitbucket-pipelines.yml`, which installs a pinned release and runs the shared scan and publish scripts. Keep `BITBUCKET_TOKEN` in a deployment variable available only to the publish step and the model key only in the scan step. Configure trusted pipeline definitions and deployment permissions so an untrusted PR cannot rewrite the publisher.
 
 ## Jenkins library
 
@@ -43,4 +28,4 @@ The existing `ci/azure-pipelines.yml` already satisfies the Azure **template** a
 
 ## Qualification status
 
-Local automated tests run the wrapper shell against real temporary git histories, verify credential separation and artifact rejection, export the actual Jenkins library and check its resource identity. The Groovy harness can execute the actual shared-library control flow with Jenkins steps supplied by a harness; it is not a Jenkins controller. The image/scanner rehearsal is executable locally; live Jenkins agents, live Bitbucket/Azure pipelines, image publication and release-artifact publication remain explicit release qualification steps. Record the image digest, CLI checksum, server version and test-run links before claiming those integrations are qualified.
+Local automated tests run the wrapper shell against real temporary git histories, verify credential separation and artifact rejection, export the actual Jenkins library and check its resource identity. The Groovy harness can execute the actual shared-library control flow with Jenkins steps supplied by a harness; it is not a Jenkins controller. Live Jenkins agents, live Bitbucket/Azure pipelines and release-artifact publication remain explicit release qualification steps. Record the image digest, CLI checksum, server version and test-run links before claiming those integrations are qualified.
