@@ -193,6 +193,32 @@ export function checksFromPoll(repo: string, branch: string | undefined, stdout:
   });
 }
 
+/** Deployments one poll reads, newest first, and the statuses read for each: at most 1 + DEPLOYMENT_POLL_LIMIT gh calls per poll. */
+export const DEPLOYMENT_POLL_LIMIT = 10;
+export const DEPLOYMENTS_JQ = ".[] | {id, sha, environment} | tojson";
+export const DEPLOYMENT_STATUSES_JQ = ".[] | {id, state, environment_url, target_url} | tojson";
+
+/** `gh api repos/{repo}/deployments?per_page=10 --jq DEPLOYMENTS_JQ`: the ids, commits and environments of the latest deployments. */
+export function deploymentsFromPoll(stdout: string): Array<{ id: number; sha: string; environment?: string }> {
+  return lines(stdout).flatMap(item => {
+    const r = record(item);
+    const id = positiveInt(r?.["id"]);
+    if (!r || id === undefined || typeof r["sha"] !== "string" || !SHA_SHAPE.test(r["sha"])) return [];
+    return [{ id, sha: r["sha"], ...(typeof r["environment"] === "string" ? { environment: r["environment"] } : {}) }];
+  });
+}
+
+/** `gh api repos/{repo}/deployments/{id}/statuses --jq DEPLOYMENT_STATUSES_JQ`. The key is the status id, the same one a `deployment_status` webhook carries, so a poll and a delivery never both run. */
+export function deploymentStatusesFromPoll(repo: string, deployment: { sha: string; environment?: string }, stdout: string): GithubEvent[] {
+  return lines(stdout).flatMap(item => {
+    const r = record(item);
+    const id = positiveInt(r?.["id"]);
+    if (!r || id === undefined || typeof r["state"] !== "string") return [];
+    const made = deploymentStatusEvent({ repo, id, state: r["state"], environment: deployment.environment, sha: deployment.sha, targetUrl: r["environment_url"] || r["target_url"] });
+    return made ? [made] : [];
+  });
+}
+
 export const RELEASES_JQ = ".[] | {tag_name, name, draft, prerelease, html_url} | tojson";
 export const TAGS_JQ = ".[] | {ref, sha: .object.sha} | tojson";
 export const CHECKS_JQ = ".check_runs[] | {id, name, status, conclusion, head_sha, html_url, pr: (.pull_requests[0].number // null)} | tojson";

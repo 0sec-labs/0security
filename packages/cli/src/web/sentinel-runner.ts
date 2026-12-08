@@ -6,7 +6,7 @@ import { SentinelStore, type SecurityWorkflowStore } from "@0/engine/storage";
 import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
 import { audit } from "./audit.js";
 import {
-  CHECKS_JQ, RELEASES_JQ, TAGS_JQ, checksFromPoll, isCommitSha, isSafeRef, matchesCheck, matchesDeploymentStatus, matchesRelease, releasesFromPoll, statusContext, statusFor, tagsFromPoll,
+  CHECKS_JQ, DEPLOYMENTS_JQ, DEPLOYMENT_POLL_LIMIT, DEPLOYMENT_STATUSES_JQ, RELEASES_JQ, TAGS_JQ, checksFromPoll, deploymentStatusesFromPoll, deploymentsFromPoll, isCommitSha, isSafeRef, matchesCheck, matchesDeploymentStatus, matchesRelease, releasesFromPoll, statusContext, statusFor, tagsFromPoll,
   type GithubEvent,
 } from "./sentinel-github-events.js";
 import { runGh } from "../host/gh.js";
@@ -534,7 +534,18 @@ export class SentinelRunner {
         : tagsFromPoll(config.repo, await run(["api", "--paginate", `repos/${config.repo}/git/matching-refs/tags/${config.tagPrefix}`, "--jq", TAGS_JQ]));
       return found.filter(event => matchesRelease(config, event));
     }
-    if (trigger.kind === "deployment-status") return [];
+    if (trigger.kind === "deployment-status") {
+      const config = trigger.deploymentStatus;
+      if (!config) return [];
+      // Newest deployments of the watched environment only; each status is read with its own call, so a poll is at most 1 + DEPLOYMENT_POLL_LIMIT reads.
+      const environment = config.environment !== undefined ? `&environment=${encodeURIComponent(config.environment)}` : "";
+      const deployments = deploymentsFromPoll(await run(["api", `repos/${config.repo}/deployments?per_page=${DEPLOYMENT_POLL_LIMIT}${environment}`, "--jq", DEPLOYMENTS_JQ])).slice(0, DEPLOYMENT_POLL_LIMIT);
+      const found: GithubEvent[] = [];
+      for (const deployment of deployments) {
+        found.push(...deploymentStatusesFromPoll(config.repo, deployment, await run(["api", `repos/${config.repo}/deployments/${deployment.id}/statuses?per_page=10`, "--jq", DEPLOYMENT_STATUSES_JQ])));
+      }
+      return found.filter(event => matchesDeploymentStatus(config, event));
+    }
     const config = trigger.check!;
     const branch = config.branch ?? (await run(["api", `repos/${config.repo}`, "--jq", ".default_branch"])).trim();
     if (!isSafeRef(branch)) throw new Error("The default branch name is not usable.");

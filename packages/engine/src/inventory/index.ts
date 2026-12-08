@@ -21,6 +21,9 @@ export { javaModuleResolver, javaPackageOf, type BuildModule, type ModuleKind } 
 export { compileSafeRegex, formatProposedMatchersYaml, parseMatcherConfig, type CompiledMatchers, type MatcherConfigSpec, type MatcherProposal } from "./schema.js";
 export { loadMatcherFile, loadRepoMatchers, PROPOSED_MATCHERS_REL } from "./matcher-files.js";
 
+/** What one operator matcher found: its label (`lineMatchers[0] (http-route)`), unit kind, units, files and the first few paths. */
+export interface ExtraMatcherHits { label: string; kind: string; units: number; files: number; samples: string[] }
+
 export interface InventoryUnit {
   /** A hash of the kind, path, line and name: the same code gives the same id. */
   id: string;
@@ -65,6 +68,8 @@ export interface InventorySummary {
   byKind: Partial<Record<UnitKind, number>>;
   /** The largest top-level directories: path, source files, entry points. */
   directories: Array<{ path: string; files: number; entryPoints: number }>;
+  /** Only with operator matchers (`--matchers`, `--repo-matchers`): what each one found, zero included. Not used by the scan itself. */
+  extraMatches?: ExtraMatcherHits[];
   /** What was left out of the inventory, and why. */
   skipped: { tooLarge: string[]; unreadable: number; walkLimit: boolean; unitLimit: boolean;
     /** Counts the lists above cannot give: all too-large files (the list keeps 50), files past the entry-point limit, files past the read-bytes limit. */
@@ -213,6 +218,12 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
     const result = guarded(extraWebhookRes, (live, deadline) => runner!.test(live.map(re => ({ source: re.source, flags: re.flags, text: subject })), deadline));
     return result?.value.some(Boolean) ?? false;
   };
+  const hits = new Map<object, { kind: string; units: number; files: Set<string> }>();
+  const hit = (matcher: { extra?: unknown; kind: string }, path: string): void => {
+    if (!matcher.extra) return;
+    const seenHits = hits.get(matcher) ?? { kind: matcher.kind, units: 0, files: new Set<string>() };
+    seenHits.units++; seenHits.files.add(path); hits.set(matcher, seenHits);
+  };
   const underCap = (matcher: { extra?: { label: string; maxTotal: number } }): boolean => {
     if (!matcher.extra || (totals.get(matcher) ?? 0) < matcher.extra.maxTotal) return true;
     limits.add(matcher.extra.label);
@@ -260,6 +271,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
     for (const matcher of pathMatchers) {
       if (matcher.extra ? extraPathHits.has(matcher) : matcher.pathRe.test(file.path)) {
         if (matcher.extra) totals.set(matcher, (totals.get(matcher) ?? 0) + 1);
+        hit(matcher, file.path);
         found.push({ id: unitId(matcher.kind, file.path, undefined, matcher.name), kind: matcher.kind, path: file.path, name: matcher.name });
       }
     }
@@ -310,6 +322,7 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
         seen.add(key);
         counts.set(matcher, (counts.get(matcher) ?? 0) + 1);
         if (matcher.extra) totals.set(matcher, (totals.get(matcher) ?? 0) + 1);
+        hit(matcher, file.path);
         found.push({ id: unitId(kind, file.path, index + 1, name), kind, path: file.path, startLine: index + 1, ...(name ? { name: name.slice(0, 120) } : {}) });
       }
     }
@@ -346,6 +359,12 @@ export function buildInventory(root: string, options: InventoryOptions = {}): In
   summary.skipped.tooLarge = summary.skipped.tooLarge.slice(0, 50);
   if (longLines) limits.add(`${longLines} line${longLines === 1 ? "" : "s"} over ${EXTRA_MAX_LINE} characters skipped by added matchers`);
   if (longPaths) limits.add(`${longPaths} path${longPaths === 1 ? "" : "s"} over ${EXTRA_MAX_LINE} characters skipped by added matchers`);
+  if (hasExtras) {
+    summary.extraMatches = [...pathMatchers, ...lineMatchers].filter(matcher => matcher.extra).map(matcher => {
+      const seenHits = hits.get(matcher);
+      return { label: labelOf(matcher), kind: matcher.kind, units: seenHits?.units ?? 0, files: seenHits?.files.size ?? 0, samples: [...(seenHits?.files ?? [])].sort().slice(0, 3) };
+    });
+  }
   if (limits.size) summary.skipped.extraMatcherLimits = [...limits].sort();
   return { units: [...entries, ...others], summary };
 }

@@ -397,7 +397,7 @@
         "packages/cli/src/web/sentinel-runner.ts"
       ],
       "when": "Explicit findings fix, threat-model publish, ci init --pr, findings import and sentinel review commands, and a Sentinel with release, check or pull request reporting or results turned on (off by default).",
-      "sent": "A branch push, PR comment, commit status or code scanning SARIF upload (share-safe finding fields only) the operator asked for. Sentinel polling reads releases, tags, check runs and open pull requests through gh.",
+      "sent": "A branch push, PR comment, commit status or code scanning SARIF upload (share-safe finding fields only) the operator asked for. Sentinel polling reads releases, tags, check runs, deployment statuses and open pull requests through gh.",
       "disable": "Do not run those commands; use --no-pr."
     },
     {
