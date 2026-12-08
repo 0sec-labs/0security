@@ -642,6 +642,8 @@ jobs:
           DEEPSEEK_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
           KIMI_API_KEY: ""
+      - name: Build the engine for the CLI tests
+        run: pnpm --filter @0/engine build
       - name: Run the GitHub webhook tests
         run: pnpm --filter @0/cli exec vitest run src/web/github-webhook.test.ts
         env:
