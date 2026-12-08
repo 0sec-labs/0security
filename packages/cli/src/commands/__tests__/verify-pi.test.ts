@@ -9,7 +9,7 @@ import { verifyOnPi } from "../verify-pi.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
 
-it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "changed during dispatch", "budget"] as const)(
+it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
     const path = join(root, "settings.ts");
@@ -22,12 +22,15 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "c
       else writeFileSync(path, "export const retentionDays = 20;\n");
       git("add", "."); git("commit", "-qm", "Settings");
       const head = git("rev-parse", "HEAD");
+      if (mode === "assume unchanged") git("update-index", "--assume-unchanged", "settings.ts");
       if (mode === "dirty") writeFileSync(path, "// DIRTY_FIXTURE\n");
       if (mode === "configured filter") git("config", "filter.fixture.clean", "false");
       const executeNative = vi.fn(async (_system: string, messages: unknown, tools: unknown[]) => {
         const prompt = JSON.stringify(messages);
         expect(prompt).toContain("1: export const retentionDays = 20;");
-        expect(prompt).not.toMatch(/load_skill|UNRELATED_FIXTURE|DIRTY_FIXTURE/);
+        expect(prompt).not.toMatch(/load_skill|DIRTY_FIXTURE/);
+        if (mode === "apply") expect(prompt).toContain("UNRELATED_FIXTURE");
+        else expect(prompt).not.toContain("UNRELATED_FIXTURE");
         expect(tools).toEqual([]);
         if (mode === "changed during dispatch") writeFileSync(path, "// CHANGED_FIXTURE\n");
         return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn",
@@ -39,9 +42,9 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "c
         outputTokenLimit: 2048, isAvailable: async () => true, executeNative,
       }));
       const result = await verifyOnPi({ folder: root, model: "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
-        timeoutMs: 10_000, findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: 1 }],
+        timeoutMs: 10_000, apply: mode === "apply" || mode === "assume unchanged" || mode === "apply stale citation", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
-      if (mode === "dirty" || mode === "symlink") {
+      if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
         expect(result).toBeUndefined();
         expect(createRuntime).not.toHaveBeenCalled();
       } else if (mode === "budget") {
@@ -54,6 +57,10 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "c
           expect(result?.costUsd).toBeGreaterThan(0);
           expect(result?.reply).toBeUndefined();
           expect(result?.evidence).toBeUndefined();
+        } else if (mode === "apply") {
+          expect(result?.evidence?.applyCurrent?.()).toBe(true);
+          writeFileSync(path, "export const retentionDays = 30;\n");
+          expect(result?.evidence?.applyCurrent?.()).toBe(false);
         } else expect(result).toMatchObject({ reply: "verdict", tokens: 110, evidence: { head, lines: new Map([["settings.ts", 1]]) } });
       }
     } finally {

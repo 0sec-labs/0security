@@ -33,7 +33,12 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
     open: async () => client as never, err: text => { errors.push(text); }, sleep: async () => {}, startConsole: async () => () => {}, out: () => {},
     loadCandidates: () => candidates,
     save: (c, record) => { saved.set(c.id, record); },
-    suppress: (c, note) => { suppressed.push([c.id, note]); },
+    saveAndSuppress: (c, record, note, current) => {
+      if (!current()) return "source changed";
+      suppressed.push([c.id, note]);
+      saved.set(c.id, { ...record, applied: true });
+      return undefined;
+    },
     exists: (_folder, relative) => !(overrides.missing ?? []).includes(relative),
     now: () => new Date("2026-11-22T00:00:00Z"),
     env: overrides.env ?? {},
@@ -297,12 +302,28 @@ describe("runVerify", () => {
       if (id === "b") return block({ finding: id, verdict: "false-positive", confidence: "high", claim_matches_code: true, reasoning: "Looks safe." });
       return block({ finding: id, verdict: "true-positive", reasoning: "Real at c.ts:1." });
     });
+    h.deps.piVerify = async ({ findings, apply }) => {
+      if (!apply || findings[0]?.id !== "a") return undefined;
+      return { tokens: 10, costUsd: 0.01, evidence: { head: "b".repeat(40), lines: new Map([["src/guard.ts", 9]]), applyCurrent: () => true },
+        reply: block({ finding: "a", verdict: "false-positive", confidence: "high", claim_matches_code: true,
+          control: "src/guard.ts:9", reasoning: "Blocked by the guard at src/guard.ts:9. More text." }) };
+    };
     const report = await runVerify([], options({ apply: true }), h.deps);
     expect(h.suppressed).toEqual([["a", "False positive (model-verified): Blocked by the guard at src/guard.ts:9."]]);
     expect(h.saved.get("a")!.applied).toBe(true);
     expect(report.items.find(i => i.finding === "b")!.applyRefused).toMatch(/no control/);
     expect(report.applied).toBe(1);
     expect(renderVerifyReport(report)).toContain("1 finding rejected by verification (see `0security findings list --rejected`)");
+  });
+
+  it("saves unsupported source advice without suppressing from an unpinned verdict", async () => {
+    const h = harness([cand("a", { severity: "medium" })], m => block({ finding: idIn(m), verdict: "false-positive", confidence: "high",
+      claim_matches_code: true, control: "src/guard.ts:9", reasoning: "Control at src/guard.ts:9." }));
+    h.deps.piVerify = async () => undefined;
+    const report = await runVerify([], options({ apply: true }), h.deps);
+    expect(h.saved.get("a")).toMatchObject({ verdict: "false-positive" });
+    expect(report.items[0]?.applyRefused).toMatch(/no complete pinned source/);
+    expect(h.suppressed).toEqual([]);
   });
 
   it("states no rejection line when --apply rejected nothing", async () => {

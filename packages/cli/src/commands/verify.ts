@@ -68,8 +68,8 @@ export interface VerifyDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "s
   piVerify?(input: Parameters<typeof verifyOnPi>[0]): Promise<PiVerificationOutcome | undefined>;
   /** Replaces reading the operator triageModel setting from the settings file, for tests. */
   loadTriageSetting?(): string | undefined;
-  /** Suppress the finding's family with a note, the way `0 findings suppress` does. */
-  suppress(candidate: VerifyCandidate, note: string): void;
+  /** Atomically retain the bounded verdict and apply family triage when source and finding still match. */
+  saveAndSuppress?(candidate: VerifyCandidate, record: FindingModelVerification, note: string, sourceCurrent: () => boolean): string | undefined;
   /** Is there a file or folder at this path inside the folder? Never follows the path out of it. */
   exists(folder: string, relative: string): boolean;
   now(): Date;
@@ -90,7 +90,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
 
 export interface VerifyItem {
   finding: string; title: string; severity: string; result: "verified" | "failed" | "skipped" | "planned";
-  sourceHead?: string; sourceScope?: "finding-files";
+  sourceHead?: string; sourceScope?: FindingModelVerification["sourceScope"];
   verdict?: ModelVerdict; confidence?: ModelVerdictConfidence; claimMatchesCode?: boolean; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
   applied?: boolean; applyRefused?: string; reason?: string; /** Set when the model provider refused this check: nothing was reviewed. */ refusal?: ProviderRefusalRecord; rootCause?: RootCause; variants?: HuntResult;
 }
@@ -180,9 +180,40 @@ export const defaultVerifyDeps: VerifyDeps = {
     try { db.setFindingLiveVerification(candidate.id, patch); } finally { db.close(); }
   },
   readText: path => readFileSync(path, "utf8"),
-  suppress(candidate, note) {
+  saveAndSuppress(candidate, record, note, sourceCurrent) {
     const db = new osecDB(candidate.dbPath);
-    try { db.updateFindingTriage(candidate.id, "suppressed", note); } finally { db.close(); }
+    const staleSource = "the verified source is no longer the clean current commit";
+    const changedInTransaction = new Error(staleSource);
+    try {
+      return db.transaction(() => {
+        const current = db.getFinding(candidate.id);
+        const annotation = current ? db.getFindingReviewFields(candidate.id).reviewAnnotation : undefined;
+        if (!current || (current.fingerprint ?? current.id) !== candidate.fingerprint || current.severity !== candidate.severity
+            || current.status !== candidate.status || (current.triageStatus ?? "new") !== candidate.triage
+            || current.title !== candidate.title || current.category !== candidate.category || (current.description ?? "") !== candidate.description
+            || (current.variantOf ?? undefined) !== candidate.variantOf || annotation?.path !== candidate.path
+            || annotation?.startLine !== candidate.startLine || annotation?.endLine !== candidate.endLine
+            || JSON.stringify(db.getFindingModelVerification(candidate.id)) !== JSON.stringify(candidate.verification)) {
+          return "the finding changed during verification";
+        }
+        const family = current.fingerprint ? db.getRelatedFindings(current.fingerprint) : [];
+        if (family.some(row => APPLY_BLOCKED_SEVERITIES.has(row.severity.toLowerCase()))) {
+          db.setFindingModelVerification(candidate.id, record);
+          return "the finding family contains a high or critical finding";
+        }
+        if (!sourceCurrent()) {
+          db.setFindingModelVerification(candidate.id, record);
+          return staleSource;
+        }
+        db.updateFindingTriage(candidate.id, "suppressed", note);
+        db.setFindingModelVerification(candidate.id, { ...record, applied: true });
+        if (!sourceCurrent()) throw changedInTransaction;
+        return undefined;
+      });
+    } catch (error) {
+      if (error !== changedInTransaction) throw error;
+      return staleSource;
+    } finally { db.close(); }
   },
   exists(folder, relative) {
     const root = resolve(folder);
@@ -410,12 +441,12 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     stop = connected.stop;
     return connected.client;
   };
-  const localPi = !preset && !options.apply ? deps.piVerify : undefined;
+  const localPi = !preset ? deps.piVerify : undefined;
   if (!options.dryRun && groups.length && !localPi) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     const model = scanModelLabel(modelOptions);
     const pi = model === "provider default" ? undefined : await localPi?.({
-      folder, model, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000,
+      folder, model, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
     });
     return pi ?? runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
@@ -452,7 +483,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         else { verdict = "uncertain"; reasoning = `the thread called this a duplicate of a finding that is not in the same batch (${got.duplicateOf ?? "none named"}). ${reasoning}`; }
       }
     }
-    const source = thread.evidence ? { sourceHead: thread.evidence.head, sourceScope: "finding-files" as const } : {};
+    const source = thread.evidence ? { sourceHead: thread.evidence.head,
+      sourceScope: thread.evidence.applyCurrent ? "repository-source" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {
       ...source,
       verdict, reasoning, verifiedAt: deps.now().toISOString(), model: modelLabel,
@@ -461,14 +493,20 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}),
     };
     let applied = false; let applyRefused: string | undefined;
+    let storedTransactionally = false;
     if (options.apply && verdict === "false-positive") {
       applyRefused = applyRefusal(c, stored, folder, deps.exists);
       if (!applyRefused) {
-        deps.suppress(c, `False positive (model-verified): ${firstSentence(reasoning)}`);
-        applied = true; stored.applied = true;
+        const sourceCurrent = thread.evidence?.applyCurrent;
+        if (!sourceCurrent || !deps.saveAndSuppress) applyRefused = "verification had no complete pinned source for automatic suppression";
+        else {
+          applyRefused = deps.saveAndSuppress(c, stored, `False positive (model-verified): ${firstSentence(reasoning)}`, sourceCurrent);
+          applied = !applyRefused;
+          storedTransactionally = true;
+        }
       }
     }
-    deps.save(c, stored);
+    if (!storedTransactionally) deps.save(c, stored);
     // The root cause of a real finding seeds the variant hunt; it is stored whether or not a hunt follows.
     const rootCause = verdict === "true-positive" ? got?.rootCause : undefined;
     if (rootCause && deps.variants) {
@@ -651,7 +689,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--recipe <file>", "With --live and one finding: attach this JSON replay recipe to the finding first")
     .option("--dry-run", "List what would be checked and skipped; change nothing")
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"])))
-    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply only a false-positive verdict with high confidence, a claim that matches the code and a control cited at path:line suppresses a finding, with a note you can read in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. Mutating methods (POST, PUT, PATCH, DELETE) are off by default and need --allow-mutating with the typed host on a preview or local target only. On a non-local host they also need a configured, valid ownership proof, which --skip-ownership-proof does not waive. A recipe has no request body, so they send an empty body. Each mutating request is recorded in the live record (time, method, host, path without query, status; never body or headers). A target may declare proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }; before any replay the harness fetches /.well-known/0security-live-verify.txt from the origin and requires its body to equal that token, otherwise every finding is blocked. A public preview or staging host needs a proof (or --skip-ownership-proof for this run) and production always does; local never. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
+    .addHelpText("after", "\nA verdict is advice stored next to the finding: severity and status stay as they were. With --apply, eligible clean committed source is verified by Pi. Suppression requires a false-positive verdict with high confidence, a claim that matches the code, and a control cited in that pinned source. The note appears in `0security findings show`. Running it again skips findings that already have a verdict. A true-positive verdict also records the finding's root cause and starts a hunt for variants (the same bug at other sites), stored as findings that link back with variantOf; --no-variants turns that off.\nWith --live, no model runs: each finding that has a replay recipe gets a baseline, an attack and a control request through the scoped fetch, limited by the request budget and rate limit of the listed target, and a separate live verdict (confirmed, not-reproduced, blocked) that never changes the code-based verdict, severity or status. The URL must match an origin in the targets file exactly; a public host also needs --acknowledge-host with the typed host for this run; production needs --allow-production with the typed host. Mutating methods (POST, PUT, PATCH, DELETE) are off by default and need --allow-mutating with the typed host on a preview or local target only. On a non-local host they also need a configured, valid ownership proof, which --skip-ownership-proof does not waive. A recipe has no request body, so they send an empty body. Each mutating request is recorded in the live record (time, method, host, path without query, status; never body or headers). A target may declare proof: { kind: well-known, tokenEnv: ZERO_LIVE_PROOF_<NAME> }; before any replay the harness fetches /.well-known/0security-live-verify.txt from the origin and requires its body to equal that token, otherwise every finding is blocked. A public preview or staging host needs a proof (or --skip-ownership-proof for this run) and production always does; local never. A header may read an environment variable (`$NAME`) only if its name starts with ZERO_LIVE_ or the targets file lists it under allowEnv.\nExit codes: 0 done, 1 a check returned no verdict or the run stopped on failures, 2 usage error, 3 the total budget ran out.")
     .action(async (findings: string[], options: VerifyOptions, command: Command) => {
       const json = options.format === "json";
       const err = (text: string) => process.stderr.write(`${text}\n`);
