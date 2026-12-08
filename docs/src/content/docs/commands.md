@@ -244,8 +244,8 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--known <sarif>` | — | SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several |
 | `--only-new` | — | With --known: leave findings that match a known item out of the report |
 | `--timeout <seconds>` | — | Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (three minutes per batch, counted as if they ran one at a time). --batch-timeout limits each batch |
-| `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
-| `--triage-min <n>` | `1` | With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model |
+| `--triage [model]` | — | Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units are scanned highest score first and none is skipped unless you also pass --triage-min. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet |
+| `--triage-min <n>` | — | With --triage: skip units scoring below this (0 to 3). Without it nothing is skipped and units are only ordered by score. Skipped units are listed in the coverage ledger with their score and model |
 | `--triage-budget <usd>` | — | With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). Every call has a hard output-token limit, and is started only if its worst-case cost (input plus that limit, at the model's known prices) fits what is left; a model with no known price or output limit is refused. Units not yet scored are kept |
 | `--triage-skip-high-risk` | — | With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
@@ -304,12 +304,13 @@ To see what a scan involves before you run it, use `--plan`. It lists the entry 
 
 #### Triage: rank units with a cheap model (opt in)
 
-On a large repository, `--triage [model]` adds a scoring pass before the full scan. A small model reads, for each unit, its kind, path, size, a few lines of its head and the pre-pass leads that sit in its files (cut to 250 tokens a unit, with delimiters neutralised: unit text is untrusted input) and scores it 0 to 3 for how likely it holds security-relevant code. Units scoring below `--triage-min` (default 1) are skipped; the others are scanned highest score first. It is off by default and only applies to batched scans of a new scan (not `--resume`).
+On a large repository, `--triage [model]` adds a scoring pass before the full scan. A small model reads, for each unit, its kind, path, size, a few lines of its head and the pre-pass leads that sit in its files (cut to 250 tokens a unit, with delimiters neutralised: unit text is untrusted input) and scores it 0 to 3 for how likely it holds security-relevant code. Units are scanned highest score first and none is skipped, unless you also pass `--triage-min <n>`, which skips units scoring below n. It is off by default and only applies to batched scans of a new scan (not `--resume`).
 
 ```bash
 0security scan ~/code/app --triage --plan                    # the triage cost is its own line
 0security scan ~/code/app --triage gpt-6-luna --triage-min 2
-0security scan ~/code/app --triage --triage-min 0            # score and reorder only, skip nothing
+0security scan ~/code/app --triage                           # score and reorder only, skip nothing (the default)
+0security scan ~/code/app --triage --triage-min 1            # also skip units scoring 0
 ```
 
 - The model is the value of `--triage`, else `ZERO_TRIAGE_MODEL`, else the operator `triageModel` setting, else the model the scan itself would use.
@@ -319,9 +320,9 @@ On a large repository, `--triage [model]` adds a scoring pass before the full sc
 - Triage counts against the scan's `--timeout`: no scoring call starts after it, a running call is cut at it, and units not scored are kept and scanned.
 - A unit with a pre-pass lead, or of kind `http-route`, `webhook`, `deserialization`, `file-upload` or `exec`, is never skipped, whatever it scores, unless you pass `--triage-skip-high-risk`.
 - If triage fails, is refused or returns output that is not exactly the expected JSON, the scan says so on stderr and scans every unit.
-- Skipped units are written to the coverage ledger as `skipped` with their score and the model (`scan <folder> --coverage` lists them), and the scan prints every decision. `--triage-min 0` undoes the skipping.
+- Skipped units are written to the coverage ledger as `skipped` with their score and the model (`scan <folder> --coverage` lists them), and the scan prints every decision. Without `--triage-min` nothing is skipped, and the plan and summary say "ordered by score, none skipped".
 
-**Prompt injection.** Triage reads text from the scanned repository, so an adversarial repository can try to lower a unit's score to get it skipped. Units with a pre-pass lead and entry points of the high-risk kinds are never skipped unless you pass `--triage-skip-high-risk`, but other units can be. For code you do not trust, use `--triage-min 0` (which skips nothing) or do not pass `--triage`. Each scoring call goes from the machine running the CLI to the model, with your local provider credentials, and if the call fails or is refused, the scan falls back to every unit.
+**Prompt injection.** Triage reads text from the scanned repository, so an adversarial repository can try to lower a unit's score to get it skipped. Units with a pre-pass lead and entry points of the high-risk kinds are never skipped unless you pass `--triage-skip-high-risk`, but other units can be. For code you do not trust, leave out `--triage-min` (nothing is skipped) or do not pass `--triage`. Each scoring call goes from the machine running the CLI to the model, with your local provider credentials, and if the call fails or is refused, the scan falls back to every unit.
 
 **Not benchmarked.** How much triage saves, and how many real findings it costs, has not been measured. Issue #822 will measure it; until then treat skipped units as unreviewed. The `--plan` figure uses assumed small-model prices, not a measurement.
 

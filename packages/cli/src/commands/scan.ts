@@ -33,7 +33,7 @@ import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleS
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { planScan, planText } from "../scan-plan.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
-import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
+import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
 import { resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
@@ -632,7 +632,7 @@ async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: S
   const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
   checkMatchers(resolved.folder, options, deps.err);
   const inventory = buildInventory(resolved.folder, inventoryOptions(scope, matcherFlags(options)));
-  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
+  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)), triageMin: triageMin(options) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
   deps.out(options.format === "json" ? `${JSON.stringify(plan, null, 2)}\n` : `${planText(plan)}\n`);
 }
 
@@ -1165,7 +1165,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--fail-on-skip", "Exit 1 when the tier map skips this scan (default: exit 0, with the skip stated in the report)")
     .option("--known <sarif>", "SARIF from other tools: the scan is told what is already known and looks for what they missed; findings are labelled new or already-known (confirmedIndependently when the scan analysed it itself). Repeat for several", (value: string, previous: string[] = []) => [...previous, value])
     .option("--only-new", "With --known: leave findings that match a known item out of the report")
-    .option("--timeout <seconds>", "Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (three minutes per batch, counted as if they ran one at a time). --batch-timeout limits each batch") .option("--triage [model]", TRIAGE_FLAG_HELP.triage) .option("--triage-min <n>", TRIAGE_FLAG_HELP.min, "1") .option("--triage-budget <usd>", TRIAGE_FLAG_HELP.budget) .option("--triage-skip-high-risk", TRIAGE_FLAG_HELP.skipHighRisk))
+    .option("--timeout <seconds>", "Maximum seconds for the whole scan, used exactly as given; what it reviewed so far is reported as partial (timed_out) with the command that continues it. Default: one hour, or more for a scan of many batches (three minutes per batch, counted as if they ran one at a time). --batch-timeout limits each batch") .option("--triage [model]", TRIAGE_FLAG_HELP.triage) .option("--triage-min <n>", TRIAGE_FLAG_HELP.min) .option("--triage-budget <usd>", TRIAGE_FLAG_HELP.budget) .option("--triage-skip-high-risk", TRIAGE_FLAG_HELP.skipHighRisk))
     .addHelpText("after", "\nExit codes: 0 done, 1 findings at or above --fail-on, the scan failed or the model provider refused a batch (policy or safety block), 2 usage error, 3 partial: the scan did not fail but stopped before it reviewed every batch (budget, a batch ceiling, time limit, or entry points not reached), so findings cover only the reviewed part; continue with --resume; --allow-partial exits 0 or 1 instead.\nThe scan is a thread: follow it with `0security threads list`.")
     .action(async (target: string, options: ScanOptions, command: Command) => {
       // Precedence: a flag you typed (or set in the environment) > the tier map > the operator's workflow defaults > the built-in default.

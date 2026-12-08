@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Changed
+
+- `scan --triage` is reorder-only by default: it scores units and scans the highest scores first, and skips nothing unless you also pass `--triage-min <n>` (which skips units scoring below n). `--plan` and the triage summary say "ordered by score, none skipped".
+
 ### Added
 
 - Add GMI Cloud with explicit provider selection, isolated credentials and OpenAI-compatible model discovery. Prices come from models.dev (`gmicloud`) when the catalog sync runs; pin with `ZERO_SELECTED_PROVIDER=gmi` or a `gmi/<org>/<model>` id.

@@ -1,13 +1,14 @@
 /**
  * `0 scan --triage`: an opt-in, cheap model pass that scores each inventory unit 0 to 3 for how likely it is to hold
- * security-relevant code, before the full scan. Low scorers are skipped, the rest are scanned highest score first.
+ * security-relevant code, before the full scan. Units are scanned highest score first; they are skipped only when
+ * `--triage-min <n>` is passed, and then those scoring below n are.
  *
  * Off by default. Nothing here has been benchmarked: its effect on recall and cost is not measured yet (issue #822 will).
  * The stage is built so that it can only ever make a scan cheaper by a decision a person can see and undo:
  * - every skipped unit is written to the coverage ledger as `skipped`, with the score and the model;
  * - units with a pre-pass lead, or of a high-risk kind, are never skipped unless `--triage-skip-high-risk` is passed;
  * - a failed, refused or malformed triage call falls back to scanning every unit;
- * - `--triage-min 0` skips nothing.
+ * - without `--triage-min` (or with `--triage-min 0`) nothing is skipped: units are only reordered.
  * The model call is a function (`TriageModel`) so the stage is tested without a model.
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
@@ -19,7 +20,8 @@ import { UsageError } from "./commands/output.js";
 
 /** Score meaning: 0 nothing security-relevant, 1 little, 2 probably relevant, 3 very likely relevant. */
 export const MAX_TRIAGE_SCORE = 3;
-export const DEFAULT_TRIAGE_MIN = 1;
+/** Reorder only: without `--triage-min`, no unit is skipped. */
+export const DEFAULT_TRIAGE_MIN = 0;
 /** The triage budget is this share of the scan budget unless `--triage-budget` says otherwise. */
 export const DEFAULT_TRIAGE_BUDGET_SHARE = 0.05;
 /** Units scored in one model call. */
@@ -49,8 +51,8 @@ export const maxOutputTokens = (units: number): number => units * OUT_TOKENS_PER
 const PROMPT_OVERHEAD_TOKENS = 300;
 
 export const TRIAGE_FLAG_HELP = {
-  triage: "Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units below --triage-min are skipped, the rest are scanned highest score first. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet",
-  min: "With --triage: units scoring below this (0 to 3) are skipped; 0 skips nothing and only reorders. Skipped units are listed in the coverage ledger with their score and model",
+  triage: "Opt in: before the full scan, a cheap model scores every unit 0 to 3 for how likely it holds security-relevant code. Units are scanned highest score first and none is skipped unless you also pass --triage-min. Optional value is the small model (default: ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan model). Batched scans only. Its effect on recall and cost is not benchmarked yet",
+  min: "With --triage: skip units scoring below this (0 to 3). Without it nothing is skipped and units are only ordered by score. Skipped units are listed in the coverage ledger with their score and model",
   budget: "With --triage: its own spend cap in USD, apart from --budget (default: 5% of --budget). Every call has a hard output-token limit, and is started only if its worst-case cost (input plus that limit, at the model's known prices) fits what is left; a model with no known price or output limit is refused. Units not yet scored are kept",
   skipHighRisk: "With --triage: also allow skipping units that have a pre-pass lead or are of a high-risk kind (http-route, webhook, deserialization, file-upload, exec). Off by default: those are never skipped",
 } as const;
@@ -60,7 +62,7 @@ export interface TriageOptions { triage?: string | boolean | undefined; triageMi
 /** Reject a bad triage flag before anything runs. */
 export function validateTriageFlags(options: TriageOptions): void {
   if (options.triage === undefined) {
-    if (options.triageMin !== undefined && options.triageMin !== String(DEFAULT_TRIAGE_MIN)) throw new UsageError("--triage-min needs --triage.");
+    if (options.triageMin !== undefined) throw new UsageError("--triage-min needs --triage.");
     if (options.triageBudget !== undefined || options.triageSkipHighRisk) throw new UsageError("--triage-budget and --triage-skip-high-risk need --triage.");
     return;
   }
@@ -320,25 +322,25 @@ export function triageSummary(result: Extract<TriageResult, { ok: true }>, min: 
   const where = (item: TriageDecision): string => `${item.path}${item.startLine ? `:${item.startLine}` : ""}`;
   return [
     `triage (model ${modelName}): ${decisions.length} unit${decisions.length === 1 ? "" : "s"} scored in ${result.calls} call${result.calls === 1 ? "" : "s"}, $${result.spentUsd.toFixed(4)} of the $${Number(budgetUsd.toFixed(4))} triage budget; scores ${tally}`,
-    `triage: ${skipped.length} skipped (score below ${min}); kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored (triage budget spent)` : ""}. The rest are scanned highest score first.`,
+    `triage: ${min === 0 ? "ordered by score, none skipped (no --triage-min)" : `${skipped.length} skipped (score below ${min})`}; kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored (triage budget spent)` : ""}. The rest are scanned highest score first.`,
     ...skipped.slice(0, 25).map(item => `  skipped ${item.kind} ${where(item)} (score ${item.score})`),
     ...(skipped.length > 25 ? [`  ... and ${skipped.length - 25} more; \`--coverage\` lists them all`] : []),
-    `triage is not benchmarked: its effect on recall is unmeasured. To scan everything, run again with --triage-min 0 (or without --triage).`,
+    `triage is not benchmarked: its effect on recall is unmeasured. To skip nothing, leave out --triage-min (or run without --triage).`,
   ].join("\n");
 }
 
 // ── --plan ──
 
-export interface TriageEstimate { units: number; calls: number; lowUsd: number; highUsd: number; budgetUsd: number; verdict: "within the triage budget" | "may pass the triage budget"; basis: string }
+export interface TriageEstimate { units: number; calls: number; lowUsd: number; highUsd: number; budgetUsd: number; min: number; verdict: "within the triage budget" | "may pass the triage budget"; basis: string }
 
 /** The triage line of `--plan`, from the unit count alone. Assumed small-model prices, so a range, not a quote. */
-export function estimateTriage(units: number, triageBudgetUsd: number): TriageEstimate {
+export function estimateTriage(units: number, triageBudgetUsd: number, min = DEFAULT_TRIAGE_MIN): TriageEstimate {
   const calls = Math.ceil(units / TRIAGE_BATCH_UNITS);
   let central = 0;
   for (let left = units; left > 0; left -= TRIAGE_BATCH_UNITS) central += callEstimateUsd(Math.min(TRIAGE_BATCH_UNITS, left));
   const lowUsd = central * 0.4, highUsd = central * 1.2;
   return {
-    units, calls, lowUsd: Number(lowUsd.toFixed(4)), highUsd: Number(highUsd.toFixed(4)), budgetUsd: triageBudgetUsd,
+    units, calls, lowUsd: Number(lowUsd.toFixed(4)), highUsd: Number(highUsd.toFixed(4)), budgetUsd: triageBudgetUsd, min,
     verdict: highUsd <= triageBudgetUsd ? "within the triage budget" : "may pass the triage budget",
     basis: `Worked out from at most ${TRIAGE_UNIT_TOKEN_CAP} tokens a unit at an assumed $${ASSUMED_USD_PER_MTOK_IN}/$${ASSUMED_USD_PER_MTOK_OUT} per million input/output tokens; not measured, and not a quote. It is a separate cap from the scan budget.`,
   };
@@ -347,5 +349,5 @@ export function estimateTriage(units: number, triageBudgetUsd: number): TriageEs
 export const triagePlanLines = (estimate: TriageEstimate): string[] => [
   `Triage (--triage): $${estimate.lowUsd} to $${estimate.highUsd} for ${estimate.calls} call${estimate.calls === 1 ? "" : "s"} over ${estimate.units} units, against a $${estimate.budgetUsd} triage budget: ${estimate.verdict}`,
   estimate.basis,
-  "Triage can skip units, and its effect on recall is not benchmarked yet.",
+  estimate.min === 0 ? "Triage: units ordered by score, none skipped. Its effect on recall is not benchmarked yet." : `Triage can skip units scoring below ${estimate.min}, and its effect on recall is not benchmarked yet.`,
 ];

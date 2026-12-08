@@ -272,7 +272,7 @@ Rules checked on load:
 - `--reasoning <effort>`: reasoning effort for a model that supports it. `--batch-size <n>` (1 to 50, default 8) sets the entry points per batch, and `--coverage-rounds <n>` (0 to 5, default 1) sends a follow-up naming the source files a thread never opened.
 - `--rescan <scan>` queues the units of an earlier batched scan again as a new linked scan (`--rescan-units <ids|glob>` picks some); the report merges both. `--force` continues even if git HEAD changed.
 - `--known sonar.sarif --only-new` leaves findings that match a known item out of the report.
-- `--triage [model]`: a cheap model scores each unit 0 to 3 first and units below `--triage-min` (default 1) are skipped. `--triage-budget <usd>` caps that step (default 5% of `--budget`); `--triage-skip-high-risk` also allows skipping units with a pre-pass lead or a high-risk kind. Batched scans only.
+- `--triage [model]`: a cheap model scores each unit 0 to 3 first and units are scanned highest score first. Nothing is skipped unless you also pass `--triage-min <n>`, which skips units scoring below n. `--triage-budget <usd>` caps that step (default 5% of `--budget`); `--triage-skip-high-risk` also allows skipping units with a pre-pass lead or a high-risk kind. Batched scans only.
 - `--workers <n>` (1 to 16) runs claim workers on the coverage ledger, and `--serve-ledger` owns that ledger for multi-worker batches.
 - `--fail-on-skip`: exit 1 when a `--tiers` map skips the scan (default: exit 0 and say so in the report).
 
