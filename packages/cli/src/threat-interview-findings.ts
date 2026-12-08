@@ -14,7 +14,7 @@ import {
   ALWAYS_IN_SCOPE_CATEGORIES, classifyFinding, isAlwaysInScope, matchesScope, MAX_INTERVIEW_QUESTIONS, SCOPE_QUESTION_CATEGORIES, parseScope,
   type AttackCategory, type ScopeEntry,
 } from "@0/engine/shared";
-import { listOsecRunDatabasePaths, osecDB, resolveOsecDbPath } from "@0/engine/storage";
+import { CoverageLedger, listOsecRunDatabasePaths, osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { listSessions } from "./state/session-store.js";
 import { readRepoScopeFile } from "./scan-steering.js";
 import type { InterviewQuestion } from "./threat-interview.js";
@@ -106,6 +106,7 @@ export function latestScanFindings(folder: string, options: DatabaseOptions): Sc
   const receipts: Array<{ id: string; dbPath: string; group: string; savedAt: number }> = [];
   for (const dbPath of paths) {
     let db: osecDB | undefined;
+    let ledger: CoverageLedger | undefined;
     try {
       db = new osecDB(dbPath);
       const labels = new Set([basename(real) || real, basename(folder) || folder]);
@@ -113,13 +114,23 @@ export function latestScanFindings(folder: string, options: DatabaseOptions): Sc
         if (!row.summary || !row.completedAt) continue;
         let summary;
         try { summary = JSON.parse(row.summary); } catch { continue; }
-        if (summary?.folder !== real || !["pi-committed-review", "pi-committed-batch"].includes(summary.source)) continue;
-        const group = summary.source === "pi-committed-batch" ? summary.receipt?.scanId : row.id;
+        if (!["pi-committed-review", "pi-committed-batch"].includes(summary?.source)) continue;
+        const batch = summary.source === "pi-committed-batch";
+        const group = batch ? summary.receipt?.scanId : row.id;
         const savedAt = Date.parse(row.completedAt);
-        if (typeof group === "string" && Number.isFinite(savedAt)) receipts.push({ id: row.id, dbPath, group, savedAt });
+        if (typeof group !== "string" || !Number.isFinite(savedAt)) continue;
+        let checkout = summary.folder;
+        if (checkout === undefined && batch) {
+          try {
+            const scan = (ledger ??= new CoverageLedger(dbPath)).getScan(group);
+            if (scan?.executionMode === "pinned-source" && !scan.attachedSelectionKey?.startsWith("remote-batches:")
+                && scan.threadIds.includes(row.id)) checkout = realpathSync(scan.folder);
+          } catch { continue; }
+        }
+        if (checkout === real) receipts.push({ id: row.id, dbPath, group, savedAt });
       }
     } catch { /* A database that cannot be read has no receipts for this interview. */ }
-    finally { db?.close(); }
+    finally { ledger?.close(); db?.close(); }
   }
   const latestReceipt = receipts.sort((a, b) => b.savedAt - a.savedAt)[0];
   const latestSession = scans[0];

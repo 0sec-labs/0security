@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { osecDB } from "@0/engine/storage";
@@ -97,7 +96,7 @@ export async function tryPiSourceReview(input: {
     db.transaction(() => {
       db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
       for (const finding of findings) db.saveFinding(threadId, finding);
-      db.completeScan(threadId, { source: "pi-committed-review", folder: realpathSync(resolved.folder), originalReport: { ...report, findings: [] } });
+      db.completeScan(threadId, { source: "pi-committed-review", folder: resolved.roots.at(-1) ?? resolved.folder, originalReport: { ...report, findings: [] } });
     });
   } finally { db.close(); }
   return { review: { outcome, merged, report }, prePass };

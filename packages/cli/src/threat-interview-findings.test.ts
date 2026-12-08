@@ -184,25 +184,29 @@ describe("runInterview with scan findings", () => {
 describe("the latest scan in the findings database", () => {
   it("recovers Pi batches without console sessions and matches the full checkout path", async () => {
     const { mkdirSync, realpathSync } = await import("node:fs");
-    const { osecDB } = await import("@0/engine/storage");
+    const { CoverageLedger, osecDB } = await import("@0/engine/storage");
     const parent = mkdtempSync(join(tmpdir(), "tif-pi-")); dirs.push(parent);
     const folder = join(parent, "repo");
     const other = join(parent, "other", "repo");
     mkdirSync(folder);
     mkdirSync(other, { recursive: true });
     const dbPath = join(parent, "scans.db");
+    const ledger = new CoverageLedger(dbPath);
+    const older = ledger.createScan({ folder, label: folder, batchSize: 1, budgetUsd: 1, executionMode: "pinned-source" }, []);
+    ledger.addThread(older.id, "batch-two");
+    ledger.close();
     const db = new osecDB(dbPath);
     try {
       for (const [id, checkout, group, category] of [
-        ["batch-one", folder, "scan-pi", "cors"],
-        ["batch-two", folder, "scan-pi", "denial-of-service"],
+        ["batch-one", folder, older.id, "cors"],
+        ["batch-two", folder, older.id, "denial-of-service"],
         ["other", other, "other-group", "csrf"],
       ] as const) {
         db.createScan({ target: "repo", depth: "default", format: "json", runtime: "api" }, id);
         db.saveFinding(id, { id, templateId: "manual", title: id, description: "fixture", severity: "high", category,
           status: "confirmed", timestamp: Date.now(), evidence: { request: "fixture", response: "fixture" },
           reviewAnnotation: { path: "src/index.js", startLine: 4 } } as never);
-        db.completeScan(id, { source: "pi-committed-batch", folder: realpathSync(checkout), receipt: { scanId: group } });
+        db.completeScan(id, { source: "pi-committed-batch", ...(id === "batch-two" ? {} : { folder: realpathSync(checkout) }), receipt: { scanId: group } });
       }
     } finally { db.close(); }
     const found = latestScanFindings(folder, { now: new Date(), dbPath, home: parent });
