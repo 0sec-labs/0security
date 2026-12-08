@@ -70,16 +70,17 @@ Update it whenever you discover something new.`;
 
 // 0#567 — loot / foothold ledger guidance. Appended to the attack-oriented
 // system prompts (flag-gated, mirrors EXTERNAL_MEMORY_INSTRUCTION). The ledger
-// itself is populated and re-injected by the agent loop; this primes the agent
-// to expect a "known footholds" block and to actively reuse it for chaining.
+// itself is populated by the agent loop and is not echoed back into the
+// conversation; this primes the agent to track footholds itself and chain them.
 const LOOT_LEDGER_INSTRUCTION = `
 
 ## Footholds & chaining
 
 Secrets and footholds you uncover (credentials, tokens, session cookies,
 password hashes, endpoints, sensitive file paths) are captured automatically
-into a loot ledger and surfaced back to you as a "Known footholds" block. Treat
-every captured artifact as a lead to CHAIN: log in with a leaked credential,
+into a loot ledger for the run record. It is not shown back to you, so keep the
+values you may need again in your own notes. Treat every captured artifact as a
+lead to CHAIN: log in with a leaked credential,
 replay a captured session cookie, hit a discovered internal endpoint, or crack
 a captured hash — then turn that access into a higher-severity finding. The best findings come
 from combining footholds, not from single isolated probes.`;

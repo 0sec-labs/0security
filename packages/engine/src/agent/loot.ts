@@ -14,10 +14,9 @@
  * (that was tried, regressed, and is disabled by default; see
  * `config/features.ts`). There is no new search layer here. A `LootLedger` is a
  * typed, deduped store that the EXISTING single agent loop writes to (from
- * `finding` and from evidence-bearing tool results) and reads from (a
- * compact "known footholds" block re-injected each turn). The ledger survives
- * compaction because it is re-rendered from structured state rather than
- * relying on the original tool-result message surviving in the window.
+ * `finding` and from evidence-bearing tool results) and persists into the
+ * trust graph at the end of the run. It is no longer re-injected into the
+ * conversation periodically.
  *
  * Precision over recall: the harvest regexes target high-signal, labelled
  * shapes (JWTs, Bearer/Basic auth, `password=`, DB URIs, Set-Cookie, bcrypt /

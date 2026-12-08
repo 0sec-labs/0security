@@ -221,9 +221,8 @@ describe("ToolExecutor finding harvest", () => {
 // Deterministic stand-in for the issue's acceptance fixture: step 1 leaks a
 // credential, step 2 needs it. We script the agent (mock runtime) to (1) save a
 // finding whose evidence leaks a credential, (2) query the findings,
-// (3) finish. We then assert the ledgered credential was (a) re-injected into
-// the agent's context as a "known footholds" block and (b) still
-// present in the transcript — i.e. the artifact survived as reusable state for chaining.
+// (3) finish. The ledger is product state only: it is NOT re-injected into the
+// agent's context as a "known footholds" block.
 
 function createMockRuntime(responses: NativeRuntimeResult[]): NativeRuntime {
   let i = 0;
@@ -251,7 +250,7 @@ describe("native loop loot chaining (acceptance)", () => {
     else process.env["ZERO_FEATURE_LOOT_LEDGER"] = ORIGINAL;
   });
 
-  it("leaks a credential in step 1 and the ledger re-injects it in step 2", async () => {
+  it("harvests a leaked credential without re-injecting a foothold block", async () => {
     delete process.env["ZERO_FEATURE_LOOT_LEDGER"]; // default ON
     // Synthetic fixture value (not a real credential) — named neutrally so the
     // hardcoded-secret scanner doesn't flag the test as committing a password.
@@ -280,7 +279,7 @@ describe("native loop loot chaining (acceptance)", () => {
         usage: { inputTokens: 10, outputTokens: 10 },
       },
       {
-        // Step 2 — a further turn, after which the ledger block is injected.
+        // Step 2 — a further turn.
         content: [
           { type: "tool_use", id: "tc2", name: "query_findings", input: {} },
         ],
@@ -315,12 +314,9 @@ describe("native loop loot chaining (acceptance)", () => {
     // A finding was saved (step 1).
     expect(state.findings.length).toBe(1);
 
+    // The loop no longer re-surfaces the ledger as a "Known footholds" block.
     const blob = JSON.stringify(state.messages);
-    // The credential was re-injected as a known-footholds block...
-    expect(blob).toContain("Known footholds");
-    // ...with the FULL credential value available for reuse (step 2).
-    expect(blob).toContain(plantedValue);
-    // The loop emitted the loot-injection event.
-    expect(events).toContain("loot_injected");
+    expect(blob).not.toContain("Known footholds");
+    expect(events).not.toContain("loot_injected");
   });
 });

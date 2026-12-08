@@ -341,6 +341,8 @@ export interface NativeRuntime {
   resolvedProvider?(): string;
   /** Provider-qualified catalog estimate key, not a billing receipt. */
   resolvedPricingModel?(): string;
+  /** Context window the runtime knows for its current model, when published. */
+  publishedContextWindowTokens?(): number | undefined;
   /** Public operator model-routing policy; deliberately excludes credential configuration. */
   modelSelection?(): { agentModels: Record<string, string>; singleModel: boolean; autoRoute: boolean };
 }

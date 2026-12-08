@@ -109,18 +109,18 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | `ZERO_RUNTIME` | Deprecated no-op. pi-ai serves every route and the old client is removed; `legacy` prints one warning per process. |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
-| `ZERO_HARNESS_PROFILE` | `guided` (default) or `minimal`. See [Harness profile](#harness-profile). |
+| `ZERO_FEATURE_CONTEXT_COMPACTION` | `1` turns on proactive summarising of old messages once the prompt passes `ZERO_COMPACTION_THRESHOLD` (default 77k tokens). Off by default. The request-size check and the recovery from a provider context-overflow error always run. |
 | `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable` (optional `KEENABLE_API_KEY` raises the rate limit). |
 
-### Harness profile
+### Agent loop
 
-By default the agent loop adds guidance around the model: turn-budget and cost warnings at 80% and 90%, loop and repeated-call nudges, a re-listing of captured footholds, and a "keep going" prompt after a reply without tool calls. Set `ZERO_HARNESS_PROFILE=minimal` to opt out of all of it. A strong model then works with its tools alone, a reply without tool calls ends the run, and each tool-results message ends with a one-line meter:
+The agent loop adds nothing around the model except a one-line meter at the end of each tool-results message. There are no budget or cost warnings, repeated-call nudges, foothold re-listing or "keep going" prompts. A reply without tool calls ends the run, and a reply with no text and no tool calls is retried up to three times before the run ends with an error.
 
 ```text
-[harness] turn 4 | context 12840 tokens | total in 41200 out 3100 | $0.1234 | 2.3 min elapsed
+[harness] turn 4 | context 12840 / 200000 tokens | total in 41200 (cached 30000) out 3100 | $0.1234 | 2.3 min elapsed
 ```
 
-The cost is left out when unknown. The meter only ever extends the newest tool-results message, never the system prompt or earlier messages, so prompt caching is unaffected. The hard stop at the cost ceiling and the request-size check stay on in both profiles. An explicitly set `ZERO_FEATURE_BUDGET_WARNINGS`, `ZERO_FEATURE_LOOP_DETECTION` or `ZERO_FEATURE_LOOT_LEDGER` overrides the profile for that feature.
+The context window, cached-token count and cost are left out when unknown. The meter only ever extends the newest tool-results message, never the system prompt or earlier messages, so prompt caching is unaffected. The hard stop at the cost ceiling and the request-size check stay on.
 
 ### Sandbox
 

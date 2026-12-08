@@ -29,7 +29,10 @@ export function createTurnCompaction(host: TurnCompactionHost) {
   async function compactContextIfNeeded(counters: CompactionCounters): Promise<CompactionCounters> {
     let { compactionCount, tokensAtLastCompaction } = counters;
 
-    // ── Context window compaction (BoxPwnr-inspired) ──
+    // ── Context window compaction (BoxPwnr-inspired), opt-in ──
+    // Off unless ZERO_FEATURE_CONTEXT_COMPACTION=1. The byte-based request
+    // preflight (preflightCompactRequest) and provider-overflow recovery in the
+    // loop are separate and always on: they protect the gateway request limit.
     // Trigger when the LAST model call's prompt exceeded the threshold
     // (`state.lastInputTokens`, default 77k; ZERO_COMPACTION_THRESHOLD), never
     // the cumulative sum over all calls, which says nothing about context size.
