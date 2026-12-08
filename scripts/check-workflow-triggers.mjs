@@ -137,6 +137,17 @@ export function checkWorkflows(files) {
       if (name !== "docker-publish.yml" && /^\s*push:\s*true\s*$/.test(line)) errors.push(`${name}:${i + 1}: only docker-publish.yml may push container images`);
     });
   }
+  // Guard: ZERO_E2E_TEST_LICENSE builds a binary that trusts a checked-in test license key (#1063). Only the
+  // e2e-license-gates job of release.yml may name it, and that job must not run for a real release.
+  for (const [name, text] of Object.entries(files)) {
+    if (name === "release.yml") {
+      const gates = jobBlock(text, "e2e-license-gates") ?? "";
+      const rest = (gates ? text.replace(gates, "") : text).split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+      if (rest.includes("ZERO_E2E_TEST_LICENSE")) errors.push("release.yml: ZERO_E2E_TEST_LICENSE may only appear in the e2e-license-gates job; it would embed a test key in a shipped binary");
+      if (gates && !/\n    if: .*inputs\.dry_run/.test(`\n${gates}`)) errors.push("release.yml: e2e-license-gates must be skipped for real releases (if: ... inputs.dry_run)");
+      if (/upload-artifact|gh release|npm publish|docker push/.test(gates)) errors.push("release.yml: e2e-license-gates must not upload or publish anything");
+    } else if (text.includes("ZERO_E2E_TEST_LICENSE")) errors.push(`${name}: ZERO_E2E_TEST_LICENSE is only allowed in release.yml's e2e-license-gates job`);
+  }
   const main = files["main.yml"];
   if (main !== undefined) {
     const push = child(onBlock(main), "push", 2);

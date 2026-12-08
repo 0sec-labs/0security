@@ -1,0 +1,6 @@
+{
+  "kid": "test-e2e-1",
+  "publicKeyBase64": "MCowBQYDK2VwAyEADxHZzCHncwff/7/CXalSAvYLFkNQ2hFHomzsPEXCCuY=",
+  "privateKeyPem": "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIMMCTCov6pYBmKvnBoci9UGgkoXU2byNHroxWT+OW3bC\n-----END PRIVATE KEY-----\n",
+  "note": "TEST ONLY - E2E license gate verification. Never trusted in release builds."
+}

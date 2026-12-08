@@ -77,4 +77,21 @@ node scripts/smoke-folder-access.mjs "$BIN"
 node scripts/smoke-scan-autostart.mjs "$BIN"
 # Every pi-ai model route must load its provider module inside the artifact (Bedrock shipped without it in v0.48.x).
 node scripts/smoke-provider-routes.mjs "$BIN"
+
+# Negative proof for the e2e license test key (#1063): a token signed by the checked-in test key must not be trusted by
+# the release artifact, neither for `license status` nor for a paid gate.
+E2E_TOKEN="$(node scripts/e2e-license-gates.mjs --print-token)"
+license_json="$(ZERO_LICENSE="$E2E_TOKEN" HOME="$smoke_dir" "$BIN" license status --json)"
+LICENSE_JSON="$license_json" node --input-type=module -e '
+  const v = JSON.parse(process.env.LICENSE_JSON);
+  if (v.state !== "invalid" || v.reason !== "unknown-key" || (v.features ?? []).length !== 0) {
+    console.error(`FAIL: release binary must reject the e2e test key (invalid/unknown-key), got ${process.env.LICENSE_JSON}`);
+    process.exit(1);
+  }
+'
+if ZERO_LICENSE="$E2E_TOKEN" HOME="$smoke_dir" "$BIN" config audit-export --limit 1 >/dev/null 2>&1; then
+  echo "FAIL: release binary ran a paid command with the e2e test key"; exit 1
+fi
+echo "release binary rejects the e2e test key"
+
 echo "standalone smoke passed: $BIN"

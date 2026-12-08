@@ -105,6 +105,17 @@ BUILT_IN_POSTHOG_KEY="$(node "${ROOT_DIR}/scripts/built-in-posthog-key.mjs")"
 
 cd packages/cli
 
+# Determine test license pubkey: only inject when ZERO_E2E_TEST_LICENSE=1
+TEST_PUBKEY_JSON='""'
+if [ "${ZERO_E2E_TEST_LICENSE:-}" = "1" ]; then
+  # A test-key binary must never be built with the release-only telemetry secrets: those only exist for a shipped build.
+  if [ -n "${ZERO_RELEASE_SENTRY_DSN:-}" ] || [ -n "${ZERO_RELEASE_POSTHOG_KEY:-}" ]; then
+    echo "bun-compile: ZERO_E2E_TEST_LICENSE=1 builds a test-key binary and cannot be combined with release secrets" >&2
+    exit 1
+  fi
+  TEST_PUBKEY_JSON="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).publicKeyBase64))' "${ROOT_DIR}/enterprise/test-vectors/e2e-test-key.json")"
+fi
+
 bun build src/index.ts \
   --compile \
   ${TARGET_ARG} \
@@ -115,6 +126,7 @@ bun build src/index.ts \
   --define "__ZERO_COMPILED_TARGET__=\"$NATIVE_TARGET\"" \
   --define "__ZERO_BUILT_IN_SENTRY_DSN__=\"$BUILT_IN_SENTRY_DSN\"" \
   --define "__ZERO_BUILT_IN_POSTHOG_KEY__=\"$BUILT_IN_POSTHOG_KEY\"" \
+  --define "__ZERO_TEST_LICENSE_PUBKEY__=${TEST_PUBKEY_JSON}" \
   --external playwright \
   --external playwright-core \
   --external electron \
