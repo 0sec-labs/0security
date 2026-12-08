@@ -101,6 +101,8 @@ export {
   type ClaimResponse,
   type ExpiredSummary,
   type LedgerCoordinatorOptions,
+  type PinnedSourceClaim,
+  type PinnedSourceReceipt,
   type RenewRequest,
   type ResultRequest,
   type ResultResponse,

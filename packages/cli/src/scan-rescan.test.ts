@@ -1,5 +1,5 @@
 import type { Finding, ScanReport } from "@0/engine/shared";
-import { CoverageLedger } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator, osecDB } from "@0/engine/storage";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -70,6 +70,31 @@ describe("unit results from runBatches", () => {
 });
 
 describe("planning a rescan and a resume", () => {
+  it("reconciles a durable pinned batch before offering remaining units on resume", async () => {
+    const ledger = open();
+    try {
+      const folder = tmp();
+      const head = "a".repeat(40);
+      const scan = ledger.createScan({ folder, label: "fixture", gitHead: head, batchSize: 8, budgetUsd: 5 }, units);
+      const claim = new LedgerCoordinator(ledger).claimPinnedSource({ scanId: scan.id, gitHead: head })!;
+      const opts = { resume: scan.id, gitHead: async () => head };
+      await expect(plan(ledger, folder, opts)).rejects.toThrow(/prevent replay/);
+      const db = new osecDB(ledgerPaths.get(ledger));
+      try {
+        db.createScan({ target: "fixture", depth: "default", format: "json" }, claim.runId);
+        db.completeScan(claim.runId, { source: "pi-committed-batch", receipt: {
+          runId: claim.runId, leaseId: claim.leaseId, scanId: scan.id, batch: claim.batch, gitHead: head,
+          reviewed: true, costUsd: 0.1, unitIds: claim.units.map(unit => unit.unitId),
+        } });
+      } finally { db.close(); }
+      const resumed = await plan(ledger, folder, opts);
+      try {
+        expect(resumed?.scan).toMatchObject({ spentUsd: 0.1, threadIds: [claim.runId] });
+        expect(resumed?.batches.flatMap(batch => batch.units.map(unit => unit.id))).toEqual(["u3"]);
+      } finally { resumed?.ledger.close(); }
+    } finally { ledger.close(); }
+  });
+
   it("creates a new scan linked to the earlier one, which is left as it was", async () => {
     const ledger = open();
     const first = ledger.createScan({ folder: "/r", label: "r", batchSize: 8, budgetUsd: 5 }, units);

@@ -138,6 +138,10 @@ export class CoverageLedger {
     this.#db.exec(SCHEMA_TABLES_SQL);
     this.#db.exec(COVERAGE_INDEXES_SQL);
     this.#db.exec(COVERAGE_LEASES_SQL);
+    this.transaction(() => {
+      const leaseColumns = (this.#db.prepare("PRAGMA table_info(coverage_leases)").all() as Row[]).map(column => String(column["name"]));
+      if (!leaseColumns.includes("pinnedRunId")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN pinnedRunId TEXT");
+    });
     // A ledger written before scans had a status gets the column.
     const columns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
     if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
@@ -258,6 +262,17 @@ export class CoverageLedger {
     return (this.#db.prepare("SELECT * FROM coverage_leases WHERE scanId = ? AND state = 'active' ORDER BY batch").all(scanId) as Row[]).map(leaseFromRow);
   }
 
+  /** Read a terminal local run by the id the coordinator reserved before inference. */
+  pinnedSourceReceipt(runId: string): unknown {
+    const row = this.#db.prepare("SELECT summary FROM scans WHERE id = ? AND status = 'completed'").all(runId)[0] as Row | undefined;
+    if (typeof row?.["summary"] !== "string") return undefined;
+    try {
+      const summary = JSON.parse(row["summary"]);
+      if (summary?.source === "pi-committed-batch") return summary.receipt;
+    } catch { /* An unreadable receipt leaves its authorization held. */ }
+    return undefined;
+  }
+
   activeLease(leaseId: string): ActiveLease | undefined {
     const row = this.#db.prepare("SELECT * FROM coverage_leases WHERE leaseId = ? AND state = 'active'").all(leaseId)[0] as Row | undefined;
     return row ? leaseFromRow(row) : undefined;
@@ -277,8 +292,8 @@ export class CoverageLedger {
   /** Insert or replace an active lease row. Caller owns the transaction with mark(). */
   putActiveLease(lease: ActiveLease): void {
     this.#db.prepare(
-      "INSERT INTO coverage_leases(leaseId,scanId,batch,unitIds,budgetShareUsd,expiresAtMs,createdAtMs,state) VALUES(?,?,?,?,?,?,?,'active') ON CONFLICT(leaseId) DO UPDATE SET budgetShareUsd=excluded.budgetShareUsd, expiresAtMs=excluded.expiresAtMs, unitIds=excluded.unitIds",
-    ).run(lease.leaseId, lease.scanId, lease.batch, JSON.stringify(lease.unitIds), lease.budgetShareUsd, lease.expiresAtMs, lease.createdAtMs);
+      "INSERT INTO coverage_leases(leaseId,scanId,batch,unitIds,budgetShareUsd,expiresAtMs,createdAtMs,state,pinnedRunId) VALUES(?,?,?,?,?,?,?,'active',?) ON CONFLICT(leaseId) DO UPDATE SET budgetShareUsd=excluded.budgetShareUsd, expiresAtMs=excluded.expiresAtMs, unitIds=excluded.unitIds",
+    ).run(lease.leaseId, lease.scanId, lease.batch, JSON.stringify(lease.unitIds), lease.budgetShareUsd, lease.expiresAtMs, lease.createdAtMs, lease.pinnedRunId ?? null);
   }
 
   /**
@@ -305,6 +320,9 @@ export class CoverageLedger {
   releaseClaims(scanId: string, now = new Date()): void {
     const stamp = now.toISOString();
     this.transaction(() => {
+      if (this.activeLeases(scanId).some(lease => lease.pinnedRunId !== undefined)) {
+        throw new Error("This scan has a committed-source batch without a settled usage receipt. Resume is blocked to prevent replay.");
+      }
       this.#db.prepare("UPDATE coverage_leases SET state = 'released', closedAtMs = ? WHERE scanId = ? AND state = 'active'").run(now.getTime(), scanId);
       this.#db.prepare("UPDATE coverage_units SET status = 'pending', reason = 'claim released on resume', updatedAt = ? WHERE scanId = ? AND status = 'claimed'").run(stamp, scanId);
     });
@@ -399,5 +417,6 @@ function leaseFromRow(row: Row): ActiveLease {
     budgetShareUsd: Number(row["budgetShareUsd"]),
     expiresAtMs: Number(row["expiresAtMs"]),
     createdAtMs: Number(row["createdAtMs"]),
+    ...(optionalString(row["pinnedRunId"]) ? { pinnedRunId: optionalString(row["pinnedRunId"])! } : {}),
   };
 }

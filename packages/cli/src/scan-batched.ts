@@ -4,7 +4,7 @@
  */
 import { buildInventory, inventorySummaryText, javaModuleResolver, planBatches, type Batch, type Inventory, type InventoryUnit } from "@0/engine";
 import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
-import { coverageSentence, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
+import { coverageSentence, LedgerCoordinator, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
 import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
@@ -116,11 +116,15 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
         if (!input.force) throw new UsageError(`The git HEAD of ${input.folder} changed since scan ${scan.id} began (${short(scan.gitHead)}, now ${short(head)}), so its unit ids may not match the code. Run a new scan, or pass --force to continue anyway.`);
         input.err(`warning: continuing scan ${scan.id} although the git HEAD changed (${short(scan.gitHead)}, now ${short(head)}); some units may no longer match the code`);
       }
-      // A coordinator that held leases on this scan is superseded: drop its leases and return its claimed units to pending,
+      const coordinator = new LedgerCoordinator(ledger);
+      for (const lease of ledger.activeLeases(scan.id)) {
+        if (lease.pinnedRunId) coordinator.reconcilePinnedSource(lease.leaseId);
+      }
+      // A coordinator that held ordinary leases on this scan is superseded: drop its leases and return its claimed units to pending,
       // so a later lease expiry cannot revert units this run reviews.
       ledger.releaseClaims(scan.id);
       const pending = ledger.units(scan.id, "pending");
-      return { ledger, scan, inventory, summaryText, resumed: true, batches: pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) }) };
+      return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText, resumed: true, batches: pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) }) };
     } catch (error) { ledger.close(); throw error; }
   }
 

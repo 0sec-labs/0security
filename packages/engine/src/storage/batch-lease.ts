@@ -24,6 +24,8 @@ export type ActiveLease = {
   budgetShareUsd: number;
   expiresAtMs: number;
   createdAtMs: number;
+  /** Exact local execution that owns this non-replayable reservation. */
+  pinnedRunId?: string;
 };
 
 export type ExpiredLease = {
@@ -53,11 +55,12 @@ export type LeaseTransition =
 
 export type LeaseTransitionResult =
   | { ok: true; lease: BatchLease }
-  | { ok: false; reason: "not_active" | "unknown" };
+  | { ok: false; reason: "not_active" | "protected" | "unknown" };
 
 /** Apply one transition to an active lease. Other statuses reject. */
 export function applyLeaseTransition(lease: BatchLease, transition: LeaseTransition): LeaseTransitionResult {
   if (lease.status !== "active") return { ok: false, reason: "not_active" };
+  if (lease.pinnedRunId !== undefined && transition.kind !== "complete") return { ok: false, reason: "protected" };
   switch (transition.kind) {
     case "renew":
       return { ok: true, lease: { ...lease, expiresAtMs: transition.expiresAtMs } };
@@ -91,5 +94,5 @@ export function isActiveLease(lease: BatchLease): lease is ActiveLease {
 }
 
 export function leaseIsExpired(lease: ActiveLease, nowMs: number): boolean {
-  return nowMs >= lease.expiresAtMs;
+  return lease.pinnedRunId === undefined && nowMs >= lease.expiresAtMs;
 }
