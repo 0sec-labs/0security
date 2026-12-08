@@ -24,7 +24,7 @@ export async function runRemoteWorkspaceBatches(input: {
 }): Promise<boolean> {
   const { target, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
-  const forced = options.batches === "on" || options.resume !== undefined;
+  const forced = options.batches === "on" || options.resume !== undefined || options.serveLedger || options.workers !== undefined;
   const plain = (options.skill === "scan" || options.skill === "policy-check") && !options.diff && !options.onlyFiles;
   if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)) {
     if (forced) throw new UsageError("The selected engine or scan settings do not support remote-only batches.");

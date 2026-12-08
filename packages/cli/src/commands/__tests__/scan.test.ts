@@ -371,7 +371,7 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
   });
 
-  it("dispatches reserved batches to the selected engine and resumes without replay", async () => {
+  it.each([{ concurrency: "2" }, { workers: "2" }])("dispatches reserved batches to the selected engine and resumes without replay (%j)", async scheduling => {
     const { dir, head, dbPath } = committed(3);
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = async () => new Set();
@@ -412,7 +412,7 @@ describe("bounded committed-source scan", () => {
       const files = reports.get(id)!;
       return { ...storedReport([]), sourceReview: { runner: "pi", head, files: files.length, reviewed: files.length } } as never;
     });
-    const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", prepass: "off", concurrency: "2", budget: "0.2" };
+    const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", prepass: "off", ...scheduling, budget: "0.2" };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report.status).toBe("complete");

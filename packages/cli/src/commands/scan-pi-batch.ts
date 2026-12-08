@@ -16,7 +16,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (options.skill !== "scan" && options.skill !== "review")
-    || options.diff || options.onlyFiles || options.rescan || options.force || options.serveLedger || options.workers
+    || options.diff || options.onlyFiles || options.rescan || options.force
     || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
     || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
