@@ -414,6 +414,14 @@
     "400"
    ]
   },
+  "reportDelete": {
+   "path": "/repositories/{workspace}/{repo_slug}/commit/{commit}/reports/{reportId}",
+   "method": "delete",
+   "exists": true,
+   "responses": [
+    "204"
+   ]
+  },
   "annotationsPost": {
    "path": "/repositories/{workspace}/{repo_slug}/commit/{commit}/reports/{reportId}/annotations",
    "method": "post",

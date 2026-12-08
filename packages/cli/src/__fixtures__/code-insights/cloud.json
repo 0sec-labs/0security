@@ -100,6 +100,10 @@
   },
   "requests": [
     {
+      "method": "DELETE",
+      "url": "https://api.bitbucket.org/2.0/repositories/acme/app/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security"
+    },
+    {
       "method": "PUT",
       "url": "https://api.bitbucket.org/2.0/repositories/acme/app/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security",
       "body": {

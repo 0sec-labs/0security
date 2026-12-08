@@ -85,6 +85,10 @@
   },
   "requests": [
     {
+      "method": "DELETE",
+      "url": "https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security"
+    },
+    {
       "method": "PUT",
       "url": "https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security",
       "body": {
