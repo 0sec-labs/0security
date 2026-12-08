@@ -28,7 +28,7 @@
     "test:image-name": "node --test scripts/check-image-name.test.mjs",
     "check:release-notes": "node scripts/check-release-notes.mjs",
     "check:update-contract": "node scripts/check-update-contract.mjs && node --test scripts/check-update-contract.test.mjs",
-    "test:release-notes": "node --test scripts/release-notes.test.mjs scripts/bump-docs-pins.test.mjs",
+    "test:release-notes": "node --test scripts/release-notes.test.mjs scripts/draft-release-notes.test.mjs scripts/bump-docs-pins.test.mjs",
     "test:docs-commands": "node --test scripts/check-docs-commands.test.mjs",
     "dev": "node scripts/dev-web.mjs",
     "setup:0verse": "node scripts/setup-0verse.mjs",
