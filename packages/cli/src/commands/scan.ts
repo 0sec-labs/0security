@@ -22,7 +22,7 @@ import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } f
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
-import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
+import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
 import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
@@ -625,15 +625,6 @@ async function writeEvaluationSheet(outcome: ScanOutcome, merged: ReturnType<typ
   const sheet = buildSheet(applyBusinessContext(outcome, merged), run, outcome.roots ?? []);
   const folder = writeSheet(options.evaluationSheet!, sheet, Boolean(options.overwriteSheet));
   deps.err(`Wrote the evaluation sheet (${sheet.findings.length} finding${sheet.findings.length === 1 ? "" : "s"}, list hash ${sheet.findingsSha256.slice(0, 16)}) to ${folder}. It is for human judgement, not an accuracy result.`);
-}
-
-/** The thread has the same tools as any thread, so it could edit the code it reads. The message to show if it did, else undefined. */
-async function unexpectedChanges(deps: Pick<ScanDeps, "changedFiles">, folder: string, before: Set<string> | undefined): Promise<string | undefined> {
-  const after = before ? await deps.changedFiles(folder) : undefined;
-  const changed = before && after ? [...after].filter(line => !before.has(line)) : [];
-  return changed.length
-    ? `The scan changed ${changed.length} file${changed.length === 1 ? "" : "s"} in the target (${changed.slice(0, 5).map(line => line.slice(3)).join(", ")}${changed.length > 5 ? ", ..." : ""}). A scan must not edit the code it reads; review and revert them.`
-    : undefined;
 }
 
 /**

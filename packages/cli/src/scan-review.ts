@@ -318,3 +318,12 @@ export function shallowReviewWarning(depth: ReviewDepth | undefined): string | u
   const unopened = depth.sourceFiles - depth.opened;
   return `Shallow review: no findings, and the scan opened ${depth.opened} of ${depth.sourceFiles} source file${depth.sourceFiles === 1 ? "" : "s"}. Not opened: ${depth.notOpened.join(", ")}${unopened > depth.notOpened.length ? `, and ${unopened - depth.notOpened.length} more` : ""}. A scan that did not open the code says nothing about it; run it again or use --passes 2.`;
 }
+
+/** The thread has the same tools as any thread, so it could edit the code it reads. The message to show if it did, else undefined. */
+export async function unexpectedChanges(deps: { changedFiles(folder: string): Promise<Set<string> | undefined> }, folder: string, before: Set<string> | undefined): Promise<string | undefined> {
+  const after = before ? await deps.changedFiles(folder) : undefined;
+  const changed = before && after ? [...after].filter(line => !before.has(line)) : [];
+  return changed.length
+    ? `The scan changed ${changed.length} file${changed.length === 1 ? "" : "s"} in the target (${changed.slice(0, 5).map(line => line.slice(3)).join(", ")}${changed.length > 5 ? ", ..." : ""}). A scan must not edit the code it reads; review and revert them.`
+    : undefined;
+}
