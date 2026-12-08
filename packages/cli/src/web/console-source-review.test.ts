@@ -189,6 +189,22 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("retains the server timeout and prevents replay when timed-out inference has unknown usage", async () => {
+    const { managed, fetch } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewTimeoutMs = 200;
+    fetch.mockImplementation((_url, init) => new Promise<Response>((_resolve, reject) => {
+      const fail = setTimeout(() => reject(new Error("Missing provider abort")), 1_000);
+      init?.signal?.addEventListener("abort", () => { clearTimeout(fail); reject(init.signal?.reason); }, { once: true });
+    }));
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({ state: "running" });
+    await managed.turn;
+    const restored = { ...managed, id: "restored-timeout", savedId: managed.id };
+    expect(consoleSourceReviewStatus(host, restored, { version: 1 })).toMatchObject({ state: "unresolved", timedOut: true });
+    expect(await startConsoleSourceReview(host, restored, { version: 1 })).toMatchObject({ state: "unresolved", timedOut: true });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("cancels in-flight inference and keeps an unknown-cost reservation unreplayable after restore", async () => {
     const { managed, fetch } = fixture();
     const host = jobHost();

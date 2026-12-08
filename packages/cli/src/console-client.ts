@@ -11,7 +11,7 @@ export class ConsoleRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); this.name = "ConsoleRequestError"; }
 }
 export interface ConsoleClient {
-  request(method: string, path: string, body?: unknown): Promise<unknown>;
+  request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
   supportsCapability?(capability: string): Promise<boolean>;
   dispose(): void;
 }
@@ -79,8 +79,8 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
   }
   const abort = new AbortController();
   return {
-    async request(method, path, body) {
-      return readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: abort.signal, timeoutMs: 30_000 }));
+    async request(method, path, body, signal) {
+      return readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: signal ? AbortSignal.any([abort.signal, signal]) : abort.signal, timeoutMs: 30_000 }));
     },
     ...(options.computer || options.engineUrl ? { async supportsCapability(capability: string) {
       return (await registry.handshake?.(backendId))?.handshake?.capabilities.includes(capability) ?? false;

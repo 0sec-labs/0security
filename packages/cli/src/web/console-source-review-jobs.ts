@@ -15,7 +15,7 @@ type Terminal = z.infer<typeof terminalSchema>;
 export type SourceReviewJob =
   | { version: 1; state: "ineligible"; sessionId: string }
   | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; files: number; opened: number }
-    & { cancelled?: boolean })
+    & { cancelled?: boolean; timedOut?: boolean })
   | ({ version: 1; state: "complete"; sessionId: string; head: string; files: number; opened: number; reportId: string } & Terminal);
 
 function readTerminal(dbPath: string | undefined, reportId: string): Terminal | undefined {
@@ -61,6 +61,7 @@ function jobStatus(managed: ManagedSession, dbPath?: string,
     const terminal = reportId ? readTerminal(dbPath, reportId) : undefined;
     if (reportId && terminal) return { ...base, state: "complete", reportId, ...terminal };
     return { ...base, state: managed.sourceReviewAbort ? "running" : "unresolved",
+      ...(scan.status === "timed_out" ? { timedOut: true } : {}),
       ...(scan.status === "interrupted" || managed.sourceReviewAbort?.signal.aborted ? { cancelled: true } : {}) };
   } finally { ledger.close(); }
 }
@@ -94,12 +95,13 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const ledger = new CoverageLedger(dbPath);
   try {
     const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: "openai",
-      budget: claim.budgetShareUsd, timeoutMs: 120_000, signal,
+      budget: claim.budgetShareUsd, timeoutMs: Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000), signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling <= prepared.receipt.maximumCostUsd,
     }, prepared.run);
     const cost = result?.costUsd;
     if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > claim.budgetShareUsd) {
       if (signal.aborted) ledger.setStatus(id, "interrupted");
+      else if (result?.timedOut) ledger.setStatus(id, "timed_out");
       return; // The reservation remains held. No outcome can authorize another request.
     }
     const cancelled = signal.aborted;

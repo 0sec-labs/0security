@@ -26,3 +26,28 @@ it("cancels the accepted remote operation after an operator interrupt", async ()
     .resolves.toMatchObject({ interrupted: true, timedOut: false });
   expect(request.mock.calls.map(([, path]) => path.split("/").at(-1))).toEqual(["start", "cancel"]);
 });
+
+it("aborts an in-flight remote start at the deadline and cancels only the original session", async () => {
+  const request = vi.fn<ConsoleClient["request"]>(async (_method, path, _body, signal) => {
+    if (path.endsWith("/start")) {
+      // Keep the fixture alive while the request is waiting on the abort signal.
+      return new Promise((_resolve, reject) => {
+        const fail = setTimeout(() => reject(new Error("Missing request abort")), 250);
+        signal?.addEventListener("abort", () => { clearTimeout(fail); reject(signal.reason); }, { once: true });
+      });
+    }
+    if (path.endsWith("/cancel")) {
+      return { sourceReview: { version: 1, sessionId: "session", state: "unresolved", cancelled: true } };
+    }
+    throw new Error("Unexpected request");
+  });
+  const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+  const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn() };
+  await expect(tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 50 }, 1))
+    .resolves.toMatchObject({ timedOut: true, interrupted: false });
+  expect(request.mock.calls.map(([, path]) => path)).toEqual([
+    "/api/console/sessions/session/source-review/start", "/api/console/sessions/session/source-review/cancel",
+  ]);
+  expect(request.mock.calls[0]?.[3]?.aborted).toBe(true);
+  expect(request.mock.calls[1]?.[3]?.aborted).toBe(false);
+});

@@ -60,10 +60,20 @@ export async function tryAttachedSourceReview(
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
+    const cancelling = action === "cancel";
+    const remaining = Math.floor(ctx.deadline - Date.now());
+    if (!cancelling && (remaining <= 0 || ctx.interrupt?.requested())) return undefined;
+    const timeout = AbortSignal.timeout(cancelling ? 5_000 : Math.min(30_000, remaining));
+    const interrupt = new AbortController();
+    const watch = !cancelling && ctx.interrupt ? setInterval(() => {
+      if (ctx.interrupt?.requested()) interrupt.abort();
+    }, 25) : undefined;
     try {
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? selection : undefined) }));
+      const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? selection : undefined) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
+    finally { clearInterval(watch); }
   };
   const initiallyInterrupted = ctx.interrupt?.requested() === true;
   const initiallyTimedOut = Date.now() >= ctx.deadline;
