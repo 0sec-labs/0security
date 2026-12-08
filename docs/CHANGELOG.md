@@ -12,6 +12,10 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+### Fixed
+
+- Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
+
 ### Changed
 
 - `scan --triage` is reorder-only by default: it scores units and scans the highest scores first, and skips nothing unless you also pass `--triage-min <n>` (which skips units scoring below n). `--plan` and the triage summary say "ordered by score, none skipped".

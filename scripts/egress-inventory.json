@@ -431,8 +431,7 @@
       "class": "none",
       "destinations": [],
       "files": [
-        "packages/engine/src/agent/destructive-classifier.ts",
-        "packages/cli/src/metric-pr.ts"
+        "packages/engine/src/agent/destructive-classifier.ts"
       ],
       "when": "Matches the scan pattern only: text that classifies git commands or parses a PR URL/origin into a local identity. These modules make no network request.",
       "sent": "Nothing.",
