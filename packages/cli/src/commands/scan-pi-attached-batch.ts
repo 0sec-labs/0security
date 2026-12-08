@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
 import type { runPiSourceScan } from "./scan-pi-source.js";
@@ -38,7 +39,9 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     if (head !== source.head || files !== selection.paths.length || maximumCostUsd > budget) {
       return refused("The selected engine did not confirm the requested batch.");
     }
-    if (signal?.aborted || Date.now() >= deadline || !beforeDispatch?.(maximumCostUsd)) {
+    const engineId = await client.attachedEngineId?.();
+    const attachedReview = engineId ? { engineId, sessionId: id, files, pathsDigest: sourceReviewPathsDigest(selection.paths), model: actualModel } : undefined;
+    if (signal?.aborted || Date.now() >= deadline || !beforeDispatch?.(maximumCostUsd, attachedReview)) {
       return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: !signal?.aborted && Date.now() < deadline, timedOut: Date.now() >= deadline };
     }
 

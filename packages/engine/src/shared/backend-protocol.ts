@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Version of 0's frontend/engine HTTP and event contract, independent of model APIs. */
 export const BACKEND_PROTOCOL_VERSION = 1 as const;
 export const BACKEND_CAPABILITIES = [
-  "sessions", "workflows", "workflow-engine", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "process-controls", "operator-services", "learning", "source-review-v1", "source-review-pr-v1", "source-review-remote-workspace-v1", "source-review-remote-diff-v1", "source-review-remote-prepass-v1", "source-review-remote-files-v1", "source-review-context-v1", "source-review-policy-v1", "source-review-repo-context-v1",
+  "sessions", "workflows", "workflow-engine", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "process-controls", "operator-services", "learning", "source-review-v1", "source-review-pr-v1", "source-review-remote-workspace-v1", "source-review-remote-diff-v1", "source-review-remote-prepass-v1", "source-review-remote-files-v1", "source-review-context-v1", "source-review-policy-v1", "source-review-repo-context-v1", "source-review-recovery-v1",
 ] as const;
 export type BackendCapability = typeof BACKEND_CAPABILITIES[number];
 export const BackendCapabilitySchema = z.enum(BACKEND_CAPABILITIES);
@@ -122,6 +122,7 @@ export function backendCapabilitiesForApiPath(pathname: string): BackendCapabili
       if (operation === "events") add("events");
       if (["models", "providers", "connections", "accounts", "runtime"].includes(operation ?? "")) add("model-connections");
       if (["files", "directories", "paths", "workspace", "project"].includes(operation ?? "")) add("workspaces");
+      if (family === "saved" && operation === "source-review" && parts[4] === "status" && parts.length === 5) add("source-review-recovery-v1");
       if (family === "sessions" && operation === "source-review" && parts.length === 5) {
         if (["preflight", "start", "status", "cancel"].includes(parts[4]!)) {
           add("workspaces");

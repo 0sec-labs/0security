@@ -307,7 +307,8 @@ CREATE TABLE IF NOT EXISTS coverage_leases (
   createdAtMs INTEGER NOT NULL,
   state TEXT NOT NULL DEFAULT 'active',
   closedAtMs INTEGER,
-  pinnedRunId TEXT
+  pinnedRunId TEXT,
+  attachedReview TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_coverage_leases_active_batch ON coverage_leases(scanId, batch) WHERE state = 'active';
 CREATE INDEX IF NOT EXISTS idx_coverage_leases_scan ON coverage_leases(scanId, expiresAtMs);

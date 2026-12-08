@@ -1,6 +1,7 @@
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
+import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import { EmptyRemoteSourceDiff, attachedSelectionKey, prepareConsoleSourceReview, validateSourceReviewInput } from "./console-source-review.js";
 import { ConsoleGatewayError, type GatewayHost, type ManagedSession } from "./console-gateway-types.js";
@@ -16,9 +17,9 @@ export type SourceReviewJob =
   | { version: 1; state: "ineligible"; sessionId: string }
   | { version: 1; state: "empty"; sessionId: string; head: string; base: string }
   | { version: 1; state: "blocked"; sessionId: string; error: string }
-  | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; base?: string; files: number; opened: number }
+  | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; base?: string; files: number; pathsDigest?: string; opened: number }
     & { cancelled?: boolean; timedOut?: boolean })
-  | ({ version: 1; state: "complete"; sessionId: string; head: string; base?: string; files: number; opened: number; reportId: string } & Terminal);
+  | ({ version: 1; state: "complete"; sessionId: string; head: string; base?: string; files: number; pathsDigest?: string; opened: number; reportId: string } & Terminal);
 
 function readTerminal(dbPath: string | undefined, reportId: string): Terminal | undefined {
   const db = new osecDB(dbPath);
@@ -39,7 +40,9 @@ export function hasAcceptedConsoleSourceReview(managed: ManagedSession, dbPath?:
   finally { ledger.close(); }
 }
 
-function jobStatus(managed: ManagedSession, dbPath?: string,
+type ReviewIdentity = Pick<ManagedSession, "id" | "savedId" | "sourceReviewAbort">;
+
+function jobStatus(managed: ReviewIdentity, dbPath?: string,
   expected?: ReturnType<typeof validateSourceReviewInput>): SourceReviewJob | undefined {
   const sessionId = managed.id;
   const scanId = attachedPinnedSourceScanId(managed.savedId ?? sessionId);
@@ -60,7 +63,7 @@ function jobStatus(managed: ManagedSession, dbPath?: string,
       || units.some(unit => !expected.paths!.includes(unit.path)))) {
       throw new ConsoleGatewayError("This session already accepted a different committed source selection.", 409);
     }
-    const base = { version: 1 as const, sessionId, head: scan.gitHead!, ...(scan.gitBase ? { base: scan.gitBase } : {}), files: units.length,
+    const base = { version: 1 as const, sessionId, head: scan.gitHead!, ...(scan.gitBase ? { base: scan.gitBase } : {}), files: units.length, pathsDigest: sourceReviewPathsDigest(units.map(unit => unit.path)),
       opened: units.filter(unit => unit.status === "reviewed").length };
     const reportId = scan.threadIds[0];
     const terminal = reportId ? readTerminal(dbPath, reportId) : undefined;
@@ -191,7 +194,7 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
     head: prepared.receipt.head, ...(prepared.receipt.base ? { base: prepared.receipt.base } : {}), files: prepared.receipt.files, opened: 0 };
 }
 
-export function consoleSourceReviewStatus(host: GatewayHost, managed: ManagedSession, input: unknown, cancel = false): SourceReviewJob {
+export function consoleSourceReviewStatus(host: GatewayHost, managed: ReviewIdentity, input: unknown, cancel = false): SourceReviewJob {
   if (!version.safeParse(input).success) throw new ConsoleGatewayError("Invalid bounded source review request.", 400);
   const status = jobStatus(managed, host.options.dbPath);
   if (!status) throw new ConsoleGatewayError("No bounded source review has been accepted.", 404);

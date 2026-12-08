@@ -372,6 +372,12 @@ export class ConsoleGateway {
     return startConsoleSourceReview(this.#host, managed, input, signal);
   }
 
+  savedSourceReviewStatus(id: string): SourceReviewJob {
+    if (!isValidSessionId(id)) throw new ConsoleGatewayError("Invalid saved thread ID.", 400);
+    const live = [...this.#sessions.values()].find(session => (session.id === id || session.savedId === id) && session.sourceReviewAbort);
+    return consoleSourceReviewStatus(this.#host, { id, sourceReviewAbort: live?.sourceReviewAbort }, { version: 1 });
+  }
+
   sourceReviewStatus(id: string, input: unknown, cancel = false): SourceReviewJob {
     return consoleSourceReviewStatus(this.#host, this.#requireOpen(id), input, cancel);
   }

@@ -1,3 +1,4 @@
+export type { AttachedReviewReservation } from "./batch-lease.js";
 export {
   osecDB,
   repairOsecDatabase,

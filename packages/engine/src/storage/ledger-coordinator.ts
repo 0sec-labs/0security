@@ -1,3 +1,4 @@
+import type { AttachedReviewReservation } from "./batch-lease.js";
 /**
  * Single-writer coordinator for multi-worker batched scans. Owns claim / lease renew /
  * result recording against the coverage ledger. Workers never open the database.
@@ -261,14 +262,14 @@ export class LedgerCoordinator {
   }
 
   /** Reserve before local inference. Unlike an ordinary lease, expiry or resume must never authorize replay. */
-  claimPinnedSource(input: ClaimRequest & { gitHead: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean }): PinnedSourceClaim | null {
+  claimPinnedSource(input: ClaimRequest & { gitHead: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; attachedReview?: AttachedReviewReservation }): PinnedSourceClaim | null {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(input.gitHead)) bad("A pinned source claim needs an exact commit.", 409);
     const runId = randomUUID();
-    const { claim } = this.#claimOutcome(input, { runId, batch: input.batch, unitIds: input.unitIds, maxBudgetUsd: input.maxBudgetUsd, minBudgetUsd: input.minBudgetUsd, requirePinnedMode: input.requirePinnedMode });
+    const { claim } = this.#claimOutcome(input, { runId, batch: input.batch, unitIds: input.unitIds, maxBudgetUsd: input.maxBudgetUsd, minBudgetUsd: input.minBudgetUsd, requirePinnedMode: input.requirePinnedMode, attachedReview: input.attachedReview });
     return claim ? { ...claim, runId } : null;
   }
 
-  #claimOutcome(input: ClaimRequest, pinned?: { runId: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean }): ClaimOutcome {
+  #claimOutcome(input: ClaimRequest, pinned?: { runId: string; batch?: number; unitIds?: readonly string[]; maxBudgetUsd?: number; minBudgetUsd?: number; requirePinnedMode?: boolean; attachedReview?: AttachedReviewReservation }): ClaimOutcome {
     const nowMs = input.nowMs ?? Date.now();
     return this.#ledger.transaction((): ClaimOutcome => {
       this.expireLeases(input.scanId, nowMs);
@@ -316,7 +317,7 @@ export class LedgerCoordinator {
         budgetShareUsd,
         expiresAtMs: nowMs + this.#leaseTtlMs,
         createdAtMs: nowMs,
-        ...(pinned ? { pinnedRunId: pinned.runId } : {}),
+        ...(pinned ? { pinnedRunId: pinned.runId, attachedReview: pinned.attachedReview } : {}),
       };
       this.#ledger.mark(input.scanId, lease.unitIds, { status: "claimed", reason: claimReason(lease.leaseId) }, new Date(nowMs));
       this.#ledger.putActiveLease(lease);

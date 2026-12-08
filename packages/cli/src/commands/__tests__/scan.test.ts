@@ -1,5 +1,6 @@
 import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
+import { sourceReviewPathsDigest } from "../../source-review-selection.js";
 import { retainedScanSnapshot } from "../../web/report-artifacts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -387,6 +388,67 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, options({ ...config, batches: "auto", resume: id }), f.deps);
     expect(f.requests).toHaveLength(requests);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+  });
+
+  it("settles a lost attached batch receipt only from its original engine and file selection", async () => {
+    const { dir, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
+    let engineId = "engine-a";
+    let returnedPaths = ["other.js"];
+    Object.assign(f.client, {
+      attachedEngineId: async () => engineId,
+      supportsCapability: async (id: string) => ["source-review-v1", "source-review-recovery-v1"].includes(id),
+    });
+    f.client.request.mockImplementation(async (method, path, body) => {
+      f.requests.push([method, path, body]);
+      if (path === "/api/console/sessions" || method === "PATCH") return { session: { id: "remote-batch" } };
+      if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
+      if (path.endsWith("/start")) {
+        const ledger = new CoverageLedger(dbPath);
+        try {
+          expect(ledger.activeLeases(ledger.latestScan(dir)!.id)[0]?.attachedReview).toMatchObject({ engineId, sessionId: "remote-batch", pathsDigest: sourceReviewPathsDigest(["app.js"]) });
+        } finally { ledger.close(); }
+        throw new Error("fixture dropped the start response");
+      }
+      if (method === "POST" && path.endsWith("/status")) {
+        return { sourceReview: { version: 1, state: "unresolved", sessionId: "remote-batch" } } as never;
+      }
+      if (method === "GET" && path === "/api/console/saved/remote-batch/source-review/status") {
+        return { sourceReview: { version: 1, state: "complete", sessionId: "remote-batch", head, pathsDigest: sourceReviewPathsDigest(returnedPaths),
+          files: 1, opened: 1, reportId, cancelled: false, timedOut: false, budgetExhausted: false,
+          usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
+      }
+      throw new Error(`Unexpected request: ${method} ${path}`);
+    });
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]), scanStatus: "complete",
+      startedAt: new Date(0).toISOString(), completedAt: new Date(1).toISOString(),
+      sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } }) as never);
+    const config = { computer: "attached", dbPath, prepass: "off", budget: "0.2" };
+    await runScan(dir, options({ ...config, batches: "on" }), f.deps);
+    const ledger = new CoverageLedger(dbPath);
+    let scanId: string;
+    try {
+      scanId = ledger.latestScan(dir)!.id;
+      expect(ledger.activeLeases(scanId), JSON.stringify({ requests: f.requests, errors: f.err })).toHaveLength(1);
+    } finally { ledger.close(); }
+
+    const resume = options({ ...config, batches: "auto", resume: scanId });
+    const requests = f.requests.length;
+    engineId = "wrong-engine";
+    await runScan(dir, resume, f.deps);
+    expect(f.requests).toHaveLength(requests);
+    engineId = "engine-a";
+    await runScan(dir, resume, f.deps);
+    expect(f.deps.loadReport).not.toHaveBeenCalled();
+    returnedPaths = ["app.js"];
+    await runScan(dir, resume, f.deps);
+    expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(1);
+    expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId);
+    expect(JSON.parse(String(f.out.at(-1)))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02,
+      findings: [{ id: "f1" }] });
   });
 
   it("runs two durable batches concurrently, settles the measured sibling and blocks remaining dispatch and resume after unknown spend", async () => {

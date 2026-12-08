@@ -1,6 +1,6 @@
 import type { Batch } from "@0/engine";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
-import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
+import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import type { BatchedSetup } from "../scan-batched.js";
 import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
@@ -10,6 +10,7 @@ import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
+import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
@@ -56,11 +57,11 @@ export async function runPinnedSourceBatch(input: {
   try {
     result = await deps.runPiSourceScan({
       source, model, budget, timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
-      beforeDispatch: ceilingUsd => {
+      beforeDispatch: (ceilingUsd, attachedReview) => {
         if (claim || input.canReserve?.() === false || input.interrupt?.requested() || Date.now() >= input.deadline) return false;
         claim = coordinator.claimPinnedSource({
           scanId: setup.scan.id, gitHead: source.head, batch: batch.index, unitIds: batch.units.map(unit => unit.id),
-          minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true,
+          minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true, attachedReview,
         });
         if (claim) input.onReserved?.();
         return claim !== null;
@@ -115,15 +116,7 @@ export async function runPinnedSourceBatch(input: {
     unitResults: unitResultRows({ scanId: setup.scan.id, units: batch.units, outcome, record: unitRecord(result.model ?? input.modelLabel, options, input.roots), startedAt, finishedAt: completedAt }),
   };
   try {
-    const db = new osecDB(options.dbPath);
-    try {
-      db.transaction(() => {
-        db.createScan({ target: input.reportTarget, depth: "default", format: "json", runtime: "api" }, reserved.runId);
-        for (const finding of findings) db.saveFinding(reserved.runId, finding);
-        db.completeScan(reserved.runId, { source: "pi-committed-batch", receipt, originalReport: { ...report, findings: [] } });
-      });
-    } finally { db.close(); }
-    if (coordinator.reconcilePinnedSource(reserved.leaseId) === "pending") return pending();
+    if (settlePinnedBatchReport(setup.ledger, options.dbPath, report, receipt) === "pending") return pending();
   } catch { return pending(); }
   return { outcome, report, usage, expected: files, unopened: reviewed ? [] : files };
 }

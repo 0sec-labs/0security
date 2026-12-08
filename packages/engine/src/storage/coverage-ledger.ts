@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { ensureDatabaseDirectory } from "./db-directory.js";
 import { resolveOsecDbPath } from "./database.js";
-import { type ActiveLease } from "./batch-lease.js";
+import { type ActiveLease, type AttachedReviewReservation } from "./batch-lease.js";
 import { COVERAGE_INDEXES_SQL, COVERAGE_LEASES_SQL, SCHEMA_TABLES_SQL } from "./schema-migrations.js";
 import { createShimmedDatabase, type ShimmedDatabase } from "./wasm-shim.js";
 import { appendUnitResults, insertRescanLink, readRescanLink, readUnitResults, UNIT_RESULTS_SQL, type NewUnitResult, type RescanLink, type UnitResult } from "./unit-results.js";
@@ -156,6 +156,7 @@ export class CoverageLedger {
     this.#db.exec(COVERAGE_LEASES_SQL);
     this.transaction(() => {
       const leaseColumns = (this.#db.prepare("PRAGMA table_info(coverage_leases)").all() as Row[]).map(column => String(column["name"]));
+      if (!leaseColumns.includes("attachedReview")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN attachedReview TEXT");
       if (!leaseColumns.includes("pinnedRunId")) this.#db.exec("ALTER TABLE coverage_leases ADD COLUMN pinnedRunId TEXT");
     });
     // A ledger written before scans had a status gets the column.
@@ -329,8 +330,8 @@ export class CoverageLedger {
   /** Insert or replace an active lease row. Caller owns the transaction with mark(). */
   putActiveLease(lease: ActiveLease): void {
     this.#db.prepare(
-      "INSERT INTO coverage_leases(leaseId,scanId,batch,unitIds,budgetShareUsd,expiresAtMs,createdAtMs,state,pinnedRunId) VALUES(?,?,?,?,?,?,?,'active',?) ON CONFLICT(leaseId) DO UPDATE SET budgetShareUsd=excluded.budgetShareUsd, expiresAtMs=excluded.expiresAtMs, unitIds=excluded.unitIds",
-    ).run(lease.leaseId, lease.scanId, lease.batch, JSON.stringify(lease.unitIds), lease.budgetShareUsd, lease.expiresAtMs, lease.createdAtMs, lease.pinnedRunId ?? null);
+      "INSERT INTO coverage_leases(leaseId,scanId,batch,unitIds,budgetShareUsd,expiresAtMs,createdAtMs,state,pinnedRunId,attachedReview) VALUES(?,?,?,?,?,?,?,'active',?,?) ON CONFLICT(leaseId) DO UPDATE SET budgetShareUsd=excluded.budgetShareUsd, expiresAtMs=excluded.expiresAtMs, unitIds=excluded.unitIds",
+    ).run(lease.leaseId, lease.scanId, lease.batch, JSON.stringify(lease.unitIds), lease.budgetShareUsd, lease.expiresAtMs, lease.createdAtMs, lease.pinnedRunId ?? null, lease.attachedReview ? JSON.stringify(lease.attachedReview) : null);
   }
 
   /**
@@ -444,7 +445,20 @@ export class CoverageLedger {
 /** The `reason` a claimed unit carries: which lease owns the claim. */
 export function claimReason(leaseId: string): string { return `claimed by ${leaseId}`; }
 
+function attachedReviewFromRow(raw: unknown): AttachedReviewReservation | undefined {
+  if (typeof raw !== "string") return;
+  try {
+    const item = JSON.parse(raw) as Partial<AttachedReviewReservation>;
+    if (typeof item.engineId === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(item.engineId)
+        && typeof item.sessionId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(item.sessionId)
+        && Number.isSafeInteger(item.files) && item.files! > 0 && item.files! <= 40
+        && typeof item.pathsDigest === "string" && /^[a-f0-9]{64}$/.test(item.pathsDigest)
+        && typeof item.model === "string" && item.model.length > 0 && item.model.length <= 256) return item as AttachedReviewReservation;
+  } catch { /* An invalid association never releases the reservation. */ }
+}
+
 function leaseFromRow(row: Row): ActiveLease {
+  const attachedReview = attachedReviewFromRow(row["attachedReview"]);
   return {
     status: "active",
     leaseId: String(row["leaseId"]),
@@ -454,6 +468,7 @@ function leaseFromRow(row: Row): ActiveLease {
     budgetShareUsd: Number(row["budgetShareUsd"]),
     expiresAtMs: Number(row["expiresAtMs"]),
     createdAtMs: Number(row["createdAtMs"]),
+    ...(attachedReview ? { attachedReview } : {}),
     ...(optionalString(row["pinnedRunId"]) ? { pinnedRunId: optionalString(row["pinnedRunId"])! } : {}),
   };
 }

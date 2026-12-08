@@ -13,6 +13,7 @@ export class ConsoleRequestError extends Error {
 export interface ConsoleClient {
   request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
   supportsCapability?(capability: string): Promise<boolean>;
+  attachedEngineId?(): Promise<string | undefined>;
   dispose(): void;
 }
 export interface ConsoleTransportOptions {
@@ -84,6 +85,8 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     },
     ...(options.computer || options.engineUrl ? { async supportsCapability(capability: string) {
       return (await registry.handshake?.(backendId))?.handshake?.capabilities.includes(capability) ?? false;
+    }, async attachedEngineId() {
+      return (await registry.handshake?.(backendId))?.handshake?.engineId;
     } } : {}),
     dispose() { abort.abort(); registry.dispose(); },
   };

@@ -71,6 +71,7 @@ export interface PlanInput {
   dbPath?: string;
   openLedger: (dbPath?: string) => CoverageLedger;
   gitHead: (folder: string) => Promise<string | undefined>;
+  recoverAttached?: (setup: Pick<BatchedSetup, "ledger" | "scan">) => Promise<void>;
   err: (text: string) => void;
 }
 
@@ -121,6 +122,7 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       for (const lease of ledger.activeLeases(scan.id)) {
         if (lease.pinnedRunId) coordinator.reconcilePinnedSource(lease.leaseId);
       }
+      await input.recoverAttached?.({ ledger, scan });
       // A coordinator that held ordinary leases on this scan is superseded: drop its leases and return its claimed units to pending,
       // so a later lease expiry cannot revert units this run reviews.
       ledger.releaseClaims(scan.id);

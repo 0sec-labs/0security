@@ -55,6 +55,18 @@ describe("console snapshot window routes", () => {
     expect(JSON.parse(reply.body)).toEqual({ sourceReview });
   });
 
+  it("reads a retained source receipt without resuming the session", async () => {
+    const sourceReview = { version: 1, sessionId: "s1", state: "unresolved" };
+    const savedSourceReviewStatus = vi.fn(() => sourceReview);
+    const resume = vi.fn();
+    const call = await serve({ savedSourceReviewStatus, resume });
+    const reply = await call("/api/console/saved/s1/source-review/status");
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ sourceReview });
+    expect(savedSourceReviewStatus).toHaveBeenCalledExactlyOnceWith("s1");
+    expect(resume).not.toHaveBeenCalled();
+  });
+
   it("serves the legacy snapshot by default and the windowed one only on request", async () => {
     const get = vi.fn(() => ({ legacy: true })); const getWindowed = vi.fn(() => ({ windowed: true }));
     const call = await serve({ get, getWindowed });

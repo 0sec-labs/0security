@@ -223,6 +223,10 @@ export async function handleWebConsoleApiRequest(
         const page = params.has("before") || params.has("limit") ? badRequest(() => parseMessagePage(params)) : undefined;
         json(res, 200, gateway.savedTranscript(id, { ...(page?.before !== undefined ? { before: page.before } : {}), ...(page ? { limit: page.limit } : {}), ...(window !== undefined ? { window } : {}) }));
       }
+      else if (id && parts[2] === "source-review" && parts[3] === "status" && parts.length === 4 && method === "GET") {
+        if (team?.auth.enabled && member?.role !== "owner") throw new WebRequestError("Only workspace owners can read retained source review receipts.", 403);
+        json(res, 200, { sourceReview: gateway.savedSourceReviewStatus(id) });
+      }
       else if (id && parts.length === 2 && method === "DELETE") { await gateway.removeSaved(id); json(res, 200, { ok: true }); }
       else if (id && parts[2] === "archive" && method === "POST") json(res, 200, { session: gateway.archiveSaved(id, input) });
       else if (id && parts[2] === "resume" && method === "POST") json(res, 201, { session: await gateway.resume(id, input) });

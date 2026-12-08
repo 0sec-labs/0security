@@ -1,3 +1,4 @@
+import type { AttachedReviewReservation } from "@0/engine/storage";
 import { randomUUID } from "node:crypto";
 import { ATTACK_CATEGORIES, contextBlock, modelProvider, policyBlock, type Finding, type PolicyEntry, type ScanReport, type SteeringFile } from "@0/engine/shared";
 import { loadAccountStore } from "../state/credential-store.js";
@@ -21,7 +22,7 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
 }
 
 export async function runPiSourceScan(input: {
-  source: PinnedScanSource; prDiff?: PinnedPrDiff; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal; beforeDispatch?: (ceilingUsd: number) => boolean;
+  source: PinnedScanSource; prDiff?: PinnedPrDiff; leads?: readonly PinnedPrepassLead[]; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[]; model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal; beforeDispatch?: (ceilingUsd: number, attachedReview?: AttachedReviewReservation) => boolean;
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
   const { source, prDiff, leads, context, policies, ...limits } = input;
   const addedByPath = new Map(prDiff?.files.map(file => [file.path, file.addedLines]));

@@ -8,6 +8,8 @@ import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@
 import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
+import { ConsoleGateway } from "./console-gateway.js";
+import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
 import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
@@ -114,6 +116,10 @@ describe("durable server-owned bounded source review", () => {
       usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } });
     if (done.state !== "complete") throw new Error("Missing report");
     expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, files: 1, reviewed: 1 } });
+    const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
+    expect(restarted.savedSourceReviewStatus(managed.id)).toMatchObject({
+      state: "complete", head, reportId: done.reportId, pathsDigest: sourceReviewPathsDigest(["review.ts"]),
+    });
     expect(await startConsoleSourceReview(host, managed, { version: 1 })).toEqual(done);
     await expect(startConsoleSourceReview(host, managed, { version: 1, head: "f".repeat(40), paths: ["review.ts"] })).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
