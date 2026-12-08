@@ -14,7 +14,11 @@ export default defineConfig({
   resolve: { alias: { "@0/enterprise": osecWorkspaceAliases["@0/enterprise"] } },
   test: {
     include: ["src/**/*.test.{ts,tsx}", "test/e2e/**/*.test.ts"],
-    testTimeout: 20_000,
+    // The shared CI runners run several jobs at once; tests that spawn git or open run databases
+    // already take 15-30s there, so a 20s limit (and vitest's 10s hook default) failed the suite
+    // by chance. Real hangs still fail, just later.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     setupFiles: ["./vitest.setup.ts"],
     // Threads and scans read Memory only when a test opts in; never touch the real ~/.0/memory.
     env: { ZERO_DISABLE_MEMORY: "1" },
