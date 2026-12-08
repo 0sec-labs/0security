@@ -69,7 +69,8 @@ export function draftSection({ version, date, commits }) {
 const git = (root, ...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
 export function previousTag(root, to = "HEAD") {
-  return git(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", to).trim();
+  // Start from the parent so a tip that is itself the release tag drafts that release, not an empty range.
+  return git(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", `${to}^`).trim();
 }
 
 export function nextMinor(tag) {
@@ -142,6 +143,6 @@ export function main(argv, root = ROOT) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try { process.exitCode = main(process.argv.slice(2)); } catch (e) { console.error(`draft-release-notes: ${e.message}`); process.exitCode = 2; }
 }
