@@ -15,6 +15,20 @@ Run one replica: a non-root container (uid 1000) on `127.0.0.1:48123` behind a T
 
 Minimum 2 vCPU, 4 GB RAM, 30 GB disk. Add about 1 vCPU and 1 to 2 GB for each concurrent scan or fix Thread. 60 GB disk suits most teams.
 
+### Measured container sizing
+
+Measured on one Java repository (WebGoat, pinned, about 570 files) on one machine class (arm64, native, Ubuntu 24.04), from the end-to-end test of v0.48.0 (released 2026-12-03; recorded in #1068 on 2026-12-08), with the container limited to the CPU and memory shown. It is one repository on one machine class: use it as a starting point, not a guarantee, and measure your own.
+
+| Scan | Time | Memory and cost | Completes at |
+| --- | --- | --- | --- |
+| Scanner only | about 5 s at 4 CPUs, 13-14 s at 1 CPU | about 200 MB at 4 CPUs | 1 CPU / 2 GiB, and 512 MiB |
+| Model scan of a pull request (3 batches, 40 files changed) | about 3 minutes | about $0.02, peak process memory about 300 MB | 1 CPU / 2 GiB |
+| Model scan of the whole repository (56-58 batches) | about one batch per minute, so about an hour | keep 4 GiB for it | 4 GiB recommended |
+
+- Do not size from amd64 under emulation: it is about 10 times slower.
+- Install footprint is about 180 MB. The official image is 1.51 GB uncompressed (about 355 MB compressed per architecture).
+- `0security scan --plan` prints an estimate of the batches and the cost before the scan. The default budget of $5 can stop a full scan early (exit code 3, findings so far kept); raise `--budget` or use `--resume`.
+
 ## AWS
 
 ### Run on EC2 with Docker Compose
@@ -184,7 +198,7 @@ Migrations run on start and only go forward. To roll back, pin the previous tag 
 
 ## Supported Linux systems
 
-The Linux binaries need glibc 2.34 or newer (Ubuntu 22.04+, Debian 12+, Amazon Linux 2023). On older or musl systems the installer removes the file and exits non-zero: use the container image.
+The Linux binaries need glibc 2.34 or newer. Tested on Ubuntu 22.04 and 24.04, Debian 12 and 13, and Amazon Linux 2023, on arm64 and x86_64 (foxguard is linked against an older glibc 2.28 image from v0.48.1, and the build fails if it needs anything above 2.34). Slim images need `curl` and `ca-certificates` installed first. On older or musl systems the installer removes the file and exits non-zero: use the container image.
 
 ## Verify a release
 
