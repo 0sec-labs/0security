@@ -31,7 +31,16 @@ export interface StopFacts {
   failedAll?: boolean;
   signal?: string;
   timeoutExplicit?: boolean;
+  /** This command continued an earlier scan (--resume): units pending with no reason of their own were left by an earlier run. */
+  resumed?: boolean;
+  /** The units still not reached, with the 1-based batch number the scan prints; the hint names the first of them. */
+  unreached?: readonly UnreachedUnit[];
 }
+
+export interface UnreachedUnit { kind: string; path: string; startLine?: number; name?: string; files?: readonly string[]; /** 1-based, as the scan prints it. */ batch: number; reason?: string }
+
+/** The most units the hint names; `--coverage` lists every one. */
+export const UNREACHED_LISTED = 10;
 
 export interface ResumeHint {
   command: string;
@@ -62,9 +71,13 @@ const usd = (value: number): string => `$${Number(value.toFixed(4))}`;
 function stoppedBy(status: StopStatus, stop: StopFacts, summary: CoverageSummary): string {
   if (status === "failed" || status === "completed") {
     if (!stop.failures.length) {
-      const reasons = Object.keys(summary.notReached);
+      // The reasons of every unit left, entry points and groups of other files alike: a scan whose only gap is a group of
+      // test files must say why, not fall through to a cause that never happened.
+      const reasons = [...new Set([...Object.keys(summary.notReached), ...(stop.unreached ?? []).map(unit => unit.reason ?? "not started")])];
       if (reasons.length === 1 && reasons[0] === "not opened") return "files the model did not open";
-      return reasons.length ? reasons.join(", ") : "an earlier run";
+      if (reasons.length) return reasons.join(", ");
+      // Nothing recorded why: only a resume can blame an earlier run.
+      return stop.resumed ? "an earlier run" : "units no batch reached";
     }
   }
   return stopReasonText(status, { budgetUsd: stop.budgetUsd, ...(stop.spentUsd !== undefined ? { spentUsd: stop.spentUsd } : {}), timeoutSeconds: stop.timeoutSeconds, ...(stop.timeoutExplicit !== undefined ? { timeoutExplicit: stop.timeoutExplicit } : {}), ...(stop.tooSmall ? { tooSmall: stop.tooSmall } : {}), ...(stop.ceilingBatches ? { ceilingBatches: stop.ceilingBatches } : {}), ...(stop.batchCeilingUsd !== undefined ? { batchCeilingUsd: stop.batchCeilingUsd } : {}), failures: stop.failures, ...(stop.signal ? { signal: stop.signal } : {}) });
@@ -77,6 +90,32 @@ export function leftText(summary: CoverageSummary): string {
   if (entryPoints.pending) parts.push(`${entryPoints.pending} of ${entryPoints.total} entry point${entryPoints.total === 1 ? "" : "s"} not reached`);
   if (otherGroups.pending) parts.push(`${otherGroups.pending} of ${otherGroups.total} group${otherGroups.total === 1 ? "" : "s"} of other files not reached`);
   return parts.join("; ");
+}
+
+/** The batches of this run (by their 0-based index) whose units are all settled in the ledger, of all of them. */
+export function runBatchTally(batches: ReadonlyArray<{ index: number }>, units: ReadonlyArray<{ batch: number; status: string }>): { reviewed: number; total: number } {
+  const open = new Set(units.filter(unit => unit.status === "pending" || unit.status === "claimed").map(unit => unit.batch));
+  const indexes = new Set(batches.map(batch => batch.index));
+  return { reviewed: [...indexes].filter(index => !open.has(index)).length, total: indexes.size };
+}
+
+const unitLabel = (unit: UnreachedUnit): string => {
+  if (unit.files?.length) return `${unit.files.slice(0, 3).join(", ")}${unit.files.length > 3 ? ` and ${unit.files.length - 3} more file${unit.files.length - 3 === 1 ? "" : "s"}` : ""}`;
+  return `${unit.path}${unit.startLine !== undefined ? `:${unit.startLine}` : ""}${unit.name ? ` ${unit.name}` : ""}`;
+};
+
+/** The units left, by name: entry points first, at most UNREACHED_LISTED of them. Empty when none are known. */
+export function unreachedLines(units: readonly UnreachedUnit[], summary: CoverageSummary, folder: string): string[] {
+  if (!units.length) return [];
+  const ordered = [...units].sort((a, b) => Number(a.kind === "other") - Number(b.kind === "other") || a.batch - b.batch || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const onlyOther = summary.entryPoints.pending === 0 && summary.otherGroups.pending > 0;
+  const lines = [
+    ...(onlyOther && summary.entryPoints.total ? [`All ${summary.entryPoints.total} entry point${summary.entryPoints.total === 1 ? " was" : "s were"} reviewed; only groups of other files (code no entry-point pattern matched, such as tests and scripts) are left.`] : []),
+    "Not reached:",
+    ...ordered.slice(0, UNREACHED_LISTED).map(unit => `  ${unitLabel(unit)} (${unit.kind === "other" ? "other files" : unit.kind}, batch ${unit.batch}${unit.reason ? `: ${unit.reason}` : ""})`),
+  ];
+  if (ordered.length > UNREACHED_LISTED) lines.push(`  ... and ${ordered.length - UNREACHED_LISTED} more; 0security scan ${shellQuote(folder)} --coverage lists every unit`);
+  return lines;
 }
 
 /** The hint for a scan with units pending; undefined when the review is complete. */
@@ -96,5 +135,6 @@ export function resumeHint(folder: string, summary: CoverageSummary, stop: StopF
   const thisRun = stop.run ? ` (this run: ${stop.run.reviewed} of ${stop.run.total})` : "";
   const progress = stop.batches ? `${stop.batches.reviewed} of ${stop.batches.total} batches reviewed${thisRun}${status === "timed_out" ? `, ${remaining} remaining` : ""}. ` : "";
   const sentence = `${progress}${status === "partial" ? `Stopped early, not everything was reached: ${by}` : `Stopped because of ${by}`}; ${left}.`;
-  return { command, status, left, stoppedBy: by, sentence, text: `${sentence}${more}\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again; --budget is for that command alone${stop.scanSpentUsd !== undefined ? `, the scan has spent ${usd(stop.scanSpentUsd)} so far` : ""})` };
+  const named = unreachedLines(stop.unreached ?? [], summary, folder);
+  return { command, status, left, stoppedBy: by, sentence, text: `${sentence}${more}${named.length ? `\n${named.join("\n")}` : ""}\nContinue with: ${command}  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again; --budget is for that command alone${stop.scanSpentUsd !== undefined ? `, the scan has spent ${usd(stop.scanSpentUsd)} so far` : ""})` };
 }

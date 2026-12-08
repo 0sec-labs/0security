@@ -102,8 +102,8 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   notReviewed?: Array<{ batch: number; units: number; reason: string }>;
   /** This run's draw on the budget pool and each batch's share of it. The scan's own `budgetUsd`, `spentUsd`, `costUsd` and `batches` stay at the top of the report; these are the extra fields. Costs are null when a thread did not report one. */
   budget?: { runSpentUsd: number; remainingUsd: number; batchCeilingUsd: number; perBatch: Array<{ batch: number; spentUsd: number | null; allowedUsd: number; attempts: number; ceilingHit?: boolean }> };
-  /** The first units not reached (at most 100). */
-  pendingUnits: Array<{ kind: string; path: string; startLine?: number; name?: string; reason?: string }>;
+  /** The first units not reached (at most 100). `batch` is the 1-based batch number the scan prints; `files` are a group's files. */
+  pendingUnits: Array<{ kind: string; path: string; startLine?: number; name?: string; files?: string[]; batch?: number; reason?: string }>;
   /** What stopped the scan, when it ended with units pending: the budget, the time limit or failed batches. */
   stoppedBy?: string;
   /** The one status of the stop: budget_exhausted, ceiling_stop, timed_out, failed, interrupted or partial. The stop line, the status of the JSON report and the summary print the same one. */
@@ -113,6 +113,8 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   /** Batches the model provider refused (a policy or safety block). They were not reviewed; no findings from them does not mean the code is clean. */
   refusedBatches?: number;
   /** When refused batches were re-run on a fallback model within the same budget. */
+  /** Units a thread finished without opening, run once more in fresh threads before the scan ended. */
+  unopenedRerun?: { batches: number; units: number; reviewedUnits: number };
   refusedRerun?: { model: string; provider?: string; batches: number; recoveredBatches: number; reviewedUnits: number; remainingRefusedUnits: number };
   /** Batches that were not reviewed because they failed or timed out, with the cause. */
   failures?: Array<{ batch: number; cause: string; message: string }>;

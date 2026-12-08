@@ -64,6 +64,9 @@ export function batchConcurrency(typed: string | undefined, batches: number, env
   return { value: batches > AUTO_CONCURRENCY_MIN_BATCHES ? Math.min(AUTO_BATCH_CONCURRENCY, maxBatchConcurrency(env)) : 1, source: "auto" };
 }
 
+/** The ledger reason of units of a reviewed batch whose files the thread never opened, even after the follow-up rounds. */
+export const NOT_OPENED_REASON = "not opened";
+
 /** The ledger reason of units whose batch the model provider refused. */
 export const REFUSED_REASON = "refused by the model provider";
 
@@ -417,7 +420,7 @@ export async function runBatches(input: RunBatchesInput): Promise<RunBatchesResu
         const skipped = new Set(outcome.notOpenedUnitIds ?? []);
         const opened = ids.filter(id => !skipped.has(id));
         if (opened.length) input.ledger.mark(input.scanId, opened, { status: "reviewed", ...(threadId ? { threadId } : {}) });
-        if (skipped.size) input.ledger.mark(input.scanId, ids.filter(id => skipped.has(id)), { status: "pending", reason: "not opened", ...(threadId ? { threadId } : {}) });
+        if (skipped.size) input.ledger.mark(input.scanId, ids.filter(id => skipped.has(id)), { status: "pending", reason: NOT_OPENED_REASON, ...(threadId ? { threadId } : {}) });
         consecutiveFailures = 0;
       } else {
         const reason: StopReason = outcome.interrupted ? "interrupted" : outcome.budgetExhausted && poolDry ? "budget" : outcome.timedOut ? "time limit" : outcome.batchTimedOut ? "timeout" : "thread failed";
@@ -485,7 +488,7 @@ export function coverageReport(summary: CoverageSummary, statement: string, unit
     ...(run?.files ? run.files : {}),
     ...(run?.failures.some(item => item.cause === "provider_refusal") ? { refusedBatches: run.failures.filter(item => item.cause === "provider_refusal").length } : {}),
     ...(run?.failures.length ? { failures: run.failures.map(item => ({ batch: item.batch, cause: item.cause, message: item.message })) } : {}),
-    pendingUnits: pending.slice(0, 100).map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(unit.reason ? { reason: unit.reason } : {}) })),
+    pendingUnits: pending.slice(0, 100).map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(unit.files ? { files: unit.files } : {}), batch: unit.batch + 1, ...(unit.reason ? { reason: unit.reason } : {}) })),
   };
 }
 
