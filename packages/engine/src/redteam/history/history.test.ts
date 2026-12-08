@@ -164,3 +164,13 @@ describe("dataset", () => {
   });
   it("cleans up", () => { rmSync(base, { recursive: true, force: true }); });
 });
+
+describe("default redaction", () => {
+  it("masks key=value pairs and stays linear on long dash-separated text", async () => {
+    const { defaultRedact } = await import("./store.js");
+    expect(defaultRedact("my_api_key=abc123")).toBe("my_api_key=***");
+    const started = Date.now();
+    defaultRedact("a-".repeat(100_000));
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});

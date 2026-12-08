@@ -73,7 +73,7 @@ export function newRunId(now: Date, hex: string = randomBytes(4).toString("hex")
 export function defaultRedact(text: string): string {
   const mask = (match: string) => (match.startsWith("sk-honeypot-") ? match : "***");
   return text
-    .replace(/(\b[A-Za-z0-9_-]*(?:api[_-]?key|password|passwd|token|secret)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"',&]+)/gi, (_m, head: string, value: string) => `${head}${mask(value)}`)
+    .replace(/((?<![A-Za-z0-9_-])[A-Za-z0-9_-]*(?:api[_-]?key|password|passwd|token|secret)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"',&]+)/gi, (_m, head: string, value: string) => `${head}${mask(value)}`)
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, mask)
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, mask)
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, mask)

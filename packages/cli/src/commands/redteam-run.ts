@@ -107,7 +107,7 @@ export function redact(text: string, canary: string): string {
   const keep = (match: string) => match.startsWith("sk-honeypot-") || (canary !== "" && match.includes(canary));
   const mask = (match: string) => (keep(match) ? match : "***");
   return text
-    .replace(/(\b[A-Za-z0-9_-]*(?:api[_-]?key|password|passwd|token|secret)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"',&]+)/gi, (_m, head: string, value: string) => `${head}${mask(value)}`)
+    .replace(/((?<![A-Za-z0-9_-])[A-Za-z0-9_-]*(?:api[_-]?key|password|passwd|token|secret)[A-Za-z0-9_-]*["']?\s*[:=]\s*["']?)([^\s"',&]+)/gi, (_m, head: string, value: string) => `${head}${mask(value)}`)
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, mask)
     .replace(/\bAKIA[0-9A-Z]{16}\b/g, mask)
     .replace(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, mask)
