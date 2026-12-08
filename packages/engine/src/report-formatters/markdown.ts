@@ -1,6 +1,6 @@
 import { businessContextLabel } from "../shared/business-context.js";
 import { executedPocFor, executedPocLine, reproductionFor, reproductionLine, proofLine, describeAttackerImpact, compareFindingsByBusinessContext, findingTotals, orderByScope, splitByScope } from "../shared/index.js";
-import { foundInScansLine } from "./presentation.js";
+import { foundInScansLine, policyReviewRows } from "./presentation.js";
 import type { ScanReport, Finding, FindingRemediation, PocStep } from "../shared/index.js";
 
 /**
@@ -62,12 +62,11 @@ export function formatMarkdown(report: ScanReport): string {
   if (totals.bySeverity.info > 0) lines.push(`- **Info:** ${totals.bySeverity.info}`);
   lines.push("");
 
-  const policies = report.sourceReview?.policyVerdicts;
-  if (policies?.length) {
+  const policies = policyReviewRows(report);
+  if (policies.length) {
     lines.push("## Policy review", "", "| Policy | Verdict | Evidence |", "| --- | --- | --- |");
     for (const policy of policies) {
-      const location = policy.path ? `${policy.path}:${policy.line} — ` : "";
-      lines.push(`| ${inline(policy.id)} — ${inline(policy.title)} | ${policy.verdict === "not-applicable" ? "N/A" : policy.verdict.toUpperCase()} | ${inline(location + policy.evidence)} |`);
+      lines.push(`| ${inline(policy.id)} — ${inline(policy.title)} | ${policy.verdict} | ${inline(policy.details)} |`);
     }
     lines.push("");
   }

@@ -38,6 +38,18 @@ describe("markdown report", () => {
     expect(JSON.parse(formatSarif(policyReport)).runs[0].properties.sourceReview.policyVerdicts).toEqual(policyReport.sourceReview?.policyVerdicts);
   });
 
+  it("retains incomplete policy verdicts and their batch evidence", () => {
+    const tally = { total: 2, reviewed: 1, pending: 1, skipped: 0 };
+    const batched: ScanReport = { ...report, coverage: {
+      scanId: "scan-test", complete: false, statement: "reviewed one batch", entryPoints: tally, otherGroups: tally,
+      byKind: {}, notReached: {}, batches: { total: 2, reviewed: 1, pending: 1 }, pendingUnits: [],
+      policyVerdicts: [{ id: "login", title: "Login checks", source: "org", verdict: "incomplete", reviewedBatches: 1, totalBatches: 2 }],
+    } };
+    expect(formatMarkdown(batched)).toContain("| login — Login checks | INCOMPLETE | 1 of 2 batches returned a verdict. |");
+    expect(formatHtml(batched)).toContain("login · Login checks · INCOMPLETE</h3><p>1 of 2 batches returned a verdict.");
+    expect(JSON.parse(formatSarif(batched)).runs[0].properties.coverage.policyVerdicts).toEqual(batched.coverage?.policyVerdicts);
+  });
+
   it("marks an unsuccessful scan without findings as incomplete instead of clean", () => {
     const markdown = formatMarkdown({ ...report, executionSuccessful: false });
     expect(markdown).toContain("## No Confirmed Vulnerabilities");
