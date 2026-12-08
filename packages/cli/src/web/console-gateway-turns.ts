@@ -143,6 +143,10 @@ export function chargeAuxiliary(host: GatewayHost, managed: ManagedSession, usag
  * first operator message and the first assistant reply. Never throws.
  */
 export async function generateTitle(host: GatewayHost, managed: ManagedSession, userText: string, assistantText: string): Promise<{ title: string; source: "model" | "fallback" } | undefined> {
+  if (managed.analysisOnly) {
+    const title = fallbackConversationTitle(userText);
+    return title ? { title, source: "fallback" } : undefined;
+  }
   const result = await generateConversationTitle({ runtime: managed.runtime, userText, assistantText, instructions: getSettings().titleInstructions }).catch(() => undefined);
   if (!result) return undefined;
   host.chargeAuxiliary(managed, result.usage, result.model ?? managed.runtime?.resolvedModel?.());

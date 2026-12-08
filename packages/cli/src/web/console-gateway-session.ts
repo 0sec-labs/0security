@@ -40,7 +40,7 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
       if (managed.modelRelayId && consoleExecutionProfile(host.options.homeDir) === "smolvm") throw new ConsoleGatewayError("Local model relays currently require the operator-selected execution profile on this engine.", 409);
       if (host.options.createSession) {
         if (managed.selection.cyberAccessProgram != null) throw new ConsoleGatewayError("This custom console engine does not support explicit cyber access programs.", 400);
-        session = await host.options.createSession({ scanId: managed.id, refineObjective: false, role: managed.role, ...restriction, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy), skillDiscoveryOptions, skillAuthoring, skillEditor, workspaceRoot: managed.workspacePath ?? host.projectPath, initialMessages: managed.initialMessages, ...(host.workflowLifecycle ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}), ...callbacks });
+        session = await host.options.createSession({ scanId: managed.id, refineObjective: false, role: managed.role, ...restriction, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy), skillDiscoveryOptions, skillAuthoring, skillEditor, workspaceRoot: managed.workspacePath ?? host.projectPath, initialMessages: managed.initialMessages, ...callbacks });
       } else if (consoleExecutionProfile(host.options.homeDir) === "smolvm") {
         if (!managed.runtime) { const created = await createWebConsoleRuntime(managed.selection, { allowChatGptPlan: host.options.allowChatGptPlan !== false, ...(managed.requiredProgramConnectionIdentity !== undefined ? { requiredProgramConnectionIdentity: managed.requiredProgramConnectionIdentity } : {}) }); managed.runtime = created.runtime; managed.info = created.info; }
         session = createLocalConsoleSession({
@@ -60,7 +60,6 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
           compaction: { enabled: settings.autoCompaction, thresholdFraction: Number.parseFloat(settings.compactionThreshold) / 100 },
           scanId: managed.id, refineObjective: false, role: managed.role, ...restriction, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy),
           initialMessages: managed.initialMessages, skillDiscoveryOptions, skillAuthoring, skillEditor,
-          ...(host.workflowLifecycle ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}),
           workspaceRoot: managed.workspacePath ?? host.projectPath,
           operatorInstructions: loadOperatorInstructions(managed.workspacePath ?? host.projectPath, host.options.homeDir),
           agentMessaging: { selfId: "Main", selfRole: "parent", siblingChannelEnabled: settings.allowSubagentPeerMessaging, operatorChannelEnabled: settings.allowSubagentOperatorMessaging, projectPath: managed.workspacePath ?? host.projectPath, homeDir: managed.messagingHome },

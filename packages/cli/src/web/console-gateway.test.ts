@@ -106,11 +106,15 @@ describe("ConsoleGateway", () => {
     const instance = new ConsoleGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(instance);
     expect(() => instance.create({ findingId: "impact-finding", findingIntent: "impact", verifySkill: "workflow-hardening" }))
       .toThrow(/cannot run verification/);
+    const invoke = vi.fn();
+    instance.attachWorkflowLifecycle({ invoke });
     const chat = instance.create({ findingId: "impact-finding", findingIntent: "impact", webSearchEnabled: true });
     expect(chat).toMatchObject({ role: "report", webSearchEnabled: false });
     await expect(instance.configure(chat.id, { webSearchEnabled: true })).rejects.toThrow(/analysis-only/);
     await instance.send(chat.id, "Explain impact."); await idle(instance, chat.id);
     expect(factory).toHaveBeenCalledWith(expect.objectContaining({ analysisOnly: true, webSearchEnabled: false }));
+    expect(factory.mock.lastCall?.[0].workflowLifecycle).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalled();
     const saved = instance.save(chat.id);
     expect(loadSession(saved.id, home)?.consoleState?.configuration?.analysisOnly).toBe(true);
     const resumedHost = new ConsoleGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(resumedHost);

@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConsoleSession } from "@0/engine";
+import { osecDB } from "@0/engine/storage";
 import { RemoteProviderRelayBroker } from "./remote-provider-relay.js";
 import { loadSession } from "../state/session-store.js";
 import { ConsoleGateway } from "./console-gateway.js";
@@ -112,6 +113,36 @@ describe("remote execution / local provider relay", () => {
     expect(broker.poll(grant.id).cancelled).toContain(request.requestId);
     expect(() => respond(broker, grant.id, request)).toThrow(/pending/);
   });
+  it("runs tool-free finding-impact review through the exact local account grant", async () => {
+    const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" }); brokers.push(broker);
+    const grant = broker.create({ epoch: "epoch-1", provider: "chatgpt-codex", models: ["gpt-6.1-sol"], model: "gpt-6.1-sol" });
+    const home = mkdtempSync(join(tmpdir(), "0-relay-impact-"));
+    const dbPath = join(home, "engine.sqlite");
+    const db = new osecDB(dbPath);
+    try {
+      db.createScan({ target: "source:./fixture", depth: "default", format: "json" }, "impact-scan");
+      db.saveFinding("impact-scan", { id: "impact-finding", templateId: "fixture", title: "Retention window",
+        description: "No configured retention duration.", severity: "low", category: "other", status: "discovered",
+        evidence: { request: "Source review", response: "No duration" }, timestamp: Date.now() });
+    } finally { db.close(); }
+    const gateway = new ConsoleGateway({ homeDir: home, dbPath, remoteProviderRelays: broker,
+      createSession: input => createConsoleSession({ ...input, runtime: broker.runtime(grant.id, input.scanId) }) });
+    try {
+      const session = gateway.create({ findingId: "impact-finding", findingIntent: "impact",
+        modelSource: { kind: "local", grantId: grant.id }, webSearchEnabled: true });
+      expect(session).toMatchObject({ role: "report", webSearchEnabled: false, runtime: { modelSource: "local" } });
+      await gateway.send(session.id, "Explain business impact.");
+      let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      expect(request).toMatchObject({ sessionId: session.id, model: "gpt-6.1-sol", provider: "chatgpt-codex" });
+      expect(JSON.parse(request!.body).tools ?? []).toEqual([]);
+      respond(broker, grant.id, request!, "Retention impact summarized.");
+      await vi.waitFor(() => expect(gateway.get(session.id).lastOutcome).toMatchObject({ stopReason: "end_turn",
+        assistantText: "Retention impact summarized.", usage: { inputTokens: 5, outputTokens: 3 } }));
+      expect(broker.poll(grant.id).requests).toEqual([]);
+    } finally { await gateway.closeAll(); rmSync(home, { recursive: true, force: true }); }
+  });
+
   it("exposes local model ownership before the first turn and uses it in an actual gateway session", async () => {
     const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" }); brokers.push(broker);
     const grant = broker.create({ epoch: "epoch-1", provider: "chatgpt-codex", models: ["gpt-6.1-sol"], model: "gpt-6.1-sol" });
