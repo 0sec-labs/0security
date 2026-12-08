@@ -57,6 +57,17 @@ export async function generatePdfReport(report: ScanReport, outputPath: string):
     // Very long source findings can continue naturally; no text is clipped.
     if (doc.y < start) doc.x = M;
   });
+  const policies = report.sourceReview?.policyVerdicts;
+  if (policies?.length) {
+    page();
+    text("Policy review", 18, "#202025", true);
+    for (const policy of policies) {
+      if (doc.y > 620) page();
+      doc.moveDown(.6);
+      text(`${policy.id} · ${policy.title} · ${policy.verdict === "not-applicable" ? "N/A" : policy.verdict.toUpperCase()}`, 11, "#202025", true);
+      text(`${policy.path ? `${policy.path}:${policy.line} — ` : ""}${policy.evidence}`, 10);
+    }
+  }
   if (report.warnings.length || report.reviewChecks?.length) {
     if (doc.y > 540 || !sorted.length) page(); else doc.y += 16;
     text("Scope & limitations", 18, "#202025", true); doc.moveDown();

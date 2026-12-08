@@ -362,6 +362,30 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("persists validated remote policy verdicts with their original rule severity and fences changes", async () => {
+    const { managed, head, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const rule = { id: "retention", title: "Retention limit", source: "org", file: "retention.md", severity: "high",
+      appliesTo: ["*.ts"], rule: "The retention period must be at most 14 days." };
+    const request = { version: 1, remoteWorkspace: true, policies: [rule] };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [], policyVerdicts: [
+      { id: "retention", verdict: "fail", evidence: "The retention constant is 30 days.", path: "review.ts", line: 1,
+        fixExplanation: "Set the retention period to at most 14 days." },
+    ] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head });
+    await managed.turn;
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { policyVerdicts: [{ id: "retention", verdict: "fail", path: "review.ts", line: 1 }] },
+      findings: [{ category: "policy-violation", severity: "high" }],
+    });
+    await expect(startConsoleSourceReview(host, managed, { ...request, policies: [{ ...rule, rule: "Changed rule." }] }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("returns an empty diff without sending a provider request", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();

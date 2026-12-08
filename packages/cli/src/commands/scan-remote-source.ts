@@ -1,6 +1,7 @@
-import type { SteeringFile } from "@0/engine/shared";
+import type { PolicyEntry, SteeringFile } from "@0/engine/shared";
 import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
+import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport } from "../scan-report.js";
@@ -10,12 +11,13 @@ const CAPABILITY = "source-review-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[] };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
+export const SOURCE_POLICY_CAPABILITY = "source-review-policy-v1";
 export const SOURCE_CONTEXT_CAPABILITY = "source-review-context-v1";
 export const REMOTE_PREPASS_CAPABILITY = "source-review-remote-prepass-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 type RemoteDiff = { ref: string; pr: boolean };
 interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean }
-interface SourceRequestOptions { selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; context?: readonly SteeringFile[] }
+interface SourceRequestOptions { selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
   if (selection.diff) return REMOTE_DIFF_CAPABILITY;
@@ -46,18 +48,20 @@ type SourceStatus = z.infer<typeof sourceStatus>;
 export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
   const { options } = ctx;
   return Boolean((options.engineUrl || options.computer) && ctx.total === 1 && !batch && !hasLeads
-    && (options.skill === "scan" || options.skill === "review" || (options.skill === "pr-diff-review" && options.diff))
+    && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
     && (!(options.diff || options.onlyFiles) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
     && !options.scope && !options.repoScope && !options.resume && !options.rescan
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && !options.scanner?.length && !options.rules?.length && !options.matchers && !options.repoMatchers
-    && !options.centralGuard && !ctx.known?.length && !ctx.steering.policies.length
+    && !options.centralGuard && !ctx.known?.length
     && options.coverageRounds === undefined && options.retries === undefined);
 }
 
 export async function startAttachedSourcePass(client: ConsoleClient, id: string, ctx: PassContext, budget: number): Promise<PassResult | undefined> {
   const context = boundedSteeringContext(ctx.steering.context);
-  if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { context });
+  const policies = ctx.steering.policies.length ? boundedPolicySchema.safeParse(ctx.steering.policies).data : undefined;
+  if (ctx.steering.policies.length && !policies) return;
+  if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { context, policies });
   const head = ctx.sourceHead;
   if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0) return;
   const requested = new Set(ctx.scope);
@@ -65,17 +69,18 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (ctx.options.skill === "pr-diff-review") {
     const source = await pinScanSource(ctx.resolved.folder, ctx.scopeFiles, ctx.options.diff, { changedPaths: ctx.scope });
     if (source?.head !== head || !source.base) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { selection: { head, base: source.base, paths: ctx.scopeFiles }, context });
+    return tryAttachedSourceReview(client, id, ctx, budget, { selection: { head, base: source.base, paths: ctx.scopeFiles }, context, policies });
   }
-  return tryAttachedSourceReview(client, id, ctx, budget, { selection: { head, paths: ctx.scopeFiles }, context });
+  return tryAttachedSourceReview(client, id, ctx, budget, { selection: { head, paths: ctx.scopeFiles }, context, policies });
 }
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { selection, remoteWorkspace, context }: SourceRequestOptions = {},
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { selection, remoteWorkspace, context, policies }: SourceRequestOptions = {},
 ): Promise<PassResult | undefined> {
   if (!await client.supportsCapability?.(remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   if (context?.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) return;
+  if (policies?.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
@@ -89,7 +94,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(context?.length ? { context } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -141,6 +146,8 @@ export async function tryAttachedSourceReview(
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
     && (!context?.length || (receipt.contextFiles?.length === context.length && context.every((file, index) => receipt.contextFiles?.[index] === file.name)))
+    && (!policies?.length || receipt.reviewed === 0 || (receipt.policyVerdicts?.length === policies.length
+      && policies.every((policy, index) => receipt.policyVerdicts?.[index]?.id === policy.id)))
     && (!remoteWorkspace?.paths || (state.files === remoteWorkspace.paths.length && receipt.base === undefined))
     && (!remoteWorkspace?.prepass || receipt.prepass !== undefined)
     && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))

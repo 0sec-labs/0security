@@ -3,7 +3,8 @@ import { posix, win32 } from "node:path";
 import { homeStateDir } from "@0/engine/shared";
 import { z } from "zod";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
-import { loadContextFiles } from "../scan-steering.js";
+import { boundedPolicySchema } from "../scan-bounded-policy.js";
+import { loadContextFiles, loadPolicyFiles } from "../scan-steering.js";
 import { readOnlyFiles } from "../inventory-options.js";
 import { MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
 import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
@@ -13,7 +14,7 @@ import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_PREPASS_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -28,12 +29,13 @@ export function remoteWorkspacePath(raw: string | undefined, options: ScanOption
 
 function assertSupported(options: ScanOptions): void {
   const settings = loadSettings();
-  if (options.prepassTimeout !== undefined || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff))
+  if (options.prepassTimeout !== undefined || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff)
+        || (options.skill === "policy-check" && (options.policy?.length || options.orgPolicy?.length)))
       || (options.batches !== undefined && options.batches !== "auto")
       || (options.batchSize !== undefined && Number(options.batchSize) !== DEFAULT_BATCH_SIZE)
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
       || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
-      || options.businessContext || options.repository || options.repoContext || options.policy?.length || options.orgPolicy?.length
+      || options.businessContext || options.repository || options.repoContext
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
       || options.resume || options.rescan || options.serveLedger || options.workers || options.triage || options.triageBudget !== undefined
@@ -52,6 +54,10 @@ export async function scanRemoteWorkspace(
     throw new UsageError(`A bounded remote-only file list can name at most ${MAX_PINNED_SOURCE_FILES} files, with paths up to 256 characters.`);
   }
   const context = boundedSteeringContext(loadContextFiles(options.context ?? []));
+  const policies = loadPolicyFiles(options, deps.err);
+  if (policies.length && !boundedPolicySchema.safeParse(policies).success) {
+    throw new UsageError("This policy set exceeds the limits for one bounded remote review.");
+  }
   const interrupt = trapInterrupts();
   const client = await deps.open(options).catch(error => { interrupt.dispose(); throw error; });
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
@@ -64,12 +70,13 @@ export async function scanRemoteWorkspace(
       throw new UsageError("The selected engine cannot run the remote prepass. Update the engine to use the default prepass, or pass --prepass off.");
     }
     if (context.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi context support.");
+    if (policies.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi policy review support.");
     const budget = Number(options.budget);
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass }, context });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass }, context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;

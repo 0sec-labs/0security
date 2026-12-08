@@ -201,7 +201,7 @@ export function mergePasses(passes: readonly (readonly Finding[])[], roots: read
         for (const cluster of candidates) {
           if (!location) { if (!cluster.path && !cluster.passes.has(pass) && cluster.title === title && cluster.members.every(member => isReportableFinding(member.finding))) { match = cluster; break; } continue; }
           if (cluster.start > end || cluster.end < start) continue;
-          if (cluster.members.some(member => isReportableFinding(member.finding) && member.prepared !== undefined && !namesDifferentAdvisories(member.finding.title, finding.title) && sameFlawPrepared(member.prepared, prepared!))) { match = cluster; break; }
+          if (cluster.members.some(member => isReportableFinding(member.finding) && member.prepared !== undefined && (finding.category !== "policy-violation" || !finding.templateId.startsWith("policy:") || finding.templateId === member.finding.templateId) && !namesDifferentAdvisories(member.finding.title, finding.title) && sameFlawPrepared(member.prepared, prepared!))) { match = cluster; break; }
         }
       }
       if (match) {

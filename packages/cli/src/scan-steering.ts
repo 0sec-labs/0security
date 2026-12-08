@@ -76,6 +76,14 @@ export function loadContextFiles(paths: readonly string[]): SteeringFile[] {
   });
 }
 
+export function loadPolicyFiles(options: Pick<SteeringOptions, "orgPolicy" | "policy">, err: (text: string) => void): PolicyEntry[] {
+  const org = loadPolicies(options.orgPolicy ?? [], "org");
+  const rest = loadPolicies(options.policy ?? [], "policy");
+  const merged = mergePolicies(org.policies, rest.policies);
+  for (const warning of [...org.warnings, ...rest.warnings, ...merged.warnings]) err(`policy: ${warning}`);
+  return merged.policies;
+}
+
 export function loadSteering(folder: string, options: SteeringOptions, err: (text: string) => void): Steering {
   const context = loadContextFiles(options.context ?? []);
   // An overview passed with --context (for example the base branch's copy in CI) gets the same freshness check. It uses the
@@ -91,11 +99,7 @@ export function loadSteering(folder: string, options: SteeringOptions, err: (tex
     const overview = options.overview === false ? undefined : readRepoOverview(folder);
     if (overview !== undefined) { context.push(overviewSteering(overview)); const stale = overviewFreshness(folder, overview); if (stale) err(stale); }
   }
-  const org = loadPolicies(options.orgPolicy ?? [], "org");
-  const rest = loadPolicies(options.policy ?? [], "policy");
-  const merged = mergePolicies(org.policies, rest.policies);
-  for (const warning of [...org.warnings, ...rest.warnings, ...merged.warnings]) err(`policy: ${warning}`);
-  return { context, policies: merged.policies };
+  return { context, policies: loadPolicyFiles(options, err) };
 }
 
 export const REPO_SCOPE_PATH = "SECURITY.md";

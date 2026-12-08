@@ -84,3 +84,30 @@ describe("pinned PR review", () => {
     expect(result).toMatchObject({ findings: [], reviewed: [], costUsd: 0.001, error: expect.stringContaining("invalid") });
   });
 });
+
+describe("committed policy verdicts", () => {
+  const org = { id: "access", title: "Protected access", source: "org" as const, file: "access.md",
+    severity: "high", rule: "Protected resources must require authentication.", appliesTo: ["*.js"] };
+  const other = { ...org, source: "policy" as const, id: "storage", title: "Retention", appliesTo: ["storage/**"] };
+  const response = { reviewed: ["app.js"], findings: [], policyVerdicts: [
+    { id: "storage", verdict: "not-applicable", evidence: "The reviewed scope has no storage files." },
+    { id: "access", verdict: "fail", evidence: "The authorization switch is disabled.", path: "app.js", line: 1,
+      fixExplanation: "Require authentication before serving a protected request." },
+  ] };
+
+  it("orders verdicts by policy and makes exactly one severity-pinned finding for each failure", async () => {
+    const run = vi.fn(async () => ({ costUsd: 0.02, reply: JSON.stringify(response) }));
+    const result = await runPiSourceScan({ ...input, policies: [org, other] }, run);
+    expect(result).toMatchObject({ policyVerdicts: [{ id: "access", verdict: "fail" }, { id: "storage", verdict: "not-applicable" }],
+      findings: [{ templateId: "policy:access", category: "policy-violation", severity: "high", reviewAnnotation: { path: "app.js", startLine: 1 } }] });
+    expect(result?.findings).toHaveLength(1);
+  });
+
+  it.each([330, 0])("rejects policy evidence outside the committed source (%s) and retains spend", async line => {
+    const bad = { ...response, policyVerdicts: [response.policyVerdicts[0], { ...response.policyVerdicts[1], line }] };
+    const run = vi.fn(async () => ({ costUsd: 0.02, reply: JSON.stringify(bad) }));
+    expect(await runPiSourceScan({ ...input, policies: [org, other] }, run)).toMatchObject({
+      reviewed: [], findings: [], costUsd: 0.02, error: expect.stringContaining("invalid"),
+    });
+  });
+});

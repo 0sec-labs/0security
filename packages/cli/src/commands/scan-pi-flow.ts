@@ -5,7 +5,9 @@ import { consoleExecutionProfile } from "../console-execution.js";
 import { matcherFlags } from "../inventory-options.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { trapInterrupts } from "../scan-interrupt.js";
+import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
+import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
@@ -27,11 +29,13 @@ export async function tryPiSourceReview(input: {
 }): Promise<PiSourceReview> {
   const { options, deps, resolved, model, budget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
-  if (!deps.runPiSourceScan || !input.eligible || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff))
+  const isPolicyReview = options.skill === "policy-check" && steering.policies.length > 0;
+  const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
+  if (!deps.runPiSourceScan || !input.eligible || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.reasoning || options.onlyFiles || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
-    || options.centralGuard || options.known?.length || steering.policies.length
+    || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
     || options.scanner?.length || options.rules?.length
     || options.coverageRounds !== undefined || options.retries !== undefined
     || consoleExecutionProfile() !== "local") return {};
@@ -43,7 +47,7 @@ export async function tryPiSourceReview(input: {
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) : undefined;
   if (prReview && !prDiff) return {};
   const prePass = options.prepass === "off" ? undefined : { result: await input.runPrePass() };
-  if (prePass?.result?.leads.length) return { prePass };
+  if (!policies && prePass?.result?.leads.length) return { prePass };
 
   const context = boundedSteeringContext(steering.context);
   const interrupt = trapInterrupts();
@@ -53,7 +57,7 @@ export async function tryPiSourceReview(input: {
   let stopped: boolean;
   try {
     result = await deps.runPiSourceScan({
-      source, ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
+      source, ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(policies && prePass?.result ? { leads: scopedPrepassLeads(source, prePass.result) } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
       signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
     });
     stopped = interrupt.requested();
@@ -70,7 +74,7 @@ export async function tryPiSourceReview(input: {
   const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
   const completedAt = deps.now().toISOString();
   const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-  const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+  const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
   const outcome: ScanOutcome = {
     ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
     ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),

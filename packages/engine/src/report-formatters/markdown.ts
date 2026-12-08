@@ -62,6 +62,16 @@ export function formatMarkdown(report: ScanReport): string {
   if (totals.bySeverity.info > 0) lines.push(`- **Info:** ${totals.bySeverity.info}`);
   lines.push("");
 
+  const policies = report.sourceReview?.policyVerdicts;
+  if (policies?.length) {
+    lines.push("## Policy review", "", "| Policy | Verdict | Evidence |", "| --- | --- | --- |");
+    for (const policy of policies) {
+      const location = policy.path ? `${policy.path}:${policy.line} — ` : "";
+      lines.push(`| ${inline(policy.id)} — ${inline(policy.title)} | ${policy.verdict === "not-applicable" ? "N/A" : policy.verdict.toUpperCase()} | ${inline(location + policy.evidence)} |`);
+    }
+    lines.push("");
+  }
+
   if (report.tier?.skipped) {
     lines.push("## Scan skipped", "", `Skipped by tier ${report.tier.name}${report.tier.reason ? `: ${report.tier.reason}` : ""}. Nothing was scanned, so this report says nothing about the code.`, "");
   } else if (report.tier?.prepassOnly) {

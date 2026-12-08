@@ -5,6 +5,7 @@ import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
 import { homeStateDir } from "@0/engine/shared";
 import { centralPolicyRequested } from "../central-policy/config.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
+import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedContextSchema } from "../scan-bounded-context.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
@@ -28,6 +29,7 @@ const requestSchema = z.object({
   remoteWorkspace: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
   context: boundedContextSchema.optional(),
+  policies: boundedPolicySchema.optional(),
   remoteDiff: z.object({
     ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/),
     pr: z.boolean(),
@@ -38,7 +40,8 @@ const requestSchema = z.object({
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !(input.remoteDiff || input.remotePrepass || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
-  .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths");
+  .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
+  .refine(input => !input.policies || !(input.base || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -47,9 +50,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.context) {
-    const key = attachedSelectionKey({ ...request, context: undefined });
-    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context };
+  if (request.context || request.policies) {
+    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined });
+    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.remoteFiles) {
@@ -104,6 +107,7 @@ export async function prepareConsoleSourceReview(
   prDiff?: PinnedPrDiff;
   prepass?: Awaited<ReturnType<typeof runPinnedPrepass>>;
   context?: z.infer<typeof boundedContextSchema>;
+  policies?: z.infer<typeof boundedPolicySchema>;
   run: typeof runBoundedPiText;
   ready(): boolean;
   workspacePath: string;
@@ -190,7 +194,7 @@ export async function prepareConsoleSourceReview(
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context: request.context, budget: costCeilingUsd, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context: request.context, policies: request.policies, budget: costCeilingUsd, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= costCeilingUsd) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -202,7 +206,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), prepass, context: request.context, run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), prepass, context: request.context, policies: request.policies, run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

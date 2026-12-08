@@ -164,7 +164,17 @@ export interface ScanKnownSummary {
   hidden?: number;
 }
 
-export interface CommittedSourceReview { runner: "pi"; head: string; base?: string; files: number; reviewed: number; contextFiles?: readonly string[]; prepass?: { tools: readonly string[]; leads: number } }
+export interface CommittedPolicyVerdict {
+  id: string;
+  title: string;
+  source: "org" | "policy";
+  verdict: "pass" | "fail" | "not-applicable";
+  evidence: string;
+  path?: string;
+  line?: number;
+}
+
+export interface CommittedSourceReview { runner: "pi"; head: string; base?: string; files: number; reviewed: number; contextFiles?: readonly string[]; policyVerdicts?: readonly CommittedPolicyVerdict[]; prepass?: { tools: readonly string[]; leads: number } }
 
 export interface ScanReport extends ScanPlanExecution {
   sourceReview?: CommittedSourceReview;

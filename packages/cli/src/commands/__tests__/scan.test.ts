@@ -237,6 +237,23 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { head, contextFiles: ["roles.md"] } });
   });
 
+  it("uses bounded Pi for local policy files selected through the normal scan command", async () => {
+    const { dir, dbPath } = committed();
+    const policy = join(folder(), "auth.md");
+    writeFileSync(policy, "---\nid: auth\nseverity: high\n---\nRequire authentication before each protected request.\n");
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02,
+      policyVerdicts: [{ id: "auth", title: "auth", source: "policy" as const, verdict: "pass" as const, evidence: "Authentication is checked." }],
+    }));
+    await runScan(dir, options({ policy: [policy], dbPath, prepass: "off" }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      policies: [expect.objectContaining({ id: "auth", severity: "high", file: "auth.md" })],
+    }));
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { policyVerdicts: [{ id: "auth", verdict: "pass" }] } });
+  });
+
   it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
