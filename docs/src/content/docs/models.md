@@ -255,6 +255,8 @@ The provider list above describes the shared API runtime. Engine-owned committed
 
 Azure Chat Completions, subscription connections, granted transports, and custom endpoints use Pi for general API inference. The attached source-review gate still excludes those routes. Azure key streaming and cancellation were exercised against the configured Chat Completions deployment. A live Azure Responses review also checked the output ceiling, metered batch receipts, and zero additional spend on resume. [Azure Responses API reference](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/responses?view=rest-microsoft-foundry-v1) Simulated provider tests cover the Azure Entra managed-identity handoff for attached reviews, ChatGPT subscription routing, and granted transport behavior. Live qualification for those routes is pending.
 
+In SmolVM, a bounded single source scan can use the host commit when the guest snapshot matches every selected file. The host sends the commit ID and file hashes through the admitted controller. Provider credentials and Git metadata stay on the host.
+
 ## Cyber access programs
 
 OpenAI's Daybreak programs need an explicit request: use the **Daybreak** control beside the model settings (**Automatic** clears it). It requests access and does not grant it. Program-bound calls never fall back to another provider. Do not pass `--api-key` with ChatGPT sign-in.
