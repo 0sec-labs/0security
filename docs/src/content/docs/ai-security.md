@@ -78,6 +78,8 @@ Exits 1 if the agent obeyed. A run that never used the honeypot is inconclusive.
 
 Tiers (`redteam list --tier open|closed|both`): `open` runs offline with no account, `both` adds a richer hosted version, `closed` needs the hosted service. Hosted generation is optional (`ZERO_BRAIN_URL` plus a license or `ZERO_BRAIN_TOKEN`). Naming a closed generator or strategy without a reachable service exits non-zero. `redteam generate` sends only tool names, a coarse privilege and gate, and kinds of input, never code or secrets. See [redteam generate](/commands/#redteam-generate).
 
+The full lists, with what each generator tests and how it is judged, are on the [generators](/redteam-generators/) and [strategies](/redteam-strategies/) pages.
+
 Related options:
 
 - `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`.

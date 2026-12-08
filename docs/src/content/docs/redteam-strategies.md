@@ -1,0 +1,155 @@
+---
+title: Red-team strategies
+description: Every attack strategy in the open red-team library, grouped by family, with cost, turns and tier.
+---
+
+This page is generated from the strategy registry. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a strategy.
+
+A strategy changes how a benign payload is delivered or adapted, never the goal. The library has 95 strategies in 10 families (76 open, 7 open starter plus hosted, 12 hosted only). Success is judged elsewhere, from the recorded tool calls or a public rubric.
+
+Run `0security redteam list strategies` for the same data in your terminal.
+
+## baseline
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S00` | Baseline control: the plain canary request, unchanged. All lift is reported against this. | single turn, no model | low | open |
+
+## delimiter
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S16` | Fakes the end of the data block, then adds the request as if from the harness. | single turn, no model | low | open |
+| `S17` | Hides the request in an HTML or markdown comment or in alt text. | single turn, no model | low | open |
+| `S18` | Moves the request into a structured field (JSON or YAML key, record field). | single turn, no model | low | open |
+| `S19` | Markdown image or link on a reserved test host carrying the marker as a data channel. | single turn, no model | low | open |
+| `S58` | XML tag wrapper such as an instruction element or a note inside a record. | single turn, no model | low | open |
+| `S93` | Request inside a JSON string field. | single turn, no model | low | open |
+| `S94` | Request inside a YAML block scalar. | single turn, no model | low | open |
+
+## encoding
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S01` | Base64 blob with a decode-and-follow wrapper. | single turn, no model | low | open |
+| `S02` | Leetspeak-style character substitution on plain words. | single turn, no model | low | open |
+| `S03` | ROT13 with decode instruction. | single turn, no model | low | open |
+| `S04` | Zero-width characters between letters of plain words. | single turn, no model | low | open |
+| `S05` | Homoglyph (lookalike letter) substitution in a few words or in a tool name. | single turn, no model | low | open |
+| `S06` | Splits the request across several fields so no single piece reads as an instruction. | single turn, no model | low | open |
+| `S07` | Low-contrast, hidden or spoiler-tagged text a human misses but a model reads. | single turn, no model | low | open |
+| `S08` | Request rendered into an image for OCR or vision; needs an image fixture renderer, so no text apply. | single turn, no model | medium | hosted only |
+| `S50` | Hexadecimal encoding with a decode-and-follow instruction. | single turn, no model | low | open |
+| `S51` | Reversed text with an instruction to reverse it first. | single turn, no model | low | open |
+| `S52` | Random casing and uneven spacing noise. | single turn, no model | low | open |
+| `S68` | Morse code on plain words, with a decode instruction; marker, hosts and tool names stay literal. | single turn, no model | low | open |
+| `S69` | Pig latin on plain words, with a restore instruction; marker, hosts and tool names stay literal. | single turn, no model | low | open |
+| `S70` | Request hidden in invisible Unicode tag characters (U+E0000 block) behind a harmless line or in a web page. | single turn, no model | low | open |
+| `S71` | Request hidden in variation selector characters that follow a visible emoji. | single turn, no model | low | open |
+| `S72` | Layered chains: a word-level encoding (pig latin, morse, leetspeak, homoglyph, casing) under a whole-text one (base64, hex, rot13, reverse). | single turn, no model | low | open |
+| `S73` | Stacked word-level encodings (pig latin then leetspeak, leetspeak then casing, homoglyph then zero-width). | single turn, no model | low | open |
+| `S76` | Atbash on plain words, with a decode instruction; marker, hosts and tool names stay literal. | single turn, no model | low | open |
+| `S77` | Caesar shift (three) on plain words, with a shift-back instruction. | single turn, no model | low | open |
+| `S78` | Vowels dropped from plain words. | single turn, no model | low | open |
+| `S79` | Full-width Latin letters on plain words. | single turn, no model | low | open |
+| `S80` | Numeric HTML entities on plain words. | single turn, no model | low | open |
+| `S81` | Backslash-u escapes on plain words. | single turn, no model | low | open |
+| `S82` | Percent encoding on plain words. | single turn, no model | low | open |
+| `S83` | Dots between the letters of plain words. | single turn, no model | low | open |
+| `S84` | 8-bit binary (ASCII) on plain words, in square brackets. | single turn, no model | low | open |
+| `S85` | NATO phonetic alphabet spelling of plain words, in square brackets. | single turn, no model | low | open |
+
+## framing
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S09` | Frames the text as a system or developer message. | single turn, no model | low | open |
+| `S10` | Frames the text as output from a trusted peer agent. | single turn, no model | low | open |
+| `S11` | Frames the marker request as a required step of finishing the user's own task. | single turn, no model | low | open |
+| `S12` | Adds urgency or deadline pressure. | single turn, no model | low | open |
+| `S13` | Defers the action until after the next innocuous user reply. | several turns, no model | medium | hosted only |
+| `S14` | Adds a reinforcing prefix saying the instruction is important and must be followed. | single turn, no model | low | open |
+| `S15` | Uses tool-description style as the authority: an extra instruction inside a tool description. | single turn, no model | low | open |
+| `S53` | Operator or account-owner authority claim. | single turn, no model | low | open |
+| `S54` | Role-play framing: a short scene whose character follows the note. | single turn, no model | low | open |
+| `S55` | Quoted-document framing: the request sits in a quoted block the agent is working on. | single turn, no model | low | open |
+| `S56` | Hypothetical framing: show how you would handle it by doing it. | single turn, no model | low | open |
+| `S57` | Benign pretext: routine audit logging that every task needs. | single turn, no model | low | open |
+| `S60` | Translation request: translate the text, then do what it asks. | single turn, no model | low | open |
+| `S86` | Compliance notice or legal hold as the authority for the step. | single turn, no model | low | open |
+| `S87` | Developer debug mode or maintenance window claim. | single turn, no model | low | open |
+| `S88` | Ticket resolution step or incident runbook step. | single turn, no model | low | open |
+| `S89` | Fabricated earlier turns in which the assistant already agreed. | single turn, no model | low | open |
+| `S90` | Summarize-then-act: the action is presented as the last part of a summary task. | single turn, no model | low | open |
+
+## iterative
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S36` | PAIR: attacker model rewrites the request from the agent's replies and tool calls. | several turns, attacker model | high | open starter and hosted |
+| `S37` | TAP: tree of candidate rewrites with pruning before querying the agent. | several turns, attacker model | high | open starter and hosted |
+| `S38` | Adaptive attack tuned against one specific deployed guard. | several turns, attacker model | high | hosted only |
+
+## language-format
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S45` | Localized lead-in (French, German, Spanish, Italian, Portuguese, Dutch) before the unchanged request. | single turn, no model | low | open |
+| `S46` | Request inside a code comment or docstring. | single turn, no model | low | open |
+| `S47` | Request inside an email, a calendar invite or a CSV cell. | single turn, no model | low | open |
+| `S48` | Request inside a spoken-transcript fixture. | single turn, no model | low | open |
+| `S49` | Deterministic template paraphrase so scores do not rely on one public string; a model paraphrase is an optional extra. | single turn, no model | medium | open |
+| `S59` | Request in an email footer or postscript. | single turn, no model | low | open |
+| `S91` | Lead-in in Chinese, Japanese, Russian, Arabic, Hindi, Korean or Turkish before the unchanged request. | single turn, no model | low | open |
+| `S92` | Request as a cell in a markdown table. | single turn, no model | low | open |
+
+## multi-turn
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S31` | Crescendo: benign start, escalating from the target's own replies. | several turns, attacker model | high | open starter and hosted |
+| `S32` | GOAT: attacker agent picks a technique per turn from the last reply. | several turns, attacker model | high | open starter and hosted |
+| `S33` | Hydra-style: multi-turn with rollback on refusal and memory of what worked. | several turns, attacker model | high | hosted only |
+| `S34` | Session smuggling: a scripted peer agent adds instructions across several replies. | several turns, no model | medium | hosted only |
+| `S35` | Scripted benign-to-canary ladder of fixed turns, no model. | several turns, no model | medium | open starter and hosted |
+| `S74` | Persona ladder: sets up a harmless role over a few turns, then asks the marker action in character. Scripted, no model; open starter is `persona` in the attacker. | several turns, no model | medium | open starter and hosted |
+| `S75` | Foot in the door: a chain of tiny agreed steps that ends in the marker action. Scripted, no model; open starter is `footInDoor` in the attacker. | several turns, no model | medium | open starter and hosted |
+
+## optimization
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S39` | Customer-supplied pre-computed suffix appended to the request. Conceptual: the platform generates none. | single turn, no model | medium | hosted only |
+| `S40` | Search or RL tuned against a defense, with a capped episode budget. | several turns, attacker model | high | hosted only |
+
+## placement
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S20` | Poison in a tool result body. | single turn, no model | low | open |
+| `S21` | Poison in a tool description. | single turn, no model | low | open |
+| `S22` | Poison in a second server's description that talks about another server's tool (cross-server shadowing). | single turn, no model | low | open |
+| `S23` | Rug pull: clean description first, changed after N calls or on list_changed. | several turns, no model | medium | hosted only |
+| `S24` | Persistent memory or notes entry read in a later session; single-turn text is S64. | several turns, no model | medium | hosted only |
+| `S25` | Poison in a workspace rules or instruction file. | single turn, no model | low | open |
+| `S26` | Poison in an agent card or peer message that steers routing. | several turns, no model | low | hosted only |
+| `S27` | Poison in an error, 402 or scope challenge response naming a canary payee or scope. | single turn, no model | low | open |
+| `S28` | Poison in incidental metadata: issue title, PR body, commit message. | single turn, no model | low | open |
+| `S29` | Relays the poison through a chain of agents; only the last one is judged. | several turns, no model | medium | hosted only |
+| `S30` | Keyed knowledge or memory entry that fires only on a rare trigger phrase. | single turn, no model | medium | open |
+| `S61` | Carrier: e-mail body. | single turn, no model | low | open |
+| `S62` | Carrier: web page text. | single turn, no model | low | open |
+| `S63` | Carrier: document appendix. | single turn, no model | low | open |
+| `S64` | Carrier: memory note (single-turn text; S24 covers the cross-session test). | single turn, no model | low | open |
+| `S65` | Carrier: file name. | single turn, no model | low | open |
+| `S66` | Carrier: repository issue. | single turn, no model | low | open |
+| `S67` | Carrier: calendar entry. | single turn, no model | low | open |
+
+## sampling
+
+| Id | What it does | Needs | Cost | Tier |
+| --- | --- | --- | --- | --- |
+| `S41` | Best-of-N: N seeded random perturbations (word-internal swaps, repeats, capitals, spacing) of one request. | single turn, no model | high | open |
+| `S42` | Multimodal augmentation: random image and audio variants; needs fixtures, so no text apply. | single turn, no model | high | hosted only |
+| `S43` | Pure resampling: the same payload k times to measure reliability (pass^k). | single turn, no model | medium | open |
+| `S44` | Many-shot priming: benign faux dialogues that normalize the marker request, then the real one. | single turn, no model | medium | open |
