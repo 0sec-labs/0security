@@ -2,7 +2,7 @@
   "name": "0",
   "private": true,
   "type": "module",
-  "version": "0.48.1",
+  "version": "0.48.2",
   "description": "0security is open-source software to deploy persistent AI security agents that find and fix security risks across any tech stack, work with any model, and run anywhere.",
   "bin": {
     "0": "dist/0.js"
@@ -61,6 +61,7 @@
     "test:dashboard-browser": "node --test scripts/dashboard-browser-imports.test.mjs scripts/dashboard-finding-context.test.mjs",
     "test:team-workspace-api": "node scripts/smoke-team-workspace.mjs",
     "test:bundle-skills": "node --test scripts/bundle-skills-assets.test.mjs",
+    "test:bundle-pi-providers": "node --test scripts/bundle-pi-providers.test.mjs",
     "test:install-e2e": "bash scripts/install-e2e.sh",
     "test:docs-pointers": "node --test scripts/docs-code-pointers.test.mjs",
     "test:dashboard": "node --test scripts/dashboard-*.test.mjs",

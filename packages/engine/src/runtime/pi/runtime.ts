@@ -429,7 +429,14 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   private async materialize(route: PiRoute): Promise<{ models: Models; model: Model<Api> }> {
     const models = await this.getModels();
     if (route.piProvider === "amazon-bedrock" && !models.getProvider("amazon-bedrock")) {
-      const { amazonBedrockProvider } = await import("@earendil-works/pi-ai/providers/amazon-bedrock");
+      // pi-ai loads the Bedrock implementation through a variable specifier that no bundler can follow, so the
+      // esbuild dist bundle and the `bun --compile` binary would both ship without it. This module's literal
+      // import() puts it in the bundle (a lazy chunk, loaded on the first Bedrock request).
+      const [{ amazonBedrockProvider }, { registerLazyBedrockProvider }] = await Promise.all([
+        import("@earendil-works/pi-ai/providers/amazon-bedrock"),
+        import("@earendil-works/pi-ai/lazy-bedrock-provider"),
+      ]);
+      registerLazyBedrockProvider();
       (models as unknown as { setProvider(p: unknown): void }).setProvider(amazonBedrockProvider());
     }
     const key = `${route.piProvider}|${route.api}|${route.baseUrl}|${route.model}`;
@@ -561,7 +568,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
         ...this.requestOptions,
         ...(bedrockChain ? (bedrockToken ? { apiKey: bedrockToken } : {}) : { apiKey }),
-        ...(bedrockChain ? { env: awsProviderEnv(this.env), ...(bedrockRegion(this.env) ? { region: bedrockRegion(this.env) } : {}) } : {}),
+        ...(bedrockChain ? { env: awsProviderEnv(this.env, this.route?.baseUrl), ...(bedrockRegion(this.env) ? { region: bedrockRegion(this.env) } : {}) } : {}),
         signal: call.signal,
         sessionId: this.conversationId,
         maxTokens: Math.min(model.maxTokens, completionTokenLimit(this.env, model.maxTokens), this.requestOptions.maxTokens ?? Number.POSITIVE_INFINITY),
@@ -706,8 +713,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 }
 
 /** AWS_* settings forwarded to pi's provider-scoped env so config.env wins over the process env. */
-function awsProviderEnv(env: Readonly<NodeJS.ProcessEnv>): Record<string, string> {
-  return Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && /^AWS_/.test(e[0])));
+function awsProviderEnv(env: Readonly<NodeJS.ProcessEnv>, baseUrl?: string): Record<string, string> {
+  const aws = Object.fromEntries(Object.entries(env).filter((e): e is [string, string] => e[1] !== undefined && /^AWS_/.test(e[0])));
+  // The SDK speaks HTTP/2 by default, which needs TLS. A plain-http endpoint (a local stub or an internal proxy) can only work over HTTP/1.1.
+  if (baseUrl && /^http:\/\//i.test(baseUrl) && aws["AWS_BEDROCK_FORCE_HTTP1"] === undefined) aws["AWS_BEDROCK_FORCE_HTTP1"] = "1";
+  return aws;
 }
 
 async function isRetryable(message: AssistantMessage): Promise<boolean> {

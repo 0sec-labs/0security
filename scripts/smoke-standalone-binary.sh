@@ -69,4 +69,6 @@ node scripts/smoke-extension-runtime.mjs "$BIN"
 node scripts/smoke-web-setup.mjs "$BIN"
 node scripts/smoke-folder-access.mjs "$BIN"
 node scripts/smoke-scan-autostart.mjs "$BIN"
+# Every pi-ai model route must load its provider module inside the artifact (Bedrock shipped without it in v0.48.x).
+node scripts/smoke-provider-routes.mjs "$BIN"
 echo "standalone smoke passed: $BIN"

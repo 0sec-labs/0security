@@ -17,6 +17,7 @@ import { PROVIDERS, isRemovedProviderId, providerStates } from "../state/provide
 import { createPreferredConsoleRuntime, saveAppliedAccessProgram, saveAppliedModelPreference } from "../state/model-preference.js";
 import { bedrockPriceLabel, buildFullModelCatalog } from "../state/model-catalog.js";
 import { discoverConnectionModels } from "../state/available-models.js";
+import { bedrockCredentialSources, classifyBedrockFailure } from "../state/bedrock-connection.js";
 import { ConnectionHealthMonitor, HEALTH_TIMEOUT_MS, connectionFingerprint, probeProviderKey, type ConnectionHealth, type HealthState } from "./connection-health.js";
 
 type ModelDiscoveryResult = Awaited<ReturnType<typeof discoverConnectionModels>>;
@@ -496,7 +497,7 @@ export class WebOperatorServices {
         id: info.id, label: info.id === "openai" ? "OpenAI / Custom AI Provider" : info.label, methods: info.methods.includes("api-key") && !PROVIDER_DEVICE_AUTH[info.id] ? info.methods.filter(method => method !== "oauth") : info.methods, configured,
         connectionIdentity,
         source,
-        diagnostics, accounts, configuration: info.id === "bedrock" ? { ...configs[info.id], region: bedrockRegion(env), model: env.ZERO_BEDROCK_MODEL ?? configs[info.id]?.model } : configs[info.id] ?? {}, auth: this.#authStatus(info.id, configured),
+        diagnostics, accounts, configuration: info.id === "bedrock" ? { ...configs[info.id], region: bedrockRegion(env), model: env.ZERO_BEDROCK_MODEL ?? configs[info.id]?.model, credentialSources: bedrockCredentialSources(env), selected: env.ZERO_SELECTED_PROVIDER === "bedrock" } : configs[info.id] ?? {}, auth: this.#authStatus(info.id, configured),
       };
     });
   }
@@ -619,6 +620,41 @@ export class WebOperatorServices {
     // Unknown (a gateway without a /models route, or an unusual catalog) cannot be verified this way; keep the key.
   }
 
+  /**
+   * One real, minimal Converse request through the same runtime a scan uses. It proves the credential chain, region,
+   * model ID and endpoint end to end, and says plainly when AWS could not be reached. No credential value is returned.
+   */
+  async #testBedrock() {
+    const env: Record<string, string> = { ...webRuntimeEnv(), AWS_MAX_ATTEMPTS: "1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" };
+    const region = bedrockRegion(env) ?? "us-east-1";
+    const sources = bedrockCredentialSources(env);
+    const base = { region, credentialSources: sources, endpoint: env.BEDROCK_BASE_URL ? new URL(env.BEDROCK_BASE_URL).origin : `https://bedrock-runtime.${region}.amazonaws.com` };
+    let runtime: NativeRuntime;
+    try {
+      runtime = createNativeApiRuntime({ type: "api", timeout: 20_000, provider: "bedrock", singleModel: true, env });
+    } catch (error) {
+      return { ok: false as const, ...base, model: env.ZERO_BEDROCK_MODEL ?? null, kind: "not_configured", message: publicMessage(error) };
+    }
+    const model = runtime.resolvedModel?.() ?? env.ZERO_BEDROCK_MODEL ?? null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+      const result = await runtime.executeNative("Reply with the single word ok.", [{ role: "user", content: [{ type: "text", text: "ok" }] }], [], undefined, controller.signal);
+      if (result.stopReason === "error" || result.error) {
+        const raw = publicMessage(result.error ?? "Request failed.");
+        const failure = controller.signal.aborted ? { kind: "unreachable" as const, summary: "Could not reach AWS: the request timed out after 25 seconds. No credential check happened." } : classifyBedrockFailure(raw);
+        return { ok: false as const, ...base, model, kind: failure.kind, message: failure.summary, detail: raw.slice(0, 500) };
+      }
+      return { ok: true as const, ...base, model, kind: "ok", message: "A real request to Amazon Bedrock succeeded." };
+    } catch (error) {
+      const raw = publicMessage(error);
+      const failure = classifyBedrockFailure(raw);
+      return { ok: false as const, ...base, model, kind: failure.kind, message: failure.summary, detail: raw.slice(0, 500) };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async #connections(input: unknown) {
     const body = object(input);
     const info = provider(body.providerId);
@@ -635,13 +671,15 @@ export class WebOperatorServices {
       } else throw new OperatorError(400, "unsupported_auth", "Use native ChatGPT browser sign-in.");
       return { providers: this.#providers() };
     }
-    if (info.id === "bedrock" && action !== "configure") throw new OperatorError(400, "host_credentials_only", "Bedrock uses the host AWS credential chain. Configure its region and model; no AWS secrets are accepted here.");
-    if (info.id === "bedrock" && Object.keys(body).some(key => !["providerId", "action", "region", "model", "baseUrl"].includes(key))) throw new OperatorError(400, "host_credentials_only", "Only Bedrock region, model and endpoint settings are accepted; credentials stay on the host.");
+    if (info.id === "bedrock" && action !== "configure" && action !== "test") throw new OperatorError(400, "host_credentials_only", "Bedrock uses the host AWS credential chain. Configure its region and model; no AWS secrets are accepted here.");
+    if (info.id === "bedrock" && Object.keys(body).some(key => !["providerId", "action", "region", "model", "baseUrl", "profile"].includes(key))) throw new OperatorError(400, "host_credentials_only", "Only Bedrock region, model, profile name and endpoint settings are accepted; credentials stay on the host.");
+    if (info.id === "bedrock" && action === "test") return { test: await this.#testBedrock() };
     if (action === "configure") {
       const config = validateConnectionConfig(info.id, {
         ...(body.baseUrl !== undefined ? { baseUrl: text(body.baseUrl, "API endpoint") } : {}),
         ...(body.model !== undefined ? { model: text(body.model, "deployment model", 256) } : {}),
         ...(body.region !== undefined ? { region: text(body.region, "AWS region", 64) } : {}),
+        ...(body.profile !== undefined ? { profile: text(body.profile, "AWS profile", 128) } : {}),
       });
       if (!Object.keys(config).length) throw new OperatorError(400, "empty_configuration", "Choose a supported connection configuration field to update.");
       saveConnectionConfig(info.id, { ...loadConnectionConfigs()[info.id], ...config });

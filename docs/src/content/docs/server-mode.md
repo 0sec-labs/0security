@@ -20,8 +20,8 @@ Pick a tag:
 ghcr.io/0sec-labs/0security:latest
 ghcr.io/0sec-labs/0security:<sha>
 ghcr.io/0sec-labs/0security:edge      # nightly build of the newest green main commit
-ghcr.io/0sec-labs/0security:v0.48.1   # releases only
-ghcr.io/0sec-labs/0security:0.48.1    # releases only, same image as v0.41.0
+ghcr.io/0sec-labs/0security:v0.48.2   # releases only
+ghcr.io/0sec-labs/0security:0.48.2    # releases only, same image as v0.41.0
 ghcr.io/0sec-labs/0security:0.48      # releases only, follows the latest 0.41.x
 ```
 
@@ -91,7 +91,7 @@ docker compose --profile proxy up -d
 Without Compose:
 
 ```bash
-docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.48.1
+docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.48.2
 ```
 
 Open the address and enter the access token. If you left `ZERO_ACCESS_TOKEN` empty, the first start generates one. It prints the token once in `docker compose logs zero` and stores it in `/data/.0/access-token` (mode 0600). If you configure [team accounts](#teams) with `ZERO_TEAM_CONFIG`, people sign in with those instead.
@@ -140,7 +140,7 @@ To restore, stop the container, extract the archive into the volume and start it
 
 ### Upgrade
 
-Set `ZERO_IMAGE_TAG=v0.48.1` in `.env`, or keep `latest`, then pull and recreate:
+Set `ZERO_IMAGE_TAG=v0.48.2` in `.env`, or keep `latest`, then pull and recreate:
 
 ```bash
 docker compose pull && docker compose up -d
@@ -174,7 +174,7 @@ The image includes the OpenSSH client. Settings or `0security computers add --ss
    docker run -d ... \
      -v "$PWD/zero_ed25519:/home/ubuntu/.ssh/id_ed25519:ro" \
      -v "$PWD/known_hosts:/home/ubuntu/.ssh/known_hosts:ro" \
-     ghcr.io/0sec-labs/0security:v0.48.1
+     ghcr.io/0sec-labs/0security:v0.48.2
    ```
 
 The container runs as uid 1000. On a Linux host, make the key readable by that user only:

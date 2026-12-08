@@ -29,12 +29,12 @@ Set `DO_NOT_TRACK=1` to stop every other automatic call, and limit the traffic t
 Clone the repository and start the console:
 
 ```bash
-git clone --depth 1 --branch v0.48.1 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
+git clone --depth 1 --branch v0.48.2 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
 cp .env.example .env
 docker compose up -d
 ```
 
-`--branch v0.48.1` checks out the release you are trialling; without it you get the tip of `main`. Edit `.env` before `docker compose up`, and set `ZERO_IMAGE_TAG=v0.48.1` in it so the image matches (see [Tags](/server-mode/#one-shot-prompts)). Set `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`, and uncomment the provider settings from the next section. Without a provider key the console starts but no scan can run. Open `http://127.0.0.1:48123` and enter the token. To reach the console from another machine, see [Server mode and Docker](/server-mode/#start-it).
+`--branch v0.48.2` checks out the release you are trialling; without it you get the tip of `main`. Edit `.env` before `docker compose up`, and set `ZERO_IMAGE_TAG=v0.48.2` in it so the image matches (see [Tags](/server-mode/#one-shot-prompts)). Set `ZERO_ACCESS_TOKEN` with `openssl rand -base64 32`, and uncomment the provider settings from the next section. Without a provider key the console starts but no scan can run. Open `http://127.0.0.1:48123` and enter the token. To reach the console from another machine, see [Server mode and Docker](/server-mode/#start-it).
 
 ## Start with Helm
 
@@ -56,7 +56,7 @@ kubectl port-forward svc/zero-zero 48123:80 -n zero
 
 The chart's default volume is 20Gi, which is below the 30 GB minimum, so the command sets `persistence.size`. Telemetry is on by default; add `DO_NOT_TRACK=1` under `extraEnv` to turn it off. For ingress, TLS and the other values, see [Run on Kubernetes with Helm](/self-hosting/#run-on-kubernetes-with-helm).
 
-If `docker compose pull` fails on Apple Silicon or another arm64 machine with `no matching manifest for linux/arm64/v8`, your image tag is amd64 only. The `v0.47.0` image is: its release workflow built `linux/amd64` alone. Pull the amd64 image, which runs under emulation: set `DOCKER_DEFAULT_PLATFORM=linux/amd64` in the shell, or run `docker pull --platform linux/amd64 ghcr.io/0sec-labs/0security:v0.48.1`. The nightly `edge` image lists both `linux/amd64` and `linux/arm64`, and the release workflow on `main` is set up to publish both for later releases; check any tag with `docker buildx imagetools inspect ghcr.io/0sec-labs/0security:edge`.
+If `docker compose pull` fails on Apple Silicon or another arm64 machine with `no matching manifest for linux/arm64/v8`, your image tag is amd64 only. The `v0.47.0` image is: its release workflow built `linux/amd64` alone. Pull the amd64 image, which runs under emulation: set `DOCKER_DEFAULT_PLATFORM=linux/amd64` in the shell, or run `docker pull --platform linux/amd64 ghcr.io/0sec-labs/0security:v0.48.2`. The nightly `edge` image lists both `linux/amd64` and `linux/arm64`, and the release workflow on `main` is set up to publish both for later releases; check any tag with `docker buildx imagetools inspect ghcr.io/0sec-labs/0security:edge`.
 
 ## Connect an OpenAI-compatible endpoint
 

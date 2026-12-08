@@ -57,6 +57,7 @@ export const GROUPS = {
     "pnpm test:team-workspace-api",
     "pnpm test:runtime-lock",
     "pnpm test:bundle-skills",
+    "pnpm test:bundle-pi-providers",
     "pnpm test:public-source-export",
     "pnpm test:dev-engine",
     "node --test scripts/cli-process-smoke.test.mjs",
