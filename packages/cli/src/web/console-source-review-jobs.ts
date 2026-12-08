@@ -1,6 +1,7 @@
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
+import { tagCustomFindings } from "../scan-rules.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import { EmptyRemoteSourceDiff, attachedSelectionKey, prepareConsoleSourceReview, validateSourceReviewInput } from "./console-source-review.js";
@@ -115,7 +116,9 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const cancelled = signal.aborted;
     const files = prepared.source.files.map(file => file.path);
     const covered = !cancelled && !result.error && cost > 0 && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
-    const findings = covered ? result.findings : [];
+    const customLeads = prepared.prepass?.leads.filter(lead => lead.custom).map(lead =>
+      ({ ruleId: lead.rule, path: lead.path, startLine: lead.line }));
+    const findings = covered ? tagCustomFindings(result.findings, customLeads) : [];
     const completedAt = host.now().toISOString();
     const terminal: Terminal = { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: cost },
       cancelled, timedOut: result.timedOut === true, budgetExhausted: result.budgetExhausted === true,
@@ -144,6 +147,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
         db.createScan({ target, depth: "default", format: "json", runtime: "api" }, claim.runId);
         for (const finding of findings) db.saveFinding(claim.runId, finding);
         db.completeScan(claim.runId, { source: "pi-committed-batch", folder: prepared.workspacePath, receipt, sourceReviewTerminal: terminal,
+          customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id),
           originalReport: { ...report, findings: [] } });
       });
     } finally { db.close(); }

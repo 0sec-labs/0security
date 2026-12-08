@@ -35,7 +35,7 @@ const requestSchema = z.object({
   scannerLeads: z.object({
     tools: z.array(z.string().refine(id => SCANNERS.some(scanner => scanner.id === id))).min(1).max(SCANNERS.length),
     leads: z.array(z.object({ path: z.string().max(256), line: z.number().int().positive(),
-      rule: z.string().min(1).max(120) }).strict()).max(60),
+      rule: z.string().min(1).max(120), custom: z.literal(true).optional() }).strict()).max(60),
   }).strict().optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),

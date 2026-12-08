@@ -5,14 +5,14 @@ import { parseScannerList, type PrePassLeads } from "@0/engine/shared";
 import { runPrePass } from "./prepass.js";
 import type { PinnedScanSource } from "./scan-pinned-source.js";
 
-export interface PinnedPrepassLead { path: string; line: number; rule: string }
+export interface PinnedPrepassLead { path: string; line: number; rule: string; custom?: true }
 
 export function scopedPrepassLeads(source: PinnedScanSource, prepass?: PrePassLeads): PinnedPrepassLead[] {
   const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
   return (prepass?.leads ?? []).flatMap(lead => {
     const { path, startLine, ruleId } = lead;
     if (!path || startLine === undefined || !Number.isSafeInteger(startLine) || startLine < 1 || startLine > (lines.get(path) ?? 0)) return [];
-    return [{ path, line: startLine, rule: ruleId.slice(0, 120) }];
+    return [{ path, line: startLine, rule: ruleId.slice(0, 120), ...(lead.ruleSource === "custom" ? { custom: true as const } : {}) }];
   }).slice(0, 60);
 }
 

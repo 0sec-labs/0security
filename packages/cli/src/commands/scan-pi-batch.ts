@@ -26,7 +26,6 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
     || options.coverageRounds !== undefined || options.retries !== undefined
-    || ((options.computer || options.engineUrl) && (options.scanner?.length || options.rules?.length))
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
@@ -172,7 +171,10 @@ export function pinnedBatchRunner(
       Promise<{ outcome: BatchOutcome; pass?: PassResult } | undefined> {
       if (ordinaryStarted) return;
       if (unresolved) return blocked("An earlier committed-source reservation is unresolved.");
-      if ((!prePass || setup.scan.gitBase || !(ctx.options.computer || ctx.options.engineUrl)) && files.length === fileCount) {
+      const localScanner = Boolean(!ctx.remoteOnly && (ctx.options.scanner?.length || ctx.options.rules?.length));
+      const scannerReady = localScanner ? Boolean(ctx.prePass || ctx.options.prepass === "off")
+        : Boolean(!prePass || setup.scan.gitBase || !(ctx.options.computer || ctx.options.engineUrl));
+      if (scannerReady && files.length === fileCount) {
         let done!: () => void;
         const preflight = new Promise<void>(resolve => { done = resolve; });
         checking.add(preflight);

@@ -1044,7 +1044,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (prePass && scope) {
       const inScope = new Set(scope);
       const leads = prePass.leads.filter(lead => lead.path !== undefined && inScope.has(lead.path));
-      prePass = leads.length ? { ...prePass, leads, total: leads.length } : undefined;
+      prePass = leads.length || options.scanner?.length || options.rules?.length ? { ...prePass, leads, total: leads.length } : undefined;
     }
     if (prePass) deps.err(`${prePass.tools.join(", ")} pre-pass: ${prePass.total} lead${prePass.total === 1 ? "" : "s"} for the scan to check`);
     const scopeFiles = pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check")) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
