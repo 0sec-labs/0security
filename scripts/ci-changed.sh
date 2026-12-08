@@ -53,7 +53,7 @@ while IFS= read -r f; do
     packages/engine/src/sandbox/*|packages/engine/src/plugins/extensions/*|scripts/ci-netns-live.sh) netns=true ;;
   esac
   case "$f" in
-    packages/engine/src/sandbox/windows.ts|packages/engine/src/sandbox/backend.ts|packages/engine/src/sandbox/policy.ts|packages/engine/src/plugins/extensions/__tests__/windows-sandbox.test.ts|packages/engine/src/sandbox/__tests__/*) windows=true ;;
+    packages/engine/src/sandbox/windows.ts|packages/engine/src/sandbox/backend.ts|packages/engine/src/sandbox/policy.ts|packages/engine/src/plugins/extensions/__tests__/windows-sandbox.test.ts|packages/engine/src/plugins/extensions/__tests__/sandbox.test.ts|packages/cli/src/web/github-webhook.test.ts|packages/engine/src/sandbox/__tests__/*) windows=true ;;
   esac
   case "$f" in
     package.json|packages/*/package.json|pnpm-lock.yaml|pnpm-workspace.yaml) deps=true ;;

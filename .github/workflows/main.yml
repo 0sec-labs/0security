@@ -614,8 +614,42 @@ jobs:
           node-version: 24
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Root build's tsbuildinfo cleanup runs on Windows
+        shell: bash
+        # Same command as the first stage of the root build script (it used POSIX rm -f).
+        run: node -e "const s=require('./package.json').scripts.build.split(' && ')[0]; if(/\brm\b/.test(s)) process.exit(1)" && pnpm -r exec node -e "require('node:fs').rmSync('tsconfig.tsbuildinfo',{force:true})"
       - name: Run the Windows sandbox unit tests
         run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/windows-sandbox.test.ts
+        env:
+          ZERO_CHATGPT_ACCESS_TOKEN: ""
+          ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+          ZERO_CHATGPT_ACCOUNT_ID: ""
+          ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+          OPENAI_API_KEY: ""
+          OPENROUTER_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          QWEN_API_KEY: ""
+          DEEPSEEK_API_KEY: ""
+          AZURE_OPENAI_API_KEY: ""
+          KIMI_API_KEY: ""
+      - name: Run the portable sandbox unit tests
+        run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/sandbox.test.ts
+        env:
+          ZERO_CHATGPT_ACCESS_TOKEN: ""
+          ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+          ZERO_CHATGPT_ACCOUNT_ID: ""
+          ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+          OPENAI_API_KEY: ""
+          OPENROUTER_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          QWEN_API_KEY: ""
+          DEEPSEEK_API_KEY: ""
+          AZURE_OPENAI_API_KEY: ""
+          KIMI_API_KEY: ""
+      - name: Build the engine for the CLI tests
+        run: pnpm --filter @0/engine build
+      - name: Run the GitHub webhook tests
+        run: pnpm --filter @0/cli exec vitest run src/web/github-webhook.test.ts
         env:
           ZERO_CHATGPT_ACCESS_TOKEN: ""
           ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
