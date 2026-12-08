@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- Foxguard's `java/no-sql-injection` reports SQL text built by concatenation, `String.format`/`formatted`/`concat` or a `StringBuilder` and passed to Spring `JdbcTemplate` / `NamedParameterJdbcTemplate` (`query`, `queryForList`, `queryForObject`, `queryForMap`, `queryForRowSet`, `update`, `batchUpdate`, `execute`), to JPA `createQuery`/`createNativeQuery`, or to JDBC `executeQuery`/`executeUpdate`/`addBatch`/`prepareStatement`/`prepareCall`, also when the text is assembled in a local of the same method first (for example an `ORDER BY` column from a parameter). Only the SQL argument is checked: values bound to `?` placeholders, `ALL_CAPS` constants and numeric, boolean, date and UUID values do not fire. `java/taint-sql-injection` no longer reports a project method named `execute` (for example `commandExecutionService.execute(dir, command)`) as SQL injection: SQL-text sinks look only at their first argument, and `execute` on a receiver declared with a non-SQL type, or an unqualified `execute` in a file that declares its own, is not a JDBC call.
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed
