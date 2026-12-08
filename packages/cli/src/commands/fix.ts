@@ -1,3 +1,5 @@
+import { proposePiFix, solePiFixSource, supportsPiSourceFix } from "./fix-pi.js";
+import { workspaceGitEnv } from "../workspace-git-env.js";
 import { metricPullRequest } from "../metric-pr.js";
 /**
  * `0 fix <finding>`: a thread that follows the `fix-finding` skill in an isolated git work tree, then a pull request.
@@ -6,14 +8,14 @@ import { metricPullRequest } from "../metric-pr.js";
  * checks you name, commits on a branch of its own and opens or updates one pull request, a draft when a check
  * fails. It never pushes to the default branch and never merges; a person reviews and merges.
  */
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { Option, type Command } from "commander";
-import { assertSmolvmLinuxReady, bumpJavaDependency, parseDependencyFinding, smolvmLinuxConfigFromEnv, untrustedGitActionConfig, untrustedGitEnv } from "@0/engine";
+import { assertSmolvmLinuxReady, bumpJavaDependency, parseDependencyFinding, realpathLoose, smolvmLinuxConfigFromEnv, untrustedGitActionConfig, untrustedGitEnv } from "@0/engine";
 import { fixPrompt, type FixPolicy, type FixPromptFinding, type RootCause } from "@0/engine/shared";
 import { loadPolicyBundle } from "../policy-bundle/index.js";
 import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type LoadedFixPolicy } from "./fix-policy.js";
@@ -45,12 +47,14 @@ export const BRANCH_PREFIX = "0/fix-";
 export interface CheckResult { command: string; code: number; output: string; /** Set when the command ran in a container: "<image>, network off". */ sandbox?: string }
 export interface FindingToFix extends FixPromptFinding {
   fingerprint: string;
+  scanTarget?: string;
   /** Where the finding is stored and which scan it belongs to; variants found after the fix are stored there. Absent: no variant hunt. */
   dbPath?: string; scanId?: string; rootCause?: RootCause; variantOf?: string;
 }
 
 export interface FixDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "startConsole"> {
   out(text: string): void;
+  proposePiFix?: typeof proposePiFix;
   git(cwd: string, args: string[]): Promise<string>;
   gh(cwd: string, args: string[], input?: string): Promise<string>;
   /** Run one check command in the work tree through the shell, or in a container with `sandbox`. Never throws on a failing command. */
@@ -68,6 +72,44 @@ export interface FixDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "star
   variants?: VariantStore;
 }
 
+function recordedScanPath(target: string | undefined, repo: string, tree: string): { path: string; directory: boolean } | undefined {
+  if (!target || !isAbsolute(target)) return undefined;
+  const outsideRepo = (path: string) => isAbsolute(path) || path.split(sep)[0] === "..";
+  try {
+    const root = realpathSync(repo);
+    let path = relative(root, target);
+    if (outsideRepo(path)) {
+      if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) return undefined;
+      path = relative(root, realpathLoose(target));
+      if (outsideRepo(path)) return undefined;
+    }
+    // The operator's checkout can be on a different branch from the fix base.
+    // Resolve the saved location within the worktree that will receive the edit.
+    const file = resolve(realpathSync(tree), path);
+    const location = lstatSync(file);
+    if (realpathSync(file) !== file || (!location.isDirectory() && !location.isFile())) return undefined;
+    return { path: path.split(sep).join("/"), directory: location.isDirectory() };
+  } catch {
+    return undefined;
+  }
+}
+
+async function scanRelativeFixSource(finding: FindingToFix, repo: string, tree: string, git: FixDeps["git"]) {
+  if (!finding.path || isAbsolute(finding.path) || !supportsPiSourceFix(finding)) return;
+  const scanPath = recordedScanPath(finding.scanTarget, repo, tree);
+  if (!scanPath?.directory || !scanPath.path) return;
+  const path = `${scanPath.path}/${finding.path}`;
+  if (!supportsPiSourceFix({ ...finding, path })) return;
+  const head = (await git(tree, ["rev-parse", "--verify", "HEAD"])).trim();
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)) return;
+  const lookup = (literalPath: string) => git(tree, ["--literal-pathspecs", "ls-tree", "-z", head, "--", literalPath]);
+  // Existing repository-relative citations take precedence over older scan-relative paths.
+  if (await lookup(finding.path)) return;
+  const entry = await lookup(path);
+  const blob = /^100(?:644|755) blob [a-f0-9]{40,64}\t/.exec(entry);
+  if (blob && entry.slice(blob[0].length) === `${path}\0`) return { path, head };
+}
+
 function resolveRow(rows: Array<Record<string, unknown>>, id: string): Record<string, unknown> {
   try {
     const row = resolveFindingId(rows as Array<{ id: string } & Record<string, unknown>>, id);
@@ -76,19 +118,25 @@ function resolveRow(rows: Array<Record<string, unknown>>, id: string): Record<st
   throw new UsageError(`Finding '${id}' not found.`);
 }
 
+const readWorkspaceGitConfig = (args: string[]): string => execFileSync("git", args, {
+  encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
+  env: { ...workspaceGitEnv(), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
+});
+
 const defaults: FixDeps = {
+  proposePiFix,
   open: defaultScanDeps.open, err: defaultScanDeps.err, sleep: defaultScanDeps.sleep, startConsole: defaultScanDeps.startConsole,
   out: text => process.stdout.write(`${text}\n`),
-  async git(cwd, args) { return (await exec("git", ["-C", cwd, ...untrustedGitActionConfig(cwd), ...args], { maxBuffer: 32 * 1024 * 1024 })).stdout; },
+  async git(cwd, args) { return (await exec("git", ["-C", cwd, ...untrustedGitActionConfig(cwd, readWorkspaceGitConfig), ...args], { env: workspaceGitEnv(), maxBuffer: 32 * 1024 * 1024 })).stdout; },
   async gh(cwd, args, input) {
-    const running = exec("gh", args, { cwd, env: untrustedGitEnv(cwd), maxBuffer: 32 * 1024 * 1024 });
+    const running = exec("gh", args, { cwd, env: untrustedGitEnv(cwd, workspaceGitEnv(), readWorkspaceGitConfig), maxBuffer: 32 * 1024 * 1024 });
     running.child.stdin?.end(input ?? "");
     return (await running).stdout;
   },
   async check(cwd, command, sandbox) {
     if (sandbox) return runInSandbox(cwd, command, sandbox);
     try {
-      const { stdout, stderr } = await exec("/bin/sh", ["-c", command], { cwd, timeout: CHECK_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
+      const { stdout, stderr } = await exec("/bin/sh", ["-c", command], { cwd, env: workspaceGitEnv(), timeout: CHECK_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 });
       return { command, code: 0, output: `${stdout}${stderr}` };
     } catch (error) {
       const failure = error as { code?: number | string; stdout?: string; stderr?: string; killed?: boolean };
@@ -100,11 +148,13 @@ const defaults: FixDeps = {
     try {
       const row = resolveRow(db.listFindings({ limit: 5000 }) as unknown as Array<Record<string, unknown>>, id);
       const annotation = db.getFindingReviewFields(String(row.id)).reviewAnnotation;
+      const scanTarget = typeof row.scanId === "string" ? db.getScan(row.scanId)?.target : undefined;
       return {
         id: String(row.id), title: String(row.title), severity: String(row.severity), category: String(row.category),
         tool: typeof row.tool === "string" ? row.tool : null, description: String(row.description ?? ""),
         fingerprint: String(row.fingerprint ?? row.id),
         dbPath: resolveOsecDbPath(dbPath), scanId: String(row.scanId),
+        ...(typeof scanTarget === "string" ? { scanTarget } : {}),
         ...(db.getFindingRootCause(String(row.id)) ? { rootCause: db.getFindingRootCause(String(row.id)) } : {}),
         ...(typeof row.variantOf === "string" && row.variantOf ? { variantOf: row.variantOf } : {}),
         ...(annotation ? { path: annotation.path, startLine: annotation.startLine, ...(annotation.endLine ? { endLine: annotation.endLine } : {}) } : {}),
@@ -240,11 +290,12 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 
 export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string;
+  pi?: boolean; provider?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
 
 export interface FixOutcome {
-  finding: string; branch: string; changed: boolean; committed: boolean; checks: CheckResult[]; verified: boolean;
+  finding: string; branch: string; commit?: string; cancelled?: true; costUnknown?: true; proposalError?: string; changed: boolean; committed: boolean; checks: CheckResult[]; verified: boolean;
   /** Set when the model provider refused the request: nothing was reviewed or changed, and that is not a clean result. */
   refusal?: ProviderRefusalRecord;
   /** The variant hunt that followed the fix: sites recorded, and the earlier variants checked again in the fixed tree. */
@@ -260,6 +311,7 @@ export function fixMetric(outcome: FixOutcome | undefined, options: Pick<FixOpti
   return {
     ...(metricPullRequest(outcome?.pullRequest?.url) ?? {}),
     at: new Date(startedAt).toISOString(), command: "fix", model: scanModelLabel(options), budgetUsd: Number(options.budget), costUsd: outcome?.costUsd ?? null,
+    ...(outcome?.costUnknown ? { costUnknown: true as const } : {}),
     durationSeconds: Math.max(0, Math.round((endedAt - startedAt) / 1000)), findingsAttempted: 1, findingsProposed: outcome?.committed ? 1 : 0, checksPassed: outcome?.committed && outcome.verified ? 1 : 0,
     tokens: outcome?.tokens ?? null, status, findingIds: outcome ? [outcome.finding] : [],
   };
@@ -302,6 +354,16 @@ export function sandboxSpec(options: FixOptions, env: NodeJS.ProcessEnv = proces
   return { image, network: Boolean(options.sandboxNetwork) };
 }
 
+export class PiFixExecutionError extends Error {
+  constructor(
+    cause: unknown,
+    readonly accounting: Pick<FixOutcome, "costUsd" | "tokens" | "costUnknown">,
+    readonly committedFix?: FixOutcome,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+  }
+}
+
 export async function runFix(id: string, options: FixOptions, deps: FixDeps): Promise<FixOutcome | undefined> {
   const started = Date.now();
   try {
@@ -310,7 +372,15 @@ export async function runFix(id: string, options: FixOptions, deps: FixDeps): Pr
     return outcome;
   } catch (error) {
     // A usage error is a mistyped command, not a run.
-    if (!(error instanceof UsageError)) deps.metrics?.(fixMetric(undefined, options, started, Date.now()));
+    if (!(error instanceof UsageError)) {
+      const metric = fixMetric(undefined, options, started, Date.now());
+      if (error instanceof PiFixExecutionError) {
+        metric.costUsd = error.accounting.costUsd ?? null;
+        if (error.accounting.tokens !== undefined) metric.tokens = error.accounting.tokens;
+        if (error.accounting.costUnknown) metric.costUnknown = true;
+      }
+      deps.metrics?.(metric);
+    }
     throw error;
   }
 }
@@ -324,6 +394,9 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
   let committedBranch = false;
   let cache: string | undefined;
   let fixClient: ConsoleClient | undefined;
+  let setupTree: string | undefined;
+  let proposal: Awaited<ReturnType<typeof proposePiFix>> | undefined;
+  let committedFix: FixOutcome | undefined;
   try {
     try { options = applySandboxProfile(options); } catch (error) { throw new UsageError((error as Error).message); }
     const budget = Number(options.budget);
@@ -335,12 +408,19 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     // Fail closed before any model spend: a missing KVM or a wrong image digest never falls back to the host.
     if (sandbox?.backend === "smolvm") await assertSmolvmLinuxReady(smolvmLinuxConfigFromEnv());
     if (options.computer || options.engineUrl) throw new UsageError("0security fix edits files on this machine; run it against the local console.");
-    const finding = deps.loadFinding(id, options.dbPath);
+    const requirePi = options.pi || Boolean(options.provider || options.sourceFile || options.includeFile?.length);
+    const storedFinding = deps.loadFinding(id, options.dbPath);
+    if (options.sourceFile && storedFinding.path) throw new UsageError("--source-file is for findings without a recorded source path.");
+    let finding = options.sourceFile ? { ...storedFinding, path: options.sourceFile } : storedFinding;
     const remember = async (outcome: FixOutcome): Promise<void> => {
       try { await deps.record?.({ repo, fingerprint: finding.fingerprint, outcome }); } catch (error) { deps.err(`warning: could not record this fix for export-fixes (${error instanceof Error ? error.message.split("\n")[0]!.slice(0, 120) : "unknown error"})`); }
     };
     try { repo = (await deps.git(resolve(options.repo ?? process.cwd()), ["rev-parse", "--show-toplevel"])).trim(); }
     catch { throw new UsageError("Run this inside the git repository the finding is in, or pass --repo."); }
+    if (finding.path && isAbsolute(finding.path)) {
+      const path = relative(repo, finding.path);
+      if (!isAbsolute(path) && !path.split(sep).includes("..") && path) finding = { ...finding, path: path.split(sep).join("/") };
+    }
     if (options.sandboxMavenSettings) validateMavenSettingsFile(options.sandboxMavenSettings, repo);
     // Resolve the target and require credentials before starting work or pushing a fix.
     const host = options.pr ? await selectFixHost({ host: options.host, bitbucketUrl: options.bitbucketUrl, run: (args, input) => deps.gh(tree || repo, args, input), git: args => deps.git(tree || repo, args) }) : undefined;
@@ -364,12 +444,42 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const branch = fixBranchName(finding.fingerprint, prefix);
     if (branch === base.name || !branch.startsWith(prefix)) throw new Error("Refusing to work on the base branch.");
 
+    const trackingRef = `refs/remotes/origin/${branch}`;
+    const trackingRefs = options.pr
+      ? await deps.git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", "--", trackingRef]) : "";
+    const expectedRemoteHead = trackingRefs.split("\n")
+      .find(row => row.startsWith(trackingRef + " "))?.slice(trackingRef.length + 1).trim() ?? "";
+
     temp = deps.makeTemp();
     tree = join(temp, "tree");
     const branchExisted = await deps.git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
     await deps.git(repo, ["worktree", "add", "--quiet", "-B", branch, tree, base.ref]);
     madeBranch = { repo, branch, existed: branchExisted };
     deps.err(`fixing ${finding.title} on branch ${branch} (isolated work tree, base ${base.name})`);
+
+    let inferredSource: Awaited<ReturnType<typeof solePiFixSource>>;
+    let usedScanFile = false;
+    if (requirePi || deps.proposePiFix) {
+      inferredSource = await scanRelativeFixSource(finding, repo, tree, deps.git);
+      if (inferredSource) {
+        finding = { ...finding, path: inferredSource.path };
+        deps.err("resolved the finding path inside its recorded scan directory");
+      }
+    }
+    if (!finding.path && finding.startLine === undefined && finding.endLine === undefined && (requirePi || deps.proposePiFix)) {
+      const scanPath = recordedScanPath(finding.scanTarget, repo, tree);
+      if (scanPath?.directory) {
+        inferredSource = await solePiFixSource(tree, deps.git, scanPath.path).catch(() => undefined);
+        if (inferredSource) {
+          finding = { ...finding, path: inferredSource.path };
+          deps.err("using the sole eligible committed source file from the finding’s scan directory");
+        }
+      } else if (scanPath && supportsPiSourceFix({ ...finding, path: scanPath.path })) {
+        finding = { ...finding, path: scanPath.path };
+        usedScanFile = true;
+        deps.err("using the source file recorded as the finding’s scan target");
+      }
+    }
 
     const policy = options.centralFixPolicy ? options.centralFixPolicy(loaded?.policy) : loaded?.policy;
     if (loaded) {
@@ -382,11 +492,20 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const outcomeBase = { finding: finding.id, branch };
     // A Maven or Gradle dependency finding with a fixed version is a version edit: make it directly, with no model call, and
     // leave the cases it cannot decide (a parent or BOM outside the repository, a variable, a range) to the model.
-    const direct = directJavaBump(tree, finding);
+    const direct = inferredSource || usedScanFile || options.sourceFile || options.includeFile?.length
+      ? { applied: false as const, reason: undefined } : directJavaBump(tree, finding);
     let thread: ThreadOutcome;
     if (direct.applied) {
       deps.err(direct.log);
       thread = { costUsd: 0, tokens: 0, reply: direct.summary, failed: false, timedOut: false, budgetExhausted: false };
+    } else if (requirePi || (deps.proposePiFix && supportsPiSourceFix(finding))) {
+      deps.err("requesting a bounded Pi source edit");
+      proposal = await (deps.proposePiFix ?? proposePiFix)({
+        folder: tree, finding, ...scanModelField(options), provider: options.provider, budget,
+        timeoutMs: Number(options.timeout) * 1000, git: deps.git, signal: options.signal, policy,
+        includeFile: options.includeFile, expectedHead: inferredSource?.head,
+      });
+      thread = proposal;
     } else {
       if (direct.reason) deps.err(`not changed directly (${direct.reason}); asking the model`);
       const { client, stop } = await connect(options, deps);
@@ -395,15 +514,32 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       thread = await runThread(client, deps, tree, finding, options, budget, policy, Boolean(sandbox));
     }
     const status = (await deps.git(tree, ["status", "--porcelain", "--untracked-files=all"])).trim();
-    const common = { ...outcomeBase, ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}), ...(threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}) };
-    if (!status) {
+    const common = { ...outcomeBase, ...(options.signal?.aborted ? { cancelled: true as const } : {}), ...(proposal?.costUnknown ? { costUnknown: true as const } : {}), ...(thread.id ? { threadId: thread.id } : {}), ...(thread.costUsd !== undefined ? { costUsd: thread.costUsd } : {}), ...(thread.tokens !== undefined ? { tokens: thread.tokens } : {}), ...(thread.budgetExhausted ? { budgetExhausted: true } : {}), ...(thread.timedOut ? { timedOut: true } : {}), ...(thread.reply ? { summary: thread.reply } : {}), ...(threadRefusal(thread.error) ? { refusal: threadRefusal(thread.error)! } : {}) };
+    if (!status || proposal?.failed || options.signal?.aborted) {
       deps.err(threadErrorText(thread.error) ?? "The thread made no change; no pull request was opened.");
-      const advisory = thread.failed || thread.timedOut || thread.budgetExhausted || !isJavaDependencyFinding(finding) ? undefined : javaAdvisoryNote(finding, direct.applied ? "" : direct.reason);
-      const unchanged: FixOutcome = { ...common, changed: false, committed: false, checks: [], verified: false, ...(advisory ? { advisory } : {}) };
+      const advisory = thread.failed || thread.timedOut || thread.budgetExhausted || !isJavaDependencyFinding(finding) ? undefined : javaAdvisoryNote(finding, direct.applied ? "" : (direct.reason ?? ""));
+      const unchanged: FixOutcome = { ...common, changed: false, committed: false, checks: [], verified: false, ...(advisory ? { advisory } : {}), ...(proposal?.error ? { proposalError: proposal.error } : {}) };
       await remember(unchanged);
       return unchanged;
     }
 
+    const readBoundedPatch = async () => {
+      const allowed = new Set([finding.path!, ...(options.includeFile ?? [])]);
+      const entries = (await deps.git(tree, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"]))
+        .split("\0").filter(Boolean);
+      if (!entries.includes(` M ${finding.path}`) || entries.some(entry => !entry.startsWith(" M ") || !allowed.has(entry.slice(3)))) {
+        throw new Error("The disposable worktree contains changes outside the approved Pi fix scope.");
+      }
+      return {
+        paths: entries.map(entry => entry.slice(3)),
+        head: (await deps.git(tree, ["rev-parse", "HEAD"])).trim(),
+        patch: await deps.git(tree, ["diff", "--binary", "--no-ext-diff", "--no-textconv", "--"]),
+      };
+    };
+    const proposedPatch = proposal ? await readBoundedPatch() : undefined;
+    if (proposal?.sourceHead && proposedPatch?.head !== proposal.sourceHead) {
+      throw new Error("The disposable worktree no longer matches the Git base reviewed by Pi.");
+    }
     const checks: CheckResult[] = [];
     let sandboxNotes: SandboxNotes | undefined;
     if (sandbox && options.sandboxSetup?.length) {
@@ -412,10 +548,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       const online = { ...sandbox, network: true, cache, ...(options.sandboxMavenSettings ? { mavenSettingsFile: options.sandboxMavenSettings } : {}) };
       const offline = { ...sandbox, network: false, cache };
       sandboxNotes = { setup: true, pinned: isPinnedImage(sandbox.image) };
+      if (proposedPatch) {
+        setupTree = join(temp, "setup");
+        await deps.git(repo, ["worktree", "add", "--quiet", "--detach", setupTree, proposedPatch.head]);
+      }
       let ready = true;
       for (const command of options.sandboxSetup) {
         deps.err(`setup in a sandbox (${sandboxLabel(online)}): ${command}`);
-        const result = await deps.check(tree, command, online);
+        const result = await deps.check(setupTree ?? tree, command, online);
         if (result.code !== 0) { checks.push({ ...result, command: `setup: ${command}` }); ready = false; break; }
       }
       if (ready) {
@@ -431,16 +571,44 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     }
     const verified = checks.every(check => check.code === 0) && !thread.failed;
 
-    await deps.git(tree, ["add", "-A"]);
+    if (proposedPatch && checks.length) {
+      const checkedPatch = await readBoundedPatch();
+      if (checkedPatch.head !== proposedPatch.head || checkedPatch.patch !== proposedPatch.patch) {
+        throw new Error("Checks changed the approved Pi fix. No commit was created.");
+      }
+    }
+    await deps.git(tree, proposedPatch ? ["--literal-pathspecs", "add", "--", ...proposedPatch.paths] : ["add", "-A"]);
     // A clean machine or an Actions runner has no git identity; use a neutral one rather than fail the commit.
     const configured = (await deps.git(tree, ["config", "user.email"]).catch(() => "")).trim();
     const identity = configured ? [] : ["-c", "user.name=0", "-c", "user.email=noreply@0.security"];
-    await deps.git(tree, [...identity, "commit", "--quiet", "-m", `${commitSubject(named, conventions)}\n\nFinding ${finding.id}`]);
+    if (proposedPatch) {
+      const currentBranch = (await deps.git(tree, ["symbolic-ref", "HEAD"])).trim();
+      const stagedHead = (await deps.git(tree, ["rev-parse", "HEAD"])).trim();
+      const stagedPatch = await deps.git(tree, ["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--"]);
+      if (currentBranch !== `refs/heads/${branch}` || stagedHead !== proposedPatch.head || stagedPatch !== proposedPatch.patch) {
+        throw new Error("The staged change differs from the approved Pi fix. No commit was created.");
+      }
+    }
+    options.signal?.throwIfAborted();
+    await deps.git(tree, [...identity, ...(proposedPatch ? ["-c", "core.hooksPath=/dev/null"] : []), "commit", "--quiet", "-m", `${commitSubject(named, conventions)}\n\nFinding ${finding.id}`]);
+    let verifiedCommit: string | undefined;
+    if (proposedPatch) {
+      const [commit, parent, extraParent] = (await deps.git(tree, ["rev-list", "--parents", "-n", "1", "HEAD"])).trim().split(" ");
+      const branchHead = (await deps.git(tree, ["rev-parse", "--verify", `refs/heads/${branch}`])).trim();
+      if (!commit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) || branchHead !== commit || extraParent || parent !== proposedPatch.head) {
+        throw new Error("The Pi fix commit does not have the approved base and branch. No pull request was opened.");
+      }
+      const committedPatch = await deps.git(tree, ["diff", "--binary", "--no-ext-diff", "--no-textconv", parent, commit, "--"]);
+      if (committedPatch !== proposedPatch.patch) {
+        throw new Error("The committed change differs from the approved Pi fix. No pull request was opened.");
+      }
+      verifiedCommit = commit;
+    }
     committedBranch = true;
-    const outcome: FixOutcome = { ...common, changed: true, committed: true, checks, verified };
+    const outcome: FixOutcome = { ...common, changed: true, committed: true, checks, verified, ...(verifiedCommit ? { commit: verifiedCommit } : {}) };
     // The fix is the other trigger for a variant hunt: the tree now holds the fix, so a site that still has the bug stands out.
     const followUp = async (done: FixOutcome): Promise<FixOutcome> => {
-      if (!deps.variants || options.variants === false || !finding.dbPath || !finding.scanId || finding.variantOf) return done;
+      if (proposal || !deps.variants || options.variants === false || !finding.dbPath || !finding.scanId || finding.variantOf) return done;
       const parent: VariantParent = {
         id: finding.id, dbPath: finding.dbPath, scanId: finding.scanId, title: finding.title, category: finding.category, severity: finding.severity, description: finding.description,
         ...(finding.path ? { path: finding.path } : {}), ...(finding.startLine ? { startLine: finding.startLine } : {}), ...(finding.endLine ? { endLine: finding.endLine } : {}), ...(finding.rootCause ? { rootCause: finding.rootCause } : {}),
@@ -497,7 +665,16 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     // Past this point the fix is committed locally, so a host failure must say what was kept and how to finish by hand.
     const kept = (error: unknown): Error => new Error(`${firstLine(error)} No pull request was opened. The fix is committed on branch ${branch} in ${repo} and kept; run this command again to retry, or push it yourself with: git push origin ${branch}`);
     let existing: Awaited<ReturnType<Host["findOpenPullRequest"]>>;
-    try { existing = await host.findOpenPullRequest(branch, base.name); await host.pushBranch(branch); }
+    if (verifiedCommit) {
+      committedFix = outcome;
+      await remember(outcome);
+    }
+    try {
+      existing = await host.findOpenPullRequest(branch, base.name);
+      options.signal?.throwIfAborted();
+      if (verifiedCommit) await host.pushBranch(branch, { commit: verifiedCommit, expectedRemoteHead });
+      else await host.pushBranch(branch);
+    }
     catch (error) { throw kept(error); }
     const bodyFile = join(temp, "body.md");
     const draft = isDraft(verified, conventions, !checks.length && !options.ready);
@@ -520,8 +697,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const opened: FixOutcome = await followUp({ ...outcome, pullRequest: { url, created, draft } });
     await remember(opened);
     return opened;
+  } catch (error) {
+    if (proposal) throw new PiFixExecutionError(error, {
+      costUsd: proposal.costUsd, tokens: proposal.tokens, costUnknown: proposal.costUnknown,
+    }, committedFix);
+    throw error;
   } finally {
     stopConsole?.();
+    if (setupTree && repo) await deps.git(repo, ["worktree", "remove", "--force", setupTree]).catch(() => undefined);
     if (tree && repo) await deps.git(repo, ["worktree", "remove", "--force", tree]).catch(() => undefined);
     // A branch this run made and never committed to is only clutter.
     if (madeBranch && !madeBranch.existed && !committedBranch) await deps.git(madeBranch.repo, ["branch", "-D", madeBranch.branch]).catch(() => undefined);
@@ -659,17 +842,24 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--repo-policy", "Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default)")
     .option("--no-variants", "Do not rescan the recorded variants or hunt for the same bug at other sites after the fix")
     .option("--variant-budget <usd>", "Spend cap for each variant thread, in USD", String(DEFAULT_VARIANT_BUDGET_USD))
+    .option("--pi", "Require a bounded Pi proposal for a model-backed fix")
+    .option("--source-file <path>", "Select a tracked source file for a finding without a recorded location")
+    .option("--include-file <path>", "Approve up to two additional tracked files for the proposal", collect)
     .option("--no-pr", "Commit on the fix branch but do not push or open a pull request")
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD", String(DEFAULT_BUDGET_USD))
+    .option("--provider <provider>", "API provider for bounded Pi remediation")
     .option("--model <model>", `Model for the fix thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
     .option("--timeout <seconds>", "Maximum seconds to wait for the fix", String(DEFAULT_TIMEOUT_SECONDS))
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"]))
     )
     .addHelpText("after", "\nNothing is pushed to the base branch and nothing is merged: the change goes to a branch named 0/fix-<id>, and running it again updates the same pull request.\nWithout --sandbox, --test commands run on this machine with your privileges. With --sandbox docker they run in a container with no network, limited memory, CPU and processes, a copy of the work tree and none of your environment variables; the pull request says so only when every check passed there.\nA pull request is a draft when a check failed or when no --test ran; --ready opens it ready in the second case.\nExit codes: 0 a change was committed and no --test check failed (with no --test, 0 does not mean the change was checked; see the draft rule above), 1 no change, a failed check or a failed thread, 2 usage error, 3 stopped at the budget or time limit.")
     .action(async (finding: string, options: FixOptions, command: Command) => {
+      const cancellation = new AbortController();
+      const cancel = () => cancellation.abort();
+      process.once("SIGINT", cancel);
       try {
         const typed = (name: string): boolean => ["cli", "env"].includes(String(command.getOptionValueSource(name)));
-        const outcome = await runFix(finding, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(applyWorkflowDefaults("fix", options, command), { typedBudget: typed("budget"), typedTimeout: typed("timeout"), git: deps.git, err: deps.err }), deps);
+        const outcome = await runFix(finding, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(applyWorkflowDefaults("fix", { ...options, signal: cancellation.signal }, command), { typedBudget: typed("budget"), typedTimeout: typed("timeout"), git: deps.git, err: deps.err }), deps);
         if (!outcome) return;
         if (options.format !== "json") for (const text of failedCheckReports(outcome.checks)) deps.err(text);
         if (options.format === "json") deps.out(JSON.stringify(outcome, null, 2));
@@ -678,5 +868,6 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
         else deps.out(outcome.advisory ? `No change was made.\n\n${outcome.advisory}` : "No change was made.");
         process.exitCode = outcome.budgetExhausted || outcome.timedOut ? 3 : outcome.changed && outcome.verified ? 0 : 1;
       } catch (error) { finishWithError(error, { err: deps.err }, options.format === "json"); }
+      finally { process.removeListener("SIGINT", cancel); if (cancellation.signal.aborted) process.exitCode = 130; }
     });
 }

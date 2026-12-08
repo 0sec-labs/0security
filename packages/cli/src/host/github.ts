@@ -1,5 +1,6 @@
 /** GitHub through the `gh` CLI: arguments are arrays, never a shell string. */
-import type { Host, HostRun, IssueDraft, IssueTracker, PullRequest, PullRequestState, SarifUpload, TrackerIssue } from "./index.js";
+import { isSafeGitRef } from "@0/engine/shared";
+import type { VerifiedFixPush, Host, HostRun, IssueDraft, IssueTracker, PullRequest, PullRequestState, SarifUpload, TrackerIssue } from "./index.js";
 
 export const REPO = /^(?!\.{1,2}\/)[A-Za-z0-9_.-]{1,100}\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/;
 /** The pull request URLs `0 findings fix` records. */
@@ -127,9 +128,20 @@ export class GitHubHost implements Host {
     if (args.length) await this.gh(["pr", "edit", String(number), ...args]);
   }
 
-  async pushBranch(branch: string): Promise<void> {
+  async pushBranch(branch: string, verified?: VerifiedFixPush): Promise<void> {
     if (!this.git) throw new Error("pushBranch needs a git runner.");
     // The branch is ours and only ours: never the base, always with a lease so a person's later push is not overwritten.
+    if (verified) {
+      const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+      if (!isSafeGitRef(branch) || branch.startsWith("refs/") || !objectId.test(verified.commit)
+          || (verified.expectedRemoteHead !== "" && !objectId.test(verified.expectedRemoteHead))) {
+        throw new Error("Invalid branch or verified fix commit.");
+      }
+      const ref = `refs/heads/${branch}`;
+      await this.git(["-c", "core.hooksPath=/dev/null", "push", `--force-with-lease=${ref}:${verified.expectedRemoteHead}`,
+        "--no-follow-tags", "--recurse-submodules=no", "origin", `${verified.commit}:${ref}`]);
+      return;
+    }
     await this.git(["push", "--force-with-lease", "--set-upstream", "origin", `${branch}:${branch}`]);
   }
 

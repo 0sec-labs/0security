@@ -59,6 +59,16 @@ describe("GitHub host over a fake gh", () => {
     expect(gitCalls).toEqual([["push", "--force-with-lease", "--set-upstream", "origin", "0/fix-x:0/fix-x"]]);
   });
 
+  it("pushes the verified object with the observed remote head as its lease", async () => {
+    const { host, gitCalls } = fake();
+    const commit = "a".repeat(40);
+    const expectedRemoteHead = "b".repeat(40);
+    await host.pushBranch("0/fix-x", { commit, expectedRemoteHead });
+    expect(gitCalls).toEqual([["-c", "core.hooksPath=/dev/null", "push",
+      `--force-with-lease=refs/heads/0/fix-x:${expectedRemoteHead}`, "--no-follow-tags",
+      "--recurse-submodules=no", "origin", `${commit}:refs/heads/0/fix-x`]]);
+  });
+
   it("uploads SARIF and reads its status", async () => {
     const { host, calls } = fake({ "api --method": '{"id":"abc"}', "api repos/o/r/code-scanning/sarifs/a%2Fb": '{"processing_status":"complete"}' });
     expect(await host.uploadSarif("o/r", { commit: "c", ref: "refs/heads/m", sarif: "S", tool: "t" })).toEqual({ id: "abc" });

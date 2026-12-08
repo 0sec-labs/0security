@@ -345,5 +345,11 @@ export type { ImportFinding as ModelImportFinding, ModelFileResult, ModelScanOpt
 export { detectFrameworks } from "./agent/skills/framework-detection.js";
 export type { DetectedFramework } from "./shared/scan-prompt.js";
 export { loadMatcherFile, loadRepoMatchers, formatProposedMatchersYaml, parseMatcherConfig, PROPOSED_MATCHERS_REL, type MatcherProposal } from "./inventory/index.js";
+export { isGitHubWorkflowPath, isReviewableGitHubWorkflow } from "./inventory/github-workflow.js";
+export { isIaCYamlPath, isReviewableIaCYaml, MAX_IAC_YAML_BYTES } from "./inventory/iac-yaml.js";
+export { isSourceFileName as isInventorySourceFile } from "./inventory/matchers.js";
+export { isRecoverableOutputCap } from "./agent/native-loop.js";
 export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type ExtraMatcherHits, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
 export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usage-parsing.js";
+
+export { realpathLoose } from "./hooks/real-path.js";

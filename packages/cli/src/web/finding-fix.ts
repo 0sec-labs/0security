@@ -2,7 +2,8 @@
 // Everything comes from stored data: the finding's own review annotation and the fix state file. The only
 // other reads are a local `git diff` and bounded, cached CI status from the configured code host.
 import { untrustedGitConfig } from "@0/engine";
-import { execFile } from "node:child_process";
+import { workspaceGitEnv } from "../workspace-git-env.js";
+import { execFile, execFileSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
@@ -28,7 +29,7 @@ export interface FindingFixRecord {
   /** The checks you named with --test when the fix ran, on that machine. This is not the code host's CI. */
   checksPassing: boolean | null;
   recordedAt: string;
-  /** The fix commit as a unified diff, read from the local branch. Absent when the branch is gone or has more than one commit. */
+  /** The fix commit as a unified diff, read from the recorded object, or the local branch for older records. */
   diff?: string;
   diffTruncated?: boolean;
   /** Live code-host checks, separate from the recorded local --test result. */
@@ -56,16 +57,23 @@ export function locationOf(rows: Array<{ reviewAnnotation?: unknown }>): Finding
   return null;
 }
 
-const GIT_ENV = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1" };
+const gitReadEnv = () => ({ ...workspaceGitEnv(), GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1" });
+const readGitConfig = (args: string[]) => execFileSync("git", args, {
+  env: gitReadEnv(), timeout: 5_000, maxBuffer: 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+});
 const git = (repo: string, args: string[], maxBuffer = 64_000) =>
-  exec("git", ["-C", repo, ...untrustedGitConfig(repo), "-c", "core.pager=cat", ...args], { timeout: 5_000, maxBuffer, env: GIT_ENV, encoding: "utf8" });
+  exec("git", ["-C", repo, ...untrustedGitConfig(repo, readGitConfig), "-c", "core.pager=cat", ...args], { timeout: 5_000, maxBuffer, env: gitReadEnv(), encoding: "utf8" });
 
-/** The one commit `findings fix` made on its branch, against its parent. Nothing else is read and nothing leaves the machine. */
-export async function readFixDiff(repo: string, branch: string): Promise<{ diff: string; truncated: boolean } | null> {
-  if (!isAbsolute(repo) || !BRANCH.test(branch) || branch.includes("..") || branch.endsWith(".lock")) return null;
+/** Compare the recorded fix commit with its parent. Older records fall back to the local branch. */
+export async function readFixDiff(repo: string, branch: string | null, commit?: string): Promise<{ diff: string; truncated: boolean } | null> {
+  if (!isAbsolute(repo)) return null;
+  if (commit !== undefined ? !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)
+    : !branch || !BRANCH.test(branch) || branch.includes("..") || branch.endsWith(".lock")) return null;
+  const ref = commit ?? `refs/heads/${branch}`;
   try {
     if (!statSync(repo).isDirectory()) return null;
-    const tip = (await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`])).stdout.trim();
+    const tip = (await git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])).stdout.trim();
+    if (commit !== undefined && tip !== commit) return null;
     const parents = (await git(repo, ["rev-list", "--parents", "-n", "1", tip])).stdout.trim().split(" ").slice(1);
     if (parents.length !== 1 || !/^[0-9a-f]{40,64}$/.test(parents[0]!)) return null;
     try {
@@ -103,7 +111,7 @@ export async function findingFixInfo(fingerprint: string, findingId: string, sco
     const branch = typeof record.branch === "string" && BRANCH.test(record.branch) ? record.branch : null;
     const pullRequestUrl = safeUrl(record.pullRequestUrl);
     const [diff, ci] = await Promise.all([
-      branch ? readFixDiff(repo, branch) : null,
+      readFixDiff(repo, branch, record.commit),
       pullRequestUrl ? readChecks(repo, pullRequestUrl).catch(() => ({ status: "unavailable" as const, checkedAt: new Date().toISOString() })) : undefined,
     ]);
     records.push({
@@ -130,7 +138,7 @@ export async function readHostedChecks(repo: string, url: string): Promise<Findi
         fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }),
         git: async args => (await git(repo, args)).stdout,
         run: async args => {
-          return (await exec("gh", args, { cwd: repo, timeout: 5_000, maxBuffer: 200_000, encoding: "utf8", env: GIT_ENV })).stdout;
+          return (await exec("gh", args, { cwd: repo, timeout: 5_000, maxBuffer: 200_000, encoding: "utf8", env: gitReadEnv() })).stdout;
         },
       });
       if (!host.pullRequestChecks) throw new Error("Host checks unavailable");

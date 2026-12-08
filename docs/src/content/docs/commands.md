@@ -2708,6 +2708,8 @@ Secret alerts record the type, validity and, for the first 50 alerts, the file a
 
 #### findings fix
 
+Eligible findings use Pi to propose an edit against committed source in a disposable worktree. Use `--pi` to require this path for model-backed edits. Use `--source-file <path>` when the finding has no recorded path, and repeat `--include-file <path>` to approve up to two additional tracked files. The provider must support an enforced output limit and known pricing. Local checks run according to your existing verification settings. The JSON result and fix history record the exact commit and reported usage for bounded edits.
+
 Fix one finding in an isolated git work tree and open a pull request for review
 
 ```text
@@ -2718,11 +2720,11 @@ Fix one finding in an isolated git work tree and open a pull request for review
 0security findings fix 3f2a --test "pnpm test"
 ```
 
-A thread follows the `fix-finding` skill in a separate git work tree, so your checkout is never touched. It makes the smallest change it can. Then the command runs each `--test` check, commits on a branch named `0/fix-<id>` and opens a pull request, as a draft when a check fails or when you gave no `--test`; the body then says "No checks were run." Pass `--ready` to open it ready for review without checks. Running it again for the same finding updates the same pull request.
+The command prepares the edit in a separate Git worktree. Findings outside the bounded Pi workflow can still use the local `fix-finding` skill. The command runs each `--test` check, commits on a branch named `0/fix-<id>` and opens a pull request, as a draft when a check fails or when you gave no `--test`; the body then says "No checks were run." Pass `--ready` to open it ready for review without checks. Running it again for the same finding updates the same pull request.
 
 Nothing is pushed to the base branch and nothing is merged. A person reviews and merges. Use `--test` for the project's tests and, to re-run the scanner that raised the finding, its own command (for example `foxguard .`). The command edits files on this machine, so it needs the local console and rejects `--computer` and `--engine-url`.
 
-Without `--sandbox`, each `--test` command runs on this machine, in the work tree, with your privileges and your environment. A test command can do anything you can. To run the checks in a container instead, see [verified fixes](/findings/#verified-fixes).
+Without `--sandbox`, each `--test` command runs on this machine, in the work tree, with your privileges. Git repository overrides are cleared so checks use the fix worktree. A test command can do anything you can. To run the checks in a container instead, see [verified fixes](/findings/#verified-fixes).
 
 Exit codes:
 

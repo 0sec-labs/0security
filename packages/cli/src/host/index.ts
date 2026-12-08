@@ -6,6 +6,11 @@
 import { UsageError } from "../commands/output.js";
 import { GitHubHost } from "./github.js";
 
+export interface VerifiedFixPush {
+  commit: string;
+  expectedRemoteHead: string;
+}
+
 export interface TrackerIssue { number: number; key: string; title: string; body: string; open: boolean; labels: string[] }
 export interface IssueDraft { title: string; body: string; labels: string[] }
 
@@ -53,7 +58,7 @@ export interface Host {
   /** Read one pull request by its URL. */
   pullRequestState(url: string): Promise<PullRequestState>;
   pullRequestChecks?(url: string): Promise<PullRequestChecks>;
-  pushBranch(branch: string): Promise<void>;
+  pushBranch(branch: string, verified?: VerifiedFixPush): Promise<void>;
   issues(repo: string): IssueTracker;
   uploadSarif(repo: string, upload: SarifUpload): Promise<{ id?: string }>;
   sarifStatus(repo: string, id: string): Promise<{ processing_status?: string; errors?: string[] }>;

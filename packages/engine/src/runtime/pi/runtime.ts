@@ -389,6 +389,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (!apiKey || apiKey === WORKBENCH_CREDENTIAL_PLACEHOLDER) throw new Error(`Host workbench credential broker requires a captured ${route?.zeroProvider ?? "provider"} credential`);
     return async () => ({ accessToken: apiKey });
   }
+  resolvedWireApi() { return this.route ? wireOfRoute(this.route) : undefined; }
+
   workbenchBrokerRoute(): { baseUrl: string; wireApi: "responses" | "chat_completions" | "anthropic_messages" | "google_generate_content" } {
     const route = this.route;
     if (route?.auth?.kind === "grant" && route.auth.proxy) throw new Error("Host workbench credential broker requires a captured provider credential");

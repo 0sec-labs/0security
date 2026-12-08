@@ -17,7 +17,7 @@ import { effectiveTriageStatus, homeStateDir, compareFindingsByBusinessContext, 
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleTransportOptions } from "../console-client.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelLabel } from "./scan.js";
-import { defaultFixDeps, runFix, type FixDeps, type FixOptions, type FixOutcome } from "./fix.js";
+import { defaultFixDeps, PiFixExecutionError, runFix, type FixDeps, type FixOptions, type FixOutcome } from "./fix.js";
 import { shortFindingId } from "../finding-id.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyBurndownWorkflowDefaults } from "../workflow-defaults.js";
@@ -39,11 +39,11 @@ export interface Candidate { id: string; fingerprint: string; title: string; sev
 export type ItemResult = "planned" | "pr-opened" | "pr-updated" | "committed" | "no-change" | "failed" | "skipped";
 export interface BurndownItem {
   finding: string; fingerprint: string; title: string; severity: string; result: ItemResult; branch?: string; pullRequestUrl?: string;
-  draft?: boolean; checksPassing?: boolean; costUsd?: number; reason?: string; businessContext?: FindingBusinessContext;
+  draft?: boolean; checksPassing?: boolean; costUsd?: number; tokens?: number; commit?: string; costUnknown?: true; reason?: string; businessContext?: FindingBusinessContext;
 }
 
 /** What is remembered per finding, per repository. */
-export interface FindingRecord { finding: string; branch?: string; result: ItemResult; pullRequestUrl?: string; draft?: boolean; checksPassing?: boolean; costUsd?: number; runId: string; updatedAt: string }
+export interface FindingRecord { finding: string; branch?: string; result: ItemResult; pullRequestUrl?: string; draft?: boolean; checksPassing?: boolean; costUsd?: number; tokens?: number; commit?: string; costUnknown?: true; runId: string; updatedAt: string }
 
 /** One row per run (issue: per-run metrics). Tokens are null: the fix flow reports cost, not tokens. */
 export interface RunMetrics {
@@ -70,7 +70,7 @@ export interface BurndownOptions extends ConsoleTransportOptions {
   repo?: string; base?: string; test?: string[]; ready?: boolean; pr: boolean; model?: string; timeout: string; format?: string; policy?: string; ticket?: string;
   severity?: string; category?: string; tool?: string; source?: string; scan?: string; limit?: string; fingerprint?: string;
   concurrency: string; budget: string; perFix: string; maxConsecutiveFailures: string; maxFailureRate: string; minAttempts?: string;
-  dryRun?: boolean; history?: boolean; retry?: boolean;
+  dryRun?: boolean; history?: boolean; retry?: boolean; pi?: boolean; provider?: string;
   /** Business context file and the repository name its per-repository rules are matched against. */
   context?: string; repository?: string;
 }
@@ -147,7 +147,13 @@ export function selectCandidates(all: Candidate[], options: Pick<BurndownOptions
 
 function describe(outcome: FixOutcome | undefined): Partial<BurndownItem> & { result: ItemResult } {
   if (!outcome) return { result: "failed", reason: "the fix flow returned nothing" };
-  const base: Partial<BurndownItem> = { branch: outcome.branch, ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}) };
+  const base: Partial<BurndownItem> = {
+    branch: outcome.branch,
+    ...(outcome.commit ? { commit: outcome.commit } : {}),
+    ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
+    ...(outcome.costUnknown ? { costUnknown: true as const } : {}),
+    ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
+  };
   if (!outcome.committed) return { ...base, result: "no-change", reason: outcome.budgetExhausted ? "stopped at the per-fix budget" : outcome.timedOut ? "timed out" : "the thread made no change" };
   const checks = { checksPassing: outcome.verified, ...(outcome.verified ? {} : { reason: "a check failed or the thread reported an error" }) };
   if (outcome.pullRequest) return { ...base, ...checks, result: outcome.pullRequest.created ? "pr-opened" : "pr-updated", pullRequestUrl: outcome.pullRequest.url, draft: outcome.pullRequest.draft };
@@ -231,13 +237,17 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
         const fixOptions: FixOptions = { ...options, repo, budget: String(Number(allowance.toFixed(4))), timeout: options.timeout, pr: options.pr };
         item = { ...base, ...describe(await deps.fix(c.id, fixOptions)) };
       } catch (error) {
-        item = { ...base, result: "failed", reason: error instanceof Error ? error.message : String(error) };
+        item = { ...base, ...(error instanceof PiFixExecutionError
+          ? { ...error.accounting, ...(error.committedFix ? describe(error.committedFix) : {}) } : {}), result: "failed", reason: error instanceof Error ? error.message : String(error) };
       }
       reserved -= allowance; spent += item.costUsd ?? 0;
+      if (item.costUnknown) stoppedReason ??= "provider usage is incomplete";
       items.set(c.id, item);
       settle(item.result === "failed" || item.result === "no-change" || item.checksPassing === false);
       state.findings[recordKey(repo, c.fingerprint)] = {
-        finding: c.id, result: item.result, runId, updatedAt: new Date(deps.now()).toISOString(),
+        finding: c.id, result: item.result === "failed" && item.commit ? "committed" : item.result, runId, updatedAt: new Date(deps.now()).toISOString(),
+        ...(item.commit ? { commit: item.commit } : {}), ...(item.tokens !== undefined ? { tokens: item.tokens } : {}),
+        ...(item.costUnknown ? { costUnknown: true as const } : {}),
         ...(item.branch ? { branch: item.branch } : {}), ...(item.pullRequestUrl ? { pullRequestUrl: item.pullRequestUrl } : {}),
         ...(item.draft !== undefined ? { draft: item.draft } : {}), ...(item.checksPassing !== undefined ? { checksPassing: item.checksPassing } : {}), ...(item.costUsd !== undefined ? { costUsd: item.costUsd } : {}),
       };
@@ -326,6 +336,8 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
     .option("--max-consecutive-failures <n>", "Stop after this many failed fixes in a row", "3")
     .option("--max-failure-rate <fraction>", "Stop when the share of failed fixes is above this (after --min-attempts)", "0.5")
     .option("--min-attempts <n>", "Fixes to attempt before the failure share can stop the run", "4")
+    .option("--pi", "Require bounded Pi proposals for model-backed fixes")
+    .option("--provider <provider>", "API provider for bounded Pi remediation")
     .option("--model <model>", `Model for the fix threads (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
     .option("--timeout <seconds>", "Maximum seconds to wait for one fix", "1800")
     .option("--retry", "Work again on findings that already have a fix branch or pull request")
@@ -374,6 +386,9 @@ export function recordStandaloneFix(repo: string, fingerprint: string, outcome: 
     finding: outcome.finding, result, runId: "fix", updatedAt: now().toISOString(), branch: outcome.branch,
     ...(outcome.pullRequest ? { pullRequestUrl: outcome.pullRequest.url, draft: outcome.pullRequest.draft } : {}),
     ...(outcome.checks.length ? { checksPassing: outcome.verified } : {}),
+    ...(outcome.commit ? { commit: outcome.commit } : {}),
+    ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
+    ...(outcome.costUnknown ? { costUnknown: true as const } : {}),
     ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
   };
   store.save(state);

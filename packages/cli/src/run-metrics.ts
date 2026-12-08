@@ -42,6 +42,7 @@ export interface RunMetric extends MetricIdentity {
   model: string;
   budgetUsd: number | null;
   costUsd: number | null;
+  costUnknown?: true;
   durationSeconds: number;
   /** Findings the run worked on: 1 for a fix, the checked findings for verify, not recorded for a scan. */
   findingsAttempted: number | null;
@@ -71,7 +72,7 @@ export function sanitizeMetric(raw: unknown): RunMetric | undefined {
   const ids = Array.isArray(r.findingIds) ? r.findingIds.filter((id): id is string => typeof id === "string" && /^[\w.:-]{1,128}$/.test(id)).slice(0, MAX_IDS) : [];
   return {
     ...(metricPullRequest(r.pullRequestUrl) ?? {}), ...metricIdentity(r as MetricIdentity), version: 1, at: new Date(r.at).toISOString(), command: r.command as MetricCommand, model,
-    budgetUsd: money(r.budgetUsd), costUsd: money(r.costUsd), durationSeconds: count(r.durationSeconds) ?? 0,
+    budgetUsd: money(r.budgetUsd), costUsd: money(r.costUsd), ...(r.costUnknown === true ? { costUnknown: true as const } : {}), durationSeconds: count(r.durationSeconds) ?? 0,
     findingsAttempted: count(r.findingsAttempted), findingsProposed: count(r.findingsProposed), checksPassed: count(r.checksPassed), tokens: count(r.tokens),
     ci: "unknown", status: STATUSES.includes(r.status as MetricStatus) ? (r.status as MetricStatus) : "failed", findingIds: ids,
   };
@@ -134,14 +135,14 @@ export function summarizeMetrics(records: RunMetric[], filter: { since?: number;
   const byCommand: MetricsSummary["byCommand"] = {};
   for (const r of rows) {
     const s = byCommand[r.command] ??= { runs: 0, costUsd: 0, durationSeconds: 0, attempted: 0, proposed: 0, checksPassed: 0, tokens: 0, failed: 0, unknownCostRuns: 0, unknownTokenRuns: 0 };
-    s.unknownCostRuns = (s.unknownCostRuns ?? 0) + Number(r.costUsd === null); s.unknownTokenRuns = (s.unknownTokenRuns ?? 0) + Number(r.tokens === null);
+    s.unknownCostRuns = (s.unknownCostRuns ?? 0) + Number(r.costUsd === null || r.costUnknown === true); s.unknownTokenRuns = (s.unknownTokenRuns ?? 0) + Number(r.tokens === null);
     s.runs++; s.costUsd += r.costUsd ?? 0; s.durationSeconds += r.durationSeconds; s.attempted += r.findingsAttempted ?? 0;
     s.proposed += r.findingsProposed ?? 0; s.checksPassed += r.checksPassed ?? 0; s.tokens += r.tokens ?? 0; if (r.status === "failed") s.failed++;
   }
   const fix = byCommand.fix;
   return {
     host: summarizeHostReceipts(rows, observations),
-    unknownCostRuns: rows.filter(row => row.costUsd === null).length, unknownTokenRuns: rows.filter(row => row.tokens === null).length,
+    unknownCostRuns: rows.filter(row => row.costUsd === null || row.costUnknown === true).length, unknownTokenRuns: rows.filter(row => row.tokens === null).length,
     runs: rows.length, ...(filter.command ? { command: filter.command } : {}), byCommand,
     costUsd: Number(Object.values(byCommand).reduce((a, s) => a + s.costUsd, 0).toFixed(6)),
     costPerProposedFix: fix && fix.proposed > 0 && !fix.unknownCostRuns ? Number((fix.costUsd / fix.proposed).toFixed(6)) : null,
@@ -175,7 +176,7 @@ export function groupMetrics(records: RunMetric[], by: MetricGroup, filter: { si
   const groups = new Map<string, { all: CommandSummary; fix: CommandSummary; records: RunMetric[] }>();
   const blank = (): CommandSummary => ({ runs: 0, costUsd: 0, durationSeconds: 0, attempted: 0, proposed: 0, checksPassed: 0, tokens: 0, failed: 0, unknownCostRuns: 0, unknownTokenRuns: 0 });
   const add = (s: CommandSummary, r: RunMetric) => {
-    s.unknownCostRuns = (s.unknownCostRuns ?? 0) + Number(r.costUsd === null); s.unknownTokenRuns = (s.unknownTokenRuns ?? 0) + Number(r.tokens === null);
+    s.unknownCostRuns = (s.unknownCostRuns ?? 0) + Number(r.costUsd === null || r.costUnknown === true); s.unknownTokenRuns = (s.unknownTokenRuns ?? 0) + Number(r.tokens === null);
     s.runs++; s.costUsd += r.costUsd ?? 0; s.durationSeconds += r.durationSeconds; s.attempted += r.findingsAttempted ?? 0;
     s.proposed += r.findingsProposed ?? 0; s.checksPassed += r.checksPassed ?? 0; s.tokens += r.tokens ?? 0; if (r.status === "failed") s.failed++;
   };
