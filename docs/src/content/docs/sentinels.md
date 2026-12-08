@@ -123,7 +123,7 @@ A `deployment-status` trigger starts a run when GitHub delivers a `deployment_st
 { "kind": "deployment-status", "deploymentStatus": { "repo": "owner/name", "environment": "production", "states": ["success"] } }
 ```
 
-This trigger is webhook-only and requires [server mode](/server-mode/) with a configured GitHub webhook secret.
+A webhook delivers it at once ([server mode](/server-mode/) with a GitHub webhook secret). Without a webhook the trigger polls through `gh` every `pollMs` (default 120000 ms): the latest 10 deployments of `environment` (all environments when unset) and the statuses of each, so at most 11 `gh api` reads per poll. The first poll only records existing statuses. A status id runs once, whether the poll or the webhook saw it first.
 
 ### Webhook trigger
 

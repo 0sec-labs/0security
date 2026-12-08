@@ -31,7 +31,8 @@ import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutc
 import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
-import { planScan, planText } from "../scan-plan.js";
+import { planScan } from "../scan-plan.js";
+import { planOutput } from "../plan-matchers.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
 import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
@@ -633,7 +634,7 @@ async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: S
   checkMatchers(resolved.folder, options, deps.err);
   const inventory = buildInventory(resolved.folder, inventoryOptions(scope, matcherFlags(options)));
   const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)), triageMin: triageMin(options) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
-  deps.out(options.format === "json" ? `${JSON.stringify(plan, null, 2)}\n` : `${planText(plan)}\n`);
+  deps.out(planOutput(plan, inventory, options.format === "json"));
 }
 
 /** `--coverage`: print the ledger of a scan of this folder (the latest, or the id given) and start nothing. */

@@ -337,4 +337,34 @@ describe("deployment status trigger", () => {
     await f.service.deliverWebhookEvent(triggerId, parsed.event);
     expect(await f.activations(id)).toHaveLength(0);
   });
+
+  describe("polling through gh", () => {
+    const deployments = (...ids: number[]) => ids.map(id => JSON.stringify({ id, sha: SHA, environment: id % 2 ? "production" : "staging" })).join("\n");
+    const statuses = (...rows: Array<[number, string]>) => rows.map(([id, state]) => JSON.stringify({ id, state, environment_url: null, target_url: `https://app.example.com/d/${id}` })).join("\n");
+
+    it("baselines, filters by state and environment, and never fires one status id twice, poll or webhook", async () => {
+      let list = deployments(1);
+      let rows: Record<string, string> = { "1": statuses([100, "success"]) };
+      const calls: string[][] = [];
+      const f = fixture(args => {
+        const m = /deployments\/(\d+)\/statuses/.exec(args[1] ?? "");
+        return m ? rows[m[1]!] : list;
+      }, calls);
+      const { id, triggerId } = await f.armed("deployment-status", { environment: "production", states: ["success"], pollMs: 60_000 });
+      await f.poll(0);
+      expect(calls[0]).toEqual(["api", "repos/acme/app/deployments?per_page=10&environment=production", "--jq", expect.any(String)]);
+      expect(f.store.getTrigger(triggerId)).toMatchObject({ lastStatus: "baseline" });
+      expect(await f.activations(id)).toHaveLength(0);
+      list = deployments(3, 2, 1);
+      rows = { "1": statuses([100, "success"]), "2": statuses([200, "success"]), "3": statuses([300, "pending"], [301, "success"]) };
+      await f.poll(2);
+      expect((await f.activations(id)).map(run => run.trigger.event.url)).toEqual(["https://app.example.com/d/301"]);
+      await f.poll(4);
+      expect(await f.activations(id)).toHaveLength(1);
+      const webhook = parseGithubWebhook("deployment_status", { action: "created", repository: { full_name: "acme/app" }, deployment: { sha: SHA, environment: "production" }, deployment_status: { id: 301, state: "success" } });
+      if (!webhook.ok) throw new Error("fixture");
+      await f.service.deliverWebhookEvent(triggerId, webhook.event);
+      expect(await f.activations(id)).toHaveLength(1);
+    });
+  });
 });

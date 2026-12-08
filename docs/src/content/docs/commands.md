@@ -302,6 +302,8 @@ To see what a scan involves before you run it, use `--plan`. It lists the entry 
 0security scan ~/code/app --plan
 ```
 
+With `--matchers` or `--repo-matchers`, the plan also ends with a `Custom matchers:` section (`customMatchers` in `--format json`): per matcher, its units, files and up to three sample paths. A matcher that found nothing says so. Without those flags the section is absent.
+
 #### Triage: rank units with a cheap model (opt in)
 
 On a large repository, `--triage [model]` adds a scoring pass before the full scan. A small model reads, for each unit, its kind, path, size, a few lines of its head and the pre-pass leads that sit in its files (cut to 250 tokens a unit, with delimiters neutralised: unit text is untrusted input) and scores it 0 to 3 for how likely it holds security-relevant code. Units are scanned highest score first and none is skipped, unless you also pass `--triage-min <n>`, which skips units scoring below n. It is off by default and only applies to batched scans of a new scan (not `--resume`).
