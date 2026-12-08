@@ -101,7 +101,7 @@ describe("ConsoleGateway", () => {
       usage: { inputTokens: 8, outputTokens: 2 },
     });
     const factory = vi.fn((input: ConsoleGatewaySessionFactoryInput) => createConsoleSession({
-      ...input, runtime: { type: "api", executeNative: inference } as import("@0/engine").NativeRuntime,
+      ...input, runtime: { type: "api", isAvailable: async () => true, executeNative: inference },
     }));
     const instance = new ConsoleGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(instance);
     expect(() => instance.create({ findingId: "impact-finding", findingIntent: "impact", verifySkill: "workflow-hardening" }))

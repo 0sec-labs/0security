@@ -1014,7 +1014,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const model = scanModelField(options).model;
     const prReview = options.skill === "pr-diff-review";
     let boundedPrePass: { result: PrePassLeads | undefined } | undefined;
-    if (deps.runPiSourceScan && model && !batched && before?.size === 0 && total === 1 && (options.skill === "scan" || options.skill === "review" || (prReview && options.diff))
+    if (deps.runPiSourceScan && !batched && before?.size === 0 && total === 1 && (options.skill === "scan" || options.skill === "review" || (prReview && options.diff))
       && !options.engineUrl && !options.engineTokenEnv && !options.computer && !options.computersConfig
       && !options.reasoning && !options.onlyFiles && !options.resume && !options.rescan && !options.force && !options.serveLedger
       && !options.rerunRefused && !options.fallbackModel && !options.triage && options.triageBudget === undefined

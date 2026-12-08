@@ -18,16 +18,15 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
 }
 
 export async function runPiSourceScan(input: {
-  source: PinnedScanSource; prDiff?: PinnedPrDiff; model: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
+  source: PinnedScanSource; prDiff?: PinnedPrDiff; model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
   const { source, prDiff, ...limits } = input;
   const addedByPath = new Map(prDiff?.files.map(file => [file.path, file.addedLines]));
   if (prDiff && (prDiff.base !== source.base || prDiff.head !== source.head || addedByPath.size !== source.files.length
     || source.files.some(file => !addedByPath.get(file.path)?.length))) return undefined;
   const accounts = loadAccountStore();
-  const modelEnabled = (provider: string) => !isModelDisabled(disabledModelsFor(provider, accounts), input.model);
-  const preferredProvider = input.provider ?? modelProvider(input.model);
-  if (!modelEnabled(preferredProvider)) return undefined;
+  const modelEnabled = (provider: string, model: string) => !isModelDisabled(disabledModelsFor(provider, accounts), model);
+  if (input.model && !modelEnabled(input.provider ?? modelProvider(input.model), input.model)) return undefined;
   const result = await run({
     ...limits, admitProvider: modelEnabled, system: prDiff ? SYSTEM + PR_SYSTEM : SYSTEM,
     prompt: JSON.stringify(prDiff ? { ...source, diff: prDiff.files } : source),

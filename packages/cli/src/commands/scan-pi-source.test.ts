@@ -20,12 +20,13 @@ describe("bounded source receipt", () => {
 });
 
 describe("Pi runtime integration", () => {
-  it("uses one metered Responses request with no callable tools", async () => {
+  it.each(["explicit", "configured"])("uses one metered Responses request with no callable tools (%s model)", async selection => {
     vi.stubEnv("OPENAI_API_KEY", "fixture-token");
     vi.stubEnv("OPENAI_BASE_URL", "https://review.fixture/v1");
     vi.stubEnv("OPENAI_WIRE_API", "responses");
     vi.stubEnv("ZERO_FORCE_PROVIDER", "");
     vi.stubEnv("ZERO_SELECTED_PROVIDER", "");
+    vi.stubEnv("ZERO_MODEL", selection === "configured" ? "gpt-6-luna" : "");
     vi.stubEnv("ZERO_WORKBENCH_PROVIDER_PROXY", "");
     vi.stubEnv("ZERO_WORKBENCH_PROVIDER_PROXY_TOKEN", "");
     const responseText = JSON.stringify({ reviewed: ["app.js"], findings: [finding] });
@@ -49,7 +50,7 @@ describe("Pi runtime integration", () => {
     });
     vi.stubGlobal("fetch", fetch);
     try {
-      const result = await runPiSourceScan({ ...input, provider: "openai", timeoutMs: 5_000 });
+      const result = await runPiSourceScan({ ...input, model: selection === "explicit" ? input.model : undefined, provider: "openai", timeoutMs: 5_000 });
       expect(fetch).toHaveBeenCalledTimes(1);
       expect(result).toMatchObject({ tokens: 410, costUsd: expect.any(Number), reviewed: ["app.js"], findings: [{ status: "discovered" }] });
       expect(result?.costUsd).toBeGreaterThan(0);

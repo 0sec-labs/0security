@@ -21,29 +21,31 @@ export function supportsBoundedPiOutputCap(provider: string | undefined, wire: s
 }
 
 export async function runBoundedPiText(input: {
-  model: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
+  model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
   system: string; prompt: string; label: string; maxOutputTokens: number;
-  admitProvider?: (provider: string) => boolean;
+  admitProvider?: (provider: string, model: string) => boolean;
 }, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
   if (signal.aborted) return { costUsd: 0, tokens: 0, error: `${input.label} cancelled before dispatch.` };
   const runtime = createRuntime({
-    type: "api", model: input.model, timeout: input.timeoutMs, singleModel: true, autoRoute: false,
+    type: "api", ...(input.model ? { model: input.model } : {}), timeout: input.timeoutMs, singleModel: true, autoRoute: false,
     ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
     env: { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
       ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1",
       ZERO_MAX_COMPLETION_TOKENS: String(input.maxOutputTokens), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
   });
+  const model = runtime.resolvedModel();
   const pricing = runtime.resolvedPricingModel();
   const provider = runtime.resolvedProvider();
   const connection = runtime.connectionIdentity();
   const output = runtime.outputTokenLimit;
   const wire = runtime.resolvedWireApi?.();
-  const selectionMatches = () => runtime.resolvedModel() === input.model && runtime.resolvedProvider() === provider
+  const selectionMatches = () => runtime.resolvedModel() === model && runtime.resolvedProvider() === provider
     && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
     && runtime.resolvedWireApi?.() === wire;
-  if (!selectionMatches() || (input.admitProvider && !input.admitProvider(provider))
+  if (!model || (input.model && input.model !== model) || !selectionMatches()
+      || (input.admitProvider && !input.admitProvider(provider, model))
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
       || !supportsBoundedPiOutputCap(provider, wire)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens || !await runtime.isAvailable()) return undefined;
