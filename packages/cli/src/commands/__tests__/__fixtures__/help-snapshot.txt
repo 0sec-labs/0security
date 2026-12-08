@@ -2600,14 +2600,15 @@ Options:
                                batches (three minutes per batch, counted as if they ran one at a
                                time). --batch-timeout limits each batch
   --triage [model]             Opt in: before the full scan, a cheap model scores every unit 0 to 3
-                               for how likely it holds security-relevant code. Units below
-                               --triage-min are skipped, the rest are scanned highest score first.
-                               Optional value is the small model (default: ZERO_TRIAGE_MODEL, else
-                               the triageModel setting, else the scan model). Batched scans only.
-                               Its effect on recall and cost is not benchmarked yet
-  --triage-min <n>             With --triage: units scoring below this (0 to 3) are skipped; 0 skips
-                               nothing and only reorders. Skipped units are listed in the coverage
-                               ledger with their score and model (default: "1")
+                               for how likely it holds security-relevant code. Units are scanned
+                               highest score first and none is skipped unless you also pass
+                               --triage-min. Optional value is the small model (default:
+                               ZERO_TRIAGE_MODEL, else the triageModel setting, else the scan
+                               model). Batched scans only. Its effect on recall and cost is not
+                               benchmarked yet
+  --triage-min <n>             With --triage: skip units scoring below this (0 to 3). Without it
+                               nothing is skipped and units are only ordered by score. Skipped units
+                               are listed in the coverage ledger with their score and model
   --triage-budget <usd>        With --triage: its own spend cap in USD, apart from --budget
                                (default: 5% of --budget). Every call has a hard output-token limit,
                                and is started only if its worst-case cost (input plus that limit, at

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Batch, InventoryUnit } from "@0/engine";
 import { completionTokenLimit } from "@0/engine";
 import { getRates } from "@0/engine/shared";
-import { estimateTriage, HIGH_RISK_KINDS, maxOutputTokens, OUT_TOKENS_OVERHEAD, OUT_TOKENS_PER_UNIT, orderBatches, parseTriageScores, recordSkips, triageBudget, triagePlanLines, triagePrompt, triageUnits, TRIAGE_UNIT_CHAR_CAP, unitText, validateTriageFlags, type TriageModel } from "./scan-triage.js";
+import { estimateTriage, HIGH_RISK_KINDS, maxOutputTokens, OUT_TOKENS_OVERHEAD, OUT_TOKENS_PER_UNIT, orderBatches, parseTriageScores, recordSkips, triageBudget, triageMin, triagePlanLines, triagePrompt, triageSummary, triageUnits, TRIAGE_UNIT_CHAR_CAP, unitText, validateTriageFlags, type TriageModel } from "./scan-triage.js";
 import { directTriageModel, runTriageStage, triageModelChoice } from "./scan-triage-stage.js";
 import { planScan } from "./scan-plan.js";
 import type { BatchedSetup } from "./scan-batched.js";
@@ -55,6 +55,16 @@ describe("skip rules and ordering", () => {
     const result = await triageUnits(base(units, fake((_p, n) => [0, 1, 3][n - 1]!)));
     if (!result.ok) throw new Error(result.reason);
     expect(result.decisions.map(item => [item.unitId, item.score, item.skipped, item.model])).toEqual([["a", 0, true, "small"], ["b", 1, false, "small"], ["c", 3, false, "small"]]);
+  });
+  it("--triage alone skips nothing and orders batches by score, high first", async () => {
+    expect(triageMin({ triage: true })).toBe(0);
+    const batches: Batch[] = [0, 1, 2].map(index => ({ index, units: [unit(`a${index}`)] }));
+    const scores = [0, 3, 1];
+    const result = await triageUnits(base(batches.flatMap(batch => batch.units), fake((_p, n) => scores[n - 1]!), { min: triageMin({ triage: true }) }));
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.decisions.some(item => item.skipped)).toBe(false);
+    expect(orderBatches(batches, result.decisions).map(batch => batch.index)).toEqual([1, 2, 0]);
+    expect(triageSummary(result, 0, 1, "small")).toMatch(/ordered by score, none skipped/);
   });
   it("--triage-min 0 skips nothing", async () => {
     const result = await triageUnits(base([unit("a"), unit("b")], fake(() => 0), { min: 0 }));
@@ -118,7 +128,9 @@ describe("failure falls back to scanning everything", () => {
   it("the stage skips, orders and prints a summary on success; it is off without --triage and on resume", async () => {
     const mk = (resumed = false) => ({ batches: [{ index: 0, units: [unit("a")] }, { index: 1, units: [unit("b")] }] as Batch[], resumed, scan: { id: "s" }, ledger: { mark: () => {} } }) as unknown as BatchedSetup;
     const run = async (setup: BatchedSetup, options: object) => { const err: string[] = []; await runTriageStage({ options: { budget: "5", ...options }, setup, folder, prePass: undefined, deps: { err: text => err.push(text) }, scanModel: {}, scanLabel: "m", model: fake((_p, n) => n === 1 ? 0 : 3) }); return err.join("\n"); };
-    const on = mk(); const text = await run(on, { triage: "tiny" });
+    const reorder = mk(); const plainText = await run(reorder, { triage: "tiny" });
+    expect(reorder.batches.map(batch => batch.index)).toEqual([1, 0]); expect(plainText).toMatch(/ordered by score, none skipped/); expect(plainText).not.toMatch(/\bskipped cron/);
+    const on = mk(); const text = await run(on, { triage: "tiny", triageMin: "1" });
     expect(on.batches.map(batch => batch.index)).toEqual([1]);
     expect(text).toMatch(/model tiny.*2 units scored/s); expect(text).toMatch(/skipped cron src\/a\.ts:1 \(score 0\)/); expect(text).toMatch(/not benchmarked/);
     const off = mk(); expect(await run(off, {})).toBe(""); expect(off.batches).toHaveLength(2);
@@ -209,7 +221,7 @@ describe("flags", () => {
   it("refuses triage options without --triage and a bad --triage-min", () => {
     expect(() => validateTriageFlags({ triageBudget: "1" })).toThrow(/need --triage/);
     expect(() => validateTriageFlags({ triageMin: "2" })).toThrow(/needs --triage/);
-    expect(() => validateTriageFlags({ triageMin: "1" })).not.toThrow();
+    expect(() => validateTriageFlags({ triageMin: "1" })).toThrow(/needs --triage/);
     expect(() => validateTriageFlags({ triage: true, triageMin: "4" })).toThrow(/0 to 3/);
     expect(() => validateTriageFlags({ triage: true, triageMin: "0" })).not.toThrow();
   });
@@ -227,6 +239,8 @@ describe("--plan", () => {
     expect(planned.estimate).toEqual(plain.estimate);
     expect(planned.budgetUsd).toBe(5);
     expect(triagePlanLines(estimateTriage(100, 0.25)).join("\n")).toMatch(/Triage \(--triage\).*5 calls over 100 units.*not benchmarked/s);
+    expect(triagePlanLines(estimateTriage(100, 0.25)).join("\n")).toMatch(/ordered by score, none skipped/);
+    expect(triagePlanLines(estimateTriage(100, 0.25, 2)).join("\n")).toMatch(/skip units scoring below 2/);
   });
 });
 

@@ -72,7 +72,7 @@ export interface ScanPlan {
   triage?: TriageEstimate;
 }
 
-export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo; minCoverage?: number; triageBudgetUsd?: number }
+export interface PlanOptions { shardOf?: (unit: InventoryUnit) => string | undefined; ownersOf?: (unit: InventoryUnit) => readonly string[]; folder: string; batchSize: number; batchesMode: string; budgetUsd: number; tier?: ScanTierInfo; minCoverage?: number; triageBudgetUsd?: number; triageMin?: number }
 
 /** The module map of a plan: files, entry points and batches per module. Empty when the plan was not split by module. */
 export function moduleRows(batches: ReadonlyArray<{ module?: string; units: readonly InventoryUnit[] }>): ModuleRow[] {
@@ -126,7 +126,7 @@ export function planScan(inventory: Inventory, options: PlanOptions): ScanPlan {
     ...(modules.length > 1 ? { modules } : {}),
     ...(options.ownersOf ? { ownership: [...ownership.values()] } : {}),
     ...(options.tier ? { tier: options.tier } : {}),
-    ...(options.triageBudgetUsd !== undefined && wouldBatch ? { triage: estimateTriage(inventory.units.length, options.triageBudgetUsd) } : {}),
+    ...(options.triageBudgetUsd !== undefined && wouldBatch ? { triage: estimateTriage(inventory.units.length, options.triageBudgetUsd, options.triageMin) } : {}),
   };
 }
 
