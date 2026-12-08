@@ -82,7 +82,7 @@ export function registerTeamCommand(program: Command, dependencies: TeamCommandD
     finally { closeSync(fd); }
     out(`Created team configuration: ${path}`);
   }));
-  const add = team.command("add-user").description("Add a password account to an existing private configuration; the seat cap counts the enabled accounts of the server database too")
+  const add = team.command("add-user").description("Add a password account to an existing private configuration")
     .requiredOption("--config <path>", "Team configuration")
     .requiredOption("--user <id>", "Account ID")
     .requiredOption("--display-name <name>", "Display name")
