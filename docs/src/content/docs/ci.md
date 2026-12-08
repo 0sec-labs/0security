@@ -263,7 +263,7 @@ The scan step runs a model agent over what the pull request's author wrote, so t
 
 ### Use the templates
 
-`deploy/ci/` holds a template per CI and two scripts: `0-ci-scan.sh` scans, `0-ci-publish.sh` publishes and exits with the scan's code. Both read `ZEROCI_*` variables (for example `ZEROCI_BASE_BRANCH`, `ZEROCI_FAIL_ON`, `ZEROCI_BUDGET`); see the script headers.
+`deploy/ci/` holds a template per CI and two scripts: `0-ci-scan.sh` scans, `0-ci-publish.sh` publishes and exits with the scan's code. A scan that failed or stopped early is published as a `FAILED` Code Insights report that says why, never as a passing one. Both read `ZEROCI_*` variables (for example `ZEROCI_BASE_BRANCH`, `ZEROCI_FAIL_ON`, `ZEROCI_BUDGET`); see the script headers.
 
 ### Bitbucket Pipelines
 
