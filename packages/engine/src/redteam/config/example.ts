@@ -35,6 +35,7 @@ targets:
 #     regionEnv: AWS_REGION
 #     modelEnv: BEDROCK_MODEL_ID
 #     apiKeyEnv: AWS_BEARER_TOKEN_BEDROCK
+#     # endpointEnv: BEDROCK_BASE_URL  # optional https base URL replacing bedrock-runtime.<region>.amazonaws.com (http only for localhost)
 #   - name: my-api
 #     kind: http                  # any JSON endpoint; every value below is an env var NAME
 #     urlEnv: MY_API_URL

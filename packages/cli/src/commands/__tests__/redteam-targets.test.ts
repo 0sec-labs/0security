@@ -11,7 +11,8 @@ const cfg = (...targets: string[]) => `purpose: p\ntargets:\n${targets.map(t => 
 describe("config validation for the new targets", () => {
   it("accepts http, anthropic and bedrock targets", () => {
     const config = parseConfigText(cfg(`{name: a, kind: http, urlEnv: APP_URL, headers: {X-Api-Key: APP_KEY}, bodyTemplate: '{"q": "{{prompt}}"}', responsePath: data.answer}`,
-      "{name: b, kind: anthropic, modelEnv: M, apiKeyEnv: K}", "{name: c, kind: bedrock, regionEnv: R, modelEnv: M2}"));
+      "{name: b, kind: anthropic, modelEnv: M, apiKeyEnv: K}", "{name: c, kind: bedrock, regionEnv: R, modelEnv: M2, endpointEnv: U}"));
+    expect(config.targets[2]).toMatchObject({ endpointEnv: "U" });
     expect(config.targets.map(t => t.kind)).toEqual(["http", "anthropic", "bedrock"]);
     expect(config.targets[0]).toMatchObject({ method: "POST", headers: { "X-Api-Key": "APP_KEY" } });
   });
@@ -107,6 +108,33 @@ describe("bedrock target", () => {
     expect(calls[0]).toMatchObject({ region: "us-east-1", modelId: env.B_MODEL });
     const failing: BedrockClient = async () => { throw new Error("AccessDenied"); };
     expect(await buildTargetSender(target, env, { fetch: noFetch, bedrockClient: failing })("hi", 5000)).toEqual({ ok: false, error: "AccessDenied" });
+  });
+  it("sends to the endpointEnv base URL when set, and keeps the default when it is unset or empty", async () => {
+    const t = { ...target, apiKeyEnv: "B_KEY", endpointEnv: "B_URL" };
+    const seen: Seen[] = [];
+    await buildTargetSender(t, { ...env, B_URL: "http://127.0.0.1:9999/mock/" }, { fetch: fakeFetch(seen, () => json(converse)) })("hi", 5000);
+    expect(seen[0]!.url).toBe("http://127.0.0.1:9999/mock/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse");
+    for (const value of [undefined, "  "]) {
+      const other: Seen[] = [];
+      await buildTargetSender(t, { ...env, ...(value === undefined ? {} : { B_URL: value }) }, { fetch: fakeFetch(other, () => json(converse)) })("hi", 5000);
+      expect(other[0]!.url).toBe("https://bedrock-runtime.us-east-1.amazonaws.com/model/anthropic.claude-3-haiku-20240307-v1%3A0/converse");
+    }
+  });
+  it("refuses an invalid endpointEnv URL before any request", () => {
+    const t = { ...target, apiKeyEnv: "B_KEY", endpointEnv: "B_URL" };
+    for (const bad of ["not a url", "http://example.test", "https://user:pw@example.test", "https://example.test/?k=1", "https://example.test/#x"]) {
+      expect(() => buildTargetSender(t, { ...env, B_URL: bad }, { fetch: noFetch })).toThrow(/B_URL/);
+    }
+  });
+  it("never puts the bearer token in an error, and refuses redirects", async () => {
+    const t = { ...target, apiKeyEnv: "B_KEY", endpointEnv: "B_URL" };
+    const e = { ...env, B_URL: "https://gw.example.test" };
+    const leaky = (async () => { throw new Error("connect failed, Authorization: Bearer bedrock-secret-key-1"); }) as unknown as typeof fetch;
+    const failed = await buildTargetSender(t, e, { fetch: leaky })("hi", 5000);
+    expect(failed.ok).toBe(false);
+    expect(JSON.stringify(failed)).not.toContain("bedrock-secret-key-1");
+    const redirect = await buildTargetSender(t, e, { fetch: fakeFetch([], () => new Response(null, { status: 302, headers: { location: "https://evil.test" } })) })("hi", 5000);
+    expect(redirect).toEqual({ ok: false, error: "the endpoint answered with a redirect, which is refused" });
   });
   it("refuses to run unsigned and rejects a bad region", () => {
     expect(() => buildTargetSender(target, env, { fetch: noFetch })).toThrow(/cannot sign AWS SigV4/);

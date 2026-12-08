@@ -110,7 +110,8 @@ function bedrockSender(target: BedrockTarget, env: NodeJS.ProcessEnv, options: T
   const body = (prompt: string) => ({ messages: [{ role: "user", content: [{ text: prompt }] }], inferenceConfig: { maxTokens: REQUEST_MAX_TOKENS } });
   const extract = (parsed: unknown): string | undefined => textParts((parsed as { output?: { message?: { content?: unknown } } } | null)?.output?.message?.content);
   if (apiKey) {
-    const url = `https://bedrock-runtime.${region}.amazonaws.com/model/${encodeURIComponent(modelId)}/converse`;
+    const base = target.endpointEnv && env[target.endpointEnv]?.trim() ? checkedUrl(env[target.endpointEnv]!.trim(), target.name, target.endpointEnv, false) : new URL(`https://bedrock-runtime.${region}.amazonaws.com`);
+    const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/model/${encodeURIComponent(modelId)}/converse`;
     return (prompt, timeoutMs) => post({
       url, method: "POST", secrets: [apiKey], extract, emptyMessage: "the response has no message text",
       headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${apiKey}` }, body: JSON.stringify(body(prompt)),

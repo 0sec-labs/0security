@@ -26,7 +26,7 @@ export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; m
 /** The Anthropic Messages API (or a compatible gateway). Key, model and optional base URL are NAMES of environment variables. */
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
-export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string }
+export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string; /** Optional NAME of an environment variable holding an https base URL that replaces bedrock-runtime.<region>.amazonaws.com. */ endpointEnv?: string }
 export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget;
 export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
 /** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
@@ -141,7 +141,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
       : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
-      : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
+      : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
       : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
     const t = c.object(item, path, allowed);
     if (!t) return undefined;
@@ -167,8 +167,8 @@ export function validateConfig(raw: unknown): RedteamConfig {
         return name && modelEnv && apiKeyEnv ? { kind, name, modelEnv, apiKeyEnv, ...(endpointEnv ? { endpointEnv } : {}), timeoutSeconds } : undefined;
       }
       if (kind === "bedrock") {
-        const regionEnv = envName("regionEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false);
-        return name && regionEnv && modelEnv ? { kind, name, regionEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), timeoutSeconds } : undefined;
+        const regionEnv = envName("regionEnv", true), modelEnv = envName("modelEnv", true), apiKeyEnv = envName("apiKeyEnv", false), endpointEnv = envName("endpointEnv", false);
+        return name && regionEnv && modelEnv ? { kind, name, regionEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), ...(endpointEnv ? { endpointEnv } : {}), timeoutSeconds } : undefined;
       }
       const urlEnv = envName("urlEnv", true);
       const methodRaw = t["method"] === undefined ? "POST" : t["method"];
