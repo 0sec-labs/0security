@@ -49,6 +49,20 @@ describe("planScan", () => {
   it("is likely partial at the default budget for a very large folder", () => expect(planScan(inventory(4000), at).estimate.verdict).toBe("likely partial"));
 });
 
+describe("plan time", () => {
+  const at = { folder: "/code/app", batchSize: 8, batchesMode: "auto", budgetUsd: 5 };
+  it("estimates the wall time at 4 batches at a time for more than 10 batches, and at 1 for fewer", () => {
+    expect(planScan(inventory(96), at).time).toMatchObject({ concurrency: 4, source: "auto", lowSeconds: 3 * 45, highSeconds: 3 * 120 });
+    expect(planScan(inventory(20), at).time).toMatchObject({ concurrency: 1, source: "auto", lowSeconds: 3 * 45, highSeconds: 3 * 120 });
+  });
+  it("uses a typed --concurrency exactly and hints at a faster run for a large scan at 1", () => {
+    const plan = planScan(inventory(96), { ...at, concurrency: "1" });
+    expect(plan.time).toMatchObject({ concurrency: 1, source: "flag" });
+    expect(planText(plan)).toContain("Estimated time: about 9 min to 24 min at 1 batch at a time (--concurrency); pass --concurrency 4 to finish faster (about 2 min to 6 min)");
+  });
+  it("gives no time for a scan that is not batched", () => expect(planScan(inventory(3), at).time).toBeUndefined());
+});
+
 describe("planText", () => {
   it("prints counts, batches, the estimate, its basis and the budget verdict", () => {
     const text = planText(planScan(inventory(20, 1), { folder: "/code/app", batchSize: 8, batchesMode: "auto", budgetUsd: 5 }));
@@ -60,5 +74,6 @@ describe("planText", () => {
     expect(text).toMatch(/Estimated cost: \$0\.070 to \$0\.42 for 4 threads/);
     expect(text).toContain("At the $5 budget: likely complete");
     expect(text).toContain("not a quote");
+    expect(text).toContain("Estimated time: about 3 min to 8 min at 1 batch at a time (the default for this many batches; --concurrency sets it)");
   });
 });

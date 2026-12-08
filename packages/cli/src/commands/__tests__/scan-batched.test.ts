@@ -871,6 +871,19 @@ describe("time limit and interrupt", () => {
     expect(second.err.join("\n")).toMatch(/whole-scan time limit 60s \(--timeout\)/);
   });
 
+  it("runs a scan of more than 10 batches 4 at a time by default, says so with the expected wall time, and keeps a typed --concurrency", async () => {
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(app(90), opts(db), h.deps);
+    const text = h.err.join("\n");
+    expect(text).toMatch(/13 batches to run in this run; whole-scan time limit 60s \(--timeout\); 4 batches at a time \(more than 10 batches; --concurrency sets it\); expected wall time about 3 min to 8 min/);
+    expect(text).toMatch(/13 of 13 batches reviewed/);
+    const typedDb = join(temp(), "db.sqlite");
+    const typed = harness(typedDb);
+    await runScan(app(90), opts(typedDb, { concurrency: "1" }), typed.deps);
+    expect(typed.err.join("\n")).toMatch(/1 batch at a time \(--concurrency\); expected wall time about 10 min to 26 min \(a rough range, not a promise\); pass --concurrency 4 to finish faster/);
+  });
+
   it("on SIGTERM writes the partial report, marks the scan interrupted and ends with one line that has the resume command", async () => {
     const dir = app(20);
     const db = join(temp(), "db.sqlite");
