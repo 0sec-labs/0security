@@ -232,8 +232,9 @@ export function withServerCompactionPayload(onPayload: SimpleStreamOptions["onPa
 }
 
 /**
- * pi sends `thinking: {type: "disabled"}` for a Claude turn made with no reasoning level. The default client always asked
- * a Claude model for adaptive thinking (the model decides how much), which is what makes retained reasoning exist at all.
+ * pi sends `thinking: {type: "disabled"}` for a Claude turn made with no reasoning level. 0 asks a Claude model for
+ * adaptive thinking instead (the model decides how much), as the removed legacy client did; without it no thinking blocks
+ * exist to retain and replay.
  */
 export function withAdaptiveThinkingPayload(onPayload: SimpleStreamOptions["onPayload"]): NonNullable<SimpleStreamOptions["onPayload"]> {
   return async (body, model) => {

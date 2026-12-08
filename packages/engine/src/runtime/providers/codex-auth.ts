@@ -178,6 +178,7 @@ export async function refreshChatGptCodexAccessToken(refreshToken: string): Prom
   const res = await fetch(`${CODEX_OAUTH_ISSUER}/oauth/token`, {
     signal: AbortSignal.timeout(30_000),
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "refresh_token",
@@ -187,9 +188,20 @@ export async function refreshChatGptCodexAccessToken(refreshToken: string): Prom
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`ChatGPT Codex token refresh failed: ${res.status} ${body.slice(0, 200)}`);
+    throw new Error(`ChatGPT Codex token refresh failed: ${res.status} ${redactedErrorSnippet(body)}`.trimEnd());
   }
   return (await res.json()) as CodexTokenResponse;
+}
+
+/** At most 80 characters of an error body, with JWTs, long opaque strings and token-field values masked. */
+export function redactedErrorSnippet(body: string): string {
+  return body
+    .replace(/("?(?:access_token|refresh_token|id_token|token|client_secret)"?\s*[:=]\s*)"?[^"\s,&}]+"?/gi, "$1[redacted]")
+    .replace(/eyJ[\w-]*\.[\w-]+\.[\w-]*/g, "[redacted]")
+    .replace(/[A-Za-z0-9_\-.~+/=]{32,}/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
 }
 
 /** Parse a JWT payload (no signature verification — we trust our auth.json). */
