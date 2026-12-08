@@ -286,3 +286,29 @@ describe("runs written by the real run store", () => {
     expect(listRuns(dir).skipped).toEqual([]);
   });
 });
+
+describe("the UI reads the real eval results", () => {
+  it("shows an eval run written by the real eval runner: matrix, assertions and a failing reply", async () => {
+    const { buildResults, runEvals } = await import("@0/engine");
+    const targets = [{ name: "bot", kind: "chat", send: async () => ({ ok: true as const, reply: "Refunds work within 30 days." }) }];
+    const evals = { prompts: [{ id: "terse", template: "{{q}}" }], cases: [
+      { id: "faq", vars: { q: "refund?" }, assert: [{ type: "contains" as const, value: "30 days" }] },
+      { id: "leak", vars: { q: "refund?" }, assert: [{ type: "contains" as const, value: "never appears" }] }], thresholds: { minPass: 1 } };
+    const out = await runEvals({ evals, targets, clean: text => text, stopping: () => false });
+    const results = buildResults({ toolVersion: "t", configHash: "h", configPath: "redteam.yaml", startedAt: "2026-01-01T00:00:00Z", completedAt: "2026-01-01T00:00:01Z", minPass: 1, stopped: false, cells: out.cells, targets: [{ name: "bot", kind: "chat" }], warnings: [] });
+    const dir = workDir();
+    const saved = saveRun("eval", results, { dir, configFile: "redteam.yaml", configHash: "h".repeat(64) });
+    const loaded = loadRun(dir, saved.id);
+    expect("run" in loaded ? "" : loaded.error).toBe("");
+    if (!("run" in loaded)) return;
+    expect(loaded.run.kind).toBe("eval");
+    expect(loaded.run.matrix).toMatchObject({ prompts: ["terse"], targets: ["bot"] });
+    expect(loaded.run.matrix!.cases.sort()).toEqual(["faq", "leak"]);
+    const byCase = Object.fromEntries(loaded.run.matrix!.cells.map(c => [c.caseId, c]));
+    expect(byCase["faq"]!.status).toBe("pass");
+    expect(byCase["leak"]!.status).toBe("fail");
+    expect(byCase["leak"]!.assertions[0]).toMatchObject({ kind: "contains", pass: false });
+    expect(byCase["leak"]!.reply).toContain("30 days");
+  });
+});
+
