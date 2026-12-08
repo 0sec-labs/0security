@@ -1810,10 +1810,10 @@ it("force-stops a published startup controller before ready and never dispatches
 });
 
 it("merges failed-resume startup quarantine into original private program binding and history", async () => {
-  const { LlmApiRuntime } = await import("@0/engine");
+  const { PiAiRuntime } = await import("@0/engine");
   const { describeWebConsoleRuntime } = await import("./operator-services.js");
   const home = mkdtempSync(join(tmpdir(), "0-startup-quarantine-resume-")); homes.push(home);
-  const runtime = new LlmApiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env: { OPENAI_API_KEY: "synthetic", OPENAI_WIRE_API: "responses", OPENAI_BASE_URL: "https://api.openai.com/v1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" } });
+  const runtime = new PiAiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "gpt-fixture", cyberAccessProgram: "daybreak_blue", env: { OPENAI_API_KEY: "synthetic", OPENAI_WIRE_API: "responses", OPENAI_BASE_URL: "https://api.openai.com/v1", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" } });
   isolated.runtimeFactory.mockResolvedValue({ runtime, info: describeWebConsoleRuntime(runtime) });
   isolated.localFactory.mockImplementation(input => engine(input));
   const first = new ConsoleGateway({ homeDir: home, projectPath: "/fixture" }); gateways.push(first);

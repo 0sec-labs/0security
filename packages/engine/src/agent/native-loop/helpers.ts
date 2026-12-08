@@ -76,7 +76,7 @@ export const EXTERNAL_MEMORY_MAX_CHARS = 2000;
 /**
  * Classify transient provider overloads, rate limits and transport failures
  * for the agent loop's bounded same-turn retry. Includes the runtime's own
- * per-call timeout, which `LlmApiRuntime` reports as
+ * per-call timeout, which `PiAiRuntime` reports as
  * "<provider> API request timed out" rather than a transport code.
  */
 export function isTransientLlmError(errorMsg: string): boolean {

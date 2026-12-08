@@ -253,6 +253,10 @@ jobs:
         # One model call per route (Bedrock, Anthropic, OpenAI, Google) against a local stub: proves each provider
         # module is inside the bundle, not only that the route table names it.
         run: node scripts/smoke-provider-routes.mjs dist/0.js
+      - name: Runtime e2e against fake provider servers
+        # Real headless turns (tool round trip, 429/503 retry, 401, abort) through the bundle against local fakes of every
+        # wire; no credentials, no external traffic.
+        run: node scripts/runtime-e2e/run-runtime-e2e.mjs
 
   unit:
     name: package and script tests

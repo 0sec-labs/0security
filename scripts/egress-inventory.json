@@ -223,15 +223,17 @@
       "id": "llm-model-endpoint",
       "class": "model",
       "destinations": [
-        "the model endpoint the operator configured (provider base URL or gateway)"
+        "the model endpoint the operator configured (provider base URL or gateway)",
+        "inside an admitted workbench guest, the fixed loopback provider proxy (127.0.0.1) that relays to the host credential broker"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/request-admission-gateway.ts",
-        "packages/engine/src/runtime/llm-api/transport.ts",
-        "packages/engine/src/runtime/llm-api/azure-region.ts",
+        "packages/engine/src/runtime/providers/transport.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
         "packages/engine/src/runtime/pi/runtime.ts",
-        "packages/engine/src/runtime/pi/policy.ts"
+        "packages/engine/src/runtime/pi/policy.ts",
+        "packages/engine/src/runtime/pi/json-wire.ts",
+        "packages/engine/src/runtime/pi/provider-routes.ts",
+        "packages/engine/src/runtime/pi/transport.ts"
       ],
       "when": "Every model call and model-list discovery for the configured provider.",
       "sent": "Prompts, tool results and code excerpts the model needs. This is the product.",
@@ -244,7 +246,7 @@
         "login.microsoftonline.com or the authority in AZURE_AUTHORITY_HOST, 169.254.169.254 (Azure instance metadata), the host-injected IDENTITY_ENDPOINT"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/azure-entra.ts"
+        "packages/engine/src/runtime/providers/azure-entra.ts"
       ],
       "when": "Only when AZURE_OPENAI_AUTH=entra. One token request, then again shortly before the token expires.",
       "sent": "The federated assertion of the workload identity, or a metadata request for the managed identity. No prompts or code.",
@@ -273,7 +275,7 @@
         "packages/cli/src/state/device-auth.ts",
         "packages/cli/src/state/chatgpt-plan-auth.ts",
         "packages/cli/src/state/chatgpt-plan-store.ts",
-        "packages/engine/src/runtime/llm-api/codex-auth.ts",
+        "packages/engine/src/runtime/providers/codex-auth.ts",
         "packages/engine/src/runtime/siwc-connection.ts",
         "packages/engine/src/runtime/codex-models.ts",
         "packages/engine/src/runtime/workbench-provider-broker.ts"

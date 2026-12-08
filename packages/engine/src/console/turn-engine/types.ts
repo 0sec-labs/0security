@@ -252,7 +252,7 @@ export interface ConsoleSessionConfig {
   workerPolicy?: WorkerPolicy;
   /**
    * LLM client. Any `NativeRuntime` works (tests inject a stub); production
-   * passes an `LlmApiRuntime`. Build one with {@link createConsoleRuntime}.
+   * passes an `PiAiRuntime`. Build one with {@link createConsoleRuntime}.
    */
   runtime: NativeRuntime;
   /**

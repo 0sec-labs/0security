@@ -1410,8 +1410,8 @@ describe("isTransientLlmError", () => {
   });
 
   it("does NOT classify plan-quota exhaustion as transient (reschedulable, not retryable)", () => {
-    // Exact message shape produced by LlmApiRuntime on a usage_limit_reached
-    // 429 (see QuotaExhaustedError in llm-api.ts): resets in hours/days, so
+    // Exact message shape produced by PiAiRuntime on a usage_limit_reached
+    // 429 (see QuotaExhaustedError in runtime/providers/retry.ts): resets in hours/days, so
     // the loop must NOT burn its bounded transient retries against it.
     expect(
       isTransientLlmError(

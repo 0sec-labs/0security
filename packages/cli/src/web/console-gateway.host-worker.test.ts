@@ -1,11 +1,35 @@
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+
+/** Resolve a bare specifier to a package whose `exports` only carry an `import` condition (createRequire cannot). */
+function resolveEsmOnlyPackage(specifier: string, importer: string): string | undefined {
+  const parts = specifier.split("/");
+  const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]!;
+  const subpath = parts.slice(specifier.startsWith("@") ? 2 : 1).join("/");
+  for (let dir = dirname(importer); ; dir = dirname(dir)) {
+    const root = join(dir, "node_modules", name);
+    if (existsSync(join(root, "package.json"))) {
+      const exportsMap = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).exports as Record<string, unknown> | undefined;
+      const key = subpath ? `./${subpath}` : ".";
+      for (const [pattern, target] of Object.entries(exportsMap ?? {})) {
+        const star = pattern.indexOf("*");
+        const hit = star < 0 ? pattern === key : key.startsWith(pattern.slice(0, star)) && key.endsWith(pattern.slice(star + 1));
+        if (!hit) continue;
+        const value = typeof target === "string" ? target : (target as { import?: string; default?: string }).import ?? (target as { default?: string }).default;
+        if (!value) return undefined;
+        return join(root, star < 0 ? value : value.replaceAll("*", key.slice(star, key.length - (pattern.length - star - 1))));
+      }
+      return undefined;
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
+}
 
 // Timing-sensitive: stop confirmation polls a real process table under CI load. A real regression fails every attempt, so it retries.
 
@@ -31,7 +55,15 @@ globalThis.fetch=async(url,init)=>{const body=init?.body?JSON.parse(String(init.
  if(transcript.includes('ACCOUNT-B'))assert.equal(new Headers(init.headers).get('authorization'),'Bearer synthetic-reconnected');
  if(transcript.includes('CONTINUE-SAFELY')){assert(transcript.includes('owned-tool'));assert(transcript.includes('interrupted'));assert(transcript.includes('function_call_output'));}
  const output=hang?[{type:'function_call',call_id:'owned-tool',name:'bash',arguments:JSON.stringify({command:${JSON.stringify(`trap '' TERM; while true; do printf x >> '${sentinel}'; sleep 0.02; done`)},timeout:60000})}]:[{type:'message',content:[{type:'output_text',text:'Continued safely'}]}];
- return new Response('data: '+JSON.stringify({type:'response.completed',response:{id:'synthetic',status:'completed',output,...(body.access_programs?{access_programs:body.access_programs}:{}),usage:{input_tokens:7,output_tokens:2}}})+'\\n\\n',{headers:{'content-type':'text/event-stream'}})};
+ // The pi-ai Responses parser builds content from the item events, so stream the full sequence a provider sends.
+ const events=[{type:'response.created',response:{id:'synthetic',status:'in_progress',output:[]}}];
+ output.forEach((item,index)=>{const id='item-'+index,full={...item,id,status:'completed'},start=item.type==='function_call'?{...full,status:'in_progress',arguments:''}:{...full,status:'in_progress',content:[]};
+  events.push({type:'response.output_item.added',output_index:index,item:start});
+  if(item.type==='function_call')events.push({type:'response.function_call_arguments.delta',item_id:id,output_index:index,delta:item.arguments},{type:'response.function_call_arguments.done',item_id:id,output_index:index,arguments:item.arguments});
+  else events.push({type:'response.content_part.added',item_id:id,output_index:index,content_index:0,part:{type:'output_text',text:''}},{type:'response.output_text.delta',item_id:id,output_index:index,content_index:0,delta:item.content[0].text},{type:'response.output_text.done',item_id:id,output_index:index,content_index:0,text:item.content[0].text},{type:'response.content_part.done',item_id:id,output_index:index,content_index:0,part:item.content[0]});
+  events.push({type:'response.output_item.done',output_index:index,item:{...full,role:'assistant'}})});
+ events.push({type:'response.completed',response:{id:'synthetic',status:'completed',output,...(body.access_programs?{access_programs:body.access_programs}:{}),usage:{input_tokens:7,output_tokens:2}}});
+ return new Response(events.map(event=>'data: '+JSON.stringify(event)+'\\n\\n').join(''),{headers:{'content-type':'text/event-stream'}})};
 if(process.argv.includes('--host-console-worker')){await(await import(${JSON.stringify(resolve(repository, "packages/cli/src/host-console-worker.ts"))})).runHostConsoleWorker()}
 else{
  const{ConsoleGateway}=await import(${JSON.stringify(resolve(repository, "packages/cli/src/web/console-gateway.ts"))});const{osecDB}=await import('@0/engine/storage');
@@ -71,7 +103,9 @@ else{
   await build({ entryPoints: [entry], outfile: bundle, bundle: true, packages: "external", alias: aliases, platform: "node", format: "esm", external: ["bun", "./tree-sitter-compiled/*"], plugins: [{ name: "qualified-dependency-paths", setup(builder) {
     builder.onResolve({ filter: /^[^./]/ }, args => {
       if (args.path.startsWith("@0/") || args.path.startsWith("node:") || args.path === "bun") return;
-      try { return { path: createRequire(import.meta.url).resolve(args.path, { paths: [dirname(args.importer)] }), external: true }; } catch { return; }
+      try { return { path: createRequire(import.meta.url).resolve(args.path, { paths: [dirname(args.importer)] }), external: true }; } catch { /* ESM-only exports (no "require" condition): resolve by hand below */ }
+      const found = resolveEsmOnlyPackage(args.path, args.importer);
+      return found ? { path: found, external: true } : undefined;
     });
   } }], logLevel: "silent" });
     const result = await promisify(execFile)("bun", [bundle], { cwd: repository, timeout: 60_000, maxBuffer: 2 * 1024 * 1024,

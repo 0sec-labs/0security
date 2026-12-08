@@ -19,14 +19,11 @@ export {
   validateCyberAccessProgram,
   createRuntime,
   ProcessRuntime,
-  LlmApiRuntime,
   PiAiRuntime,
   createNativeApiRuntime,
   runtimeFromPrivateWorkerBinding,
   ApiRuntime,
   isApiRuntime,
-  runtimeMode,
-  selectRuntimeKind,
   pickRuntimeForStage,
   detectAvailableRuntimes,
 } from "./runtime/index.js";
@@ -44,12 +41,12 @@ export {
   CodexCatalogRefreshError,
 } from "./runtime/codex-models.js";
 export type { CodexCatalogModel } from "./runtime/codex-models.js";
-export { BEDROCK_DEFAULT_MODEL, bedrockRegion, hasBedrockCredentialSignals } from "./runtime/llm-api/provider-config.js";
-export { PROVIDER_PRECEDENCE, describeProviderSelection, providerSelectionLine } from "./runtime/llm-api/provider-selection.js";
-export type { ProviderSelectionNote } from "./runtime/llm-api/provider-selection.js";
-export { DEFAULT_OPENAI_MODEL } from "./runtime/llm-api/provider-config.js";
-export { modelTransportStats } from "./runtime/llm-api/transport.js";
-export type { ModelTransportStats } from "./runtime/llm-api/transport.js";
+export { BEDROCK_DEFAULT_MODEL, bedrockRegion, hasBedrockCredentialSignals } from "./runtime/providers/provider-config.js";
+export { PROVIDER_PRECEDENCE, describeProviderSelection, providerSelectionLine } from "./runtime/providers/provider-selection.js";
+export type { ProviderSelectionNote } from "./runtime/providers/provider-selection.js";
+export { DEFAULT_OPENAI_MODEL } from "./runtime/providers/provider-config.js";
+export { modelTransportStats } from "./runtime/providers/transport.js";
+export type { ModelTransportStats } from "./runtime/providers/transport.js";
 export { SmolvmRunner } from "./runtime/smolvm-runner.js";
 export { defaultContainerRunner } from "./runtime/default-runner.js";
 export { SMOLVM_LINUX_VERSION, preflightSmolvmLinux, assertSmolvmLinuxReady, smolvmLinuxConfigFromEnv, smolvmLinuxRefusal, SmolvmLinuxUnavailableError } from "./runtime/smolvm-linux-profile.js";
@@ -261,7 +258,7 @@ export { reproduceFinding } from "./reproduction/index.js";
 export type { ReproduceInput } from "./reproduction/index.js";
 
 // ── Interactive operator console: unified conversational front-end that drives
-// the full tool registry through the real ToolExecutor + LlmApiRuntime. ──
+// the full tool registry through the real ToolExecutor + PiAiRuntime. ──
 export { configureSubagentLimits, subagentBatchLimit, subagentConcurrency, subagentDepthLimit, SUBAGENT_LIMIT_DEFAULTS } from "./agent/subagent-limits.js";
 export {
   DEFAULT_MAX_TOOL_ITERATIONS,
@@ -332,10 +329,10 @@ export {
   type DeprecatedEnvEntry,
 } from "./config/deprecated-env.js";
 
-export type { ConsoleRuntime, RuntimeKind } from "./runtime/index.js";
-export { RECOMMENDED_MODEL_ROLES, recommendModels } from "./runtime/llm-api/recommended-models.js";
-export type { RecommendedPick, RecommendedRole, RecommendedRoleSpec } from "./runtime/llm-api/recommended-models.js";
-export { parseLlmFallbackChain, resolveFailoverProvider, FALLBACK_PROVIDERS } from "./runtime/llm-api.js";
+export type { ConsoleRuntime } from "./runtime/index.js";
+export { RECOMMENDED_MODEL_ROLES, recommendModels } from "./runtime/providers/recommended-models.js";
+export type { RecommendedPick, RecommendedRole, RecommendedRoleSpec } from "./runtime/providers/recommended-models.js";
+export { parseLlmFallbackChain, resolveFailoverProvider, FALLBACK_PROVIDERS } from "./runtime/providers/fallback.js";
 
 export * from "./sbom/index.js";
 export * from "./agentconfig/index.js";
@@ -349,4 +346,4 @@ export { detectFrameworks } from "./agent/skills/framework-detection.js";
 export type { DetectedFramework } from "./shared/scan-prompt.js";
 export { loadMatcherFile, loadRepoMatchers, formatProposedMatchersYaml, parseMatcherConfig, PROPOSED_MATCHERS_REL, type MatcherProposal } from "./inventory/index.js";
 export { buildInventory, planBatches, unitPriority, javaModuleResolver, javaPackageOf, type BuildModule, type PlanBatchOptions, inventorySummaryText, isEntryPointKind, UNIT_KINDS, type Batch, type Inventory, type InventoryOptions, type InventorySummary, type InventoryUnit, type UnitKind } from "./inventory/index.js";
-export { withCompletionCap, completionTokenLimit } from "./runtime/llm-api/usage-parsing.js";
+export { withCompletionCap, completionTokenLimit } from "./runtime/providers/usage-parsing.js";

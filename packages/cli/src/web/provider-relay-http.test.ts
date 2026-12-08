@@ -23,8 +23,18 @@ it.each([false, true])("keeps credentials local and completes HTTP-relayed turns
     res.on("close", () => { upstreamClosed = true; });
     for await (const _chunk of req) { /* Consume the actual broker request. */ }
     res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8" });
-    res.write(`data: ${JSON.stringify({ type: "response.output_text.delta", delta: "From local account" })}\n\n`);
-    const completed = `data: ${JSON.stringify({ type: "response.completed", response: { id: "http-result", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "From local account" }] }], usage: { input_tokens: 4, output_tokens: 3 } } })}\n\n`;
+    const text = "From local account";
+    const message = (status: string, content: unknown[]) => ({ type: "message", id: "m1", role: "assistant", status, content });
+    const sse = (event: unknown) => `data: ${JSON.stringify(event)}\n\n`;
+    // The pi-ai Responses parser builds content from the item events, so stream the full sequence.
+    for (const event of [
+      { type: "response.created", response: { id: "http-result", status: "in_progress", output: [] } },
+      { type: "response.output_item.added", output_index: 0, item: message("in_progress", []) },
+      { type: "response.content_part.added", item_id: "m1", output_index: 0, content_index: 0, part: { type: "output_text", text: "" } },
+      { type: "response.output_text.delta", item_id: "m1", output_index: 0, content_index: 0, delta: text },
+      { type: "response.output_item.done", output_index: 0, item: message("completed", [{ type: "output_text", text }]) },
+    ]) res.write(sse(event));
+    const completed = sse({ type: "response.completed", response: { id: "http-result", status: "completed", output: [message("completed", [{ type: "output_text", text }])], usage: { input_tokens: 4, output_tokens: 3 } } });
     if (keepalive) res.write(completed); else res.end(completed);
   });
   const providerUrl = await listen(provider);

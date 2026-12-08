@@ -97,7 +97,7 @@ export function firstExchange(messages: readonly NativeMessage[]): { user: strin
 
 type TitleUsage = NonNullable<NativeRuntimeResult["usage"]>;
 
-/** Optional capabilities of `LlmApiRuntime`, probed structurally so fakes stay trivial. */
+/** Optional capabilities of `PiAiRuntime`, probed structurally so fakes stay trivial. */
 type TitleRuntime = NativeRuntime & {
   resolvedModel?: () => string;
   modelSelection?: () => { agentModels?: Record<string, string>; singleModel?: boolean };

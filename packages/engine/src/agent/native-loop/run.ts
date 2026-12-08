@@ -769,7 +769,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       // conclusion. It used to be impossible to hit on the Responses path
       // because the reasoning summary was flattened into `content`, so the
       // model's *thinking* became the scan's reported summary. That paraphrase
-      // no longer enters `content` (llm-api.ts), which leaves a genuinely
+      // no longer enters `content` (the pi-ai runtime), which leaves a genuinely
       // silent turn silent — and marking it `done` with an empty summary would
       // report `status: "success"` alongside the "reached max turns" fallback
       // string from the tail of this function. Nudge the agent instead.

@@ -801,7 +801,7 @@ export function createProviderDeviceAuth(env: NodeJS.ProcessEnv = process.env): 
     // `sk-or-...` API key. The kdl's `credential { access "key" }` names the
     // response field `key` (buildOpenRouterKeyRecord). Stored as an api_key record
     // and written to OPENROUTER_API_KEY (envVars[0]) by accountEnvPatch, which
-    // llm-api already reads — so no llm-api change.
+    // the engine already reads — so no runtime change.
     openrouter: {
       kind: "pkce-loopback",
       providerId: "openrouter",

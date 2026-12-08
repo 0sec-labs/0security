@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type ConsoleSessionConfig, type LlmApiRuntime } from "@0/engine";
+import { type ConsoleSessionConfig, type PiAiRuntime } from "@0/engine";
 import type { Finding } from "@0/engine/shared";
 import { osecDB } from "@0/engine/storage";
 import type { WorkbenchConsoleSessionOptions } from "./workbench-console-session.js";
@@ -34,7 +34,7 @@ function setup(extra: Partial<ConsoleSessionConfig> = {}) {
     modelSelection: () => ({ agentModels: { audit: "auto", review: "review" }, singleModel: false, autoRoute: true }),
     workbenchCredentialResolver: () => credentialResolver,
     workbenchBrokerRoute: () => ({ baseUrl: "https://chatgpt.com/backend-api/codex/responses", wireApi: "responses" as const }),
-  } as unknown as LlmApiRuntime;
+  } as unknown as PiAiRuntime;
   const dbPath = join(root, "results.sqlite");
   createIsolatedConsoleSession({ runtime, scanId: "import-fixture", target: "https://target.test", workspaceRoot: root, ...extra } as ConsoleSessionConfig,
     { homeDir: root, dbPath, workspaceRoot: root, platform: "darwin" });
