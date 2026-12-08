@@ -9,7 +9,7 @@
  * It also merges these with the questions the model wrote from reading the code, and holds the one-line hint `0 scan` prints.
  */
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, relative } from "node:path";
+import { basename, isAbsolute, relative, resolve } from "node:path";
 import {
   ALWAYS_IN_SCOPE_CATEGORIES, classifyFinding, isAlwaysInScope, matchesScope, MAX_INTERVIEW_QUESTIONS, SCOPE_QUESTION_CATEGORIES, parseScope,
   type AttackCategory, type ScopeEntry,
@@ -109,7 +109,7 @@ export function latestScanFindings(folder: string, options: DatabaseOptions): Sc
     let ledger: CoverageLedger | undefined;
     try {
       db = new osecDB(dbPath);
-      const labels = new Set([basename(real) || real, basename(folder) || folder]);
+      const labels = new Set([basename(real) || real, basename(folder) || folder, `source:${real}`, `source:${resolve(folder)}`]);
       for (const row of [...labels].flatMap(label => db!.listScansByTarget(label, { limit: 1000 }))) {
         if (!row.summary || !row.completedAt) continue;
         let summary;

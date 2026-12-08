@@ -143,7 +143,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       db.transaction(() => {
         db.createScan({ target, depth: "default", format: "json", runtime: "api" }, claim.runId);
         for (const finding of findings) db.saveFinding(claim.runId, finding);
-        db.completeScan(claim.runId, { source: "pi-committed-batch", receipt, sourceReviewTerminal: terminal,
+        db.completeScan(claim.runId, { source: "pi-committed-batch", folder: prepared.workspacePath, receipt, sourceReviewTerminal: terminal,
           originalReport: { ...report, findings: [] } });
       });
     } finally { db.close(); }

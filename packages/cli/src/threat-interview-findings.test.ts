@@ -213,6 +213,24 @@ describe("the latest scan in the findings database", () => {
     expect(found?.findings.map(item => item.category).sort()).toEqual(["cors", "denial-of-service"]);
   });
 
+  it("reads a completed console Pi review using its persisted workspace and ledger", async () => {
+    const { realpathSync } = await import("node:fs");
+    const { CoverageLedger, osecDB } = await import("@0/engine/storage");
+    const dir = mkdtempSync(join(tmpdir(), "tif-console-pi-")); dirs.push(dir);
+    const folder = realpathSync(dir);
+    const dbPath = join(dir, "console.db");
+    const ledger = new CoverageLedger(dbPath);
+    const scan = ledger.createScan({ folder, label: "Committed source review", batchSize: 1, budgetUsd: 1, executionMode: "pinned-source" }, []);
+    ledger.addThread(scan.id, "console-report");
+    ledger.close();
+    const db = new osecDB(dbPath);
+    try {
+      db.createScan({ target: `source:${folder}`, depth: "default", format: "json", runtime: "api" }, "console-report");
+      db.completeScan("console-report", { source: "pi-committed-batch", receipt: { scanId: scan.id }, sourceReviewTerminal: {} });
+    } finally { db.close(); }
+    expect(latestScanFindings(dir, { now: new Date(), dbPath, home: dir })).toMatchObject({ source: "database", findings: [] });
+  });
+
   it("finds the newest scan of the folder, merges threads of the same scan, ignores old, other-folder and interview threads", async () => {
     const { mkdirSync, realpathSync } = await import("node:fs");
     const { osecDB } = await import("@0/engine/storage");
