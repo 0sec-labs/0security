@@ -38,6 +38,24 @@ const RULES = [
   { re: /(version:\s*v?)(\d+\.\d+\.\d+)(?=\s*#\s*Pin the CLI)/g, parts: 3 },
   { re: /(\bVERSION\s*[=:]\s*['"]?)(\d+\.\d+\.\d+)(?=['"]?\s*(?:#|\/\/)\s*Pin the CLI)/g, parts: 3 },
   { re: /(0sec-labs\/0security@v)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+  // Shapes that used to be fixed by hand in every release prep (#1060).
+  { re: /(\/releases\/download\/v)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+  { re: /(git clone[^\n]*--branch v)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+  { re: /(\bversion:\s*')(\d+\.\d+\.\d+)(?=')/g, parts: 3 },
+  { re: /(0security-jenkins-)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+  { re: /(Release to install, for example `)(\d+\.\d+\.\d+)(?=`)/g, parts: 3 },
+  // The image tag list in server-mode.md: `v0.48.0`, `0.48` (latest 0.48.x).
+  { re: /(\(nightly, newest green main\), `v)(\d+\.\d+\.\d+)(?=`)/g, parts: 3 },
+  { re: /(?<=`v\d+\.\d+\.\d+`, `)()(\d+\.\d+)(?=` \(latest )/g, parts: 2 },
+  { re: /(\(latest )(\d+\.\d+)(?=\.x\))/g, parts: 2 },
+  // The `version:` input of the Action with no trailing comment, a few lines below its `uses:` line.
+  { re: /(0sec-labs\/0security@v\d+\.\d+\.\d+[^\n]*\n(?:[ \t]+(?!version:)[\w-]+:[^\n]*\n)*?[ \t]+version:\s*v?)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
+];
+// Files that carry the release version itself; each rule applies to its file only.
+const VERSION_FILES = [
+  { file: "package.json", re: /^(  "version": ")(\d+\.\d+\.\d+)(?=")/m },
+  { file: "packages/cli/package.json", re: /^(  "version": ")(\d+\.\d+\.\d+)(?=")/m },
+  { file: "deploy/helm/zero/Chart.yaml", re: /^(appVersion: ")(\d+\.\d+\.\d+)(?=")/m },
 ];
 
 export function cliVersion(root) {
@@ -57,7 +75,8 @@ export function pinFiles(root) {
   for (const name of ["bitbucket-pipelines.yml", "azure-pipelines.yml", "gitlab-ci.yml", "Jenkinsfile"]) {
     if (existsSync(join(root, "deploy/ci", name))) out.push(join(root, "deploy/ci", name));
   }
-  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md", "deploy/ci/packaging/README.md"]) {
+  for (const { file } of VERSION_FILES) if (existsSync(join(root, file))) out.push(join(root, file));
+  for (const extra of ["deploy/ci/jenkins-library/Jenkinsfile", "README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md", "deploy/ci/packaging/README.md"]) {
     if (existsSync(join(root, extra))) out.push(join(root, extra));
   }
   return out;
@@ -65,8 +84,9 @@ export function pinFiles(root) {
 
 const wanted = (version, parts) => version.split(".").slice(0, parts).join(".");
 
-export function rewrite(text, version) {
+export function rewrite(text, version, rel = "") {
   let next = text;
+  for (const { file, re } of VERSION_FILES) if (rel === file) next = next.replace(re, (_, prefix) => `${prefix}${version}`);
   for (const { re, parts } of RULES) next = next.replace(re, (_, prefix) => `${prefix}${wanted(version, parts)}`);
   return next;
 }
@@ -75,8 +95,11 @@ export function findStale(root, version = cliVersion(root)) {
   const stale = [];
   for (const file of pinFiles(root)) {
     const text = readFileSync(file, "utf8");
-    if (rewrite(text, version) === text) continue;
-    text.split("\n").forEach((line, i) => { if (rewrite(line, version) !== line) stale.push(`${relative(root, file)}:${i + 1}: ${line.trim()}`); });
+    const rel = relative(root, file), next = rewrite(text, version, rel);
+    if (next === text) continue;
+    // Rewrites never add or drop lines, so the changed lines are the lagging pins (a pin may span lines: report the changed one).
+    const after = next.split("\n");
+    text.split("\n").forEach((line, i) => { if (after[i] !== line) stale.push(`${rel}:${i + 1}: ${line.trim()}`); });
   }
   return stale;
 }
@@ -175,10 +198,23 @@ export function findStaleActionPin(root) {
   const version = text.match(/version:\s*"(\d+\.\d+\.\d+)"/)?.[1], sha = text.match(/\bsha:\s*"([0-9a-f]{40})"/)?.[1];
   if (!version || !sha) return [`${ACTION_PIN_FILE}: no version and 40-character sha found`];
   const actual = tagCommit(root, version);
-  if (!actual) return [`${ACTION_PIN_FILE}: tag v${version} not available locally (git fetch --tags)`];
-  if (actual !== sha) return [`${ACTION_PIN_FILE}: sha ${sha.slice(0, 12)} is not the commit of v${version} (${actual.slice(0, 12)})`];
-  return findLaggingActionPin(root, version);
+  const snapshot = findStaleActionSnapshot(root, version, sha);
+  if (!actual) return [`${ACTION_PIN_FILE}: tag v${version} not available locally (git fetch --tags)`, ...snapshot];
+  if (actual !== sha) return [`${ACTION_PIN_FILE}: sha ${sha.slice(0, 12)} is not the commit of v${version} (${actual.slice(0, 12)})`, ...snapshot];
+  return [...snapshot, ...findLaggingActionPin(root, version)];
 }
+
+// The `ci init` snapshot embeds the pin; `pinAction` rewrites it, and `--check` fails when it differs from ACTION_PIN.
+const ACTION_SNAPSHOT = "packages/cli/src/commands/__tests__/__snapshots__/ci-init.test.ts.snap";
+const SNAPSHOT_SHA = /(0sec-labs\/0security@)[0-9a-f]{40}( # v)\d+\.\d+\.\d+/g;
+const SNAPSHOT_VERSION = /(version: )\d+\.\d+\.\d+( # the CLI release)/g;
+function findStaleActionSnapshot(root, version, sha) {
+  const file = join(root, ACTION_SNAPSHOT);
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8"), want = snapshotWith(text, version, sha);
+  return want === text ? [] : [`${ACTION_SNAPSHOT}: does not match the ci init pin (v${version}, ${sha.slice(0, 12)}); run: node scripts/bump-docs-pins.mjs --pin-action ${version}`];
+}
+const snapshotWith = (text, version, sha) => text.replace(SNAPSHOT_SHA, `$1${sha}$2${version}`).replace(SNAPSHOT_VERSION, `$1${version}$2`);
 
 const compareVersions = versionCompare;
 
@@ -204,6 +240,8 @@ export function pinAction(root, version) {
   const file = join(root, ACTION_PIN_FILE), text = readFileSync(file, "utf8");
   const next = text.replace(/(version:\s*")\d+\.\d+\.\d+(")/, `$1${version}$2`).replace(/(\bsha:\s*")[0-9a-f]{40}(")/, `$1${sha}$2`);
   if (next !== text) writeFileSync(file, next);
+  const snap = join(root, ACTION_SNAPSHOT);
+  if (existsSync(snap)) { const old = readFileSync(snap, "utf8"), fixed = snapshotWith(old, version, sha); if (fixed !== old) writeFileSync(snap, fixed); }
   return sha;
 }
 
@@ -217,7 +255,7 @@ export function bump(root, version) {
     return digestOf(readFileSync(real));
   };
   for (const file of pinFiles(root)) {
-    const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version), digest, version);
+    const text = readFileSync(file, "utf8"), next = rewriteDigests(rewrite(text, version, relative(root, file)), digest, version);
     if (next !== text) { writeFileSync(file, next); changed.push(relative(root, file)); }
   }
   return changed;
