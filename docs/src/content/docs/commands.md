@@ -397,6 +397,8 @@ rules:
 
 A hit from your rules is a lead like any other. The scan checks it against the code and records it only when it is real. A finding at the rule's lines gets `ruleSource: "custom"` in JSON and in the SARIF properties, and its description names the rule id. Semgrep prefixes the id with the rule file's folder.
 
+When a local Pi review runs in batches, resume requires the original scanner settings and rule pack contents. If you change the rules, start a new scan.
+
 0 never looks for rules in the scanned folder. A `.semgrep` folder there is ignored unless you name it with `--rules`. See [Add your own rules](/ci/#add-your-own-rules) for CI.
 
 #### Infrastructure as code

@@ -3,8 +3,8 @@
  * looking inside the scanned folder: a change under review could otherwise delete the rule that catches its own bug.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseScannerList, scannerById, scannerTakesRules, type ImportedFinding } from "@0/engine/shared";
 import type { Finding } from "@0/engine/shared";
 
@@ -22,12 +22,19 @@ export function resolveRulePaths(values: readonly string[] | undefined): string[
   return out;
 }
 
-/** Bind durable review receipts to operator rule files. Directory packs keep their existing scan path. */
-export function ruleFileDigests(values: readonly string[] | undefined): Array<[string, string]> | undefined {
+function ruleDigest(path: string): string {
+  const kind = lstatSync(path);
+  const hash = createHash("sha256");
+  if (kind.isFile()) return hash.update(readFileSync(path)).digest("hex");
+  if (!kind.isDirectory()) throw new Error("Cannot bind a non-regular rule pack entry.");
+  const entries = readdirSync(path).sort().map(name => [name, ruleDigest(join(path, name))]);
+  return `directory:${hash.update(JSON.stringify(entries)).digest("hex")}`;
+}
+
+/** Bind durable reviews to the contents and layout of the operator's rule packs. */
+export function rulePackDigests(values: readonly string[] | undefined): Array<[string, string]> | undefined {
   try {
-    const paths = resolveRulePaths(values);
-    if (paths.some(path => !statSync(path).isFile())) return;
-    return paths.map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")]);
+    return resolveRulePaths(values).map(path => [path, ruleDigest(path)]);
   } catch { return undefined; }
 }
 

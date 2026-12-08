@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
-import { ruleFileDigests, tagCustomFindings } from "../scan-rules.js";
+import { rulePackDigests, tagCustomFindings } from "../scan-rules.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import type { Batch } from "@0/engine";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
@@ -27,7 +27,7 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
     || options.rescan || options.force
     || options.coverageRounds !== undefined || options.retries !== undefined
     || ((options.computer || options.engineUrl) && (options.scanner?.length || options.rules?.length))
-    || (options.rules?.length && !ruleFileDigests(options.rules))
+    || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
@@ -42,7 +42,7 @@ export async function localPinnedBatchBase(folder: string, options: ScanOptions,
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false): string | undefined {
   const scannerSettings = options.scanner?.length ? {
-    scanners: parseScannerList(options.scanner), rules: options.rules?.length ? ruleFileDigests(options.rules) : undefined, prepass: options.prepass !== "off",
+    scanners: parseScannerList(options.scanner), rules: options.rules?.length ? rulePackDigests(options.rules) : undefined, prepass: options.prepass !== "off",
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
   if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime) return;

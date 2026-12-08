@@ -383,9 +383,11 @@ describe("bounded committed-source scan", () => {
       for (const file of reviewed) seen.add(file);
       return { findings: [], reviewed, costUsd: 0.01 };
     });
-    const rules = join(folder(), "rules.yml");
+    const pack = folder();
+    mkdirSync(join(pack, "nested"));
+    const rules = join(pack, "nested", "rules.yml");
     writeFileSync(rules, "rules: []\n");
-    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", scanner: ["semgrep"], rules: [rules],
+    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", scanner: ["semgrep"], rules: [kind === "files" ? pack : rules],
       ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
