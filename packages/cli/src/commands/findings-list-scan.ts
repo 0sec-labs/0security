@@ -5,12 +5,13 @@
  */
 import chalk from "chalk";
 import { effectiveTriageStatus, totalsLine, type Finding } from "@0/engine/shared";
+import { findingRejection, rejectionPhrase } from "../finding-rejection.js";
 import { shortFindingId } from "../finding-id.js";
 import { loadScanSnapshot } from "../scan-snapshot.js";
 import { UnknownScanError } from "../scan-ref.js";
 import { UsageError } from "./output.js";
 
-export interface ScanListOptions { scan: string; dbPath?: string; severity?: string; category?: string; status?: string; triage?: string; scope?: string; limit?: string }
+export interface ScanListOptions { scan: string; dbPath?: string; severity?: string; category?: string; status?: string; triage?: string; scope?: string; rejected?: boolean; limit?: string }
 
 const RANK = ["critical", "high", "medium", "low", "info"];
 const rank = (severity: string): number => { const index = RANK.indexOf(severity); return index < 0 ? RANK.length : index; };
@@ -19,6 +20,7 @@ const rank = (severity: string): number => { const index = RANK.indexOf(severity
 export function scanFindingsFor(findings: readonly Finding[], options: ScanListOptions): Finding[] {
   return findings
     .filter(finding => (!options.severity || finding.severity === options.severity) && (!options.category || finding.category === options.category) && (!options.status || finding.status === options.status)
+      && (!options.rejected || findingRejection(finding) !== undefined)
       && (!options.triage || effectiveTriageStatus(finding) === options.triage)
       && (options.scope === undefined || options.scope === "all" || (options.scope === "out") === (finding.scope === "out-of-scope")))
     .sort((a, b) => rank(a.severity) - rank(b.severity) || a.title.localeCompare(b.title));
@@ -40,6 +42,8 @@ export function renderScanList(options: ScanListOptions): void {
   for (const finding of shown) {
     console.log(`  ${chalk.white.bold(finding.title)}${finding.scope === "out-of-scope" ? chalk.yellow("  [out of scope]") : ""}`);
     console.log(`  ${chalk.gray("Technical severity:")} ${colour(finding.severity)(finding.severity)}  ${finding.status}${effectiveTriageStatus(finding) === "new" ? "" : `  ${effectiveTriageStatus(finding)}`}`);
+    const rejection = options.rejected ? rejectionPhrase(finding) : undefined;
+    if (rejection) console.log(`  ${chalk.yellow(rejection)}`);
     const place = finding.reviewAnnotation;
     console.log(`  ${chalk.gray(shortFindingId(finding.id))}  ${chalk.gray(finding.category)}${place ? `  ${chalk.gray(`${place.path}:${place.startLine}`)}` : chalk.gray("  no file and line")}`);
     if (finding.mergedFrom?.length) console.log(`  ${chalk.gray(`also reported as: ${finding.mergedFrom.map(item => `${shortFindingId(item.id)} ${item.title}`).join("; ")}`)}`);

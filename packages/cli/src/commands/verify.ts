@@ -565,6 +565,7 @@ export function renderVerifyReport(report: VerifyReport): string {
     `${report.dryRun ? "Verification plan" : "Verification report"} for ${report.folder} (experimental, advisory)`,
     `Selected ${report.selected}, verified ${report.verified}, failed ${report.failed}, skipped ${report.skipped}`,
     `true-positive ${c["true-positive"]}, false-positive ${c["false-positive"]}, fixed ${c.fixed}, uncertain ${c.uncertain}, duplicate ${c.duplicate}${report.applied ? `, suppressed by --apply ${report.applied}` : ""}`,
+    ...(report.applied ? [`${report.applied} finding${report.applied === 1 ? "" : "s"} rejected by verification (see \`0security findings list --rejected\`)`] : []),
     ...(report.variantsCreated !== undefined ? [`Variants recorded: ${report.variantsCreated} (see \`0security findings show\`)`] : []),
     `Cost ${report.costUsd === null ? "unavailable" : `$${report.costUsd.toFixed(4)}`}${report.unpricedThreads ? ` (upper bound: ${report.unpricedThreads} thread${report.unpricedThreads === 1 ? "" : "s"} returned no cost receipt and count at their spend ceiling)` : ""}${report.stoppedReason ? `, stopped: ${report.stoppedReason}` : ""}`,
   ];

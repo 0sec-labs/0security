@@ -17,6 +17,7 @@ import { executedPocPhrase, rowExecutedPoc, reproductionDetail, reproductionPhra
 import { auditTriage, buildTriageRequest, triageLabel, type TriageFlags } from "./findings-triage.js";
 import { UsageError, errorLine } from "./output.js";
 import { foldSimilarGroups } from "./findings-dedupe.js";
+import { findingRejection, rejectionPhrase } from "../finding-rejection.js";
 import { renderScanList } from "./findings-list-scan.js";
 import { rescanFieldsForFinding } from "../scan-snapshot.js";
 import { parseFindingBusinessContext, compareFindingsByBusinessContext } from "@0/engine/shared";
@@ -32,6 +33,7 @@ type FindingsListOptions = {
   status?: string;
   triage?: string;
   expiring?: string;
+  rejected?: boolean;
   scope?: string;
   context?: string;
   repository?: string;
@@ -147,6 +149,7 @@ function withFindingsListOptions(command: Command, options: { defaultLimit?: str
     .option("--category <category>", "Filter by attack category")
     .option("--status <status>", "Filter by status: discovered, verified, confirmed, scored, reported, fixed, false-positive")
     .option("--triage <triage>", "Filter by triage: new, accepted, suppressed")
+    .option("--rejected", "Only findings a model rejected (the scan marked false-positive, or findings verify --apply suppressed), with the reasoning")
     .option("--expiring <days>", "Only accepted risks that expire within this many days")
     .option("--context <file>", CONTEXT_FLAG_HELP)
     .option("--repository <name>", REPOSITORY_FLAG_HELP)
@@ -207,6 +210,10 @@ function compareRows(a: PriorityRow, b: PriorityRow): number {
 function renderVariants(row: FindingRow, links: readonly VariantLink[]): void {
   for (const line of variantLines(row.id, rowVariantOf(row), links)) console.log(`  ${chalk.gray(line)}`);
 }
+function renderRejection(row: FindingRow): void {
+  const rejection = rejectionPhrase(row);
+  if (rejection) console.log(`  ${chalk.yellow(rejection)}`);
+}
 function renderVerification(row: FindingRow, withProof = true): void {
   const phrase = verificationPhrase(rowVerification(row));
   if (phrase) console.log(`  ${chalk.gray(phrase)}`);
@@ -260,13 +267,13 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
   }
   // A scan id (batched, or a thread id) is resolved to the threads that hold its findings: the same set `findings export --scan` writes.
   if (opts.scan) {
-    renderScanList({ scan: opts.scan, ...(opts.dbPath ? { dbPath: opts.dbPath } : {}), ...(opts.severity ? { severity: opts.severity } : {}), ...(opts.category ? { category: opts.category } : {}), ...(opts.status ? { status: opts.status } : {}), ...(opts.triage ? { triage: opts.triage } : {}), ...(opts.scope ? { scope: opts.scope } : {}), ...(opts.limit ? { limit: opts.limit } : {}) });
+    renderScanList({ scan: opts.scan, ...(opts.dbPath ? { dbPath: opts.dbPath } : {}), ...(opts.severity ? { severity: opts.severity } : {}), ...(opts.category ? { category: opts.category } : {}), ...(opts.status ? { status: opts.status } : {}), ...(opts.triage ? { triage: opts.triage } : {}), ...(opts.scope ? { scope: opts.scope } : {}), ...(opts.rejected ? { rejected: true } : {}), ...(opts.limit ? { limit: opts.limit } : {}) });
     return;
   }
   // The stored status of a lapsed acceptance is still "accepted", so "new" and "expiring" are decided here, on the effective status.
   const scopeWanted = (row: FindingRow): boolean => opts.scope === undefined || opts.scope === "all" || (opts.scope === "out") === (row.scope === "out-of-scope");
-  const wanted = (row: FindingRow): boolean => scopeWanted(row) && (!opts.triage || effectiveTriageStatus(row) === opts.triage) && (expiringDays === undefined || acceptanceExpiresWithin(row, expiringDays));
-  const filterLater = opts.triage === "new" || expiringDays !== undefined || opts.scope === "in" || opts.scope === "out";
+  const wanted = (row: FindingRow): boolean => scopeWanted(row) && (!opts.rejected || findingRejection(row) !== undefined) && (!opts.triage || effectiveTriageStatus(row) === opts.triage) && (expiringDays === undefined || acceptanceExpiresWithin(row, expiringDays));
+  const filterLater = opts.rejected === true || opts.triage === "new" || expiringDays !== undefined || opts.scope === "in" || opts.scope === "out";
   const filters = { scanId: opts.scan, severity: opts.severity, category: opts.category, status: opts.status, triageStatus: filterLater ? undefined : opts.triage };
   const queryLimit = filterLater || context ? 5000 : limit;
   const rows: FindingRow[] = [];
@@ -304,6 +311,7 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
   if (opts.all) {
     for (const f of rows.slice(0, limit)) {
       renderPriority(f, context);
+      if (opts.rejected) renderRejection(f);
       renderVerification(f);
       renderVariants(f, links);
       console.log(`  ${chalk.gray(shortFindingId(f.id))}  ${chalk.gray(f.category)}  ${chalk.gray(`scan:${f.scanId.slice(0, 8)}`)}  ${chalk.gray(`fp:${shortFingerprint(f.fingerprint ?? f.id)}`)}`);
@@ -314,6 +322,7 @@ async function renderFindingsList(opts: FindingsListOptions): Promise<void> {
   for (const group of groups.slice(0, limit)) {
     const f = group.latest;
     renderPriority(f, context);
+    if (opts.rejected) renderRejection(f);
     renderVerification(f);
     renderVariants(f, links);
     console.log(`  ${chalk.gray(`fp:${shortFingerprint(group.fingerprint)}`)}  ${chalk.gray(f.category)}  ${chalk.gray(`${group.count} hits / ${group.scans} scans${group.similar ? `, ${group.similar} similar merged` : ""}`)}  ${chalk.gray(`latest:${f.scanId.slice(0, 8)}`)}`);
@@ -428,6 +437,7 @@ export function registerFindingsCommand(program: Command): void {
         console.log("");
 
         renderPriority(finding, context);
+        renderRejection(finding);
         renderVerification(finding, false);
         console.log(`  ${chalk.gray("Category:")} ${finding.category}`);
         if (finding.score != null) {

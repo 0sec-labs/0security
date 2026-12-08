@@ -25,6 +25,7 @@ export const findingsToolDefinitions: Record<string, ToolDefinition> = {
         description: "With `id`: the new status of that finding.",
         enum: ["discovered", "confirmed", "false-positive"],
       },
+      reason: { type: "string", description: "With `id` and status false-positive: why the finding is rejected, one or two sentences citing the code. It is kept with the finding so a person can review the decision." },
       title: { type: "string", description: "Short title for the finding" },
       description: { type: "string", description: "Detailed description of the vulnerability" },
       severity: {

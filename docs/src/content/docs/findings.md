@@ -100,6 +100,8 @@ Each finding has one category: the kind of flaw. It is the SARIF rule id and the
 
 Status is what automation established (`discovered` is a candidate, `verified` and `confirmed` passed a check, `false-positive` was rejected). Triage is your decision: `new`, `accepted` or `suppressed` (shown as **Dismissed**). Accepting does not verify; suppressing does not make a finding false.
 
+A finding a model rejected is kept, not deleted: the scan marks it `false-positive` (with its reason when it gave one), and `findings verify --apply` suppresses it and stores the verdict. `0security findings list --rejected` lists them with the reasoning, and `findings show` prints it. Reports, exports, SARIF and the exit code do not count them. A wrongly rejected one comes back with `findings reopen`.
+
 ```bash
 0security findings update 3f2a --status suppressed --note "Test-only endpoint"
 0security findings update 3f2a --status false-positive --reason "Echo endpoint only exists in test fixtures"

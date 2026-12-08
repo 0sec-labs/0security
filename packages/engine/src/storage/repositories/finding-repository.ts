@@ -547,6 +547,13 @@ export class FindingRepository extends Repository {
   }
 
 
+  /** Keeps the reason a model rejected this one row, in its triage note. The triage state, the family and any note a person wrote are left as they are. */
+  setRejectionNote(findingId: string, note: string): void {
+    const row = this.owner.getFinding(findingId);
+    if (!row || (row.triageStatus ?? "new") !== "new" || row.triageNote) return;
+    this.db.update(schema.findings).set({ triageNote: note }).where(eq(schema.findings.id, findingId)).run();
+  }
+
   updateFindingTriage(findingId: string, triageStatus: FindingTriageStatus, triageNote?: string, details: TriageDetails = {}): void {
     const finding = this.owner.getFinding(findingId);
     if (!finding) throw new Error(`Finding ${findingId} not found`);

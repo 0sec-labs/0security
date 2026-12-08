@@ -2374,6 +2374,7 @@ Subcommands: [list](#findings-list) · [show](#findings-show) · [update](#findi
 | `--category <category>` | — | Filter by attack category |
 | `--status <status>` | — | Filter by status: discovered, verified, confirmed, scored, reported, fixed, false-positive |
 | `--triage <triage>` | — | Filter by triage: new, accepted, suppressed |
+| `--rejected` | — | Only findings a model rejected (the scan marked false-positive, or findings verify --apply suppressed), with the reasoning |
 | `--expiring <days>` | — | Only accepted risks that expire within this many days |
 | `--context <file>` | — | Business context file (JSON): order findings by what matters to you, with the reason shown. Defaults to the file set with `0security config set findingsContext` |
 | `--repository <name>` | — | Repository name the context rules are matched against (default: the git remote of the current folder) |
@@ -2404,6 +2405,7 @@ An accepted risk shows `accepted until <date>`. Once that date passes, the findi
 | `--category <category>` | — | Filter by attack category |
 | `--status <status>` | — | Filter by status: discovered, verified, confirmed, scored, reported, fixed, false-positive |
 | `--triage <triage>` | — | Filter by triage: new, accepted, suppressed |
+| `--rejected` | — | Only findings a model rejected (the scan marked false-positive, or findings verify --apply suppressed), with the reasoning |
 | `--expiring <days>` | — | Only accepted risks that expire within this many days |
 | `--context <file>` | — | Business context file (JSON): order findings by what matters to you, with the reason shown. Defaults to the file set with `0security config set findingsContext` |
 | `--repository <name>` | — | Repository name the context rules are matched against (default: the git remote of the current folder) |

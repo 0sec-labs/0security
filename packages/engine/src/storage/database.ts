@@ -375,6 +375,10 @@ export class osecDB {
     return this.repos.findings.updateFindingWorkflowByFingerprint(fingerprint, workflowStatus, workflowAssignee);
   }
 
+  setRejectionNote(findingId: string, note: string): void {
+    return this.repos.findings.setRejectionNote(findingId, note);
+  }
+
   updateFindingTriage(findingId: string, triageStatus: FindingTriageStatus, triageNote?: string, details?: TriageDetails): void {
     return this.repos.findings.updateFindingTriage(findingId, triageStatus, triageNote, details);
   }
