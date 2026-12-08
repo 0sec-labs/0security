@@ -66,6 +66,7 @@ export interface PlanInput {
   singleThread: boolean;
   pinnedSource?: boolean;
   pinnedBase?: string;
+  pinnedManifestPaths?: readonly string[];
   pinnedSettingsKey?: string;
   scope?: readonly string[];
   /** The operator's matcher flags (--matchers, --repo-matchers): the inventory is built with them. */
@@ -106,6 +107,13 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
   if (input.rescan !== undefined) return planRescan(input, ownersOf);
   if (!resuming && (input.mode === "off" || (input.mode === "auto" && (input.passes > 1 || input.singleThread)))) return undefined;
   const inventory = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
+  if (input.pinnedSource && input.pinnedManifestPaths) {
+    const planned = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    const expected = input.scope ?? input.pinnedManifestPaths;
+    if (planned.size !== expected.length || expected.some(path => !planned.has(path) || !input.pinnedManifestPaths!.includes(path))) {
+      throw new UsageError("The selected batches do not match the pinned workbench snapshot.");
+    }
+  }
   const summaryText = inventorySummaryText(inventory.summary);
   const head = await input.gitHead(input.folder);
 

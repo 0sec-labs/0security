@@ -6,6 +6,8 @@ import { MAX_PINNED_SOURCE_FILES, pinScanSource, resolvePinnedSourceDiff, type P
 import { pinPrDiff, type PinnedPrDiff } from "./scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "./scan-review.js";
 
+const MAX_MANIFEST_BYTES = 512 * 1024;
+const MAX_MANIFEST_FILES = 2000;
 export const WORKBENCH_SOURCE_MANIFEST = "/home/zero/.0/pinned-source.json";
 
 const sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
@@ -13,9 +15,9 @@ const manifestSchema = z.object({
   head: sha,
   diff: z.object({ ref: z.string().min(1).max(256), base: sha,
     prFiles: z.array(z.object({ path: z.string().max(1024), patch: z.string().max(65536),
-      addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])).min(1) }).strict()).max(MAX_PINNED_SOURCE_FILES).optional(),
+      addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])).min(1) }).strict()).max(MAX_MANIFEST_FILES).optional(),
   }).strict().optional(),
-  files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(MAX_PINNED_SOURCE_FILES),
+  files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(MAX_MANIFEST_FILES),
 }).strict().refine(manifest => manifest.files.length > 0 || manifest.diff !== undefined);
 export const validateWorkbenchSource = (value: unknown) => manifestSchema.parse(value);
 export type WorkbenchSourceManifest = z.infer<typeof manifestSchema>;
@@ -36,23 +38,41 @@ export async function captureWorkbenchSource(folder: string, args: readonly stri
   if (diff && ref && !diff.paths.length) return { head: diff.head, diff: { ref, base: diff.base }, files: [] };
   const paths = reviewScopeFiles(folder, diff?.paths);
   if (diff && paths.length !== diff.paths.length) return;
-  const source = await pinScanSource(folder, paths, diff?.base, { changedPaths: diff?.paths });
-  if (!source || (diff && (diff.head !== source.head || diff.base !== source.base))) return;
-  const patch = pr ? await pinPrDiff(folder, source) : undefined;
-  if (pr && !patch) return;
-  const candidate = manifestSchema.safeParse({ head: source.head,
-    ...(diff && ref ? { diff: { ref, base: diff.base, prFiles: patch?.files } } : {}),
-    files: source.files.map(file => ({ path: file.path, digest: digest(file.content) })) });
-  return candidate.data;
+  if (!paths.length || paths.length > MAX_MANIFEST_FILES) return;
+  let head = diff?.head;
+  const files: WorkbenchSourceManifest["files"] = [];
+  const prFiles: PinnedPrDiff["files"][number][] = [];
+  let patchBytes = 0;
+  for (let offset = 0; offset < paths.length; offset += MAX_PINNED_SOURCE_FILES) {
+    const source = await pinScanSource(folder, paths.slice(offset, offset + MAX_PINNED_SOURCE_FILES), diff?.base, { changedPaths: diff?.paths });
+    if (!source || (head && source.head !== head) || source.base !== diff?.base) return;
+    head = source.head;
+    files.push(...source.files.map(file => ({ path: file.path, digest: digest(file.content) })));
+    if (pr) {
+      const patch = await pinPrDiff(folder, source, { allowSubset: true });
+      if (!patch) return;
+      prFiles.push(...patch.files);
+      patchBytes += patch.files.reduce((total, file) => total + Buffer.byteLength(file.patch), 0);
+      if (patchBytes > MAX_MANIFEST_BYTES) return;
+    }
+  }
+  const candidate = manifestSchema.safeParse({ head, files,
+    ...(diff && ref ? { diff: { ref, base: diff.base, ...(pr ? { prFiles } : {}) } } : {}) });
+  if (candidate.success && Buffer.byteLength(JSON.stringify(candidate.data)) <= MAX_MANIFEST_BYTES) return candidate.data;
 }
 
 function readManifest(folder: string, ref?: string): WorkbenchSourceManifest | undefined {
   if (folder !== "/workspace" || !isAdmittedSmolvmWorkbench()) return;
   try {
-    const text = readFolderFile("/home/zero/.0", "pinned-source.json", { maxBytes: 512 * 1024 });
+    const text = readFolderFile("/home/zero/.0", "pinned-source.json", { maxBytes: MAX_MANIFEST_BYTES });
     const manifest = text ? validateWorkbenchSource(JSON.parse(text)) : undefined;
     if (manifest?.diff?.ref === ref) return manifest;
   } catch { return; }
+}
+
+export function workbenchSourceRevision(folder: string, ref?: string) {
+  const manifest = readManifest(folder, ref);
+  return manifest?.files.length ? { head: manifest.head, base: manifest.diff?.base, paths: manifest.files.map(file => file.path) } : undefined;
 }
 
 export function workbenchDiffPaths(folder: string, ref: string): string[] | undefined {
@@ -62,15 +82,16 @@ export function workbenchDiffPaths(folder: string, ref: string): string[] | unde
 export function readWorkbenchPrDiff(folder: string, source: PinnedScanSource, ref: string): PinnedPrDiff | undefined {
   const manifest = readManifest(folder, ref);
   if (!manifest || manifest.head !== source.head || manifest.diff?.base !== source.base || !manifest.diff?.prFiles) return;
-  return { head: manifest.head, base: manifest.diff.base, files: manifest.diff.prFiles };
+  const paths = new Set(source.files.map(file => file.path));
+  return { head: manifest.head, base: manifest.diff.base, files: manifest.diff.prFiles.filter(file => paths.has(file.path)) };
 }
 
-export function readWorkbenchSource(folder: string, paths: readonly string[], ref?: string): PinnedScanSource | undefined {
+export function readWorkbenchSource(folder: string, paths: readonly string[], ref?: string, allowSubset = false): PinnedScanSource | undefined {
   const manifest = readManifest(folder, ref);
   if (!manifest) return;
   try {
     const entries = new Map(manifest.files.map(file => [file.path, file.digest]));
-    if (paths.length !== entries.size || entries.size !== manifest.files.length) return;
+    if (paths.length > MAX_PINNED_SOURCE_FILES || (!allowSubset && paths.length !== entries.size) || entries.size !== manifest.files.length) return;
     const files = [];
     for (const path of paths) {
       if (!entries.has(path) || path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..")) return;

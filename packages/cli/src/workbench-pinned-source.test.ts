@@ -25,6 +25,7 @@ it("requires admission and matches every snapshot file with its host-supplied ha
   vi.mocked(isAdmittedSmolvmWorkbench).mockReturnValue(true);
   expect(readWorkbenchSource("/workspace", ["app.ts"])).toEqual({ head, files: [{ path: "app.ts", content }] });
   expect(readWorkbenchSource("/workspace", ["extra.ts"])).toBeUndefined();
+  expect(readWorkbenchSource("/workspace", ["extra.ts"], undefined, true)).toBeUndefined();
   read.mockImplementation((_folder, path) => path === "app.ts" ? "changed" : manifest);
   expect(readWorkbenchSource("/workspace", ["app.ts"])).toBeUndefined();
 });

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
+import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import type { Batch } from "@0/engine";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
@@ -61,10 +62,10 @@ export async function runPinnedSourceBatch(input: {
   if (!deps.runPiSourceScan || !files.length) return;
   const source = input.remoteOnly && setup.scan.gitHead
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
-    : await pinScanSource(setup.scan.folder, files, setup.scan.gitBase);
+    : await pinScanSource(setup.scan.folder, files, setup.scan.gitBase) ?? readWorkbenchSource(setup.scan.folder, files, options.diff, true);
   if (!source || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
   const localPr = !input.remoteOnly && !(options.computer || options.engineUrl) && options.skill === "pr-diff-review";
-  const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) : undefined;
+  const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) ?? readWorkbenchPrDiff(setup.scan.folder, source, options.diff!) : undefined;
   if (localPr && !prDiff) return;
   const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
   const startedAt = deps.now().toISOString();
@@ -197,7 +198,7 @@ export function pinnedBatchRunner(
       // An ineligible worker must not downgrade while another has yet to reserve or decline.
       while (!dispatched && checking.size) await Promise.all([...checking]);
       if (ordinaryStarted) return;
-      if (ctx.remoteOnly || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
+      if (ctx.remoteOnly || workbenchSourceRevision(setup.scan.folder, ctx.options.diff) || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
         return blocked("The pending batch is ineligible for bounded source review and its scan has durable execution state.");
       }
       ordinaryStarted = true;

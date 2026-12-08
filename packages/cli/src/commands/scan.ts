@@ -53,7 +53,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings } from "./scan-pi-batch.js";
+import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { tryPiSourceReview } from "./scan-pi-flow.js";
@@ -998,15 +998,15 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
-    const pinnedBase = before?.size === 0 ? await localPinnedBatchBase(resolved.folder, options, scope) : undefined;
-    const preferPinnedBatches = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase) && (deps.runPiSourceScan || options.engineUrl || options.computer) && before?.size === 0 && total === 1 && !pocImage));
+    const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff), pinnedBase = workbenchSource?.base ?? (before?.size === 0 ? await localPinnedBatchBase(resolved.folder, options, scope) : undefined);
+    const preferPinnedBatches = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase) && (deps.runPiSourceScan || options.engineUrl || options.computer) && (before?.size === 0 || workbenchSource) && total === 1 && !pocImage));
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
     batched = await planBatchedScan({
       pinnedSource: preferPinnedBatches, pinnedBase, pinnedSettingsKey: pinnedBatchSettings(steering, options, scope), ...(preferPinnedBatches && options.resume !== undefined && (options.computer || options.engineUrl) ? { recoverAttached: setup => recoverAttachedBatchReceipts({ options, resolved: resolved!, deps, openClient, deadline: Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000 }, setup) } : {}),
       folder: resolved.folder, ...(options.codeowners ? { codeowners: options.codeowners } : {}), label: resolved.label, mode: options.batches ?? "auto", batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), ...(options.resume !== undefined ? { resume: options.resume } : {}), ...rescanPlan(options, scanModelLabel(options)),
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
-      openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: deps.gitHead ?? defaultScanDeps.gitHead!, err: deps.err,
+      openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: workbenchSource ? async () => workbenchSource.head : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths, err: deps.err,
     });
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
