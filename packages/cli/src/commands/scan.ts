@@ -55,6 +55,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
+import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource } from "../scan-pinned-source.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
 import { waitForThread } from "./scan-wait.js";
@@ -1011,8 +1012,9 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: deps.gitHead ?? defaultScanDeps.gitHead!, err: deps.err,
     });
     const model = scanModelField(options).model;
+    const prReview = options.skill === "pr-diff-review";
     let boundedPrePass: { result: PrePassLeads | undefined } | undefined;
-    if (deps.runPiSourceScan && model && !batched && before?.size === 0 && total === 1 && (options.skill === "scan" || options.skill === "review")
+    if (deps.runPiSourceScan && model && !batched && before?.size === 0 && total === 1 && (options.skill === "scan" || options.skill === "review" || (prReview && options.diff))
       && !options.engineUrl && !options.engineTokenEnv && !options.computer && !options.computersConfig
       && !options.reasoning && !options.onlyFiles && !options.resume && !options.rescan && !options.force && !options.serveLedger
       && !options.rerunRefused && !options.fallbackModel && !options.triage && options.triageBudget === undefined
@@ -1023,17 +1025,18 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       let isolated = true;
       try { assertLocalEngineAvailable(options.dbPath); } catch { isolated = false; }
       const source = isolated ? await pinScanSource(resolved.folder, reviewScopeFiles(resolved.folder, scope, matcherFlags(options)), options.diff, scope ? { changedPaths: scope } : {}) : undefined;
-      if (source && options.prepass !== "off") {
+      const prDiff = prReview && source ? await pinPrDiff(resolved.folder, source) : undefined;
+      if (source && (!prReview || prDiff) && options.prepass !== "off") {
         boundedPrePass = { result: await runPrePassFor(deps, resolved.folder, options) };
       }
-      if (source && !boundedPrePass?.result?.leads.length) {
+      if (source && (!prReview || prDiff) && !boundedPrePass?.result?.leads.length) {
         interrupt = trapInterrupts();
         const controller = new AbortController();
         const watch = setInterval(() => { if (interrupt?.requested()) controller.abort(); }, 25);
         let result: Awaited<ReturnType<typeof runPiSourceScan>>;
         try {
           result = await deps.runPiSourceScan({
-            source, model, budget, ...(options.provider ? { provider: options.provider } : {}),
+            source, ...(prDiff ? { prDiff } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
             signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
           });
         } finally {
@@ -1057,7 +1060,9 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
             ...(result.error ? { error: result.error } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
             ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
             ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
-            summary: `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`,
+            summary: prDiff && !result.error && !stopped
+              ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
+              : `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`,
             fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: 0, used: 0 } },
           };
           const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });

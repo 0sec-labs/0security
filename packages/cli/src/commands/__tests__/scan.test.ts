@@ -105,6 +105,38 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
+  it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {
+    const { dir, base, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 }));
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      prDiff: {
+        base, head, files: [{ path: "app.js", patch: expect.stringContaining("-export const authRequired = true;"), addedLines: [[1, 1]] }],
+      },
+    }));
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", summary: `No security findings for head ${head} against base ${base}.` });
+  });
+
+  it("preserves the existing route for a PR that removes a complete file", async () => {
+    const { dir, base, dbPath } = committed();
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: "ignore" });
+    git("rm", "app.js");
+    writeFileSync(join(dir, "new.js"), "export const authRequired = true;\n");
+    git("add", "new.js");
+    git("commit", "-m", "fixture");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["new.js"];
+    f.deps.runPiSourceScan = vi.fn();
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    expect(f.client.request).toHaveBeenCalled();
+  });
+
   it("fails a dispatched run with unknown spend without creating a replacement thread", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());

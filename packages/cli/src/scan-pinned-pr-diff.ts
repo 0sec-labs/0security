@@ -1,0 +1,60 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
+import type { PinnedScanSource } from "./scan-pinned-source.js";
+
+const exec = promisify(execFile);
+const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const MAX_PATCH_BYTES = 64 * 1024;
+export type AddedLineRange = readonly [start: number, end: number];
+export interface PinnedPrDiff {
+  head: string;
+  base: string;
+  files: readonly { path: string; patch: string; addedLines: readonly AddedLineRange[] }[];
+}
+
+/** Read changed hunks from the same immutable commits as the source capture. */
+export async function pinPrDiff(folder: string, source: PinnedScanSource): Promise<PinnedPrDiff | undefined> {
+  const { base, head } = source;
+  if (!base || !COMMIT.test(base) || !COMMIT.test(head) || !source.files.length) return;
+  const deadline = Date.now() + 10_000;
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const env = { ...inherited, GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0" };
+  const git = async (...args: string[]) => {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) throw new Error("PR diff capture timed out.");
+    const { stdout } = await exec("git", ["--literal-pathspecs", ...UNTRUSTED_GIT_BASE_CONFIG, "diff",
+      "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--no-relative", "--ignore-submodules=none",
+      ...args], { cwd: folder, env, timeout, maxBuffer: MAX_PATCH_BYTES, encoding: "buffer" });
+    if (stdout.includes(0) && args[0] !== "--name-only") throw new Error("Binary PR diff.");
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(stdout);
+  };
+  try {
+    const changed = new Set((await git("--name-only", "-z", base, head, "--")).split("\0").filter(Boolean));
+    if (changed.size !== source.files.length || source.files.some(file => !changed.has(file.path))) return;
+    const files = [];
+    let bytes = 0;
+    for (const file of source.files) {
+      const patch = await git("--patch", "--no-indent-heuristic", "--diff-algorithm=myers", "--unified=0", base, head, "--", file.path);
+      bytes += Buffer.byteLength(patch);
+      if (bytes > MAX_PATCH_BYTES || /^(?:old mode|deleted file mode|Binary files |GIT binary patch)/m.test(patch)) return;
+      const lineCount = file.content.split("\n").length - Number(file.content.endsWith("\n"));
+      const addedLines: AddedLineRange[] = [];
+      for (const line of patch.split("\n")) {
+        if (!line.startsWith("@@")) continue;
+        const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+        if (!header) return;
+        const start = Number(header[1]);
+        const count = header[2] === undefined ? 1 : Number(header[2]);
+        // Pure deletions cannot carry a source-backed added-line annotation.
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(count) || start < 1 || count < 1 || start + count - 1 > lineCount) return;
+        addedLines.push([start, start + count - 1]);
+      }
+      if (!addedLines.length) return;
+      files.push({ path: file.path, patch, addedLines });
+    }
+    return { base, head, files };
+  } catch {
+    return undefined;
+  }
+}

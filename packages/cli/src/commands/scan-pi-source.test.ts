@@ -59,3 +59,27 @@ describe("Pi runtime integration", () => {
     }
   });
 });
+
+
+describe("pinned PR review", () => {
+  const base = "b".repeat(40);
+  const prSource = { ...source, base, files: [{ path: "app.js", content: "export const context = true;\nexport const authRequired = false;\n" }] };
+  const prDiff = { head: source.head, base, files: [{ path: "app.js", patch: "@@ -1 +2 @@\n+export const authRequired = false;\n", addedLines: [[2, 2] as const] }] };
+  const prFinding = { ...finding, line: 2, fixExplanation: "Require authentication before serving the protected request.", confidence: 0.9 };
+
+  it("retains confidence and a defensive fix for a valid added-line finding", async () => {
+    const run = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [prFinding] }) }));
+    const result = await runPiSourceScan({ ...input, source: prSource, prDiff }, run);
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.stringContaining("addedLines") }));
+    expect(result).toMatchObject({ findings: [{
+      confidence: 0.9, remediation: { summary: prFinding.fixExplanation },
+      reviewAnnotation: { path: "app.js", startLine: 2, fixExplanation: prFinding.fixExplanation },
+    }] });
+  });
+
+  it("rejects an unchanged context line without discarding measured spend", async () => {
+    const run = vi.fn(async () => ({ costUsd: 0.001, reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...prFinding, line: 1 }] }) }));
+    const result = await runPiSourceScan({ ...input, source: prSource, prDiff }, run);
+    expect(result).toMatchObject({ findings: [], reviewed: [], costUsd: 0.001, error: expect.stringContaining("invalid") });
+  });
+});
