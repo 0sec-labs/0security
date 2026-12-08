@@ -3,7 +3,7 @@
  * (verified supported by the anthropic-messages, openai-completions,
  * openai-responses and google-generative-ai api modules in pi-ai 1.5.2).
  *
- * It re-implements, at the HTTP boundary, the behaviours LlmApiRuntime has in
+ * It re-implements, at the HTTP boundary, the behaviours PiAiRuntime has in
  * `postWithRetry`, so both runtimes honour the same operator contracts:
  *   - ZERO_REQUIRE_REQUEST_ADMISSION: gateway byte-limit check before dispatch
  *   - 429 / 5xx retry with Retry-After + jittered backoff and the 429 budget
@@ -68,7 +68,7 @@ export interface PolicyState {
 export interface PolicyFetchOptions {
   env: Readonly<NodeJS.ProcessEnv>;
   label: string;
-  /** Configured provider base URL; the admission catalog is `<baseUrl>/models` exactly like LlmApiRuntime. */
+  /** Configured provider base URL; the admission catalog is `<baseUrl>/models` exactly like PiAiRuntime. */
   baseUrl: string;
   state: PolicyState;
   /** Operator signal composed with our timeout; aborts are terminal. */
@@ -150,7 +150,14 @@ export function watchStreamIdle(res: Response, signal: AbortSignal, idleMs = llm
   const decoder = new TextDecoder();
   let lastEventAt = Date.now();
   const teardown = (): void => { try { void reader.cancel().catch(() => { /* best-effort */ }); } catch { /* best-effort */ } };
+  // An abort that lands BETWEEN reads (the consumer is busy handling the last chunk, so no pull is pending) must still
+  // release the upstream: without this the socket stays open until the idle timer, or forever for a Responses stream.
+  let abortedBetweenReads: (() => void) | undefined;
   const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      abortedBetweenReads = () => { teardown(); try { controller.error(signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError")); } catch { /* already closed or errored */ } };
+      if (signal.aborted) abortedBetweenReads(); else signal.addEventListener("abort", abortedBetweenReads, { once: true });
+    },
     async pull(controller) {
       let byteTimer: ReturnType<typeof setTimeout> | undefined;
       let eventTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,20 +172,20 @@ export function watchStreamIdle(res: Response, signal: AbortSignal, idleMs = llm
             if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
           }),
         ]);
-        if (chunk.done) { controller.close(); return; }
+        if (chunk.done) { if (abortedBetweenReads) signal.removeEventListener("abort", abortedBetweenReads); controller.close(); return; }
         // Only a non-empty `data:` payload is progress; comments, `event:` lines and blank heartbeats are not.
         if (/(^|\n)data:[ \t]*\S/.test(decoder.decode(chunk.value, { stream: true }))) lastEventAt = Date.now();
         controller.enqueue(chunk.value);
       } catch (error) {
         teardown();
-        controller.error(error);
+        try { controller.error(error); } catch { /* the between-reads abort already errored it */ }
       } finally {
         clearTimeout(byteTimer);
         clearTimeout(eventTimer);
         if (onAbort) signal.removeEventListener("abort", onAbort);
       }
     },
-    cancel() { teardown(); },
+    cancel() { if (abortedBetweenReads) signal.removeEventListener("abort", abortedBetweenReads); teardown(); },
   });
   return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }

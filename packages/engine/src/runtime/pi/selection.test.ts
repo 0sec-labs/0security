@@ -95,6 +95,17 @@ describe("provider selection (PiAiRuntime)", () => {
     expect(providerForModel("cline/anthropic/claude", { CLINE_API_KEY: "x" } as NodeJS.ProcessEnv)).toBeUndefined();
   });
 
+  it("a saved google selection falls back to the configured provider unless a Google key exists", () => {
+    process.env["ZERO_SELECTED_PROVIDER"] = "google";
+    process.env.OPENAI_API_KEY = "openai-fixture";
+    expect(make().resolvedProvider()).toBe("openai");
+    process.env["GEMINI_API_KEY"] = "gemini-fixture";
+    expect(make().resolvedProvider()).toBe("google");
+    delete process.env["GEMINI_API_KEY"];
+    // An explicit provider has no fall-through: it demands its own key.
+    expect(make({ provider: "google" }).getConfigurationDiagnostics().valid).toBe(false);
+  });
+
   it("rejects an explicit provider conflicting with FORCE even with a supplied API key", async () => {
     const rt = make({ provider: "openai", model: "test-model", apiKey: "fixture-key", env: { ZERO_FORCE_PROVIDER: "azure" } });
     const result = await rt.executeNative("s", [user("x")], []);

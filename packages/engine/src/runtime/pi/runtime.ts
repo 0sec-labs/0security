@@ -242,7 +242,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Sum of pi cost estimates over this runtime's lifetime (USD). */
   totalRequestCostUsd(): number { return this.totalCostUsd; }
 
-  /** Same shape as `LlmApiRuntime.getConfigurationDiagnostics()`, so pre-flight checks work on either runtime. */
+  /** Same shape as `PiAiRuntime.getConfigurationDiagnostics()`, so pre-flight checks work on either runtime. */
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics {
     // A relay holds no credential of its own; the host injects it, so there is nothing to validate locally.
     if (this.route && this.relay) return { valid: true, provider: this.route.zeroProvider as ApiProvider, providerLabel: this.route.label };
@@ -268,10 +268,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   }
 
   // ── console surface (API-key routes) ──────────────────────────────────
-  // The web console manages connections through these; semantics mirror LlmApiRuntime
+  // The web console manages connections through these; semantics mirror PiAiRuntime
   // so saved preferences keyed by connection identity keep working across runtimes.
 
-  /** Non-secret identity hash; identical to LlmApiRuntime's for the same provider/baseUrl/key. */
+  /** Non-secret identity hash; identical to PiAiRuntime's for the same provider/baseUrl/key. */
   connectionIdentity(): string | undefined {
     const auth = this.route?.auth;
     // A guest proxy runtime derives its identity from the placeholder at the proxy address (the legacy rule), none for Codex.
@@ -419,7 +419,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     } finally { this.config = previous; }
   }
 
-  /** Credential-bearing; send only over a private host-worker pipe. Shape matches LlmApiRuntime's binding. */
+  /** Credential-bearing; send only over a private host-worker pipe. Shape matches PiAiRuntime's binding. */
   exportPrivateWorkerBinding(): PrivateWorkerRuntimeBinding {
     const route = this.route;
     if (this.config.onAccessProgram) throw new Error("Access program callback requires in-process execution; cannot serialize to a host worker.");
@@ -911,6 +911,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         await sleep(backoff, call.signal);
         if (call.signal.aborted) break;
       }
+      // A local admission failure proves no inference POST even when cancellation arrived during the catalog read: keep that accounting authority.
+      if (state.failure && isLocalAdmissionFailure(state.failure.message) && call.operatorAborted()) {
+        return { content: [{ type: "text", text: "" }], stopReason: "error", durationMs: Date.now() - start, error: redact(state.failure.message), cancelled: true };
+      }
       if (!final) return call.operatorAborted() ? this.cancelledResult(start, label) : this.errorResult(start, label, "request aborted", timeout.signal.aborted);
 
       const receipt = receiptObserver?.observed();
@@ -935,6 +939,20 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const converted = fromPiAssistant(final, target);
       // kimi / z-ai / OpenCode-Claude never had their thinking replayed; keep it out of the sidecar.
       if (!keyReasoning) delete converted.providerRaw;
+      // A provider-confirmed Responses output cap is a checkpoint, not a failure: only the observed text survives (a
+      // finished call may be incomplete in intent, an unfinished one is partial), and consumers continue with a NEW request.
+      const outputCap = model.api === "openai-responses" && final.stopReason === "length" && final.rawStopReason === "incomplete.max_output_tokens";
+      if (outputCap) {
+        const discardedToolCalls = converted.content.filter((b) => b.type === "tool_use").length;
+        const text = converted.content.filter((b) => b.type === "text");
+        return {
+          content: text.length ? text : [{ type: "text", text: "" }],
+          stopReason: "max_tokens",
+          checkpoint: { reason: "max_output_tokens", ...(final.responseId ? { responseId: final.responseId } : {}), discardedToolCalls },
+          ...(usage ? { usage } : {}),
+          durationMs: Date.now() - start,
+        };
+      }
       const result: NativeRuntimeResult = {
         content: converted.content,
         stopReason: mapPiStopReason(final.stopReason, converted.content.some((b) => b.type === "tool_use")),

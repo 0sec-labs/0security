@@ -64,6 +64,8 @@ function eventOfBlock(block: string): Record<string, unknown> | undefined {
   } catch { return undefined; /* a malformed event is the stream consumer's concern, not the observer's */ }
 }
 
+const SSE_EVENT_END = /(?:\r\n|\r|\n)(?:\r\n|\r|\n)/;
+const SSE_EVENT_END_AT_START = /^(?:\r\n|\r|\n)(?:\r\n|\r|\n)/;
 /** Pass a successful SSE reply through untouched while `onEvent` sees every parsed `data:` event. */
 export function observeSseEvents(response: Response, onEvent: (event: Record<string, unknown>) => void): Response {
   if (!response.ok || !response.body) return response;
@@ -72,8 +74,9 @@ export function observeSseEvents(response: Response, onEvent: (event: Record<str
   const emit = (block: string): void => { const event = eventOfBlock(block); if (event) onEvent(event); };
   const scan = (text: string): void => {
     pending += text;
-    for (let at = pending.search(/\r?\n\r?\n/); at >= 0; at = pending.search(/\r?\n\r?\n/)) {
-      const end = pending.slice(at).match(/^\r?\n\r?\n/)![0].length;
+    // SSE line breaks are CRLF, LF or a lone CR; an event ends at two in a row.
+    for (let at = pending.search(SSE_EVENT_END); at >= 0; at = pending.search(SSE_EVENT_END)) {
+      const end = pending.slice(at).match(SSE_EVENT_END_AT_START)![0].length;
       emit(pending.slice(0, at));
       pending = pending.slice(at + end);
     }

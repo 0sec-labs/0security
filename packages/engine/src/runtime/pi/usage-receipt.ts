@@ -20,7 +20,8 @@ export function createUsageObserver(): { wrap: (base: typeof fetch) => typeof fe
   const wrap = (base: typeof fetch): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await base(input, init);
     if ((init?.method ?? "GET").toUpperCase() !== "POST") return response;
-    observed = undefined;
+    // A response that never reports usage is unknown, not zero: pi would otherwise coerce it to a billed-looking 0/0.
+    observed = { usage: undefined };
     return observeSseEvents(response, (event) => {
       const envelope = event.response;
       if ((event.type === "response.completed" || event.type === "response.incomplete") && envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
