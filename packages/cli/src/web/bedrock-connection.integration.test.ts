@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { crc32 } from "node:zlib";
 import { WebOperatorServices, createWebConsoleRuntime } from "./operator-services.js";
 import { loadConnectionConfigs } from "./connection-config.js";
 import { PROVIDERS } from "../state/provider-status.js";
@@ -46,5 +49,89 @@ describe("native Bedrock browser configuration", () => {
       const rejected = await service.handle("/api/console/connections", "POST", { providerId: "bedrock", action, apiKey: "synthetic-browser-key", region: "eu-central-1" }, new URLSearchParams());
       expect(rejected?.status).toBe(400);
     }
+  });
+});
+
+function frame(eventType: string, payload: unknown): Buffer {
+  const header = (name: string, value: string): Buffer => {
+    const n = Buffer.from(name), v = Buffer.from(value);
+    return Buffer.concat([Buffer.from([n.length]), n, Buffer.from([7]), Buffer.from([v.length >> 8, v.length & 255]), v]);
+  };
+  const headers = Buffer.concat([header(":message-type", "event"), header(":event-type", eventType), header(":content-type", "application/json")]);
+  const body = Buffer.from(JSON.stringify(payload));
+  const prelude = Buffer.alloc(8); prelude.writeUInt32BE(16 + headers.length + body.length, 0); prelude.writeUInt32BE(headers.length, 4);
+  const preludeCrc = Buffer.alloc(4); preludeCrc.writeUInt32BE(crc32(prelude) >>> 0);
+  const withoutCrc = Buffer.concat([prelude, preludeCrc, headers, body]);
+  const messageCrc = Buffer.alloc(4); messageCrc.writeUInt32BE(crc32(withoutCrc) >>> 0);
+  return Buffer.concat([withoutCrc, messageCrc]);
+}
+
+describe("Bedrock connection test (real request)", () => {
+  let server: Server | undefined;
+  const seen: string[] = [];
+  afterEach(async () => { await new Promise<void>(done => server ? server.close(() => done()) : done()); server = undefined; seen.length = 0; });
+  async function stub(respond: (res: import("node:http").ServerResponse) => void): Promise<string> {
+    server = createServer((req, res) => { req.resume(); req.on("end", () => { seen.push(`${req.method} ${req.url}`); respond(res); }); });
+    await new Promise<void>(done => server!.listen(0, "127.0.0.1", done));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  const offline = () => {
+    vi.stubEnv("AWS_REGION", "eu-central-1");
+    vi.stubEnv("AWS_EC2_METADATA_DISABLED", "true"); vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", join(home, "none")); vi.stubEnv("AWS_CONFIG_FILE", join(home, "none"));
+  };
+  const run = async () => (await new WebOperatorServices().handle("/api/console/connections", "POST", { providerId: "bedrock", action: "test" }, new URLSearchParams()))!;
+
+  it("reports success only after a Converse request was answered, with no secret in the result", async () => {
+    offline();
+    const endpoint = await stub(res => {
+      res.writeHead(200, { "content-type": "application/vnd.amazon.eventstream" });
+      res.end(Buffer.concat([frame("messageStart", { role: "assistant" }), frame("contentBlockDelta", { contentBlockIndex: 0, delta: { text: "ok" } }), frame("contentBlockStop", { contentBlockIndex: 0 }),
+        frame("messageStop", { stopReason: "end_turn" }), frame("metadata", { usage: { inputTokens: 5, outputTokens: 1, totalTokens: 6 }, metrics: { latencyMs: 1 } })]));
+    });
+    vi.stubEnv("BEDROCK_BASE_URL", endpoint); vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIATESTONLY"); vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret-value");
+    const result = await run();
+    expect(result.status).toBe(200);
+    expect((result.data as any).test).toMatchObject({ ok: true, kind: "ok", region: "eu-central-1" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatch(/^POST \/model\/.+\/converse-stream$/);
+    expect(JSON.stringify(result.data)).not.toMatch(/synthetic-secret-value|AKIATESTONLY/);
+  });
+
+  it("classifies an AWS rejection as a credential problem, not as success", async () => {
+    offline();
+    const endpoint = await stub(res => { res.writeHead(403, { "content-type": "application/json", "x-amzn-errortype": "UnrecognizedClientException" }); res.end(JSON.stringify({ message: "The security token included in the request is invalid." })); });
+    vi.stubEnv("BEDROCK_BASE_URL", endpoint); vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIATESTONLY"); vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret-value");
+    const test = ((await run()).data as any).test;
+    expect(test.ok).toBe(false);
+    expect(["access_denied", "unknown"]).toContain(test.kind);
+    expect(seen).toHaveLength(1);
+    expect(JSON.stringify(test)).not.toMatch(/synthetic-secret-value|AKIATESTONLY/);
+  });
+
+  it("says AWS could not be reached when nothing answers", async () => {
+    offline();
+    const endpoint = await stub(res => res.end());
+    await new Promise<void>(done => server!.close(() => done())); server = undefined; // the port is now closed
+    vi.stubEnv("BEDROCK_BASE_URL", endpoint); vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIATESTONLY"); vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret-value");
+    const test = ((await run()).data as any).test;
+    expect(test).toMatchObject({ ok: false, kind: "unreachable" });
+    expect(test.message).toContain("Could not reach AWS");
+  }, 40_000);
+
+  it("reports missing credentials plainly", async () => {
+    offline();
+    for (const key of ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"]) vi.stubEnv(key, undefined);
+    const test = ((await run()).data as any).test;
+    expect(test.ok).toBe(false);
+    expect(test.credentialSources).toEqual([]);
+  }, 40_000);
+
+  it("saves a profile NAME as non-secret configuration and rejects a secret-shaped one", async () => {
+    const service = new WebOperatorServices();
+    const saved = await service.handle("/api/console/connections", "POST", { providerId: "bedrock", action: "configure", profile: "audit-prod" }, new URLSearchParams());
+    expect(saved?.status).toBe(200);
+    expect(loadConnectionConfigs().bedrock).toEqual({ profile: "audit-prod" });
+    const rejected = await service.handle("/api/console/connections", "POST", { providerId: "bedrock", action: "configure", profile: "bad profile/with spaces" }, new URLSearchParams());
+    expect(rejected?.status).toBe(400);
   });
 });
