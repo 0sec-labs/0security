@@ -66,7 +66,7 @@ export async function runPinnedSourceBatch(input: {
           minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true, attachedReview,
         });
         if (claim) input.onReserved?.();
-        return claim !== null;
+        return options.engineUrl || options.computer ? claim?.budgetShareUsd ?? false : claim !== null;
       },
     });
   } catch (error) {
@@ -107,7 +107,7 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", head: source.head, files: files.length, reviewed: reviewed ? files.length : 0 },
+    sourceReview: { runner: "pi", head: source.head, files: files.length, reviewed: reviewed ? files.length : 0, ...(result.prepass ? { prepass: result.prepass } : {}) },
     fileCoverage: { inScope: files.length, opened: reviewed ? files.length : 0, unopened: reviewed ? [] : files, unopenedCount: reviewed ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });

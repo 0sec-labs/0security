@@ -1,6 +1,7 @@
 import { UNIT_KINDS } from "@0/engine";
 import { z } from "zod";
 
+export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
 export const REMOTE_BATCH_CAPABILITY = "source-review-remote-batches-v1";
 export const remoteBatchPlanInput = z.object({
   version: z.literal(1),

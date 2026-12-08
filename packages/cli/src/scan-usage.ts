@@ -1,3 +1,4 @@
+import type { ScanReport } from "@0/engine/shared";
 import type { ScanUsage } from "./scan-report.js";
 
 /** What one finished thread reported. */
@@ -26,4 +27,13 @@ export function batchTally(units: readonly { batch: number; status: string }[]):
   const byBatch = new Map<number, boolean>();
   for (const unit of units) byBatch.set(unit.batch, (byBatch.get(unit.batch) ?? true) && unit.status === "reviewed");
   return { reviewed: [...byBatch.values()].filter(Boolean).length, total: byBatch.size };
+}
+
+
+/** Scanner occurrences in the committed receipts, including batches loaded on resume. */
+export function batchPrepass(reports: readonly ScanReport[]): { prepass?: { tools: string[]; leads: number; batches: number } } {
+  const receipts = reports.flatMap(report => report.sourceReview?.prepass ? [report.sourceReview.prepass] : []);
+  if (!receipts.length) return {};
+  return { prepass: { tools: [...new Set(receipts.flatMap(receipt => receipt.tools))],
+    leads: receipts.reduce((count, receipt) => count + receipt.leads, 0), batches: receipts.length } };
 }

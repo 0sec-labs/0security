@@ -447,6 +447,33 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("caps inference at the coordinator grant before running a remote-only batch", async () => {
+    const { managed, head, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const scanner = vi.spyOn(prepass, "runPrePass").mockResolvedValue({ tools: ["foxguard"], leads: [], total: 0 });
+    const request = { version: 1, head, paths: ["review.ts"], remoteBatch: true, remotePrepass: true };
+    const verdict = await preflightConsoleSourceReview(managed, request, { sourceReviewWorkspace: workspacePath });
+    expect(await startConsoleSourceReview(host, managed, { ...request, inferenceCapUsd: verdict.maximumCostUsd / 2 }))
+      .toMatchObject({ state: "ineligible" });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    const grant = Math.max(0.05, verdict.maximumCostUsd);
+    expect(await startConsoleSourceReview(host, managed, { ...request, inferenceCapUsd: grant }))
+      .toMatchObject({ state: "running", head });
+    const ledger = new CoverageLedger(host.options.dbPath);
+    try { expect(ledger.getScan(attachedPinnedSourceScanId(managed.id))?.budgetUsd).toBe(grant); }
+    finally { ledger.close(); }
+    await managed.turn;
+    const result = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (result.state !== "complete") throw new Error("Missing batch receipt");
+    expect(retainedScanSnapshot(result.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { prepass: { tools: ["foxguard"], leads: 0 }, reviewed: 1 },
+    });
+    expect(scanner).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("returns an empty diff without sending a provider request", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();

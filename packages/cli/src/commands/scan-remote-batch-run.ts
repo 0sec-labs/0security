@@ -3,10 +3,11 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { remoteBatchPlan, REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
+import { REMOTE_PREPASS_CAPABILITY } from "./scan-remote-source.js";
 import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
 import { UsageError } from "./output.js";
 
@@ -32,7 +33,10 @@ export async function runRemoteWorkspaceBatches(input: {
     version: 1, batchSize, mode: forced ? "on" : "auto",
   }));
   if (plan.mode === "single") return false;
-  if (options.prepass !== "off") throw new UsageError("Remote-only batches currently require --prepass off.");
+  if (options.prepass !== "off" && (!await client.supportsCapability?.(REMOTE_PREPASS_CAPABILITY)
+      || !await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY))) {
+    throw new UsageError("The selected engine lacks bounded batch prepass support. Update the engine or pass --prepass off.");
+  }
   const engine = await client.attachedEngineId?.();
   if (!engine) throw new UsageError("The engine did not provide a stable identity for the batch ledger.");
   const units = plan.batches.flatMap(batch => batch.units.map(unit => ({ ...unit, batch: batch.index })));

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
@@ -17,6 +17,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
   return async ({ source, model, provider, budget, timeoutMs, signal, beforeDispatch }) => {
     const client = await ctx.openClient();
     if (!await client.supportsCapability?.(ctx.remoteOnly ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
+    const enginePrepass = ctx.remoteOnly && ctx.options.prepass !== "off";
     const deadline = Math.min(ctx.deadline, Date.now() + timeoutMs);
     if (signal?.aborted || Date.now() >= deadline) return;
     const timeout = AbortSignal.timeout(Math.min(30_000, Math.max(1, deadline - Date.now())));
@@ -31,7 +32,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     let verdict: z.infer<typeof preflight>;
     try {
       await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
-      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...(ctx.remoteOnly ? { remoteBatch: true } : {}) }, admissionSignal));
+      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...(ctx.remoteOnly ? { remoteBatch: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
     } catch (error) {
       return refused(error instanceof ConsoleRequestError && error.status === 403
         ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
@@ -42,13 +43,20 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     }
     const engineId = await client.attachedEngineId?.();
     const attachedReview = engineId ? { engineId, sessionId: id, files, pathsDigest: sourceReviewPathsDigest(selection.paths), model: actualModel } : undefined;
-    if (signal?.aborted || Date.now() >= deadline || !beforeDispatch?.(maximumCostUsd, attachedReview)) {
+    const enforceCap = await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY);
+    const reservation = !signal?.aborted && Date.now() < deadline && beforeDispatch?.(maximumCostUsd, attachedReview);
+    if (!reservation) {
       return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: !signal?.aborted && Date.now() < deadline, timedOut: Date.now() >= deadline };
     }
 
+    const granted = typeof reservation === "number" ? reservation : budget;
+    if (granted < maximumCostUsd || (granted < budget && !enforceCap)) {
+      return refused("The engine cannot enforce the amount reserved for this batch.");
+    }
     let declined = false;
-    const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, budget, {
-      selection, remoteBatch: ctx.remoteOnly, onDefinitiveIneligible: () => { declined = true; },
+    const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
+      selection, remoteBatch: ctx.remoteOnly, remoteBatchPrepass: enginePrepass,
+      ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; },
     });
     if (declined) return refused("The engine declined the pinned batch before inference.");
     if (!remote || remote.costUsd === undefined) {
@@ -64,6 +72,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
       reviewed: fullyReviewed ? selection.paths : [],
       costUsd: remote.costUsd, model: actualModel, inputTokens: input, outputTokens: output,
       ...(input !== undefined && output !== undefined ? { tokens: input + output } : {}),
+      prepass: remote.stored.sourceReview?.prepass,
       budgetExhausted: remote.budgetExhausted, timedOut: remote.timedOut,
       ...(remote.done.error ? { error: remote.done.error } : {}),
     };

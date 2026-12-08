@@ -30,6 +30,7 @@ const requestSchema = z.object({
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
+  inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
   repositoryContext: z.enum(["threat-model", "with-overview"]).optional(),
   policies: boundedPolicySchema.optional(),
@@ -43,7 +44,9 @@ const requestSchema = z.object({
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace && !input.base), "Remote batch requires an exact source selection")
-  .refine(input => !(input.remoteDiff || input.remotePrepass || input.remoteFiles || input.repositoryContext) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
+  .refine(input => !(input.remoteDiff || input.remoteFiles || input.repositoryContext) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
+  .refine(input => !input.remotePrepass || input.remoteWorkspace || input.remoteBatch, "Engine prepass needs a remote workspace or batch")
+  .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
   .refine(input => !input.policies || !(input.base || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
@@ -54,12 +57,12 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.context || request.policies || request.repositoryContext) {
-    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined });
-    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext };
+  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined) {
+    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined });
+    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
-  if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, paths: [...request.paths!].sort() })).digest("hex");
+  if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
   if (request.remoteFiles) {
     return createHash("sha256").update(JSON.stringify({ files: [...request.remoteFiles].sort(), prepass: Boolean(request.remotePrepass) })).digest("hex");
   }
@@ -151,6 +154,7 @@ export async function prepareConsoleSourceReview(
   }
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
+  const budget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
   if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options);
   if (remoteWorkspace) {
     if (!remoteDiff && !remoteFiles && shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
@@ -211,9 +215,9 @@ export async function prepareConsoleSourceReview(
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, policies: request.policies, budget: costCeilingUsd, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, policies: request.policies, budget, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
-      if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= costCeilingUsd) maximumCostUsd = ceiling;
+      if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= budget) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
     },
   }, run);
@@ -223,7 +227,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), prepass, context, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), prepass, context, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

@@ -93,6 +93,7 @@ export interface ScanCoverage extends Partial<ScanFileCoverage> {
   /** Entry points not reached, by reason. */
   notReached: Record<string, number>;
   batches: { total: number; reviewed: number; pending: number };
+  prepass?: { tools: readonly string[]; leads: number; batches: number };
   /** Current invocation only, including retries. Costs stay null when any attempted thread did not report cost. */
   batchRuns?: Array<{ batch: number; module?: string; owners?: string[]; attempts: number; durationMs: number; costUsd: number | null; threadIds: string[]; reviewedUnits: number; totalUnits: number; /** Helper threads this batch's thread started (spawn_agent). */ children?: number }>;
   /** Totals of the helper threads of every batch, so delegated work is part of the coverage; the list is in the report's `children`. */
