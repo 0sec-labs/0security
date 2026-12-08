@@ -21,7 +21,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
-    || (options.diff && (options.computer || options.engineUrl)) || options.rescan || options.force
+    || options.rescan || options.force
     || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
     || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
@@ -63,7 +63,7 @@ export async function runPinnedSourceBatch(input: {
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
     : await pinScanSource(setup.scan.folder, files, setup.scan.gitBase);
   if (!source || source.head !== setup.scan.gitHead || source.base !== setup.scan.gitBase || input.canReserve?.() === false) return;
-  const localPr = !input.remoteOnly && options.skill === "pr-diff-review";
+  const localPr = !input.remoteOnly && !(options.computer || options.engineUrl) && options.skill === "pr-diff-review";
   const prDiff = localPr ? await pinPrDiff(setup.scan.folder, source, { allowSubset: true }) : undefined;
   if (localPr && !prDiff) return;
   const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
@@ -164,7 +164,7 @@ export function pinnedBatchRunner(
       Promise<{ outcome: BatchOutcome; pass?: PassResult } | undefined> {
       if (ordinaryStarted) return;
       if (unresolved) return blocked("An earlier committed-source reservation is unresolved.");
-      if ((!prePass || !(ctx.options.computer || ctx.options.engineUrl)) && files.length === fileCount) {
+      if ((!prePass || setup.scan.gitBase || !(ctx.options.computer || ctx.options.engineUrl)) && files.length === fileCount) {
         let done!: () => void;
         const preflight = new Promise<void>(resolve => { done = resolve; });
         checking.add(preflight);

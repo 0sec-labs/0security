@@ -3,36 +3,38 @@ import type { ConsoleClient } from "../console-client.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext } from "./scan.js";
 
-it("passes the actual shared-budget grant and requests an engine-side prepass", async () => {
+it.each(["engine-only", "mirrored-pr"] as const)("uses the shared budget grant and engine prepass for %s", async mode => {
   const head = "a".repeat(40);
+  const base = mode === "mirrored-pr" ? "b".repeat(40) : undefined;
+  const diff = base ? { base } : {};
   const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
   const request = vi.fn<ConsoleClient["request"]>(async (_method, path) => {
     if (path === "/api/console/sessions") return { session: { id: "batch-session" } };
     if (path.endsWith("/configuration")) return {};
-    if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } };
+    if (path.endsWith("/preflight")) return { preflight: { version: 1, head, ...diff, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } };
     if (path.endsWith("/start")) return { sourceReview: { version: 1, state: "complete", sessionId: "batch-session",
-      head, files: 1, opened: 1, reportId, usage: { inputTokens: 10, outputTokens: 2, costUsd: 0.02 } } };
+      head, ...diff, files: 1, opened: 1, reportId, usage: { inputTokens: 10, outputTokens: 2, costUsd: 0.02 } } };
     throw new Error(`Unexpected request ${path}`);
   });
   const client = { request, supportsCapability: async () => true, attachedEngineId: async () => "fixture-engine", dispose() {} };
   const context = [{ name: "operator.md", text: "Expected access policy." }];
   const ctx = {
-    openClient: async () => client, remoteOnly: true, options: { prepass: "auto", repoContext: true, overview: false }, deadline: Date.now() + 5000,
+    openClient: async () => client, remoteOnly: !base, options: { prepass: "auto", ...(base ? { skill: "pr-diff-review" } : { repoContext: true, overview: false }) }, deadline: Date.now() + 5000,
     resolved: { folder: "/remote/repo", label: "repo" },
     deps: { now: () => new Date(), loadReport: async () => ({ scanStatus: "complete", findings: [],
-      sourceReview: { runner: "pi", head, files: 1, reviewed: 1, repositoryContext: "threat-model", contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
+      sourceReview: { runner: "pi", head, ...diff, files: 1, reviewed: 1, ...(base ? {} : { repositoryContext: "threat-model" }), contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
   } as unknown as PassContext;
   const beforeDispatch = vi.fn(() => 0.05);
   const result = await attachedBatchInference(ctx)({
-    source: { head, files: [{ path: "app.ts", content: "" }] }, context, budget: 0.1, timeoutMs: 5000, beforeDispatch,
+    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, budget: 0.1, timeoutMs: 5000, beforeDispatch,
   });
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
-    version: 1, head, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, repositoryContext: "threat-model",
+    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, repositoryContext: "threat-model", inferenceCapUsd: 0.05,
+    version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }), inferenceCapUsd: 0.05,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });
