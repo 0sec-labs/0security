@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command } from "commander";
+import { saveRun } from "@0/engine";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { registerRedteamServeCommand } from "../redteam-serve.js";
 import { startServeServer, runsDirFor, type ServeHandle } from "../redteam-serve-server.js";
@@ -269,5 +270,19 @@ describe("command wiring", () => {
     expect(runsDirFor({ config: "/work/app/redteam.yaml" })).toBe("/work/app/.redteam/runs");
     expect(runsDirFor({ dir: "/tmp/x/runs" })).toBe("/tmp/x/runs");
     expect(() => runsDirFor({ dir: "a", config: "b" })).toThrow("not both");
+  });
+});
+
+describe("runs written by the real run store", () => {
+  it("lists, loads and compares runs saved with saveRun, for attack and eval kinds", () => {
+    const dir = workDir();
+    for (const id of [A, E1]) {
+      const file = JSON.parse(fixture(id)) as { kind: "attack" | "eval"; results: unknown };
+      const saved = saveRun(file.kind, file.results, { dir, configFile: "redteam.yaml", configHash: "h".repeat(64) });
+      const loaded = loadRun(dir, saved.id);
+      expect("run" in loaded, `${file.kind} run saved by the store must load: ${"error" in loaded ? loaded.error : ""}`).toBe(true);
+      if ("run" in loaded) { expect(loaded.run.kind).toBe(file.kind); expect(loaded.run.rows.length + (loaded.run.matrix?.cells.length ?? 0)).toBeGreaterThan(0); }
+    }
+    expect(listRuns(dir).skipped).toEqual([]);
   });
 });

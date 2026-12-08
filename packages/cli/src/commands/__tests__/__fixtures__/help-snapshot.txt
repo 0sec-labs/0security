@@ -1969,6 +1969,9 @@ Commands:
                                 outbound calls
   history                       Saved runs of `redteam run --config` (kept in .redteam/runs/ next to
                                 the config, newest 200): list, show, compare, prune, export
+  serve [options]               Browse saved red-team runs in a local-only page (127.0.0.1):
+                                history, trends, compare, eval matrix, export; read-only, no
+                                telemetry, no outbound calls
   help [command]                display help for command
 
 ### 0security redteam attack

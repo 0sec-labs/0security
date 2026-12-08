@@ -119,7 +119,7 @@ function emptyState(){var m=main();clear(m);m.appendChild(h("div",{class:"empty"
  h("p",{},["This page shows runs saved in ",h("code",{},[state.dir||".redteam/runs"]),". It reads that folder and never runs anything."]),
  h("p",{},["Create a first run:"]),
  h("pre",{},["0security redteam init\n0security redteam run --config redteam.yaml --unsafe-no-isolation"]),
- h("p",{},["Run files in the run-store format (",h("code",{},["0.redteam.run.v1"]),") appear here after a reload. Writing them from ",h("code",{},["redteam run"])," depends on the run store being enabled in your version. To write the config in a page like this one, start with ",h("code",{},["0security redteam setup"]),"."]),
+ h("p",{},["Every ",h("code",{},["redteam run --config"])," and ",h("code",{},["redteam evals"])," run is saved here (add ",h("code",{},["--no-history"])," to skip), and appears after a reload. To write the config in a page like this one, start with ",h("code",{},["0security redteam setup"]),"."]),
  h("p",{class:"note"},["Using another folder? Start the page with ",h("code",{},["--config <file>"])," or ",h("code",{},["--dir <runsDir>"]),"."])]))}
 function welcome(){var m=main();clear(m);m.appendChild(h("div",{class:"empty"},[h("h2",{},["Pick a run"]),h("p",{},["Choose a run on the left to see its results, or open two runs side by side to find regressions and fixes."])]))}
 function loadRun(id){if(state.cache[id])return Promise.resolve(state.cache[id]);return api("/api/runs/"+id).then(function(r){state.cache[id]=r;return r})}
