@@ -53,7 +53,7 @@ One warm run on an M1 Max took 37 seconds. Head had 144 findings, base 131: 14 o
 
 - Model-driven accuracy. Every finding is a pattern-scanner lead, and WebGoat is vulnerable on purpose, so none are true positives.
 - Fix quality. See [Java verification](/java-verification/).
-- A live Bitbucket, Jenkins, Bitbucket Pipelines or pull request trigger. `ci/rehearsal/bitbucket-cloud.sh` covers Bitbucket and has not run against a live workspace.
+- A live Bitbucket, Jenkins, Bitbucket Pipelines or pull request trigger. `deploy/ci/rehearsal/bitbucket-cloud.sh` covers Bitbucket and has not run against a live workspace.
 - AWS or an identity provider. `--approver` is a label, not a login.
 - Scale. See `docs/qualification/enterprise-completion-status.md`.
 - PDF export.

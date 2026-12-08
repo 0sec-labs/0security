@@ -4,7 +4,7 @@
 #   export BITBUCKET_LICENSE=...        # a Data Center trial license from https://my.atlassian.com
 #   export BITBUCKET_ADMIN_PASSWORD=... # the first administrator's password
 #   export POSTGRES_PASSWORD=...
-#   docker compose -f ci/test-env/docker-compose.yml up -d
+#   docker compose -f deploy/ci/test-env/docker-compose.yml up -d
 #
 # Bitbucket: http://localhost:7990   Jenkins: http://localhost:8080   Git over SSH: port 7999
 # All ports are bound to this machine only. The setup variables follow the automated-setup properties in Atlassian's

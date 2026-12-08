@@ -28,7 +28,7 @@ The client collapses duplicates inside one push only. It does not skip findings 
 
 ## CI wiring
 
-`ci/scripts/0-ci-publish.sh` runs the push when `ZERO_FINDINGS_URL` is set, so the Jenkins library and the Azure and Bitbucket templates use it through that script. The GitHub Action (`findings-url`, `findings-key`, `findings-strict`) and the GitLab template call it directly. The pinned scripts in the templates predate the command, so every caller first checks that the CLI has `findings push`; an older release prints one line and carries on, and fails only in strict mode.
+`deploy/ci/scripts/0-ci-publish.sh` runs the push when `ZERO_FINDINGS_URL` is set, so the Jenkins library and the Azure and Bitbucket templates use it through that script. The GitHub Action (`findings-url`, `findings-key`, `findings-strict`) and the GitLab template call it directly. The pinned scripts in the templates predate the command, so every caller first checks that the CLI has `findings push`; an older release prints one line and carries on, and fails only in strict mode.
 
 ## Not done, or not verified
 

@@ -32,6 +32,6 @@ for p in $PLATFORMS; do
   fox+=("foxguard-$p")
   new+=("0security-$p")
 done
-cp "$root/install.sh" "$root/ci/scripts/0-ci-scan.sh" "$root/ci/scripts/0-ci-publish.sh" .
+cp "$root/install.sh" "$root/deploy/ci/scripts/0-ci-scan.sh" "$root/deploy/ci/scripts/0-ci-publish.sh" .
 sum "${old[@]}" "${new[@]}" "${fox[@]}" > checksums.txt
 sum install.sh 0-ci-scan.sh 0-ci-publish.sh >> checksums.txt
