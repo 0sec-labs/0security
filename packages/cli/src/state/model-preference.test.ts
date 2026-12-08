@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LlmApiRuntime, createConsoleRuntime } from "@0/engine";
+import { PiAiRuntime, createConsoleRuntime } from "@0/engine";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +60,7 @@ it("does not reuse a saved or inherited model after switching connections", asyn
 
 it("uses account recommendation for an unselected Codex launch but preserves its valid saved model", async () => {
   const env = { ...baseEnv, ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-account-token", ZERO_CHATGPT_ACCOUNT_ID: "synthetic-subscription-account" };
-  vi.spyOn(LlmApiRuntime.prototype, "codexModelCatalog").mockResolvedValue([
+  vi.spyOn(PiAiRuntime.prototype, "codexModelCatalog").mockResolvedValue([
     { id: "gpt-account-recommended", priority: 0 },
     { id: "gpt-account-selected", priority: 1 },
   ]);
@@ -86,7 +86,7 @@ it("rejects an unconnected explicit provider without replacing the successful sa
 
 it("provider-only CLI and environment pins discover a model, then retain only their own saved account choice", async () => {
   const env = { ...baseEnv, ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-provider-pin-token", ZERO_CHATGPT_ACCOUNT_ID: "synthetic-provider-pin-account", DEEPSEEK_API_KEY: "synthetic-other-provider-key" };
-  vi.spyOn(LlmApiRuntime.prototype, "codexModelCatalog").mockResolvedValue([
+  vi.spyOn(PiAiRuntime.prototype, "codexModelCatalog").mockResolvedValue([
     { id: "gpt-account-recommended", priority: 0 },
     { id: "gpt-account-selected", priority: 1 },
   ]);
@@ -105,7 +105,7 @@ it("provider-only CLI and environment pins discover a model, then retain only th
 
 it("does not infer access from a historical default when fresh account discovery fails", async () => {
   const env = { ...baseEnv, ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-denied-token", ZERO_CHATGPT_ACCOUNT_ID: "synthetic-denied-account" };
-  const catalog = vi.spyOn(LlmApiRuntime.prototype, "codexModelCatalog").mockRejectedValue(new Error("Codex model discovery failed (HTTP 403)"));
+  const catalog = vi.spyOn(PiAiRuntime.prototype, "codexModelCatalog").mockRejectedValue(new Error("Codex model discovery failed (HTTP 403)"));
   await expect(createPreferredConsoleRuntime({ env })).rejects.toThrow("HTTP 403");
   catalog.mockResolvedValue([]);
   await expect(createPreferredConsoleRuntime({ env })).rejects.toThrow("no available models");
@@ -113,7 +113,7 @@ it("does not infer access from a historical default when fresh account discovery
 });
 
 it("blocks a native ChatGPT plan before discovery in hosted or shared runtimes", async () => {
-  const catalog = vi.spyOn(LlmApiRuntime.prototype, "availableModelCatalog");
+  const catalog = vi.spyOn(PiAiRuntime.prototype, "availableModelCatalog");
   await expect(createPreferredConsoleRuntime({ env: baseEnv, provider: "chatgpt-plan", model: "gpt-private" }, { allowChatGptPlan: false })).rejects.toThrow("user-controlled local");
   await expect(createPreferredConsoleRuntime({ env: { ...baseEnv, ZERO_SELECTED_PROVIDER: "chatgpt-plan" } }, { allowChatGptPlan: false })).rejects.toThrow("user-controlled local");
   expect(catalog).not.toHaveBeenCalled();
@@ -121,7 +121,7 @@ it("blocks a native ChatGPT plan before discovery in hosted or shared runtimes",
 
 it("chooses a native plan model only from its ordered account catalog", async () => {
   const connection = { accountId: "subject-a", clientId: "oaiapp_a", hostId: "urn:uuid:host", resolveCredentials: vi.fn(async () => ({ accessToken: "synthetic-plan-token", scopes: ["resource.invoke", "chatgpt.tokens.use.direct"] })) };
-  const catalog = vi.spyOn(LlmApiRuntime.prototype, "availableModelCatalog").mockResolvedValue([{ id: "gpt-account-first" }, { id: "gpt-account-second" }]);
+  const catalog = vi.spyOn(PiAiRuntime.prototype, "availableModelCatalog").mockResolvedValue([{ id: "gpt-account-first" }, { id: "gpt-account-second" }]);
   const result = await createPreferredConsoleRuntime({ env: baseEnv, provider: "chatgpt-plan", siwcConnection: connection });
   expect(result.runtime.resolvedProvider()).toBe("chatgpt-plan"); expect(result.runtime.resolvedModel()).toBe("gpt-account-first"); expect(catalog).toHaveBeenCalledOnce();
 });

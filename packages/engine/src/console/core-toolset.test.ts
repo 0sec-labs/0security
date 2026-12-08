@@ -62,7 +62,9 @@ describe("core toolset in the console", () => {
       await session.send("hello");
       await session.send("again");
       const first = names(runtime.calls[0]!.tools);
-      expect(first.sort()).toEqual([...CORE_TOOL_NAMES].sort());
+      expect([...first].sort()).toEqual(["ask_operator", "bash", "finding", "spawn_agent", "web_search"]);
+      expect(first).not.toContain("str_replace");
+      expect(first).not.toContain("load_skill");
       expect(JSON.stringify(runtime.calls[1]!.tools)).toBe(JSON.stringify(runtime.calls[0]!.tools));
     } finally { await session.cleanup(); }
   });

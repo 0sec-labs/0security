@@ -4,12 +4,18 @@ Principles: [tool-philosophy.md](tool-philosophy.md).
 
 ## Result
 
-Seven tools: `bash`, `str_replace`, `finding`, `ask_operator`, `load_skill`, `web_search`
-and `spawn_agent`. Files are read through the shell. `str_replace`
-creates a file when `old_string` is empty. A reply with no tool call ends the turn.
+Five tools: `bash`, `finding`, `ask_operator`, `web_search` and `spawn_agent`. Files are read and
+edited through the shell (`cat`, `sed`, python, heredocs, `git apply`). Skills are plain files:
+`0 skills list` shows them and `cat <skill dir>/SKILL.md` (or `0 skills show <id>`) reads one. A reply
+with no tool call ends the turn.
 
-Tool packs load only when a built-in skill declares them. The `code-index` pack (`callers_of`,
-`callees_of`, `routes`, `trace_to_sink`) is loaded by the source-review, verify-finding and `code-index` skills (the `scan` skill only tells a thread to load `code-index` when it reviews routes; it declares no pack itself). It answers from an
+`str_replace` and `load_skill` are no longer advertised, but their definitions and handlers stay
+registered, so `ZERO_TOOLSET=full` and stored sessions that call them keep working.
+
+Tool packs load only when a built-in skill declares them, and loading a skill with a pack happens
+through `load_skill`. Because `load_skill` is not in the core list, packs are reachable only with
+the full toolset. The `code-index` pack (`callers_of`,
+`callees_of`, `routes`, `trace_to_sink`) is loaded by the source-review, verify-finding and `code-index` skills. It answers from an
 offline, per-commit index of TypeScript, JavaScript and Python (`packages/engine/src/code-index/`), and reports an
 unsupported language or an unknown symbol as a soft result that points back to `rg`.
 
@@ -31,4 +37,4 @@ limits are the sandbox and Ask before running commands.
 
 The shell runs on the host unless an execution profile selects a sandbox. File writes by `bash`
 are not confined to the granted folder by anything but the approval gate and the operator's trust;
-`str_replace` is confined.
+the `str_replace` tool (full toolset only) is confined.

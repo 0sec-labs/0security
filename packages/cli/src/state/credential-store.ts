@@ -2,7 +2,7 @@
  * Per-provider LLM credentials, persisted to `~/.0/credentials.json`.
  *
  * The runtime resolves provider credentials from environment variables only
- * (see `provider-status.ts`, transcribed from `llm-api.ts`). That is fine for
+ * (see `provider-status.ts`, transcribed from the engine's provider detection). That is fine for
  * a shell with the right exports and hostile to everyone else: an operator who
  * has not exported the variable gets a turn that dies with zero tokens, and
  * the fix — an export that survives the next terminal — lives outside the

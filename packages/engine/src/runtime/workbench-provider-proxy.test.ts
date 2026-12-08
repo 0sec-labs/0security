@@ -4,7 +4,8 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 const guest = vi.hoisted(() => ({ admitted: true }));
 vi.mock("./smolvm-broker.js", () => ({ isAdmittedSmolvmWorkbench: () => guest.admitted }));
-import { LlmApiRuntime } from "./llm-api.js";
+import { PiAiRuntime } from "./pi/runtime.js";
+import { responsesSse } from "./pi/stream-fixtures.js";
 import { createWorkbenchProviderBroker } from "./workbench-provider-broker.js";
 
 afterEach(() => { guest.admitted = true; vi.unstubAllEnvs(); });
@@ -26,10 +27,7 @@ describe("admitted guest provider adapter", () => {
         const body = JSON.parse(String(options?.body));
         expect(body.model).toBe("gpt-5.6-sol");
         expect(body.instructions).toBe("Reply briefly.");
-        return new Response(`data: ${JSON.stringify({ type: "response.completed", response: { status: "completed",
-          output: [{ type: "message", content: [{ type: "output_text", text: "brokered reply" }] }],
-          usage: { input_tokens: 11, output_tokens: 3 },
-        } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+        return responsesSse({ items: [{ type: "message", text: "brokered reply" }], usage: { input_tokens: 11, output_tokens: 3 } });
       },
     });
     const server = createServer(async (incoming, outgoing) => {
@@ -51,7 +49,7 @@ describe("admitted guest provider adapter", () => {
     vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "guest-ambient-must-not-forward");
     vi.stubEnv("ZERO_CHATGPT_OAUTH_REFRESH_TOKEN", "guest-refresh-must-not-forward");
     try {
-      const runtime = new LlmApiRuntime({ type: "api", timeout: 5000, env: environment(url) });
+      const runtime = new PiAiRuntime({ type: "api", timeout: 5000, env: environment(url) });
       expect(await runtime.isAvailable()).toBe(true);
       expect(runtime.getConfigurationDiagnostics().valid).toBe(true);
       expect(() => runtime.workbenchCredentialResolver()).toThrow("captured provider credential");
@@ -74,11 +72,11 @@ describe("admitted guest provider adapter", () => {
 
   it("refuses proxy markers outside an admitted guest and refuses remote/alternate routes", () => {
     guest.admitted = false;
-    expect(() => new LlmApiRuntime({ type: "api", timeout: 5000, env: environment() })).toThrow("authenticated SmolVM");
+    expect(() => new PiAiRuntime({ type: "api", timeout: 5000, env: environment() })).toThrow("authenticated SmolVM");
     guest.admitted = true;
     for (const url of ["http://attacker.invalid/provider/request", "http://127.0.0.1:43210/arbitrary", "http://user:pass@127.0.0.1:43210/provider/request"]) {
-      expect(() => new LlmApiRuntime({ type: "api", timeout: 5000, env: environment(url) })).toThrow("fixed guest loopback");
+      expect(() => new PiAiRuntime({ type: "api", timeout: 5000, env: environment(url) })).toThrow("fixed guest loopback");
     }
-    expect(() => new LlmApiRuntime({ type: "api", timeout: 5000, provider: "openai", env: environment() })).toThrow("must match the host grant");
+    expect(() => new PiAiRuntime({ type: "api", timeout: 5000, provider: "openai", env: environment() })).toThrow("must match the host grant");
   });
 });

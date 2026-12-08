@@ -144,10 +144,6 @@ Grouped by file, `file:line` as of this commit.
 
 - `h1/credentials.ts:55` — `opts.warn` default — `h1_credentials_warning`
 
-### `agent/loop.ts` — 1
-
-- `agent/loop.ts:223` — per-turn heartbeat line (env-gated) — `agent_heartbeat` (`info`); share the slug with `native-loop.ts:816`
-
 ### `unified-pipeline.ts` — 1
 
 - `unified-pipeline.ts:1820` — research-stage runtime availability debug line — `research_runtime_selection` (`info`)

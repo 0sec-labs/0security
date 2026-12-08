@@ -48,6 +48,11 @@ export interface PiTargetIdentity {
   /** pi wire API, e.g. "anthropic-messages". */
   api: string;
   model: string;
+  /**
+   * Identity the pre-pi-ai runtime stamped on `providerRaw` for this connection (its provider id and wire name). Only
+   * a sidecar from exactly this provider + model + wire is converted; never across accounts, models or wires.
+   */
+  legacy?: { provider: string; wireApi: "responses" | "anthropic_messages" };
 }
 
 /** `ProviderRawOutput.provider` prefix so a pi sidecar can never be mistaken for a Responses one. */
@@ -97,8 +102,56 @@ function replayableRaw(message: NativeMessage, target: PiTargetIdentity): PiAssi
   return blocks;
 }
 
-function assistantToPi(message: NativeMessage, target: PiTargetIdentity, timestamp: number): AssistantMessage | undefined {
-  const raw = replayableRaw(message, target);
+const rec = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : undefined);
+
+/**
+ * A `providerRaw` written by the pre-pi-ai runtime (`{provider, model, wireApi, output}` with the provider's raw
+ * Responses items or Anthropic blocks), converted to pi blocks so saved threads keep their encrypted reasoning /
+ * signed thinking. Same provider + model + wire only, and only while the visible blocks still match; otherwise
+ * undefined and the turn is rebuilt from visible blocks (reasoning dropped, tool history kept). Google parts are not
+ * converted. `idMap` receives native tool id -> pi tool call id where they differ (Responses `call_id|item_id`).
+ */
+function legacyRaw(message: NativeMessage, target: PiTargetIdentity, idMap: Map<string, string>): PiAssistantBlock[] | undefined {
+  const raw = message.providerRaw;
+  const legacy = target.legacy;
+  if (!raw || !legacy || raw.provider !== legacy.provider || raw.model !== target.model || raw.wireApi !== legacy.wireApi || !Array.isArray(raw.output)) return undefined;
+  const blocks: PiAssistantBlock[] = [];
+  const mapped = new Map<string, string>();
+  for (const value of raw.output) {
+    const item = rec(value);
+    if (!item) return undefined;
+    if (legacy.wireApi === "anthropic_messages") {
+      if (item["type"] === "text" && typeof item["text"] === "string") blocks.push({ type: "text", text: item["text"] });
+      else if (item["type"] === "thinking" && typeof item["thinking"] === "string") {
+        if (typeof item["signature"] === "string" && item["signature"].trim()) blocks.push({ type: "thinking", thinking: item["thinking"], thinkingSignature: item["signature"] });
+      } else if (item["type"] === "redacted_thinking" && typeof item["data"] === "string") blocks.push({ type: "thinking", thinking: "[Reasoning redacted]", thinkingSignature: item["data"], redacted: true });
+      else if (item["type"] === "tool_use" && typeof item["id"] === "string" && typeof item["name"] === "string") blocks.push({ type: "toolCall", id: item["id"], name: item["name"], arguments: (rec(item["input"]) ?? {}) as JsonObject });
+      else return undefined;
+    } else if (item["type"] === "reasoning" && typeof item["id"] === "string") {
+      const summary = Array.isArray(item["summary"]) ? item["summary"].map((p) => (typeof rec(p)?.["text"] === "string" ? rec(p)!["text"] as string : "")).join("\n\n") : "";
+      blocks.push({ type: "thinking", thinking: summary, thinkingSignature: JSON.stringify(item) });
+    } else if (item["type"] === "message" && Array.isArray(item["content"])) {
+      const text = item["content"].map((p) => (rec(p)?.["type"] === "output_text" && typeof rec(p)!["text"] === "string" ? rec(p)!["text"] as string : "")).join("");
+      blocks.push({ type: "text", text, ...(typeof item["id"] === "string" ? { textSignature: JSON.stringify({ v: 1, id: item["id"] }) } : {}) });
+    } else if (item["type"] === "function_call" && typeof item["call_id"] === "string" && typeof item["name"] === "string" && typeof item["arguments"] === "string") {
+      let args: unknown;
+      try { args = JSON.parse(item["arguments"] || "{}"); } catch { return undefined; }
+      if (!rec(args)) return undefined;
+      const full = typeof item["id"] === "string" && item["id"].startsWith("fc_") ? `${item["call_id"]}|${item["id"]}` : item["call_id"];
+      mapped.set(item["call_id"], full);
+      blocks.push({ type: "toolCall", id: full, name: item["name"], arguments: args as JsonObject });
+    } else return undefined;
+  }
+  const rawText = blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+  const nativeIds = toolUseIds(message.content);
+  const rawIds = blocks.flatMap((b) => (b.type === "toolCall" ? [b.id.split("|")[0]!] : []));
+  if (rawText !== visibleText(message.content) || rawIds.length !== nativeIds.length || rawIds.some((x, i) => x !== nativeIds[i])) return undefined;
+  for (const [k, v] of mapped) idMap.set(k, v);
+  return blocks;
+}
+
+function assistantToPi(message: NativeMessage, target: PiTargetIdentity, timestamp: number, idMap: Map<string, string>): AssistantMessage | undefined {
+  const raw = replayableRaw(message, target) ?? legacyRaw(message, target, idMap);
   let content: PiAssistantBlock[];
   if (raw) {
     content = raw;
@@ -144,10 +197,11 @@ export function toPiContext(
     for (const b of m.content) if (b.type === "tool_use") toolNames.set(b.id, b.name);
   }
   const out: Message[] = [];
+  const idMap = new Map<string, string>();
   let ts = baseTimestamp;
   for (const m of messages) {
     if (m.role === "assistant") {
-      const converted = assistantToPi(m, target, ++ts);
+      const converted = assistantToPi(m, target, ++ts, idMap);
       if (converted) out.push(converted);
       continue;
     }
@@ -161,7 +215,7 @@ export function toPiContext(
         } else {
           results.push({
             role: "toolResult",
-            toolCallId: b.tool_use_id,
+            toolCallId: idMap.get(b.tool_use_id) ?? b.tool_use_id,
             toolName: name,
             content: [{ type: "text", text: b.content }],
             isError: b.is_error === true,

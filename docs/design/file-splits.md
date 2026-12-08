@@ -4,7 +4,7 @@ Five files are big enough that unrelated features collide in them. The Lines col
 
 | File | Lines | Status |
 |---|---|---|
-| `packages/engine/src/runtime/llm-api/runtime.ts` | 3,166, now 2,000 | partly done: helpers, `consumeResponsesStream` and admission moved (#850, #865); the per-wire `executeNative` split remains |
+| `packages/engine/src/runtime/llm-api/runtime.ts` | 3,166, now removed | removed with the legacy client; pi-ai (`runtime/pi/`, `runtime/providers/`) replaces it |
 | `packages/engine/src/agent/tools.ts` | 3,149, now 1,159 | done (move-only): finding pipeline, leaf tools and subagents moved (#857, #867); shell and skills stay on the class |
 | `packages/engine/src/agent/native-loop/run.ts` | 1,986, now 1,093 | partly done (move-only): finding ingest, coordinator supervision, tool context, journal seeding, turn injections, tool execution and pre-call compaction moved; the model-call and error-recovery control flow stays |
 | `packages/cli/src/web/console-gateway.ts` | 1,880, now 628 | done (move-only): pure helpers, then the class-bound parts (#852, #866) |
@@ -16,67 +16,30 @@ behaviour changes ride in separate PRs. The rules that bound all of them:
 - `scripts/check-architecture.mjs` stays green. New files inside one `packages/engine/src/<dir>` add no new top-level
   directory cycle, so new modules stay in the directory of the file they come from.
 - The only files allowed to construct an LLM runtime are listed in `RUNTIME_CONSTRUCTION_ALLOWED`
-  (`api-runtime.ts`, `llm-api/runtime.ts`, `pi/runtime.ts`). A module extracted from `runtime.ts` must not contain
-  `new LlmApiRuntime(` or `LlmApiRuntime.fromPrivateWorkerBinding(`; the code that does (`forkForSubagent`,
+  (`api-runtime.ts`, `pi/runtime.ts`). A module extracted from `runtime.ts` must not contain
+  `new PiAiRuntime(` or `PiAiRuntime.fromPrivateWorkerBinding(`; the code that does (`forkForSubagent`,
   `fromPrivateWorkerBinding`) stays in `runtime.ts`.
 - `agent/CLAUDE.md` rules still hold after a move: Zod validation before any side effect, bounds in the schema, small
   sub-steps. A split must not move validation behind a side effect.
 - The model-visible tool list stays the seven tools of `core-toolset.md`. Moving a handler never changes a tool
   definition, a pack declaration or the skill-to-pack wiring in `session.ts`.
 
-## 1. `packages/engine/src/runtime/llm-api/runtime.ts` (3,166)
+## 1. `packages/engine/src/runtime/llm-api/runtime.ts` (3,166): removed
 
-### Responsibilities (read from the file)
+The legacy API client is deleted. pi-ai (`runtime/pi/`) serves every route, so the split below is no longer needed:
+the 3,166-line `LlmApiRuntime` and its helpers (`request-admission-gateway.ts`, `responses-stream.ts`,
+`startup-log.ts`, `azure-region.ts`, the `runtime/llm-api.ts` barrel) no longer exist, and `scripts/architecture-baseline.json`
+no longer lists the file. What used to be shared stayed where it already was, in `runtime/providers/` (`retry.ts`,
+`fallback.ts`, `provider-detect.ts`, `provider-config.ts`, `codex-auth.ts`, `usage-parsing.ts`, `worker-binding.ts`).
+`runtime/index.ts` and `src/index.ts` re-export `QuotaExhaustedError`, `OperatorAbortError`, `parseUsageLimitReached`,
+`parseLlmFallbackChain`, `resolveFailoverProvider` and `FALLBACK_PROVIDERS` from `providers/retry.ts` and
+`providers/fallback.ts`.
 
-| Lines | Responsibility |
-|---|---|
-| 25-100 | module state, `PrivateWorkerRuntimeBinding`, `LlmApiRuntime` fields and constructor |
-| 100-345 | configuration (`applyConfiguration`), cyber access-program state and receipts |
-| 353-435 | private-worker binding export/import (`exportPrivateWorkerBinding`, `fromPrivateWorkerBinding`, `applyPrivateWorkerBinding`) |
-| 435-690 | selection: connection identity, reasoning effort, model catalogues, `reconfigure*`, accessible providers and models |
-| 688-840 | `forkForSubagent`, completion limit, published context window, resolved model/provider/pricing |
-| 844-1130 | wire shaping that is pure given config: `buildHeaders`, `ensureFreshHeaders`, `buildUrl`, `anthropicThinkingField`, `googleContents`, `logCacheUsage`, `noKeyError` |
-| 1152-1296 | `getConfigurationDiagnostics` |
-| 1298-1546 | gateway admission and `postWithRetry` (transport, rate limit, retry) |
-| 1547-1806 | `execute`: the text-in/text-out path (request per wire, parse, observation) |
-| 1807-2370 | `executeNative`: retry-on-transient loop, then request bodies for chat-completions, responses, Google and Anthropic wires |
-| 2371-2560 | `executeNative` response parsing per wire, usage callbacks |
-| 2563-2612 | `executeNative` error classification (abort, quota, transport) |
-| 2616-3157 | `consumeResponsesStream`: SSE reader, idle and event watchdogs, reasoning summaries, output-item assembly |
-
-`executeNativeWithObservation` alone is about 1,350 lines with shared local state, which is why this is the riskiest
-file to touch.
-
-### Proposed split (all inside `runtime/llm-api/`)
-
-| New module | Content | Approx. lines |
-|---|---|---|
-| `runtime.ts` | class shell, constructor, selection/configuration/binding/fork methods, `execute*` entry points that delegate | ~750 |
-| `request-headers.ts` | `buildHeaders`, `ensureFreshHeaders`, `buildUrl`, `anthropicThinkingField` as functions of a small `WireConfig` view | ~300 |
-| `wire-chat.ts`, `wire-responses.ts`, `wire-anthropic.ts`, `wire-google.ts` | per-wire `buildBody(config, system, messages, tools)` and `parseResponse(json)`; `googleContents` lives in `wire-google.ts` | 250-450 each |
-| `responses-stream.ts` | `consumeResponsesStream` with its watchdog closures | ~550 |
-| `native-retry.ts` | the transient/refusal/retry-safe-receipt loop at 1834-1880 | ~150 |
-| `request-admission-gateway.ts` | `gatewayRequestAdmission` and `postWithRetry` | ~300 |
-| `diagnostics.ts` | `getConfigurationDiagnostics` | ~160 |
-| `access-program.ts` | access-program state and receipts (the `AsyncLocalStorage` observation stays in the class) | ~200 |
-
-Extracted functions take an explicit input object (the fields they read); they do not take `this`.
-
-### Stable surface
-
-- `runtime/llm-api/runtime.ts` keeps exporting `LlmApiRuntime` and `PrivateWorkerRuntimeBinding`. `runtime/llm-api.ts`
-  (barrel), `api-runtime.ts`, `native-api.ts` and `pi/runtime.ts` import from it.
-- The path `packages/engine/src/runtime/llm-api/runtime.ts` is itself named in `RUNTIME_CONSTRUCTION_ALLOWED` and
-  `scripts/check-architecture.test.mjs`; do not rename it.
-- No public method signature on `LlmApiRuntime` changes (they implement `Runtime` and `NativeRuntime`).
-
-### Risk: highest of the runtime work, medium-high overall
-
-The shared closure state in `executeNative` (`call`, `controller`, `res`, the `do` retry loop) and the watchdog timing
-in `consumeResponsesStream` are pinned by `transport.test.ts`, `completion-token-limit.test.ts`,
-`rate-limit-cooldown.test.ts` and the benchmark loop, which also edits around this file. Split the pure parts first
-(headers, URL, `googleContents`, diagnostics: low risk), then `consumeResponsesStream` (it already takes its inputs as
-parameters: medium), and leave the per-wire body split of `executeNative` for last (high).
+What is left to watch is `runtime/pi/runtime.ts` (about 1,060 lines, under the 1,200-line ratchet): the shared closure
+state of its attempt loop stays in one file on purpose. Its neighbours are already split by job: `route.ts` (route
+resolution), `policy.ts` (retry, failover, admission, stream watchdogs), `provider-routes.ts` and `key-routes.ts` (the
+Azure, Codex, plan and key-provider wires), `json-wire.ts` (the non-streaming JSON wire kept for some hosts),
+`transport.ts` (granted transports), `access-program.ts` and `usage-receipt.ts`.
 
 ## 2. `packages/engine/src/agent/tools.ts` (3,149)
 
@@ -150,10 +113,10 @@ collisions actually happen), then the leaf tools, then subagents.
 | 51-223 | entry, option destructuring, `ToolContext` construction (`executedPoc`, `loot`, tool lists, pack loading) |
 | 224-408 | execution-journal shadow mode and context routing (#494) |
 | 409-480 | specialist skill pre-loading (#557) |
-| 481-692 | coordinator rails (supervisor, driver authority, user-message drain) |
+| 481-692 | driver authority, user-message drain |
 | 693-860 | main-loop setup, `publishSavedFinding` (finding_ingested, shadow journal, `onFindingSaved`, findings tail), cost ceiling |
-| 860-1656 | per-turn work: sub-agent supervision, queued user messages, budget warnings, compaction, model call, tool batch execution, action log, loot harvest, rule injection |
-| 1657-1850 | playbook detection and injection, loot injection, task-drift, oscillation, early stop |
+| 860-1656 | per-turn work: sub-agent supervision, queued user messages, budget warnings, compaction, model call, tool batch execution, action log, loot harvest |
+| 1657-1850 | loot injection, oscillation, early stop |
 | 1850-2062 | continuation/maintenance, trust-graph persistence, summary, return value |
 
 ### Proposed split (inside `agent/native-loop/`)
@@ -163,10 +126,9 @@ collisions actually happen), then the leaf tools, then subagents.
 | `run.ts` | entry plus the loop skeleton calling phase functions | ~600 |
 | `run-context.ts` | `ToolContext` build and pack/tool-list resolution (lines 51-223) | ~250 |
 | `journal-routing.ts` | shadow journal and context routing | ~250 |
-| `coordinator-rails.ts` | rails, driver authority, user injection drain | ~330 |
 | `turn-model-call.ts` | request preparation, compaction call, model call, transient-retry budget | ~500 |
 | `turn-tools.ts` | tool batch execution, action log, tool-result blocks | ~500 |
-| `turn-injections.ts` | budget warnings, playbook, loot, rules, drift, oscillation, early stop | ~400 |
+| `turn-injections.ts` | budget warnings, loot, oscillation, early stop | ~400 |
 | `finding-ingest.ts` | `publishSavedFinding`, moved onto the hook registry | ~150 |
 
 Phase functions take a single explicit `LoopState` object (the existing `NativeAgentState` plus the loop-local
@@ -328,7 +290,7 @@ Rules, so the seam stays safe:
 | `finding_ingested` bus event | `run.ts` `publishSavedFinding` | `saved`, 300 | must still skip when `config.suppressFindingEvents` and only for `message === "Finding saved"` |
 | shadow-journal `finding` entry | `run.ts` | `saved`, 310 | needs `{...f, ...input}`: pass through `args` |
 | `onFindingSaved` callback | `run.ts` | `saved`, 320 | caller-supplied sink; failures already swallowed |
-| `findings_tail` line | `run.ts` | `saved`, 330 | gated on `coordinatorRailsEnabled` |
+| `findings_tail` line | `run.ts` | `saved`, 330 | ungated; formatter in `finding-hooks/finding-tail.ts` |
 | delegated status update (`updateDelegatedFinding`) | `tools.ts` `updateFinding` | `updated`, 100 | second step, after `saved` is in place |
 | code-index variant search seeded from a saved finding | not wired today | new `saved` hook | the first feature to add by file, not by editing `tools.ts` |
 
@@ -350,22 +312,22 @@ Status is checked against `git log` on `main`.
 
 1. `shared/types.ts` into domain files (types only, no runtime effect). Done (#833).
 2. `console-gateway.ts`: extract the pure parsing and view helpers (143-336), constants and types. Done (#852).
-3. `runtime.ts`: extract the pure wire shaping (headers, URL, `googleContents`, thinking field), diagnostics and
+3. `llm-api/runtime.ts` (since removed): extract the pure wire shaping (headers, URL, `googleContents`, thinking field), diagnostics and
    access-program state. Done (#850).
 4. Finding hook registry (new module, no callers), then move the two hooks in `saveFinding` onto it, and the loop
    hooks in `run.ts` onto a second registry instance. Done (#838).
 5. `tools.ts`: split `saveFinding` into its pipeline stages in `tools/finding-save.ts`, then the leaf tools
    (`strReplace`, web search, ask-operator, `updateFinding`). Done (#857); `shellExec` and the skill tools stayed on
    the class.
-6. `runtime.ts`: extract `consumeResponsesStream` and the gateway admission / `postWithRetry` code. Done (#865).
+6. `llm-api/runtime.ts` (since removed): extract `consumeResponsesStream` and the gateway admission / `postWithRetry` code. Done (#865).
 7. `console-gateway.ts`: class-bound parts (saved sessions, workflows, turns, decisions). Done (#866).
 8. `tools.ts`: subagent lifecycle, run and spawn modules (`tools/subagent-{lifecycle,run,spawn,host}.ts`). Done (#867).
 9. `run.ts`: `publishSavedFinding` onto the hooks, then one phase at a time. Done in this change as
-   `native-loop/{coordinator-supervision,finding-ingest,run-context,journal-routing,turn-injections,turn-tools,turn-compaction}.ts`
+   `native-loop/{finding-ingest,run-context,journal-routing,turn-injections,turn-tools,turn-compaction}.ts`
    (each a factory or function over an explicit host view; 1,986 to 1,093 lines). Left in place: option handling,
    the pack-tool refresh, the model call, usage accounting, error and overflow recovery, the early-stop check and
    the end-of-run summary, because they are `break`/`continue` control flow over loop-local counters.
-10. `runtime.ts`: the per-wire request and response split of `executeNative`, last because it is the largest single
-    method and the benchmark loop is most sensitive to it. Remaining.
+10. `llm-api/runtime.ts`: the per-wire request and response split of `executeNative`. Dropped: the legacy client was
+    deleted instead (see section 1).
 
 Each step is one PR, move-only, with the targeted tests of the files it touches and `node scripts/check-architecture.mjs`.

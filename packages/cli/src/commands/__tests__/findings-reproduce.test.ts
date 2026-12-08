@@ -15,7 +15,7 @@ import type { ContainerRunner } from "@0/engine";
 import { runReproduce, type ReproduceDeps } from "../findings-reproduce.js";
 import { reproductionDetail } from "../../finding-reproduction.js";
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../../../../scripts/bench/repro-fixtures/path-traversal");
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../../../engine/src/reproduction/__fixtures__/path-traversal");
 const IMAGE = `node:24-bookworm-slim@sha256:${"c".repeat(64)}`;
 const scratch: string[] = [];
 afterEach(() => { for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true }); });

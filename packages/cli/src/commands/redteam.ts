@@ -17,6 +17,7 @@ import { registerRedteamHistoryCommands } from "./redteam-history.js";
 import { registerRedteamReportCommands } from "./redteam-report.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
+import { registerRedteamServeCommand } from "./redteam-serve.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -328,4 +329,5 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamAttackCommand(redteam);
   registerRedteamReportCommands(redteam);
   registerRedteamHistoryCommands(redteam);
+  registerRedteamServeCommand(redteam);
 }

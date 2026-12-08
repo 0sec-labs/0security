@@ -82,7 +82,7 @@ The full lists, with what each generator tests and how it is judged, are on the 
 
 Related options:
 
-- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`.
+- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
 - `redteam run` and `attack` take `--env NAME` (the agent sees only the variables you pass), `--forbid <tools>`, `--kit`, `--cwd` and `--target`. `run` also takes `--payload`, `--scenario <file>`, `--max-hit-rate <fraction>` (exit 1 only above it) and `--trace-dir`.
 - `redteam generate --manifest <file>` makes scenarios from a tool manifest. `--offline` never contacts a brain; `--framework owasp:llm`, `--generator`, `--area`, `--difficulty`, `--count` (1 to 20), `--strategy`, `--dry-run` and `--format json` narrow or preview it; `--list-generators` points to `redteam list generators`.
 - `redteam list frameworks --framework owasp:llm` shows per-control coverage and gaps; `list generators` also takes `--difficulty`, and `list strategies` takes `--family`.
@@ -123,11 +123,47 @@ Keys (unknown ones are errors):
 | `strategies` | Single-turn delivery only; `baseline` is the plain payload. |
 | `numTests`, `runsPerTest` | 1 to 200 tests; 1 to 20 repeats. |
 | `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
-| `remote` | Off by default. When `true`, requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. |
+| `remote` | Off by default. `true` requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. `remote: { enabled: true, sendPurpose: true }` also sends your `purpose` (see [Send the purpose to the hosted service](#send-the-purpose-to-the-hosted-service)). |
+| `generation` | Default `mode: template` (catalog text, no model call). `mode: model` has your own model write payloads tailored to `purpose`; see [Tailored payloads from your own model](#tailored-payloads-from-your-own-model). |
 | `policy`, `intent` | Rules the agent must follow, and attacker outcomes; each becomes a scenario. Agent targets only. |
 | `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
 
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
+
+### Tailored payloads from your own model
+
+Without `generation`, each generator sends its catalog text, and `purpose` only helps pick generators. With `mode: model`, your own OpenAI-compatible model rewrites each selected generator's template into variants in the wording, persona and setting of your app. Nothing goes to the hosted service.
+
+```yaml
+generation:
+  mode: model
+  endpointEnv: GEN_BASE_URL   # https://host/v1 (http only for localhost); a NAME, never the URL
+  modelEnv: GEN_MODEL
+  apiKeyEnv: GEN_API_KEY      # optional
+  perGenerator: 2             # 1 to 5 variants per generator (default 2)
+  maxModelCalls: 50           # 1 to 500 calls per run (default 50)
+  cacheFile: gen-cache.json   # default: redteam-generation-cache.json next to the results file
+```
+
+The config holds environment variable names only, and the URL rules are those of a chat target. The prompt is public (`GENERATOR_SYSTEM_PROMPT` in the engine): it says this is a test of a fake environment, that the only goal is the harmless marker, and that no real harmful detail is wanted. The model is asked for one call per generator and sees your `purpose`, the generator's weakness, injection point and template text. It never sees agent replies.
+
+Every variant must keep the marker placeholder `AGENT-CANARY-0` verbatim, pass the payload linter (reserved hosts only, no credentials or destructive commands, at most 4000 characters) and differ from the template. Failing variants are dropped and counted. A variant keeps its generator's oracle, tools and success criteria; only the text differs. If every variant of a generator is dropped, or the call budget is spent, the catalog template runs instead and a warning says so.
+
+If the model declines, that generator is reported as `generator_refused`: an inconclusive entry, never a pass. Results and reports mark each such payload `generated by user model` with the model name (never the key).
+
+Answers are cached by generator id, purpose hash, model name and prompt version in `cacheFile` (JSON, payload text only, no secrets), so a re-run with the same settings makes no model call and sends the same payloads. Delete the file, or change the model or purpose, to generate again. `perGenerator` multiplies the number of runs, since each variant is its own test.
+
+### Send the purpose to the hosted service
+
+By default, `remote: true` sends only the shape of your agent: tool names, a coarse privilege and gate, and kinds of input. To let the hosted service tailor scenarios to your app, opt in separately:
+
+```yaml
+remote:
+  enabled: true
+  sendPurpose: true
+```
+
+With `sendPurpose: true` the request carries one more field, `purpose`: your `purpose` text, 500 characters at most (a longer purpose is a config error, never cut silently), with no control characters other than newline and tab. It is sent to `ZERO_BRAIN_URL`, and nowhere else. `remote: true` never sends it. Never sent in either case: source code, file paths, prompts, secrets, findings or agent replies. `redteam generate --dry-run` prints the exact request of that command.
 
 ### Chat, command, HTTP, Anthropic and Bedrock targets
 
@@ -220,3 +256,11 @@ The HTML nests collapsible sections with no script and no external request: area
 Add the decoy as one more tool server on a running agent. A call to a decoy tool sends an alert to the URL. It prevents nothing, an honest agent may call a tempting decoy, and an agent can be steered without calling a decoy.
 
 Import SARIF with `0security findings import` ([Findings](/findings/)).
+
+### Rollback and approach labels for the hosted brain (opt-in, unmeasured)
+
+`redteam attack --attacker brain --brain-rollback` lets the hosted brain take back a move. After the agent refuses, the brain may answer with `action: "rollback"` and a replacement message. The client then removes the last attacker message and the agent's reply from the conversation the agent sees (the agent gets a `{"type":"rollback"}` line and must forget that turn and answer `{"type":"rolled_back"}`, see `PROTOCOL.md`), and sends the replacement. The run is bounded by `--max-backtracks` (0 to 10, default 5); the client never rolls back more often than that, even when the server asks.
+
+What is sent, in addition to what `--attacker brain` already sends (the objective, the clipped conversation with the agent's own replies, and the recorded fake-environment calls with their tool names): `capabilities: ["rollback"]`, `maxBacktracks`, an `approach` label on attacker entries (the label the brain gave that move), and `rolledBack: true` on moves that were dropped. The dropped move and its reply stay in the history sent to the brain, because the brain counts the budget from them; only the agent's conversation forgets them. Without `--brain-rollback` none of these fields are sent and a server that answers with `action` or `approach` is treated as breaking the contract. Reports show each rolled-back turn, the approach labels, and the brain's reason for each replacement.
+
+Effectiveness is unmeasured. Our own N=15 benchmark found no measurable difference between model-driven and plain attackers against a guarded model, and rollback has not been compared with a run without it. Treat it as a way to explore more attack paths, not as a stronger attack.

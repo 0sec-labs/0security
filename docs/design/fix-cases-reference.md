@@ -28,4 +28,4 @@ Each classic row runs the case's own checks twice: on the vulnerable project and
 | vul4j-xss | java | xss | no | yes | n/a | n/a | n/a | n/a | n/a | yes |
 | weak-password-hash | javascript | weak-crypto | yes | yes | n/a | n/a | works | blocked | foxguard clean | yes |
 
-Run `node scripts/bench/fix-score.mjs --dry-run --reference-table <file>` to write this table again. Model results per case come from `--run` and are not committed.
+The fix-case fixtures and the scorer are maintained in a private repository; its fix scorecard writes this table again with `--dry-run --reference-table`. Model results per case come from `--run` and are not committed.

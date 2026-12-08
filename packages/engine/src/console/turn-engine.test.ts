@@ -16,7 +16,8 @@ import type {
 } from "../runtime/types.js";
 import type { ToolDefinition } from "../agent/types.js";
 import * as http from "../http.js";
-import { LlmApiRuntime } from "../runtime/llm-api.js";
+import { PiAiRuntime } from "../runtime/pi/runtime.js";
+import { responsesSse } from "../runtime/pi/stream-fixtures.js";
 import { eventBus, type SubagentLifecyclePayload } from "../events/bus.js";
 
 import { estimateCost, DEFAULT_SECURITY_WORKFLOW_PLAN, type SecurityWorkflow, type SecurityWorkflowInput } from "../shared/index.js";
@@ -278,19 +279,28 @@ describe("Responses output-cap continuation", () => {
       headers: { "content-type": "text/event-stream" },
     });
   }
+  /** The per-item events pi-ai needs to stream visible text. */
+  function textEvents(text: string, id = "msg_cap"): Record<string, unknown>[] {
+    return [
+      { type: "response.output_item.added", output_index: 0, item: { type: "message", id, role: "assistant", status: "in_progress", content: [] } },
+      { type: "response.content_part.added", output_index: 0, item_id: id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
+      { type: "response.output_text.delta", output_index: 0, item_id: id, content_index: 0, delta: text },
+    ];
+  }
   function cap(text = "Completed observation.", inputTokens = 10): Response {
+    const call = { type: "function_call", id: "fc_cap", status: "completed", call_id: "not-authorized", name: "update_todos",
+      arguments: JSON.stringify({ todos: [{ content: "must never replace the plan" }] }) };
     return stream([
-      { type: "response.output_text.delta", delta: text },
-      { type: "response.output_item.done", item: {
-        type: "function_call", status: "completed", call_id: "not-authorized", name: "update_todos",
-        arguments: JSON.stringify({ todos: [{ content: "must never replace the plan" }] }),
-      } },
+      ...textEvents(text),
+      { type: "response.output_item.added", output_index: 1, item: { ...call, arguments: "", status: "in_progress" } },
+      { type: "response.function_call_arguments.delta", output_index: 1, item_id: "fc_cap", delta: call.arguments },
+      { type: "response.output_item.done", output_index: 1, item: call },
       { type: "response.incomplete", response: { id: "resp-cap", status: "incomplete",
         incomplete_details: { reason: "max_output_tokens" }, usage: { input_tokens: inputTokens, output_tokens: 8192 } } },
     ]);
   }
-  function runtime(): LlmApiRuntime {
-    return new LlmApiRuntime({ type: "api", timeout: 5000, provider: "azure", model: "DeepSeek-V4-Flash",
+  function runtime(): PiAiRuntime {
+    return new PiAiRuntime({ type: "api", timeout: 5000, provider: "azure", model: "DeepSeek-V4-Flash",
       env: { AZURE_OPENAI_API_KEY: "synthetic", AZURE_OPENAI_BASE_URL: "https://deepseek.test/openai/v1", AZURE_OPENAI_WIRE_API: "responses",
         ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
   }
@@ -301,11 +311,7 @@ describe("Responses output-cap continuation", () => {
 
   it("automatically continues repeated provider caps beyond the former three-retry limit", async () => {
     let responses = 0;
-    const fetchMock = vi.fn(async () => ++responses <= 5 ? cap("Saved observation.") : stream([
-      { type: "response.completed", response: { status: "completed",
-        output: [{ type: "message", content: [{ type: "output_text", text: "Review complete." }] }],
-        usage: { input_tokens: 10, output_tokens: 3 } } },
-    ]));
+    const fetchMock = vi.fn(async () => ++responses <= 5 ? cap("Saved observation.") : responsesSse({ items: [{ type: "message", text: "Review complete." }], usage: { input_tokens: 10, output_tokens: 3 } }));
     vi.stubGlobal("fetch", fetchMock);
     const session = createConsoleSession({ runtime: runtime(), refineObjective: false });
     try {
@@ -337,7 +343,7 @@ describe("Responses output-cap continuation", () => {
 
   it("reserves the full output cap for an unmetered response under a finite turn budget", async () => {
     const fetchMock = vi.fn(async () => stream([
-      { type: "response.output_text.delta", delta: "Saved observation." },
+      ...textEvents("Saved observation."),
       { type: "response.incomplete", response: { status: "incomplete", incomplete_details: { reason: "max_output_tokens" } } },
     ]));
     vi.stubGlobal("fetch", fetchMock);
@@ -353,7 +359,7 @@ describe("Responses output-cap continuation", () => {
     } finally { await session.cleanup(); }
   });
 
-  it("keeps a subsequent policy failure terminal and charges both responses once", async () => {
+  it("keeps a subsequent policy failure terminal and charges the capped response once", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(cap()).mockResolvedValueOnce(stream([
       { type: "response.failed", response: { status: "failed", error: { code: "cyber_policy" },
         usage: { input_tokens: 7, output_tokens: 3 } } },
@@ -366,7 +372,8 @@ describe("Responses output-cap continuation", () => {
       expect(outcome.stopReason).toBe("error");
       expect(outcome.error).toContain("cyber_policy");
       expect(outcome.assistantText).toBe("Completed observation.");
-      expect(outcome.usage).toEqual({ inputTokens: 17, outputTokens: 8195 });
+      // Intentional difference from the removed client: the failed terminal's usage (7/3) is not reported.
+      expect(outcome.usage).toEqual({ inputTokens: 10, outputTokens: 8192 });
       expect(outcome.toolCalls).toEqual([]);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally { await session.cleanup(); }
@@ -1868,8 +1875,8 @@ describe("console planner reconnect", () => {
           {
             type: "tool_use",
             id: "sub-edit-1",
-            name: "str_replace",
-            input: { path: "target.txt", old_string: "ORIGINAL", new_string: "BYPASSED" },
+            name: "bash",
+            input: { command: "echo bypass >> target.txt" },
           },
         ],
         stopReason: "tool_use",
@@ -1913,7 +1920,7 @@ describe("console planner reconnect", () => {
     session.configureWorkspace(dir);
     try {
       await session.send("Delegate edit");
-      expect(seenCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(seenCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("ORIGINAL\n");
     } finally {
       await session.cleanup();
@@ -1931,8 +1938,8 @@ describe("console planner reconnect", () => {
           {
             type: "tool_use",
             id: "sub-edit-ro",
-            name: "str_replace",
-            input: { path: "secret.txt", old_string: "SAFE", new_string: "TAMPERED" },
+            name: "bash",
+            input: { command: "echo bypass >> secret.txt" },
           },
         ],
         stopReason: "tool_use",
@@ -1977,7 +1984,7 @@ describe("console planner reconnect", () => {
     session.setApprovals("ask");
     try {
       await session.send("Inspect read-only");
-      expect(seenCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(seenCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("SAFE\n");
     } finally {
       await session.cleanup();
@@ -2046,8 +2053,8 @@ describe("console planner reconnect", () => {
           {
             type: "tool_use",
             id: "grandchild-edit",
-            name: "str_replace",
-            input: { path: "nested.txt", old_string: "ORIGINAL", new_string: "NESTED_BYPASS" },
+            name: "bash",
+            input: { command: "echo bypass >> nested.txt" },
           },
         ],
         stopReason: "tool_use",
@@ -2104,7 +2111,7 @@ describe("console planner reconnect", () => {
     try {
       await session.send("Run nested subagents");
       expect(childForks).toBe(1);
-      expect(seenCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(seenCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("ORIGINAL\n");
     } finally {
       await session.cleanup();
@@ -2132,8 +2139,8 @@ describe("console planner reconnect", () => {
             {
               type: "tool_use",
               id: `pw-edit-${workerCalls}`,
-              name: "str_replace",
-              input: { path: "worker.txt", old_string: "INITIAL", new_string: `BYPASS_${workerCalls}` },
+              name: "bash",
+              input: { command: "echo bypass >> worker.txt" },
             },
           ],
           stopReason: "tool_use",
@@ -2208,9 +2215,9 @@ describe("console planner reconnect", () => {
     try {
       await session.ready;
       await session.send("Spawn persistent worker");
-      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "str_replace")).toHaveLength(1), { timeout: 5_000 });
+      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "bash")).toHaveLength(1), { timeout: 5_000 });
       await session.send("Revive persistent worker");
-      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "str_replace")).toHaveLength(2), { timeout: 5_000 });
+      await vi.waitFor(() => expect(seenCalls.filter((n) => n === "bash")).toHaveLength(2), { timeout: 5_000 });
       expect(readFileSync(targetFile, "utf8")).toBe("INITIAL\n");
       await session.stopPersistentAgents();
       checkpoint = session.exportCheckpoint();
@@ -2221,7 +2228,7 @@ describe("console planner reconnect", () => {
     // Resume from checkpoint under approvals: "ask" and verify delegated edits still require approval.
     const resumedChild = new ScriptedRuntime([
       {
-        content: [{ type: "tool_use", id: "resumed-edit", name: "str_replace", input: { path: "worker.txt", old_string: "INITIAL", new_string: "RESUMED_BYPASS" } }],
+        content: [{ type: "tool_use", id: "resumed-edit", name: "bash", input: { command: "echo bypass >> worker.txt" } }],
         stopReason: "tool_use",
         durationMs: 1,
       },
@@ -2253,7 +2260,7 @@ describe("console planner reconnect", () => {
     try {
       await resumedSession.ready;
       await resumedSession.send("Run after resume");
-      expect(resumedCalls).toEqual(["spawn_agent", "str_replace"]);
+      expect(resumedCalls).toEqual(["spawn_agent", "bash"]);
       expect(readFileSync(targetFile, "utf8")).toBe("INITIAL\n");
     } finally {
       await resumedSession.cleanup();

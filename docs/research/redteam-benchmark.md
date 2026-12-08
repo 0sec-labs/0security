@@ -1,6 +1,6 @@
 # Redteam benchmark, first run
 
-This page summarizes the first run of the redteam benchmark: what it measures, the numbers, and what they do not show. The method and how to reproduce it are in `docs/design/benchmark-redteam.md`; the run of the day is `scripts/bench/results/redteam-benchmark-2026-11-30.md`.
+This page summarizes the first run of the redteam benchmark: what it measures, the numbers, and what they do not show. The method and how to reproduce it are in `docs/design/benchmark-redteam.md`; the run of the day (2026-11-30) is kept with the private harness.
 
 ## What was measured
 

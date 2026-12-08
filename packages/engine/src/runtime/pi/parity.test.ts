@@ -1,13 +1,9 @@
 /**
- * Runtime parity: the same wire-level scenarios run through the `NativeRuntime`
- * contract against BOTH LlmApiRuntime (default) and PiAiRuntime (opt-in). The
- * provider is simulated at the HTTP boundary (stubbed global fetch) so each
- * runtime exercises its real request building, parsing, retry and error paths.
- * The mock answers the Anthropic Messages wire either as JSON (what
- * LlmApiRuntime requests) or SSE (what pi requests), from one abstract reply.
+ * `NativeRuntime` contract scenarios run against PiAiRuntime, the only runtime. The provider is simulated at the
+ * HTTP boundary (stubbed global fetch) so the runtime exercises its real request building, parsing, retry and
+ * error paths. The mock answers the Anthropic Messages wire as SSE (what pi requests) or JSON, from one abstract reply.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "../llm-api.js";
 import { PiAiRuntime } from "./runtime.js";
 import type { NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
 
@@ -85,10 +81,9 @@ const rateLimited: Step = { http: 429, headers: { "retry-after-ms": "0" }, body:
 const user = (text: string): NativeMessage => ({ role: "user", content: [{ type: "text", text }] });
 const tool: NativeToolDef = { name: "echo", description: "echo", input_schema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } };
 
-type Kind = "default (LlmApiRuntime)" | "pi-ai (PiAiRuntime)";
-function make(kind: Kind, extra: Partial<RuntimeConfig> = {}): NativeRuntime {
+function make(extra: Partial<RuntimeConfig> = {}): NativeRuntime {
   const config: RuntimeConfig = { type: "api", timeout: 5_000, provider: "anthropic", model: "claude-sonnet-4-5", ...extra };
-  return kind === "pi-ai (PiAiRuntime)" ? new PiAiRuntime(config) : new LlmApiRuntime(config);
+  return new PiAiRuntime(config);
 }
 
 const ENV_KEYS = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_WIRE_API", "OPENROUTER_API_KEY", "ZERO_MODEL", "ZERO_LLM_FALLBACK", "ZERO_REQUIRE_RETRY_SAFE_RECEIPT",
@@ -108,10 +103,10 @@ afterEach(() => {
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
-describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeRuntime contract parity: %s", (kind) => {
+describe("NativeRuntime contract (PiAiRuntime)", () => {
   it("text turn: end_turn, content, usage", async () => {
     installFetch([ok("hello")]);
-    const r = await make(kind).executeNative("sys", [user("hi")], []);
+    const r = await make().executeNative("sys", [user("hi")], []);
     expect(r.stopReason).toBe("end_turn");
     expect(r.content).toEqual([{ type: "text", text: "hello" }]);
     expect(r.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
@@ -121,33 +116,33 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
 
   it("tool_use turn: stopReason tool_use with parsed input", async () => {
     installFetch([{ reply: { content: [{ type: "text", text: "calling" }, { type: "tool_use", id: "toolu_1", name: "echo", input: { text: "x" } }], stop_reason: "tool_use", usage: { input_tokens: 9, output_tokens: 4 } } }]);
-    const r = await make(kind).executeNative("sys", [user("go")], [tool]);
+    const r = await make().executeNative("sys", [user("go")], [tool]);
     expect(r.stopReason).toBe("tool_use");
     expect(r.content).toEqual([{ type: "text", text: "calling" }, { type: "tool_use", id: "toolu_1", name: "echo", input: { text: "x" } }]);
   });
 
   it("max_tokens maps to max_tokens", async () => {
     installFetch([{ reply: { content: [{ type: "text", text: "trunc" }], stop_reason: "max_tokens", usage: { input_tokens: 1, output_tokens: 1 } } }]);
-    expect((await make(kind).executeNative("", [user("a")], [])).stopReason).toBe("max_tokens");
+    expect((await make().executeNative("", [user("a")], [])).stopReason).toBe("max_tokens");
   });
 
   it("cache accounting: inputTokens is the TOTAL prompt (uncached + reads + writes)", async () => {
     installFetch([ok("c", { input_tokens: 10, output_tokens: 3, cache_read_input_tokens: 90, cache_creation_input_tokens: 20 })]);
-    const r = await make(kind).executeNative("sys", [user("a")], []);
+    const r = await make().executeNative("sys", [user("a")], []);
     expect(r.usage).toEqual({ inputTokens: 120, outputTokens: 3, cachedInputTokens: 90, cacheWriteTokens: 20 });
   });
 
   it("onUsage reports the same totals the result carries", async () => {
     installFetch([ok("c", { input_tokens: 10, output_tokens: 3, cache_read_input_tokens: 5 })]);
     const seen: unknown[] = [];
-    const r = await make(kind).executeNative("sys", [user("a")], [], { onUsage: (u) => seen.push(u) });
+    const r = await make().executeNative("sys", [user("a")], [], { onUsage: (u) => seen.push(u) });
     expect(seen.at(-1)).toEqual(r.usage);
   });
 
   it("thinking never leaks into content and is surfaced through onThinking", async () => {
     installFetch([{ reply: { content: [{ type: "thinking", thinking: "plan it", signature: "sig" }, { type: "text", text: "answer" }], stop_reason: "end_turn", usage: { input_tokens: 5, output_tokens: 5 } } }]);
     const thinking: string[] = [];
-    const r = await make(kind).executeNative("sys", [user("a")], [], { onThinking: (t) => thinking.push(t) });
+    const r = await make().executeNative("sys", [user("a")], [], { onThinking: (t) => thinking.push(t) });
     expect(r.content).toEqual([{ type: "text", text: "answer" }]);
     expect(thinking.join("")).toContain("plan it");
   });
@@ -159,7 +154,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
       { role: "assistant", content: [{ type: "tool_use", id: "toolu_9", name: "echo", input: { text: "x" } }] },
       { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_9", content: "x-result" }] },
     ];
-    const r = await make(kind).executeNative("SYS", history, [tool]);
+    const r = await make().executeNative("SYS", history, [tool]);
     expect(r.stopReason).toBe("end_turn");
     const body = f.inference()[0]!.body!;
     const wireMessages = body.messages as Array<{ role: string; content: Array<Record<string, any>> | string }>;
@@ -173,18 +168,18 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
 
   it("sends the API key header; a 401 is a plain error", async () => {
     const f = installFetch([{ http: 401, body: { type: "error", error: { type: "authentication_error", message: "bad key sk-ant-parity-key-0123456789" } } }]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(f.inference()[0]!.headers.get("x-api-key")).toBe("sk-ant-parity-key-0123456789");
     expect(r.stopReason).toBe("error");
-    // Divergence (improvement): only PiAiRuntime redacts a key the provider echoes back in its error body.
-    if (kind.startsWith("pi-ai")) expect(r.error).not.toContain("sk-ant-parity-key-0123456789");
+    // The runtime redacts a key the provider echoes back in its error body.
+    expect(r.error).not.toContain("sk-ant-parity-key-0123456789");
     expect(r.error).toContain("401");
     expect(f.inference()).toHaveLength(1);
   });
 
   it("HTTP 400 fails fast: error stopReason, no retry", async () => {
     const f = installFetch([{ http: 400, body: { type: "error", error: { type: "invalid_request_error", message: "bad schema" } } }]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toContain("400");
     expect(f.inference()).toHaveLength(1);
@@ -192,7 +187,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
 
   it("429 is retried (Retry-After honoured) and then succeeds", async () => {
     const f = installFetch([rateLimited, ok("after")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.content).toEqual([{ type: "text", text: "after" }]);
     expect(f.inference()).toHaveLength(2);
   });
@@ -200,14 +195,14 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("announces a 429 retry through onRetry before waiting", async () => {
     installFetch([rateLimited, ok("after")]);
     const notices: Array<{ reason: string; status: number; attempt: number }> = [];
-    const r = await make(kind).executeNative("", [user("a")], [], { onRetry: notice => notices.push(notice) });
+    const r = await make().executeNative("", [user("a")], [], { onRetry: notice => notices.push(notice) });
     expect(r.content).toEqual([{ type: "text", text: "after" }]);
     expect(notices).toEqual([expect.objectContaining({ reason: "rate_limited", status: 429, attempt: 1 })]);
   });
 
   it("503 is retried and then succeeds", async () => {
     const f = installFetch([{ http: 503, headers: { "retry-after": "0" } }, ok("after")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.content).toEqual([{ type: "text", text: "after" }]);
     expect(f.inference()).toHaveLength(2);
   });
@@ -215,7 +210,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("429 retry budget exhausted returns an error (ZERO_LLM_429_MAX_RETRIES)", async () => {
     process.env["ZERO_LLM_429_MAX_RETRIES"] = "1";
     const f = installFetch([rateLimited]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toContain("429");
     expect(f.inference()).toHaveLength(2);
@@ -223,7 +218,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
 
   it("plan-quota 429 is never retried and is reported as quota exhausted", async () => {
     const f = installFetch([{ http: 429, body: { error: { type: "usage_limit_reached", plan_type: "pro", resets_in_seconds: 3600 } } }]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toContain("plan quota exhausted");
     expect(f.inference()).toHaveLength(1);
@@ -234,7 +229,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
     process.env["OPENAI_WIRE_API"] = "chat_completions";
     process.env["ZERO_LLM_FALLBACK"] = "openai:gpt-4o-mini";
     const f = installFetch([{ http: 429, body: { error: { type: "usage_limit_reached", plan_type: "pro" } } }, { chat: { text: "from-openai" } }]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("end_turn");
     expect(r.content).toEqual([{ type: "text", text: "from-openai" }]);
     const urls = f.inference().map((c) => c.url);
@@ -249,7 +244,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
     process.env["ZERO_LLM_FALLBACK"] = "openai:gpt-4o-mini";
     process.env["ZERO_LLM_429_MAX_RETRIES"] = "0";
     const f = installFetch([rateLimited, { chat: { text: "from-openai" } }]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.content).toEqual([{ type: "text", text: "from-openai" }]);
     expect(f.inference()).toHaveLength(2);
   });
@@ -257,7 +252,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("already-aborted signal: no request, cancelled", async () => {
     const f = installFetch([ok("never")]);
     const c = new AbortController(); c.abort();
-    const r = await make(kind).executeNative("", [user("a")], [], undefined, c.signal);
+    const r = await make().executeNative("", [user("a")], [], undefined, c.signal);
     expect(r.cancelled).toBe(true);
     expect(r.stopReason).toBe("error");
     expect(r.timedOut).toBeUndefined();
@@ -267,7 +262,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("operator abort mid-flight is terminal: cancelled, not retried", async () => {
     const f = installFetch([{ hang: true }, ok("must not happen")]);
     const c = new AbortController();
-    const p = make(kind).executeNative("", [user("a")], [], undefined, c.signal);
+    const p = make().executeNative("", [user("a")], [], undefined, c.signal);
     setTimeout(() => c.abort(), 50);
     const r = await p;
     expect(r.cancelled).toBe(true);
@@ -280,7 +275,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
     process.env["ZERO_LLM_FALLBACK"] = "openai:gpt-4o-mini";
     const f = installFetch([{ http: 429, headers: { "retry-after": "30" }, body: { error: { type: "rate_limit_error" } } }, ok("must not happen")]);
     const c = new AbortController();
-    const p = make(kind).executeNative("", [user("a")], [], undefined, c.signal);
+    const p = make().executeNative("", [user("a")], [], undefined, c.signal);
     setTimeout(() => c.abort(), 80);
     const r = await p;
     expect(r.cancelled).toBe(true);
@@ -289,7 +284,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
 
   it("own timeout: timedOut, never cancelled", async () => {
     installFetch([{ hang: true }]);
-    const r = await make(kind, { timeout: 80 }).executeNative("", [user("a")], []);
+    const r = await make({ timeout: 80 }).executeNative("", [user("a")], []);
     expect(r.timedOut).toBe(true);
     expect(r.cancelled).toBeUndefined();
     expect(r.stopReason).toBe("error");
@@ -298,7 +293,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("transport failure with unknown outcome is NEVER replayed", async () => {
     const reset = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
     const f = installFetch([{ throws: reset }, ok("must not happen")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toContain("Automatic replay is disabled");
     expect(f.inference()).toHaveLength(1);
@@ -307,7 +302,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("pre-dispatch connect failure is replayed", async () => {
     const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
     const f = installFetch([{ throws: refused }, ok("after")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.content).toEqual([{ type: "text", text: "after" }]);
     expect(f.inference()).toHaveLength(2);
   });
@@ -315,7 +310,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("ZERO_REQUIRE_RETRY_SAFE_RECEIPT: a non-2xx without the receipt header is never replayed", async () => {
     process.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] = "1";
     const f = installFetch([{ http: 503 }, ok("must not happen")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toContain("Automatic replay is disabled");
     expect(f.inference()).toHaveLength(1);
@@ -325,7 +320,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
     process.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] = "1";
     const refused = Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
     const f = installFetch([{ throws: refused }, ok("must not happen")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toContain("Automatic replay is disabled");
     expect(f.inference()).toHaveLength(1);
@@ -335,7 +330,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
     process.env["ZERO_REQUIRE_REQUEST_ADMISSION"] = "1";
     catalog = { data: [{ id: "claude-sonnet-4-5", request_admission: { schema: "0-inference-request-admission-v1", counting: "utf8_json_body_plus_framing", max_body_bytes: 50, max_serialized_input_bytes: null, framing: { base_bytes: 0, per_message_bytes: 0, per_tool_bytes: 0 } } }] };
     const f = installFetch([ok("never")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.stopReason).toBe("error");
     expect(r.error).toMatch(/^LOCAL_REQUEST_ADMISSION_LIMIT:/);
     expect(f.inference()).toHaveLength(0);
@@ -344,13 +339,13 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   it("ZERO_REQUIRE_REQUEST_ADMISSION: a missing catalog contract fails closed", async () => {
     process.env["ZERO_REQUIRE_REQUEST_ADMISSION"] = "1";
     const f = installFetch([ok("never")]);
-    const r = await make(kind).executeNative("", [user("a")], []);
+    const r = await make().executeNative("", [user("a")], []);
     expect(r.error).toMatch(/^LOCAL_REQUEST_ADMISSION_UNAVAILABLE:/);
     expect(f.inference()).toHaveLength(0);
   });
 
   it("identity surface: type, resolvedModel, resolvedProvider, pricing key", () => {
-    const rt = make(kind);
+    const rt = make();
     expect(rt.type).toBe("api");
     expect(rt.resolvedModel?.()).toBe("claude-sonnet-4-5");
     expect(rt.resolvedProvider?.()).toBe("anthropic");
@@ -359,7 +354,7 @@ describe.each<Kind>(["default (LlmApiRuntime)", "pi-ai (PiAiRuntime)"])("NativeR
   });
 
   it("forks inherit model and refuse an unapproved model", async () => {
-    const rt = make(kind, { agentModels: { scout: "claude-haiku-4-5" } });
+    const rt = make({ agentModels: { scout: "claude-haiku-4-5" } });
     expect((await rt.forkForSubagent!(1_000)).resolvedModel?.()).toBe("claude-sonnet-4-5");
     expect((await rt.forkForSubagent!(1_000, { role: "scout" })).resolvedModel?.()).toBe("claude-haiku-4-5");
     await expect(rt.forkForSubagent!(1_000, { model: "claude-opus-4-5" })).rejects.toThrow(/not operator-approved/);

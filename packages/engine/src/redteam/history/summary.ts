@@ -43,6 +43,17 @@ function outcomeOf(item: Record<string, unknown>): Outcome {
  */
 export function extractEntries(results: unknown): RunEntry[] {
   if (!isObject(results)) return [];
+  // `redteam evals` results (0.redteam.eval.v1): one entry per cell, keyed by prompt and case so two runs compare cell by cell.
+  if (Array.isArray(results["cells"])) {
+    const cells: RunEntry[] = [];
+    for (const item of results["cells"].slice(0, MAX_ENTRIES)) {
+      if (!isObject(item)) continue;
+      const prompt = clip(item["prompt"], ""); const evalCase = clip(item["case"], "");
+      if (!prompt || !evalCase) continue;
+      cells.push({ id: `${prompt}/${evalCase}`, target: clip(item["target"], "default"), outcome: outcomeOf(item) });
+    }
+    return cells;
+  }
   const list = Array.isArray(results["results"]) ? results["results"] : Array.isArray(results["cases"]) ? results["cases"] : [];
   const out: RunEntry[] = [];
   for (const item of list.slice(0, MAX_ENTRIES)) {

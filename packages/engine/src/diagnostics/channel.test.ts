@@ -591,12 +591,12 @@ describe("a claimed channel", () => {
 
 /**
  * End-to-end proof that the migration did not quietly cost non-TUI operators
- * their most important diagnostic. `llm-api.ts` used to `process.stderr.write`
+ * their most important diagnostic. the runtime used to `process.stderr.write`
  * the quota notice directly; it now goes through this channel, and with nobody
  * claiming (the plain-CLI case) it must still land on stderr — and it must go
  * silent the moment the TUI claims.
  */
-describe("migrated llm-api quota path", () => {
+describe("migrated runtime quota path", () => {
   const origEnv = { ...process.env };
 
   /** 429 carrying the plan-quota body `parseUsageLimitReached` recognises. */
@@ -620,20 +620,15 @@ describe("migrated llm-api quota path", () => {
   }
 
   async function runQuotaExhaustedCall() {
-    const { LlmApiRuntime, __resetFallbackChainForTests } = await import(
-      "../runtime/llm-api.js"
-    );
+    const { PiAiRuntime } = await import("../runtime/pi/runtime.js");
+    const { __resetFallbackChainForTests } = await import("../runtime/providers/fallback.js");
     __resetFallbackChainForTests();
     vi.stubGlobal("fetch", vi.fn(async () => quotaLimited()));
 
-    const rt = new LlmApiRuntime({ type: "api", timeout: 30_000, apiKey: "k" });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const anyRt = rt as any;
-    anyRt.provider = "openai";
-    anyRt.wireApi = "chat_completions";
     // test fixture, literal non-secret key
     // foxguard: ignore[js/no-hardcoded-secret]
-    anyRt.apiKey = "test";
+    const rt = new PiAiRuntime({ type: "api", timeout: 30_000, provider: "openai", model: "gpt-4o", apiKey: "test",
+      env: { OPENAI_API_KEY: "test", OPENAI_WIRE_API: "chat_completions" } });
     return rt.executeNative(
       "sys",
       [{ role: "user", content: [{ type: "text", text: "go" }] }],

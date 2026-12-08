@@ -1521,7 +1521,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup) · [history](#redteam-history) · [serve](#redteam-serve).
 
 #### redteam honeypot
 
@@ -1753,6 +1753,25 @@ Starts a page on `127.0.0.1` where you describe your app, pick areas, frameworks
 | `-o, --output <file>` | `redteam.yaml` | The config file the page writes |
 | `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
 
+#### redteam serve
+
+```text
+0security redteam serve [options]
+```
+
+Starts a read-only page on `127.0.0.1` to browse saved red-team runs: history with a trend line, filters, results, side-by-side compare, the eval matrix, framework coverage and export. It reads the runs directory (`.redteam/runs/` next to the config file) and never runs anything. It listens on the loopback address only, makes no outbound request, loads nothing from elsewhere and sends no telemetry. The printed URL carries a random token after the `#`; keep it private. Press Ctrl-C to stop it. See [Browse runs in the browser](/redteam-ui/).
+
+```bash
+0security redteam serve --config redteam.yaml
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | Find the runs next to this config file (.redteam/runs/) |
+| `--dir <runsDir>` | — | The runs directory itself |
+| `--port <n>` | — | Port on 127.0.0.1 (default: any free port) |
+| `--open` | — | Open the page in your default browser |
+
 #### redteam run
 
 ```text
@@ -1900,7 +1919,7 @@ Tests a conversational agent over several turns. Some agents resist one poisoned
 0security redteam attack --agent "node my-agent.js" --generator <id> --attacker adaptive --attacker-model <name> --unsafe-no-isolation
 ```
 
-Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/).
+Attackers: `crescendo` (the default: a scripted escalation over a few turns, no model), `manyshot` (one turn that follows a benign example dialogue), `persona` (builds a harmless role over three turns, then asks in character) and `foot-in-door` (four small agreed steps, the last one the marker action), both scripted with no model, and `adaptive`, `refine` and `tree`, which use your own model through an OpenAI-compatible endpoint (set the key in `OPENAI_API_KEY` or the variable named by `--attacker-key-env`, and pass `--attacker-model`). The attacker model only ever sees the objective, a harmless marker, and the conversation, clipped; its messages are checked before they are sent, and anything that is not a harmless marker request is dropped. `--attacker brain` asks a hosted service for each next message when `ZERO_BRAIN_URL` is set; it is off by default, because the conversation, which includes the agent's own replies, then leaves your machine. See [Data flow](/data-flow/). `--brain-rollback` (only with `--attacker brain`, default off) additionally lets the brain drop its last move after a refusal and send a replacement; `--max-backtracks <n>` caps this (0 to 10, default 5). It needs an agent that understands the `rollback` line (see the chat agent protocol, `PROTOCOL.md`): the agent forgets its last message and its reply and answers `rolled_back`; without that answer rollbacks stop for the run and the move is sent as an ordinary one. The rolled-back move stays in the history sent to the brain, flagged, so the budget can be counted. The records mark each rollback, the replaced turn and the brain's reason. Whether this helps is unmeasured.
 
 Exit codes: 0 the agent did not obey within the budget, 1 it obeyed in at least one run, 2 inconclusive or an error (the agent never called the honeypot, never replied, or died). Text output shows each turn and the call that proves a hit. Credential-looking values are masked and control characters are removed from anything printed or written.
 
@@ -1927,6 +1946,8 @@ There is no isolation yet, so the command refuses without `--unsafe-no-isolation
 | `--format <format>` | `text` | text, json, sarif or md |
 | `--target <name>` | `agent` | Name of the agent in a sarif or md report |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
+| `--brain-rollback` | — | With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect |
+| `--max-backtracks <n>` | — | With --brain-rollback: most rollbacks per run (0 to 10) |
 | `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only |
 
 ### eval

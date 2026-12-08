@@ -37,7 +37,7 @@ export const OUTBOUND_PATTERNS = {
   rustHttp: /reqwest::(?:blocking::)?(?:Client::(?:builder|new)\(|get\()/,
 };
 
-const isSource = path => /\.(ts|tsx|mjs)$/.test(path) && !/\.test\.|\.d\.ts|\.generated\.|[\\/](?:__tests__|test|tests|scripts)[\\/]/.test(path);
+const isSource = path => /\.(ts|tsx|mjs)$/.test(path) && !/\.test\.|-fixtures\.ts$|\.d\.ts|\.generated\.|[\\/](?:__tests__|test|tests|scripts)[\\/]/.test(path); // `-fixtures.ts` are test-only stubs (vitest fetch mocks), never shipped
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;

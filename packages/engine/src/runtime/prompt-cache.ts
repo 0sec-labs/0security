@@ -63,7 +63,7 @@ export interface CacheControl {
  * Loosely-typed Anthropic wire block. The request body is assembled as plain
  * JSON (this engine posts to `/v1/messages` directly rather than through an
  * SDK), so blocks are index signatures rather than a discriminated union. The
- * looseness is confined to this module and `llm-api.ts`'s body builder.
+ * looseness is confined to this module and the pi wire adapters.
  */
 export type WireBlock = Record<string, unknown>;
 

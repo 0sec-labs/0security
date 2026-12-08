@@ -1,13 +1,4 @@
-export { runAgentLoop, parseToolCalls } from "./loop.js";
 export { runNativeAgentLoop } from "./native-loop.js";
-export {
-  parseXmlDispatch,
-  formatXmlOutput,
-  formatXmlOutputBatch,
-  buildXmlDispatchPrompt,
-  resolveDispatchMode,
-} from "./xml-dispatch.js";
-export type { XmlDispatchParse } from "./xml-dispatch.js";
 export { ToolExecutor, getToolsForRole, TOOL_DEFINITIONS } from "./tools.js";
 export { ToolHealthTracker } from "./tool-health.js";
 export type {
@@ -27,7 +18,6 @@ export {
 } from "../config/feature-presets.js";
 export type { FeaturePresetName, PresetApplication } from "../config/feature-presets.js";
 export { estimateCost } from "./cost.js";
-export { PLAYBOOKS, detectPlaybooks, buildPlaybookInjection } from "./playbooks.js";
 export {
   clearSkillRegistry,
   formatJitSkillsInstruction,
@@ -37,7 +27,6 @@ export {
   matchTriggers,
 } from "./skills/index.js";
 export type { SkillDefinition, SkillSummary } from "./skills/index.js";
-export { runEGATS, runEGATSWithDefaults, scoreEvidence, summariseTree } from "./egats.js";
 export {
   createJournalWriter,
   defaultJournalRootDir,
@@ -77,7 +66,6 @@ export type {
   RehydratedHypothesis,
   RehydratedToolStep,
 } from "./journal/index.js";
-export type { AttackNode, AttackTreeResult, EGATSConfig, Evidence, NodeStatus } from "./egats.js";
 export type {
   AgentRole,
   AgentConfig,
@@ -96,8 +84,6 @@ export type {
   OperatorQuestionAnswer,
   OperatorQuestionAnswerItem,
   MessageRole,
-  DispatchMode,
 } from "./types.js";
 export { classifyToolRisk, classifyBashCommand, describeDestructiveCategory } from "./destructive-classifier.js";
-export type { AgentLoopOptions } from "./loop.js";
 export type { NativeAgentConfig, NativeAgentLoopOptions, NativeAgentState } from "./native-loop.js";

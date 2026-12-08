@@ -16,7 +16,6 @@ import {
   compactMessagesForRequestPreflight,
 } from "./native-loop.js";
 import { ScanCostLedger } from "./cost-ledger.js";
-import { detectPlaybooks, buildPlaybookInjection, PLAYBOOKS } from "./playbooks.js";
 import type { NativeRuntime, NativeRuntimeResult, NativeMessage, NativeToolDef } from "../runtime/types.js";
 import type { Finding } from "../shared/index.js";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -510,96 +509,6 @@ describe("runNativeAgentLoop", () => {
       if (state.progressPath) rmSync(dirname(state.progressPath), { recursive: true, force: true });
     }
 
-  });
-});
-
-// ── Playbook detection tests ──
-
-describe("detectPlaybooks", () => {
-  it("detects SQLi from SQL error messages", () => {
-    const texts = [
-      'Error: You have an error in your SQL syntax near \'"\' at line 1',
-      "SELECT * FROM users WHERE id = 1",
-    ];
-    const types = detectPlaybooks(texts);
-    expect(types).toContain("sqli");
-  });
-
-  it("detects SSTI from template syntax", () => {
-    const texts = [
-      "Response: Hello {{user.name}}, welcome!",
-      "Using Jinja2 template engine",
-    ];
-    const types = detectPlaybooks(texts);
-    expect(types).toContain("ssti");
-  });
-
-  it("detects IDOR from URL patterns with IDs", () => {
-    const texts = [
-      "Found endpoint: /api/users/1",
-      "GET /profile?id=42 returned user data with user_id field",
-    ];
-    const types = detectPlaybooks(texts);
-    expect(types).toContain("idor");
-  });
-
-  it("requires at least 2 pattern matches to trigger", () => {
-    // Only one pattern match — should not trigger
-    const texts = ["some random text with the word password in it"];
-    const types = detectPlaybooks(texts);
-    // auth_bypass requires 2+ matches; "password" alone is just 1
-    expect(types).not.toContain("sqli");
-    expect(types).not.toContain("ssti");
-  });
-
-  it("returns at most 3 playbook types", () => {
-    const texts = [
-      "SQL syntax error in SELECT query from information_schema",
-      "{{7*7}} returned 49 in Jinja2 template",
-      "/api/users/1 with user_id and owner_id",
-      "<script>alert(1)</script> reflected with onerror handler and innerHTML",
-      "webhook callback url with proxy and redirect",
-      "file path include traversal ../../etc/passwd /proc/self",
-      "login auth password session jwt bearer unauthorized 401 403",
-      "exec system popen subprocess child_process shell ping",
-    ];
-    const types = detectPlaybooks(texts);
-    expect(types.length).toBeLessThanOrEqual(3);
-  });
-
-  it("returns empty array when no patterns match", () => {
-    const texts = ["Everything looks normal here", "No vulnerabilities found"];
-    const types = detectPlaybooks(texts);
-    expect(types).toHaveLength(0);
-  });
-});
-
-describe("buildPlaybookInjection", () => {
-  it("returns empty string for empty types", () => {
-    expect(buildPlaybookInjection([])).toBe("");
-  });
-
-  it("includes playbook content for detected types", () => {
-    const result = buildPlaybookInjection(["sqli", "idor"]);
-    expect(result).toContain("SQLi Playbook");
-    expect(result).toContain("IDOR Playbook");
-    expect(result).toContain("Dynamic Playbook Injection");
-  });
-
-  it("skips unknown types gracefully", () => {
-    const result = buildPlaybookInjection(["sqli", "unknown_type"]);
-    expect(result).toContain("SQLi Playbook");
-    expect(result).not.toContain("unknown_type");
-  });
-});
-
-describe("PLAYBOOKS registry", () => {
-  it("contains all expected vulnerability types", () => {
-    const expectedTypes = ["sqli", "ssti", "idor", "xss", "ssrf", "lfi", "auth_bypass", "command_injection"];
-    for (const t of expectedTypes) {
-      expect(PLAYBOOKS[t]).toBeDefined();
-      expect(PLAYBOOKS[t].length).toBeGreaterThan(50);
-    }
   });
 });
 
@@ -1501,8 +1410,8 @@ describe("isTransientLlmError", () => {
   });
 
   it("does NOT classify plan-quota exhaustion as transient (reschedulable, not retryable)", () => {
-    // Exact message shape produced by LlmApiRuntime on a usage_limit_reached
-    // 429 (see QuotaExhaustedError in llm-api.ts): resets in hours/days, so
+    // Exact message shape produced by PiAiRuntime on a usage_limit_reached
+    // 429 (see QuotaExhaustedError in runtime/providers/retry.ts): resets in hours/days, so
     // the loop must NOT burn its bounded transient retries against it.
     expect(
       isTransientLlmError(
@@ -1816,171 +1725,6 @@ describe("runNativeAgentLoop — action-level tool_calls log", () => {
       expect(e.payload.ts as number).toBeLessThanOrEqual(after);
     }
     expect(completed!.payload.ts as number).toBeGreaterThanOrEqual(started!.payload.ts as number);
-  });
-});
-
-describe("runNativeAgentLoop — coordinator rails enforcement", () => {
-  beforeEach(() => {
-    // Rails are default OFF (opt-in) so they never surface as transcript noise
-    // unless enabled; enable them explicitly to exercise the enforcement path.
-    process.env["ZERO_FEATURE_COORDINATOR_RAILS"] = "1";
-  });
-  afterEach(() => {
-    delete process.env["ZERO_FEATURE_COORDINATOR_RAILS"];
-  });
-
-  it("nudges a spinning subagent when enabled via a coordinator_action event", async () => {
-    const events: Array<[string, Record<string, unknown>]> = [];
-    let turn = 0;
-    const runtime: NativeRuntime = {
-      type: "api" as const,
-      async executeNative() {
-        turn++;
-        if (turn === 1) {
-          // A child that re-issues the SAME call repeatedly (a spin).
-          eventBus.emit("subagent_lifecycle", {
-            agent_id: "loopy-sub-1",
-            status: "running",
-            max_turns: 50,
-          });
-          for (let i = 0; i < 4; i++) {
-            eventBus.emit("subagent_progress", {
-              agent_id: "loopy-sub-1",
-              tool: "http_request",
-              note: "same",
-              turn: i + 1,
-              max_turns: 50,
-            });
-          }
-          return {
-            content: [{ type: "tool_use", id: "r1", name: "bash", input: { command: "true" } }],
-            stopReason: "tool_use",
-            durationMs: 1,
-          };
-        }
-        return {
-          content: [{ type: "text", text: "ok" }],
-          stopReason: "end_turn",
-          durationMs: 1,
-        };
-      },
-      async isAvailable() {
-        return true;
-      },
-    };
-
-    const state = await runNativeAgentLoop({
-      config: {
-        role: "attack",
-        systemPrompt: "t",
-        tools: [],
-        maxTurns: 50,
-        target: "https://x.example.com",
-        scanId: "loopy",
-      },
-      runtime,
-      db: null,
-      onEvent: (t, p) => events.push([t, p]),
-    });
-
-    const action = events.find(
-      ([t, p]) =>
-        t === "coordinator_action" &&
-        (p.intervention === "nudge" || p.intervention === "force-pivot"),
-    );
-    expect(action).toBeDefined();
-    // No messaging runtime wired → the nudge is surfaced via the event channel.
-    expect(action![1].enforcement).toBe("nudge-event");
-    expect(state.done).toBe(true);
-  });
-
-  it("escalates a stalled subagent holding findings (kill downgraded) and preserves findings", async () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(0);
-    try {
-      const events: Array<[string, Record<string, unknown>]> = [];
-      let turn = 0;
-      const runtime: NativeRuntime = {
-        type: "api" as const,
-        async executeNative() {
-          turn++;
-          if (turn === 1) {
-            // Parent saves its own finding — must survive any supervision.
-            return {
-              content: [
-                {
-                  type: "tool_use",
-                  id: "f1",
-                  name: "finding",
-                  input: {
-                    title: "Parent XSS",
-                    severity: "high",
-                    category: "xss",
-                    evidence_request: "GET /",
-                    evidence_response: "resp",
-                  },
-                },
-              ],
-              stopReason: "tool_use",
-              durationMs: 1,
-            };
-          }
-          if (turn === 2) {
-            // A running child that already saved a finding, then goes silent.
-            eventBus.emit("subagent_lifecycle", {
-              agent_id: "stall-sub-1",
-              status: "running",
-              max_turns: 100,
-              findings: 1,
-            });
-            // Jump the clock past the escalate threshold (>180s, <420s kill).
-            vi.setSystemTime(200_000);
-            return {
-              content: [{ type: "tool_use", id: "w1", name: "bash", input: { command: "true" } }],
-              stopReason: "tool_use",
-              durationMs: 1,
-            };
-          }
-          return {
-            content: [{ type: "text", text: "ok" }],
-            stopReason: "end_turn",
-            durationMs: 1,
-          };
-        },
-        async isAvailable() {
-          return true;
-        },
-      };
-
-      const state = await runNativeAgentLoop({
-        config: {
-          role: "attack",
-          systemPrompt: "t",
-          tools: [],
-          maxTurns: 100,
-          target: "https://y.example.com",
-          scanId: "stall",
-        },
-        runtime,
-        db: null,
-        onEvent: (t, p) => events.push([t, p]),
-      });
-
-      // Findings are NEVER dropped by supervision.
-      expect(state.findings.map((f) => f.title)).toContain("Parent XSS");
-
-      // The provably-dead kill path is downgraded to an operator escalation
-      // (no per-agent cancellation is wired to a spawned subagent).
-      const esc = events.find(
-        ([t, p]) =>
-          t === "coordinator_action" &&
-          p.kind === "kill-escalate" &&
-          p.enforcement === "escalate-to-operator",
-      );
-      expect(esc).toBeDefined();
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

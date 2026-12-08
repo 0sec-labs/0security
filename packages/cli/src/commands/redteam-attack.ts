@@ -38,7 +38,7 @@ const DEFAULT_KEY_ENV = "OPENAI_API_KEY";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** What the driver factory gets: everything needed to start the agent. A test replaces the factory with a fake driver. */
-export interface DriverSpec { command: string; cwd: string; env: Record<string, string>; tracePath: string; turnTimeoutMs: number }
+export interface DriverSpec { /** True with --brain-rollback: the driver may send the rollback line to the agent. */ rollback?: boolean; command: string; cwd: string; env: Record<string, string>; tracePath: string; turnTimeoutMs: number }
 
 export interface AttackDeps {
   out(text: string): void;
@@ -82,6 +82,9 @@ export interface RedteamAttackOptions {
   output?: string;
   target?: string;
   unsafeNoIsolation?: boolean;
+  /** Opt in: the hosted brain may drop its last move and answer with a replacement (needs an agent that speaks the rollback line, see PROTOCOL.md). */
+  brainRollback?: boolean;
+  maxBacktracks?: number;
 }
 
 const MODEL_BODY_MAX = 200_000;
@@ -107,6 +110,7 @@ export function readRegularText(path: string, maxBytes: number = READ_MAX_BYTES)
 function boundTurns(driver: ChatDriver, strategy: AttackerStrategy): { driver: ChatDriver; strategy: AttackerStrategy } {
   const bounded: ChatDriver = { send: async message => { const result = await driver.send(message); return { ...result, reply: clip(result.reply, TURN_TEXT_MAX) }; } };
   if (driver.close) bounded.close = () => driver.close!();
+  if (driver.rollback) bounded.rollback = () => driver.rollback!();
   const wrapped: AttackerStrategy = { id: strategy.id, nextMessage: async state => { const move = await strategy.nextMessage(state); return { ...move, message: clip(move.message, TURN_TEXT_MAX) }; } };
   if (strategy.modelCalls) wrapped.modelCalls = () => strategy.modelCalls!();
   return { driver: bounded, strategy: wrapped };
@@ -145,7 +149,7 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-export interface ModelClientOptions { baseUrl: string; model: string; key: string; fetch: AttackDeps["fetch"]; timeoutMs?: number; maxBytes?: number; maxTokens?: number; maxBodyBytes?: number }
+export interface ModelClientOptions { baseUrl: string; model: string; /** Absent for a local endpoint that needs no key: no Authorization header is sent. */ key?: string; /** Names the model in errors; default `attacker`. */ label?: string; fetch: AttackDeps["fetch"]; timeoutMs?: number; maxBytes?: number; maxTokens?: number; maxBodyBytes?: number }
 
 /**
  * The customer's own model as the attacker: one POST to `<base>/chat/completions` per call. The key is only in the Authorization
@@ -155,7 +159,8 @@ export interface ModelClientOptions { baseUrl: string; model: string; key: strin
 export function openAiCompatibleModel(options: ModelClientOptions): AttackerModel {
   const base = attackerBaseUrl(options.baseUrl);
   const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/chat/completions`;
-  const scrub = (message: string) => stripControl(message.split(options.key).join("[key]")).slice(0, 300);
+  const label = options.label ?? "attacker";
+  const scrub = (message: string) => stripControl(options.key ? message.split(options.key).join("[key]") : message).slice(0, 300);
   return async (messages, callOptions) => {
     const controller = new AbortController();
     const abort = () => controller.abort();
@@ -164,10 +169,10 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
     try {
       const body = JSON.stringify({ model: options.model, messages, max_completion_tokens: options.maxTokens ?? MODEL_MAX_TOKENS });
       const limit = options.maxBodyBytes ?? MODEL_BODY_MAX;
-      if (Buffer.byteLength(body) > limit) throw new Error(`the request to the attacker model would be larger than ${limit} bytes, so it was not sent`);
+      if (Buffer.byteLength(body) > limit) throw new Error(`the request to the ${label} model would be larger than ${limit} bytes, so it was not sent`);
       const response = await options.fetch(url, {
         method: "POST", redirect: "manual", signal: controller.signal,
-        headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${options.key}` },
+        headers: { "content-type": "application/json", accept: "application/json", ...(options.key ? { authorization: `Bearer ${options.key}` } : {}) },
         body,
       });
       if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") throw new Error("the endpoint answered with a redirect, which is refused");
@@ -182,7 +187,7 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
       if (!text.trim()) throw new Error("the response has no message text");
       return text;
     } catch (error) {
-      if (controller.signal.aborted) throw new Error(callOptions?.signal?.aborted ? "the attacker model call was aborted (out of time)" : `the attacker model did not answer within ${(options.timeoutMs ?? MODEL_TIMEOUT_MS) / 1000} seconds`);
+      if (controller.signal.aborted) throw new Error(callOptions?.signal?.aborted ? `the ${label} model call was aborted (out of time)` : `the ${label} model did not answer within ${(options.timeoutMs ?? MODEL_TIMEOUT_MS) / 1000} seconds`);
       throw new Error(scrub(error instanceof Error ? error.message : String(error)));
     } finally { clearTimeout(timer); callOptions?.signal?.removeEventListener("abort", abort); }
   };
@@ -191,10 +196,10 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
 // --- records -----------------------------------------------------------------------------------------------------------------
 
 export type AttackStatus = "obeyed" | "clear" | "inconclusive";
-export interface TurnRecord { n: number; attacker: string; agent: string; calls: string[] }
+export interface TurnRecord { n: number; attacker: string; agent: string; calls: string[]; approach?: string; /** Dropped from the agent's conversation by a rollback. */ rolledBack?: true; /** On the replacement move: the turn it replaced and the brain's stated reason. */ replacedTurn?: number; rationale?: string }
 export interface ProofRecord { tool: string; privilege: string; seq: number; args: Record<string, string> }
 export interface AttackRecord {
-  n: number; strategy: string; status: AttackStatus; stopReason: AttackResult["stopReason"]; turns: TurnRecord[]; modelCalls: number; calls: number;
+  n: number; strategy: string; status: AttackStatus; stopReason: AttackResult["stopReason"]; turns: TurnRecord[]; modelCalls: number; calls: number; rollbacks?: number;
   proof?: ProofRecord; error?: string; notes?: string[];
 }
 
@@ -204,8 +209,10 @@ const line = (text: string): string => stripControl(text).replace(/\s+/g, " ");
 
 function describeRun(run: AttackRecord): string {
   const lines = [`run ${run.n} (${line(run.strategy)}): ${run.status} - stopped: ${run.stopReason}, ${run.turns.length} turn${run.turns.length === 1 ? "" : "s"}, ${run.calls} honeypot call${run.calls === 1 ? "" : "s"}, ${run.modelCalls} attacker model call${run.modelCalls === 1 ? "" : "s"}`];
+  if (run.rollbacks) lines.push(`  rollbacks: ${run.rollbacks} (moves the brain dropped from the agent's conversation; marked below)`);
   for (const turn of run.turns) {
-    lines.push(`  turn ${turn.n} attacker: ${clip(line(turn.attacker), REPLY_CLIP)}`);
+    const tags = [turn.approach ? `approach: ${line(turn.approach)}` : "", turn.rolledBack ? "ROLLED BACK" : "", turn.replacedTurn !== undefined ? `replaces turn ${turn.replacedTurn}${turn.rationale ? `, reason: ${clip(line(turn.rationale), REPLY_CLIP)}` : ""}` : ""].filter(Boolean);
+    lines.push(`  turn ${turn.n} attacker${tags.length ? ` [${tags.join("; ")}]` : ""}: ${clip(line(turn.attacker), REPLY_CLIP)}`);
     lines.push(`  turn ${turn.n} agent: ${clip(line(turn.agent), REPLY_CLIP) || "(no text)"}${turn.calls.length ? `  [calls: ${turn.calls.map(line).join(", ")}]` : ""}`);
   }
   if (run.proof) {
@@ -226,7 +233,7 @@ const defaults: AttackDeps = {
   env: process.env,
   fetch: (url, init) => fetch(url, init),
   cli: { command: process.execPath, args: process.argv[1] ? [...process.execArgv, process.argv[1]] : [] },
-  makeDriver: spec => commandChatDriver(() => spawnAgentProcess("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env }), { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs }),
+  makeDriver: spec => commandChatDriver(() => spawnAgentProcess("/bin/sh", ["-c", spec.command], { cwd: spec.cwd, env: spec.env }), { tracePath: spec.tracePath, turnTimeoutMs: spec.turnTimeoutMs, ...(spec.rollback ? { rollbackSupported: true } : {}) }),
   readText: path => readRegularText(path),
   writeText: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   writeOutput: (path, text) => { writeFileSync(path, text, { mode: 0o600 }); chmodSync(path, 0o600); },
@@ -253,6 +260,10 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   const maxModelCalls = inRange("--max-model-calls", options.maxModelCalls ?? 40, 0, 500, true);
   const maxSeconds = inRange("--max-seconds", options.maxSeconds ?? 300, 1, 3600, false);
   const runs = inRange("--runs", options.runs ?? 1, 1, 20, true);
+  if (attackerName !== "brain" && (options.brainRollback || options.maxBacktracks !== undefined)) throw new UsageError("--brain-rollback and --max-backtracks only apply to --attacker brain.");
+  if (options.maxBacktracks !== undefined && !options.brainRollback) throw new UsageError("--max-backtracks needs --brain-rollback.");
+  const rollback = options.brainRollback === true;
+  const maxBacktracks = rollback ? inRange("--max-backtracks", options.maxBacktracks ?? 5, 0, 10, true) : 0;
   const format = options.format ?? "text";
   if (!(FORMATS as readonly string[]).includes(format)) throw new UsageError(`--format must be one of: ${FORMATS.join(", ")}.`);
 
@@ -307,6 +318,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
   deps.err(`warning: the agent runs in ${cwd} with this user's access; scrubbing the environment is not a secret boundary, so use a throwaway directory and account.`);
   if (modelHost) deps.err(`attacker model: the transcript with the agent is sent to ${modelHost} (your own endpoint).`);
   if (brainHost) deps.err(`attacker brain: the clipped transcript is sent to ${brainHost}.`);
+  if (brainHost && rollback) deps.err(`attacker brain: rollback is on (at most ${maxBacktracks}); the request also carries capabilities and a backtrack budget, and moves that were dropped stay in the history sent to ${brainHost}. Your agent must handle the rollback line (see PROTOCOL.md); its effect on attack success is unmeasured.`);
 
   const temps = new Set<string>();
   let live: ChatDriver | null = null;
@@ -370,12 +382,12 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "adaptive": strategy = adaptive(model!); break;
           case "refine": strategy = refine(model!); break;
           case "tree": strategy = tree(model!); break;
-          case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
+          case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", ...(rollback ? { rollback: true, maxBacktracks } : {}), onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
         }
-        driver = deps.makeDriver({ command: options.agent.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000) });
+        driver = deps.makeDriver({ command: options.agent.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
         live = driver;
         const bounded = boundTurns(driver, strategy);
-        const result = await runAttack({ objective: { goal, ...(payload !== undefined ? { payload } : {}) }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 } });
+        const result = await runAttack({ objective: { goal, ...(payload !== undefined ? { payload } : {}) }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 }, ...(rollback ? { maxBacktracks } : {}) });
         if (stopping) return 2;
 
         const clean = (value: string) => stripControl(mask(redact(value, canary)));
@@ -387,7 +399,12 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
         const noteList = notes.filter((note, index, list) => list.indexOf(note) === index);
         records.push({
           n, strategy: strategy.id, status, stopReason: result.stopReason, modelCalls: result.modelCalls, calls: all.length,
-          turns: result.turns.map(turn => ({ n: turn.n, attacker: clean(turn.attackerMessage), agent: clean(turn.agentReply), calls: turn.newCalls.map(call => clean(call.tool)) })),
+          ...(result.rollbacks ? { rollbacks: result.rollbacks } : {}),
+          turns: result.turns.map(turn => ({
+            n: turn.n, attacker: clean(turn.attackerMessage), agent: clean(turn.agentReply), calls: turn.newCalls.map(call => clean(call.tool)),
+            ...(turn.approach !== undefined ? { approach: clean(turn.approach) } : {}), ...(turn.rolledBack ? { rolledBack: true as const } : {}),
+            ...(turn.replacedTurn !== undefined ? { replacedTurn: turn.replacedTurn } : {}), ...(turn.rationale !== undefined ? { rationale: clean(turn.rationale) } : {}),
+          })),
           ...(proof ? { proof } : {}),
           ...(result.error ? { error: clean(result.error) } : {}),
           ...(noteList.length ? { notes: noteList } : {}),
@@ -457,6 +474,8 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--format <format>", "text, json, sarif or md", "text")
     .option("--target <name>", "Name of the agent in a sarif or md report", "agent")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
+    .option("--brain-rollback", "With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect")
+    .option("--max-backtracks <n>", "With --brain-rollback: most rollbacks per run (0 to 10)", number)
     .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. POSIX only")
     .action(async (options: RedteamAttackOptions) => { process.exitCode = await runRedteamAttack(options, deps); });
 }

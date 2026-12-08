@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { captureSiwcConnection, listSiwcModels, siwcHeaders, type SiwcConnection } from "./siwc-connection.js";
-import { LlmApiRuntime } from "./llm-api.js";
+import { PiAiRuntime } from "./pi/runtime.js";
+import { responsesSse } from "./pi/stream-fixtures.js";
 const connection = (): SiwcConnection => ({ accountId: "subject-fixture", clientId: "oaiapp_fixture", hostId: "urn:uuid:fixture", resolveCredentials: vi.fn(async () => ({ accessToken: "fixture-bearer", scopes: ["resource.invoke", "chatgpt.tokens.use.direct"] })) });
 const catalog = () => Response.json({models:[{slug:"fixture-model",display_name:"Fixture",visibility:"list"},{slug:"m",display_name:"M",visibility:"list"}]});
-const reply = (event = "response.completed") => new Response(`data: ${JSON.stringify({type: event, response: { status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }], usage: {input_tokens: 4, output_tokens: 1} }})}\n\n`, {headers:{"content-type":"text/event-stream"}});
+const reply = (event = "response.completed") => event === "response.completed"
+  ? responsesSse({ items: [{ type: "message", text: "done" }], usage: { input_tokens: 4, output_tokens: 1 } })
+  : new Response(`data: ${JSON.stringify({type: event, response: { status: "completed", output: [], usage: {input_tokens: 4, output_tokens: 1} }})}\n\n`, {headers:{"content-type":"text/event-stream"}});
 afterEach(() => vi.unstubAllGlobals());
 describe("SIWC connection", () => {
   it("requires an issued registration and captures immutable account binding", () => {
@@ -32,7 +35,7 @@ describe("SIWC connection", () => {
   });
   it("uses public Responses with refreshed scoped bearer for roots and forks", async () => {
     const c=connection(); const fetcher=vi.fn<typeof fetch>(async (url) => String(url).endsWith("/models") ? catalog() : reply());vi.stubGlobal("fetch",fetcher);
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"fixture-model",siwcConnection:c,env:{OPENAI_BASE_URL:"https://wrong.invalid",OPENAI_API_KEY:"wrong"}});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"fixture-model",siwcConnection:c,env:{OPENAI_BASE_URL:"https://wrong.invalid",OPENAI_API_KEY:"wrong"}});
     expect(await runtime.isAvailable()).toBe(true);expect(runtime.resolvedProvider()).toBe("chatgpt-plan");expect(runtime.accessibleProviders()).toEqual(["chatgpt-plan"]);
     const child=await runtime.forkForSubagent(1000);
     for (const r of [runtime,child]) {const result=await r.execute("hello");expect(result.error).toBeUndefined();expect(result.output).toBe("done");}
@@ -45,7 +48,7 @@ describe("SIWC connection", () => {
   });
   it("uses instructions and namespaced local functions without unsupported output caps", async () => {
     const fetcher=vi.fn<typeof fetch>(async(url)=>String(url).endsWith("/models") ? catalog() : reply());vi.stubGlobal("fetch",fetcher);
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
     expect(runtime.outputTokenLimit).toBeUndefined();
     await runtime.executeNative("trusted instructions",[{role:"user",content:[{type:"text",text:"hello"}]}],[{name:"read_file",description:"Read",input_schema:{type:"object"}}]);
     const body=JSON.parse(String(fetcher.mock.calls.find(([url])=>String(url).endsWith("/responses"))?.[1]?.body));
@@ -54,20 +57,20 @@ describe("SIWC connection", () => {
   });
   it("fails closed before inference when plan permission is missing", async () => {
     const fetcher=vi.fn<typeof fetch>();vi.stubGlobal("fetch",fetcher);
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:{...connection(),resolveCredentials:async()=>({accessToken:"fixture",scopes:["openid"]})}});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:{...connection(),resolveCredentials:async()=>({accessToken:"fixture",scopes:["openid"]})}});
     expect((await runtime.execute("hello")).error).toMatch(/permission is not enabled/);
     expect(fetcher).not.toHaveBeenCalled();
   });
   it("never treats Codex-style response.done as completed plan inference", async () => {
     vi.stubGlobal("fetch",vi.fn<typeof fetch>(async(url)=>String(url).endsWith("/models") ? catalog() : reply("response.done")));
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
     const result=await runtime.execute("hello");expect(result.exitCode).toBe(1);expect(result.error).toBeDefined();
   });
   it("fails when a plan-sharing usage error arrives after streamed text", async () => {
     const events=[{type:"response.output_text.delta",delta:"partial"},{type:"response.failed",response:{status:"failed",error:{code:"subscription_sharing_usage_limit_exceeded",message:"limit"}}}];
     const fetcher=vi.fn<typeof fetch>(async(url)=>String(url).endsWith("/models") ? catalog() : new Response(events.map(event=>`data: ${JSON.stringify(event)}\n\n`).join(""),{headers:{"content-type":"text/event-stream"}}));
     vi.stubGlobal("fetch",fetcher);
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
     const result=await runtime.execute("hello");expect(result.exitCode).toBe(1);expect(result.error).toContain("subscription_sharing_usage_limit_exceeded");expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("aborts a host resolver which ignores cancellation", async () => {
@@ -77,7 +80,7 @@ describe("SIWC connection", () => {
   });
   it("enforces account catalog membership before root, reconfigured or forked inference", async () => {
     const fetcher=vi.fn<typeof fetch>(async(url)=>String(url).endsWith("/models") ? catalog() : reply());vi.stubGlobal("fetch",fetcher);
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"absent",agentModels:{review:"also-absent"},siwcConnection:connection()});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"absent",agentModels:{review:"also-absent"},siwcConnection:connection()});
     expect(await runtime.availableModelCatalog()).toEqual([{id:"fixture-model",source:"catalog"},{id:"m",source:"catalog"}]);
     expect((await runtime.execute("hello")).error).toContain("available catalog");
     runtime.reconfigure({model:"still-absent"});expect((await runtime.execute("hello")).error).toContain("available catalog");
@@ -86,14 +89,19 @@ describe("SIWC connection", () => {
   });
   it("switches API-key runtime to an explicit plan binding without retargeting its account", async () => {
     const fetcher=vi.fn<typeof fetch>(async(url)=>String(url).endsWith("/models") ? catalog() : reply());vi.stubGlobal("fetch",fetcher);
-    const runtime=new LlmApiRuntime({type:"api",timeout:1000,provider:"openai",model:"m",apiKey:"old-key",env:{ZERO_SUPPRESS_PROVIDER_STARTUP_LOG:"1"}});
+    const runtime=new PiAiRuntime({type:"api",timeout:1000,provider:"openai",model:"m",apiKey:"old-key",env:{ZERO_SUPPRESS_PROVIDER_STARTUP_LOG:"1"}});
     runtime.reconfigure({provider:"chatgpt-plan",model:"m",siwcConnection:connection()});
     expect((await runtime.execute("hello")).error).toBeUndefined();
     expect(()=>runtime.reconfigure({siwcConnection:{...connection(),accountId:"different"}})).toThrow(/new chat runtime/);
     expect(fetcher.mock.calls.every(([,init])=>(init?.headers as Record<string,string>).Authorization==="Bearer fixture-bearer")).toBe(true);
   });
-  it("refuses implicit API-key auth or missing selected model", () => {
-    expect(()=>new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m"})).toThrow(/verified connection/);
-    expect(()=>new LlmApiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection(),apiKey:"wrong"})).toThrow(/API keys/);
+  it("refuses implicit API-key auth or missing selected model", async () => {
+    // pi-ai resolves its route lazily: the refusal is the first call's error result, before any request.
+    const fetcher=vi.fn<typeof fetch>();vi.stubGlobal("fetch",fetcher);
+    const missing=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m"});
+    expect((await missing.execute("hello")).error).toMatch(/verified connection/);
+    const keyed=new PiAiRuntime({type:"api",timeout:1000,provider:"chatgpt-plan",model:"m",siwcConnection:connection(),apiKey:"wrong"});
+    expect((await keyed.execute("hello")).error).toMatch(/API keys/);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

@@ -8,8 +8,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createNativeApiRuntime, TOOL_DEFINITIONS } from "../packages/engine/dist/index.js";
-// Fixture pinned to the legacy provider client: it asserts legacy-specific wire/receipt behaviour.
-process.env.ZERO_RUNTIME ??= "legacy";
 import { createHostConsoleSession, type HostConsoleSession } from "../packages/cli/src/host-console-session.js";
 
 assert(process.versions.bun, "Run this qualification with Bun");
@@ -33,10 +31,28 @@ const counts = new Map<string, number>();
 let stopId = "";
 let requests = 0;
 const text = (value: unknown): string => typeof value === "string" ? value : JSON.stringify(value);
+/** The complete Responses event sequence pi-ai's parser consumes (a bare response.completed yields no content). */
+function responsesStream(id: string, output: Array<Record<string, any>>, usage: { input_tokens: number; output_tokens: number }): Response {
+  const events: unknown[] = [{ type: "response.created", response: { id, status: "in_progress" } }];
+  output.forEach((raw, index) => {
+    const item = { id: `item_${index}`, ...raw, status: "completed" };
+    if (item.type === "message") {
+      const text = item.content?.[0]?.text ?? "";
+      events.push({ type: "response.output_item.added", output_index: index, item: { ...item, status: "in_progress", content: [] } },
+        { type: "response.content_part.added", output_index: index, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
+        { type: "response.output_text.delta", output_index: index, item_id: item.id, content_index: 0, delta: text },
+        { type: "response.output_item.done", output_index: index, item: { ...item, content: [{ type: "output_text", text, annotations: [] }] } });
+    } else {
+      events.push({ type: "response.output_item.added", output_index: index, item: { ...item, arguments: "", status: "in_progress" } },
+        { type: "response.function_call_arguments.delta", output_index: index, item_id: item.id, delta: item.arguments },
+        { type: "response.output_item.done", output_index: index, item });
+    }
+  });
+  events.push({ type: "response.completed", response: { id, status: "completed", output, usage } });
+  return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+}
 function reply(output: unknown[]) {
-  return new Response(`data: ${JSON.stringify({ type: "response.completed", response: {
-    id: `offline-${requests}`, status: "completed", output, usage: { input_tokens: 8, output_tokens: 4 },
-  } })}\n\n`, { headers: { "content-type": "text/event-stream" } });
+  return responsesStream(`offline-${requests}`, output as Array<Record<string, any>>, { input_tokens: 8, output_tokens: 4 });
 }
 const done = () => reply([{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Offline fixture completed" }] }]);
 const call = (name: string, args: unknown) => reply([{ type: "function_call", call_id: `call_${requests}`, name, arguments: JSON.stringify(args) }]);

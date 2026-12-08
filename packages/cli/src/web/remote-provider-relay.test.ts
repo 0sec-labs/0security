@@ -16,7 +16,17 @@ function fixture() {
 }
 const envelope = { provider: "chatgpt-codex" as const, model: "gpt-6.1-sol", body: JSON.stringify({ model: "gpt-6.1-sol", input: [{ role: "user", content: [{ type: "input_text", text: "hello" }] }], stream: true, store: false }) };
 function respond(broker: RemoteProviderRelayBroker, grantId: string, request: { requestId: string; sessionId: string }, text = "Local account response") {
-  const stream = `data: ${JSON.stringify({ type: "response.completed", response: { id: "r1", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text }] }], usage: { input_tokens: 5, output_tokens: 3 } } })}\n\n`;
+  const item = (status: string, content: unknown[]) => ({ type: "message", id: "m1", role: "assistant", status, content });
+  // The pi-ai Responses parser builds content from the item events, so send the full event sequence a provider streams.
+  const events = [
+    { type: "response.created", response: { id: "r1", status: "in_progress", output: [] } },
+    { type: "response.output_item.added", output_index: 0, item: item("in_progress", []) },
+    { type: "response.content_part.added", item_id: "m1", output_index: 0, content_index: 0, part: { type: "output_text", text: "" } },
+    { type: "response.output_text.delta", item_id: "m1", output_index: 0, content_index: 0, delta: text },
+    { type: "response.output_item.done", output_index: 0, item: item("completed", [{ type: "output_text", text }]) },
+    { type: "response.completed", response: { id: "r1", status: "completed", output: [item("completed", [{ type: "output_text", text }])], usage: { input_tokens: 5, output_tokens: 3 } } },
+  ];
+  const stream = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
   return broker.events(grantId, request.requestId, { epoch: "epoch-1", sessionId: request.sessionId, events: [{ kind: "headers", status: 200, contentType: "text/event-stream" }, { kind: "chunk", data: Buffer.from(stream).toString("base64") }, { kind: "end" }] });
 }
 describe("remote execution / local provider relay", () => {

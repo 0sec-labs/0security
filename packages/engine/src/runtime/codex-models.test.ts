@@ -1,10 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { loadCodexModelCatalog, parseCodexModels } from "./codex-models.js";
-import { getChatGptCodexAccessToken } from "./llm-api.js";
-import type * as LlmApi from "./llm-api.js";
+import { getChatGptCodexAccessToken } from "./providers/codex-auth.js";
+import type * as CodexAuth from "./providers/codex-auth.js";
 
-vi.mock("./llm-api.js", async (importOriginal) => ({
-  ...await importOriginal<typeof LlmApi>(),
+vi.mock("./providers/codex-auth.js", async (importOriginal) => ({
+  ...await importOriginal<typeof CodexAuth>(),
   getChatGptCodexAccessToken: vi.fn(),
 }));
 afterEach(() => vi.resetAllMocks());

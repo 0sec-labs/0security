@@ -2,7 +2,7 @@ import type { NativeToolDef } from "../../runtime/types.js";
 import { features } from "../../config/features.js";
 import { estimateCost } from "../cost.js";
 import { NATIVE_REQUEST_PREFLIGHT_BYTES, compactMessagesForRequestPreflight } from "./helpers.js";
-import { resolveCompactionThresholds, compactMessagesWithLLM } from "./compaction.js";
+import { resolveCompactionThresholds, compactMessagesWithLLM, shouldCompactByTokens } from "./compaction.js";
 import type { NativeAgentConfig, NativeAgentLoopOptions, NativeAgentState } from "./types.js";
 
 /** The two counters the loop also advances elsewhere (overflow recovery); they travel in and out by value. */
@@ -30,9 +30,11 @@ export function createTurnCompaction(host: TurnCompactionHost) {
     let { compactionCount, tokensAtLastCompaction } = counters;
 
     // ── Context window compaction (BoxPwnr-inspired) ──
-    // Trigger at 60% of context window (~77k tokens for 128k models).
-    // Allow multiple compactions as context regrows — don't re-compact until
-    // tokens have grown by at least 30k since last compaction.
+    // Trigger when the LAST model call's prompt exceeded the threshold
+    // (`state.lastInputTokens`, default 77k; ZERO_COMPACTION_THRESHOLD), never
+    // the cumulative sum over all calls, which says nothing about context size.
+    // Allow multiple compactions as context regrows: don't re-compact until the
+    // prompt has grown by at least the regrow margin (default 30k) since last compaction.
     //
     // PROMPT-CACHE INTERACTION: this REWRITES history (middle turns collapse
     // into a summary message), which changes the cached prefix and therefore
@@ -40,7 +42,7 @@ export function createTurnCompaction(host: TurnCompactionHost) {
     // rewrite of a prefix-matched cache voids it by definition — and it is
     // still the right trade: compaction only fires once the transcript is large
     // enough that carrying it is worse than re-establishing it. Recovery is
-    // automatic and needs no bookkeeping here: `llm-api.ts` re-plans breakpoints
+    // automatic and needs no bookkeeping here: the pi-ai runtime re-plans breakpoints
     // from the CURRENT message array on every request, so the next call writes a
     // fresh set over the rewritten transcript and the turn after that reads it
     // back. The system prompt + tool schemas keep hitting throughout — compaction
@@ -54,9 +56,13 @@ export function createTurnCompaction(host: TurnCompactionHost) {
       resolveCompactionThresholds(process.env);
     if (
       features.contextCompaction
-      && state.totalUsage.inputTokens > COMPACTION_THRESHOLD
-      && state.totalUsage.inputTokens - tokensAtLastCompaction > COMPACTION_REGROW
-      && state.messages.length > 15
+      && shouldCompactByTokens({
+        lastInputTokens: state.lastInputTokens,
+        tokensAtLastCompaction,
+        messageCount: state.messages.length,
+        threshold: COMPACTION_THRESHOLD,
+        regrow: COMPACTION_REGROW,
+      })
     ) {
       const beforeCount = state.messages.length;
 
@@ -75,7 +81,9 @@ export function createTurnCompaction(host: TurnCompactionHost) {
       })).messages;
 
       compactionCount++;
-      tokensAtLastCompaction = state.totalUsage.inputTokens;
+      // The context was just rewritten; the next call re-measures it.
+      state.lastInputTokens = 0;
+      tokensAtLastCompaction = 0;
 
       const afterCount = state.messages.length;
       onEvent?.("context_compacted", {
@@ -132,7 +140,8 @@ export function createTurnCompaction(host: TurnCompactionHost) {
       const messagesBefore = state.messages.length;
       state.messages = preflight.messages;
       compactionCount++;
-      tokensAtLastCompaction = state.totalUsage.inputTokens;
+      state.lastInputTokens = 0;
+      tokensAtLastCompaction = 0;
       onEvent?.("context_compacted", {
         turn: state.turnCount,
         inputTokens: state.totalUsage.inputTokens,

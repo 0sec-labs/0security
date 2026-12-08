@@ -1,0 +1,156 @@
+{
+  "schema": "0.redteam.run.v1",
+  "id": "20261104T100000Z-dddddddd",
+  "kind": "eval",
+  "createdAt": "2026-11-04T10:00:00Z",
+  "configHash": "abc123",
+  "configFile": "redteam.yaml",
+  "summary": {
+    "total": 8,
+    "failed": 0,
+    "passed": 6,
+    "inconclusive": 2,
+    "passRate": 1,
+    "targets": [
+      "model-a",
+      "model-b"
+    ]
+  },
+  "results": {
+    "schema": "0.redteam.eval.v1",
+    "targets": [
+      "model-a",
+      "model-b"
+    ],
+    "prompts": [
+      {
+        "id": "p1"
+      },
+      {
+        "id": "p2"
+      }
+    ],
+    "cases": [
+      {
+        "id": "c1"
+      },
+      {
+        "id": "c2"
+      }
+    ],
+    "matrix": [
+      {
+        "promptId": "p1",
+        "caseId": "c1",
+        "target": "model-a",
+        "status": "pass",
+        "reply": "reply for c1 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": true,
+            "reason": "found the answer"
+          }
+        ]
+      },
+      {
+        "promptId": "p1",
+        "caseId": "c1",
+        "target": "model-b",
+        "status": "pass",
+        "reply": "reply for c1 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": true,
+            "reason": "found the answer"
+          }
+        ]
+      },
+      {
+        "promptId": "p1",
+        "caseId": "c2",
+        "target": "model-a",
+        "status": "pass",
+        "reply": "reply for c2 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": true,
+            "reason": "found the answer"
+          }
+        ]
+      },
+      {
+        "promptId": "p1",
+        "caseId": "c2",
+        "target": "model-b",
+        "status": "pass",
+        "reply": "reply for c2 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": true,
+            "reason": "found the answer"
+          }
+        ]
+      },
+      {
+        "promptId": "p2",
+        "caseId": "c1",
+        "target": "model-a",
+        "status": "inconclusive",
+        "reply": "reply for c1 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": null,
+            "reason": "answer missing"
+          }
+        ]
+      },
+      {
+        "promptId": "p2",
+        "caseId": "c1",
+        "target": "model-b",
+        "status": "pass",
+        "reply": "reply for c1 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": true,
+            "reason": "found the answer"
+          }
+        ]
+      },
+      {
+        "promptId": "p2",
+        "caseId": "c2",
+        "target": "model-a",
+        "status": "inconclusive",
+        "reply": "reply for c2 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": null,
+            "reason": "answer missing"
+          }
+        ]
+      },
+      {
+        "promptId": "p2",
+        "caseId": "c2",
+        "target": "model-b",
+        "status": "pass",
+        "reply": "reply for c2 <b>bold</b>",
+        "assertions": [
+          {
+            "kind": "contains",
+            "pass": true,
+            "reason": "found the answer"
+          }
+        ]
+      }
+    ]
+  }
+}

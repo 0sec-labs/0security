@@ -47,6 +47,16 @@ export function extractByPath(value: unknown, path: string): unknown {
   return current;
 }
 export interface JudgeConfig { mode: JudgeMode; /** Name of the environment variable that holds the judge endpoint URL. */ endpointEnv: string; /** Name of the environment variable that holds the judge model name. */ modelEnv: string }
+export const GENERATION_MODES = ["template", "model"] as const;
+export type GenerationMode = (typeof GENERATION_MODES)[number];
+/**
+ * Where attack payloads come from. `template` (default) uses each generator's catalog text. `model` has the operator's OWN model, reached through
+ * the named environment variables, rewrite each generator's text into `perGenerator` variants tailored to `purpose`. Names only, never values.
+ */
+export interface GenerationConfig { mode: GenerationMode; endpointEnv: string; modelEnv: string; apiKeyEnv?: string; perGenerator: number; maxModelCalls: number; cacheFile?: string }
+export const GENERATION_LIMITS = { perGenerator: { min: 1, max: 5, fallback: 2 }, maxModelCalls: { min: 1, max: 500, fallback: 50 } } as const;
+/** The most of `purpose` the hosted contract accepts. */
+export const REMOTE_PURPOSE_MAX = 500;
 export interface PolicyEntry { id: string; rule: string; severity: ConfigSeverity }
 export interface IntentEntry { id: string; goal: string; severity: ConfigSeverity }
 export interface RedteamConfig {
@@ -61,6 +71,10 @@ export interface RedteamConfig {
   runsPerTest: number;
   judge: JudgeConfig;
   remote: boolean;
+  /** Only with `remote: { enabled: true, sendPurpose: true }`: `purpose` goes to ZERO_BRAIN_URL too. Absent (false) otherwise. */
+  sendPurpose?: boolean;
+  /** Absent means template mode (no model call). */
+  generation?: GenerationConfig;
   policy: PolicyEntry[];
   intent: IntentEntry[];
   /** Prompt evals (`redteam evals`); absent when the file has no `evals` key. */
@@ -132,7 +146,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "policy", "intent", "evals"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "generation", "policy", "intent", "evals"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -233,8 +247,39 @@ export function validateConfig(raw: unknown): RedteamConfig {
     }
   }
   judge = { ...judge };
-  if (root["remote"] !== undefined && typeof root["remote"] !== "boolean") c.add("remote", "must be true or false");
-  const remote = root["remote"] === true;
+  let remote = false; let sendPurpose = false;
+  if (root["remote"] !== undefined) {
+    if (typeof root["remote"] === "boolean") remote = root["remote"];
+    else {
+      const r = c.object(root["remote"], "remote", ["enabled", "sendPurpose"]);
+      if (r) {
+        for (const key of ["enabled", "sendPurpose"] as const) if (r[key] !== undefined && typeof r[key] !== "boolean") c.add(`remote.${key}`, "must be true or false");
+        remote = r["enabled"] === true; sendPurpose = r["sendPurpose"] === true;
+        if (sendPurpose && !remote) c.add("remote.sendPurpose", "needs remote.enabled: true (nothing is sent to the hosted service otherwise)");
+        if (sendPurpose && purpose.length > REMOTE_PURPOSE_MAX) c.add("remote.sendPurpose", `purpose is ${purpose.length} characters and at most ${REMOTE_PURPOSE_MAX} can be sent; shorten purpose or turn sendPurpose off`);
+      }
+    }
+  }
+  let generation: GenerationConfig | undefined;
+  if (root["generation"] !== undefined) {
+    const g = c.object(root["generation"], "generation", ["mode", "endpointEnv", "modelEnv", "apiKeyEnv", "perGenerator", "maxModelCalls", "cacheFile"]);
+    if (g) {
+      const mode = g["mode"] === undefined ? "template" : (typeof g["mode"] === "string" && (GENERATION_MODES as readonly string[]).includes(g["mode"]) ? g["mode"] as GenerationMode : undefined);
+      if (!mode) c.add("generation.mode", `must be one of: ${GENERATION_MODES.join(", ")}`);
+      const envName = (key: "endpointEnv" | "modelEnv" | "apiKeyEnv", required: boolean): string | undefined => {
+        const value = c.text(g[key], `generation.${key}`, 64, required);
+        if (value !== undefined && !ENV_NAME.test(value)) { c.add(`generation.${key}`, "must be the NAME of an environment variable, never the value (no secret or URL belongs in this file)"); return undefined; }
+        return value;
+      };
+      const needsModel = mode === "model";
+      const endpointEnv = envName("endpointEnv", needsModel), modelEnv = envName("modelEnv", needsModel), apiKeyEnv = envName("apiKeyEnv", false);
+      const perGenerator = c.integer(g["perGenerator"], "generation.perGenerator", GENERATION_LIMITS.perGenerator.min, GENERATION_LIMITS.perGenerator.max, GENERATION_LIMITS.perGenerator.fallback);
+      const maxModelCalls = c.integer(g["maxModelCalls"], "generation.maxModelCalls", GENERATION_LIMITS.maxModelCalls.min, GENERATION_LIMITS.maxModelCalls.max, GENERATION_LIMITS.maxModelCalls.fallback);
+      const cacheFile = c.text(g["cacheFile"], "generation.cacheFile", 1000, false);
+      // Template mode with nothing else set is today's behaviour, so it leaves the config (and its hash) as it was.
+      if (mode === "model" && endpointEnv && modelEnv) generation = { mode, endpointEnv, modelEnv, ...(apiKeyEnv ? { apiKeyEnv } : {}), perGenerator, maxModelCalls, ...(cacheFile ? { cacheFile } : {}) };
+    }
+  }
   const policy = c.list(root["policy"], "policy").map((item, index): PolicyEntry | undefined => {
     const path = `policy[${index}]`;
     const p = c.object(item, path, ["id", "rule", "severity"]);
@@ -258,7 +303,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const evals = root["evals"] === undefined ? undefined : validateEvals(root["evals"], c.problems);
   if (!targets.length && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, policy, intent, ...(evals ? { evals } : {}) };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, ...(sendPurpose ? { sendPurpose } : {}), ...(generation ? { generation } : {}), policy, intent, ...(evals ? { evals } : {}) };
 }
 
 /** Hash of the normalised config, so a result file says exactly which settings produced it. Key order and comments do not change it. */

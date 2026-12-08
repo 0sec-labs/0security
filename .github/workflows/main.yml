@@ -253,6 +253,10 @@ jobs:
         # One model call per route (Bedrock, Anthropic, OpenAI, Google) against a local stub: proves each provider
         # module is inside the bundle, not only that the route table names it.
         run: node scripts/smoke-provider-routes.mjs dist/0.js
+      - name: Runtime e2e against fake provider servers
+        # Real headless turns (tool round trip, 429/503 retry, 401, abort) through the bundle against local fakes of every
+        # wire; no credentials, no external traffic.
+        run: node scripts/runtime-e2e/run-runtime-e2e.mjs
 
   unit:
     name: package and script tests
@@ -540,15 +544,15 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
         with:
           path: ${{ runner.temp }}/bench-compare
-          # The checkout is pinned by commit (scripts/bench/compare/datasets.mjs), so the key never needs to change.
+          # The checkout is pinned by commit (packages/foxguard/scripts/owasp-guard.mjs), so the key never needs to change.
           key: owasp-benchmark-2734ae486356765ea4e45393a28e20bcb5047f8c
       - name: OWASP Benchmark precision guard
         if: matrix.os == 'ubuntu-latest'
         env:
           BENCH_COMPARE_CACHE: ${{ runner.temp }}/bench-compare
         # All 2,740 cases (no subset): one scan takes seconds. Fails when false positives rise above, or true
-        # positives fall below, the recorded limits in scripts/bench/compare/owasp-guard.json.
-        run: node scripts/bench/compare/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/packages/foxguard/target/release/foxguard" --check
+        # positives fall below, the recorded limits in packages/foxguard/scripts/owasp-guard.json.
+        run: node packages/foxguard/scripts/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/packages/foxguard/target/release/foxguard" --check
 
   netns-live:
     name: live egress netns

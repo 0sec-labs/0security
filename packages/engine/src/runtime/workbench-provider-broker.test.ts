@@ -9,8 +9,8 @@ import {
   type WorkbenchProviderBrokerOptions,
   type WorkbenchProviderRequest,
 } from "./workbench-provider-broker.js";
-import { detectProvider } from "./llm-api/provider-detect.js";
-import { CODEX_API_ENDPOINT } from "./llm-api/provider-config.js";
+import { detectProvider } from "./providers/provider-detect.js";
+import { CODEX_API_ENDPOINT } from "./providers/provider-config.js";
 
 vi.mock("./smolvm-broker.js", () => ({ isAdmittedSmolvmWorkbench: () => true }));
 

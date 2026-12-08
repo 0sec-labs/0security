@@ -33,7 +33,7 @@ const bootstrapped = new WeakMap<Record<string, string | undefined>, { access?: 
  * tokens into `ZERO_CHATGPT_*` — the same wiring the cloud
  * worker-controller does for sandbox runs.
  *
- * The engine's provider priority (`llm-api.ts` detectProvider) ranks
+ * The engine's provider priority (the pi-ai runtime detectProvider) ranks
  * `chatgpt-codex` HIGHEST, above `AZURE_OPENAI_API_KEY` / `OPENAI_API_KEY`.
  * So loading the codex token here means a logged-in `codex` session wins over
  * stale Azure/OpenAI keys left in a dev shell — `0 review` "just works"

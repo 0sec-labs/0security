@@ -13,10 +13,8 @@ import { ToolExecutor, getToolsForRole, getPackToolDefinitions } from "../tools.
 import { DeferredToolRegistry } from "../deferred-tools.js";
 import { features } from "../../config/features.js";
 import { LootLedger } from "../loot.js";
-import { DriftMonitor } from "../drift.js";
 import { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";
 import { createShadowJournal, type ShadowJournal } from "../journal/shadow.js";
-import { type EngagementPhase, type Rule } from "../rules.js";
 import { getSkillById, isAgentSkillAllowed } from "../skills/index.js";
 import { estimateCost } from "../cost.js";
 import { addRuntimeUsage, ScanCostLedger } from "../cost-ledger.js";
@@ -27,9 +25,9 @@ import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextW
 import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
 import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
 import { LoopDetector, computeBudgetWarningTurns } from "./loop-detector.js";
-import { createCoordinatorSupervision } from "./coordinator-supervision.js";
 import { createToolContext } from "./run-context.js";
 import { createTurnInjections } from "./turn-injections.js";
+import { resolveHarnessProfile } from "./harness-profile.js";
 import { createTurnTools } from "./turn-tools.js";
 import { createTurnCompaction } from "./turn-compaction.js";
 import { createFindingIngest } from "./finding-ingest.js";
@@ -93,26 +91,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // reads from it. The loop below also harvests from evidence-bearing tool
   // results and re-injects a compact "known footholds" block each turn.
   const loot = features.lootLedger ? new LootLedger() : undefined;
-
-  // Task-drift monitor. Deterministic, no LLM call — see agent/drift.ts.
-  //
-  // The objective anchor is a BOUNDED PREFIX of the system prompt, not the
-  // whole thing, and that bound is load-bearing rather than a micro-
-  // optimisation. The attack system prompts run to thousands of words and
-  // enumerate every vulnerability class the engine knows (`SQLI_SECTION`,
-  // `XSS_SECTION`, …); feeding all of it in would put essentially every
-  // security term into the anchor set, anchor contact would then be true on
-  // every conceivable turn, and the detector would be silent forever. The
-  // opening lines carry the actual mission statement, so that is what anchors.
-  // In practice the OPEN PLAN is the dominant anchor source, which is the
-  // intended design: drift is measured against what the agent said it would do.
-  const OBJECTIVE_PREFIX_CHARS = 600;
-  const driftMonitor = features.driftDetection
-    ? new DriftMonitor({
-        objective: config.systemPrompt.slice(0, OBJECTIVE_PREFIX_CHARS),
-        target: config.target,
-      })
-    : undefined;
 
   // 0#771 (extends #687, connects #786 + #780) — durable cross-scan
   // credential store wiring. OPT-IN: `config.trustGraph` is undefined by default,
@@ -215,6 +193,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     done: false,
     summary: "",
     totalUsage: { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 },
+    lastInputTokens: 0,
     earlyStopNoProgress: false,
     attemptSummary: "",
     progressSummary: "",
@@ -250,9 +229,8 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
   // JIT skill tracking (#458): share the recentToolResultTexts buffer and
   // a persistent loadedSkills set with the ToolContext so skill tools can
-  // access them. The buffer is the SAME array — pushes from the playbook
-  // detection block below are visible to the skill trigger matcher, and
-  // vice versa.
+  // access them. The buffer is the SAME array — pushes from the post-tool
+  // guidance step are visible to the skill trigger matcher, and vice versa.
   toolCtx.recentToolResultTexts = recentToolResultTexts;
   if (!toolCtx.loadedSkills) {
     toolCtx.loadedSkills = new Set<string>();
@@ -284,6 +262,8 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   }
 
   // Loop / oscillation detection (BoxPwnr-inspired)
+  // Resolved once per run; ZERO_HARNESS_PROFILE=minimal strips the nudges (see harness-profile.ts).
+  const harness = resolveHarnessProfile(process.env);
   const loopDetector = new LoopDetector();
 
   // Two-stage budget warnings (Strix-inspired, 0#408). Each warning
@@ -323,17 +303,11 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         }
       } finally {
         unregisterSignalCleanup();
-        unsubscribeCoordinator();
       }
       if (failures.length) throw new AggregateError(failures, "Agent resource cleanup incomplete");
     })();
   };
   const unregisterSignalCleanup = registerSignalCleanup(cleanupResources);
-
-  const coordinatorRailsEnabled =
-    process.env["ZERO_FEATURE_COORDINATOR_RAILS"] === "1" ||
-    process.env["ZERO_FEATURE_COORDINATOR_RAILS"] === "true";
-  const { runCoordinatorSupervisor, unsubscribeCoordinator } = createCoordinatorSupervision({ config, state, onEvent, coordinatorRailsEnabled });
 
   // ── Hunt memory (cross-scan pattern DB) ──
   // Explicit opt-in only; ZERO_DISABLE_HUNT_MEMORY vetoes it. On each saved finding
@@ -360,16 +334,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // once per stuck streak, not every turn.
   const toolCallLog: string[] = [];
 
-  // Rules already injected this scan, so an atomic rule fires once per streak,
-  // not every turn (see rules.ts). Persists across turns.
-  const injectedRuleIds = new Set<string>();
-  // Uncapped work advances by observed activity, without an invented deadline.
-  const derivePhase = (): EngagementPhase => {
-    if (config.maxTurns === undefined) return state.findings.length > 0 ? "report" : toolsUsedSet.size > 0 ? "exploit" : "recon";
-    const frac = state.turnCount / config.maxTurns;
-    return frac < 0.3 ? "recon" : frac < 0.8 ? "exploit" : "report";
-  };
-
   const injectPendingUserMessages = getPendingUserMessages ? () => {
     const pending = getPendingUserMessages();
     for (const text of pending) {
@@ -383,7 +347,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   } : undefined;
 
   const { publishSavedFinding } = createFindingIngest({
-    config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent, coordinatorRailsEnabled,
+    config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent,
   });
   // One gate for planner/continuation/maintenance spend and tool-turn exits.
   const enforceCostCeiling = (): boolean => {
@@ -400,12 +364,13 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     return true;
   };
   const { injectBudgetWarnings, injectToolResultNotes, injectPostToolGuidance } = createTurnInjections({
-    config, state, onEvent, db, loot, driftMonitor, loopDetector, recentToolResultTexts, toolCallLog,
+    config, state, onEvent, db, loot, loopDetector, recentToolResultTexts, toolCallLog,
     costBudgetWarnings, pricingModel, budgetThresholds, budgetWarningsFired,
+    harness, loopStartedAt,
   });
   const { executeToolCalls } = createTurnTools({
     state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph, toolCallLog,
-    injectedRuleIds, derivePhase, publishSavedFinding,
+    publishSavedFinding,
   });
   const { compactContextIfNeeded, preflightCompactRequest } = createTurnCompaction({
     config, state, runtime, onEvent, db, executionSignal, pricingModel,
@@ -417,9 +382,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       break;
     }
     if (enforceCostCeiling()) break;
-    // ── Coordinator rails: supervise sub-agents BETWEEN iterations ──
-    // No-op unless the feature flag is on. Read-only observation + logging.
-    runCoordinatorSupervisor();
 
 
     state.turnCount++;
@@ -531,6 +493,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
     // Track usage
     if (result.usage) {
+      state.lastInputTokens = result.usage.inputTokens;
       state.totalUsage.inputTokens += result.usage.inputTokens;
       state.totalUsage.outputTokens += result.usage.outputTokens;
       state.totalUsage.cachedInputTokens += result.usage.cachedInputTokens ?? 0;
@@ -642,7 +605,8 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         if (pruned.length < beforeCount) {
           contextOverflowRecoveries++;
           state.messages = pruned;
-          tokensAtLastCompaction = state.totalUsage.inputTokens;
+          tokensAtLastCompaction = 0;
+          state.lastInputTokens = 0;
           process.stderr.write(
             `[0] context overflow: pruned ${beforeCount - pruned.length} old messages `
             + `(recovery ${contextOverflowRecoveries}/2)\n`,
@@ -805,7 +769,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       // conclusion. It used to be impossible to hit on the Responses path
       // because the reasoning summary was flattened into `content`, so the
       // model's *thinking* became the scan's reported summary. That paraphrase
-      // no longer enters `content` (llm-api.ts), which leaves a genuinely
+      // no longer enters `content` (the pi-ai runtime), which leaves a genuinely
       // silent turn silent — and marking it `done` with an empty summary would
       // report `status: "success"` alongside the "reached max turns" fallback
       // string from the tail of this function. Nudge the agent instead.
@@ -821,6 +785,13 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       // Push the agent to keep working — but only if the last message
       // in the conversation is from the user (avoid invalid sequences
       // where two user messages follow each other on the Responses API)
+      // Minimal profile: no nudge, a reply without tools is the model's answer.
+      if (!harness.continueNudge) {
+        if (!turnLimitReached() && injectPendingUserMessages?.()) continue;
+        state.summary = textContent;
+        state.done = true;
+        break;
+      }
       const lastMsg = state.messages[state.messages.length - 1];
       if (lastMsg?.role !== "user") {
         state.messages.push({
@@ -840,9 +811,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     const toolCalls: ToolCall[] = [];
     const toolResults: ToolResult[] = [];
     const toolResultBlocks: NativeContentBlock[] = [];
-    // JIT rules matched by this turn's tool actions (see rules.ts); injected with
-    // the tool-results message below.
-    const turnRuleMatches: Rule[] = [];
     // Action-level durable log for this turn (one entry per tool invocation,
     // each with its own wall clock + the correlation id that joins it to the
     // `tool_artifact` row). Persisted below as the `tool_calls` payload.
@@ -851,13 +819,13 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // text blocks to the tool-results user message below so the agent sees the
     // confirmed/unconfirmed verdict on its NEXT turn.
 
-    await executeToolCalls(toolUseBlocks, toolCalls, toolResults, toolResultBlocks, turnRuleMatches, actionLog, textContent, turnTelemetry);
+    await executeToolCalls(toolUseBlocks, toolCalls, toolResults, toolResultBlocks, actionLog, textContent, turnTelemetry);
 
     // Inline-validation notes (#554): append as text blocks to the SAME
     // tool-results user message so the verdict reaches the agent next turn
     // without creating an invalid two-user-messages-in-a-row sequence.
 
-    injectToolResultNotes(toolResultBlocks, turnRuleMatches);
+    injectToolResultNotes(toolResultBlocks);
 
     // Append tool results as user message
     state.messages.push({ role: "user", content: toolResultBlocks });

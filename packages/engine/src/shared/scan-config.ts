@@ -254,8 +254,6 @@ export interface ScanConfig {
   apiSpecPath?: string;
   /** Enable best-of-N strategy racing: run multiple attack strategies in parallel, take the first that succeeds */
   race?: boolean;
-  /** Enable EGATS (Evidence-Gated Attack Tree Search): beam-search over hypothesis tree */
-  egats?: boolean;
   /**
    * Hard per-scan cost ceiling in USD. When set, the cumulative estimated
    * cost is checked after every tool call and the scan aborts cleanly
@@ -263,15 +261,4 @@ export interface ScanConfig {
    * undefined → no ceiling, behavior unchanged.
    */
   costCeilingUsd?: number;
-  /**
-   * Tool-call dispatch protocol for the legacy text-based agent loop
-   * (0#232). `"json"` (default) keeps the `TOOL_CALL: <name> {...}`
-   * format. `"xml"` switches to the `<command>` / `<flag>` / `<finding>` /
-   * `<note>` protocol from `agent/xml-dispatch.ts` — survives malformed-
-   * JSON output from cheap OpenRouter / Gemini / DeepSeek models. `"auto"`
-   * picks XML when the model name matches the cheap-provider list, JSON
-   * otherwise. Has no effect on the native API loop, which always uses
-   * provider-native tool_use blocks.
-   */
-  dispatchMode?: "json" | "xml" | "auto";
 }

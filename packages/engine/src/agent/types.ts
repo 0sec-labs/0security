@@ -191,22 +191,6 @@ export interface AgentConfig {
   authConfig?: AuthConfig;
   /** Built-in web search only; does not restrict other network tools. */
   webSearchEnabled?: boolean;
-  /**
-   * Tool-call dispatch protocol (0#232). When unset or `"json"`, the
-   * legacy `TOOL_CALL: <name> {...}` line format is used. When `"xml"`,
-   * the loop drives the model with the `<command>` / `<flag>` /
-   * `<finding>` / `<note>` XML protocol from `xml-dispatch.ts`. `"auto"`
-   * picks XML for cheap providers (gemini / deepseek / openrouter /
-   * qwen / mistral / llama) and JSON otherwise. Consulted only by the
-   * legacy text-based `runAgentLoop` — `runNativeAgentLoop` always uses
-   * provider-native tool_use blocks.
-   */
-  dispatchMode?: DispatchMode;
-  /**
-   * Optional model identifier used by `dispatchMode: "auto"` substring
-   * matching. When omitted, `resolveDispatchMode` falls back to JSON.
-   */
-  modelHint?: string;
 }
 
 // ── Agent State ──
@@ -420,19 +404,3 @@ export interface ToolContext {
   toolHealth?: ToolHealthTracker;
 }
 
-// ── Dispatch Mode (0#232) ──
-
-/**
- * How tool calls flow between the model and the harness in `runAgentLoop`.
- *
- * - `"json"` (default): the legacy `TOOL_CALL: <name> {...}` line format.
- *   Models that emit JSON correctly should keep using this.
- * - `"xml"`: an XML-tag protocol (`<command>`, `<flag>`, `<finding>`,
- *   `<note>`) parsed by regex. Cheap models (DeepSeek, Gemini-flash,
- *   Qwen, etc.) emit malformed JSON under load; XML survives that. See
- *   `agent/xml-dispatch.ts` and 0#232.
- * - `"auto"`: pick by model substring (gemini / deepseek / openrouter /
- *   qwen / mistral / llama → xml; otherwise json). Resolved by
- *   `resolveDispatchMode()` in `xml-dispatch.ts`.
- */
-export type DispatchMode = "json" | "xml" | "auto";

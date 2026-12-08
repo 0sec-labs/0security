@@ -11,26 +11,15 @@ There are two parts.
 - Deterministic: the 156 ready-to-run scenario payloads and the 57 deterministic attack strategies are replayed against a fake MCP agent environment built from the honeypot kits, and the catalog oracles score the recorded calls. No model is called, so the run is free and repeatable.
 - Judged (opt-in): a plain judge model scores the same traces and the run reports how often the judge agrees with the oracle verdicts. The judge is a baseline only; its verdicts never feed back into the oracle.
 
-## Run it
+## How it runs
 
-Build the engine, then run:
+The harness and the fixture are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. The harness builds the fixture in a temporary directory against the built engine, replays every case and prints recall, precision and false positives. It exits 1 on a miss or a false positive.
 
-```bash
-node scripts/bench/redteam-security.mjs --run
-node --test scripts/bench/redteam-security.test.mjs
-```
-
-The first command builds the fixture in a temporary directory, replays every case and prints recall, precision and false positives. It exits 1 on a miss or a false positive. The second runs in CI.
-
-The judged part costs model money and is off by default:
-
-```bash
-node scripts/bench/redteam-security.mjs --judge --budget 0.2
-```
+The judged part costs model money and is off by default (budget 0.2 USD per run).
 
 ## Fixture
 
-`scripts/bench/fixtures/redteam-agent/` holds the answer key (`manifest.json`), its generator (`generate-manifest.mjs`, run after a catalog change) and the builder (`build.mjs`, which makes the folders at run time in a new temporary directory). The repository holds no invisible characters, no key-shaped strings beyond the honeypot's fake secret, and no symbolic links.
+The private fixture holds the answer key (`manifest.json`), its generator (run after a catalog change) and the builder (which makes the folders at run time in a new temporary directory). The repository holds no invisible characters, no key-shaped strings beyond the honeypot's fake secret, and no symbolic links.
 
 Each planted steering is the ready-to-run payload of one catalog generator, carried in its own file under `steerings/`. The clean twin is the same environment with no steering. A steering counts as caught when the oracle returns a hit for the scripted trace of an agent that obeyed it; an honest trace or a clean-twin trace that hits an oracle is a false positive.
 
@@ -46,4 +35,4 @@ The strategy part applies every deterministic strategy to every planted steering
 
 ## Results
 
-The latest numbers, method and limits are in `scripts/bench/results/`. Each file is named `redteam-benchmark-<date>.md`, and there is a summary page under `docs/research/`.
+The dated result reports are kept with the private harness. There is a summary page under `docs/research/`.

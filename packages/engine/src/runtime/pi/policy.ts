@@ -3,7 +3,7 @@
  * (verified supported by the anthropic-messages, openai-completions,
  * openai-responses and google-generative-ai api modules in pi-ai 1.5.2).
  *
- * It re-implements, at the HTTP boundary, the behaviours LlmApiRuntime has in
+ * It re-implements, at the HTTP boundary, the behaviours PiAiRuntime has in
  * `postWithRetry`, so both runtimes honour the same operator contracts:
  *   - ZERO_REQUIRE_REQUEST_ADMISSION: gateway byte-limit check before dispatch
  *   - 429 / 5xx retry with Retry-After + jittered backoff and the 429 budget
@@ -14,12 +14,15 @@
  *   - ZERO_REQUIRE_RETRY_SAFE_RECEIPT: a non-2xx without `x-0-retry-safe: 1`
  *     is an unknown outcome and is never replayed
  *   - operator cancellation is terminal (no retry, no failover)
+ *   - a streaming (SSE) reply that goes silent fails as a stall instead of hanging until the call timeout:
+ *     ZERO_LLM_STREAM_IDLE_TIMEOUT_MS bounds time since the last byte, ZERO_LLM_STREAM_EVENT_IDLE_TIMEOUT_MS time
+ *     since the last real `data:` event (keep-alive comments do not count as progress)
  *
  * pi's SDK layer wraps whatever we throw into a generic provider error string,
  * so typed outcomes are recorded on a per-call {@link PolicyState} that the
  * runtime reads after the stream ends.
  */
-import { modelFetch } from "../llm-api/transport.js";
+import { modelFetch } from "../providers/transport.js";
 import { diag } from "../../diagnostics/channel.js";
 import {
   QuotaExhaustedError,
@@ -32,6 +35,8 @@ import {
   retryNoticeFor,
   llmMaxRetries,
   llmMaxRetryWaitMs,
+  llmStreamEventIdleTimeoutMs,
+  llmStreamIdleTimeoutMs,
   parseRetryAfterMs,
   parseUsageLimitReached,
   retryAfterMsFromHeaders,
@@ -39,10 +44,11 @@ import {
   sleepWithAbort,
   unknownTransportOutcome,
   waitForRateLimitCooldown,
-} from "../llm-api/retry.js";
+} from "../providers/retry.js";
 import {
   LOCAL_ADMISSION_UNAVAILABLE,
   assertRequestAdmission,
+  isLocalAdmissionFailure,
   parseRequestAdmission,
   type RequestAdmission,
 } from "../request-admission.js";
@@ -62,7 +68,7 @@ export interface PolicyState {
 export interface PolicyFetchOptions {
   env: Readonly<NodeJS.ProcessEnv>;
   label: string;
-  /** Configured provider base URL; the admission catalog is `<baseUrl>/models` exactly like LlmApiRuntime. */
+  /** Configured provider base URL; the admission catalog is `<baseUrl>/models` exactly like PiAiRuntime. */
   baseUrl: string;
   state: PolicyState;
   /** Operator signal composed with our timeout; aborts are terminal. */
@@ -74,6 +80,10 @@ export interface PolicyFetchOptions {
   /** Catalog cache shared across calls so admission does one GET per route. */
   admissionCache: Map<string, Promise<RequestAdmission>>;
   baseFetch?: typeof fetch;
+  /** The base fetch rewrites the body (JSON-wire adapters) and checks admission on the final request itself. */
+  admissionAfterTransform?: boolean;
+  /** The base fetch is a remote relay: its error is no proof the request was not dispatched, so a transport failure is never replayed. */
+  remoteTransport?: boolean;
 }
 
 export class FailoverRequested extends Error {
@@ -117,11 +127,157 @@ async function gatewayAdmission(
   return pending;
 }
 
+/** Gateway admission for an already-final request body; the JSON-wire adapters call this just before dispatch. */
+export async function checkRequestAdmission(
+  options: Pick<PolicyFetchOptions, "baseUrl" | "admissionCache" | "signal" | "baseFetch">,
+  url: URL,
+  init: RequestInit,
+  model: string,
+): Promise<void> {
+  if (typeof init.body !== "string") throw new Error(`${LOCAL_ADMISSION_UNAVAILABLE} serialized JSON request body is required; no inference request sent`);
+  assertRequestAdmission(init.body, await gatewayAdmission(options as PolicyFetchOptions, url, init, model));
+}
+
+const TERMINAL_HINT = /"type"\s*:\s*"(?:response\.(?:completed|done|incomplete|failed)|message_stop)"/;
+
+/** A complete SSE `data:` line that ends the reply: chat `[DONE]`, Anthropic `message_stop`, a Responses terminal event. */
+function isTerminalDataLine(line: string): boolean {
+  const m = /^data:[ \t]*(.*?)\s*$/.exec(line);
+  if (!m) return false;
+  const payload = m[1]!;
+  if (payload === "[DONE]") return true;
+  if (!TERMINAL_HINT.test(payload)) return false;
+  try {
+    const type = (JSON.parse(payload) as { type?: unknown }).type;
+    return type === "message_stop" || (typeof type === "string" && /^response\.(completed|done|incomplete|failed)$/.test(type));
+  } catch { return false; }
+}
+
+/** After the terminal event: read (and discard) the upstream just until the event's blank-line delimiter, at most 1s, then release it. */
+async function drainThenRelease(reader: ReadableStreamDefaultReader<Uint8Array>, delimited: boolean, seen: string, release: () => void): Promise<void> {
+  const decoder = new TextDecoder();
+  let buf = seen;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), 1000); });
+  try {
+    while (!delimited) {
+      const next = await Promise.race([reader.read(), deadline]);
+      if (next === "timeout" || next.done) break;
+      buf = (buf + decoder.decode(next.value, { stream: true })).slice(-4096);
+      delimited = /(?:\r\n|\n|\r)(?:\r\n|\n|\r)/.test(buf);
+    }
+  } catch { /* the upstream failed after the final event: nothing left to deliver */ }
+  clearTimeout(timer);
+  release();
+}
+
+/**
+ * Idle watchdog over an SSE body. A server that accepts the request and then holds the stream open (queue hold,
+ * keep-alive-only hold) would otherwise sit until the whole-call timeout, which is routinely far longer than any
+ * healthy silence. On a stall the upstream is cancelled without waiting for it to acknowledge, and the stream errors
+ * with "stream stalled" (a transient-class failure for the caller, never a hang).
+ *
+ * The terminal event (`response.completed|done|incomplete|failed`, `message_stop`, `[DONE]`) ends the reply: the body
+ * is closed right after it and the upstream released, so a server that keeps the socket open after the final event
+ * cannot turn a finished turn into a stall, a replay or a second billing.
+ */
+export function watchStreamIdle(res: Response, signal: AbortSignal, idleMs = llmStreamIdleTimeoutMs(), eventIdleMs = llmStreamEventIdleTimeoutMs()): Response {
+  if (!res.body || !(res.headers.get("content-type") ?? "").includes("text/event-stream")) return res;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const enc = new TextEncoder();
+  let lastEventAt = Date.now();
+  let tail = "";
+  const teardown = (): void => { try { void reader.cancel().catch(() => { /* best-effort */ }); } catch { /* best-effort */ } };
+  // An abort that lands BETWEEN reads (the consumer is busy handling the last chunk, so no pull is pending) must still
+  // release the upstream: without this the socket stays open until the idle timer, or forever for a Responses stream.
+  let abortedBetweenReads: (() => void) | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      abortedBetweenReads = () => { teardown(); try { controller.error(signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError")); } catch { /* already closed or errored */ } };
+      if (signal.aborted) abortedBetweenReads(); else signal.addEventListener("abort", abortedBetweenReads, { once: true });
+    },
+    async pull(controller) {
+      let byteTimer: ReturnType<typeof setTimeout> | undefined;
+      let eventTimer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      try {
+        const chunk = await Promise.race([
+          reader.read(),
+          new Promise<never>((_, reject) => { byteTimer = setTimeout(() => reject(new Error("stream stalled")), idleMs); }),
+          new Promise<never>((_, reject) => { eventTimer = setTimeout(() => reject(new Error("stream stalled")), Math.max(eventIdleMs - (Date.now() - lastEventAt), 0)); }),
+          new Promise<never>((_, reject) => {
+            onAbort = () => reject(signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError"));
+            if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
+          }),
+        ]);
+        if (chunk.done) { if (abortedBetweenReads) signal.removeEventListener("abort", abortedBetweenReads); controller.close(); return; }
+        // Only a non-empty `data:` payload is progress; comments, `event:` lines and blank heartbeats are not.
+        const text = decoder.decode(chunk.value, { stream: true });
+        if (/(^|\n)data:[ \t]*\S/.test(text)) lastEventAt = Date.now();
+        controller.enqueue(chunk.value);
+        const lines = (tail + text).split(/\r\n|\n|\r/);
+        tail = lines.pop() ?? "";
+        // The tail is an unterminated line; a terminal event that parses completely there counts too.
+        const at = lines.findIndex(isTerminalDataLine);
+        if (at >= 0 || isTerminalDataLine(tail)) {
+          // Make sure the SDK's SSE parser dispatches the final event, then end the body and free the socket.
+          controller.enqueue(enc.encode("\n\n"));
+          if (abortedBetweenReads) signal.removeEventListener("abort", abortedBetweenReads);
+          controller.close();
+          // Observers below this layer (usage receipts, access-program metadata) only see an event once its blank line
+          // has passed, so give the upstream a short moment to deliver it before the socket is released.
+          const delimited = at >= 0 && lines.slice(at + 1).some((l) => l === "");
+          void drainThenRelease(reader, delimited, at >= 0 ? "\n" : "", teardown);
+        }
+      } catch (error) {
+        teardown();
+        try { controller.error(error); } catch { /* the between-reads abort already errored it */ }
+      } finally {
+        clearTimeout(byteTimer);
+        clearTimeout(eventTimer);
+        if (onAbort) signal.removeEventListener("abort", onAbort);
+      }
+    },
+    cancel() { if (abortedBetweenReads) signal.removeEventListener("abort", abortedBetweenReads); teardown(); },
+  });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
 /** Build a `fetch` implementing the retry / failover / replay-safety policy above. */
 export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
   const { env, label, state } = options;
   const retrySafe = env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1";
   const fail = (error: Error): never => { state.failure ??= error; throw error; };
+
+  /**
+   * The provider accepted the request: a socket failure while the body is still being read is an unknown outcome and is
+   * never replayed. It is recorded here because pi's stream layer would flatten it into a string its retry would accept.
+   */
+  const guardAcceptedBody = (res: Response): Response => {
+    if (!res.body) return res;
+    const reader = res.body.getReader();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          // The consumer cancelled (idle watchdog, abort) while this read was pending: nothing left to deliver.
+          if (cancelled) return;
+          if (done) controller.close(); else controller.enqueue(value);
+        } catch (error) {
+          if (cancelled) return;
+          if (!options.signal.aborted) {
+            const wrapped = new Error(unknownTransportOutcome(label, classifyTransportFailure(error)), { cause: error });
+            state.failure ??= wrapped;
+            controller.error(wrapped);
+          } else controller.error(error);
+        }
+      },
+      cancel: (reason) => { cancelled = true; return reader.cancel(reason); },
+    });
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
 
   return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const base = options.baseFetch ?? modelFetch;
@@ -137,7 +293,7 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
       await waitForRateLimitCooldown(label, options.signal);
       if (options.operatorAborted()) throw new DOMException("cancelled by operator", "AbortError");
 
-      if (env["ZERO_REQUIRE_REQUEST_ADMISSION"] === "1" && typeof init?.body === "string") {
+      if (env["ZERO_REQUIRE_REQUEST_ADMISSION"] === "1" && !options.admissionAfterTransform && typeof init?.body === "string") {
         let model = "";
         try { model = String((JSON.parse(init.body) as { model?: unknown }).model ?? ""); } catch { /* admission below rejects */ }
         try { assertRequestAdmission(init.body, await gatewayAdmission(options, url, init, model)); }
@@ -149,8 +305,9 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         res = await base(input, { ...init, redirect: "error" });
       } catch (error) {
         if (options.operatorAborted()) throw error;
+        if (error instanceof Error && isLocalAdmissionFailure(error.message)) return fail(error);
         const failure = classifyTransportFailure(error);
-        if (!failure.beforeDispatch) return fail(new Error(unknownTransportOutcome(label, failure), { cause: error }));
+        if (!failure.beforeDispatch || options.remoteTransport) return fail(new Error(unknownTransportOutcome(label, failure), { cause: error }));
         if (retrySafe) return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]. Automatic replay is disabled by the configured retry policy`, { cause: error }));
         const delay = retryBackoffMs(attempt);
         if (attempt < llmMaxRetries() && waitedOtherMs + delay <= llmMaxRetryWaitMs() && !options.signal.aborted) {
@@ -167,7 +324,8 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         return fail(new Error(`${label} gateway HTTP ${res.status}; request outcome may be unknown. Automatic replay is disabled`));
       }
       if (!res.ok) state.httpStatus = res.status;
-      if (res.ok || !isRetryableHttpStatus(res.status)) return res;
+      if (res.ok) return watchStreamIdle(guardAcceptedBody(res), options.signal);
+      if (!isRetryableHttpStatus(res.status)) return res;
 
       // Retry and failover are both wrong after an operator cancellation.
       if (options.operatorAborted()) throw new DOMException("cancelled by operator", "AbortError");

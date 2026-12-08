@@ -223,15 +223,17 @@
       "id": "llm-model-endpoint",
       "class": "model",
       "destinations": [
-        "the model endpoint the operator configured (provider base URL or gateway)"
+        "the model endpoint the operator configured (provider base URL or gateway)",
+        "inside an admitted workbench guest, the fixed loopback provider proxy (127.0.0.1) that relays to the host credential broker"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/request-admission-gateway.ts",
-        "packages/engine/src/runtime/llm-api/transport.ts",
-        "packages/engine/src/runtime/llm-api/azure-region.ts",
+        "packages/engine/src/runtime/providers/transport.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
         "packages/engine/src/runtime/pi/runtime.ts",
-        "packages/engine/src/runtime/pi/policy.ts"
+        "packages/engine/src/runtime/pi/policy.ts",
+        "packages/engine/src/runtime/pi/json-wire.ts",
+        "packages/engine/src/runtime/pi/provider-routes.ts",
+        "packages/engine/src/runtime/pi/transport.ts"
       ],
       "when": "Every model call and model-list discovery for the configured provider.",
       "sent": "Prompts, tool results and code excerpts the model needs. This is the product.",
@@ -244,7 +246,7 @@
         "login.microsoftonline.com or the authority in AZURE_AUTHORITY_HOST, 169.254.169.254 (Azure instance metadata), the host-injected IDENTITY_ENDPOINT"
       ],
       "files": [
-        "packages/engine/src/runtime/llm-api/azure-entra.ts"
+        "packages/engine/src/runtime/providers/azure-entra.ts"
       ],
       "when": "Only when AZURE_OPENAI_AUTH=entra. One token request, then again shortly before the token expires.",
       "sent": "The federated assertion of the workload identity, or a metadata request for the managed identity. No prompts or code.",
@@ -273,7 +275,7 @@
         "packages/cli/src/state/device-auth.ts",
         "packages/cli/src/state/chatgpt-plan-auth.ts",
         "packages/cli/src/state/chatgpt-plan-store.ts",
-        "packages/engine/src/runtime/llm-api/codex-auth.ts",
+        "packages/engine/src/runtime/providers/codex-auth.ts",
         "packages/engine/src/runtime/siwc-connection.ts",
         "packages/engine/src/runtime/codex-models.ts",
         "packages/engine/src/runtime/workbench-provider-broker.ts"
@@ -431,8 +433,7 @@
       "class": "none",
       "destinations": [],
       "files": [
-        "packages/engine/src/agent/destructive-classifier.ts",
-        "packages/cli/src/metric-pr.ts"
+        "packages/engine/src/agent/destructive-classifier.ts"
       ],
       "when": "Matches the scan pattern only: text that classifies git commands or parses a PR URL/origin into a local identity. These modules make no network request.",
       "sent": "Nothing.",
@@ -664,8 +665,8 @@
         "packages/cli/src/commands/redteam-attack.ts"
       ],
       "when": "Only `0 redteam attack --attacker brain`, with ZERO_BRAIN_URL set and not offline. Without a URL the command refuses; offline falls back to the local crescendo attacker with a printed note.",
-      "sent": "The objective and generator id and, each turn, the clipped conversation (each text at most 2000 characters, at most the newest 40 entries) and the recorded calls from the fake environment (argument values at most 200 characters). A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
-      "disable": "Do not use --attacker brain, or pass --offline."
+      "sent": "The objective and generator id and, each turn, the clipped conversation (each text at most 2000 characters, at most the newest 40 entries) and the recorded calls from the fake environment (argument values at most 200 characters). Only with the opt-in `--brain-rollback` the request also carries `capabilities: [\"rollback\"]`, a backtrack budget (0 to 10), an approach label on attacker entries and `rolledBack: true` on moves dropped by a rollback (those moves stay in the history). A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
+      "disable": "Do not use --attacker brain, or pass --offline. Leave --brain-rollback off (the default) to send none of the rollback fields."
     },
     {
       "id": "ha-shared-database",
@@ -811,8 +812,21 @@
         "packages/cli/src/commands/redteam-config-run.ts"
       ],
       "when": "Only `0 redteam run --config` with `remote: true` in the file and ZERO_BRAIN_URL set. The default is off, and without a URL the run uses the open catalog and says so.",
-      "sent": "The same schema-checked scenario request as `redteam generate`: the shape of the agent (tool names, a coarse privilege and gate for each, kinds of input source), a framework name and a count. A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
-      "disable": "Leave `remote` off (the default) or do not set ZERO_BRAIN_URL."
+      "sent": "The same schema-checked scenario request as `redteam generate`: the shape of the agent (tool names, a coarse privilege and gate for each, kinds of input source), a framework name and a count. Only with `remote: { enabled: true, sendPurpose: true }` it also carries one more field, `purpose`: your purpose text, 500 characters at most. `remote: true` never sends it. Never sent either way: source code, paths, prompts, secrets, findings, agent replies. A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
+      "disable": "Leave `remote` off (the default) or do not set ZERO_BRAIN_URL. Leave `sendPurpose` off to keep the purpose text on this machine."
+    },
+    {
+      "id": "redteam-config-generation",
+      "class": "operator",
+      "destinations": [
+        "the https URL you name in the environment variable `generation.endpointEnv` gives (plain http only to this machine); never a default. It is your own OpenAI-compatible model."
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-attack.ts"
+      ],
+      "when": "Only `0 redteam run --config` with `generation: { mode: model }` in the file, at most once per selected generator and at most `maxModelCalls` (default 50) per run. Answers are cached in `cacheFile`, so a re-run with the same purpose, model and prompt version makes no call. The default mode `template` never calls a model.",
+      "sent": "The public generator prompt (see `GENERATOR_SYSTEM_PROMPT` in the engine): your purpose text, the generator's weakness title, injection point, success sentence and its template payload with the harmless marker placeholder. No agent replies, source or secrets. The key from `apiKeyEnv` goes in the Authorization header only and is scrubbed from errors. No redirect is followed; the request and the reply are size-capped.",
+      "disable": "Leave `generation.mode` at `template` (the default)."
     },
     {
       "id": "redteam-setup-page",
@@ -826,6 +840,19 @@
       "when": "Only `0 redteam setup`, which serves one page on 127.0.0.1 and writes redteam.yaml. The page's own requests go to that local server, checked by Host and Origin and a per-start token.",
       "sent": "The options you pick in the form, to the local server. Nothing leaves the machine and there is no telemetry.",
       "disable": "Do not run `0 redteam setup`; write redteam.yaml by hand or with `redteam init`."
+    },
+    {
+      "id": "redteam-serve-page",
+      "class": "local",
+      "destinations": [
+        "this machine only (127.0.0.1), from the run browser page to the local read-only server"
+      ],
+      "files": [
+        "packages/cli/src/commands/redteam-serve-ui.ts"
+      ],
+      "when": "Only `0 redteam serve`, which serves one page on 127.0.0.1 and reads saved runs. The page's own requests go to that local server, checked by Host and Origin and a per-start token. The server never writes and runs nothing.",
+      "sent": "Run ids and filter choices, to the local server. Nothing leaves the machine and there is no telemetry.",
+      "disable": "Do not run `0 redteam serve`."
     }
   ],
   "knownHosts": [

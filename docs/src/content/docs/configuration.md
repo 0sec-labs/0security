@@ -105,10 +105,22 @@ Enable `allowDevSourceUpdates` only for a source checkout you trust: it reloads 
 | `ZERO_LOG_FORMAT=json` | NDJSON operational records on stderr (lifecycle and cost metadata; not uploaded). |
 | `ZERO_DB_PATH` | Database file. |
 | `ZERO_SANDBOX_DIR` | Folder where `findings fix --sandbox docker` copies the work tree. Must be shared with the Docker VM. |
-| `ZERO_SUPPRESS_PROVIDER_STARTUP_LOG=1`, `ZERO_RUNTIME_TRACE=1` | Hide the `Provider:` startup line; print runtime, provider and model to stderr. |
+| `ZERO_RUNTIME_TRACE=1` | Print runtime, provider and model to stderr. (The `Provider:` startup line and `ZERO_SUPPRESS_PROVIDER_STARTUP_LOG` are gone; setting it is harmless.) |
+| `ZERO_RUNTIME` | Deprecated no-op. pi-ai serves every route and the old client is removed; `legacy` prints one warning per process. |
 | `ZERO_CSP` | Dashboard Content-Security-Policy: `enforce` (default), `report-only` or `off`. Leave it on. |
 | `ZERO_FEATURE_MULTIMODAL`, `ZERO_FEATURE_WEB_SEARCH` | Turn multimodal input or the `web_search` tool on or off. |
+| `ZERO_HARNESS_PROFILE` | `guided` (default) or `minimal`. See [Harness profile](#harness-profile). |
 | `ZERO_WEB_SEARCH_PROVIDER` | `parallel` (default) or `keenable` (optional `KEENABLE_API_KEY` raises the rate limit). |
+
+### Harness profile
+
+By default the agent loop adds guidance around the model: turn-budget and cost warnings at 80% and 90%, loop and repeated-call nudges, a re-listing of captured footholds, and a "keep going" prompt after a reply without tool calls. Set `ZERO_HARNESS_PROFILE=minimal` to opt out of all of it. A strong model then works with its tools alone, a reply without tool calls ends the run, and each tool-results message ends with a one-line meter:
+
+```text
+[harness] turn 4 | context 12840 tokens | total in 41200 out 3100 | $0.1234 | 2.3 min elapsed
+```
+
+The cost is left out when unknown. The meter only ever extends the newest tool-results message, never the system prompt or earlier messages, so prompt caching is unaffected. The hard stop at the cost ceiling and the request-size check stay on in both profiles. An explicitly set `ZERO_FEATURE_BUDGET_WARNINGS`, `ZERO_FEATURE_LOOP_DETECTION` or `ZERO_FEATURE_LOOT_LEDGER` overrides the profile for that feature.
 
 ### Sandbox
 

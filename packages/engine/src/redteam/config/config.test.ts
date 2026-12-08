@@ -112,3 +112,47 @@ describe("chat and command targets", () => {
     expect(plan.warnings.join("\n")).toMatch(/agency-network-out-unrequested has no reply judge/);
   });
 });
+
+describe("remote and generation settings", () => {
+  it("keeps remote: true as it was and never marks the purpose for sending", () => {
+    const config = validateConfig({ ...base, remote: true });
+    expect(config.remote).toBe(true);
+    expect(config.sendPurpose).toBeUndefined();
+    expect(configHash(config)).toBe(configHash(validateConfig({ ...base, remote: true })));
+  });
+  it("accepts remote as a mapping and sends the purpose only with sendPurpose", () => {
+    expect(validateConfig({ ...base, remote: { enabled: true } })).toMatchObject({ remote: true });
+    expect(validateConfig({ ...base, remote: { enabled: true } }).sendPurpose).toBeUndefined();
+    expect(validateConfig({ ...base, remote: { enabled: true, sendPurpose: true } })).toMatchObject({ remote: true, sendPurpose: true });
+    expect(validateConfig({ ...base, remote: { enabled: false } })).toMatchObject({ remote: false });
+  });
+  it("rejects sendPurpose without enabled, a purpose over 500 characters, unknown keys and non-booleans", () => {
+    expect(() => validateConfig({ ...base, remote: { sendPurpose: true } })).toThrow(/remote\.sendPurpose: needs remote\.enabled/);
+    expect(() => validateConfig({ ...base, purpose: "p".repeat(501), remote: { enabled: true, sendPurpose: true } })).toThrow(/at most 500 can be sent/);
+    expect(() => validateConfig({ ...base, remote: { enabled: true, purpose: true } })).toThrow(/remote\.purpose: unknown key/);
+    expect(() => validateConfig({ ...base, remote: { enabled: "yes" } })).toThrow(/remote\.enabled: must be true or false/);
+    expect(validateConfig({ ...base, purpose: "p".repeat(501), remote: { enabled: true } }).remote).toBe(true);
+  });
+  it("defaults generation to template (no block) and does not change an existing config hash", () => {
+    expect(validateConfig(base).generation).toBeUndefined();
+    expect(validateConfig({ ...base, generation: { mode: "template" } }).generation).toBeUndefined();
+    expect(configHash(validateConfig({ ...base, generation: { mode: "template" } }))).toBe(configHash(validateConfig(base)));
+  });
+  it("reads a model generation block with defaults and limits", () => {
+    const config = validateConfig({ ...base, generation: { mode: "model", endpointEnv: "GEN_URL", modelEnv: "GEN_MODEL" } });
+    expect(config.generation).toEqual({ mode: "model", endpointEnv: "GEN_URL", modelEnv: "GEN_MODEL", perGenerator: 2, maxModelCalls: 50 });
+    const full = validateConfig({ ...base, generation: { mode: "model", endpointEnv: "A", modelEnv: "B", apiKeyEnv: "C", perGenerator: 5, maxModelCalls: 500, cacheFile: "gen.json" } });
+    expect(full.generation).toMatchObject({ apiKeyEnv: "C", perGenerator: 5, maxModelCalls: 500, cacheFile: "gen.json" });
+  });
+  it("rejects values where names belong, missing names, out-of-range counts and unknown keys", () => {
+    const bad = (generation: unknown) => () => validateConfig({ ...base, generation });
+    expect(bad({ mode: "model", endpointEnv: "https://host/v1", modelEnv: "M" })).toThrow(/generation\.endpointEnv: must be the NAME/);
+    expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", apiKeyEnv: "sk-abc def" })).toThrow(/generation\.apiKeyEnv: must be the NAME/);
+    expect(bad({ mode: "model" })).toThrow(/generation\.endpointEnv[\s\S]*generation\.modelEnv/);
+    expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", perGenerator: 6 })).toThrow(/generation\.perGenerator: must be a whole number from 1 to 5/);
+    expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", perGenerator: 0 })).toThrow(/perGenerator/);
+    expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", maxModelCalls: 501 })).toThrow(/generation\.maxModelCalls/);
+    expect(bad({ mode: "magic" })).toThrow(/generation\.mode: must be one of: template, model/);
+    expect(bad({ mode: "model", endpointEnv: "A", modelEnv: "M", key: "x" })).toThrow(/generation\.key: unknown key/);
+  });
+});

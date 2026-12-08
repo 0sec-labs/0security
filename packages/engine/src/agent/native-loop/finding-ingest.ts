@@ -13,18 +13,17 @@ export interface FindingIngestHost {
   shadowJournal: ShadowJournal;
   onFindingSaved: NativeAgentLoopOptions["onFindingSaved"];
   onEvent: NativeAgentLoopOptions["onEvent"];
-  coordinatorRailsEnabled: boolean;
 }
 
 export function createFindingIngest(host: FindingIngestHost) {
-  const { config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent, coordinatorRailsEnabled } = host;
+  const { config, state, toolCtx, db, shadowJournal, onFindingSaved, onEvent } = host;
 
   // Loop-level finding hooks (bus event, shadow journal, caller sink, findings tail) run on their own registry
   // right after the `finding` tool result; the executor owns the in-tool hooks (executed PoC, loot).
   const loopFindingHookRegistry = new FindingHookRegistry();
   loopFindingHookRegistry.registerAll(loopFindingHooks({
     suppressFindingEvents: config.suppressFindingEvents, shadowJournal, onFindingSaved, onEvent,
-    coordinatorRailsEnabled, turn: () => state.turnCount,
+    turn: () => state.turnCount,
   }));
 
   async function publishSavedFinding(

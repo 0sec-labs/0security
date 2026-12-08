@@ -44,7 +44,7 @@
  * reached code execution under `danger-full-access` could already write the
  * real `~/.codex/auth.json` directly.
  *
- * Note this covers the `codex` SUBPROCESS only. `llm-api.ts` resolves its own
+ * Note this covers the `codex` SUBPROCESS only. the pi-ai runtime resolves its own
  * credentials from `homedir()` (`readChatGptCodexAuthFile`) and `$HOME`
  * (`parseCodexAzureConfig`), never from `CODEX_HOME`, so setting it here
  * cannot break the in-process API path — and those readers never write, so

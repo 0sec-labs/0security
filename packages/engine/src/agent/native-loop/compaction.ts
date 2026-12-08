@@ -123,6 +123,25 @@ export function resolveCompactionThresholds(
 }
 
 /**
+ * Token gate for post-turn compaction. `lastInputTokens` is the prompt size of
+ * the most recent model call (the live context), NOT the running sum of every
+ * call, which grows with turn count even when the context is small.
+ * `tokensAtLastCompaction` is the context size recorded at the previous
+ * compaction (0 once the context has been rewritten and not yet re-measured).
+ */
+export function shouldCompactByTokens(input: {
+  lastInputTokens: number;
+  tokensAtLastCompaction: number;
+  messageCount: number;
+  threshold: number;
+  regrow: number;
+}): boolean {
+  return input.lastInputTokens > input.threshold
+    && input.lastInputTokens - input.tokensAtLastCompaction > input.regrow
+    && input.messageCount > 15;
+}
+
+/**
  * The scan loop's summarizer instruction (security-testing framing). Kept as
  * the DEFAULT so the autonomous scan loop's behavior is unchanged when it calls
  * `compactMessagesWithLLM` without an explicit `summarizerInstruction`. The

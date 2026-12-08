@@ -104,7 +104,7 @@ export class CliNativeRuntime implements NativeRuntime {
   constructor(config: RuntimeConfig) {
     if (config.type === "api") {
       throw new Error(
-        "CliNativeRuntime does not support type=api. Use LlmApiRuntime instead.",
+        "CliNativeRuntime does not support type=api. Use PiAiRuntime instead.",
       );
     }
     this.type = config.type;

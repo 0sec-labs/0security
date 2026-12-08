@@ -1,4 +1,3 @@
-import type { NativeMessage } from "../../runtime/types.js";
 
 // ── Loop / Oscillation Detection ──
 // Inspired by BoxPwnr (97.1% on XBOW): when the agent gets stuck repeating the
@@ -70,39 +69,6 @@ export class LoopDetector {
 
     return null;
   }
-}
-
-/**
- * Header of the dynamic-playbook block, used as a presence marker so the loop
- * can tell whether the methodology is still in the live message window or was
- * removed by a compaction pass. Must stay in sync with the header emitted by
- * `buildPlaybookInjection` (agent/playbooks.ts) — `sop-flags.test.ts` asserts
- * that they match, so a rename there fails loudly here rather than silently
- * disabling the restore.
- */
-export const PLAYBOOK_MARKER = "## Dynamic Playbook Injection";
-
-/**
- * Whether any message in the window contains `needle`.
- *
- * Bounded and cheap: the window is the loop's own conversation array (kept
- * small by compaction) and the scan short-circuits on the first hit. Deliberately
- * a substring test on serialized text rather than structural matching, because
- * the block can come back in two shapes — as the original standalone user
- * message, or folded into a compaction summary by
- * `features.preserveCriticalMessages` (playbook text is full of "password" /
- * "admin" / "token", so it frequently trips the critical-message regex). Either
- * shape means the methodology is still in front of the model, and neither
- * warrants re-injecting it.
- */
-export function messagesContainText(messages: NativeMessage[], needle: string): boolean {
-  for (const msg of messages) {
-    for (const block of msg.content) {
-      if (block.type === "text" && block.text.includes(needle)) return true;
-      if (block.type === "tool_result" && block.content.includes(needle)) return true;
-    }
-  }
-  return false;
 }
 
 const LOOP_WARNING =
