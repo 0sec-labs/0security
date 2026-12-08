@@ -109,6 +109,33 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
+  it.each([
+    { engineUrl: "https://engine.example", engineTokenEnv: "FIXTURE_ENGINE_TOKEN" },
+    { computer: "fixture-engine", computersConfig: "/fixture/computers.json" },
+  ])("keeps an explicitly attached clean review on its selected engine (%j)", async attachment => {
+    const { dir, base, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    const open = vi.fn(async () => f.client as never);
+    f.deps.open = open;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    const localPi = vi.fn();
+    f.deps.runPiSourceScan = localPi;
+    await runScan(dir, options({ ...attachment, diff: base, dbPath, prepass: "off", allowPartial: true }), f.deps);
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(attachment));
+    expect(localPi).not.toHaveBeenCalled();
+    expect(f.deps.startConsole).not.toHaveBeenCalled();
+    expect(f.requests.slice(0, 3)).toEqual([
+      ["POST", "/api/console/sessions", expect.objectContaining({ costCeilingUsd: 5 })],
+      ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: dir }],
+      ["POST", "/api/console/sessions/t1/messages", { text: expect.any(String) }],
+    ]);
+    expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, "t1");
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ threadId: "t1", costUsd: 0.12, tokens: 15 });
+    expect(report).not.toHaveProperty("sourceReview");
+  });
+
   it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
