@@ -24,6 +24,21 @@ const MAX_GZIP_BYTES = 10 * 1024 * 1024;
 const SHA = /^[0-9a-f]{40}$/;
 const REF = /^refs\/(heads|tags|pull)\/[A-Za-z0-9._\/-]{1,200}$/;
 
+/**
+ * The full 40-character commit hash for a --commit value. Uppercase is accepted. A shorter hash is expanded with
+ * `git rev-parse` when this runs inside the clone; otherwise the error says why the value was refused.
+ */
+export async function resolveCommit(value: string, git: UploadDeps["git"]): Promise<string> {
+  const commit = value.trim().toLowerCase();
+  if (SHA.test(commit)) return commit;
+  if (/^[0-9a-f]{4,39}$/.test(commit)) {
+    const full = (await git(["rev-parse", "--verify", "--quiet", `${commit}^{commit}`]).catch(() => "")).trim().toLowerCase();
+    if (SHA.test(full)) return full;
+    throw new UsageError(`--commit ${commit} is too short: Bitbucket and GitHub need the full 40-character sha, and it matches no commit in this clone (or this is not run inside one). Pass the full sha (in CI, the commit variable such as BITBUCKET_COMMIT).`);
+  }
+  throw new UsageError(commit ? `--commit ${commit.slice(0, 60)} is not a full sha: name the commit with --commit <40-character sha> (or run this inside the clone).` : "Name the commit with --commit <40-character sha> (or run this inside the clone).");
+}
+
 export interface UploadDeps {
   out(text: string): void;
   err(text: string): void;
@@ -84,7 +99,8 @@ const REPORT_ID = /^[A-Za-z0-9._-]{1,100}$/;
 
 /**
  * Publish findings to Bitbucket Code Insights, or print the payload when there is no token (BITBUCKET_TOKEN) or --print is set.
- * The request bodies are printed as one JSON document: the report and the annotation batches, ready for a CI step to send.
+ * The request bodies are printed as one JSON document: the steps in order (DELETE the old report, PUT, POST), the report and
+ * the annotation batches, ready for a CI step to send.
  */
 export async function runBitbucketUpload(file: string, options: UploadOptions, deps: UploadDeps = defaults): Promise<{ published: boolean; total: number; emitted: number; dropped: number; requests?: number }> {
   const platform = BITBUCKET_TARGETS[options.to ?? ""];
@@ -101,7 +117,9 @@ export async function runBitbucketUpload(file: string, options: UploadOptions, d
   const payload = buildCodeInsights(findings, platform, { reportId });
   const token = (env.BITBUCKET_TOKEN ?? "").trim();
   if (options.print || !token) {
-    deps.out(JSON.stringify({ platform, reportId, report: payload.report, annotationBatches: payload.batches, annotationsTotal: payload.total, annotationsEmitted: payload.emitted, annotationsDropped: payload.dropped }, null, 2));
+    // The order a CI step must follow: without the DELETE, annotations from an earlier upload to this commit stay on the report.
+    const steps = [`DELETE reports/${reportId} (a 404 means there is none yet; this also removes its old annotations)`, `PUT reports/${reportId} with report`, ...(payload.batches.length ? [`POST reports/${reportId}/annotations with each annotationBatches entry`] : [])];
+    deps.out(JSON.stringify({ platform, reportId, steps, report: payload.report, annotationBatches: payload.batches, annotationsTotal: payload.total, annotationsEmitted: payload.emitted, annotationsDropped: payload.dropped }, null, 2));
     if (!options.print) deps.err("BITBUCKET_TOKEN is not set: printed the payload instead of posting it.");
     if (payload.dropped) deps.err(`${payload.dropped} less severe finding(s) are over Bitbucket's ${payload.emitted}-annotation limit and were left out.`);
     return { published: false, total: payload.total, emitted: payload.emitted, dropped: payload.dropped };
@@ -111,8 +129,7 @@ export async function runBitbucketUpload(file: string, options: UploadOptions, d
   const repoName = options.repo ?? (cloud && env.BITBUCKET_WORKSPACE && env.BITBUCKET_REPO_SLUG ? `${env.BITBUCKET_WORKSPACE}/${env.BITBUCKET_REPO_SLUG}` : "");
   const [owner, repo, extra] = repoName.split("/");
   if (!owner || !repo || extra !== undefined || !SLUG.test(owner) || !SLUG.test(repo)) throw new UsageError(`Name the repository with --repo ${cloud ? "workspace/repo" : "PROJECT/repo"}.`);
-  const commit = (options.commit || env.BITBUCKET_COMMIT || env.GIT_COMMIT || (await deps.git(["rev-parse", "HEAD"]).catch(() => ""))).trim();
-  if (!SHA.test(commit)) throw new UsageError("Name the commit with --commit <40-character sha> (or run this inside the clone).");
+  const commit = await resolveCommit(options.commit || env.BITBUCKET_COMMIT || env.GIT_COMMIT || (await deps.git(["rev-parse", "HEAD"]).catch(() => "")), deps.git);
   const baseUrl = options.url || env.BITBUCKET_URL || undefined;
   if (!cloud) {
     if (!baseUrl || !/^https?:\/\/[^\s/]+/.test(baseUrl)) throw new UsageError("Name the Data Center server with --url https://bitbucket.example.com (or BITBUCKET_URL).");
@@ -147,8 +164,7 @@ export async function runUpload(file: string, options: UploadOptions, deps: Uplo
   const host = selectHost({ run: deps.gh });
   const repo = options.repo ?? await host.currentRepo();
   if (!host.isValidRepo(repo)) throw new UsageError("Name the repository with --repo owner/name (or run this inside its clone).");
-  const commit = (options.commit || process.env.GITHUB_SHA || (await deps.git(["rev-parse", "HEAD"]).catch(() => ""))).trim();
-  if (!SHA.test(commit)) throw new UsageError("Name the commit with --commit <40-character sha> (or run this inside the clone).");
+  const commit = await resolveCommit(options.commit || process.env.GITHUB_SHA || (await deps.git(["rev-parse", "HEAD"]).catch(() => "")), deps.git);
   let ref = options.ref || process.env.GITHUB_REF || undefined;
   if (!ref) { const branch = (await deps.git(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "")).trim(); ref = branch && branch !== "HEAD" ? `refs/heads/${branch}` : undefined; }
   if (!ref || !REF.test(ref)) throw new UsageError("Name the ref with --ref refs/heads/<branch> (or refs/pull/<n>/merge).");

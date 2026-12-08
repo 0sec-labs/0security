@@ -113,23 +113,83 @@ describe("Code Insights payloads", () => {
 
 describe("posting", () => {
   const ok = { ok: true, status: 200, text: async () => "" };
-  it("PUTs the report then POSTs each batch, with the token only in the header", async () => {
-    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
-    const fetcher: FetchLike = async (url, init) => { calls.push({ url, method: init.method, headers: init.headers }); return ok; };
+  it("DELETEs the earlier report, PUTs the report, then POSTs each batch, with the token only in the header", async () => {
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+    const fetcher: FetchLike = async (url, init) => { calls.push({ url, method: init.method, headers: init.headers, ...(init.body === undefined ? {} : { body: init.body }) }); return ok; };
     const many = Array.from({ length: 150 }, (_, index) => finding({ line: index + 1 }));
     await postCodeInsights(buildCodeInsights(many, "bitbucket-cloud"), target, "s3cret", fetcher);
-    expect(calls.map(call => call.method)).toEqual(["PUT", "POST", "POST"]);
+    expect(calls.map(call => call.method)).toEqual(["DELETE", "PUT", "POST", "POST"]);
     expect(calls[0]!.url).toBe(`https://api.bitbucket.org/2.0/repositories/acme/app/commit/${SHA}/reports/0-security`);
-    expect(calls[1]!.url).toBe(`${calls[0]!.url}/annotations`);
+    expect(calls[1]!.url).toBe(calls[0]!.url);
+    expect(calls[2]!.url).toBe(`${calls[0]!.url}/annotations`);
+    expect(calls[0]!.body).toBeUndefined();
+    expect(calls[0]!.headers["Content-Type"]).toBeUndefined();
+    expect(calls[1]!.headers["Content-Type"]).toBe("application/json");
     expect(calls[0]!.headers.Authorization).toBe("Bearer s3cret");
     expect(calls.some(call => call.url.includes("s3cret"))).toBe(false);
+  });
+
+  it("plans the DELETE first, without a body, and still PUTs a report when there are no annotations", () => {
+    const requests = planRequests(buildCodeInsights([], "bitbucket-dc"), target);
+    expect(requests.map(request => request.method)).toEqual(["DELETE", "PUT"]);
+    expect(requests[0]).toEqual({ method: "DELETE", url: requests[1]!.url });
+    expect(requests[1]!.body).toMatchObject({ result: "PASS" });
+  });
+
+  it("skips the DELETE for a report id that cannot exist yet", () => {
+    expect(planRequests(buildCodeInsights([finding()], "bitbucket-cloud"), target, { fresh: true }).map(request => request.method)).toEqual(["PUT", "POST"]);
+  });
+
+  it("treats a 404 to the DELETE as no earlier report and goes on", async () => {
+    const methods: string[] = [];
+    const fetcher: FetchLike = async (_url, init) => { methods.push(init.method); return init.method === "DELETE" ? { ok: false, status: 404, text: async () => "" } : ok; };
+    await expect(postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher)).resolves.toEqual({ requests: 3 });
+    expect(methods).toEqual(["DELETE", "PUT", "POST"]);
+  });
+
+  it("stops when the DELETE fails otherwise, before replacing anything", async () => {
+    const methods: string[] = [];
+    const fetcher: FetchLike = async (_url, init) => { methods.push(init.method); return { ok: false, status: 500, text: async () => "boom" }; };
+    await expect(postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher)).rejects.toThrow("500 to DELETE");
+    expect(methods).toEqual(["DELETE"]);
+  });
+
+  it("says the earlier report is gone when the PUT fails after the DELETE", async () => {
+    const fetcher: FetchLike = async (_url, init) => (init.method === "DELETE" ? { ok: true, status: 204, text: async () => "" } : { ok: false, status: 400, text: async () => "bad" });
+    const error = await postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain("400 to PUT");
+    expect((error as Error).message).toContain("earlier report was already deleted");
+  });
+
+  it("hints at the token type and shows only a fingerprint of the token on 401 and 403", async () => {
+    const token = `ATCTT3x${"k".repeat(40)}`;
+    for (const status of [401, 403]) {
+      const failing: FetchLike = async () => ({ ok: false, status, text: async () => `nope ${token}` });
+      const cloud = (await postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, token, failing).catch((caught: Error) => caught) as Error).message;
+      expect(cloud).toContain("Repositories and Pull requests write");
+      expect(cloud).toContain(`${token.length} characters, starting ATCTT`);
+      expect(cloud).not.toContain(token);
+      expect(cloud).not.toContain(token.slice(0, 6));
+    }
+    const dc = (await postCodeInsights(buildCodeInsights([finding()], "bitbucket-dc"), target, "short", async () => ({ ok: false, status: 401, text: async () => "" })).catch((caught: Error) => caught) as Error).message;
+    expect(dc).toContain("HTTP access token");
+    expect(dc).toContain("5 characters;");
+    expect(dc).not.toContain("short");
+  });
+
+  it("hints at spelling, visibility and a pushed commit on 404", async () => {
+    const fetcher: FetchLike = async () => ({ ok: false, status: 404, text: async () => "" });
+    const error = await postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain("404 to PUT");
+    expect((error as Error).message).toContain("that the commit is pushed");
   });
 
   it("uses the Data Center insights path under the server's base URL", async () => {
     const urls: string[] = [];
     await postCodeInsights(buildCodeInsights([finding()], "bitbucket-dc"), target, "t", async url => { urls.push(url); return ok; });
     expect(urls[0]).toBe(`https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/${SHA}/reports/0-security`);
-    expect(urls[1]).toBe(`${urls[0]}/annotations`);
+    expect(urls[1]).toBe(urls[0]);
+    expect(urls[2]).toBe(`${urls[0]}/annotations`);
   });
 
   it("reports a refusal without leaking the token", async () => {
@@ -151,13 +211,30 @@ describe("0 findings upload --to bitbucket-*", () => {
     const { value, out } = deps({});
     const result = await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value);
     expect(result.published).toBe(false);
-    expect(JSON.parse(out.mock.calls[0]![0])).toMatchObject({ platform: "bitbucket-cloud", annotationsEmitted: 3 });
+    const printed = JSON.parse(out.mock.calls[0]![0]);
+    expect(printed).toMatchObject({ platform: "bitbucket-cloud", annotationsEmitted: 3 });
+    expect(printed.steps[0]).toMatch(/^DELETE reports\/0-security /);
+    expect(printed.steps.slice(1)).toEqual(["PUT reports/0-security with report", "POST reports/0-security/annotations with each annotationBatches entry"]);
+  });
+
+  it("expands a short or uppercase --commit inside the clone and explains a refusal", async () => {
+    const urls: string[] = [];
+    const git = vi.fn(async (args: string[]) => (args[3] === "abc1234^{commit}" ? `${SHA}\n` : Promise.reject(new Error("unknown revision"))));
+    const { value } = deps({ BITBUCKET_TOKEN: "tok" }, async url => { urls.push(url); return { ok: true, status: 200, text: async () => "" }; });
+    const base = { wait: false, to: "bitbucket-cloud", repo: "acme/app" };
+    await runBitbucketUpload("scan.json", { ...base, commit: "ABC1234" }, { ...value, git });
+    expect(git).toHaveBeenCalledWith(["rev-parse", "--verify", "--quiet", "abc1234^{commit}"]);
+    expect(urls[0]).toContain(`/commit/${SHA}/`);
+    await runBitbucketUpload("scan.json", { ...base, commit: "B".repeat(40) }, { ...value, git });
+    expect(urls.at(-1)).toContain(`/commit/${"b".repeat(40)}/`);
+    await expect(runBitbucketUpload("scan.json", { ...base, commit: "def5678" }, { ...value, git })).rejects.toThrow("too short");
+    await expect(runBitbucketUpload("scan.json", { ...base, commit: "main" }, { ...value, git })).rejects.toThrow("not a full sha");
   });
 
   it("posts with a token and the Pipelines environment", async () => {
     const urls: string[] = [];
     const { value } = deps({ BITBUCKET_TOKEN: "tok", BITBUCKET_WORKSPACE: "acme", BITBUCKET_REPO_SLUG: "app", BITBUCKET_COMMIT: SHA }, async url => { urls.push(url); return { ok: true, status: 200, text: async () => "" }; });
-    expect(await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).toMatchObject({ published: true, requests: 2 });
+    expect(await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).toMatchObject({ published: true, requests: 3 });
     expect(urls[0]).toContain("/repositories/acme/app/commit/");
   });
 

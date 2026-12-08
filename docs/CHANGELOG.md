@@ -14,6 +14,9 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- `findings upload --to bitbucket-cloud|bitbucket-dc` and the Bitbucket sentinel's review no longer leave stale annotations behind. A PUT to an existing Code Insights report keeps every annotation posted before, so uploading 3 findings, then 2, then 0 to the same commit showed "PASSED, No findings." with all 5 old annotations. Each upload now deletes the report first (a 404 means none yet; deleting a report deletes its annotations on Cloud and Data Center), then PUTs the report and POSTs the annotations. A failure after that DELETE says the commit has no report until the next upload. `--print` lists the steps in order, DELETE included.
+- `findings upload --commit` accepts an uppercase sha and expands a short one with `git rev-parse` inside the clone; a value it cannot use is called too short or not a full sha.
+- Code Insights upload errors carry a hint: on 404, check the workspace or project and repository spelling, that the token can see the repository and that the commit is pushed; on 401 or 403, the token type and write scopes each product needs, and the token's length and first 5 characters (only the length for a token under 20 characters) to tell which CI secret was sent.
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed

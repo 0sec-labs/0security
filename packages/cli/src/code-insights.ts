@@ -219,10 +219,18 @@ export interface CodeInsightsTarget {
   cloudApiUrl?: string;
 }
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: "manual" }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "manual" }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
-/** The requests that publish the payload, in order, without the token. */
-export function planRequests(payload: CodeInsightsPayload, target: CodeInsightsTarget): Array<{ method: "PUT" | "POST"; url: string; body: unknown }> {
+export interface PlannedRequest { method: "DELETE" | "PUT" | "POST"; url: string; body?: unknown }
+
+/**
+ * The requests that publish the payload, in order, without the token. The first removes the report already on the commit:
+ * a PUT to the same report id replaces the report but keeps every annotation posted before (Bitbucket has no way to
+ * replace or clear them), so a rerun after a fix or a dismissal would show findings that are gone. Deleting the report
+ * deletes its annotations too (both products document this). A 404 for that DELETE means there was nothing yet.
+ * `fresh` skips it, for a report id just made up that cannot exist yet.
+ */
+export function planRequests(payload: CodeInsightsPayload, target: CodeInsightsTarget, options: { fresh?: boolean } = {}): PlannedRequest[] {
   const part = (value: string) => encodeURIComponent(value);
   let base: string;
   if (payload.platform === "bitbucket-cloud") base = `${(target.cloudApiUrl ?? "https://api.bitbucket.org/2.0").replace(/\/+$/, "")}/repositories/${part(target.owner)}/${part(target.repo)}/commit/${part(target.commit)}/reports/${part(payload.reportId)}`;
@@ -230,23 +238,45 @@ export function planRequests(payload: CodeInsightsPayload, target: CodeInsightsT
     if (!target.baseUrl) throw new Error("Data Center needs the server's base URL (--url or BITBUCKET_URL).");
     base = `${target.baseUrl.replace(/\/+$/, "")}/rest/insights/latest/projects/${part(target.owner)}/repos/${part(target.repo)}/commits/${part(target.commit)}/reports/${part(payload.reportId)}`;
   }
-  return [{ method: "PUT", url: base, body: payload.report }, ...payload.batches.map(body => ({ method: "POST" as const, url: `${base}/annotations`, body }))];
+  return [...(options.fresh ? [] : [{ method: "DELETE" as const, url: base }]), { method: "PUT", url: base, body: payload.report }, ...payload.batches.map(body => ({ method: "POST" as const, url: `${base}/annotations`, body }))];
 }
 
-/** Send the report, then its annotation batches. The token goes only in the Authorization header and never into a message. */
-export async function postCodeInsights(payload: CodeInsightsPayload, target: CodeInsightsTarget, token: string, fetcher: FetchLike): Promise<{ requests: number }> {
-  const requests = planRequests(payload, target);
+/** Enough of a token to tell which secret CI passed (its length and, for a token of 20 characters or more, its first 5, a type prefix for Atlassian tokens), never enough to use it. */
+export function tokenFingerprint(token: string): string { return token.length >= 20 ? `${token.length} characters, starting ${token.slice(0, 5)}` : `${token.length} characters`; }
+
+function failureHint(status: number, platform: CodeInsightsPlatform, token: string): string {
+  if (status === 401 || status === 403) {
+    const needs = platform === "bitbucket-cloud"
+      ? "Bitbucket Cloud needs a repository, project or workspace access token with the Repositories and Pull requests write scopes"
+      : "Data Center needs an HTTP access token with repository write permission";
+    return `\nHint: ${needs}. The token sent was ${tokenFingerprint(token)}; check that CI passes the secret you expect.`;
+  }
+  if (status === 404) return "\nHint: check the workspace (or project) and repository spelling, that the token can see the repository, and that the commit is pushed.";
+  return "";
+}
+
+/**
+ * Delete the earlier report, send the report, then its annotation batches. The token goes only in the Authorization header
+ * and never into a message. A failure after the DELETE leaves the commit without a report until the next upload; the error says so.
+ */
+export async function postCodeInsights(payload: CodeInsightsPayload, target: CodeInsightsTarget, token: string, fetcher: FetchLike, options: { fresh?: boolean } = {}): Promise<{ requests: number }> {
+  const requests = planRequests(payload, target, options);
+  let removed = false;
   for (const request of requests) {
+    const where = `${request.method} ${new URL(request.url).pathname}`;
+    const afterDelete = removed ? " The earlier report was already deleted, so the commit has no report until the upload succeeds." : "";
     let response;
     try {
-      response = await fetcher(request.url, { method: request.method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(request.body), redirect: "manual" });
+      response = await fetcher(request.url, { method: request.method, headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(request.body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }), redirect: "manual" });
     } catch (error) {
-      throw new Error(`${request.method} ${new URL(request.url).pathname} failed: ${(error instanceof Error ? error.message : String(error)).split(token).join("***")}`);
+      throw new Error(`${where} failed: ${(error instanceof Error ? error.message : String(error)).split(token).join("***")}${afterDelete}`);
     }
+    if (request.method === "DELETE" && response.status === 404) continue;
     if (!response.ok) {
       const body = (await response.text().catch(() => "")).split(token).join("***").replace(/\s+/g, " ").slice(0, 300);
-      throw new Error(`Bitbucket answered ${response.status} to ${request.method} ${new URL(request.url).pathname}${body ? `: ${body}` : ""}`);
+      throw new Error(`Bitbucket answered ${response.status} to ${where}${body ? `: ${body}` : ""}${afterDelete}${failureHint(response.status, payload.platform, token)}`);
     }
+    if (request.method === "DELETE") removed = true;
   }
   return { requests: requests.length };
 }

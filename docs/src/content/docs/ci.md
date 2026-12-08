@@ -260,6 +260,8 @@ The scan step runs a model agent over what the pull request's author wrote, so t
 - With `BITBUCKET_TOKEN` set it sends the report; otherwise, or with `--print`, it prints the payload. Cloud reads `BITBUCKET_WORKSPACE`, `BITBUCKET_REPO_SLUG` and `BITBUCKET_COMMIT`; Data Center takes `--url` or `BITBUCKET_URL` and `--repo PROJECT/repo`.
 - A plain `http://` URL is refused unless the host is this machine; `--allow-insecure-http` overrides it.
 - A report holds at most 1000 annotations (the most severe). Data Center sends `CRITICAL` as `HIGH` and expires reports after 60 days.
+- Each upload first deletes the report with the same `--report-id` on that commit (a 404 is fine), which removes its old annotations: a rerun after a fix or a dismissal shows only the current findings. If the upload then fails, the commit has no report until the next one succeeds. `--print` lists these steps in order for a CI step that sends the payload itself.
+- `--commit` takes the full 40-character sha; a short one is expanded inside the clone.
 
 ### Use the templates
 
