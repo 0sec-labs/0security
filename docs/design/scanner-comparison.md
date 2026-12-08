@@ -2,7 +2,7 @@
 
 This page records the baselines for a fair, repeatable comparison of `0 scan` against other scanners, and the harness that produced them. The goal is a fixed yardstick for later work on the model layer. **Nothing here is tuned.** Measured on 2026-11-29/30 on one shared Mac (see "Runtime" for why times are rough), with the CLI at 0.47.0 built from `main` at `2a2ef2a29` and Foxguard 0.14.3 built from `packages/foxguard` in the same checkout.
 
-Harness: `scripts/bench/compare/`. Raw results (findings and numbers only, no credentials, no environment, no session text): `scripts/bench/compare/results/`. Tests: `scripts/bench/compare/compare.test.mjs`.
+Harness: `scripts/bench/compare/`. Raw results of our own scans (findings and numbers only, no credentials, no environment, no session text): `scripts/bench/compare/results/`. The raw outputs of the other scanners (SpotBugs, Semgrep, CodeQL) are not kept in this repository; the tables below are the record, and the commands and pinned versions in this document reproduce them. Tests: `scripts/bench/compare/compare.test.mjs`.
 
 ## Where we are weak (read this first)
 
