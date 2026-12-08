@@ -507,8 +507,8 @@ describe("chatgpt-codex", () => {
   it("the factory serves Codex with pi-ai, and ZERO_RUNTIME=legacy keeps the old client", () => {
     expect(new ApiRuntime(route.config()).implementation).toBe("pi-ai");
     expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).implementation).toBe("legacy");
-    // A cyber access program rides legacy-only account headers.
-    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).implementation).toBe("legacy");
+    // A cyber access program is carried by pi (access-program.ts).
+    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).implementation).toBe("pi-ai");
     // No credential: the factory hands it to legacy, which reports its own diagnostics.
     expect(() => new ApiRuntime({ type: "api", timeout: 1, provider: "chatgpt-codex", model: "gpt-5.5", env: { ...quiet } })).toThrow(/no configured credentials/);
   });

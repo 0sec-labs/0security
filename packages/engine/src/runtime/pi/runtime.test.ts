@@ -228,15 +228,18 @@ describe("route resolution and registry opt-in", () => {
     expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-codex", model: "gpt-5.5" }, { ...cleanEnv, HOME: "/nonexistent-home" } as NodeJS.ProcessEnv)).toThrow();
     expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-codex", apiKey: "k", model: "gpt-5.5" }, env)).toThrow();
     expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-plan", model: "gpt-5.5" }, env)).toThrow(/verified connection/);
-    expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "openai", apiKey: "k", cyberAccessProgram: "standard" }, cleanEnv)).toThrow(/cyber access/);
+    // A cyber access program does not change the route: the Responses routes carry it (access-program.ts).
+    expect(resolvePiRoute({ type: "api", timeout: 1, provider: "openai", apiKey: "k", cyberAccessProgram: "standard" }, cleanEnv)).toMatchObject({ zeroProvider: "openai", apiKey: "k" });
   });
 
   it("an unusable route reports an error result and isAvailable() false instead of throwing", async () => {
-    const runtime = new PiAiRuntime({ type: "api", timeout: 1, provider: "openai", model: "m", cyberAccessProgram: "standard" });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1, provider: "azure", model: "m", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", AZURE_OPENAI_API_KEY: "", AZURE_OPENAI_BASE_URL: "" } });
     expect(await runtime.isAvailable()).toBe(false);
     const result = await runtime.executeNative("", [userMsg("a")], []);
     expect(result.stopReason).toBe("error");
-    expect(result.error).toMatch(/cyber access/);
+    expect(result.error).toBeTruthy();
+    // A program on a route that cannot carry it fails closed at construction, as the legacy client does.
+    expect(() => new PiAiRuntime({ type: "api", timeout: 1, provider: "openai", apiKey: "k", model: "m", cyberAccessProgram: "standard", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } })).toThrow(/Cyber access program requires/);
   });
 
   it("flag parsing: only ZERO_RUNTIME=pi-ai opts in; config.env overrides process env", () => {
@@ -259,7 +262,8 @@ describe("route resolution and registry opt-in", () => {
     expect(kind(createNativeApiRuntime({ ...azure, env: { ...azure.env, ZERO_RUNTIME: "legacy" } }))).toBe("legacy");
     // kimi, qwen, z-ai and OpenCode are served by pi.
     expect(kind(createNativeApiRuntime({ ...base, provider: "z-ai", apiKey: "zk_x", model: "glm-5.3" }))).toBe("pi-ai");
-    expect(selectRuntimeKind({ ...base, provider: "openai", model: "gpt-5", cyberAccessProgram: "standard" })).toBe("legacy");
+    // Cyber access programs and granted transports are pi routes too.
+    expect(selectRuntimeKind({ ...base, provider: "openai", model: "gpt-5", cyberAccessProgram: "standard" })).toBe("pi-ai");
     // No usable credential: legacy keeps reporting its own diagnostics.
     expect(kind(createNativeApiRuntime({ type: "api", timeout: 1, env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_CODEX_AUTH_JSON_PATH: "/nonexistent/auth.json", OPENAI_API_KEY: "", DEEPSEEK_API_KEY: "", AZURE_OPENAI_API_KEY: "" } }))).toBe("legacy");
     expect(isPiRuntimeSelected({ ZERO_RUNTIME: "pi-ai" })).toBe(true);
@@ -283,17 +287,22 @@ describe("route resolution and registry opt-in", () => {
     expect(rt.implementation).toBe("pi-ai");
   });
 
-  it("selecting a cyber access program moves an OpenAI runtime to the legacy client (pi-ai cannot carry it); clearing keeps it there", () => {
+  it("selecting a cyber access program keeps an OpenAI Responses runtime on pi-ai; clearing and a refused route behave like legacy", () => {
     const env = { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", OPENAI_WIRE_API: "responses" };
     const rt = createNativeApiRuntime({ type: "api", timeout: 1, provider: "openai", apiKey: "sk-openai-0123456789", model: "gpt-6-luna", env });
     expect(rt.implementation).toBe("pi-ai");
-    expect(rt.cyberAccessProgramConfiguration().options).toEqual([]);
+    expect(rt.cyberAccessProgramConfiguration().options).toEqual(["standard", "daybreak_blue", "daybreak_red"]);
     rt.setCyberAccessProgram("standard");
-    expect(rt.implementation).toBe("legacy");
+    expect(rt.implementation).toBe("pi-ai");
     expect(rt.getCyberAccessProgram()).toBe("standard");
     expect(rt.resolvedModel()).toBe("gpt-6-luna");
     rt.setCyberAccessProgram(null);
     expect(rt.getCyberAccessProgram()).toBeUndefined();
+    // A non-canonical endpoint is refused and the live selection stays untouched.
+    const proxied = createNativeApiRuntime({ type: "api", timeout: 1, provider: "openai", apiKey: "sk-openai-0123456789", model: "gpt-6-luna", env: { ...env, OPENAI_BASE_URL: "http://localhost:11434/v1" } });
+    expect(proxied.cyberAccessProgramConfiguration().unavailableReason).toMatch(/Cyber access program requires/);
+    expect(() => proxied.setCyberAccessProgram("standard")).toThrow(/Cyber access program requires/);
+    expect(proxied.getCyberAccessProgram()).toBeUndefined();
   });
 
   it("openai gpt-6+ models are upgraded to the Responses wire like the legacy client, so reasoning controls exist", () => {
