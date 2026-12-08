@@ -17,7 +17,7 @@ import { effectiveTriageStatus, homeStateDir, compareFindingsByBusinessContext, 
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleTransportOptions } from "../console-client.js";
 import { connect, DEFAULT_SCAN_MODEL, scanModelLabel } from "./scan.js";
-import { defaultFixDeps, PiFixExecutionError, runFix, type FixDeps, type FixOptions, type FixOutcome } from "./fix.js";
+import { defaultFixDeps, PiFixExecutionError, runFix, type FixDeps, type FixOptions, type FixOutcome, type FixPublicationReceipt } from "./fix.js";
 import { shortFindingId } from "../finding-id.js";
 import { finishWithError, UsageError } from "./output.js";
 import { applyBurndownWorkflowDefaults } from "../workflow-defaults.js";
@@ -43,7 +43,7 @@ export interface BurndownItem {
 }
 
 /** What is remembered per finding, per repository. */
-export interface FindingRecord { finding: string; branch?: string; result: ItemResult; pullRequestUrl?: string; draft?: boolean; checksPassing?: boolean; costUsd?: number; tokens?: number; commit?: string; costUnknown?: true; runId: string; updatedAt: string }
+export interface FindingRecord { publicationReceipt?: FixPublicationReceipt; finding: string; branch?: string; result: ItemResult; pullRequestUrl?: string; draft?: boolean; checksPassing?: boolean; costUsd?: number; tokens?: number; commit?: string; costUnknown?: true; runId: string; updatedAt: string }
 
 /** One row per run (issue: per-run metrics). Tokens are null: the fix flow reports cost, not tokens. */
 export interface RunMetrics {
@@ -58,7 +58,7 @@ export interface StateStore { load(): BurndownState; save(state: BurndownState):
 export interface BurndownDeps {
   listCandidates(dbPath: string | undefined): Candidate[];
   repoRoot(dir: string): Promise<string>;
-  fix(id: string, options: FixOptions): Promise<FixOutcome | undefined>;
+  fix(id: string, options: FixOptions, record: NonNullable<FixDeps["record"]>): Promise<FixOutcome | undefined>;
   store: StateStore;
   now(): number;
   err(text: string): void;
@@ -232,11 +232,23 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
       }
       next++; attempted++; reserved += allowance;
       const base = { finding: c.id, fingerprint: c.fingerprint, title: c.title, severity: c.severity, ...(c.businessContext ? { businessContext: c.businessContext } : {}) };
+      const key = recordKey(repo, c.fingerprint);
+      const checkpoint: NonNullable<FixDeps["record"]> = ({ outcome }) => {
+        if (!outcome.publicationReceipt) return;
+        state.findings[key] = {
+          finding: c.id, result: "committed", runId, updatedAt: new Date(deps.now()).toISOString(),
+          branch: outcome.branch, commit: outcome.commit, publicationReceipt: outcome.publicationReceipt,
+          checksPassing: outcome.verified, costUsd: outcome.costUsd, tokens: outcome.tokens, costUnknown: outcome.costUnknown,
+        };
+        deps.store.save(state);
+      };
       let item: BurndownItem;
+      let publicationReceipt: FixPublicationReceipt | undefined;
       try {
         const fixOptions: FixOptions = { ...options, repo, budget: String(Number(allowance.toFixed(4))), timeout: options.timeout, pr: options.pr };
-        item = { ...base, ...describe(await deps.fix(c.id, fixOptions)) };
+        item = { ...base, ...describe(await deps.fix(c.id, fixOptions, checkpoint)) };
       } catch (error) {
+        if (error instanceof PiFixExecutionError) publicationReceipt = error.committedFix?.publicationReceipt;
         item = { ...base, ...(error instanceof PiFixExecutionError
           ? { ...error.accounting, ...(error.committedFix ? describe(error.committedFix) : {}) } : {}), result: "failed", reason: error instanceof Error ? error.message : String(error) };
       }
@@ -244,7 +256,8 @@ export async function runBurndown(options: BurndownOptions, deps: BurndownDeps):
       if (item.costUnknown) stoppedReason ??= "provider usage is incomplete";
       items.set(c.id, item);
       settle(item.result === "failed" || item.result === "no-change" || item.checksPassing === false);
-      state.findings[recordKey(repo, c.fingerprint)] = {
+      if (item.commit || !state.findings[key]?.publicationReceipt) state.findings[key] = {
+        ...(publicationReceipt ? { publicationReceipt } : {}),
         finding: c.id, result: item.result === "failed" && item.commit ? "committed" : item.result, runId, updatedAt: new Date(deps.now()).toISOString(),
         ...(item.commit ? { commit: item.commit } : {}), ...(item.tokens !== undefined ? { tokens: item.tokens } : {}),
         ...(item.costUnknown ? { costUnknown: true as const } : {}),
@@ -365,7 +378,7 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
           shared = { ...fixDeps, record: undefined, open: async () => connection.client, startConsole: async () => () => {}, err: json ? err : fixDeps.err };
         }
         try {
-          const report = await runBurndown(options, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: async (id, fixOptions) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), shared), store, now: Date.now, err });
+          const report = await runBurndown(options, { listCandidates: listOpenCandidates, repoRoot: gitRoot, fix: async (id, fixOptions, record) => runFix(id, await (await import("../central-policy/apply.js")).applyCentralPolicyToFix(fixOptions, { typedBudget: true, git: shared.git, err }), { ...shared, record }), store, now: Date.now, err });
           process.stdout.write(`${json ? JSON.stringify(report, null, 2) : renderReport(report)}\n`);
           process.exitCode = report.stoppedReason === BUDGET_SPENT ? 3 : report.totals.failed > 0 || report.stoppedReason || report.items.some(i => i.checksPassing === false) ? 1 : 0;
         } finally { stop?.(); }
@@ -381,11 +394,15 @@ export function recordStandaloneFix(repo: string, fingerprint: string, outcome: 
   const state = store.load();
   const key = recordKey(repo, fingerprint);
   const result: ItemResult = outcome.pullRequest ? (outcome.pullRequest.created ? "pr-opened" : "pr-updated") : outcome.committed ? "committed" : "no-change";
-  if (result === "no-change" && state.findings[key]?.pullRequestUrl) return;
+  const previous = state.findings[key];
+  if (result === "no-change" && (previous?.pullRequestUrl || previous?.publicationReceipt)) return;
+  const checksPassing = outcome.checks.length ? outcome.verified
+    : outcome.commit && outcome.commit === previous?.commit ? previous.checksPassing : undefined;
   state.findings[key] = {
+    ...(outcome.publicationReceipt ? { publicationReceipt: outcome.publicationReceipt } : {}),
     finding: outcome.finding, result, runId: "fix", updatedAt: now().toISOString(), branch: outcome.branch,
     ...(outcome.pullRequest ? { pullRequestUrl: outcome.pullRequest.url, draft: outcome.pullRequest.draft } : {}),
-    ...(outcome.checks.length ? { checksPassing: outcome.verified } : {}),
+    ...(checksPassing !== undefined ? { checksPassing } : {}),
     ...(outcome.commit ? { commit: outcome.commit } : {}),
     ...(outcome.tokens !== undefined ? { tokens: outcome.tokens } : {}),
     ...(outcome.costUnknown ? { costUnknown: true as const } : {}),

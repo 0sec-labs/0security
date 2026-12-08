@@ -2708,7 +2708,7 @@ Secret alerts record the type, validity and, for the first 50 alerts, the file a
 
 #### findings fix
 
-Eligible findings use Pi to propose an edit against committed source in a disposable worktree. Use `--pi` to require this path for model-backed edits. Use `--source-file <path>` when the finding has no recorded path, and repeat `--include-file <path>` to approve up to two additional tracked files. The provider must support an enforced output limit and known pricing. Local checks run according to your existing verification settings. The JSON result and fix history record the exact commit and reported usage for bounded edits.
+Eligible findings use Pi to propose an edit against committed source in a disposable worktree. Use `--pi` to require this path for model-backed edits. Use `--source-file <path>` when the finding has no recorded path, and repeat `--include-file <path>` to approve up to two additional tracked files. The provider must support an enforced output limit and known pricing. Local checks run according to your existing verification settings. The JSON result and fix history record the exact commit and reported usage for bounded edits. If publishing a bounded fix is interrupted, rerun with `--retry-publication` to open or update a draft for the saved commit without another model call. The configured destination, base and fix branch must still match the saved publication.
 
 Fix one finding in an isolated git work tree and open a pull request for review
 

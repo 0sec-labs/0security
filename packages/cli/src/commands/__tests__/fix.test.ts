@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +59,84 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
+  it.each(["retry", "other destination", "moved branch", "moved base"] as const)("pins the persisted exact Pi commit for publication (%s)", async mode => {
+    const h = harness();
+    const base = "a".repeat(40), commit = "b".repeat(40), other = "c".repeat(40);
+    const branch = fixBranchName(finding.fingerprint);
+    let saved: import("../burndown.js").FindingRecord | undefined;
+    let retrying = false;
+    const gh = h.deps.gh;
+    h.deps.gh = async (cwd, args, input) => {
+      if (!retrying && args[1] === "create") throw new Error("PR API unavailable");
+      return gh(cwd, args, input);
+    };
+    const git = h.deps.git;
+    h.deps.git = async (cwd, args) => {
+      if (args[0] === "remote" && retrying && mode === "other destination") return "https://github.com/o/other.git";
+      if (args[0] === "rev-parse" && args.includes("--end-of-options")) return mode === "moved base" ? other : base;
+      if (args[0] === "rev-parse" && args[1] === "HEAD") return base;
+      if (args[0] === "rev-parse" && args[2] === `refs/heads/${branch}`) return retrying && mode === "moved branch" ? other : commit;
+      if (args[0] === "symbolic-ref" && args.includes("HEAD")) return `refs/heads/${branch}`;
+      if (args[0] === "rev-list") return `${commit} ${base}`;
+      if (args[0] === "status" && args.includes("-z")) return " M src/db.ts\0";
+      if (args[0] === "diff") return "the exact approved patch";
+      return git(cwd, args);
+    };
+    h.deps.proposePiFix = vi.fn(async () => ({ failed: false, timedOut: false, budgetExhausted: false, costUsd: 0.05, tokens: 74 }));
+    h.deps.record = async ({ outcome }) => {
+      saved = { finding: outcome.finding, result: outcome.pullRequest ? "pr-opened" : "committed", runId: "fix",
+        updatedAt: "", branch: outcome.branch, commit: outcome.commit, publicationReceipt: outcome.publicationReceipt,
+        costUsd: outcome.costUsd, tokens: outcome.tokens };
+    };
+    h.deps.loadFixRecord = async () => saved;
+    await expect(runFix("f-1", options(), h.deps)).rejects.toThrow("PR API unavailable");
+    expect(saved?.publicationReceipt).toMatchObject({ expectedRemoteHead: commit, parent: base, base: "main" });
+    expect(saved).toMatchObject({ costUsd: 0.05, tokens: 74 });
+    expect(h.calls.some(call => call.includes(` https://github.com/o/r.git ${commit}:refs/heads/${branch}`))).toBe(true);
+    h.calls.length = 0;
+    retrying = true;
+    const retry = runFix("f-1", options({ retryPublication: true }), h.deps);
+    if (mode === "retry") {
+      await expect(retry).resolves.toMatchObject({ commit, pullRequest: { draft: true }, costUsd: 0, tokens: 0 });
+      expect(h.calls.some(call => call.includes(`--force-with-lease=refs/heads/${branch}:${commit}`)
+        && call.includes(`https://github.com/o/r.git ${commit}:refs/heads/${branch}`))).toBe(true);
+      expect(saved).toMatchObject({ costUsd: 0.05, tokens: 74 });
+      expect(saved?.publicationReceipt).toBeUndefined();
+    } else {
+      await expect(retry).rejects.toThrow(/publication destination|saved commit or its base changed/);
+      expect(h.calls.some(call => call.includes(" push ") || call.startsWith("gh pr"))).toBe(false);
+    }
+    expect(h.deps.proposePiFix).toHaveBeenCalledOnce();
+    expect(h.calls.some(call => call.startsWith("git worktree add"))).toBe(false);
+  });
+
+  it("preserves a previous bounded fix branch after a failed rerun", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "0-fix-restore-"));
+    const scratch = mkdtempSync(join(tmpdir(), "0-fix-run-"));
+    try {
+      const git = (directory: string, args: string[]) => execFileSync("git", ["-C", directory, "-c", "core.hooksPath=/dev/null",
+        "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      git(repo, ["init", "--quiet", "--template=", "-b", "main"]);
+      git(repo, ["commit", "--quiet", "--allow-empty", "-m", "base"]);
+      const base = git(repo, ["rev-parse", "HEAD"]).trim();
+      const branch = fixBranchName(finding.fingerprint);
+      git(repo, ["switch", "--quiet", "-c", branch]);
+      git(repo, ["commit", "--quiet", "--allow-empty", "-m", "previous fix"]);
+      const previous = git(repo, ["rev-parse", "HEAD"]).trim();
+      git(repo, ["switch", "--quiet", "main"]);
+      const h = harness();
+      h.deps.makeTemp = () => scratch;
+      h.deps.git = async (cwd, args) => git(cwd, args);
+      h.deps.proposePiFix = async () => ({ failed: true, timedOut: false, budgetExhausted: false, error: "No edit" });
+      expect(await runFix(finding.id, options({ repo, pr: false }), h.deps)).toMatchObject({ committed: false });
+      expect(git(repo, ["rev-parse", `refs/heads/${branch}`]).trim()).toBe(previous);
+      expect(git(repo, ["rev-parse", "HEAD"]).trim()).toBe(base);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
   it("names the branch from the finding, the same every time, and never as the base", () => {
     expect(fixBranchName("a")).toBe(fixBranchName("a"));
     expect(fixBranchName("a")).not.toBe(fixBranchName("b"));
@@ -107,8 +186,8 @@ describe("0 findings fix", () => {
     const outcome = await runFix("f-1", options({ test: ["pnpm test"] }), h.deps);
     expect(outcome?.pullRequest).toMatchObject({ created: false, draft: false });
     expect(h.calls.some(call => call.startsWith("gh pr create"))).toBe(false);
-    expect(h.calls).toContain(`gh pr edit 7 --body-file ${join("/tmp/x", "body.md")} --repo o/r`);
-    expect(h.calls).toContain("gh pr ready 7 --repo o/r");
+    expect(h.calls).toContain(`gh pr edit 7 --body-file ${join("/tmp/x", "body.md")} --repo github.com/o/r`);
+    expect(h.calls).toContain("gh pr ready 7 --repo github.com/o/r");
   });
 
   describe("a Maven dependency finding", () => {

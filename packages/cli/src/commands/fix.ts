@@ -26,7 +26,8 @@ import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultSca
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
-import type { Host } from "../host/index.js";
+import type { Host, VerifiedFixPush } from "../host/index.js";
+import type { FindingRecord } from "./burndown.js";
 import { selectFixHost } from "../host/fix-host.js";
 import { MAX_REVIEWERS, commitSubject, footerText, isDraft, needsTicket, parseTicket, pullRequestTitle, renderBodyTemplate, resolveBranchPrefix, type PullRequestConventions } from "./fix-conventions.js";
 import { CODEOWNERS_PATHS, reviewersFromCodeowners } from "./fix-codeowners.js";
@@ -60,6 +61,7 @@ export interface FixDeps extends Pick<ScanDeps, "open" | "err" | "sleep" | "star
   /** Run one check command in the work tree through the shell, or in a container with `sandbox`. Never throws on a failing command. */
   check(cwd: string, command: string, sandbox?: SandboxSpec): Promise<CheckResult>;
   loadFinding(id: string, dbPath: string | undefined): FindingToFix;
+  loadFixRecord?(repo: string, fingerprint: string): Promise<FindingRecord | undefined>;
   loadPolicy(repoRoot: string, options: FixPolicyOptions): LoadedFixPolicy | undefined;
   makeTemp(): string;
   removeTemp(path: string): void;
@@ -168,6 +170,7 @@ const defaults: FixDeps = {
   writeFile: (path, text) => writeFileSync(path, text, { mode: 0o600 }),
   metrics: record => appendRunMetric(record),
   variants: defaultVariantStore(),
+  async loadFixRecord(repo, fingerprint) { const { fileStore } = await import("./burndown.js"); return fileStore().load().findings[`${repo}\0${fingerprint}`]; },
   async record(entry) { const { recordStandaloneFix } = await import("./burndown.js"); recordStandaloneFix(entry.repo, entry.fingerprint, entry.outcome); },
 };
 
@@ -290,11 +293,19 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 
 export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string;
-  pi?: boolean; provider?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
+  retryPublication?: boolean; pi?: boolean; provider?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
 
+export interface FixPublicationReceipt {
+  destinationId: string;
+  base: string;
+  parent: string;
+  expectedRemoteHead: string;
+}
+
 export interface FixOutcome {
+  publicationReceipt?: FixPublicationReceipt;
   finding: string; branch: string; commit?: string; cancelled?: true; costUnknown?: true; proposalError?: string; changed: boolean; committed: boolean; checks: CheckResult[]; verified: boolean;
   /** Set when the model provider refused the request: nothing was reviewed or changed, and that is not a clean result. */
   refusal?: ProviderRefusalRecord;
@@ -307,7 +318,7 @@ export interface FixOutcome {
 
 /** The metrics record of one fix run; `outcome` is undefined when the run failed before it had one. */
 export function fixMetric(outcome: FixOutcome | undefined, options: Pick<FixOptions, "model" | "budget">, startedAt: number, endedAt: number): Omit<RunMetric, "version" | "ci"> {
-  const status = !outcome ? "failed" : outcome.timedOut ? "timeout" : outcome.budgetExhausted ? "budget" : outcome.committed ? "ok" : "failed";
+  const status = !outcome || outcome.publicationReceipt ? "failed" : outcome.timedOut ? "timeout" : outcome.budgetExhausted ? "budget" : outcome.committed ? "ok" : "failed";
   return {
     ...(metricPullRequest(outcome?.pullRequest?.url) ?? {}),
     at: new Date(startedAt).toISOString(), command: "fix", model: scanModelLabel(options), budgetUsd: Number(options.budget), costUsd: outcome?.costUsd ?? null,
@@ -390,13 +401,14 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
   let temp: string | undefined;
   let repo = "";
   let tree = "";
-  let madeBranch: { repo: string; branch: string; existed: boolean } | undefined;
+  let madeBranch: { repo: string; branch: string; previous?: string; resetHead?: string } | undefined;
   let committedBranch = false;
   let cache: string | undefined;
   let fixClient: ConsoleClient | undefined;
   let setupTree: string | undefined;
   let proposal: Awaited<ReturnType<typeof proposePiFix>> | undefined;
   let committedFix: FixOutcome | undefined;
+  let pendingPublication: FixOutcome | undefined;
   try {
     try { options = applySandboxProfile(options); } catch (error) { throw new UsageError((error as Error).message); }
     const budget = Number(options.budget);
@@ -404,6 +416,10 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     if (!Number.isFinite(Number(options.timeout)) || Number(options.timeout) <= 0) throw new UsageError("--timeout must be a positive number of seconds.");
     const variantCap = Number(options.variantBudget ?? DEFAULT_VARIANT_BUDGET_USD);
     if (!Number.isFinite(variantCap) || variantCap <= 0) throw new UsageError("--variant-budget must be a positive number of USD.");
+    if (options.retryPublication && (!options.pr || options.test?.length || options.sandbox || options.sourceFile ||
+        options.includeFile?.length || options.ready || options.variants)) {
+      throw new UsageError("--retry-publication republishes the saved fix as a draft. Drop options that change the fix or its checks.");
+    }
     const sandbox = sandboxSpec({ ...options, sandboxProfile: undefined });
     // Fail closed before any model spend: a missing KVM or a wrong image digest never falls back to the host.
     if (sandbox?.backend === "smolvm") await assertSmolvmLinuxReady(smolvmLinuxConfigFromEnv());
@@ -425,7 +441,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     // Resolve the target and require credentials before starting work or pushing a fix.
     const host = options.pr ? await selectFixHost({ host: options.host, bitbucketUrl: options.bitbucketUrl, run: (args, input) => deps.gh(tree || repo, args, input), git: args => deps.git(tree || repo, args) }) : undefined;
     // A wrong token or an unreachable repository costs seconds here, not a finished fix thread.
-    if (host?.preflight) {
+    if (host?.preflight && !options.retryPublication) {
       try { await host.preflight(); }
       catch (error) { throw new Error(`${firstLine(error)} No fix was started and no pull request was opened; fix the access, then run this again.`); }
     }
@@ -444,6 +460,62 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const branch = fixBranchName(finding.fingerprint, prefix);
     if (branch === base.name || !branch.startsWith(prefix)) throw new Error("Refusing to work on the base branch.");
 
+    const publish = async (body: string, draft: boolean, verified?: VerifiedFixPush): Promise<NonNullable<FixOutcome["pullRequest"]>> => {
+      if (!host) throw new Error("No pull request host was selected.");
+      const existing = await host.findOpenPullRequest(branch, base.name);
+      options.signal?.throwIfAborted();
+      await host.pushBranch(branch, verified);
+      if (pendingPublication?.publicationReceipt && verified) {
+        pendingPublication = { ...pendingPublication, publicationReceipt: { ...pendingPublication.publicationReceipt, expectedRemoteHead: verified.commit } };
+        await deps.record?.({ repo, fingerprint: finding.fingerprint, outcome: pendingPublication });
+      }
+      options.signal?.throwIfAborted();
+      const bodyFile = join(temp!, "body.md");
+      deps.writeFile(bodyFile, body);
+      let url: string;
+      if (existing) {
+        url = existing.url;
+        await host.updatePullRequestBody(existing.number, bodyFile);
+        if (existing.isDraft !== draft) await host.setPullRequestReady(existing.number, !draft);
+      } else {
+        url = await host.createPullRequest({ base: base.name, head: branch, title: pullRequestTitle(named, conventions), bodyFile, draft });
+      }
+      if (conventions) {
+        const reviewers = await chooseReviewers(deps, repo, base.ref, conventions, finding.path);
+        if (conventions.labels?.length || reviewers.length) await decoratePullRequest(host, url, { ...conventions, reviewers }, deps.err);
+      }
+      return { url, created: !existing, draft };
+    };
+
+    if (options.retryPublication) {
+      const saved = await deps.loadFixRecord?.(repo, finding.fingerprint);
+      const receipt = saved?.publicationReceipt;
+      const commit = saved?.commit;
+      if (!saved || !receipt || !commit || !FIX_OBJECT_ID.test(commit) || saved.finding !== finding.id) {
+        throw new UsageError("No retryable Pi fix publication was recorded for this finding.");
+      }
+      if (!host || receipt.destinationId !== host.destinationId || receipt.base !== base.name || saved.branch !== branch
+          || !FIX_OBJECT_ID.test(receipt.parent) || (receipt.expectedRemoteHead && !FIX_OBJECT_ID.test(receipt.expectedRemoteHead))) {
+        throw new UsageError("The publication destination, base, or branch differs from the saved fix.");
+      }
+      const branchTip = (await deps.git(repo, ["rev-parse", "--verify", `refs/heads/${branch}`]).catch(() => "")).trim();
+      const checkedBase = (await deps.git(repo, ["rev-parse", "--verify", "--end-of-options", `${base.ref}^{commit}`]).catch(() => "")).trim();
+      const parents = (await deps.git(repo, ["rev-list", "--parents", "-n", "1", commit]).catch(() => "")).trim();
+      if (branchTip !== commit || checkedBase !== receipt.parent || parents !== `${commit} ${receipt.parent}`) {
+        throw new UsageError("The saved commit or its base changed. Start a new fix to publish a different revision.");
+      }
+      const outcome: FixOutcome = { finding: finding.id, branch, commit, changed: true, committed: true, checks: [],
+        verified: saved.checksPassing === true, costUsd: 0, tokens: 0 };
+      const usage = { costUsd: saved.costUsd, costUnknown: saved.costUnknown, tokens: saved.tokens };
+      pendingPublication = { ...outcome, ...usage, publicationReceipt: receipt };
+      temp = deps.makeTemp();
+      const body = `Fixes finding ${shortFindingId(finding.id)}: ${inert(finding.title)}\n\nRepublishes the saved fix commit \`${commit}\` for review.\n`;
+      const pullRequest = await publish(body, true, { commit, expectedRemoteHead: receipt.expectedRemoteHead });
+      const result = { ...outcome, pullRequest };
+      await remember({ ...result, ...usage });
+      return result;
+    }
+
     const trackingRef = `refs/remotes/origin/${branch}`;
     const trackingRefs = options.pr
       ? await deps.git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", "--", trackingRef]) : "";
@@ -452,9 +524,10 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
 
     temp = deps.makeTemp();
     tree = join(temp, "tree");
-    const branchExisted = await deps.git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
+    const previous = (await deps.git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).catch(() => "")).trim();
     await deps.git(repo, ["worktree", "add", "--quiet", "-B", branch, tree, base.ref]);
-    madeBranch = { repo, branch, existed: branchExisted };
+    madeBranch = { repo, branch, ...(FIX_OBJECT_ID.test(previous) ? { previous } : {}) };
+    if (madeBranch.previous) madeBranch.resetHead = (await deps.git(tree, ["rev-parse", "HEAD"])).trim();
     deps.err(`fixing ${finding.title} on branch ${branch} (isolated work tree, base ${base.name})`);
 
     let inferredSource: Awaited<ReturnType<typeof solePiFixSource>>;
@@ -592,17 +665,20 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     options.signal?.throwIfAborted();
     await deps.git(tree, [...identity, ...(proposedPatch ? ["-c", "core.hooksPath=/dev/null"] : []), "commit", "--quiet", "-m", `${commitSubject(named, conventions)}\n\nFinding ${finding.id}`]);
     let verifiedCommit: string | undefined;
+    let verifiedParent: string | undefined;
     if (proposedPatch) {
       const [commit, parent, extraParent] = (await deps.git(tree, ["rev-list", "--parents", "-n", "1", "HEAD"])).trim().split(" ");
       const branchHead = (await deps.git(tree, ["rev-parse", "--verify", `refs/heads/${branch}`])).trim();
       if (!commit || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) || branchHead !== commit || extraParent || parent !== proposedPatch.head) {
         throw new Error("The Pi fix commit does not have the approved base and branch. No pull request was opened.");
       }
+      if (madeBranch?.previous) madeBranch.resetHead = commit;
       const committedPatch = await deps.git(tree, ["diff", "--binary", "--no-ext-diff", "--no-textconv", parent, commit, "--"]);
       if (committedPatch !== proposedPatch.patch) {
         throw new Error("The committed change differs from the approved Pi fix. No pull request was opened.");
       }
       verifiedCommit = commit;
+      verifiedParent = parent;
     }
     committedBranch = true;
     const outcome: FixOutcome = { ...common, changed: true, committed: true, checks, verified, ...(verifiedCommit ? { commit: verifiedCommit } : {}) };
@@ -659,60 +735,51 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     };
     if (!options.pr) { deps.err(`committed on ${branch}; not pushed (--no-pr).`); const done = await followUp(outcome); await remember(done); return done; }
 
-    // The branch is ours and only ours: never the base, always with a lease so a person's later push is not overwritten.
     if (!host) throw new Error("No pull request host was selected.");
-    // Check API access and locate the existing PR before writing to the git remote.
-    // Past this point the fix is committed locally, so a host failure must say what was kept and how to finish by hand.
-    const kept = (error: unknown): Error => new Error(`${firstLine(error)} No pull request was opened. The fix is committed on branch ${branch} in ${repo} and kept; run this command again to retry, or push it yourself with: git push origin ${branch}`);
-    let existing: Awaited<ReturnType<Host["findOpenPullRequest"]>>;
-    if (verifiedCommit) {
-      committedFix = outcome;
-      await remember(outcome);
+    let push: VerifiedFixPush | undefined;
+    if (verifiedCommit && verifiedParent) {
+      push = { commit: verifiedCommit, expectedRemoteHead };
+      pendingPublication = { ...outcome, publicationReceipt: { destinationId: host.destinationId, base: base.name,
+        parent: verifiedParent, expectedRemoteHead } };
+      committedFix = pendingPublication;
+      // Save the exact object and destination before the first remote write.
+      await deps.record?.({ repo, fingerprint: finding.fingerprint, outcome: pendingPublication });
     }
-    try {
-      existing = await host.findOpenPullRequest(branch, base.name);
-      options.signal?.throwIfAborted();
-      if (verifiedCommit) await host.pushBranch(branch, { commit: verifiedCommit, expectedRemoteHead });
-      else await host.pushBranch(branch);
-    }
-    catch (error) { throw kept(error); }
-    const bodyFile = join(temp, "body.md");
     const draft = isDraft(verified, conventions, !checks.length && !options.ready);
-    deps.writeFile(bodyFile, pullRequestBody(finding, thread.reply, checks, footerText(conventions), draft && verified && !checks.length, conventions?.bodyTemplate ? { template: conventions.bodyTemplate, ...(ticket ? { ticket } : {}) } : undefined, direct.applied, sandboxNotes));
-    let url: string; let created = false;
-    if (existing) {
-      url = existing.url;
-      await host.updatePullRequestBody(existing.number, bodyFile);
-      if (existing.isDraft && !draft) await host.setPullRequestReady(existing.number, true);
-      if (!existing.isDraft && draft) await host.setPullRequestReady(existing.number, false);
-    } else {
-      created = true;
-      try { url = await host.createPullRequest({ base: base.name, head: branch, title: pullRequestTitle(named, conventions), bodyFile, draft }); }
-      catch (error) { throw kept(error); }
+    const body = pullRequestBody(finding, thread.reply, checks, footerText(conventions), draft && verified && !checks.length,
+      conventions?.bodyTemplate ? { template: conventions.bodyTemplate, ...(ticket ? { ticket } : {}) } : undefined, direct.applied, sandboxNotes);
+    let pullRequest: NonNullable<FixOutcome["pullRequest"]>;
+    try { pullRequest = await publish(body, draft, push); }
+    catch (error) {
+      const retry = push ? "run this command with --retry-publication to retry the saved commit" : `run this command again to retry, or push it yourself with: git push origin ${branch}`;
+      throw new Error(`${firstLine(error)} No pull request was opened. The fix is committed on branch ${branch} in ${repo} and kept; ${retry}`);
     }
-    if (conventions) {
-      const reviewers = await chooseReviewers(deps, repo, base.ref, conventions, finding.path);
-      if (conventions.labels?.length || reviewers.length) await decoratePullRequest(host, url, { ...conventions, reviewers }, deps.err);
-    }
-    const opened: FixOutcome = await followUp({ ...outcome, pullRequest: { url, created, draft } });
+    const opened: FixOutcome = await followUp({ ...outcome, pullRequest });
     await remember(opened);
     return opened;
   } catch (error) {
     if (proposal) throw new PiFixExecutionError(error, {
       costUsd: proposal.costUsd, tokens: proposal.tokens, costUnknown: proposal.costUnknown,
-    }, committedFix);
+    }, pendingPublication ?? committedFix);
     throw error;
   } finally {
     stopConsole?.();
     if (setupTree && repo) await deps.git(repo, ["worktree", "remove", "--force", setupTree]).catch(() => undefined);
     if (tree && repo) await deps.git(repo, ["worktree", "remove", "--force", tree]).catch(() => undefined);
     // A branch this run made and never committed to is only clutter.
-    if (madeBranch && !madeBranch.existed && !committedBranch) await deps.git(madeBranch.repo, ["branch", "-D", madeBranch.branch]).catch(() => undefined);
+    if (madeBranch && !committedBranch) {
+      if (madeBranch.previous && madeBranch.resetHead && FIX_OBJECT_ID.test(madeBranch.resetHead)) {
+        await deps.git(madeBranch.repo, ["update-ref", `refs/heads/${madeBranch.branch}`, madeBranch.previous, madeBranch.resetHead]).catch(() => undefined);
+      } else if (!madeBranch.previous) {
+        await deps.git(madeBranch.repo, ["branch", "-D", madeBranch.branch]).catch(() => undefined);
+      }
+    }
     if (temp) deps.removeTemp(temp);
     if (cache) rmSync(cache, { recursive: true, force: true });
   }
 }
 
+const FIX_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const firstLine = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split("\n")[0]!.trim();
 
 /** The reviewers named in the policy plus, when it asks, the CODEOWNERS owners of the file. The file is read from the base branch as committed. */
@@ -842,6 +909,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--repo-policy", "Also read fix-policy.* or .zero/fix-policy.* from the repository being fixed (untrusted content; off by default)")
     .option("--no-variants", "Do not rescan the recorded variants or hunt for the same bug at other sites after the fix")
     .option("--variant-budget <usd>", "Spend cap for each variant thread, in USD", String(DEFAULT_VARIANT_BUDGET_USD))
+    .option("--retry-publication", "Republish the exact saved Pi fix commit as a draft without another model call")
     .option("--pi", "Require a bounded Pi proposal for a model-backed fix")
     .option("--source-file <path>", "Select a tracked source file for a finding without a recorded location")
     .option("--include-file <path>", "Approve up to two additional tracked files for the proposal", collect)

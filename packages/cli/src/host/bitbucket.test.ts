@@ -123,7 +123,7 @@ it("binds GitHub PR state and checks to the selected origin repository", async (
   await expect(host.pullRequestChecks!("https://github.com/other/private/pull/7")).rejects.toThrow("this GitHub repository");
   expect(calls).toHaveLength(0);
   await host.pullRequestState("https://github.com/team/repo/pull/7");
-  expect(calls[0]!.slice(-2)).toEqual(["--repo", "team/repo"]);
+  expect(calls[0]!.slice(-2)).toEqual(["--repo", "github.com/team/repo"]);
 });
 
 it("rechecks origin after the agent has edited the worktree", async () => {
