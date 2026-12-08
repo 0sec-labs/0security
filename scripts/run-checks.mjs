@@ -74,7 +74,6 @@ export const GROUPS = {
     "pnpm test:test-changed",
     "pnpm check:release-notes",
     "pnpm check:update-contract",
-    "pnpm test:qualification-directories",
     "pnpm test:workbench-image",
     "pnpm test:built-in-keys",
     "node --test scripts/run-checks.test.mjs",

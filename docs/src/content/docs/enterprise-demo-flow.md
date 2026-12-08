@@ -55,7 +55,7 @@ One warm run on an M1 Max took 37 seconds. Head had 144 findings, base 131: 14 o
 - Fix quality. See [Java verification](/java-verification/).
 - A live Bitbucket, Jenkins, Bitbucket Pipelines or pull request trigger. `ci/rehearsal/bitbucket-cloud.sh` covers Bitbucket and has not run against a live workspace.
 - AWS or an identity provider. `--approver` is a label, not a login.
-- Scale. See `docs/qualification/enterprise-completion-status.md`.
+- Scale. Not measured in this demo.
 - PDF export.
 - The payload text says "triaged findings", but here they are untriaged leads. Say so when you show it.
 
