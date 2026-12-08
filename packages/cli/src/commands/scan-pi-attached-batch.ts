@@ -15,14 +15,12 @@ const preflight = z.object({ preflight: z.object({
 
 /** The CLI keeps the shared batch ledger. Each inference runs on its explicitly selected engine. */
 export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan {
-  return async ({ source, model, provider, budget, timeoutMs, signal, beforeDispatch }) => {
+  return async ({ source, model, provider, budget, timeoutMs, signal, beforeDispatch, context, policies }) => {
     const client = await ctx.openClient();
     if (!await client.supportsCapability?.(ctx.remoteOnly ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
     const enginePrepass = ctx.remoteOnly && ctx.options.prepass !== "off";
-    const context = ctx.remoteOnly ? ctx.steering.context : undefined;
     const repositoryContext: RepositoryContextMode | undefined = ctx.remoteOnly && ctx.options.repoContext
       ? (ctx.options.overview === false ? "threat-model" : "with-overview") : undefined;
-    const policies = ctx.remoteOnly ? ctx.steering.policies : undefined;
     const steering = { ...(policies?.length ? { policies } : {}), ...(context?.length ? { context } : {}), ...(repositoryContext ? { repositoryContext } : {}) };
     const deadline = Math.min(ctx.deadline, Date.now() + timeoutMs);
     if (signal?.aborted || Date.now() >= deadline) return;

@@ -65,6 +65,7 @@ export interface PlanInput {
   /** The scan has a reason to stay one thread (another skill, policies). */
   singleThread: boolean;
   pinnedSource?: boolean;
+  pinnedSettingsKey?: string;
   scope?: readonly string[];
   /** The operator's matcher flags (--matchers, --repo-matchers): the inventory is built with them. */
   matchers?: MatcherFlags;
@@ -114,6 +115,9 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       const scan = wanted === "latest" || wanted === "" ? ledger.latestScan(input.folder) : ledger.getScan(wanted) ?? ledger.scanOfThread(wanted);
       if (!scan) throw new UsageError(wanted === "latest" || wanted === "" ? `No batched scan of ${input.folder} to resume. Run \`0security scan\` on it first.` : `No scan or thread ${wanted} in the findings database. A scan id looks like scan-1a2b3c4d${ledger.recentScans(5).length ? ` (known: ${ledger.recentScans(5).map(known => known.id).join(", ")})` : ""}; a thread id of one of its batches also works. List what a folder has with \`0security scan <folder> --coverage\`.`);
       if (scan.folder !== input.folder) throw new UsageError(`Scan ${scan.id} was of ${scan.folder}, not ${input.folder}.`);
+      if (scan.executionMode === "pinned-source" && (scan.attachedSelectionKey !== input.pinnedSettingsKey || !input.pinnedSource)) {
+        throw new UsageError("Resume requires the original committed-source review settings.");
+      }
       if ((scan.gitHead ?? undefined) !== head) {
         if (!input.force) throw new UsageError(`The git HEAD of ${input.folder} changed since scan ${scan.id} began (${short(scan.gitHead)}, now ${short(head)}), so its unit ids may not match the code. Run a new scan, or pass --force to continue anyway.`);
         input.err(`warning: continuing scan ${scan.id} although the git HEAD changed (${short(scan.gitHead)}, now ${short(head)}); some units may no longer match the code`);
@@ -138,7 +142,7 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
   for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
   const ledger = input.openLedger(input.dbPath);
   try {
-    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd, ...(input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ? { executionMode: "pinned-source" as const } : {}) }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
+    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd, ...(input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ? { executionMode: "pinned-source" as const, attachedSelectionKey: input.pinnedSettingsKey } : {}) }, inventory.units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
     return { ledger, scan, inventory, summaryText, resumed: false, batches };
   } catch (error) { ledger.close(); throw error; }
 }

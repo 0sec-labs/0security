@@ -55,8 +55,8 @@ export function shellQuote(value: string): string {
 export function attachedResumeArgs(options: {
   onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
   computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean;
-}): string {
-  if (!options.computer && !options.engineUrl) return "";
+}, pinned = false): string {
+  if (!pinned && !options.computer && !options.engineUrl) return "";
   const entries = [
     ["--computer", options.computer], ["--computers-config", options.computersConfig],
     ["--engine-url", options.engineUrl], ["--engine-token-env", options.engineTokenEnv], ["--db-path", options.dbPath],

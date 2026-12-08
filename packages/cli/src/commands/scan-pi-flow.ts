@@ -47,7 +47,6 @@ export async function tryPiSourceReview(input: {
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) : undefined;
   if (prReview && !prDiff) return {};
   const prePass = options.prepass === "off" ? undefined : { result: await input.runPrePass() };
-  if (!policies && prePass?.result?.leads.length) return { prePass };
 
   const context = boundedSteeringContext(steering.context);
   const interrupt = trapInterrupts();
@@ -57,7 +56,7 @@ export async function tryPiSourceReview(input: {
   let stopped: boolean;
   try {
     result = await deps.runPiSourceScan({
-      source, ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(policies && prePass?.result ? { leads: scopedPrepassLeads(source, prePass.result) } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
+      source, ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(prePass?.result ? { leads: scopedPrepassLeads(source, prePass.result) } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
       signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
     });
     stopped = interrupt.requested();

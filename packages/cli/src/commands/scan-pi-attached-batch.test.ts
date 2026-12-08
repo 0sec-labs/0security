@@ -17,7 +17,6 @@ it("passes the actual shared-budget grant and requests an engine-side prepass", 
   const client = { request, supportsCapability: async () => true, attachedEngineId: async () => "fixture-engine", dispose() {} };
   const context = [{ name: "operator.md", text: "Expected access policy." }];
   const ctx = {
-    steering: { context, policies: [] },
     openClient: async () => client, remoteOnly: true, options: { prepass: "auto", repoContext: true, overview: false }, deadline: Date.now() + 5000,
     resolved: { folder: "/remote/repo", label: "repo" },
     deps: { now: () => new Date(), loadReport: async () => ({ scanStatus: "complete", findings: [],
@@ -25,7 +24,7 @@ it("passes the actual shared-budget grant and requests an engine-side prepass", 
   } as unknown as PassContext;
   const beforeDispatch = vi.fn(() => 0.05);
   const result = await attachedBatchInference(ctx)({
-    source: { head, files: [{ path: "app.ts", content: "" }] }, budget: 0.1, timeoutMs: 5000, beforeDispatch,
+    source: { head, files: [{ path: "app.ts", content: "" }] }, context, budget: 0.1, timeoutMs: 5000, beforeDispatch,
   });
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;

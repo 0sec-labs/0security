@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { boundedSteeringContext } from "../scan-bounded-context.js";
+import { boundedPolicySchema } from "../scan-bounded-policy.js";
+import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import type { Batch } from "@0/engine";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
@@ -15,14 +19,19 @@ import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
-  if (!eligible || (options.skill !== "scan" && options.skill !== "review")
+  if (!eligible || (!["scan", "review"].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.diff || options.onlyFiles || options.rescan || options.force
     || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
     || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
-    || options.centralGuard || options.known?.length || steering.context.length || steering.policies.length) return false;
+    || options.centralGuard || options.known?.length) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
+}
+
+export function pinnedBatchSettings(steering: Steering): string | undefined {
+  if (!steering.context.length && !steering.policies.length) return;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {
@@ -38,6 +47,7 @@ export async function runPinnedSourceBatch(input: {
   setup: BatchExecutionSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
   interrupt?: Interrupt; remoteOnly?: boolean; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
+  steering?: Steering; prePass?: PrePassLeads;
   canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
@@ -46,6 +56,7 @@ export async function runPinnedSourceBatch(input: {
     ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
     : await pinScanSource(setup.scan.folder, files);
   if (!source || source.head !== setup.scan.gitHead || input.canReserve?.() === false) return;
+  const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
   const startedAt = deps.now().toISOString();
   const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
   const empty = emptyStoredReport(startedAt);
@@ -58,7 +69,10 @@ export async function runPinnedSourceBatch(input: {
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
   try {
     result = await deps.runPiSourceScan({
-      source, model, budget, timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
+      source, model, budget,
+      ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
+      ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
+      ...(leads ? { leads } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
       beforeDispatch: (ceilingUsd, attachedReview) => {
         if (claim || input.canReserve?.() === false || input.interrupt?.requested() || Date.now() >= input.deadline) return false;
         claim = coordinator.claimPinnedSource({
@@ -107,7 +121,7 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: reviewed ? files.length : 0, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass ? { prepass: result.prepass } : {}) },
+    sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: reviewed ? files.length : 0, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
     fileCoverage: { inScope: files.length, opened: reviewed ? files.length : 0, unopened: reviewed ? [] : files, unopenedCount: reviewed ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });
@@ -140,7 +154,7 @@ export function pinnedBatchRunner(
       Promise<{ outcome: BatchOutcome; pass?: PassResult } | undefined> {
       if (ordinaryStarted) return;
       if (unresolved) return blocked("An earlier committed-source reservation is unresolved.");
-      if (!prePass && files.length === fileCount) {
+      if ((!prePass || !(ctx.options.computer || ctx.options.engineUrl)) && files.length === fileCount) {
         let done!: () => void;
         const preflight = new Promise<void>(resolve => { done = resolve; });
         checking.add(preflight);
@@ -148,7 +162,7 @@ export function pinnedBatchRunner(
         let pinned: PinnedBatchRun | undefined;
         try {
           pinned = await runPinnedSourceBatch({
-            setup, batch, budget, files, options: ctx.options, model: modelField(ctx.options).model,
+            setup, batch, budget, files, options: ctx.options, steering: ctx.steering, prePass, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
             batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,
             deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx) } : ctx.deps,

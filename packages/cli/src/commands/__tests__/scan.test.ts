@@ -337,6 +337,37 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).toHaveBeenCalled();
   });
 
+  it("runs local policy batches with operator context and retains verdicts on resume", async () => {
+    const { dir, head, dbPath } = committed(3);
+    const policy = join(folder(), "auth.md");
+    const context = join(folder(), "operator.md");
+    writeFileSync(policy, "---\nid: auth\nseverity: high\n---\nReview authentication for protected requests.\n");
+    writeFileSync(context, "These routes are internal.\n");
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.context).toEqual([{ name: "operator.md", text: "These routes are internal.\n" }]);
+      expect(input.policies?.map(entry => entry.id)).toEqual(["auth"]);
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.01,
+        policyVerdicts: [{ id: "auth", title: "auth", source: "policy" as const, verdict: "pass" as const, evidence: "Reviewed authorization." }] };
+    });
+    const config = { dbPath, policy: [policy], context: [context], batches: "on", batchSize: "1", prepass: "off" };
+    await runScan(dir, options(config), f.deps);
+    const first = JSON.parse(String(f.out[0]));
+    expect(first.coverage.policyVerdicts).toEqual([expect.objectContaining({ id: "auth", verdict: "pass" })]);
+    expect(first.coverage.batches.reviewed).toBeGreaterThan(1);
+    const calls = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ costUsd: 0, coverage: { policyVerdicts: first.coverage.policyVerdicts } });
+    writeFileSync(context, "Changed context.\n");
+    await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(calls);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("dispatches a pinned batch only after its durable reservation and retains unit finding metadata", async () => {
     const { dir, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
