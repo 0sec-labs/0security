@@ -14,6 +14,8 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- Bitbucket Code Insights no longer passes a scan that did not complete. A scan JSON (or 0 SARIF) whose `status` is `failed` or `interrupted` was published by `findings upload --to bitbucket-cloud|bitbucket-dc` (and so by `0-ci-publish.sh`) and by `bitbucket review` as `PASSED` with "No findings."; it is now `FAILED` (Data Center `FAIL`) with details starting `Scan failed: <reason>`. A scan that stopped before it reviewed everything (`partial`, `budget_exhausted`, `timed_out`, `ceiling_stop`, or any status this version does not know) is `FAILED` with `Scan incomplete (<status>)`, even with no findings. A tier skip still passes and says nothing was scanned. The `bitbucket review` summary comment says a failed scan is not a clean result.
+- `findings upload` to GitHub code scanning refuses the SARIF of a failed scan (run status `failed` or `interrupted`, or `executionSuccessful: false`) and exits 1, instead of uploading an empty analysis that would mark open alerts as fixed.
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed
