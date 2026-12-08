@@ -53,7 +53,8 @@ export function resolveChatEndpoint(target: { name: string; endpointEnv?: string
   if (url.username || url.password) throw new UsageError(`targets: ${target.name}: ${origin} must not contain a user name or password; put the key in the variable named by apiKeyEnv.`);
   if (url.search || url.hash) throw new UsageError(`targets: ${target.name}: ${origin} must not contain a query or fragment.`);
   let apiKey: string | undefined;
-  const keyVar = target.apiKeyEnv ?? spec?.apiKeyEnv ?? undefined;
+  // The provider's usual key variable is sent only to the provider's own host. When the target names its own endpointEnv (a gateway or another host), the key must be named too, so a default key never reaches a host the registry did not vouch for.
+  const keyVar = target.apiKeyEnv ?? (target.endpointEnv ? undefined : spec?.apiKeyEnv) ?? undefined;
   if (keyVar) {
     apiKey = env[keyVar]?.trim();
     if (!apiKey) throw new UsageError(`targets: ${target.name}: ${keyVar} is not set (it is the ${target.apiKeyEnv ? "apiKeyEnv of this target" : `usual key variable for ${spec?.id}; name another with apiKeyEnv`}).`);

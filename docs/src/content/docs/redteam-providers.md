@@ -71,7 +71,7 @@ targets:
 judge: {mode: llm}
 ```
 
-With `GROQ_API_KEY` set in the environment. Naming `endpointEnv` as well overrides the provider URL, for example for a gateway in front of it.
+With `GROQ_API_KEY` set in the environment. Naming `endpointEnv` as well overrides the provider URL, for example for a gateway in front of it. The provider's usual key variable is then NOT sent: name the key with `apiKeyEnv`, so a default key never goes to a host you pointed elsewhere.
 
 Azure OpenAI (account-specific host):
 

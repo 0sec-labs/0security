@@ -232,6 +232,11 @@ describe("provider endpoints", () => {
     expect(resolveChatEndpoint(target({ endpointEnv: "E" }), { ...env, E: "https://gateway.test/v1" }).url).toBe("https://gateway.test/v1/chat/completions");
     expect(() => resolveChatEndpoint(target({ endpointEnv: "E" }), env)).toThrow(/E is not set/);
   });
+  it("never sends the provider's default key to an endpoint the target names itself", () => {
+    const gateway = resolveChatEndpoint(target({ endpointEnv: "E" }), { ...env, E: "https://gateway.test/v1" });
+    expect(gateway.apiKey).toBeUndefined();
+    expect(resolveChatEndpoint(target({ endpointEnv: "E", apiKeyEnv: "GW" }), { ...env, E: "https://gateway.test/v1", GW: "gw-key-value" }).apiKey).toBe("gw-key-value");
+  });
   it("lets apiKeyEnv override and names the missing usual key variable", () => {
     expect(resolveChatEndpoint(target({ apiKeyEnv: "K" }), { M: "m", K: "other-key-value" }).apiKey).toBe("other-key-value");
     expect(() => resolveChatEndpoint(target(), { M: "m" })).toThrow(/GROQ_API_KEY is not set/);
