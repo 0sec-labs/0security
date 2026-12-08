@@ -1,13 +1,19 @@
 //! Whether the SQL text handed to a JDBC, JPA or Spring JDBC call is built from
-//! values that are not compile-time constants.
+//! text the caller of the enclosing method supplied.
 //!
-//! Recognised shapes: inline `+` concatenation, `String.format` / `formatted`,
-//! `concat`, a `StringBuilder` / `StringBuffer` that has a non-constant value
+//! Inline `"..." + x` in the call itself is reported for any non-constant `x`,
+//! as the rule always did. Text assembled elsewhere is followed further:
+//! `+` concatenation, `String.format` / `formatted`,
+//! `concat`, a `StringBuilder` / `StringBuffer` that has such a value
 //! appended, and a local variable of the enclosing method that is assigned one
-//! of those before the call. Constants (`ALL_CAPS` names, literals) and values
-//! whose declared type cannot carry SQL syntax (numbers, booleans, dates,
-//! UUIDs) do not make the text dynamic, so `"... WHERE id = " + id` with an
-//! `int id` and `"SELECT " + COLUMNS + " FROM t WHERE a = ?"` stay quiet.
+//! of those before the call. The value must come from a parameter (directly,
+//! through locals, or by a call on it): this is the repository and DAO shape
+//! that request taint does not reach across packages. Constants (`ALL_CAPS`
+//! names, literals), values whose declared type cannot carry SQL syntax
+//! (numbers, booleans, dates, UUIDs) and servlet-request reads in the same
+//! method (the taint rule's case) do not count, so `"... WHERE id = " + id`
+//! with an `int id` and `"SELECT " + COLUMNS + " FROM t WHERE a = ?"` stay
+//! quiet.
 
 use tree_sitter::Node;
 
@@ -20,7 +26,24 @@ const MAX_DEPTH: u8 = 4;
 /// True when `expr`, the SQL argument of a query call, is built at runtime from
 /// a value that may carry SQL syntax.
 pub(crate) fn is_dynamic_sql(expr: Node, src: &str) -> bool {
-    built(expr, src, 0)
+    inline_concatenation(expr, src) || built(expr, src, 0)
+}
+
+/// `"... '" + x + "'"` written in the call itself with any non-constant
+/// operand. This is the historical shape of the rule and does not ask where
+/// the value comes from.
+fn inline_concatenation(expr: Node, src: &str) -> bool {
+    match expr.kind() {
+        "parenthesized_expression" => expr
+            .named_child(0)
+            .is_some_and(|inner| inline_concatenation(inner, src)),
+        "binary_expression" if is_plus(expr, src) => {
+            let operands = plus_operands(expr, src);
+            operands.iter().any(|o| o.kind() == "string_literal")
+                && operands.iter().any(|o| nonconstant(*o, src, 1))
+        }
+        _ => false,
+    }
 }
 
 fn built(expr: Node, src: &str, depth: u8) -> bool {
@@ -39,7 +62,7 @@ fn built(expr: Node, src: &str, depth: u8) -> bool {
             let operands = plus_operands(expr, src);
             operands.iter().any(|o| built(*o, src, depth + 1))
                 || (operands.iter().any(|o| o.kind() == "string_literal")
-                    && operands.iter().any(|o| nonconstant(*o, src, depth + 1)))
+                    && operands.iter().any(|o| caller_supplied(*o, src, depth + 1)))
         }
         "method_invocation" => built_by_call(expr, src, depth),
         "identifier" => local_is_built(expr, src, depth),
@@ -55,13 +78,14 @@ fn built_by_call(call: Node, src: &str, depth: u8) -> bool {
     let args = args_of(call);
     match name {
         // String.format(fmt, args...) / String.format(locale, fmt, args...)
-        "format" if receiver.is_some_and(|r| simple_name(text(r, src)) == "String") => {
-            args.iter().skip(1).any(|a| nonconstant(*a, src, depth + 1))
-        }
-        "formatted" => args.iter().any(|a| nonconstant(*a, src, depth + 1)),
+        "format" if receiver.is_some_and(|r| simple_name(text(r, src)) == "String") => args
+            .iter()
+            .skip(1)
+            .any(|a| caller_supplied(*a, src, depth + 1)),
+        "formatted" => args.iter().any(|a| caller_supplied(*a, src, depth + 1)),
         "concat" => {
             receiver.is_some_and(|r| r.kind() == "string_literal" || built(r, src, depth + 1))
-                && (args.iter().any(|a| nonconstant(*a, src, depth + 1))
+                && (args.iter().any(|a| caller_supplied(*a, src, depth + 1))
                     || receiver.is_some_and(|r| built(r, src, depth + 1)))
         }
         "toString" => receiver.is_some_and(|r| builder_is_dynamic(r, src, depth + 1)),
@@ -89,7 +113,7 @@ fn builder_is_dynamic(expr: Node, src: &str, depth: u8) -> bool {
             }
             args_of(expr)
                 .iter()
-                .any(|a| nonconstant(*a, src, depth + 1))
+                .any(|a| caller_supplied(*a, src, depth + 1))
                 || expr
                     .child_by_field_name("object")
                     .is_some_and(|o| builder_is_dynamic(o, src, depth))
@@ -98,7 +122,7 @@ fn builder_is_dynamic(expr: Node, src: &str, depth: u8) -> bool {
             is_builder_type(expr, src)
                 && args_of(expr)
                     .iter()
-                    .any(|a| nonconstant(*a, src, depth + 1))
+                    .any(|a| caller_supplied(*a, src, depth + 1))
         }
         "identifier" => local_is_built(expr, src, depth),
         _ => false,
@@ -126,11 +150,11 @@ fn local_is_built(ident: Node, src: &str, depth: u8) -> bool {
         }
         Definition::Assign(value) => built(*value, src, depth + 1),
         Definition::AddAssign(value) => {
-            nonconstant(*value, src, depth + 1) || built(*value, src, depth + 1)
+            caller_supplied(*value, src, depth + 1) || built(*value, src, depth + 1)
         }
         Definition::Append(call) => args_of(*call)
             .iter()
-            .any(|a| nonconstant(*a, src, depth + 1)),
+            .any(|a| caller_supplied(*a, src, depth + 1)),
     })
 }
 
@@ -203,6 +227,143 @@ fn chain_root(call: Node) -> Option<Node> {
         object = object.child_by_field_name("object")?;
     }
     Some(object)
+}
+
+/// True when `expr` carries text the caller of the enclosing method supplied:
+/// a `String` (or other non-numeric) parameter, a local derived from one, or a
+/// call or field read on one. Literals, constants, values of types that cannot
+/// carry SQL syntax, fields of `this`, and values read from a servlet request
+/// in this method are not: request input that reaches a query in the same
+/// method is the taint rule's case (`java/taint-sql-injection`), which follows
+/// the flow and sees sanitizers and constant replacements this rule cannot.
+fn caller_supplied(expr: Node, src: &str, depth: u8) -> bool {
+    if depth > MAX_DEPTH || is_literal(expr) {
+        return false;
+    }
+    match expr.kind() {
+        "parenthesized_expression" => expr
+            .named_child(0)
+            .is_some_and(|inner| caller_supplied(inner, src, depth)),
+        "ternary_expression" => ["consequence", "alternative"].iter().any(|field| {
+            expr.child_by_field_name(field)
+                .is_some_and(|branch| caller_supplied(branch, src, depth))
+        }),
+        // `+` may concatenate strings; every other binary operator yields a
+        // number or a boolean.
+        "binary_expression" => {
+            is_plus(expr, src)
+                && plus_operands(expr, src)
+                    .iter()
+                    .any(|o| caller_supplied(*o, src, depth + 1))
+        }
+        "cast_expression" => {
+            !expr
+                .child_by_field_name("type")
+                .is_some_and(|t| is_injection_safe_type(text(t, src)))
+                && expr
+                    .child_by_field_name("value")
+                    .is_some_and(|v| caller_supplied(v, src, depth))
+        }
+        "identifier" => {
+            let name = text(expr, src);
+            if is_constant_name(name)
+                || declared_type_at(expr, name, src).is_some_and(|t| is_injection_safe_type(&t))
+            {
+                return false;
+            }
+            if let Some(defs) = local_definitions(expr, src) {
+                return defs.iter().any(|def| match def {
+                    Definition::Init(v) | Definition::Assign(v) | Definition::AddAssign(v) => {
+                        caller_supplied(*v, src, depth + 1)
+                    }
+                    Definition::Append(call) => args_of(*call)
+                        .iter()
+                        .any(|a| caller_supplied(*a, src, depth + 1)),
+                });
+            }
+            parameter_type(expr, name, src).is_some_and(|ty| !is_request_type(&ty))
+        }
+        "field_access" => expr
+            .child_by_field_name("object")
+            .is_some_and(|o| o.kind() != "this" && caller_supplied(o, src, depth + 1)),
+        "array_access" => expr
+            .child_by_field_name("array")
+            .is_some_and(|a| caller_supplied(a, src, depth + 1)),
+        "method_invocation" => {
+            let name = expr
+                .child_by_field_name("name")
+                .map(|n| text(n, src))
+                .unwrap_or_default();
+            if matches!(
+                name,
+                "length"
+                    | "size"
+                    | "ordinal"
+                    | "hashCode"
+                    | "intValue"
+                    | "longValue"
+                    | "parseInt"
+                    | "parseLong"
+                    | "count"
+            ) {
+                return false;
+            }
+            match expr.child_by_field_name("object") {
+                // `name.trim()`, `form.getName()`: text derived from the receiver.
+                Some(r) if !is_class_name(r, src) => caller_supplied(r, src, depth + 1),
+                // `String.valueOf(x)`, `String.join(",", xs)`, `helper(x)`.
+                _ => args_of(expr)
+                    .iter()
+                    .any(|a| caller_supplied(*a, src, depth + 1)),
+            }
+        }
+        _ => false,
+    }
+}
+
+/// The declared type of `name` when it is a formal parameter of the method,
+/// constructor or lambda enclosing `at`.
+fn parameter_type(at: Node, name: &str, src: &str) -> Option<String> {
+    let scope = enclosing_scope(at);
+    let params = scope.child_by_field_name("parameters")?;
+    let mut cursor = params.walk();
+    let found = params.named_children(&mut cursor).find(|p| {
+        matches!(p.kind(), "formal_parameter" | "spread_parameter")
+            && p.child_by_field_name("name")
+                .is_some_and(|n| text(n, src) == name)
+    })?;
+    Some(
+        found
+            .child_by_field_name("type")
+            .map(|t| text(t, src).to_string())
+            .unwrap_or_default(),
+    )
+}
+
+/// Servlet and Spring web objects: their values are request input, which the
+/// taint rule follows.
+fn is_request_type(ty: &str) -> bool {
+    matches!(
+        simple_name(ty),
+        "HttpServletRequest"
+            | "ServletRequest"
+            | "HttpServletResponse"
+            | "ServletResponse"
+            | "HttpSession"
+            | "Cookie"
+            | "WebRequest"
+            | "NativeWebRequest"
+    )
+}
+
+fn is_class_name(node: Node, src: &str) -> bool {
+    matches!(
+        node.kind(),
+        "identifier" | "scoped_identifier" | "field_access"
+    ) && simple_name(text(node, src))
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_uppercase())
 }
 
 /// True when `expr` may evaluate to text an attacker controls: anything but a

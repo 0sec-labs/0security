@@ -1964,6 +1964,26 @@ mod precision_tests {
     }
 
     #[test]
+    fn sql_built_from_request_reads_is_left_to_taint() {
+        // Request input folded into a local in the same method is the taint
+        // rule's case (it sees constant replacement); a parameter is not.
+        let src = r#"class C {
+            void a(javax.servlet.http.HttpServletRequest request, java.sql.Statement s) throws Exception {
+                String bar = request.getParameter("x");
+                String sql = "SELECT * FROM t WHERE a = '" + bar + "'";
+                s.executeQuery(sql);
+            }
+            void b(String name, java.sql.Statement s) throws Exception {
+                String sql = "SELECT * FROM t WHERE a = '" + name + "'";
+                s.executeQuery(sql);
+            }
+        }"#;
+        let findings = run(&NoSqlInjection, src);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].line, 9);
+    }
+
+    #[test]
     fn non_jdbc_execute_is_not_flagged() {
         let src = r#"class C extends B { void f(java.util.concurrent.Executor executor, String p) {
             executor.execute("job-" + p);
