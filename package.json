@@ -60,7 +60,6 @@
     "test:install-e2e": "bash scripts/install-e2e.sh",
     "test:docs-pointers": "node --test scripts/docs-code-pointers.test.mjs",
     "test:dashboard": "node --test scripts/dashboard-*.test.mjs",
-    "test:qualification-directories": "node --test scripts/qualification-directories.test.mjs",
     "test:workbench-image": "node --test scripts/build-workbench-image.test.mjs",
     "test:runtime-lock": "node --test scripts/runtime-lock.test.mjs",
     "test:dev-engine": "node --test scripts/build-dev-engine.test.mjs scripts/dev-web.test.mjs",
