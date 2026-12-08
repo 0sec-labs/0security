@@ -18,5 +18,7 @@ export * from "./eval/index.js";
 export * from "./brain/next-move.js";
 export { hostedServiceMessage, strategyHostedNote } from "./hosted.js";
 export * from "./config/index.js";
+export { GENERATED_LABEL, GENERATION_CACHE_SCHEMA, GENERATION_PROMPT_VERSION, GENERATOR_SYSTEM_PROMPT, cacheKey as generationCacheKey, emptyCache as emptyGenerationCache, expandTest as expandGeneratedTest, generateVariants, generatedBy, parseCache as parseGenerationCache, serializeCache as serializeGenerationCache, type GenerationCache, type GenerationInput, type GenerationOutcome, type GenerationResult, type GenerationStats } from "./generation/index.js";
 export * from "./report/index.js";
 export * from "./prompt-eval/index.js";
+export * from "./history/index.js";

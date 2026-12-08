@@ -2,6 +2,7 @@ import { UsageError } from "../commands/output.js";
 import { bitbucketNativeRefusal } from "../enterprise-bridge.js";
 import { GitHubHost } from "./github.js";
 import { BitbucketHost } from "./bitbucket.js";
+import { bitbucketCloudPortAllowed, isBitbucketCloudOrigin } from "./bitbucket-cloud-origin.js";
 import { type Host, type HostOptions } from "./index.js";
 
 export interface FixHostOptions extends HostOptions { bitbucketUrl?: string; env?: NodeJS.ProcessEnv; fetch?: typeof fetch }
@@ -31,7 +32,7 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
     }
     return options.git!(args);
   };
-  const wanted = options.host ?? (url.hostname === "bitbucket.org" ? "bitbucket-cloud" : url.hostname === "github.com" ? "github" : "bitbucket-dc");
+  const wanted = options.host ?? (isBitbucketCloudOrigin(url) ? "bitbucket-cloud" : url.hostname === "github.com" ? "github" : "bitbucket-dc");
   if (wanted === "github") {
     if (url.hostname !== "github.com") throw new UsageError("--host github does not match origin.");
     const repository = url.pathname.replace(/^\//, "").replace(/\.git$/, "");
@@ -43,7 +44,7 @@ export async function selectFixHost(options: FixHostOptions): Promise<Host> {
   const base = options.bitbucketUrl ?? env.BITBUCKET_URL;
   let repository: string;
   if (wanted === "bitbucket-cloud") {
-    if (url.hostname !== "bitbucket.org") throw new UsageError("Bitbucket Cloud does not match origin.");
+    if (!isBitbucketCloudOrigin(url) || !bitbucketCloudPortAllowed(url)) throw new UsageError("Bitbucket Cloud does not match origin.");
     repository = url.pathname.replace(/^\//, "");
   } else {
     if (!base) throw new UsageError("Set --bitbucket-url or BITBUCKET_URL for this Bitbucket Data Center origin.");

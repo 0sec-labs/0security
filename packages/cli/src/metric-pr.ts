@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { bitbucketCloudPortAllowed, isBitbucketCloudOrigin } from "./host/bitbucket-cloud-origin.js";
 
 /** Actual host PR identity only. No credentials, query, fragment, local paths or arbitrary web links. */
 export function metricPullRequest(value: unknown): { pullRequestUrl: string; repositoryId: string } | undefined {
@@ -26,10 +27,14 @@ export function metricRepositoryFromOrigin(origin: string, bitbucketUrl?: string
     const ssh = /^(?:[^@/:]+@)?([^/:]+):(.+)$/.exec(origin);
     const url = new URL(origin.includes("://") ? origin : ssh ? `ssh://${ssh[1]}/${ssh[2]}` : origin);
     if (!["https:", "http:", "ssh:"].includes(url.protocol)) return undefined;
-    if (["github.com", "bitbucket.org"].includes(url.hostname) && (url.protocol === "http:" || (url.port && !(url.protocol === "ssh:" && url.port === "22")))) return undefined;
+    const cloud = isBitbucketCloudOrigin(url);
+    if (url.hostname === "github.com" && (url.protocol === "http:" || (url.port && !(url.protocol === "ssh:" && url.port === "22")))) return undefined;
+    if (cloud && (url.protocol === "http:" || !bitbucketCloudPortAllowed(url))) return undefined;
     if (url.password || (url.protocol !== "ssh:" && url.username) || url.search || url.hash) return undefined;
     const path = url.pathname.replace(/\.git$/, "");
-    if (url.hostname === "github.com" || url.hostname === "bitbucket.org") return metricPullRequest(`https://${url.hostname}${path}/${url.hostname === "github.com" ? "pull" : "pull-requests"}/1`)?.repositoryId;
+    if (url.hostname === "github.com") return metricPullRequest(`https://github.com${path}/pull/1`)?.repositoryId;
+    // Every Cloud clone host (bitbucket.org, ssh.bitbucket.org, altssh.bitbucket.org) is the same repository on bitbucket.org.
+    if (cloud) return metricPullRequest(`https://bitbucket.org${path}/pull-requests/1`)?.repositoryId;
     if (!bitbucketUrl) return undefined;
     const base = new URL(bitbucketUrl);
     if (base.username || base.password || base.search || base.hash) return undefined;

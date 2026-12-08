@@ -7,10 +7,17 @@
 # Recipe: docs/src/content/docs/enterprise-demo-flow.md
 #
 # Usage:
-#   bash scripts/demo/enterprise-flow.sh [--keep] [--workdir DIR]
+#   bash scripts/demo/enterprise-flow.sh [--released [--version X.Y.Z]] [--keep] [--workdir DIR]
+#
+# Two ways to get the binaries, no key or account in either:
+#   source build (default)  build the CLI (pnpm) and the scanner (cargo) from this checkout
+#   --released              install a published release into the work folder with install.sh, which checks the
+#                           release's SHA-256 checksums (and the signature or attestation when cosign or gh is
+#                           available); needs only git, node, python3, curl. --version pins a release, default latest.
+#   ZEROSEC_BIN and FOXGUARD_BIN both set also skip every build and run those binaries (same as --released).
 #
 # Environment:
-#   ZEROSEC_BIN      a CLI to run instead of building this checkout (the released 0.45.0 lacks `findings rollup --since` and `findings upload`)
+#   ZEROSEC_BIN      a CLI to run instead of building this checkout (needs `findings rollup --since` and `findings upload`; v0.48.1 has both)
 #   FOXGUARD_BIN     a built scanner (default: build packages/foxguard with scripts/build-foxguard.sh)
 #   PYTHON           python3 with the jsonschema package, for the SARIF schema check (default: python3)
 #   DEMO_REPO_URL, DEMO_BASE_SHA, DEMO_HEAD_SHA   override the pinned project and the two commits
@@ -27,10 +34,14 @@ python="${PYTHON:-python3}"
 
 keep=0
 work=""
+released=0
+release_version=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) keep=1 ;;
     --workdir) shift; work="${1:?--workdir needs a folder}" ;;
+    --released) released=1 ;;
+    --version) shift; release_version="${1:?--version needs X.Y.Z}"; released=1 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
@@ -42,6 +53,9 @@ done_step() { printf '   ok (%ds): %s\n' "$((SECONDS - step_start))" "$1"; }
 die() { printf '\nFAILED at step %d: %s\n' "$step_no" "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but not on PATH"; }
 json() { node -e "const d=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));const v=($2);console.log(typeof v==='string'?v:JSON.stringify(v))" "$1"; }
+
+case "$release_version" in ""|[0-9]*.[0-9]*.[0-9]*) ;; *) echo "--version must look like X.Y.Z" >&2; exit 2 ;; esac
+if [ -n "${ZEROSEC_BIN:-}" ] && [ -n "${FOXGUARD_BIN:-}" ]; then released=1; fi
 
 if [ -z "$work" ]; then work="$(mktemp -d "${TMPDIR:-/tmp}/0-enterprise-demo.XXXXXX")"; else mkdir -p "$work"; [ -z "$(ls -A "$work")" ] || { echo "--workdir must be empty" >&2; exit 2; }; fi
 work="$(cd "$work" && pwd)"
@@ -59,13 +73,24 @@ need git; need node; need "$python"
 "$python" -I -c "import jsonschema" 2>/dev/null || die "$python needs the jsonschema package (pip install jsonschema)"
 
 # ---------------------------------------------------------------- 1
-step "Build the in-repo CLI and scanner" "both come from this checkout: the CLI from packages/cli and the scanner Foxguard from packages/foxguard"
+if [ "$released" -eq 1 ]; then
+  step "Install or locate the released CLI and scanner" "the binaries are a published release (checksum-verified by install.sh), not a source build"
+else
+  step "Build the in-repo CLI and scanner" "both come from this checkout: the CLI from packages/cli and the scanner Foxguard from packages/foxguard"
+fi
+if [ "$released" -eq 1 ] && { [ -z "${ZEROSEC_BIN:-}" ] || [ -z "${FOXGUARD_BIN:-}" ]; }; then
+  need curl
+  if [ -n "$release_version" ]; then base_url="https://github.com/0sec-labs/0security/releases/download/v$release_version"; else base_url="https://github.com/0sec-labs/0security/releases/latest/download"; fi
+  RELEASE_BASE_URL="$base_url" INSTALL_DIR="$work/bin" sh "$root/install.sh" >"$out/install.log" 2>&1 || { tail -20 "$out/install.log" >&2; die "installing the release from $base_url failed"; }
+  : "${ZEROSEC_BIN:=$work/bin/0security}"
+  : "${FOXGUARD_BIN:=$work/bin/foxguard}"
+fi
 if [ -n "${ZEROSEC_BIN:-}" ]; then cli=("$ZEROSEC_BIN"); else
   need pnpm
   (cd "$root" && pnpm install --frozen-lockfile && pnpm --filter '@0/cli...' build) >"$out/build-cli.log" 2>&1 || { tail -20 "$out/build-cli.log" >&2; die "building the CLI failed"; }
   cli=(node "$root/packages/cli/dist/index.js")
 fi
-"${cli[@]}" findings --help 2>&1 | grep -q "rollup" || die "this CLI has no 'findings rollup'; use a build of this checkout"
+"${cli[@]}" findings --help 2>&1 | grep -q "rollup" || die "this CLI has no 'findings rollup'; use a current release or a build of this checkout"
 if [ -n "${FOXGUARD_BIN:-}" ]; then fox="$FOXGUARD_BIN"; else
   INSTALL_DIR="$work/bin" bash "$root/scripts/build-foxguard.sh" >"$out/build-foxguard.log" 2>&1 || { tail -20 "$out/build-foxguard.log" >&2; die "scripts/build-foxguard.sh failed"; }
   fox="$work/bin/foxguard"
@@ -75,7 +100,7 @@ export ZERO_FOXGUARD_PATH="$fox"
 done_step "$("${cli[@]}" --version) with $("$fox" --version 2>&1 | head -1)"
 
 # From here on the run uses a throwaway HOME, so no earlier findings, config or credentials can leak into it.
-# (The builds above run first, with the real HOME, because pnpm and cargo need their caches.)
+# (The install or build above runs first, with the real HOME, because pnpm and cargo need their caches.)
 export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
 unset OPENAI_API_KEY ANTHROPIC_API_KEY BITBUCKET_TOKEN AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN

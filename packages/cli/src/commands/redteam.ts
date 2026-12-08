@@ -13,9 +13,11 @@ import { parseHeaders } from "./probe.js";
 import { formatProviders, providerRows } from "./redteam-providers.js";
 import { registerRedteamAttackCommand } from "./redteam-attack.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
+import { registerRedteamHistoryCommands } from "./redteam-history.js";
 import { registerRedteamReportCommands } from "./redteam-report.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
 import { registerRedteamEvalsCommand } from "./redteam-evals.js";
+import { registerRedteamServeCommand } from "./redteam-serve.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -326,4 +328,6 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
   registerRedteamReportCommands(redteam);
+  registerRedteamHistoryCommands(redteam);
+  registerRedteamServeCommand(redteam);
 }

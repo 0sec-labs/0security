@@ -145,3 +145,51 @@ test("bumping to the first release with the move rewrites version and path toget
   writeFileSync(page, doc(firstVersion, "ci/scripts/x.sh"));
   assert.match(findStaleDigests(root)[0], new RegExp(`at v${firstVersion.replaceAll(".", "\\.")} the file is deploy/ci/scripts/x\\.sh`));
 });
+
+// #1060: every pin the release prep used to fix by hand is covered by the bump and fails `--check` when it lags.
+const handPins = {
+  "deploy/ci/jenkins-library/Jenkinsfile": "          repo: 'PROJECT/repo', bitbucketUrl: 'https://bitbucket.example.com', version: '0.36.0'\n",
+  "deploy/ci/packaging/README.md": "sh deploy/ci/packaging/package-jenkins-library.sh /tmp/0security-jenkins-0.36.0\n",
+  "docs/src/content/docs/ci.md": "      - uses: 0sec-labs/0security@v0.36.0\n        id: scan\n        with:\n          version: 0.36.0\n          fail-on: high\n"
+    + "            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.36.0 bash\n| `version` | required | Release to install, for example `0.36.0`. |\n",
+  "docs/src/content/docs/self-hosted-trial.md": "git clone --depth 1 --branch v0.36.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose\n- `ZERO_IMAGE_TAG=v0.36.0`, to match the checkout.\nsome batches failed on v0.35.0.\n",
+  "docs/src/content/docs/server-mode.md": "Tags: `latest`, `edge` (nightly, newest green main), `v0.36.0`, `0.36` (latest 0.36.x), `<sha>`.\n",
+  "deploy/helm/zero/Chart.yaml": "version: 0.1.0\nappVersion: \"0.36.0\"\n",
+  "package.json": "{\n  \"name\": \"x\",\n  \"version\": \"0.36.0\",\n  \"engines\": { \"node\": \"1.2.3\" }\n}\n",
+};
+
+test("pins that were fixed by hand are rewritten by the bump, and --check fails on each while they lag", () => {
+  const root = fixture("0.37.0", "x\n");
+  for (const [file, text] of Object.entries(handPins)) {
+    mkdirSync(join(root, file, ".."), { recursive: true });
+    writeFileSync(join(root, file), text);
+  }
+  const stale = findStale(root, "0.37.0");
+  for (const file of Object.keys(handPins)) assert.ok(stale.some((line) => line.startsWith(`${file}:`)), `${file} must fail --check while it lags`);
+  assert.ok(stale.some((line) => /ci\.md:4: version: 0\.36\.0$/.test(line)), "the bare version: input is reported on its own line");
+  bump(root, "0.37.0");
+  assert.deepEqual(findStale(root, "0.37.0"), []);
+  const read = (file) => readFileSync(join(root, file), "utf8");
+  assert.equal(read("deploy/ci/jenkins-library/Jenkinsfile"), handPins["deploy/ci/jenkins-library/Jenkinsfile"].replace("0.36.0", "0.37.0"));
+  assert.equal(read("docs/src/content/docs/ci.md"), handPins["docs/src/content/docs/ci.md"].replaceAll("0.36.0", "0.37.0"));
+  assert.equal(read("docs/src/content/docs/self-hosted-trial.md"), handPins["docs/src/content/docs/self-hosted-trial.md"].replaceAll("0.36.0", "0.37.0"), "a historical mention (v0.35.0) is not a pin");
+  assert.equal(read("docs/src/content/docs/server-mode.md"), "Tags: `latest`, `edge` (nightly, newest green main), `v0.37.0`, `0.37` (latest 0.37.x), `<sha>`.\n");
+  assert.equal(read("deploy/helm/zero/Chart.yaml"), "version: 0.1.0\nappVersion: \"0.37.0\"\n", "the chart version is not the app version");
+  assert.equal(read("package.json"), handPins["package.json"].replace("\"0.36.0\"", "\"0.37.0\""), "only the top-level version changes");
+});
+
+test("the ci init snapshot must match the Action pin, and pinAction rewrites it", () => {
+  const root = fixture("0.37.0", "x\n");
+  const vcs = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  mkdirSync(join(root, "packages/cli/src/commands/__tests__/__snapshots__"), { recursive: true });
+  const pin = join(root, "packages/cli/src/commands/ci-init-pin.ts");
+  const snap = join(root, "packages/cli/src/commands/__tests__/__snapshots__/ci-init.test.ts.snap");
+  writeFileSync(pin, `export const ACTION_PIN = {\n  version: "0.36.0",\n  sha: "${"a".repeat(40)}",\n} as const;\n`);
+  writeFileSync(snap, `- uses: actions/checkout@${"c".repeat(40)} # v7.0.1\n- uses: 0sec-labs/0security@${"a".repeat(40)} # v0.35.0\n  with:\n    version: 0.35.0 # the CLI release; keep it equal to the action release above\n`);
+  vcs("init", "-q"); vcs("add", "."); vcs("commit", "-q", "-m", "one"); vcs("tag", "-a", "v0.36.0", "-m", "v0.36.0");
+  const tagged = vcs("rev-parse", "v0.36.0^{}");
+  assert.ok(findStaleActionPin(root).some((line) => /ci-init\.test\.ts\.snap: does not match the ci init pin/.test(line)));
+  pinAction(root, "0.36.0");
+  assert.equal(readFileSync(snap, "utf8"), `- uses: actions/checkout@${"c".repeat(40)} # v7.0.1\n- uses: 0sec-labs/0security@${tagged} # v0.36.0\n  with:\n    version: 0.36.0 # the CLI release; keep it equal to the action release above\n`);
+  assert.deepEqual(findStaleActionPin(root), []);
+});

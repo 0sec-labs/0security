@@ -26,6 +26,11 @@ describe("actual PR metrics association", () => {
     expect(metricRepositoryFromOrigin("https://github.com:8443/o/r.git")).toBeUndefined();
     expect(metricRepositoryFromOrigin("git@github.com:o/r.git")).toBe(metricPullRequest(url)!.repositoryId);
     expect(metricRepositoryFromOrigin("https://bitbucket.org/o/r.git")).toBe(metricPullRequest("https://bitbucket.org/o/r/pull-requests/1")!.repositoryId);
+    const cloud = metricPullRequest("https://bitbucket.org/o/r/pull-requests/1")!.repositoryId;
+    for (const origin of ["git@bitbucket.org:o/r.git", "git@ssh.bitbucket.org:o/r.git", "ssh://git@ssh.bitbucket.org/o/r.git", "ssh://git@altssh.bitbucket.org:443/o/r.git"]) expect(metricRepositoryFromOrigin(origin)).toBe(cloud);
+    expect(metricRepositoryFromOrigin("ssh://git@ssh.bitbucket.org:2222/o/r.git")).toBeUndefined();
+    expect(metricRepositoryFromOrigin("ssh://git@altssh.bitbucket.org/o/r.git")).toBeUndefined();
+    expect(metricRepositoryFromOrigin("http://bitbucket.org/o/r.git")).toBeUndefined();
     expect(metricRepositoryFromOrigin("ssh://git@bb.example:7999/KEY/repo.git", "https://bb.example/context")).toBe(metricPullRequest("https://bb.example/context/projects/KEY/repos/repo/pull-requests/1")!.repositoryId);
   });
   it("stores observations separately without rewriting immutable usage or keeping checkout paths", async () => {
