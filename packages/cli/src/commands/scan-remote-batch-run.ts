@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { loadContextFiles } from "../scan-steering.js";
+import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { z } from "zod";
 import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
@@ -7,7 +10,7 @@ import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
-import { REMOTE_PREPASS_CAPABILITY } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY } from "./scan-remote-source.js";
 import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
 import { UsageError } from "./output.js";
 
@@ -21,8 +24,8 @@ export async function runRemoteWorkspaceBatches(input: {
   const { target, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
   const forced = options.batches === "on" || options.resume !== undefined;
-  const plain = options.skill === "scan" && !options.diff && !options.onlyFiles && !options.context?.length
-    && !options.policy?.length && !options.orgPolicy?.length && !options.repoContext;
+  const plain = options.skill === "scan" && !options.diff && !options.onlyFiles
+    && !options.policy?.length && !options.orgPolicy?.length;
   if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)) {
     if (forced) throw new UsageError("The selected engine or scan settings do not support remote-only batches.");
     return false;
@@ -37,6 +40,12 @@ export async function runRemoteWorkspaceBatches(input: {
       || !await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY))) {
     throw new UsageError("The selected engine lacks bounded batch prepass support. Update the engine or pass --prepass off.");
   }
+  const context = boundedSteeringContext(loadContextFiles(options.context ?? []));
+  if ((context.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY))
+      || (options.repoContext && (!await client.supportsCapability?.(REPOSITORY_CONTEXT_CAPABILITY)
+        || !await client.supportsCapability?.(ATTACHED_BATCH_CAP_CAPABILITY)))) {
+    throw new UsageError("Update the selected engine to use context with remote-only batches.");
+  }
   const engine = await client.attachedEngineId?.();
   if (!engine) throw new UsageError("The engine did not provide a stable identity for the batch ledger.");
   const units = plan.batches.flatMap(batch => batch.units.map(unit => ({ ...unit, batch: batch.index })));
@@ -49,12 +58,15 @@ export async function runRemoteWorkspaceBatches(input: {
   const ledger = (deps.openLedger ?? (path => new CoverageLedger(path)))(options.dbPath);
   let tail: string[] = [];
   try {
-    const key = `remote-batches:${engine}`;
+    const contextKey = context.length || options.repoContext
+      ? createHash("sha256").update(JSON.stringify([context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
+      : undefined;
+    const key = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
     if (options.resume !== undefined && (!old || old.folder !== target || old.attachedSelectionKey !== key || old.gitHead !== plan.head || old.executionMode !== "pinned-source")) {
-      throw new UsageError("Resume requires the original engine, workspace, and pinned commit.");
+      throw new UsageError("Resume requires the original engine, workspace, pinned commit, and context.");
     }
     const scan = old ?? ledger.createScan({ folder: target, label: target, gitHead: plan.head,
       attachedSelectionKey: key, batchSize, budgetUsd: budget, executionMode: "pinned-source" }, units);
@@ -62,7 +74,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
     const ctx: PassContext = {
       remoteOnly: true, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined }, extras: {},
-      steering: { context: [], policies: [] }, openClient: async () => client, budget, total: 1,
+      steering: { context, policies: [] }, openClient: async () => client, budget, total: 1,
       deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, interrupt,
       scopeFiles: [...new Set(ledger.units(scan.id).flatMap(unit => unit.files ?? [unit.path]))],
     };

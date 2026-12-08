@@ -412,7 +412,7 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("uses repository context from the selected commit and honors the overview switch", async () => {
+  it.each(["workspace", "batch"] as const)("uses committed repository context and honors the overview switch for %s", async mode => {
     const { managed, fetch, workspacePath, git } = fixture();
     const directory = join(workspacePath, ".0");
     mkdirSync(directory);
@@ -429,18 +429,20 @@ describe("durable server-owned bounded source review", () => {
     git("restore", ".0/threat-model.md");
     const host = jobHost();
     host.options.sourceReviewWorkspace = workspacePath;
-    const request = { version: 1, remoteWorkspace: true, repositoryContext: "threat-model" };
+    const request = { version: 1, ...(mode === "batch" ? { head, paths: ["review.ts"], remoteBatch: true } : { remoteWorkspace: true }),
+      repositoryContext: "threat-model", context: [{ name: "operator.md", text: "Operator access expectation." }] };
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
     expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head });
     await managed.turn;
     const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
     const input = JSON.stringify(body.input);
     expect(input).toContain("Committed access expectation");
+    expect(input).toContain("Operator access expectation.");
     expect(input).not.toMatch(/Uncommitted replacement|Committed overview note/);
     const done = consoleSourceReviewStatus(host, managed, { version: 1 });
     if (done.state !== "complete") throw new Error("Missing report");
     expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
-      sourceReview: { head, repositoryContext: "threat-model", contextFiles: ["threat-model.md"] },
+      sourceReview: { head, repositoryContext: "threat-model", contextFiles: ["operator.md", "threat-model.md"] },
     });
     await expect(startConsoleSourceReview(host, managed, { ...request, repositoryContext: "with-overview" }))
       .rejects.toMatchObject({ statusCode: 409 });

@@ -15,11 +15,13 @@ it("passes the actual shared-budget grant and requests an engine-side prepass", 
     throw new Error(`Unexpected request ${path}`);
   });
   const client = { request, supportsCapability: async () => true, attachedEngineId: async () => "fixture-engine", dispose() {} };
+  const context = [{ name: "operator.md", text: "Expected access policy." }];
   const ctx = {
-    openClient: async () => client, remoteOnly: true, options: { prepass: "auto" }, deadline: Date.now() + 5000,
+    steering: { context, policies: [] },
+    openClient: async () => client, remoteOnly: true, options: { prepass: "auto", repoContext: true, overview: false }, deadline: Date.now() + 5000,
     resolved: { folder: "/remote/repo", label: "repo" },
     deps: { now: () => new Date(), loadReport: async () => ({ scanStatus: "complete", findings: [],
-      sourceReview: { runner: "pi", head, files: 1, reviewed: 1, prepass: { tools: ["foxguard"], leads: 1 } } }) },
+      sourceReview: { runner: "pi", head, files: 1, reviewed: 1, repositoryContext: "threat-model", contextFiles: ["operator.md"], prepass: { tools: ["foxguard"], leads: 1 } } }) },
   } as unknown as PassContext;
   const beforeDispatch = vi.fn(() => 0.05);
   const result = await attachedBatchInference(ctx)({
@@ -28,10 +30,10 @@ it("passes the actual shared-budget grant and requests an engine-side prepass", 
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
-    version: 1, head, paths: ["app.ts"], remoteBatch: true, remotePrepass: true,
+    version: 1, head, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, repositoryContext: "threat-model",
   });
   expect(calls.find(([, path]) => path.endsWith("/start"))?.[2]).toEqual({
-    version: 1, head, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, inferenceCapUsd: 0.05,
+    version: 1, head, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, repositoryContext: "threat-model", inferenceCapUsd: 0.05,
   });
   expect(result).toMatchObject({ reviewed: ["app.ts"], costUsd: 0.02, prepass: { tools: ["foxguard"], leads: 1 } });
 });
