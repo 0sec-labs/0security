@@ -150,7 +150,7 @@ imply a hosted scan service.
 The exported monorepo's current workflow is
 [`../../../.github/workflows/0verse.yml`](../../../.github/workflows/0verse.yml).
 It runs on branch pushes that touch `packages/0verse`, weekly (dependency audits) and on demand, on a
-GitHub-hosted ubuntu-24.04 runner with Python 3.11 and `uv` 0.11.2. Fork PRs use the policy-only `public-pr.yml`. It syncs `--frozen --extra dev`, runs Ruff, strict mypy and
+GitHub-hosted ubuntu-24.04 runner with Python 3.11 and `uv` 0.11.2. Fork PRs run no workflow. The job syncs `--frozen --extra dev`, runs Ruff, strict mypy and
 pytest, then builds and smoke-installs the Python wheel. Heavy engines and
 privileged Windows execution are not part of that workflow.
 

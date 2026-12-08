@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { checkWorkflows } from "./check-workflow-triggers.mjs";
 
 const repo = new URL("..", import.meta.url);
-const real = Object.fromEntries(["main", "release", "docker-publish", "public-pr"].map((n) => [`${n}.yml`, readFileSync(new URL(`.github/workflows/${n}.yml`, repo), "utf8")]));
+const real = Object.fromEntries(["main", "release", "docker-publish"].map((n) => [`${n}.yml`, readFileSync(new URL(`.github/workflows/${n}.yml`, repo), "utf8")]));
 
 const good = {
   ...real,
@@ -73,4 +73,13 @@ test("moving tags cannot be pushed before the platform check, and release tags g
   assert.ok(checkWorkflows({ ...real, "docker-publish.yml": early }).some((e) => /only the staging manifest/.test(e)));
   const shared = w.replace(/group: 0-docker-publish-.*\n/, "group: 0-docker-publish-${{ github.ref }}\n");
   assert.ok(checkWorkflows({ ...real, "docker-publish.yml": shared }).some((e) => /concurrency group/.test(e)));
+});
+
+test("a pull_request_target workflow may not check out or run PR code", () => {
+  const ok = "on:\n  pull_request_target:\njobs:\n  a:\n    steps:\n      - run: echo hi\n";
+  assert.deepEqual(checkWorkflows({ ...real, "x.yml": ok }), []);
+  const checkout = ok + "      - uses: actions/checkout@" + "a".repeat(40) + "\n";
+  assert.ok(checkWorkflows({ ...real, "x.yml": checkout }).some((e) => /pull_request_target/.test(e)));
+  const head = ok.replace("echo hi", "echo ${{ github.event.pull_request.head.sha }}");
+  assert.ok(checkWorkflows({ ...real, "x.yml": head }).some((e) => /pull_request_target/.test(e)));
 });

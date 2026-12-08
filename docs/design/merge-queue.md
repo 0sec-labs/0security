@@ -15,8 +15,8 @@ on that, and merges only if it is green.
   `merge_group.base_sha`, so path gating still selects the right test groups for
   the merged result. Everything else (build, tests, docs build) is unchanged.
 - There is no `pull_request` trigger on Main. A PR branch is tested by the
-  `push` trigger at its own head, which is NOT the merge ref. Fork PRs only get
-  the policy-only lane in `public-pr.yml` and never execute code. The queue is
+  `push` trigger at its own head, which is NOT the merge ref. Fork PRs run no
+  workflow, so fork code never executes in Actions. The queue is
   therefore the only place the merged result is tested before it lands on `main`.
   (Adding `pull_request` would double every run and add nothing the queue does
   not already cover.)

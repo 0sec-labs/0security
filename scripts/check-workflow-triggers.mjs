@@ -8,6 +8,7 @@
 //  - docker-publish.yml publishes only after a successful Main on the tag commit and
 //    still refuses any image name other than ghcr.io/<owner>/0security.
 //  - Every image must use the engine name and publish from docker-publish.yml.
+//  - No pull_request_target workflow checks out or references PR head code.
 //  - Every third-party action is pinned by a full commit SHA.
 // Dependency-free: reads only the top-level `on:` block of each workflow.
 import { readFileSync, readdirSync } from "node:fs";
@@ -67,6 +68,11 @@ export function checkWorkflows(files) {
       const everyBranch = branches ? /["']?\*\*["']?/.test(branches.body) : !tags;
       if (everyBranch && !paths) errors.push(`${name}: push on every branch without a paths filter; add paths or restrict branches`);
     }
+  }
+  for (const [name, text] of Object.entries(files)) {
+    if (!child(onBlock(text), "pull_request_target", 2)) continue;
+    const code = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    if (/actions\/checkout|pull_request\.head|head_ref|head[._]sha/.test(code)) errors.push(`${name}: a pull_request_target workflow must not check out or reference PR head code`);
   }
   const publish = files["docker-publish.yml"];
   if (publish !== undefined) {

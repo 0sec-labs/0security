@@ -76,7 +76,6 @@ const publicRoots = [
   "scripts/smoke-cli.sh",
   "scripts/config/tsconfig.base.json",
   "scripts/config/vitest.workspace-aliases.ts",
-  ".github/workflows/public-pr.yml",
   ".github/workflows/main.yml",
   ".github/workflows/docker-publish.yml",
 ];

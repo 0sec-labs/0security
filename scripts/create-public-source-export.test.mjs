@@ -47,7 +47,6 @@ test("public source export contains build inputs and excludes private material",
       "deploy/docker/Dockerfile.workbench.dockerignore",
       "scripts/dist-package-lock.json",
       "scripts/runtime-lock.test.mjs",
-      ".github/workflows/public-pr.yml",
       "scripts/ci-runner-bootstrap.sh",
       ".github/workflows/main.yml",
       ".github/workflows/docker-publish.yml",
@@ -100,37 +99,7 @@ test("public source export contains build inputs and excludes private material",
       "public ignore rules must not preserve private release-planning paths",
     );
 
-    const publicPrWorkflow = await readFile(join(outputDir, ".github/workflows/public-pr.yml"), "utf8");
-    assert.match(
-      publicPrWorkflow,
-      /^\s*runs-on:\s+ubuntu-latest\s*$/m,
-      "untrusted public PRs must use an ephemeral hosted runner",
-    );
-    assert.doesNotMatch(
-      publicPrWorkflow,
-      /\bself-hosted\b/i,
-      "untrusted public PRs must not execute on persistent runners",
-    );
-    assert.doesNotMatch(
-      publicPrWorkflow,
-      /\bsecrets\./i,
-      "untrusted public PRs must not receive repository secrets",
-    );
-    assert.match(
-      publicPrWorkflow,
-      /^\s*pull_request_target:/m,
-      "public PR policy must be sourced from protected main",
-    );
-    assert.doesNotMatch(
-      publicPrWorkflow,
-      /^\s*pull_request:/m,
-      "fork-provided workflows must not execute contributor code",
-    );
-    assert.doesNotMatch(
-      publicPrWorkflow,
-      /actions\/checkout|pnpm (?:install|build|test)|node dist\/0\.js/,
-      "public PR policy must not check out or execute contributor code",
-    );
+    assert.equal(await exists(join(outputDir, ".github/workflows/public-pr.yml")), false, "the removed public-pr workflow must not be exported");
 
     const publishWorkflow = await readFile(join(outputDir, ".github/workflows/docker-publish.yml"), "utf8");
     const triggerBoundary = publishWorkflow.indexOf("\npermissions:");
