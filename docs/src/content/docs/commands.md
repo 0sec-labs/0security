@@ -3258,13 +3258,15 @@ Exit codes:
 
 #### findings verify
 
-Experimental: re-check findings with a fresh thread each and record a verdict next to them
+Experimental: re-check findings against source and record a verdict next to them
 
 ```text
 0security findings verify [options] [finding...]
 ```
 
-Verify re-checks findings the way a second reviewer would. Each finding gets its own thread, or with `--batch` a few findings of one file share one. The thread gets only the finding's title, location, category, description and claimed impact, never the scan that produced it. It follows the experimental `verify-finding` skill: it reads the code, traces the input from an entry point to the sink, looks for a control, and builds a concrete attack or says it cannot. It judges whether the code at the cited place is vulnerable, even when the finding named the wrong source or algorithm (then it answers true-positive and says what the correct one is). It answers true-positive, false-positive, fixed, uncertain or duplicate (a duplicate is only found inside a batch) with reasoning that cites `path:line`, an advisory severity, a confidence (high, medium, low) and a `claimMatchesCode` flag; a false-positive answer needs a control or reason quoted at `path:line`. The thread is told not to change files, use the network or run the code under review. That instruction is the only limit; the thread has the same tools as any other thread.
+Verify reviews the finding's claim against the cited source. For eligible code-only checks in a clean Git checkout, Pi reads the cited files at the committed revision and records that revision with the verdict. This path sends a bounded source snapshot and runs without tools. The console handles checks that need a wider source context.
+
+Verdicts include true-positive, false-positive, fixed, uncertain and, within a batch, duplicate. The verdict records reasoning with source citations, advisory severity, confidence and whether the claim matches the code. A false-positive verdict requires a control or reason cited at `path:line`.
 
 Pass the folder that was scanned with `--folder` (default: the current directory). A finding whose file is not in that folder is skipped with a reason. Name findings by id or id prefix, or select them with `--severity`, `--category` and `--tool`. Findings that are suppressed, fixed or marked false positive are skipped, and so are findings that already have a verdict unless you pass `--force`. `--limit` caps a run; the next run continues with the rest.
 
