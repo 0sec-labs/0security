@@ -23,7 +23,7 @@
           "value": 0
         },
         {
-          "title": "Low",
+          "title": "Low or info",
           "type": "NUMBER",
           "value": 2
         },
@@ -85,6 +85,10 @@
   },
   "requests": [
     {
+      "method": "DELETE",
+      "url": "https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security"
+    },
+    {
       "method": "PUT",
       "url": "https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/reports/0-security",
       "body": {
@@ -108,7 +112,7 @@
             "value": 0
           },
           {
-            "title": "Low",
+            "title": "Low or info",
             "type": "NUMBER",
             "value": 2
           },

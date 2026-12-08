@@ -2656,8 +2656,9 @@ Options:
                                (the scan goes on with the next batch); --timeout limits the whole
                                scan (default: "900")
   --concurrency <n>            Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY
-                               allows up to 16). With --target-url: Nuclei templates that run at
-                               once (1 to 25, default 5) (default: "1")
+                               allows up to 16). Default: 4 for a scan of more than 10 batches, else
+                               1. With --target-url: Nuclei templates that run at once (1 to 25,
+                               default 5)
   --serve-ledger               Own the coverage ledger for multi-worker batches
                                (claim/lease/result); workers never open the database
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
