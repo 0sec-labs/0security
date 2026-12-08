@@ -22,6 +22,7 @@ pub mod java_pathguard;
 pub mod java_primitives;
 pub mod java_scope;
 pub mod java_sink_args;
+pub(crate) mod java_sql_text;
 pub mod java_taint;
 #[cfg(test)]
 mod java_xxe_tests;

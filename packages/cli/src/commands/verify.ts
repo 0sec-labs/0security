@@ -16,7 +16,7 @@ import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptio
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
-import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
+import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
 import { finishWithError, UsageError } from "./output.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, type HuntResult, type VariantParent, type VariantStore } from "./variants.js";
 import { parseTargetsFile, renderLiveReport, runLiveVerification, selectTarget, LiveUsageError, type LiveCandidate, type LiveReport, type LiveRunOptions } from "../live-verify.js";
@@ -594,7 +594,7 @@ export function registerVerifyCommand(program: Command, deps: VerifyDeps = defau
     .option("--budget <usd>", "Total spend for this run in USD; no new thread starts once it is used", "2")
     .option("--per-finding <usd>", "Spend cap for one finding, in USD", "0.3")
     .option("--max-consecutive-failures <n>", "Stop after this many checks in a row that return no verdict", "3")
-    .option("--model <model>", `Model for the threads (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--model <model>", `Model for the threads (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--triage-model <model>", "Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run")
     .option("--timeout <seconds>", "Maximum seconds to wait for one thread", "600")
     .option("--no-variants", "Do not hunt for the same bug at other sites after a true-positive verdict")

@@ -47,10 +47,14 @@ export const features = {
    * fixed turn budget per attempt is the point.
    */
   get earlyStopRetry(): boolean { return env("ZERO_FEATURE_EARLY_STOP", false); },
-  /** Detect A-A-A and A-B-A-B loop patterns, inject warning */
-  get loopDetection(): boolean { return env("ZERO_FEATURE_LOOP_DETECTION", true); },
-  /** Compress middle messages when the last model call's prompt exceeds the threshold (ZERO_COMPACTION_THRESHOLD, default 77k tokens) */
-  get contextCompaction(): boolean { return env("ZERO_FEATURE_CONTEXT_COMPACTION", true); },
+  /**
+   * Proactive compaction: compress middle messages when the last model call's
+   * prompt exceeds the token threshold (ZERO_COMPACTION_THRESHOLD, default 77k
+   * tokens). OFF by default; opt in with `ZERO_FEATURE_CONTEXT_COMPACTION=1`.
+   * The byte-based request preflight (the gateway's 192KB limit) and the
+   * provider context-overflow recovery are not gated by this flag and always run.
+   */
+  get contextCompaction(): boolean { return env("ZERO_FEATURE_CONTEXT_COMPACTION", false); },
   /**
    * Re-send the opaque, model-bound Responses output item array on the next
    * turn. Default ON; set to 0 only for matched retained-reasoning A/B runs.
@@ -348,30 +352,6 @@ export const features = {
   },
 
   /**
-   * Two-stage budget-warning injection in the agent loop (#408).
-   *
-   * Strix's `base_agent.py:186-211` injects a soft warning at 85% of the
-   * turn budget and a sharper warning at `maxTurns − 3` so the model gets
-   * a clean signal to call `done` (or `finding`+`done`) instead of
-   * being cut off mid-thought when the hard turn limit triggers. Each
-   * warning fires AT MOST ONCE per run; the small turn-state field
-   * `budgetWarningsFired` lives on the loop's local closure.
-   *
-   * Default ON per the issue acceptance criteria — the warnings are a
-   * single short user-message injection at two specific turn boundaries,
-   * and the win on long benchmarks (clean handoff instead of stray
-   * exploration on the last turn) is well-documented in Strix's
-   * implementation. Disable via ZERO_FEATURE_BUDGET_WARNINGS=0 for
-   * ablation. Implemented as a getter so the CLI `--features` flag —
-   * which sets the env var inside the command action AFTER this module
-   * is imported — is still honored at injection time (matches the
-   * wpFingerprint / preserveCriticalMessages pattern).
-   */
-  get budgetWarnings(): boolean {
-    return env("ZERO_FEATURE_BUDGET_WARNINGS", true);
-  },
-
-  /**
    * Per-file orchestration for the research and audit stages (#285).
    *
    * When enabled (default), the research and audit stages call the agent
@@ -470,21 +450,19 @@ export const features = {
    * (credential | token | path | endpoint | hash | cookie) populated from
    * `finding` evidence AND from evidence-bearing tool results
    * (http_request / crawl / submit_form / send_prompt / browser / read_file /
-   * bash). A compact "known footholds" block is re-injected into the agent's
-   * context each turn (re-rendered from structured state, so it survives
-   * compaction), and a `use_loot` tool lets the agent retrieve full artifact
-   * values on demand to replay them in follow-up requests. This is the cheap,
-   * deterministic approach — it
-   * stays inside the existing single agent loop, adds no new search layer.
+   * bash). A `use_loot` tool lets the agent retrieve full artifact values on
+   * demand to replay them in follow-up requests. The ledger is not re-injected
+   * into the context on a schedule. This is the cheap, deterministic approach:
+   * it stays inside the existing single agent loop, adds no new search layer.
    *
    * Default ON: it's purely additive (extra context awareness + one read-only
    * tool), matches the `preserveCriticalMessages` rationale — recovering a
    * credential in turn 12 that's needed in turn 38 is a large win on long-tail
-   * challenges — and the cost (a short, size-capped block per turn) is small.
+   * challenges — and the cost is small.
    * Disable via ZERO_FEATURE_LOOT_LEDGER=0 or `--no-loot-ledger` for
    * ablation. Implemented as a getter so the CLI `--features` flag (which sets
    * the env var inside the command action, AFTER this module has been
-   * imported) is honored at tool-dispatch / injection time — matches the
+   * imported) is honored at tool-dispatch time — matches the
    * wpFingerprint / preserveCriticalMessages pattern.
    */
   get lootLedger(): boolean {

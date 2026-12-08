@@ -214,7 +214,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--overwrite-sheet` | — | With --evaluation-sheet: replace the sheet files in a folder that already has files (other files are left alone) |
 | `--poc-image <image>` | — | Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman |
 | `--skill <id>` | `scan` | Skill that holds the scan method |
-| `--model <model>` | — | Model for the scan thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--model <model>` | — | Model for the scan thread (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--provider <id>` | — | Explicit model provider for this scan (its default model unless --model is given) |
 | `--fallback-model <model>` | — | Opt in: re-run the batches the model provider refused, once, on this model (provider:model, split at the first colon, or a bare model on the scan's provider). The provider needs credentials configured. Spends only the remaining --budget |
 | `--rerun-refused` | — | Opt in: re-run the refused batches, once, on the first entry of ZERO_LLM_FALLBACK, within the remaining --budget. Without this or --fallback-model, 0 never switches models |
@@ -226,7 +226,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 | `--coverage-rounds <n>` | `1` | After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to 5; 0 turns it off). Each round counts against --budget |
 | `--batch-ceiling <usd>` | — | The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency) |
 | `--batch-timeout <seconds>` | `900` | Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan |
-| `--concurrency <n>` | `1` | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
+| `--concurrency <n>` | — | Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY allows up to 16). Default: 4 for a scan of more than 10 batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5) |
 | `--serve-ledger` | — | Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database |
 | `--workers <n>` | — | In-process claim workers (1 to 16); implies --serve-ledger. Default without the flag: runBatches |
 | `--resume <scan>` | — | Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force |
@@ -559,7 +559,7 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--output <path>` | — | Where to write the threat model, relative to the folder, a .md file (default: .0/threat-model.md); for example THREAT_MODEL.md |
 | `--format <format>` | — | json prints the outcome as JSON |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
-| `--model <model>` | — | Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--model <model>` | — | Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |
@@ -2765,7 +2765,7 @@ A policy file inside the repository being fixed is not read unless you pass `--r
 | `--variant-budget <usd>` | `1` | Spend cap for each variant thread, in USD |
 | `--no-pr` | — | Commit on the fix branch but do not push or open a pull request |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
-| `--model <model>` | — | Model for the fix thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--model <model>` | — | Model for the fix thread (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for the fix |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
@@ -3003,7 +3003,7 @@ Exit codes:
 | `--max-consecutive-failures <n>` | `3` | Stop after this many failed fixes in a row |
 | `--max-failure-rate <fraction>` | `0.5` | Stop when the share of failed fixes is above this (after --min-attempts) |
 | `--min-attempts <n>` | `4` | Fixes to attempt before the failure share can stop the run |
-| `--model <model>` | — | Model for the fix threads (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--model <model>` | — | Model for the fix threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait for one fix |
 | `--retry` | — | Work again on findings that already have a fix branch or pull request |
 | `--dry-run` | — | List what would be attempted and skipped; change nothing |
@@ -3243,7 +3243,7 @@ Exit codes:
 | `--folder <dir>` | — | The folder that was scanned; the thread reads the code there (default: the current directory) |
 | `--rescan` | — | Check the variants already recorded for this finding and mark each fixed or still open; hunt for no new ones |
 | `--budget <usd>` | `1` | Spend cap for the thread, in USD |
-| `--model <model>` | — | Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--model <model>` | — | Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for the thread |
 | `--format <format>` | — | Output: text or json Choices: text, json. |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
@@ -3302,7 +3302,7 @@ Exit codes:
 | `--budget <usd>` | `2` | Total spend for this run in USD; no new thread starts once it is used |
 | `--per-finding <usd>` | `0.3` | Spend cap for one finding, in USD |
 | `--max-consecutive-failures <n>` | `3` | Stop after this many checks in a row that return no verdict |
-| `--model <model>` | — | Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
+| `--model <model>` | — | Model for the threads (default: gpt-6-luna with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set) |
 | `--triage-model <model>` | — | Optional small model tried first; unclear verdicts escalate to --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting; omit both to keep a single-model run |
 | `--timeout <seconds>` | `600` | Maximum seconds to wait for one thread |
 | `--no-variants` | — | Do not hunt for the same bug at other sites after a true-positive verdict |
@@ -3343,11 +3343,11 @@ Run the scan in a pull request check, then upload the result:
 0security findings upload scan.sarif
 ```
 
-The repository, commit and ref come from the clone (`GITHUB_SHA` and `GITHUB_REF` in Actions). The file is compressed, uploaded with `gh` and checked until GitHub has processed it; a refused file is reported with GitHub's reason. GitHub matches alerts by fingerprint, so an upload for a later commit updates them. `gh` needs permission to write security events (`security-events: write` in Actions).
+The repository, commit and ref come from the clone (`GITHUB_SHA` and `GITHUB_REF` in Actions). The file is compressed, uploaded with `gh` and checked until GitHub has processed it; a refused file is reported with GitHub's reason. GitHub matches alerts by fingerprint, so an upload for a later commit updates them. The SARIF of a scan that failed (run `status` `failed` or `interrupted`, or an invocation with `executionSuccessful: false`) is refused with exit 1, because GitHub would mark the open alerts it left out as fixed. `gh` needs permission to write security events (`security-events: write` in Actions).
 
 With `--to jira-cloud` or `--to jira-dc` one Jira issue is created for each open finding (options `--jira-project`, `--jira-issue-type`, `--jira-label`, `--url`, `--dry-run`; credentials in `JIRA_TOKEN`, plus `JIRA_EMAIL` for Cloud). Reruns create only new issues. See [Create Jira issues from findings](/ci/#create-jira-issues-from-findings).
 
-With `--to bitbucket-cloud` or `--to bitbucket-dc` the findings go to Bitbucket Code Insights instead. Upload the file from `0security scan --format json`, which carries the agent's verdict, rationale and fix guidance. With `BITBUCKET_TOKEN` set the report and its annotations are sent; without it the payload is printed. See [Bitbucket, Jenkins and Azure Pipelines](/ci/#bitbucket-jenkins-and-azure-pipelines).
+With `--to bitbucket-cloud` or `--to bitbucket-dc` the findings go to Bitbucket Code Insights instead. Upload the file from `0security scan --format json`, which carries the agent's verdict, rationale and fix guidance. With `BITBUCKET_TOKEN` set the report and its annotations are sent; without it the payload is printed. The report passes only when the scan completed and counts no finding. A scan whose `status` is `failed` or `interrupted` gets result `FAILED` (`FAIL` on Data Center) with details starting `Scan failed: <reason>`, and one that stopped before it reviewed everything (`partial`, `budget_exhausted`, `timed_out`, `ceiling_stop`) gets `FAILED` with `Scan incomplete (<status>)`, whatever it found. A scan skipped by its tier passes and says nothing was scanned. See [Bitbucket, Jenkins and Azure Pipelines](/ci/#bitbucket-jenkins-and-azure-pipelines).
 
 With `--to` set to an https URL, the findings go to your own shared findings server. Set `ZERO_FINDINGS_API_KEY` to a write key from `0security findings keys create <name> --scope write`. Name the repository with `--repo owner/name` (the clone's origin is used when you omit it) and a CI job or machine with `--source`. This needs an enterprise license on the server. See [Collect findings from many repositories](/server-mode/#collect-findings-from-many-repositories).
 

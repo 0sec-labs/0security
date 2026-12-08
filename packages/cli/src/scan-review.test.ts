@@ -64,6 +64,16 @@ describe("unopenedFiles", () => {
   const open = (...commands: string[]) => unopenedFiles(files, commands.map(command => `bash\t${JSON.stringify({ command })}`).join("\n"));
   const all = [...files].sort();
 
+  it("treats shell line continuations as whitespace in a multi-file loop", () => {
+    const loop = "for f in \\\n  server.js \\\n  routes/calc.js \\\r\n  routes/users.js \\\n  app/data/profile-dao.js ; do nl -ba \"$f\"; done";
+    expect(open(loop)).toEqual([]);
+  });
+
+  it("still reports a file the continued loop never names", () => {
+    const loop = "for f in \\\n  server.js \\\n  routes/calc.js ; do nl -ba \"$f\"; done";
+    expect(open(loop)).toEqual(["app/data/profile-dao.js", "routes/users.js"]);
+  });
+
   it.each([
     ["cat", "cat server.js", "server.js"],
     ["sed", "sed -n '1,80p' routes/calc.js", "routes/calc.js"],

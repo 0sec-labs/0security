@@ -21,8 +21,37 @@ describe("parseSarif", () => {
     ));
     expect(parsed.tools).toEqual(["CodeQL"]);
     expect(parsed.findings).toHaveLength(1);
-    expect(parsed.findings[0]).toMatchObject({ tool: "CodeQL", toolVersion: "2.20.1", ruleId: "js/sql-injection", title: "SQL injection", severity: "high", category: "sql-injection", path: "src/db.ts", startLine: 12, endLine: 14, snippet: "db.query(sql)", cwe: ["CWE-89"] });
+    expect(parsed.findings[0]).toMatchObject({ tool: "CodeQL", toolVersion: "2.20.1", ruleId: "js/sql-injection", title: "Query built from user input.", severity: "high", category: "sql-injection", path: "src/db.ts", startLine: 12, endLine: 14, snippet: "db.query(sql)", cwe: ["CWE-89"] });
     expect(parsed.findings[0]!.fingerprint).toMatch(/^sarif:[0-9a-f]{24}$/);
+  });
+
+  it("titles each result from its own message, not the text its rule took from the rule's first hit", () => {
+    const rule = { id: "java/taint-sql-injection", shortDescription: { text: "@RequestParam parameter 'username_login' reaches prepareStatement()" } };
+    const parsed = parseSarif(log([
+      { ruleId: rule.id, level: "error", message: { text: "@RequestParam parameter 'username_login' reaches prepareStatement()" }, locations: [at("Login.java", 40)] },
+      { ruleId: rule.id, level: "error", message: { text: "\n@RequestParam parameter 'baseCommand' reaches ProcessBuilder()\nsecond line" }, locations: [at("CommandTask.java", 55)] },
+      { ruleId: rule.id, level: "error", message: { text: "" }, locations: [at("Other.java", 7)] },
+      { ruleId: rule.id, level: "error", message: { text: "Pre-pass only. The long message." }, properties: { title: "Upload name reaches a file path" }, locations: [at("Upload.java", 43)] },
+    ], [rule]));
+    expect(parsed.findings.map(finding => finding.title)).toEqual([
+      "@RequestParam parameter 'username_login' reaches prepareStatement()",
+      "@RequestParam parameter 'baseCommand' reaches ProcessBuilder()",
+      // No message: the rule text is the fallback.
+      "@RequestParam parameter 'username_login' reaches prepareStatement()",
+      // A title the writer stored on the result (0's own SARIF) comes first.
+      "Upload name reaches a file path",
+    ]);
+  });
+
+  it("reads a severity named in the properties, so critical is not read back as high from the error level", () => {
+    const parsed = parseSarif(log([
+      { ruleId: "a", level: "error", message: { text: "named critical" }, properties: { severity: "critical" } },
+      { ruleId: "a", level: "error", message: { text: "scored over named" }, properties: { severity: "critical", "security-severity": "8.0" } },
+      { ruleId: "b", level: "note", message: { text: "named info" }, properties: { severity: "info" } },
+      { ruleId: "c", level: "error", message: { text: "rule named" } },
+      { ruleId: "d", level: "error", message: { text: "unknown name" }, properties: { severity: "urgent" } },
+    ], [{ id: "c", properties: { severity: "critical" } }]));
+    expect(parsed.findings.map(finding => finding.severity)).toEqual(["critical", "high", "info", "critical", "high"]);
   });
 
   it("gives the same fingerprint on a second run and a different one for another place", () => {
@@ -106,10 +135,10 @@ describe("parseSarif", () => {
         ],
       }],
     }));
-    expect(parsed.findings[0]).toMatchObject({ ruleId: "SEC-001", title: "Hardcoded Secret", severity: "critical", cwe: ["CWE-798"], path: "config.ts", startLine: 12 });
-    expect(parsed.findings[1]).toMatchObject({ ruleId: "SEC-002", title: "Weak Hash", severity: "medium", cwe: ["CWE-328"], path: "hash.ts", startLine: 4 });
-    expect(parsed.findings[2]).toMatchObject({ ruleId: "SEC-002", title: "Weak Hash", severity: "medium", cwe: ["CWE-328"] });
-    expect(parsed.findings[3]).toMatchObject({ ruleId: "SEC-002", title: "Weak Hash", severity: "medium", cwe: ["CWE-328"] });
+    expect(parsed.findings[0]).toMatchObject({ ruleId: "SEC-001", title: "Found secret", severity: "critical", cwe: ["CWE-798"], path: "config.ts", startLine: 12 });
+    expect(parsed.findings[1]).toMatchObject({ ruleId: "SEC-002", title: "Found md5", severity: "medium", cwe: ["CWE-328"], path: "hash.ts", startLine: 4 });
+    expect(parsed.findings[2]).toMatchObject({ ruleId: "SEC-002", title: "By rule.id", severity: "medium", cwe: ["CWE-328"] });
+    expect(parsed.findings[3]).toMatchObject({ ruleId: "SEC-002", title: "By legacy ruleIndex", severity: "medium", cwe: ["CWE-328"] });
   });
 
   it("ignores invalid or out-of-range rule indices without resolving an unrelated rule", () => {

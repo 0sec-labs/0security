@@ -47,7 +47,7 @@ export function bedrockSetupLines(input: BedrockSetupInput): string[] {
     "",
     `Credentials: ${sources.length ? sources.join("; ") : "none found in the environment (an EC2 instance role or ~/.aws files cannot be detected offline; run with --test to check)"}`,
     `Region:      ${region ?? "not set (falls back to us-east-1)"}`,
-    `Model:       ${model ?? "default global.anthropic.claude-sonnet-4-5-20250929-v1:0"}`,
+    `Model:       ${model ?? "default global.anthropic.claude-sonnet-5-5"}`,
     `Selected:    ${env.ZERO_SELECTED_PROVIDER === "bedrock" ? "yes (ZERO_SELECTED_PROVIDER=bedrock)" : "no, set ZERO_SELECTED_PROVIDER=bedrock (Bedrock is never picked from ambient AWS variables)"}`,
     "",
     "Configure:  0security models connect bedrock --region <aws-region> [--profile <name>] [--model <id>]",

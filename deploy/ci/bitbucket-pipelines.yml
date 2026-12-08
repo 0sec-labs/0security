@@ -1,5 +1,7 @@
 # Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
 # Add OPENAI_API_KEY (or your model's key) as a secured repository variable.
+# Without ZERO_MODEL the scan uses gpt-6-luna with an OpenAI key and the provider's default model with any other key (claude-sonnet-5-5 with ANTHROPIC_API_KEY). Set ZERO_MODEL as a repository variable to choose the model, for example ZERO_MODEL=claude-sonnet-5-5.
+# Bedrock needs ZERO_SELECTED_PROVIDER=bedrock and AWS credentials; ZERO_MODEL then names the inference profile (default global.anthropic.claude-sonnet-5-5, or eu./us. for one geography).
 # Add BITBUCKET_TOKEN as a deployment variable on the "security-report" environment, so only the publish step can read it.
 image: node:22
 

@@ -96,7 +96,7 @@ The line `N of M batches reviewed. Stopped because of ...` also appears in `cove
 
 ## Concurrency
 
-Default is 1. It changes time more than cost. Above 1 the scan lowers concurrency after failures and raises it again after successes; see [Running batches in parallel](/findings/#running-batches-in-parallel).
+Default is 4 for a scan of more than 10 batches and 1 for a smaller one; `--concurrency <n>` sets it exactly. It changes time more than cost: WebGoat (61 batches) took 81 minutes one at a time. `--plan` and the first line of a scan print the expected wall time, a rough range from 45 to 120 seconds per batch. Above 1 the scan lowers concurrency after failures and raises it again after successes; see [Running batches in parallel](/findings/#running-batches-in-parallel).
 
 ## Limits of these numbers
 

@@ -153,6 +153,18 @@ describe.each<Platform>(["bitbucket-cloud", "bitbucket-dc"])("review on %s", pla
     expect(fake.comments[0]!.text).toContain("partial");
   });
 
+  it("never publishes a passing report or a clean summary for a scan that failed", async () => {
+    const { fake, client, pr, cloud } = await setup(platform);
+    const failed: ScanResult = { sha: "", json: JSON.stringify({ status: "failed", failure: { cause: "provider_error", message: "404 model not found" }, findings: [] }), exitCode: 1 };
+    await reviewPullRequest(pr, { client, runner: runnerOf(() => failed), state: memory() });
+    const report = fake.report!.body as { result: string; details: string };
+    expect(report.result).toBe(cloud ? "FAILED" : "FAIL");
+    expect(report.details).toMatch(/^Scan failed: 404 model not found\./);
+    const summary = fake.comments.find(c => !c.inline)!.text;
+    expect(summary).toContain("the scan failed (404 model not found). This is not a clean result.");
+    expect(summary).not.toContain("No findings. This does not mean");
+  });
+
   it("can publish the report without comments", async () => {
     const { fake, client, pr } = await setup(platform);
     await reviewPullRequest(pr, { client, runner: runnerOf(() => scan([finding()])), state: memory() }, { comments: false });

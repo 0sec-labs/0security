@@ -150,15 +150,15 @@ export class BitbucketClient {
     return this.platform === "bitbucket-cloud" ? cloudPullRequest(raw, owner, repo) : dcPullRequest(raw, owner, repo);
   }
 
-  /** Publish a Code Insights report for a commit (all 40 characters of its hash). */
-  async publishInsights(payload: CodeInsightsPayload, target: { owner: string; repo: string; commit: string }): Promise<void> {
+  /** Publish a Code Insights report for a commit (all 40 characters of its hash), replacing the report and annotations already there unless `fresh`. */
+  async publishInsights(payload: CodeInsightsPayload, target: { owner: string; repo: string; commit: string }, options: { fresh?: boolean } = {}): Promise<void> {
     this.#repoPath(target.owner, target.repo);
     const fetcher: Parameters<typeof postCodeInsights>[3] = (url, init) => {
       if (new URL(url).username || new URL(url).password || new URL(url).hash) throw new BitbucketError("Bitbucket destinations must not contain credentials or fragments.");
     if (new URL(url).origin !== this.#origin) throw new BitbucketError("Refusing to send the token to a different host than the Bitbucket server.");
       return this.#http(url, { ...init, signal: AbortSignal.timeout(this.#timeout) });
     };
-    await postCodeInsights(payload, { ...target, ...(this.#baseUrl ? { baseUrl: this.#baseUrl } : {}), ...(this.#cloudApiUrl ? { cloudApiUrl: this.#cloudApiUrl } : {}) }, this.#token, fetcher);
+    await postCodeInsights(payload, { ...target, ...(this.#baseUrl ? { baseUrl: this.#baseUrl } : {}), ...(this.#cloudApiUrl ? { cloudApiUrl: this.#cloudApiUrl } : {}) }, this.#token, fetcher, options);
   }
 
   /** Setup check: read the repository itself. Returns its display name when Bitbucket gives one. */
