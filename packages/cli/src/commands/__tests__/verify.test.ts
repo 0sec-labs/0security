@@ -272,6 +272,12 @@ describe("runVerify", () => {
     expect(h.saved.get("a")!.applied).toBe(true);
     expect(report.items.find(i => i.finding === "b")!.applyRefused).toMatch(/no control/);
     expect(report.applied).toBe(1);
+    expect(renderVerifyReport(report)).toContain("1 finding rejected by verification (see `0security findings list --rejected`)");
+  });
+
+  it("states no rejection line when --apply rejected nothing", async () => {
+    const h = harness([cand("a")], m => block({ finding: idIn(m), verdict: "true-positive", reasoning: "Real at a.ts:1." }));
+    expect(renderVerifyReport(await runVerify([], options({ apply: true }), h.deps))).not.toContain("rejected by verification");
   });
 
   it("with --apply never suppresses on a confidence below high, a missing confidence or a claim that does not match the code", async () => {

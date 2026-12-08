@@ -31,6 +31,12 @@ export function updateFinding(args: Record<string, unknown>, ctx: ToolContext, d
     }
     try {
       db.updateFindingStatus(id, status);
+      // A rejection keeps its reason in the triage note, where `findings show` and `findings list --rejected` read it.
+      const reason = typeof args.reason === "string" ? args.reason.trim().slice(0, 500) : "";
+      if (status === "false-positive" && reason) {
+        db.setRejectionNote(id, reason);
+        if (finding && !finding.triageNote) finding.triageNote = reason;
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       return { success: false, output: null, error: `Failed to update finding in database: ${msg}` };

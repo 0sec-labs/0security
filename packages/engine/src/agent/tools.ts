@@ -439,7 +439,7 @@ export class ToolExecutor {
   /** `finding`: no `id` saves a new finding; an `id` updates that finding's status. */
   private async findingTool(args: Record<string, unknown>): Promise<ToolResult> {
     if (typeof args.id === "string" && args.id.trim()) {
-      return this.updateFinding({ finding_id: args.id.trim(), status: args.status });
+      return this.updateFinding({ finding_id: args.id.trim(), status: args.status, reason: args.reason });
     }
     if (typeof args.title !== "string" || !args.title.trim()) {
       return { success: false, output: null, error: "finding: to save a new finding provide at least title (and severity, category, evidence_request, evidence_response); to update one provide id and status" };
