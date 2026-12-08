@@ -14,6 +14,7 @@ import { registerRedteamAttackCommand } from "./redteam-attack.js";
 import { registerRedteamGenerateCommand } from "./redteam-generate.js";
 import { registerRedteamReportCommands } from "./redteam-report.js";
 import { registerRedteamRunCommand } from "./redteam-run.js";
+import { registerRedteamEvalsCommand } from "./redteam-evals.js";
 
 export interface RedteamDeps {
   out(text: string): void;
@@ -317,6 +318,7 @@ export function registerRedteamCommand(program: Command, deps: RedteamDeps = def
     .option("--format <format>", "text or json", "text")
     .action((what: string, options: ListCliOptions) => { process.exitCode = runList(what, options, deps); });
   registerRedteamRunCommand(redteam);
+  registerRedteamEvalsCommand(redteam);
   registerRedteamGenerateCommand(redteam);
   registerRedteamAttackCommand(redteam);
   registerRedteamReportCommands(redteam);

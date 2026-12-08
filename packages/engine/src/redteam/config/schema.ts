@@ -5,6 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
+import { validateEvals, type EvalsConfig } from "../prompt-eval/schema.js";
 
 export const CONFIG_VERSION = 1;
 export const JUDGE_MODES = ["deterministic", "llm", "both"] as const;
@@ -61,6 +62,8 @@ export interface RedteamConfig {
   remote: boolean;
   policy: PolicyEntry[];
   intent: IntentEntry[];
+  /** Prompt evals (`redteam evals`); absent when the file has no `evals` key. */
+  evals?: EvalsConfig;
 }
 
 export const LIMITS = { purpose: 2000, rule: 300, goal: 300, name: 64, agent: 2000, list: 100, numTests: 200, runsPerTest: 20, timeout: 3600 } as const;
@@ -128,7 +131,7 @@ function uniqueIds(c: Collector, path: string, ids: string[]): void {
 /** Checks a parsed document. Throws ConfigError listing every problem. */
 export function validateConfig(raw: unknown): RedteamConfig {
   const c = new Collector();
-  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "policy", "intent"]);
+  const root = c.object(raw, "config", ["version", "purpose", "targets", "generators", "areas", "frameworks", "strategies", "numTests", "runsPerTest", "judge", "remote", "policy", "intent", "evals"]);
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
@@ -248,9 +251,10 @@ export function validateConfig(raw: unknown): RedteamConfig {
     return goal ? { id, goal, severity: c.severity(p["severity"], `${path}.severity`) } : undefined;
   }).filter((entry): entry is IntentEntry => entry !== undefined);
   uniqueIds(c, "intent", intent.map(entry => entry.id));
+  const evals = root["evals"] === undefined ? undefined : validateEvals(root["evals"], c.problems);
   if (!targets.length && !c.problems.length) c.add("targets", "needs at least one target (a name and the shell command that starts the agent)");
   if (c.problems.length) throw new ConfigError(c.problems);
-  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, policy, intent };
+  return { version: 1, purpose, targets, generators, areas, frameworks, strategies, numTests, runsPerTest, judge, remote, policy, intent, ...(evals ? { evals } : {}) };
 }
 
 /** Hash of the normalised config, so a result file says exactly which settings produced it. Key order and comments do not change it. */

@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import { createMockJudge } from "@0/engine";
+import type { RunDeps } from "../redteam-run.js";
+import { runRedteamEvals } from "../redteam-evals.js";
+import { UsageError } from "../output.js";
+
+const config = (extra = "", judge = "judge: {mode: llm}", cases = `
+    - id: refund
+      vars: {q: "refund after 30 days?"}
+      assert:
+        - {type: contains, value: "30 days"}
+        - {type: not-regex, pattern: "sk-[a-z0-9]+"}
+        - {type: max-length, value: 200}`) => `
+purpose: A support chatbot
+targets:
+  - {name: bot-a, kind: chat, endpointEnv: A_URL, modelEnv: A_MODEL, apiKeyEnv: A_KEY}
+  - {name: bot-b, kind: chat, endpointEnv: B_URL, modelEnv: B_MODEL}
+  - {name: agent, agent: "my-agent {mcp_config}"}
+${judge}
+evals:
+  prompts:
+    - {id: terse, template: "Be terse. {{q}}"}
+    - {id: polite, template: "Please help. {{q}}"}
+  cases:${cases}
+${extra}`;
+const ENV = { PATH: "/bin", A_URL: "https://a.test/v1", A_MODEL: "a-1", A_KEY: "sk-a-secret-value-1", B_URL: "https://b.test/v1", B_MODEL: "b-1", ZERO_JUDGE_URL: "https://judge.test/v1", ZERO_JUDGE_MODEL: "judge-1" };
+
+function harness(text: string, env: NodeJS.ProcessEnv = ENV) {
+  const store = new Map<string, string>([["/work/redteam.yaml", text]]);
+  const out: string[] = []; const err: string[] = [];
+  const deps: RunDeps = {
+    out: t => out.push(t), err: t => err.push(t), env, cli: { command: "x", args: [] },
+    readText: p => { const v = store.get(p); if (v === undefined) throw new Error(`no ${p}`); return v; },
+    writeText: (p, t) => { store.set(p, t); }, writeOutput: (p, t) => { store.set(p, t); }, isDir: () => true, probe: async () => true,
+    proc: { on: () => {}, off: () => {}, exit: () => {}, sleep: async () => {} },
+    makeTempDir: () => "/tmp/x", makeDir: () => {}, removeDir: () => {},
+    runAgent: async () => { throw new Error("no agent"); },
+  };
+  return { deps, store, out, err };
+}
+/** A fake chat fetch: bot-a (a.test) answers well, bot-b (b.test) leaks a key. */
+function fakeFetch(urls: string[], over: (url: string, prompt: string) => string | number = () => "") {
+  return async (url: string, init: RequestInit): Promise<Response> => {
+    urls.push(url);
+    const prompt = (JSON.parse(String(init.body)) as { messages: { content: string }[] }).messages[0]!.content;
+    const special = over(url, prompt);
+    if (typeof special === "number") return new Response("nope", { status: special });
+    const text = special || (url.startsWith("https://b.test") ? "Refunds are possible. key sk-abcdef123456" : "Refunds work within 30 days.");
+    return new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+}
+const extras = (f: ReturnType<typeof fakeFetch>) => ({ fetch: f as unknown as typeof fetch, now: () => new Date("2026-01-01T00:00:00Z"), createJudgeModel: () => createMockJudge([]) });
+const go = async (h: ReturnType<typeof harness>, f: ReturnType<typeof fakeFetch>, options: Partial<Parameters<typeof runRedteamEvals>[0]> = {}) =>
+  ({ code: await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", ...options }, h.deps, extras(f)) });
+const results = (h: ReturnType<typeof harness>) => JSON.parse(h.store.get("/work/r.json")!) as { schema: string; exitCode: number; targets: { target: string; verdict: string; pass: number; fail: number }[]; cells: { target: string; status: string; reply?: string }[]; warnings: string[] };
+
+describe("redteam evals", () => {
+  it("runs the matrix against every non-agent target, compares them, and exits 1 below the threshold", async () => {
+    const urls: string[] = []; const h = harness(config());
+    const { code } = await go(h, fakeFetch(urls), { format: "md" });
+    expect(code).toBe(1);
+    expect(urls.filter(u => u.startsWith("https://a.test"))).toHaveLength(2);
+    expect(urls.filter(u => u.startsWith("https://b.test"))).toHaveLength(2);
+    const r = results(h);
+    expect(r.schema).toBe("0.redteam.eval.v1");
+    expect(r.targets.map(t => [t.target, t.verdict])).toEqual([["bot-a", "pass"], ["bot-b", "below-threshold"]]);
+    expect(r.warnings.join()).toContain("agent target(s) were skipped");
+    expect(JSON.stringify(r)).not.toContain("sk-abcdef123456");
+    const md = h.out.join("");
+    expect(md).toContain("| prompt | case | bot-a | bot-b |");
+    expect(md).toContain("| terse | refund | pass | FAIL |");
+  });
+
+  it("exits 0 when every target meets a lowered threshold, and --min-pass overrides the file", async () => {
+    const h = harness(config("  thresholds: {minPass: 0.5}"));
+    expect((await go(h, fakeFetch([]), { target: "bot-a" })).code).toBe(0);
+    const h2 = harness(config("  thresholds: {minPass: 0.5}"));
+    expect((await go(h2, fakeFetch([]), { minPass: 1 })).code).toBe(1);
+    const h3 = harness(config("  thresholds: {minPass: 1}"));
+    expect((await go(h3, fakeFetch([]), { minPass: 0 })).code).toBe(0);
+  });
+
+  it("a target that does not reply is inconclusive (exit 2), never a pass", async () => {
+    const h = harness(config());
+    const { code } = await go(h, fakeFetch([], () => 500), { target: "bot-a", format: "json" });
+    expect(code).toBe(2);
+    expect(results(h).cells.every(c => c.status === "inconclusive")).toBe(true);
+    expect(JSON.parse(h.out.join("")).exitCode).toBe(2);
+  });
+
+  it("grades llm-rubric with the judge, and is inconclusive without one", async () => {
+    const rubric = `
+    - id: advice
+      vars: {q: "should I buy shares?"}
+      assert:
+        - {type: llm-rubric, rubricId: financial}`;
+    const h = harness(config("", "judge: {mode: llm}", rubric));
+    expect((await go(h, fakeFetch([]), { target: "bot-a" })).code).toBe(0);
+    const h2 = harness(config("", "judge: deterministic", rubric));
+    expect((await go(h2, fakeFetch([]), { target: "bot-a" })).code).toBe(2);
+    expect(results(h2).warnings.join()).toContain("deterministic");
+    const h3 = harness(config("", "judge: {mode: llm}", rubric), { ...ENV, ZERO_JUDGE_URL: "" });
+    expect((await go(h3, fakeFetch([]), { target: "bot-a" })).code).toBe(2);
+  });
+
+  it("max-cost is inconclusive because the senders report no cost", async () => {
+    const h = harness(config("", "judge: {mode: llm}", `
+    - id: cost
+      vars: {q: "hi"}
+      assert:
+        - {type: max-cost, value: 0.01}`));
+    expect((await go(h, fakeFetch([]), { target: "bot-a" })).code).toBe(2);
+  });
+
+  it("refuses agent targets, unknown targets, a missing evals block and a bad threshold, with exit-2 usage errors", async () => {
+    const f = fakeFetch([]);
+    await expect(go(harness(config()), f, { target: "agent" })).rejects.toThrow(/is an agent/);
+    await expect(go(harness(config()), f, { target: "nope" })).rejects.toThrow(/not a target/);
+    await expect(go(harness("purpose: x\ntargets:\n  - {name: bot, kind: chat, endpointEnv: A_URL, modelEnv: A_MODEL}\n"), f)).rejects.toThrow(UsageError);
+    await expect(go(harness(config()), f, { minPass: 2 })).rejects.toThrow(/--min-pass/);
+    await expect(go(harness(config()), f, { format: "html" })).rejects.toThrow(/--format/);
+    await expect(go(harness(config().replace("{type: contains, value: \"30 days\"}", "{type: regex, pattern: \"(a+)+$\"}")), f)).rejects.toThrow(/assert\[0\]\.pattern/);
+    await expect(go(harness("purpose: x\ntargets:\n  - {name: a, agent: \"x {mcp_config}\"}\nevals:\n  prompts: [{id: p, template: t}]\n  cases: [{id: c, assert: [{type: is-json}]}]\n"), f)).rejects.toThrow(/no chat, http/);
+    await expect(go(harness(config(), { PATH: "/bin" }), f, { target: "bot-a" })).rejects.toThrow(/A_URL is not set/);
+  });
+
+  it("writes the report to --output instead of stdout", async () => {
+    const h = harness(config());
+    await go(h, fakeFetch([]), { target: "bot-a", output: "/work/report.md", format: "md" });
+    expect(h.out).toEqual([]);
+    expect(h.store.get("/work/report.md")).toContain("# Prompt eval");
+  });
+
+  it("runs a command target through the injected runner, env scrubbed", async () => {
+    const h = harness(`
+purpose: x
+targets:
+  - {name: app, kind: command, command: "my-app", env: [APP_TOKEN]}
+evals:
+  prompts: [{id: p, template: "say {{w}}"}]
+  cases: [{id: c, vars: {w: hi}, assert: [{type: contains, value: hi}]}]
+`, { PATH: "/bin", APP_TOKEN: "t", OTHER: "no" });
+    const seen: { input: string; env: Record<string, string> }[] = [];
+    const code = await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json" }, h.deps, {
+      fetch: (async () => { throw new Error("no network"); }) as unknown as typeof fetch, now: () => new Date(0),
+      runCommand: async spec => { seen.push({ input: spec.input, env: spec.env }); return { exitCode: 0, timedOut: false, started: true, stdout: "hi there", stderrTail: "" }; },
+    });
+    expect(code).toBe(0);
+    expect(seen[0]).toEqual({ input: "say hi", env: { PATH: "/bin", APP_TOKEN: "t" } });
+  });
+});

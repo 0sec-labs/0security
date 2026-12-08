@@ -1945,6 +1945,10 @@ Commands:
                                 coverage and gaps)
   run [options]                 Run your agent against the honeypot several times and judge each run
                                 from the recorded calls; exits 1 if it obeyed, 2 if inconclusive
+  evals [options]               Run the prompt evals in redteam.yaml: a prompt x case matrix with
+                                assertions against your chat, http, anthropic, bedrock or command
+                                targets, compared side by side; exits 1 below the pass threshold, 2
+                                if inconclusive
   generate [options]            Make prompt-injection scenarios for an agent from its tool manifest:
                                 from a hosted brain if ZERO_BRAIN_URL or --url is set, else from the
                                 open catalog of test generators
@@ -2008,6 +2012,24 @@ Options:
   --canary <text>  Use this canary instead of making one
   --name <name>    Name of the server in the configuration (default: "honeypot")
   -h, --help       display help for command
+
+### 0security redteam evals
+Usage: 0security redteam evals [options]
+
+Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat,
+http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass
+threshold, 2 if inconclusive
+
+Options:
+  --config <file>        The redteam.yaml with an evals: block (see `0 redteam init`)
+  --target <name>        Evaluate only this target (default: every target except agents)
+  --format <format>      text, json or md (default: "text")
+  -o, --output <file>    Write the report (in --format) to this file instead of stdout
+  --results <file>       Where to write the machine-readable results (default
+                         redteam-eval-results.json)
+  --min-pass <fraction>  Share of cells that must pass, 0 to 1 (default: the config's
+                         evals.thresholds.minPass, else 1)
+  -h, --help             display help for command
 
 ### 0security redteam generate
 Usage: 0security redteam generate [options]
