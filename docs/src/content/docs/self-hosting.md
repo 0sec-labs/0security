@@ -210,7 +210,7 @@ gh attestation verify checksums.txt --repo 0sec-labs/0security
 sha256sum --check --ignore-missing checksums.txt    # macOS: shasum -a 256 --check --ignore-missing checksums.txt
 ```
 
-`install.sh` verifies the attestation when `gh` is logged in, else the checksum alone. `INSTALL_ATTESTATION=require` fails instead; `=0` skips it. The checksum always runs. Pin a version: [Install a specific version](/#install-a-specific-version).
+`install.sh` verifies the attestation when `gh` is logged in; otherwise it prints the exact offline workstation commands and binary SHA-256 and checks the checksum alone. `INSTALL_ATTESTATION=require` fails instead; `=0` skips it. The checksum always runs. Pin a version: [Install a specific version](/#install-a-specific-version).
 
 ### Verify the signature
 
