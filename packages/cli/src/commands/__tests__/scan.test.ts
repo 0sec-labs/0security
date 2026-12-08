@@ -1,4 +1,4 @@
-import { CoverageLedger } from "@0/engine/storage";
+import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import { execFileSync } from "node:child_process";
 import { retainedScanSnapshot } from "../../web/report-artifacts.js";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -143,7 +143,7 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.gitHead = async () => head;
-    f.deps.runPiSourceScan = vi.fn(async input => {
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
       expect(input.beforeDispatch?.(0.05)).toBe(true);
       const ledger = new CoverageLedger(dbPath);
       try {
@@ -182,7 +182,7 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.gitHead = async () => head;
-    f.deps.runPiSourceScan = vi.fn(async input => {
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
       expect(input.beforeDispatch?.(0.05)).toBe(true);
       return { findings: [], reviewed: [], costUnknown: true as const };
     });
@@ -197,6 +197,35 @@ describe("bounded committed-source scan", () => {
       expect(f.client.request).not.toHaveBeenCalled();
       expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
     } finally { ledger.close(); }
+  });
+
+  it("recovers a committed batch receipt after losing its first settlement without calling Pi again", async () => {
+    const { dir, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [storedFinding as never], reviewed: input.source.files.map(file => file.path), costUsd: 0.02, inputTokens: 20, outputTokens: 5, model: "gpt-6-luna" };
+    });
+    const settle = vi.spyOn(LedgerCoordinator.prototype, "reconcilePinnedSource").mockImplementationOnce(() => { throw new Error("fixture interrupted after database commit"); });
+    try { await runScan(dir, options({ batches: "on", dbPath }), f.deps); }
+    finally { settle.mockRestore(); }
+    const ledger = new CoverageLedger(dbPath);
+    let scanId: string;
+    try {
+      const plan = ledger.latestScan(dir)!;
+      scanId = plan.id;
+      const [lease] = ledger.activeLeases(plan.id);
+      expect(lease?.pinnedRunId).toBeTruthy();
+      expect(plan.spentUsd).toBe(0);
+      expect(retainedScanSnapshot(lease!.pinnedRunId!, dbPath).findings.map(finding => finding.id)).toEqual(["f1"]);
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ costUsd: null, coverage: { budget: { runSpentUsd: 0, reservedUsd: lease!.budgetShareUsd } } });
+    } finally { ledger.close(); }
+    await runScan(dir, options({ resume: scanId, batches: "auto", dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
   });
 
   it("uses compatibility only if source preflight declined before reserving", async () => {
