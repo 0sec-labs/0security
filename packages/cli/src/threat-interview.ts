@@ -36,8 +36,8 @@ export interface InterviewIO {
   ask(question: string): Promise<string | undefined>;
   say(text: string): void;
 }
-export interface ModelReply { reply?: string; failed: boolean; budgetExhausted?: boolean }
-export type InterviewModel = (prompt: string, title: string) => Promise<ModelReply>;
+export interface ModelReply { reply?: string; failed: boolean; budgetExhausted?: boolean; evidenceAllowed?: (path: string, first: number, last: number) => boolean }
+export type InterviewModel = (prompt: string, title: string, phase: "questions" | "wording") => Promise<ModelReply>;
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g;
@@ -67,7 +67,7 @@ export interface ParsedQuestions { questions: InterviewQuestion[]; dropped: stri
  * markup. Evidence naming a file that is not in the folder is dropped (the question stays). A question about a vector
  * the person already declared (no paths) is dropped, as is a repeated id.
  */
-export function parseQuestions(reply: string | undefined, options: { fileExists(relative: string): boolean; covered?: ReadonlySet<string> }): ParsedQuestions {
+export function parseQuestions(reply: string | undefined, options: { fileExists(relative: string): boolean; covered?: ReadonlySet<string>; evidenceAllowed?: ModelReply["evidenceAllowed"] }): ParsedQuestions {
   const dropped: string[] = [];
   const data = extractJson(reply);
   const list = typeof data === "object" && data !== null && Array.isArray((data as { questions?: unknown }).questions) ? (data as { questions: unknown[] }).questions : undefined;
@@ -92,6 +92,15 @@ export function parseQuestions(reply: string | undefined, options: { fileExists(
     if (evidence) {
       const path = evidence.replace(/:\d+(?:-\d+)?$/, "").replace(/\\/g, "/").replace(/^\.\//, "");
       if (!EVIDENCE.test(evidence) || path.startsWith("/") || path.split("/").includes("..") || !options.fileExists(path)) evidence = "";
+    }
+    if (options.evidenceAllowed) {
+      const location = /^(.+):(\d+)(?:-(\d+))?$/.exec(evidence);
+      const first = Number(location?.[2]);
+      const last = Number(location?.[3] ?? location?.[2]);
+      if (!location || !options.evidenceAllowed(location[1]!.replace(/\\/g, "/").replace(/^\.\//, ""), first, last)) {
+        dropped.push("a question cited evidence outside the supplied source");
+        continue;
+      }
     }
     questions.push({ id, question: text, ...(evidence ? { evidence } : {}), category });
   }
@@ -429,10 +438,11 @@ export async function runInterview(params: InterviewParams): Promise<InterviewRe
     if (params.scan) io.say(`Findings: ${params.scan.findings.length} from ${params.scan.label}. The questions cover the classes that came up.`);
     else io.say(params.scanNote ?? "No scan is used, so the questions come from reading the code only.");
     io.say("Reading the code to find what only you can decide...");
-    const asking = await params.model(scopeQuestionsPrompt(params.target, { draftPath: params.draftPath, existing: { scope: existing.entries.map(entry => scopeBullet({ ...entry, vector: entry.category ?? entry.vector }).slice(2)), humanText: params.humanText } }), "Scope interview questions");
+    const asking = await params.model(scopeQuestionsPrompt(params.target, { draftPath: params.draftPath, existing: { scope: existing.entries.map(entry => scopeBullet({ ...entry, vector: entry.category ?? entry.vector }).slice(2)), humanText: params.humanText } }), "Scope interview questions", "questions");
     const skip = new Set([...covered(params.securityText), ...humanCovered(params.humanText)]);
-    const parsed = parseQuestions(asking.reply, { fileExists: params.fileExists, covered: skip });
-    const noList = asking.failed || (!parsed.questions.length && parsed.dropped.some(note => note.startsWith("the reply held no question list")));
+    const parsed = parseQuestions(asking.reply, { fileExists: params.fileExists, covered: skip, evidenceAllowed: asking.evidenceAllowed });
+    const noList = asking.failed || (!parsed.questions.length && parsed.dropped.some(note =>
+      note.startsWith("the reply held no question list") || (asking.evidenceAllowed && note === "a question cited evidence outside the supplied source")));
     const merged = mergeQuestions(fromScan?.questions ?? [], noList ? [] : parsed.questions);
     if (params.scan) scanSummary = { source: params.scan.source, findings: params.scan.findings.length, questions: fromScan?.questions.length ?? 0 };
     if (noList && !merged.length) {
@@ -451,7 +461,7 @@ export async function runInterview(params: InterviewParams): Promise<InterviewRe
       if (result.answers.length) {
         const forPrompt: InterviewAnswerForPrompt[] = result.answers.map(answer => ({ questionId: answer.question.id, category: answer.question.category, decision: answer.decision === "in" ? "in scope" : "out of scope", words: answer.words, ...(answer.question.evidence ? { evidence: answer.question.evidence } : {}) }));
         io.say("\nWording the entries from your answers...");
-        const worded = await params.model(scopeWordingPrompt(params.target, forPrompt), "Scope interview wording");
+        const worded = await params.model(scopeWordingPrompt(params.target, forPrompt), "Scope interview wording", "wording");
         if (worded.failed) warnings.push("the wording call failed; your own words are used as the reasons");
         else wording = parseWording(worded.reply);
       }

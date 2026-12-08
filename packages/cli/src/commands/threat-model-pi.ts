@@ -13,12 +13,14 @@ export interface PiThreatModelInput {
   previousDraft?: string;
   overviewPath?: string;
   previousOverview?: string;
+  retainSources?: boolean;
 }
 
 export interface PiThreatModelDraft extends BoundedPiTextOutcome {
   sourceHead: string;
   threatModel?: string;
   overview?: string;
+  sources?: ReadonlyArray<{ path: string; lines: string[] }>;
 }
 
 export async function draftThreatModelOnPi(
@@ -34,10 +36,15 @@ export async function draftThreatModelOnPi(
     .filter(path => !ignoredWorktreePaths.includes(path));
   const snapshot = await deps.pin(input.folder, paths, undefined, { ignoredWorktreePaths });
   if (!snapshot) return;
+  const sources = snapshot.files.map(({ path, content }) => {
+    const lines = content ? content.split("\n") : [];
+    if (content.endsWith("\n")) lines.pop();
+    return { path, lines };
+  });
   const prompt = JSON.stringify({
     commit: snapshot.head,
-    sources: snapshot.files.map(({ path, content }) => ({
-      path, source: content.split("\n").map((line, index) => `${index + 1}: ${line}`).join("\n"),
+    sources: sources.map(({ path, lines }) => ({
+      path, source: lines.map((line, index) => `${index + 1}: ${line}`).join("\n"),
     })),
     previousDraft: input.previousDraft,
     previousOverview: input.previousOverview,
@@ -69,5 +76,5 @@ export async function draftThreatModelOnPi(
     || (input.overviewPath ? typeof overview !== "string" || !overview.trim() : overview !== undefined)) {
     return { ...result, error: "Pi returned invalid threat-model documents." };
   }
-  return { ...result, threatModel, ...(typeof overview === "string" ? { overview } : {}) };
+  return { ...result, threatModel, ...(typeof overview === "string" ? { overview } : {}), ...(input.retainSources ? { sources } : {}) };
 }

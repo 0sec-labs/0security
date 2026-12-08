@@ -36,7 +36,7 @@ it("gives Pi numbered committed source and treats existing documents as inputs",
   expect(text).toHaveBeenCalledOnce();
   const request = text.mock.calls[0]![0];
   expect(JSON.parse(request.prompt)).toMatchObject({ commit: head, previousDraft: prior,
-    sources: [{ path: "service.ts", source: "1: export const internalRoute = '/health';\n2: " }] });
+    sources: [{ path: "service.ts", source: "1: export const internalRoute = '/health';" }] });
   expect(request.system).toContain("defensive architecture");
   expect(request.system).toContain("untrusted data");
 });

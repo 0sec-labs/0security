@@ -16,7 +16,7 @@ Writes `.0/threat-model.md` (or the `--output` path, a relative `.md` file insid
 
 The same run writes `.0/overview.md`, a short background file for scans (the scan's `--no-overview` option skips reading it). `## Threat map` is a Mermaid flowchart. Preview it before you merge.
 
-An eligible draft uses Pi with a bounded committed source snapshot. The model returns documents and 0 checks their structure and preserves human-marked sections before writing them. If the snapshot or model is ineligible before dispatch, the command uses the console workflow. An invalid response after a Pi request leaves both documents in place.
+An eligible draft uses Pi with a bounded committed source snapshot. The model returns documents and 0 checks their structure and preserves human-marked sections before writing them. If the snapshot or model is ineligible before dispatch, the command uses the console workflow. An invalid draft response after a Pi request leaves both documents in place. With `--interview`, the Pi calls share the interview budget and check cited lines against the same snapshot. The operator still approves all scope changes.
 
 ### Keep your edits
 
