@@ -14,7 +14,7 @@ const sse = (events: unknown[]): Response =>
 const json = (value: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json", ...headers } });
 
-const responsesReply = (text: string): Response => {
+const responsesReply = (text: string, terminalType = "response.completed"): Response => {
   const message = { type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
   return sse([
     { type: "response.created", response: { id: "r1", status: "in_progress" } },
@@ -22,7 +22,7 @@ const responsesReply = (text: string): Response => {
     { type: "response.content_part.added", output_index: 0, item_id: "msg_1", content_index: 0, part: { type: "output_text", text: "", annotations: [] } },
     { type: "response.output_text.delta", output_index: 0, item_id: "msg_1", content_index: 0, delta: text },
     { type: "response.output_item.done", output_index: 0, item: message },
-    { type: "response.completed", response: { id: "r1", status: "completed", output: [message], usage: { input_tokens: 12, output_tokens: 5 } } },
+    { type: terminalType, response: { id: "r1", status: "completed", output: [message], usage: { input_tokens: 12, output_tokens: 5 } } },
   ]);
 };
 const chatReply = (text: string): Response => json({ id: "c1", choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 5 } });
@@ -81,6 +81,27 @@ beforeEach(() => {
   process.env["ZERO_LLM_MAX_RETRIES"] = "1"; process.env["ZERO_LLM_429_MAX_RETRIES"] = "1";
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); });
+
+it.each(["\n", "\r\n"])("accepts a split Codex done alias with %j line breaks", async lineEnding => {
+  const grant = grants[0]!;
+  const response = (await responsesReply("Review complete", "response.done").text()).replaceAll("\n", lineEnding);
+  const split = response.indexOf("response.done") + 8;
+  const t = transport(grant, () => new Response(new ReadableStream({
+    start(controller) {
+      for (const section of [response.slice(0, split), response.slice(split)]) {
+        controller.enqueue(new TextEncoder().encode(section));
+      }
+      controller.close();
+    },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  const onUsage = vi.fn();
+  const result = await new PiAiRuntime(config(grant, t)).executeNative("SYS", [user("hi")], [], { onUsage });
+  expect(result).toMatchObject({ stopReason: "end_turn", content: [{ type: "text", text: "Review complete" }],
+    usage: { inputTokens: 12, outputTokens: 5 } });
+  expect(onUsage).toHaveBeenCalledExactlyOnceWith({ inputTokens: 12, outputTokens: 5 });
+  expect(t.request).toHaveBeenCalledOnce();
+  expect(network).not.toHaveBeenCalled();
+});
 
 it.each([false, true])("keeps validated relay usage for a failed terminal (operator cancelled=%s)", async cancel => {
   const grant = grants[0]!;
