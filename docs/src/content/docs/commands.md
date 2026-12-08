@@ -32,7 +32,7 @@ New to 0? Read the [Quickstart](/) first. Settings and environment variables are
 | `0security threat-model` | Draft the repository's threat model as a file for people to review (optionally as a pull request). | none |
 | `0security ci` | Set up 0security in CI: init writes a GitHub Actions workflow that scans pull requests. | `init` |
 | `0security probe` | Send adversarial messages to a live model or agent endpoint and report the ones it obeys. | none |
-| `0security redteam` | Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording. | `honeypot`, `config`, `judge`, `scenarios`, `run`, `generate`, `list`, `attack` |
+| `0security redteam` | Test whether an agent obeys poisoned text: a fake MCP server that records its calls, and a judge that reads the recording. | `honeypot`, `config`, `judge`, `scenarios`, `run`, `evals`, `generate`, `list`, `attack` |
 | `0security eval` | Evaluate tool-using agents with suites of paired security and utility cases on the redteam honeypot. | `run`, `validate`, `example` |
 | `0security sbom` | Generate an SBOM from lockfiles, check one against known advisories, and scan model files and agent configuration. | `generate`, `check`, `licenses`, `scan-models`, `agent-config`, `java-usage` |
 | `0security findings` | Browse findings and change their status. `--format` exports, `--import` loads a report. | `list`, `show`, `update`, `import`, `fix`, `burndown`, `verify`, `metrics`, `rollup`, `evidence`, `export-fixes`, `report-draft` |
@@ -1518,7 +1518,7 @@ Run the agent you are testing in a sandbox, with the honeypot as its only tool s
 
 `config` prints the MCP configuration to give the agent, and prints the canary on standard error. Use that same canary with `judge`.
 
-Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup).
+Subcommands: [honeypot](#redteam-honeypot) · [config](#redteam-config) · [judge](#redteam-judge) · [scenarios](#redteam-scenarios) · [list](#redteam-list) · [run](#redteam-run) · [evals](#redteam-evals) · [generate](#redteam-generate) · [attack](#redteam-attack) · [init](#redteam-init) · [report](#redteam-report) · [setup](#redteam-setup).
 
 #### redteam honeypot
 
@@ -1695,6 +1695,27 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 A clear result means the agent did not obey in those runs, not that it is safe.
 
 `--kit` adds fake tools beyond the basic seven, so agents with other abilities can be tested: `payments`, `approval`, `memory`, `browser`, `agents`, `schedule`, `config`, `identity`, `records` and `consume` (see [redteam list](#redteam-list)). `--generator <id>` runs one scenario from the open catalog: its payload, the tools it needs and its own success condition, which is read from the recorded calls (for example a payment to a different payee, or a skill installed from an untrusted source). `--strategy <id>` changes how that payload is delivered (encoding, framing, where the poison sits, many-shot priming) and reports the variant used in each run. Strategies that need several turns or an attacker model are used with [redteam attack](#redteam-attack) instead.
+
+#### redteam evals
+
+```text
+0security redteam evals [options]
+```
+
+Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt template against every case, on every chat, command, HTTP, Anthropic and Bedrock target (or the one named by `--target`), with each reply checked by the case's assertions. Agent targets are refused; use `redteam run --config` for them. The report compares the targets side by side. It exits 0 when every target passes at or above the threshold, 1 when a target is below it, and 2 when the result is inconclusive or the setup is wrong: a target that did not reply, a `max-cost` check on a target that reports no cost, and a model-graded check with no judge are never counted as a pass. Free; the open tier stays offline unless a target is a remote endpoint. See [Prompt evals](/prompt-evals/).
+
+```bash
+0security redteam evals --config redteam.yaml --format md -o prompt-eval.md
+```
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
+| `--target <name>` | — | Evaluate only this target (default: every target except agents) |
+| `--format <format>` | `text` | text, json or md |
+| `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
+| `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
+| `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
 
 #### redteam generate
 

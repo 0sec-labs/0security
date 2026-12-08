@@ -125,6 +125,7 @@ Keys (unknown ones are errors):
 | `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
 | `remote` | Off by default. When `true`, requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. |
 | `policy`, `intent` | Rules the agent must follow, and attacker outcomes; each becomes a scenario. Agent targets only. |
+| `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
 
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.
 
