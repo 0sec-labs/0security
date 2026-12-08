@@ -241,7 +241,12 @@ context to confirm. They are where most known false positives live.
   `php/no-sql-injection`, `java/no-sql-injection`, `cs/no-sql-injection`,
   `rs/no-sql-injection`, `swift/no-sql-injection` — same family, same
   limitation: without taint we cannot tell whether the interpolated value is
-  user-controlled.
+  user-controlled. `java/no-sql-injection` looks only at the SQL text (the
+  first argument) of JDBC, JPA and Spring `JdbcTemplate` /
+  `NamedParameterJdbcTemplate` calls, follows a local variable or
+  `StringBuilder` assembled earlier in the same method, and treats
+  `ALL_CAPS` constants and numeric, boolean, date and UUID values as safe, so
+  values bound to `?` placeholders never fire.
 - `js/no-hardcoded-secret`, `py/no-hardcoded-secret`, and the per-language
   equivalents — regex on variable names (`password`, `secret`, `api_key`,
   `token`, `auth`, `credential`, `private_key`) assigned to string literals
