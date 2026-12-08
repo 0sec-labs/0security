@@ -14,6 +14,12 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- Foxguard reports less noise on Java/Spring projects:
+  - Findings in test sources (`src/test/`, `src/it/`, `test/`, `tests/`, `__tests__/` and files named like tests) are reported at `low` and tagged `test-code`. Set `scan.test_code: keep` in `.foxguard.yml` for the old behaviour, or `skip` to drop them.
+  - `js/no-ssrf` no longer checks JavaScript the application serves to browsers (`src/main/resources/`, `src/main/webapp/`, and `static/`, `public/` or `wwwroot/` directories). A browser `fetch(url)` is not server-side request forgery.
+  - `*/pq-vulnerable-crypto` (RSA, EC, DSA, DH and Ed25519/X25519 use) is `low` instead of `high`. It is a migration inventory item, not an exploitable flaw; `foxguard pqc` still lists every one.
+  - One finding is kept per rule, file and line, so nested sinks in one expression and exact duplicates are reported once.
+  - In SARIF, each rule's `shortDescription` and `fullDescription` is the rule's own description instead of the first result's message, so tools that use it as a title no longer show one variable name for every result.
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed

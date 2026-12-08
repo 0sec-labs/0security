@@ -1109,8 +1109,8 @@ mod go {
 
         assert_eq!(
             findings.len(),
-            24,
-            "vulnerable.go should have 24 findings, got {}",
+            23,
+            "vulnerable.go should have 23 findings (an exact duplicate on one line is reported once), got {}",
             findings.len()
         );
 
@@ -2349,8 +2349,8 @@ mod rust_lang {
 
         assert_eq!(
             findings.len(),
-            21,
-            "vulnerable.rs should have 21 findings, got {}",
+            20,
+            "vulnerable.rs should have 20 findings (an exact duplicate on one line is reported once), got {}",
             findings.len()
         );
 
@@ -5055,11 +5055,11 @@ rules:
 
         let findings: Vec<serde_json::Value> = scan_json_findings_from_slice(&output.stdout);
 
-        // High and Critical only
+        // High and Critical only (js/pq-vulnerable-crypto is low).
         assert_eq!(
             findings.len(),
-            24,
-            "high severity filter on vulnerable.js should yield 24 findings, got {}",
+            21,
+            "high severity filter on vulnerable.js should yield 21 findings, got {}",
             findings.len()
         );
 

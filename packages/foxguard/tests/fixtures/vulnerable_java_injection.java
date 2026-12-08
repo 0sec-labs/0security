@@ -32,7 +32,7 @@ public class VulnerableInjection extends HttpServlet {
         new FileReader(name); // path-traversal
         new FileWriter(new File("/srv/out"), name); // path-traversal
         new RandomAccessFile(name, "r"); // path-traversal
-        Files.readAllBytes(Paths.get("/srv/data", name)); // path-traversal (Paths.get) + path-traversal (Files)
+        Files.readAllBytes(Paths.get("/srv/data", name)); // path-traversal (Paths.get inside Files: one finding per rule and line)
     }
 
     // Header, query string and cookie getters, then helpers that keep taint.
