@@ -227,3 +227,24 @@ describe("OpenCode Gemini generateContent format", () => {
     expect(result).toMatchObject({ output: "legacy result", exitCode: 0 });
   });
 });
+
+describe("native image transport on the Anthropic and Gemini wires", () => {
+  const image = { type: "image" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
+  const messages: NativeMessage[] = [{ role: "user", content: [{ type: "text", text: "Describe this" }, image] }];
+
+  it("sends native base64 image sources to Anthropic", async () => {
+    const { posts } = installFetch([() => json({ id: "m", type: "message", role: "assistant", model: "m", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 } })]);
+    const rt = new PiAiRuntime({ type: "api", timeout: 5000, provider: "anthropic", model: "claude-opus-4-8", env: { ANTHROPIC_API_KEY: "k", ZERO_LLM_FALLBACK: "" } });
+    await rt.executeNative("System", messages, []);
+    const sent = (posts()[0]!.body!.messages as Array<{ content: unknown[] }>).flatMap((m) => m.content);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "image", source: { type: "base64", media_type: "image/png", data: image.data } }));
+  });
+
+  it("sends inlineData parts to Gemini", async () => {
+    const { posts } = installFetch([() => json({ candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }] })]);
+    const rt = new PiAiRuntime({ type: "api", timeout: 5000, provider: "opencode", model: "gemini-3.8-flash", env: { OPENCODE_API_KEY: "zen-test", ZERO_LLM_FALLBACK: "" } });
+    await rt.executeNative("System", messages, []);
+    const parts = (posts()[0]!.body!.contents as Array<{ parts: unknown[] }>).flatMap((c) => c.parts);
+    expect(parts).toContainEqual({ inlineData: { mimeType: "image/png", data: image.data } });
+  });
+});
