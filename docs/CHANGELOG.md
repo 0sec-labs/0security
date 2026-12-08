@@ -14,6 +14,10 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- SARIF import titles each finding from its own result (a `properties.title`, else the first line of the message) instead of the rule's `shortDescription`. foxguard fills the rule text from a rule's first hit, so every pre-pass finding of a rule shared one title, and Bitbucket annotations named a parameter the flagged code did not contain; the rule text is now only the fallback for a result with no message.
+- Critical findings stay critical through SARIF. The writer adds GitHub's `security-severity` (critical 9.5, high 8.0, medium 5.5, low 3.0; none for info) to each result and rule, and the reader also reads `properties.severity`; before, critical came back as high and info as low (`error` and `note` levels).
+- SARIF rules are named from the rule id (`unsafe-deserialization` is "Unsafe deserialization") and take the highest severity of their findings, instead of the title and severity of the rule's first finding, which could be a dismissed one. Each result carries its finding's title in `properties.title`.
+- The Bitbucket Code Insights tile that adds low and info findings is titled "Low or info" when there are info findings, so it matches the details line.
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed

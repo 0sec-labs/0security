@@ -28,7 +28,7 @@
           "value": 0
         },
         {
-          "title": "Low",
+          "title": "Low or info",
           "type": "NUMBER",
           "value": 2
         },
@@ -128,7 +128,7 @@
             "value": 0
           },
           {
-            "title": "Low",
+            "title": "Low or info",
             "type": "NUMBER",
             "value": 2
           },
