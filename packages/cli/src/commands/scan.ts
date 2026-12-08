@@ -27,7 +27,8 @@ import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
-import { mergeRerun, rerunUnopenedUnits, type UnopenedRerunSummary } from "../scan-unopened-rerun.js";
+import { inPool } from "../scan-pool.js";
+import { mergeRerun, neverOpenedCount, rerunUnopenedUnits, type UnopenedRerunSummary } from "../scan-unopened-rerun.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
 import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
@@ -481,8 +482,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     calls = await transcript(waited.snapshot);
     // A file seen opened stays opened: the transcript read after a round can be shorter than the one before (a compacted or
     // windowed snapshot), and must not turn files already read back into unopened ones (that printed "opened -6 of 3 files").
-    const asked = new Set(unopened);
-    const still = unopenedFiles(expected, calls, resolved.folder).filter(file => asked.has(file));
+    const still = unopenedFiles(expected, calls, resolved.folder).filter(file => unopened.includes(file));
     const opened = unopened.length - still.length;
     deps.err(`thread ${id}: follow-up round ${rounds} opened ${opened} of ${unopened.length} file${unopened.length === 1 ? "" : "s"}`);
     stalled = opened > 0 ? 0 : stalled + 1;
@@ -510,16 +510,6 @@ function childLine(children: ScanChildren | undefined): string {
   if (!children) return "";
   const tokens = children.inputTokens !== undefined ? `, ${children.inputTokens + (children.outputTokens ?? 0)} tokens (included in the usage above)` : "";
   return `; ${children.count} helper thread${children.count === 1 ? "" : "s"} (${children.turns} turns, ${children.toolCalls} tool calls${tokens})`;
-}
-
-/** Run `count` tasks, at most `limit` at a time, in order of index. */
-async function inPool<T>(count: number, limit: number, task: (index: number) => Promise<T>): Promise<T[]> {
-  const results: T[] = new Array(count);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, count) }, async () => {
-    while (next < count) { const index = next++; results[index] = await task(index); }
-  }));
-  return results;
 }
 
 /**
@@ -747,11 +737,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   if (workerMode.kind === "inline" && coverageRounds(options) > 0 && !run.interrupted && !run.budgetHit && !run.timedOut && ctx.interrupt?.requested() !== true && Math.max(0, budget - run.spentUsd) >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
     const ownersOf = ownersOfFile(options.codeowners);
     const result = await rerunUnopenedUnits({ scanId: scan.id, batchSize: scan.batchSize, ledger, threadIds: new Set(ran.keys()), remainingBudget: Math.max(0, budget - run.spentUsd), deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(options), options, resolved.roots), runBatch: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget), total: scanTotal });
-    if (result) {
-      unopenedRerun = result.summary;
-      run = mergeRerun(run, result.rerun);
-      deps.err(`the extra pass reviewed ${result.summary.reviewedUnits} of ${result.summary.units} unit${result.summary.units === 1 ? "" : "s"} not opened before`);
-    }
+    if (result) { unopenedRerun = result.summary; run = mergeRerun(run, result.rerun); deps.err(`the extra pass reviewed ${result.summary.reviewedUnits} of ${result.summary.units} unit${result.summary.units === 1 ? "" : "s"} not opened before`); }
   }
 
   const units = ledger.units(scan.id);
@@ -759,9 +745,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const fileCoverage = fileCoverageOf([...ran.values()], coverageRounds(options));
   const children = summarizeChildren([...ran.values()].map(pass => pass.children));
   // Files of a thread that finished and were never opened: their units are pending ("not opened"), and the sentence says so.
-  const finishedPasses = [...ran.values()].filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut && !pass.failure);
-  const openedByAny = new Set(finishedPasses.flatMap(pass => { const left = new Set(pass.files.unopened); return pass.files.expected.filter(file => !left.has(file)); }));
-  const neverOpened = coverageRounds(options) > 0 ? new Set(finishedPasses.flatMap(pass => pass.files.unopened).filter(file => !openedByAny.has(file))).size : 0;
+  const neverOpened = coverageRounds(options) > 0 ? neverOpenedCount([...ran.values()]) : 0;
   const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
   const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));

@@ -78,3 +78,13 @@ export function mergeRerun<T extends { outcomes: RunBatchesResult["outcomes"]; s
     interrupted: run.interrupted || rerun.interrupted,
   };
 }
+
+/**
+ * Files a finished thread never opened and no finished thread opened: a file one thread skipped but another read is not
+ * "never opened". Threads that failed, ran out of budget or time do not count (their files are pending for another reason).
+ */
+export function neverOpenedCount(passes: readonly { done: { failed?: boolean }; budgetExhausted: boolean; timedOut: boolean; batchTimedOut: boolean; failure?: unknown; files: { expected: readonly string[]; unopened: readonly string[] } }[]): number {
+  const finished = passes.filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut && !pass.failure);
+  const openedByAny = new Set(finished.flatMap(pass => { const left = new Set(pass.files.unopened); return pass.files.expected.filter(file => !left.has(file)); }));
+  return new Set(finished.flatMap(pass => pass.files.unopened).filter(file => !openedByAny.has(file))).size;
+}
