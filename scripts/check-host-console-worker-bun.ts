@@ -4,8 +4,6 @@ import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createNativeApiRuntime } from "../packages/engine/dist/index.js";
-// Fixture pinned to the legacy provider client: it asserts legacy-specific wire/receipt behaviour.
-process.env.ZERO_RUNTIME ??= "legacy";
 import { osecDB } from "../packages/engine/dist/storage/index.js";
 import { createHostConsoleSession, type HostConsoleSession } from "../packages/cli/src/host-console-session.js";
 

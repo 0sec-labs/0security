@@ -8,8 +8,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createNativeApiRuntime, TOOL_DEFINITIONS } from "../packages/engine/dist/index.js";
-// Fixture pinned to the legacy provider client: it asserts legacy-specific wire/receipt behaviour.
-process.env.ZERO_RUNTIME ??= "legacy";
 import { createHostConsoleSession, type HostConsoleSession } from "../packages/cli/src/host-console-session.js";
 
 assert(process.versions.bun, "Run this qualification with Bun");

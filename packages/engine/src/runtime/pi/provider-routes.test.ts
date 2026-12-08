@@ -504,13 +504,13 @@ describe("chatgpt-codex", () => {
     expect(worker.resolvedProvider()).toBe("chatgpt-codex");
   });
 
-  it("the factory serves Codex with pi-ai, and ZERO_RUNTIME=legacy keeps the old client", () => {
-    expect(new ApiRuntime(route.config()).implementation).toBe("pi-ai");
-    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).implementation).toBe("legacy");
+  it("the factory serves Codex with pi-ai, and ZERO_RUNTIME=legacy is ignored", () => {
+    expect(new ApiRuntime(route.config()).resolvedProvider()).toBe("chatgpt-codex");
+    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).resolvedProvider()).toBe("chatgpt-codex");
     // A cyber access program is carried by pi (access-program.ts).
-    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).implementation).toBe("pi-ai");
-    // No credential: the factory hands it to legacy, which reports its own diagnostics.
-    expect(() => new ApiRuntime({ type: "api", timeout: 1, provider: "chatgpt-codex", model: "gpt-5.5", env: { ...quiet } })).toThrow(/no configured credentials/);
+    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).resolvedProvider()).toBe("chatgpt-codex");
+    // No credential: pi constructs and reports it through its diagnostics.
+    expect(new ApiRuntime({ type: "api", timeout: 1, provider: "chatgpt-codex", model: "gpt-5.5", env: { ...quiet } }).getConfigurationDiagnostics()).toMatchObject({ valid: false });
   });
 });
 
@@ -593,16 +593,17 @@ describe("chatgpt-plan (SIWC)", () => {
   });
 
   it("the factory serves the plan with pi-ai and legacy reports an invalid plan", () => {
-    expect(new ApiRuntime(route.config()).implementation).toBe("pi-ai");
-    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).implementation).toBe("legacy");
-    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "pi-ai" })).implementation).toBe("pi-ai");
-    expect(() => new ApiRuntime({ type: "api", timeout: 1, provider: "chatgpt-plan", model: "gpt-5.5" })).toThrow(/verified connection/);
+    expect(new ApiRuntime(route.config()).resolvedProvider()).toBe("chatgpt-plan");
+    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).resolvedProvider()).toBe("chatgpt-plan");
+    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "pi-ai" })).resolvedProvider()).toBe("chatgpt-plan");
+    // An unusable plan configuration constructs (pi reports it) but cannot run.
+    const invalid = new ApiRuntime({ type: "api", timeout: 1, provider: "chatgpt-plan", model: "gpt-5.5" });
+    expect(invalid.getConfigurationDiagnostics()).toMatchObject({ valid: false });
   });
 
   it("a console moves between the plan and another provider through reconfigure", () => {
     const rt = new ApiRuntime(route.config());
     rt.reconfigure({ provider: "azure", model: "dep-1", env: azureEnv("responses") as NodeJS.ProcessEnv });
-    expect(rt.implementation).toBe("pi-ai");
     expect(rt.resolvedProvider()).toBe("azure");
     rt.reconfigure({ provider: "chatgpt-plan", model: "gpt-5.5", siwcConnection: siwc() });
     expect(rt.resolvedProvider()).toBe("chatgpt-plan");

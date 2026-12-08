@@ -62,8 +62,8 @@ export interface PrivateWorkerRuntimeBinding {
   identity: string;
   opencodeConversationId: string;
   accessProgramReceipt?: AccessProgramMetadata;
-  /** Set by the pi-ai runtime so a worker rehydrates the same implementation. Absent = legacy. */
-  runtimeKind?: "pi-ai";
+  /** "pi-ai" from the pi runtime; absent or "legacy" in bindings stored by the removed legacy runtime (served by pi-ai). */
+  runtimeKind?: "pi-ai" | "legacy";
 }
 
 export class LlmApiRuntime implements Runtime, NativeRuntime {

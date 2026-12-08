@@ -3,7 +3,6 @@ import type { AddressInfo } from "node:net";
 import { crc32 } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNativeApiRuntime } from "../native-api.js";
-import { selectRuntimeKind } from "../api-runtime.js";
 import { resolvePiRoute } from "./route.js";
 import { resolveFailoverProvider } from "../llm-api/fallback.js";
 import { detectProvider } from "../llm-api/provider-detect.js";
@@ -94,9 +93,8 @@ describe("Amazon Bedrock provider", () => {
     expect(() => detectProvider(undefined, MODEL, { ZERO_SELECTED_PROVIDER: "bedrock" })).toThrow(/no configured credentials/);
   });
 
-  it("routes through pi-ai even when ZERO_RUNTIME=legacy, and honours BEDROCK_BASE_URL", () => {
+  it("resolves the pi route even when ZERO_RUNTIME=legacy is set (ignored), and honours BEDROCK_BASE_URL", () => {
     const env = { ZERO_SELECTED_PROVIDER: "bedrock", ZERO_MODEL: MODEL, ZERO_RUNTIME: "legacy", AWS_PROFILE: "audit", BEDROCK_BASE_URL: "https://vpce.internal.example" } as NodeJS.ProcessEnv;
-    expect(selectRuntimeKind({ type: "api", timeout: 1000, env: env as Record<string, string> })).toBe("pi-ai");
     expect(resolvePiRoute({ type: "api", timeout: 1000 }, env)).toMatchObject({ piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: "https://vpce.internal.example", model: MODEL });
   });
 

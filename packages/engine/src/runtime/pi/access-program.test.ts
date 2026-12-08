@@ -151,13 +151,10 @@ describe.each(routes)("cyber access program on $name", (route) => {
   it("is carried by pi: the factory keeps the program on pi-ai and the facade selects in place", async () => {
     installFetch([reply("ok", { cyber: "standard" })]);
     const rt = new ApiRuntime(route.config());
-    expect(rt.implementation).toBe("pi-ai");
     rt.setCyberAccessProgram("standard");
-    expect(rt.implementation).toBe("pi-ai");
     const result = await rt.executeNative("", [user("a")], []);
     expect(result.accessProgram).toEqual({ requested: "standard", confirmed: "standard" });
-    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).implementation).toBe("pi-ai");
-    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" }, { ZERO_RUNTIME: "legacy" })).implementation).toBe("legacy");
+    expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).resolvedProvider()).toBeTruthy();
   });
 
   it("a worker checkpoint keeps the program and its receipt, and refuses a receipt for another selection", async () => {

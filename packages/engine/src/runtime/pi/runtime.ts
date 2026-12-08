@@ -1,7 +1,6 @@
 /**
  * PiAiRuntime: a `NativeRuntime` (and legacy `Runtime`) implemented on top of
- * `@earendil-works/pi-ai`. Opt-in (`ZERO_RUNTIME=pi-ai`); the hand-written
- * `LlmApiRuntime` stays the default.
+ * `@earendil-works/pi-ai`. It serves every route (the only runtime behind `ApiRuntime`).
  *
  * Scope: API-key providers (Anthropic, OpenAI, OpenAI-compatible base URLs
  * incl. OpenRouter/Ollama, Google Gemini API, Bedrock), kimi / z-ai / qwen /
@@ -68,15 +67,6 @@ import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort,
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, type ApiRuntimeDiagnostics } from "../llm-api/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, toPiContext, type PiTargetIdentity } from "./convert.js";
 import { buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
-
-/** Env flag value that selects this runtime. */
-export const PI_RUNTIME_ENV_KEY = "ZERO_RUNTIME";
-export const PI_RUNTIME_ENV_VALUE = "pi-ai";
-
-/** True when the operator opted into the pi-ai runtime (config.env wins over process env). */
-export function isPiRuntimeSelected(env: Readonly<Record<string, string | undefined>> = process.env, override?: Readonly<Record<string, string | undefined>>): boolean {
-  return (override?.[PI_RUNTIME_ENV_KEY] ?? env[PI_RUNTIME_ENV_KEY])?.trim().toLowerCase() === PI_RUNTIME_ENV_VALUE;
-}
 
 export interface PiAiRuntimeOptions {
   /** Test seam / advanced: a prepared pi `Models` collection. Default: built lazily from built-in providers. */
@@ -422,7 +412,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const identity = this.connectionIdentity();
     if (!route || !identity) throw new Error("The selected runtime has no captured connection identity.");
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
-      entry[1] !== undefined && /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|CLINE|TOGETHER|GMI|COPILOT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|GEMINI_|COPILOT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|SUPPRESS_PROVIDER_STARTUP_LOG$|RUNTIME$|CODEX_AUTH_JSON_PATH$))/.test(entry[0])));
+      entry[1] !== undefined && /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|CLINE|TOGETHER|GMI|COPILOT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|GEMINI_|COPILOT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|SUPPRESS_PROVIDER_STARTUP_LOG$|CODEX_AUTH_JSON_PATH$))/.test(entry[0])));
     const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...(this.config.cyberAccessProgram !== undefined ? { cyberAccessProgram: this.config.cyberAccessProgram } : {}), ...this.modelSelection() };
     const { inflightRefresh: _refresh, ...codexAuthState } = route.auth?.kind === "codex" ? route.auth.state : ({} as Partial<ChatGptCodexAuthState>);
     return structuredClone({
@@ -440,7 +430,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Rehydrate a trusted private-pipe binding without auth discovery or ambient defaults. */
   static fromPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding, options: PiAiRuntimeOptions = {}): PiAiRuntime {
     const sealed = structuredClone(binding);
-    if (sealed.runtimeKind !== "pi-ai" || !/^ses_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(sealed.opencodeConversationId) || !sealed.identity
+    if ((sealed.runtimeKind !== undefined && sealed.runtimeKind !== "pi-ai" && sealed.runtimeKind !== "legacy") || !/^ses_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(sealed.opencodeConversationId) || !sealed.identity
       || sealed.config.type !== "api" || sealed.config.model !== sealed.model || sealed.config.provider !== sealed.provider || !Number.isFinite(sealed.config.timeout) || sealed.config.timeout <= 0) {
       throw new Error("Invalid host worker runtime binding.");
     }

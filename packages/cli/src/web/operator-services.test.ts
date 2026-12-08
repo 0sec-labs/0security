@@ -52,8 +52,6 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(testHome, { recursive: true, force: true }); });
 
 describe("web model connection inspection", () => {
-  // These cases spy on LlmApiRuntime.prototype discovery hooks, so pin the factory to the legacy client.
-  beforeEach(() => { vi.stubEnv("ZERO_RUNTIME", "legacy"); });
   afterEach(() => { vi.unstubAllEnvs(); });
   it("uses captured Go context metadata for the active display without discovery and preserves an explicit limit", async () => {
     const { captureWebConsoleRuntimeBootstrap, createWebConsoleRuntimeFromBootstrap } = await import("./operator-services.js");

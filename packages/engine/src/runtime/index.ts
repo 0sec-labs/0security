@@ -17,10 +17,9 @@ export { LlmApiRuntime, QuotaExhaustedError, OperatorAbortError, parseUsageLimit
 export type { UsageLimitDetails } from "./llm-api.js";
 export { ProcessRuntime } from "./process.js";
 export { CliNativeRuntime } from "./cli-native.js";
-export { PiAiRuntime, isPiRuntimeSelected } from "./pi/index.js";
-export { createNativeApiRuntime, runtimeFromPrivateWorkerBinding, ApiRuntime, isApiRuntime, runtimeMode, selectRuntimeKind } from "./native-api.js";
-export { LegacyRuntimeAdapter } from "./api-runtime.js";
-export type { RuntimeKind, RuntimeMode, ConsoleRuntime } from "./native-api.js";
+export { PiAiRuntime } from "./pi/index.js";
+export { createNativeApiRuntime, runtimeFromPrivateWorkerBinding, ApiRuntime, isApiRuntime } from "./native-api.js";
+export type { ConsoleRuntime } from "./native-api.js";
 export {
   RUNTIME_REGISTRY,
   pickRuntimeForStage,
