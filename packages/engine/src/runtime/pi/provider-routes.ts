@@ -117,8 +117,8 @@ function legacyItem(item: unknown, plan: boolean, hasReasoning: boolean): unknow
   return value;
 }
 
-/** pi's rendered request -> the body the legacy client sent for the same turn (same keys, same order). */
-export function legacyResponsesBody(provider: string, piBody: unknown, route: Pick<PiRoute, "model">, ctx: Pick<AuthRouteContext, "system" | "tools" | "completionLimit" | "responsesEffort" | "compactionTokens">): Record_ {
+/** Format Pi's rendered request for the Azure and ChatGPT Responses wire contracts. */
+export function formatProviderResponsesBody(provider: string, piBody: unknown, route: Pick<PiRoute, "model">, ctx: Pick<AuthRouteContext, "system" | "tools" | "completionLimit" | "responsesEffort" | "compactionTokens">): Record_ {
   const pi = record(piBody);
   if (!pi || !Array.isArray(pi.input)) throw new Error("Invalid Responses request");
   const plan = provider === "chatgpt-plan";
@@ -202,7 +202,7 @@ export function planAuthRoute(route: PiRoute, ctx: AuthRouteContext): KeyRoutePl
     cacheRetention: "none",
     onPayload: async (body, model) => {
       const payload = (await ctx.innerOnPayload?.(body, model)) ?? body;
-      return legacyResponsesBody(route.zeroProvider, payload, route, ctx);
+      return formatProviderResponsesBody(route.zeroProvider, payload, route, ctx);
     },
   };
   return {

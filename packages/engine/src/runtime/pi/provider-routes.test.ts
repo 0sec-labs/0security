@@ -11,7 +11,7 @@ import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js
 import { PiAiRuntime } from "./runtime.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { resolvePiRoute } from "./route.js";
-import { legacyResponsesBody } from "./provider-routes.js";
+import { formatProviderResponsesBody } from "./provider-routes.js";
 import { LEGACY_CODEX_BODY, LEGACY_PLAN_BODY, LEGACY_WIRE } from "./provider-route-fixtures.js";
 import type { SiwcConnection } from "../siwc-connection.js";
 import type { NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
@@ -643,16 +643,16 @@ describe("plan catalog and cancellation", () => {
   });
 });
 
-describe("legacyResponsesBody", () => {
+describe("formatProviderResponsesBody", () => {
   it("keeps pi's rendered reasoning items and ids when a reasoning item pairs them, and rejects a malformed request", () => {
     const input = [
       { role: "developer", content: "SYS" },
       { type: "reasoning", id: "rs_1", encrypted_content: "e", summary: [] },
       { type: "function_call", id: "fc_1", call_id: "c1", name: "echo", arguments: "{}", status: "completed" },
     ];
-    const body = legacyResponsesBody("chatgpt-plan", { input }, { model: "m" }, { system: "SYS", tools: [], completionLimit: 1, responsesEffort: "low", compactionTokens: undefined });
+    const body = formatProviderResponsesBody("chatgpt-plan", { input }, { model: "m" }, { system: "SYS", tools: [], completionLimit: 1, responsesEffort: "low", compactionTokens: undefined });
     expect(body.input).toEqual([input[1], { ...input[2], namespace: "zero" }]);
     expect(body.reasoning).toEqual({ effort: "low", summary: "auto" });
-    expect(() => legacyResponsesBody("azure", { input: "x" }, { model: "m" }, { system: "", tools: [], completionLimit: 1, responsesEffort: undefined, compactionTokens: undefined })).toThrow(/Invalid Responses request/);
+    expect(() => formatProviderResponsesBody("azure", { input: "x" }, { model: "m" }, { system: "", tools: [], completionLimit: 1, responsesEffort: undefined, compactionTokens: undefined })).toThrow(/Invalid Responses request/);
   });
 });

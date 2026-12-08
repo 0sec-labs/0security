@@ -19,7 +19,7 @@ import { LOCAL_ADMISSION_UNAVAILABLE } from "../request-admission.js";
 import { providerLabel } from "../providers/diagnostics.js";
 import type { ApiProvider, WireApi } from "../providers/provider-config.js";
 import { planJsonWire, type KeyRoutePlan } from "./key-routes.js";
-import { createResponsesWireFetch, legacyResponsesBody, type AuthRouteContext } from "./provider-routes.js";
+import { createResponsesWireFetch, formatProviderResponsesBody, type AuthRouteContext } from "./provider-routes.js";
 import type { PiApi, PiRoute } from "./route.js";
 
 /** The origin a transport grant carries as its (never dialled) base URL. */
@@ -139,7 +139,7 @@ export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRouteP
   if (route.api !== "openai-responses") return planJsonWire(route, { ...ctx, baseFetch: relay, admit: async () => {} });
   const options: Partial<SimpleStreamOptions> = {
     cacheRetention: "none",
-    onPayload: async (body, model) => legacyResponsesBody(route.zeroProvider, (await ctx.innerOnPayload?.(body, model)) ?? body, route, ctx),
+    onPayload: async (body, model) => formatProviderResponsesBody(route.zeroProvider, (await ctx.innerOnPayload?.(body, model)) ?? body, route, ctx),
   };
   return {
     // The relay ignores URL and headers (the host injects the credential); the wire fetch only has to be well formed.

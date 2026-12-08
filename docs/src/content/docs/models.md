@@ -249,6 +249,12 @@ Provider programs (0 cannot promise access): OpenAI [Trusted Access for Cyber](h
 
 pi-ai is the only model runtime and serves every route (API keys, Azure with a key or Entra ID, ChatGPT Codex and plan, Bedrock, granted transports, the workbench provider proxy and cyber access programs); the old built-in client is removed. `ZERO_RUNTIME` is deprecated and ignored (`legacy`, `pi-ai` and `auto` all do nothing); `ZERO_RUNTIME=legacy` prints one warning per process. `ZERO_RUNTIME_TRACE=1` prints the runtime, provider and model to stderr. `ZERO_MAX_COMPLETION_TOKENS` (default `8192`, max `131072`); very small values truncate tool calls.
 
+### Attached source reviews
+
+The provider list above describes the shared API runtime. Engine-owned committed-source reviews also need a provider that enforces the request's output ceiling and returns metered usage. That path currently accepts OpenAI Responses at `https://api.openai.com/v1` and Anthropic Messages at `https://api.anthropic.com`. The engine verifies the selected connection before reserving budget and keeps any unresolved reservation until a matching receipt can be recovered.
+
+Azure, subscription connections, granted transports, and custom endpoints use Pi for general API inference. The attached source-review gate still excludes those routes. Azure key streaming and cancellation were exercised against the configured Chat Completions deployment. Azure Entra, ChatGPT subscription routing, and granted transport behavior are covered by simulated provider tests. Live qualification for those routes is pending.
+
 ## Cyber access programs
 
 OpenAI's Daybreak programs need an explicit request: use the **Daybreak** control beside the model settings (**Automatic** clears it). It requests access and does not grant it. Program-bound calls never fall back to another provider. Do not pass `--api-key` with ChatGPT sign-in.
