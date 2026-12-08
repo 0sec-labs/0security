@@ -77,6 +77,8 @@ export interface PolicyFetchOptions {
   baseFetch?: typeof fetch;
   /** The base fetch rewrites the body (JSON-wire adapters) and checks admission on the final request itself. */
   admissionAfterTransform?: boolean;
+  /** The base fetch is a remote relay: its error is no proof the request was not dispatched, so a transport failure is never replayed. */
+  remoteTransport?: boolean;
 }
 
 export class FailoverRequested extends Error {
@@ -165,7 +167,7 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         if (options.operatorAborted()) throw error;
         if (error instanceof Error && isLocalAdmissionFailure(error.message)) return fail(error);
         const failure = classifyTransportFailure(error);
-        if (!failure.beforeDispatch) return fail(new Error(unknownTransportOutcome(label, failure), { cause: error }));
+        if (!failure.beforeDispatch || options.remoteTransport) return fail(new Error(unknownTransportOutcome(label, failure), { cause: error }));
         if (retrySafe) return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]. Automatic replay is disabled by the configured retry policy`, { cause: error }));
         const delay = retryBackoffMs(attempt);
         if (attempt < llmMaxRetries() && waitedOtherMs + delay <= llmMaxRetryWaitMs() && !options.signal.aborted) {

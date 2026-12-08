@@ -2,28 +2,33 @@
  * Provider/model/credential resolution for PiAiRuntime.
  *
  * Reuses `detectProvider` so env precedence, ZERO_SELECTED_PROVIDER/FORCE
- * pins and explicit-apiKey rules stay byte-identical to LlmApiRuntime. Routes
- * pi cannot serve (granted transports, cyber access programs, the workbench
- * provider proxy) throw a PiRouteError, which the factory turns into the
- * legacy client.
+ * pins and explicit-apiKey rules stay byte-identical to LlmApiRuntime. A
+ * granted transport and the guest side of the workbench provider proxy are
+ * relay routes (transport.ts): no credential, no endpoint, the request body goes
+ * to the host.
  *
  * Azure, ChatGPT Codex and the ChatGPT plan keep the legacy request wire (see
  * provider-routes.ts). The two OAuth routes carry their credential source in
  * `auth`; we refresh tokens with our own code, never pi-ai's `oauth` logins
  * (provider terms for third-party OAuth use are unverified).
  */
-import type { RuntimeConfig } from "../types.js";
+import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { detectProvider } from "../llm-api/provider-detect.js";
-import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider } from "../llm-api/provider-config.js";
+import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../llm-api/provider-config.js";
 import { providerLabel } from "../llm-api/diagnostics.js";
 import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../llm-api/codex-auth.js";
 import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
+import { grantedPiRoute, grantedRouteForModel, guestProxyTransport, relayRoute } from "./transport.js";
 
 export type PiApi = "bedrock-converse-stream" | "anthropic-messages" | "openai-responses" | "openai-completions" | "google-generative-ai";
 
 /** Credential sources that are not a static API key: the ChatGPT Codex OAuth state and the verified ChatGPT plan (SIWC) connection. */
-export type PiRouteAuth = { kind: "codex"; state: ChatGptCodexAuthState } | { kind: "plan"; connection: SiwcConnection };
+export type PiRouteAuth =
+  | { kind: "codex"; state: ChatGptCodexAuthState }
+  | { kind: "plan"; connection: SiwcConnection }
+  /** A host relay: a granted transport, or (with `proxy`) the guest's loopback route to the host broker. */
+  | { kind: "grant"; transport: GrantedProviderTransport; proxy?: { url: string; model: string } };
 
 export const CHATGPT_PLAN_BASE_URL = "https://api.openai.com/v1";
 
@@ -72,23 +77,22 @@ function envString(env: Readonly<NodeJS.ProcessEnv>, key: string): string | unde
 }
 
 export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.ProcessEnv>): PiRoute {
-  if (config.providerTransport) {
-    throw new PiRouteError("pi-ai runtime does not support granted provider transports");
-  }
-  if (config.cyberAccessProgram !== undefined) {
-    throw new PiRouteError("pi-ai runtime does not support cyber access programs (OpenAI Responses account headers)");
-  }
   if (config.provider === "chatgpt-plan") {
     // The verified SIWC connection is host-injected; it never touches ambient env, API keys or the workbench proxy.
     if (!config.siwcConnection || !config.model) throw new PiRouteError("ChatGPT plan requires a verified connection and a model selected from its catalog");
-    if (config.apiKey) throw new PiRouteError("ChatGPT plan cannot use API keys or Codex transport");
+    if (config.apiKey || config.providerTransport) throw new PiRouteError("ChatGPT plan cannot use API keys or Codex transport");
     const connection = captureSiwcConnection(config.siwcConnection);
     return buildPiRoute("chatgpt-plan", { apiKey: "", baseUrl: CHATGPT_PLAN_BASE_URL, wireApi: "responses", auth: { kind: "plan", connection },
       ...(config.env?.["ZERO_REASONING_EFFORT"] ? { reasoningEffort: config.env["ZERO_REASONING_EFFORT"] } : {}) }, config.model);
   }
-  if (resolveWorkbenchProviderProxy(env)) {
-    // Guest inference is host-brokered; pi-ai does not own that relay path.
-    throw new PiRouteError("pi-ai runtime does not support the workbench provider proxy");
+  if (config.providerTransport) return grantedPiRoute(config);
+  const proxy = resolveWorkbenchProviderProxy(env);
+  if (proxy) {
+    // Guest inference is host-brokered: detection validates the selection against the host grant, the route relays to the proxy.
+    const detected = detectProvider(config.apiKey, config.model ?? env["ZERO_MODEL"], env, config.provider as ApiProvider | undefined);
+    const model = normalizeModelForProvider(detected.provider, config.model ?? env["ZERO_MODEL"] ?? detected.defaultModel);
+    const wire = modelWire(detected.provider, detected.wireApi as WireApi, model);
+    return relayRoute(detected.provider, wire, model, detected.baseUrl, guestProxyTransport(proxy), proxy);
   }
   const requestedProvider = config.provider ?? (envString(env, "ZERO_SELECTED_PROVIDER") as ApiProvider | "google" | undefined);
   if (requestedProvider === "google") {
@@ -187,6 +191,14 @@ function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, m
   return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: LABELS["openai-compat"]! };
 }
 
+/** The per-model wire upgrade both clients apply: these deployments reject function tools plus reasoning on /chat/completions. */
+export function modelWire(provider: ApiProvider, wire: WireApi, model: string): WireApi {
+  const name = model.toLowerCase();
+  const upgrade = wire === "chat_completions" && ((provider === "azure" && name === "gpt-5.6-sol")
+    || (provider === "openai" && (name === "gpt-5.6-luna" || /^gpt-(?:[6-9]|\d{2,})(?:[-.]|$)/.test(name))));
+  return upgrade ? "responses" : wire;
+}
+
 /** pi's Anthropic client appends `/v1/...` itself; detectProvider's base is the bare host. */
 function stripV1(url: string): string {
   return url.replace(/\/v1\/?$/, "").replace(/\/$/, "");
@@ -194,6 +206,7 @@ function stripV1(url: string): string {
 
 /** Recompute a route for a different model on the same connection (fork, reconfigure). */
 export function routeForModel(route: PiRoute, model: string): PiRoute {
+  if (route.auth?.kind === "grant") return grantedRouteForModel(route, model);
   if (route.zeroProvider === "google") return { ...route, model };
   // A different model drops the connection's configured effort, as the legacy client does on every model change.
   const effort = model === route.model ? route.configuredEffort : undefined;

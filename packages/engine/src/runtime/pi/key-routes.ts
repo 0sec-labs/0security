@@ -50,9 +50,15 @@ export function goEndpointHeaders(route: Pick<PiRoute, "rawBaseUrl">, conversati
 }
 
 export function planKeyRoute(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan | undefined {
+  if (!["kimi", "z-ai", "qwen", "opencode"].includes(route.zeroProvider)) return undefined;
+  return planJsonWire(route, ctx);
+}
+
+/** The JSON exchanges (Messages, chat completions, generateContent) and OpenCode's Responses body, for any provider. */
+export function planJsonWire(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan | undefined {
   const provider = route.zeroProvider as ApiProvider;
   const wireApi = WIRE_OF_API[route.api];
-  if (!wireApi || !["kimi", "z-ai", "qwen", "opencode"].includes(provider)) return undefined;
+  if (!wireApi) return undefined;
   const effort = ctx.env["ZERO_REASONING_EFFORT"];
   const source: WireSource = { provider, model: route.model, apiKey: route.apiKey, baseUrl: route.rawBaseUrl, wireApi, ...(effort ? { reasoningEffort: effort } : {}) };
   const common = { source, fetchImpl: ctx.baseFetch, extraHeaders: goEndpointHeaders(route, ctx.conversationId), beforeDispatch: ctx.admit };

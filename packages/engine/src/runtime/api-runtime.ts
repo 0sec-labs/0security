@@ -2,10 +2,10 @@
  * `ApiRuntime`: THE API-key/OAuth runtime every call site holds. It is a thin
  * facade over one implementation chosen by the factory:
  *
- *   - `PiAiRuntime`      (pi-ai provider layer) - default for the routes it serves
- *   - `LegacyRuntimeAdapter` (= LlmApiRuntime)  - routes pi-ai cannot serve
- *     (cyber-access programs, granted transports, the workbench proxy)
- *     and the `ZERO_RUNTIME=legacy` escape hatch.
+ *   - `PiAiRuntime`      (pi-ai provider layer) - default; serves granted transports,
+ *     the workbench provider proxy and cyber access programs as well
+ *   - `LegacyRuntimeAdapter` (= LlmApiRuntime)  - the `ZERO_RUNTIME=legacy` escape hatch
+ *     and the reporter of an unusable configuration (no credential).
  *
  * The facade keeps ONE stable object identity for a live console session while
  * the implementation underneath can change when the operator switches
@@ -49,8 +49,8 @@ export function selectRuntimeKind(config: RuntimeConfig, processEnv: Readonly<No
   // Bedrock exists only on the pi-ai layer (AWS SDK credential chain); `legacy` cannot serve it.
   const bedrock = (config.provider ?? config.env?.["ZERO_SELECTED_PROVIDER"] ?? processEnv["ZERO_SELECTED_PROVIDER"])?.trim() === "bedrock";
   if (mode === "legacy" && !bedrock) return "legacy";
-  // Routes pi-ai does not serve: always legacy, even when pi is forced (the caller gets legacy's own behaviour).
-  if (config.providerTransport || config.cyberAccessProgram !== undefined) return "legacy";
+  // Host-relayed inference and access programs are pi routes. They fail closed at construction rather than falling back to a direct client.
+  if (config.providerTransport || config.cyberAccessProgram !== undefined || (config.env ?? processEnv)["ZERO_WORKBENCH_PROVIDER_PROXY"] || processEnv["ZERO_WORKBENCH_PROVIDER_PROXY"]) return "pi-ai";
   // A ChatGPT plan without its verified connection and model is invalid; legacy reports that, so it always goes through resolution.
   if (mode === "pi-ai" && config.provider !== "chatgpt-plan") return "pi-ai";
   try {
@@ -166,28 +166,11 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> { return this.#impl.workbenchCredentialResolver(); }
   workbenchBrokerRoute(): { baseUrl: string; wireApi: import("./llm-api/provider-config.js").WireApi } { return this.#impl.workbenchBrokerRoute(); }
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
-    if (this.#kind !== "legacy") {
-      // A granted transport is a legacy-only route: rebuild under the factory decision, then apply.
-      const next = construct({ type: "api", timeout: this.#config.timeout, model: selection.model ?? this.#impl.resolvedModel(), provider: transport.provider, providerTransport: transport, ...selection });
-      this.#impl = next.impl; this.#kind = next.kind;
-      return;
-    }
-    (this.#impl as LlmApiRuntime).useGrantedProviderTransport(transport, selection);
+    // Both implementations move in place; the selection is validated against the grant before any state changes.
+    this.#impl.useGrantedProviderTransport(transport, selection);
+    this.#config = { ...this.#config, providerTransport: transport, provider: transport.provider, ...selection };
   }
-  setCyberAccessProgram(value: CyberAccessProgram | null): void {
-    if (value !== null && this.#kind === "pi-ai") {
-      // Cyber access programs ride OpenAI Responses account headers that only the legacy client implements:
-      // re-run the factory decision with the program set (it selects legacy), failing closed if that route is invalid.
-      const merged: RuntimeConfig = {
-        ...this.#config, ...this.modelSelection(),
-        provider: this.#impl.resolvedProvider() as RuntimeConfig["provider"], model: this.#impl.resolvedModel(), cyberAccessProgram: value,
-      };
-      const next = construct(merged);
-      this.#impl = next.impl; this.#kind = next.kind; this.#config = merged;
-      return;
-    }
-    this.#impl.setCyberAccessProgram(value);
-  }
+  setCyberAccessProgram(value: CyberAccessProgram | null): void { this.#impl.setCyberAccessProgram(value); }
   getCyberAccessProgram(): CyberAccessProgram | undefined { return this.#impl.getCyberAccessProgram(); }
   cyberAccessProgramConfiguration(): { confirmed?: CyberAccessProgram; requested?: CyberAccessProgram; options: CyberAccessProgram[]; unavailableReason?: string } { return this.#impl.cyberAccessProgramConfiguration(); }
   exportPrivateWorkerBinding(): PrivateWorkerRuntimeBinding { return this.#impl.exportPrivateWorkerBinding(); }

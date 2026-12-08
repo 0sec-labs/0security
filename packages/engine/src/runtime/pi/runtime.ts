@@ -7,8 +7,9 @@
  * incl. OpenRouter/Ollama, Google Gemini API, Bedrock), kimi / z-ai / qwen /
  * OpenCode Zen+Go through the JSON-wire adapters in json-wire.ts, and Azure
  * OpenAI (key or Entra), ChatGPT Codex and the ChatGPT plan through
- * provider-routes.ts. Still refused (legacy serves them): cyber-access
- * programs, granted transports and the workbench provider proxy.
+ * provider-routes.ts. Host-relayed inference (granted transports, the guest
+ * side of the workbench provider proxy) is served by transport.ts, and cyber
+ * access programs on the Responses routes by access-program.ts.
  *
  * Contract kept from `NativeRuntime.executeNative`:
  *  - an already-aborted signal makes NO request;
@@ -54,8 +55,11 @@ import { modelFetch } from "../llm-api/transport.js";
 import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
 import { noKeyError } from "../llm-api/diagnostics.js";
 import { goEndpointHeaders, planKeyRoute } from "./key-routes.js";
+import { planGrantRoute } from "./transport.js";
+import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../llm-api/codex-auth.js";
+import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
 import { AZURE_ENTRA_PLACEHOLDER, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../llm-api/azure-entra.js";
 import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from "../llm-api/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../llm-api/provider-config.js";
@@ -90,6 +94,18 @@ export interface PiAiRuntimeOptions {
   requestOptions?: Partial<SimpleStreamOptions> & ModelsRequestTransforms;
 }
 
+/** A live selection change (the facade passes the same shape to either implementation). */
+export interface PiSelection {
+  cyberAccessProgram?: CyberAccessProgram | null;
+  siwcConnection?: SiwcConnection;
+  model?: string;
+  provider?: string;
+  agentModels?: Record<string, string>;
+  singleModel?: boolean;
+  autoRoute?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
 const PI_LEVELS: readonly ThinkingLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 function thinkingLevel(value: string | undefined): ThinkingLevel | undefined {
@@ -119,8 +135,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   private entra?: { env: Readonly<NodeJS.ProcessEnv>; tokens: AzureEntraTokenProvider };
   private lastCostUsd = 0;
   private totalCostUsd = 0;
+  private readonly accessProgram = new AccessProgramState();
 
   constructor(config: RuntimeConfig, options: PiAiRuntimeOptions = {}) {
+    assertAccessProgramConfig(config);
     this.config = { ...config, ...(config.agentModels ? { agentModels: Object.freeze({ ...config.agentModels }) } : {}) };
     this.env = piEnv(config, options.sealedEnv === true);
     this.models = options.models;
@@ -128,13 +146,27 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     this.requestOptions = options.requestOptions ?? {};
     if (options.route) this.route = options.route;
     else if (!options.model) this.resolveRoute();
+    // A relay route is validated against its grant at construction (fail closed), as the legacy client does.
+    if (!this.route && this.routeError && (config.providerTransport || this.env["ZERO_WORKBENCH_PROVIDER_PROXY"])) throw this.routeError;
+    if (config.cyberAccessProgram !== undefined && this.route) this.assertAccessProgramRoute();
+  }
+
+  private assertAccessProgramRoute(): void { assertAccessProgramRouteOf(this.config, this.route); }
+
+  /** A relay route (granted transport or guest proxy): no credential, no fallback chain, no ambient environment. */
+  private get relay(): Extract<NonNullable<PiRoute["auth"]>, { kind: "grant" }> | undefined {
+    return this.route?.auth?.kind === "grant" ? this.route.auth : undefined;
+  }
+
+  private fallbackFor(route: PiRoute, env: Readonly<NodeJS.ProcessEnv>): Array<FallbackEntry & { credentials?: ApiProviderConnection }> {
+    return route.auth?.kind === "grant" ? [] : getFallbackChain(env).map((entry) => ({ ...entry, credentials: resolveFailoverProvider(entry.provider, entry.model, env) }));
   }
 
   private resolveRoute(): void {
     try {
       this.route = resolvePiRoute(this.config, this.env);
       this.routeError = undefined;
-      this.fallbackChain = getFallbackChain(this.env).map((entry) => ({ ...entry, credentials: resolveFailoverProvider(entry.provider, entry.model, this.env) }));
+      this.fallbackChain = this.fallbackFor(this.route, this.env);
       this.fallbackIndex = 0;
     } catch (error) {
       this.route = undefined;
@@ -146,7 +178,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   get outputTokenLimit(): number | undefined {
     // The Codex backend rejects max_output_tokens, so those routes cannot honour a hard cap.
-    return this.route?.auth ? undefined : completionTokenLimit(this.env);
+    const provider = this.route?.zeroProvider;
+    return provider === "chatgpt-codex" || provider === "chatgpt-plan" ? undefined : completionTokenLimit(this.env);
   }
 
   /** Entra token source for the current environment; recreated when the environment changes. */
@@ -193,6 +226,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   }
 
   accessibleModels(): string[] {
+    if (this.relay) return [...this.relay.transport.models];
     const model = this.resolvedModel();
     return model ? [model] : [];
   }
@@ -204,6 +238,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   /** Same shape as `LlmApiRuntime.getConfigurationDiagnostics()`, so pre-flight checks work on either runtime. */
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics {
+    // A relay holds no credential of its own; the host injects it, so there is nothing to validate locally.
+    if (this.route && this.relay) return { valid: true, provider: this.route.zeroProvider as ApiProvider, providerLabel: this.route.label };
     if (this.route && AUTH_ROUTE_PROVIDERS.includes(this.route.zeroProvider)) {
       // Azure's configuration checks and the OAuth routes' keyless validity are the legacy rules, verbatim.
       const provider = this.route.zeroProvider as ApiProvider;
@@ -232,6 +268,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   /** Non-secret identity hash; identical to LlmApiRuntime's for the same provider/baseUrl/key. */
   connectionIdentity(): string | undefined {
     const auth = this.route?.auth;
+    // A guest proxy runtime derives its identity from the placeholder at the proxy address (the legacy rule), none for Codex.
+    if (auth?.kind === "grant") return auth.proxy && this.route?.zeroProvider === "chatgpt-codex" ? undefined : auth.transport.identity;
     if (auth?.kind === "plan") return createHash("sha256").update(JSON.stringify(["chatgpt-plan", auth.connection.accountId, auth.connection.clientId, auth.connection.hostId])).digest("hex");
     if (auth?.kind === "codex") {
       const state = auth.state;
@@ -262,6 +300,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   async codexModelCatalog(signal?: AbortSignal): Promise<CodexCatalogModel[]> {
     const auth = this.route?.auth;
+    if (auth?.kind === "grant" && auth.proxy) { signal?.throwIfAborted(); return [{ id: auth.proxy.model }]; }
     if (this.route?.zeroProvider !== "chatgpt-codex" || auth?.kind !== "codex") throw new Error("No active Codex subscription");
     const { loadCodexModelCatalog } = await import("../codex-models.js");
     return loadCodexModelCatalog({ signal, resolveCredentials: () => refreshChatGptCodexAuthState(auth.state) });
@@ -270,6 +309,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   async availableModelCatalog(signal?: AbortSignal): Promise<Array<{ id: string; contextTokens?: number; source?: "catalog" }>> {
     if (!this.route) throw new Error(this.routeError?.message ?? "pi-ai runtime has no usable provider route");
     const route = this.route;
+    // A relay discovers nothing over the network: the grant names the models.
+    if (route.auth?.kind === "grant") return route.zeroProvider === "chatgpt-codex" ? this.codexModelCatalog(signal) : route.auth.transport.models.map((id) => ({ id }));
     if (route.auth?.kind === "plan") return (await listSiwcModels(route.auth.connection, fetch, signal)).map((model) => ({ id: model.slug, source: "catalog" as const }));
     if (route.auth?.kind === "codex") return this.codexModelCatalog(signal);
     const { discoverProviderModels } = await import("../provider-model-discovery.js");
@@ -289,6 +330,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   accessibleProviders(): ApiProvider[] {
     if (this.route?.auth?.kind === "plan") return ["chatgpt-plan"];
+    if (this.relay) return [this.relay.transport.provider];
     const out: ApiProvider[] = [];
     for (const provider of Object.keys(DEFAULT_PROVIDER_MODELS) as ApiProvider[]) {
       if (resolveFailoverProvider(provider, DEFAULT_PROVIDER_MODELS[provider] || "probe", this.env)) out.push(provider);
@@ -297,6 +339,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   }
 
   refreshConnection(env: NodeJS.ProcessEnv): void {
+    if (this.relay) return; // a relay has no connection to refresh
     const effort = this.reasoningEffort;
     const merged: RuntimeConfig = {
       ...this.config, apiKey: undefined, provider: (this.route?.zeroProvider ?? this.config.provider) as RuntimeConfig["provider"],
@@ -305,19 +348,29 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const nextEnv = piEnv(merged, false);
     const route = resolvePiRoute(merged, nextEnv);
     this.config = merged; this.env = nextEnv; this.route = route; this.routeError = undefined;
-    this.fallbackChain = getFallbackChain(nextEnv).map((entry) => ({ ...entry, credentials: resolveFailoverProvider(entry.provider, entry.model, nextEnv) }));
+    this.fallbackChain = this.fallbackFor(route, nextEnv);
     this.fallbackIndex = 0;
     this.admissionCache.clear();
     this.reasoningEffort = effort;
   }
 
-  useGrantedProviderTransport(): void {
-    throw new Error("pi-ai runtime does not support granted provider transports");
+  /** In-place move to a granted transport: the selection is validated against the grant before any state changes. */
+  useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
+    const next: RuntimeConfig = { ...this.config, apiKey: undefined, env: {}, providerTransport: transport, provider: transport.provider, model: selection.model ?? this.resolvedModel(), ...selection };
+    const env = piEnv(next, false);
+    const route = resolvePiRoute(next, env);
+    this.config = { ...next, ...(next.agentModels ? { agentModels: Object.freeze({ ...next.agentModels }) } : {}) };
+    this.env = env; this.route = route; this.routeError = undefined; this.fixedModel = undefined;
+    this.fallbackChain = []; this.fallbackIndex = 0; this.reasoningEffort = undefined;
+    this.admissionCache.clear();
   }
 
   workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> {
     const route = this.route;
     const auth = route?.auth;
+    // A relay owns no credential to broker onward.
+    if (auth?.kind === "grant") throw new Error(auth.proxy ? "Host workbench credential broker requires a captured provider credential" : route!.zeroProvider === "chatgpt-codex"
+      ? "Host workbench credential broker requires a captured chatgpt-codex account" : `Host workbench credential broker requires a captured ${route!.zeroProvider} credential`);
     if (auth?.kind === "codex") return () => refreshChatGptCodexAuthState(auth.state);
     if (auth?.kind === "plan") throw new Error("Host workbench credential broker does not support chatgpt-plan SIWC credentials");
     if (route?.zeroProvider === "azure" && route.apiKey === AZURE_ENTRA_PLACEHOLDER) {
@@ -327,11 +380,12 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     }
     if (route?.zeroProvider === "bedrock") throw new Error("Host workbench credential broker does not support bedrock; AWS credentials stay on the host SDK path");
     const apiKey = route?.apiKey;
-    if (!apiKey) throw new Error(`Host workbench credential broker requires a captured ${route?.zeroProvider ?? "provider"} credential`);
+    if (!apiKey || apiKey === WORKBENCH_CREDENTIAL_PLACEHOLDER) throw new Error(`Host workbench credential broker requires a captured ${route?.zeroProvider ?? "provider"} credential`);
     return async () => ({ accessToken: apiKey });
   }
   workbenchBrokerRoute(): { baseUrl: string; wireApi: "responses" | "chat_completions" | "anthropic_messages" | "google_generate_content" } {
     const route = this.route;
+    if (route?.auth?.kind === "grant" && route.auth.proxy) throw new Error("Host workbench credential broker requires a captured provider credential");
     if (route?.zeroProvider === "chatgpt-codex") return { baseUrl: CODEX_API_ENDPOINT, wireApi: "responses" };
     if (!route?.rawBaseUrl || route.rawBaseUrl.includes("provider-relay.invalid") || route.rawBaseUrl.startsWith("http://127.0.0.1")) {
       throw new Error("Host workbench credential broker requires a captured upstream base URL");
@@ -339,24 +393,37 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     return { baseUrl: route.rawBaseUrl, wireApi: wireOfRoute(route) };
   }
 
+  /** Idle-boundary selection change; never rediscovers a provider or account. */
   setCyberAccessProgram(value: CyberAccessProgram | null): void {
-    if (value !== null) throw new Error("Cyber access program requires explicit OpenAI API or ChatGPT Codex OAuth provider and its supported Responses endpoint.");
+    const previous = this.config;
+    this.config = { ...previous, ...(value === null ? {} : { provider: this.resolvedProvider() as RuntimeConfig["provider"] }), cyberAccessProgram: value ?? undefined };
+    try { this.assertAccessProgramRoute(); }
+    catch (error) { this.config = previous; throw error; }
+    this.accessProgram.reset();
   }
-  getCyberAccessProgram(): CyberAccessProgram | undefined { return undefined; }
+  getCyberAccessProgram(): CyberAccessProgram | undefined { return this.config.cyberAccessProgram; }
   cyberAccessProgramConfiguration(): { confirmed?: CyberAccessProgram; requested?: CyberAccessProgram; options: CyberAccessProgram[]; unavailableReason?: string } {
-    return { options: [], unavailableReason: "This runtime does not support explicit cyber access programs." };
+    const previous = this.config;
+    try {
+      this.config = { ...previous, provider: this.resolvedProvider() as RuntimeConfig["provider"], cyberAccessProgram: previous.cyberAccessProgram ?? "standard" };
+      this.assertAccessProgramRoute();
+      return this.accessProgram.configuration(previous.cyberAccessProgram);
+    } catch (error) {
+      return { options: [], unavailableReason: error instanceof Error ? error.message : "Unsupported runtime route" };
+    } finally { this.config = previous; }
   }
 
   /** Credential-bearing; send only over a private host-worker pipe. Shape matches LlmApiRuntime's binding. */
   exportPrivateWorkerBinding(): PrivateWorkerRuntimeBinding {
     const route = this.route;
-    if (route?.auth?.kind === "plan") throw new Error("This connection requires an in-process transport and cannot be moved to a host worker.");
+    if (this.config.onAccessProgram) throw new Error("Access program callback requires in-process execution; cannot serialize to a host worker.");
+    if (route?.auth?.kind === "plan" || route?.auth?.kind === "grant") throw new Error("This connection requires an in-process transport and cannot be moved to a host worker.");
     if (route?.auth?.kind === "codex" && route.auth.state.inflightRefresh) throw new Error("Wait for connection refresh to finish before starting the host worker.");
     const identity = this.connectionIdentity();
     if (!route || !identity) throw new Error("The selected runtime has no captured connection identity.");
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
       entry[1] !== undefined && /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|CLINE|TOGETHER|GMI|COPILOT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|GEMINI_|COPILOT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|SUPPRESS_PROVIDER_STARTUP_LOG$|RUNTIME$|CODEX_AUTH_JSON_PATH$))/.test(entry[0])));
-    const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...this.modelSelection() };
+    const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...(this.config.cyberAccessProgram !== undefined ? { cyberAccessProgram: this.config.cyberAccessProgram } : {}), ...this.modelSelection() };
     const { inflightRefresh: _refresh, ...codexAuthState } = route.auth?.kind === "codex" ? route.auth.state : ({} as Partial<ChatGptCodexAuthState>);
     return structuredClone({
       config, env, provider: route.zeroProvider as ApiProvider, apiKey: route.apiKey, baseUrl: route.rawBaseUrl, model: route.model,
@@ -366,6 +433,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       ...(route.auth?.kind === "codex" ? { codexAuthState: codexAuthState as PrivateWorkerRuntimeBinding["codexAuthState"] } : {}),
       fallbackChain: this.fallbackChain, fallbackIndex: this.fallbackIndex, identity,
       opencodeConversationId: `ses_${this.conversationId}`, runtimeKind: "pi-ai" as const,
+      ...(this.accessProgram.lastReceipt ? { accessProgramReceipt: this.accessProgram.lastReceipt } : {}),
     });
   }
 
@@ -387,18 +455,23 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     runtime.fallbackChain = sealed.fallbackChain;
     runtime.fallbackIndex = sealed.fallbackIndex;
     runtime.reasoningEffort = sealed.reasoningEffort;
+    if (sealed.accessProgramReceipt) {
+      if (!AccessProgramState.validReceipt(sealed.accessProgramReceipt, runtime.config.cyberAccessProgram)) throw new Error("Invalid worker access program receipt.");
+      runtime.accessProgram.adopt(sealed.accessProgramReceipt, false);
+    }
     if (runtime.connectionIdentity() !== sealed.identity) throw new Error("Host worker connection identity does not match the captured session.");
     return runtime;
   }
 
   /** Apply a checkpoint only to the same live account/selection (host verifies its epoch first). */
   applyPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding, options?: { replaceSelection: true }): void {
-    if (this.route?.auth?.kind === "plan") throw new Error("This connection cannot accept a host worker checkpoint.");
+    if (this.route?.auth?.kind === "plan" || this.route?.auth?.kind === "grant") throw new Error("This connection cannot accept a host worker checkpoint.");
     const candidate = PiAiRuntime.fromPrivateWorkerBinding(binding);
     if (!options?.replaceSelection && (candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
-      || candidate.resolvedModel() !== this.resolvedModel() || candidate.conversationId !== this.conversationId)) {
+      || candidate.resolvedModel() !== this.resolvedModel() || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.conversationId !== this.conversationId)) {
       throw new Error("Worker checkpoint does not match the current session connection and model.");
     }
+    this.accessProgram.adopt(candidate.accessProgram.lastReceipt, options?.replaceSelection === true);
     if (options?.replaceSelection) {
       Object.defineProperty(this, "conversationId", { value: candidate.conversationId });
       this.config = candidate.config;
@@ -416,15 +489,27 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   // ── selection / forks ─────────────────────────────────────────────────
 
-  reconfigure(sel: {
-    siwcConnection?: SiwcConnection;
-    model?: string;
-    provider?: string;
-    agentModels?: Record<string, string>;
-    singleModel?: boolean;
-    autoRoute?: boolean;
-    env?: NodeJS.ProcessEnv;
-  }): void {
+  reconfigure(sel: PiSelection): void {
+    // All-or-nothing, like the legacy client: a failed route check leaves the live selection untouched.
+    const snapshot = { config: this.config, env: this.env, route: this.route, routeError: this.routeError, fixedModel: this.fixedModel,
+      reasoningEffort: this.reasoningEffort, fallbackChain: this.fallbackChain, fallbackIndex: this.fallbackIndex };
+    try {
+      if (sel.cyberAccessProgram !== undefined) this.config = { ...this.config, cyberAccessProgram: sel.cyberAccessProgram ?? undefined };
+      this.reconfigureSelection(sel);
+      this.assertAccessProgramRoute();
+      this.accessProgram.reset();
+    } catch (error) {
+      Object.assign(this, snapshot);
+      throw error;
+    }
+  }
+
+  private reconfigureSelection(sel: PiSelection): void {
+    const grant = this.relay?.transport;
+    if (grant && ((sel.provider && sel.provider !== grant.provider) || (sel.model && !grant.models.includes(sel.model))
+      || Object.values(sel.agentModels ?? {}).some((model) => model !== AUTO_MODEL_SENTINEL && !grant.models.includes(model)))) {
+      throw new Error("Selection is outside the explicit provider transport grant");
+    }
     const plan = this.route?.auth?.kind === "plan" ? this.route.auth.connection : undefined;
     if (plan && sel.siwcConnection && (sel.siwcConnection.accountId !== plan.accountId || sel.siwcConnection.clientId !== plan.clientId || sel.siwcConnection.hostId !== plan.hostId)) {
       throw new Error("Changing the ChatGPT plan account requires a new chat runtime");
@@ -452,7 +537,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       this.config = merged; this.env = env; this.route = route; this.routeError = undefined; this.fixedModel = undefined;
       // A new connection starts from its own configured effort; a session override belongs to the old one.
       if (providerChanged) this.reasoningEffort = undefined;
-      this.fallbackChain = getFallbackChain(env).map((entry) => ({ ...entry, credentials: resolveFailoverProvider(entry.provider, entry.model, env) }));
+      this.fallbackChain = this.fallbackFor(route, env);
       this.fallbackIndex = 0;
       this.admissionCache.clear();
       return;
@@ -565,7 +650,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       });
       (models as unknown as { setProvider(p: unknown): void }).setProvider(provider);
     }
-    if ((isJsonWireProvider(route.zeroProvider) || route.zeroProvider === "azure") && route.api === "openai-completions") {
+    if ((isJsonWireProvider(route.zeroProvider) || route.zeroProvider === "azure" || route.auth?.kind === "grant") && route.api === "openai-completions") {
       // These endpoints take the plain `system` role and no `store`; the JSON adapter sets the token-cap field.
       model = { ...model, compat: { ...model.compat, supportsDeveloperRole: false, supportsStore: false, maxTokensField: "max_tokens" } } as Model<Api>;
     }
@@ -590,7 +675,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     callbacks?: NativeStreamCallbacks,
     signal?: AbortSignal,
   ): Promise<NativeRuntimeResult> {
-    const result = await withRetryListener(callbacks?.onRetry, () => this.executeWithFailover(system, messages, tools, callbacks, signal));
+    const result = await withRetryListener(callbacks?.onRetry, () => this.accessProgram.run(
+      { config: () => this.config, assertRoute: () => this.assertAccessProgramRoute() },
+      () => this.executeWithFailover(system, messages, tools, callbacks, signal),
+    ));
     if (isLocalAdmissionFailure(result.error)) return result;
     if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && (result.stopReason === "error" || result.error)) {
       return { ...result, error: `${result.error ?? "Incomplete gateway response"}. Request outcome may be unknown. Automatic replay is disabled` };
@@ -683,17 +771,22 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         },
         ...(this.requestOptions.onPayload ? { innerOnPayload: this.requestOptions.onPayload } : {}),
       } : undefined;
-      const keyPlan = this.route && routeContext
-        ? planKeyRoute(this.route, routeContext) ?? planAuthRoute(this.route, {
-          ...routeContext, tools, completionLimit: completionTokenLimit(this.env), responsesEffort: this.responsesEffort(this.route.model),
-          explicitEffort: this.reasoningEffort ?? this.route.configuredEffort,
-          compactionTokens: this.config.serverCompactionTokens === undefined ? undefined : Math.max(1000, this.config.serverCompactionTokens),
-          entraTokens: () => this.entraTokens(), onFailure: (error) => { state.failure ??= error; },
-          siwcModels: (signal) => this.siwcCatalog(signal),
-          resetSiwcModels: () => { this.siwcModelSlugs = undefined; },
-        })
+      const authContext = routeContext ? {
+        ...routeContext, tools, completionLimit: completionTokenLimit(this.env), responsesEffort: this.responsesEffort(this.route!.model),
+        explicitEffort: this.reasoningEffort ?? this.route!.configuredEffort,
+        compactionTokens: this.config.serverCompactionTokens === undefined ? undefined : Math.max(1000, this.config.serverCompactionTokens),
+        entraTokens: () => this.entraTokens(), onFailure: (error: Error) => { state.failure ??= error; },
+        siwcModels: (signal?: AbortSignal) => this.siwcCatalog(signal),
+        resetSiwcModels: () => { this.siwcModelSlugs = undefined; },
+      } : undefined;
+      // A relay is planned first: its provider label (azure, openai, ...) must never select a direct-credential plan.
+      const keyPlan = this.route && routeContext && authContext
+        ? planGrantRoute(this.route, authContext) ?? planKeyRoute(this.route, routeContext) ?? planAuthRoute(this.route, authContext)
         : undefined;
-      const baseFetch = keyPlan?.baseFetch ?? rawFetch;
+      const cyber = this.config.cyberAccessProgram;
+      const planFetch = keyPlan?.baseFetch ?? rawFetch;
+      // A program's confirmation is read off the reply stream as it passes; the program itself rides the request body.
+      const baseFetch = cyber !== undefined ? observeAccessProgramFetch(planFetch ?? modelFetch, (response) => this.accessProgram.observe(response)) : planFetch;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
         ...this.requestOptions,
@@ -709,6 +802,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
           tryFailover: (reason) => this.tryFailover(reason), admissionCache: this.admissionCache,
           ...(baseFetch ? { baseFetch } : {}),
           ...(keyPlan?.transformsBody ? { admissionAfterTransform: true } : {}),
+          ...(this.relay && !this.relay.proxy ? { remoteTransport: true } : {}),
         }),
         // pi owns Anthropic cache_control breakpoint placement; "short" is its 5-minute tier (our 1.25x write rate).
         ...(model.provider === "anthropic" ? { cacheRetention: "short" as const } : {}),
@@ -718,6 +812,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ...(model.reasoning && effort ? { reasoning: effort } : {}),
         ...keyPlan?.options,
       };
+      if (cyber !== undefined) options.onPayload = withAccessProgramPayload(options.onPayload, cyber);
 
       const maxAttempts = this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
@@ -861,7 +956,8 @@ function wireOfRoute(route: PiRoute): "responses" | "chat_completions" | "anthro
  * admission, fallback chains) never reaches it, exactly as in the legacy client.
  */
 function piEnv(config: RuntimeConfig, sealed: boolean): Readonly<NodeJS.ProcessEnv> {
-  if (config.provider === "chatgpt-plan") return Object.freeze({ ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" });
+  // A transport grant is sealed the same way: it holds no credential and reads no ambient policy.
+  if (config.provider === "chatgpt-plan" || config.providerTransport) return Object.freeze({ ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" });
   return Object.freeze(sealed ? { ...config.env } : { ...process.env, ...config.env });
 }
 
