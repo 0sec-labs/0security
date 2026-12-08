@@ -381,7 +381,7 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it("runs the default scanner on a private copy of the pinned blobs and supplies only scoped hints", async () => {
+  it.each([true, false])("runs the default scanner on a private copy of the pinned blobs (remote workspace: %s)", async remoteWorkspace => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();
     host.options.sourceReviewWorkspace = workspacePath;
@@ -398,7 +398,7 @@ describe("durable server-owned bounded source review", () => {
       return { tools: ["foxguard"], leads: [lead, { ...lead, path: "../outside.ts" }], total: 2 };
     });
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
-    const request = { version: 1, remoteWorkspace: true, remotePrepass: true };
+    const request = { version: 1, ...(remoteWorkspace ? { remoteWorkspace: true } : { head, paths: ["review.ts"] }), remotePrepass: true };
     await expect(startConsoleSourceReview(host, managed, request)).resolves.toMatchObject({ state: "running", head });
     await managed.turn;
     expect(scanner).toHaveBeenCalledOnce();

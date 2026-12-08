@@ -48,7 +48,6 @@ const requestSchema = z.object({
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
-  .refine(input => !input.remotePrepass || input.remoteWorkspace || input.remoteBatch, "Engine prepass needs a remote workspace or batch")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
   .refine(input => !input.policies || !((input.base && !input.remoteBatch) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");

@@ -148,7 +148,13 @@ describe("bounded committed-source scan", () => {
       f.deps.gitHead = async () => head;
       f.deps.changedFiles = async () => new Set();
       f.deps.diffFiles = async () => ["app.js"];
-      Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1") });
+      const localPrepass = mode === "local console";
+      if (localPrepass) f.deps.prePass = async () => ({
+        tools: ["foxguard"], leads: [{ tool: "foxguard", ruleId: "fixture", title: "fixture", description: "fixture",
+          severity: "low", category: "broken-access-control", path: "app.js", startLine: 1, fingerprint: "fixture", cwe: [] }], total: 1,
+      });
+      Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1")
+        || (localPrepass && id === "source-review-pinned-prepass-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
       const policyError = "The requested scan budget is above this engine's $0.25 review limit.";
@@ -161,12 +167,12 @@ describe("bounded committed-source scan", () => {
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "pinned PR" ? base : head } : {}), files: 1, reviewed: 1 },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "pinned PR" ? base : head } : {}), files: 1, reviewed: 1, ...(localPrepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
-      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, prepass: "off", ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
+      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
       expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual([
-        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(scoped ? { head, paths: ["app.js"], ...(pr ? { base } : {}) } : {}) }],
+        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(localPrepass ? { remotePrepass: true } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr ? { base } : {}) } : {}) }],
       ]);
       expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);

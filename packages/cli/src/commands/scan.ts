@@ -410,7 +410,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   try {
     await client.request("PATCH", `${path}/configuration`, { workspacePath: resolved.folder });
     if (eligibleAttachedSourceReview(ctx, Boolean(extra.batch), Boolean(prePass?.leads.length))) {
-      const remote = await startAttachedSourcePass(client, id, ctx, budget);
+      const remote = await startAttachedSourcePass(client, id, ctx, budget, Boolean(prePass?.leads.length));
       if (remote) return remote;
     }
     await client.request("POST", `${path}/messages`, { text: scanPrompt(resolved.label, options.skill, prePass, ctx.scope, ctx.steering, extra.batch, "known" in extra ? extra.known : ctx.known, ctx.frameworks) });
