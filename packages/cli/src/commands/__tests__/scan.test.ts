@@ -136,7 +136,7 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "pinned diff", "wrong revision", "pinned PR", "wrong PR base"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "wrong revision", "pinned PR", "wrong PR base"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
@@ -150,10 +150,12 @@ describe("bounded committed-source scan", () => {
       Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
+      const policyError = "The requested scan budget is above this engine's $0.25 review limit.";
       f.client.request.mockImplementation(async (method, path, body) => {
         if (!path.includes("/source-review/")) return reply(method, path, body);
         f.requests.push([method, path, body]);
         if (path.endsWith("/start") && (mode === "lost response" || mode === "unresolved")) throw new Error("Connection reset");
+        if (mode === "blocked") return { sourceReview: { version: 1, sessionId: "t1", state: "blocked", error: policyError } } as never;
         const state = path.endsWith("/start") ? (mode === "ineligible" ? "ineligible" : "running") : mode === "unresolved" ? "unresolved" : "complete";
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
@@ -175,6 +177,10 @@ describe("bounded committed-source scan", () => {
       } else if (mode === "wrong revision" || mode === "wrong PR base") {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "failed" });
         expect(JSON.parse(String(f.out[0]))).not.toHaveProperty("sourceReview");
+      } else if (mode === "blocked") {
+        expect(f.requests.filter(([, path]) => path.includes("/source-review/"))).toHaveLength(1);
+        expect(f.deps.loadReport).not.toHaveBeenCalled();
+        expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "failed", costUsd: 0, error: policyError });
       } else if (mode === "unresolved") {
         expect(f.deps.loadReport).not.toHaveBeenCalled();
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "failed", costUsd: null });

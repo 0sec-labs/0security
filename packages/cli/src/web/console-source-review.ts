@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { isAbsolute, relative, sep } from "node:path";
 import { runtimeFromPrivateWorkerBinding } from "@0/engine";
 import { z } from "zod";
 import { runBoundedPiText } from "../commands/bounded-pi-text.js";
@@ -34,10 +35,26 @@ export interface SourceReviewPreflight {
 
 const notReady = () => new ConsoleGatewayError("This console session is not ready for a bounded source review.", 409);
 
+interface ReviewAdmission {
+  homeDir?: string;
+  signal?: AbortSignal;
+  sourceReviewCostCapUsd?: number;
+  sourceReviewWorkspace?: string;
+}
+
+function assertReviewWorkspace(workspace: string, root: string | undefined): void {
+  if (root === undefined) return;
+  try {
+    const path = relative(realpathSync.native(root), realpathSync.native(workspace));
+    if (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path)) return;
+  } catch { /* Refuse a workspace whose authorization cannot be checked. */ }
+  throw new ConsoleGatewayError("The scan workspace is outside the engine's configured review workspace.", 403);
+}
+
 export async function prepareConsoleSourceReview(
   managed: ManagedSession,
   input: unknown,
-  options: { homeDir?: string; signal?: AbortSignal } = {},
+  options: ReviewAdmission = {},
 ): Promise<{
   receipt: SourceReviewPreflight;
   source: PinnedScanSource;
@@ -61,6 +78,11 @@ export async function prepareConsoleSourceReview(
     && !managed.lastOutcome && managed.usage.inputTokens === 0 && managed.usage.outputTokens === 0
     && managed.executionEpoch === executionEpoch && managed.workspacePath === workspacePath && managed.costCeilingUsd === costCeilingUsd
     && managed.runtime === runtime && managed.runtime?.connectionIdentity() === identity;
+  if (workspacePath) assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
+  const costCap = options.sourceReviewCostCapUsd;
+  if (costCap !== undefined && costCeilingUsd !== undefined && costCeilingUsd > costCap) {
+    throw new ConsoleGatewayError(`The requested scan budget is above this engine's $${costCap} review limit.`, 403);
+  }
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
   let runtimeForReview: ReturnType<typeof runtimeFromPrivateWorkerBinding>;
@@ -103,11 +125,12 @@ export async function prepareConsoleSourceReview(
   try {
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
   } catch { throw notReady(); }
+  assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, files: source.files.length, model, maximumCostUsd },
     source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd, provider };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,
-  options?: { homeDir?: string; signal?: AbortSignal }): Promise<SourceReviewPreflight> {
+  options?: ReviewAdmission): Promise<SourceReviewPreflight> {
   return (await prepareConsoleSourceReview(managed, input, options)).receipt;
 }

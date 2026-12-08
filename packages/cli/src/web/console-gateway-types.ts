@@ -36,6 +36,8 @@ export interface ConsoleGatewayOptions {
   homeDir?: string;
   projectPath?: string;
   sourceReviewTimeoutMs?: number;
+  sourceReviewCostCapUsd?: number;
+  sourceReviewWorkspace?: string;
   skillDiscoveryOptions?: (workspaceRoot: string) => AgentSkillDiscoveryOptions;
   skillAuthoring?: (author: ConsoleMessageAuthor | undefined, workspaceRoot: string) => NonNullable<ConsoleSessionConfig["skillAuthoring"]>;
 }

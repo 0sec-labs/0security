@@ -14,6 +14,7 @@ type Terminal = z.infer<typeof terminalSchema>;
 
 export type SourceReviewJob =
   | { version: 1; state: "ineligible"; sessionId: string }
+  | { version: 1; state: "blocked"; sessionId: string; error: string }
   | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; files: number; opened: number }
     & { cancelled?: boolean; timedOut?: boolean })
   | ({ version: 1; state: "complete"; sessionId: string; head: string; files: number; opened: number; reportId: string } & Terminal);
@@ -147,10 +148,11 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   if (existing) return existing;
 
   let prepared: Prepared;
-  try { prepared = await prepareConsoleSourceReview(managed, input, { homeDir: host.options.homeDir, signal }); }
+  try { prepared = await prepareConsoleSourceReview(managed, input, { ...host.options, signal }); }
   catch (error) {
     const raced = jobStatus(managed, host.options.dbPath, request);
     if (raced) return raced;
+    if (error instanceof ConsoleGatewayError && error.statusCode === 403) return { version: 1, state: "blocked", sessionId: managed.id, error: error.message };
     if (error instanceof ConsoleGatewayError && error.statusCode === 409) return { version: 1, state: "ineligible", sessionId: managed.id };
     throw error;
   }

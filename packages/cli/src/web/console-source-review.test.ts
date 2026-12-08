@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
@@ -115,6 +115,24 @@ describe("durable server-owned bounded source review", () => {
     expect(await startConsoleSourceReview(host, managed, { version: 1 })).toEqual(done);
     await expect(startConsoleSourceReview(host, managed, { version: 1, head: "f".repeat(40), paths: ["review.ts"] })).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("refuses workspace and budget policy violations before reserving or dispatching", async () => {
+    const { managed, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = dirname(host.options.dbPath!);
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({
+      state: "blocked", error: expect.stringContaining("outside"),
+    });
+    host.options.sourceReviewWorkspace = workspacePath;
+    host.options.sourceReviewCostCapUsd = 0.25;
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({
+      state: "blocked", error: expect.stringContaining("$0.25"),
+    });
+    const ledger = new CoverageLedger(host.options.dbPath);
+    try { expect(ledger.getScan(attachedPinnedSourceScanId(managed.id))).toBeUndefined(); }
+    finally { ledger.close(); }
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("enforces the bounded Messages payload and settles the captured Anthropic account once", async () => {

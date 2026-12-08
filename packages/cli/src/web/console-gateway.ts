@@ -353,7 +353,7 @@ export class ConsoleGateway {
   }
   async preflightSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewPreflight> {
     const managed = this.#requireOpen(id);
-    return preflightConsoleSourceReview(managed, input, { homeDir: this.#options.homeDir, signal });
+    return preflightConsoleSourceReview(managed, input, { ...this.#options, signal });
   }
 
   async startSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {

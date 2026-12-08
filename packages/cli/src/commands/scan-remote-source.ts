@@ -8,13 +8,14 @@ const CAPABILITY = "source-review-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[] };
 const sourceStatus = z.object({
   version: z.literal(1),
-  state: z.enum(["ineligible", "running", "complete", "unresolved"]),
+  state: z.enum(["ineligible", "running", "complete", "unresolved", "blocked"]),
   sessionId: z.string(),
   head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   files: z.number().int().min(1).max(40).optional(),
   reportId: z.uuid().optional(),
   opened: z.number().int().min(0).max(40).optional(),
   cancelled: z.boolean().optional(),
+  error: z.string().transform(message => message.slice(0, 2048)).optional(),
   timedOut: z.boolean().optional(),
   budgetExhausted: z.boolean().optional(),
   usage: z.object({
@@ -88,7 +89,7 @@ export async function tryAttachedSourceReview(
   if (state?.state === "ineligible") return;
   let cancelled = false;
   let failures = 0;
-  while (state?.state !== "complete" && state?.state !== "unresolved") {
+  while (state?.state !== "complete" && state?.state !== "unresolved" && state?.state !== "blocked") {
     if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) {
       state = await request("cancel");
       cancelled = true;
@@ -108,7 +109,7 @@ export async function tryAttachedSourceReview(
   const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";
   const receipt = report?.sourceReview;
   const measured = state?.usage;
-  const costUsd = measured?.costUsd;
+  const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
     && (!selection || (state.head === selection.head && state.files === selection.paths.length && receipt.base === selection.base))
@@ -116,7 +117,7 @@ export async function tryAttachedSourceReview(
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);
   const failed = !verifiedReport || report?.scanStatus === "failed" || report?.scanStatus === "partial";
-  const error = failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
+  const error = state?.state === "blocked" && state.error ? state.error : failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
   const trustedCost = costUsd !== undefined && costUsd <= budget ? costUsd : undefined;
   return {
     threadId: verifiedReport ? state!.reportId! : id,
