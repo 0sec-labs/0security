@@ -373,6 +373,7 @@ export interface InterviewParams {
   folder: string;
   draftPath: string;
   draftExists: boolean;
+  toolFree?: boolean;
   securityText: string | undefined;
   /** Text of the human blocks already in the threat-model file. */
   humanText: readonly string[];
@@ -438,7 +439,7 @@ export async function runInterview(params: InterviewParams): Promise<InterviewRe
     if (params.scan) io.say(`Findings: ${params.scan.findings.length} from ${params.scan.label}. The questions cover the classes that came up.`);
     else io.say(params.scanNote ?? "No scan is used, so the questions come from reading the code only.");
     io.say("Reading the code to find what only you can decide...");
-    const asking = await params.model(scopeQuestionsPrompt(params.target, { draftPath: params.draftPath, existing: { scope: existing.entries.map(entry => scopeBullet({ ...entry, vector: entry.category ?? entry.vector }).slice(2)), humanText: params.humanText } }), "Scope interview questions", "questions");
+    const asking = await params.model(scopeQuestionsPrompt(params.target, { draftPath: params.draftPath, toolFree: params.toolFree, existing: { scope: existing.entries.map(entry => scopeBullet({ ...entry, vector: entry.category ?? entry.vector }).slice(2)), humanText: params.humanText } }), "Scope interview questions", "questions");
     const skip = new Set([...covered(params.securityText), ...humanCovered(params.humanText)]);
     const parsed = parseQuestions(asking.reply, { fileExists: params.fileExists, covered: skip, evidenceAllowed: asking.evidenceAllowed });
     const noList = asking.failed || (!parsed.questions.length && parsed.dropped.some(note =>
@@ -461,7 +462,7 @@ export async function runInterview(params: InterviewParams): Promise<InterviewRe
       if (result.answers.length) {
         const forPrompt: InterviewAnswerForPrompt[] = result.answers.map(answer => ({ questionId: answer.question.id, category: answer.question.category, decision: answer.decision === "in" ? "in scope" : "out of scope", words: answer.words, ...(answer.question.evidence ? { evidence: answer.question.evidence } : {}) }));
         io.say("\nWording the entries from your answers...");
-        const worded = await params.model(scopeWordingPrompt(params.target, forPrompt), "Scope interview wording", "wording");
+        const worded = await params.model(scopeWordingPrompt(params.target, forPrompt, params.toolFree), "Scope interview wording", "wording");
         if (worded.failed) warnings.push("the wording call failed; your own words are used as the reasons");
         else wording = parseWording(worded.reply);
       }

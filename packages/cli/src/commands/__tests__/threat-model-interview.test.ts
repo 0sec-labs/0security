@@ -107,6 +107,7 @@ describe("0 threat-model --interview", () => {
     expect(outcome.costUsd).toBeCloseTo(0.17);
     expect(model.mock.calls.map(([request]) => request.budget)).toEqual([0.5, 0.4]);
     expect(model.mock.calls[1]![0].prompt).not.toContain("authentication rules");
+    expect(model.mock.calls.every(([request]) => !request.prompt.includes("load_skill"))).toBe(true);
     expect(prompts).toEqual([]);
   });
 
