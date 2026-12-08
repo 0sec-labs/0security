@@ -83,11 +83,12 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     async request(method, path, body, signal) {
       return readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: signal ? AbortSignal.any([abort.signal, signal]) : abort.signal, timeoutMs: 30_000 }));
     },
-    ...(options.computer || options.engineUrl ? { async supportsCapability(capability: string) {
+    async supportsCapability(capability: string) {
       return (await registry.handshake?.(backendId))?.handshake?.capabilities.includes(capability) ?? false;
-    }, async attachedEngineId() {
+    },
+    async attachedEngineId() {
       return (await registry.handshake?.(backendId))?.handshake?.engineId;
-    } } : {}),
+    },
     dispose() { abort.abort(); registry.dispose(); },
   };
 }

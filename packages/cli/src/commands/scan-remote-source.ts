@@ -50,10 +50,11 @@ type SourceStatus = z.infer<typeof sourceStatus>;
 
 export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
   const { options } = ctx;
-  return Boolean((options.engineUrl || options.computer) && ctx.total === 1 && !batch && !hasLeads
+  return Boolean((options.engineUrl || options.computer || ctx.sourceHead) && ctx.total === 1 && !batch && !hasLeads
     && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
     && (!(options.diff || options.onlyFiles) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
     && !options.scope && !options.repoScope && !options.resume && !options.rescan
+    && !options.force && !options.rerunRefused && !options.fallbackModel && !options.triage && options.triageBudget === undefined
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && !options.scanner?.length && !options.rules?.length && !options.matchers && !options.repoMatchers
     && !options.centralGuard && !ctx.known?.length

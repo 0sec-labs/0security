@@ -981,7 +981,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const total = Number(options.passes);
     const startedAt = deps.now().toISOString();
     const before = await deps.changedFiles(resolved.folder);
-    const sourceHead = (options.computer || options.engineUrl) && (options.diff || options.onlyFiles) && before?.size === 0 ? await deps.gitHead?.(resolved.folder) : undefined;
+    const sourceHead = before?.size === 0 ? await deps.gitHead?.(resolved.folder) : undefined;
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
     if (options.diff && scope) {
       if (!scope.length && options.resume === undefined) {
@@ -1028,7 +1028,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       : undefined;
     if (unbatched) deps.err(unbatched);
     // From here a SIGINT or SIGTERM winds the scan down: threads are cancelled, the partial report is written, and the last line says how to resume.
-    if (batched || options.engineUrl || options.computer) interrupt = trapInterrupts();
+    if (batched || options.engineUrl || options.computer || sourceHead) interrupt = trapInterrupts();
     const pinnedBatch = batched?.scan.executionMode === "pinned-source";
     if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
     if (!pinnedBatch) await openClient();

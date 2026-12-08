@@ -137,7 +137,7 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "wrong revision", "pinned PR", "wrong PR base"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "wrong revision", "pinned PR", "wrong PR base", "local console"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
@@ -164,14 +164,14 @@ describe("bounded committed-source scan", () => {
       f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "pinned PR" ? base : head } : {}), files: 1, reviewed: 1 },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
-      await runScan(dir, options({ computer: "attached", dbPath, prepass: "off", ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
+      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, prepass: "off", ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
       expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual([
         ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(scoped ? { head, paths: ["app.js"], ...(pr ? { base } : {}) } : {}) }],
       ]);
       expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR") {
+      if (mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || mode === "local console") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId);
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
           sourceReview: { runner: "pi", head, ...(pr ? { base } : {}) }, fileCoverage: { opened: 1 } });
