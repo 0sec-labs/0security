@@ -113,15 +113,17 @@ describe("bounded Pi verification", () => {
   it("stops queued Pi verification and preserves unknown spend after cancellation", async () => {
     const h = harness([cand("a"), cand("b")], () => undefined);
     const controller = new AbortController();
-    h.deps.piVerify = vi.fn(async ({ signal }) => {
+    let calls = 0;
+    h.deps.piVerify = async ({ signal }) => {
+      calls++;
       expect(signal).toBe(controller.signal);
       controller.abort();
       return { costUnknown: true, error: "no usage receipt" };
-    });
+    };
     const report = await runVerify([], options({ signal: controller.signal, batch: "1", concurrency: "1" }), h.deps);
     expect(report).toMatchObject({ costUsd: null, stoppedReason: "verification interrupted",
       items: [{ result: "failed", reason: "Verification cancelled." }, { result: "skipped" }] });
-    expect(h.deps.piVerify).toHaveBeenCalledOnce();
+    expect(calls).toBe(1);
     expect(h.messages).toEqual([]);
     expect(h.saved.size).toBe(0);
   });

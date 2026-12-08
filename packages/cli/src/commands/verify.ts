@@ -350,11 +350,11 @@ async function runThread(client: ConsoleClient, deps: VerifyDeps, folder: string
   }
   const prompt = verificationClaims(group);
   await client.request("POST", `${path}/messages`, { text: verifyPrompt(prompt) });
-  const { snapshot, timedOut } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
+  const { snapshot, timedOut, interrupted } = await waitForThread(client, deps, id, Date.now() + Number(options.timeout) * 1000, false, () => options.signal?.aborted === true);
   const done = finishedThread(snapshot);
   const costUsd = done.usage.costUnavailable !== true && typeof done.usage.costUsd === "number" && Number.isFinite(done.usage.costUsd) && done.usage.costUsd >= 0 ? done.usage.costUsd : undefined;
   const tokens = typeof done.usage.inputTokens === "number" && typeof done.usage.outputTokens === "number" ? done.usage.inputTokens + done.usage.outputTokens : undefined;
-  return { id, ...(done.reply ? { reply: done.reply } : {}), ...(done.error ? { error: done.error } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}), budgetExhausted: asJson(done.session).costCeilingExceeded === true, timedOut };
+  return { id, ...(interrupted && costUsd === undefined ? { costUnknown: true } : {}), ...(done.reply ? { reply: done.reply } : {}), ...(done.error ? { error: done.error } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens !== undefined ? { tokens } : {}), budgetExhausted: asJson(done.session).costCeilingExceeded === true, timedOut };
 }
 
 const MAX_LIVE_FILE_BYTES = 256 * 1024;
