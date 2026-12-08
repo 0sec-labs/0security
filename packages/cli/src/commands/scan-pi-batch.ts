@@ -17,7 +17,7 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.diff || options.onlyFiles || options.rescan || options.force || options.serveLedger || options.workers
     || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
-    || Number(options.concurrency ?? 1) !== 1 || options.scanner?.length || options.rules?.length
+    || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || steering.context.length || steering.policies.length
     || consoleExecutionProfile() !== "local") return false;
@@ -37,11 +37,12 @@ export async function runPinnedSourceBatch(input: {
   setup: BatchedSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
   interrupt?: Interrupt; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
+  canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
   if (!deps.runPiSourceScan || !files.length) return;
   const source = await pinScanSource(setup.scan.folder, files);
-  if (!source || source.head !== setup.scan.gitHead) return;
+  if (!source || source.head !== setup.scan.gitHead || input.canReserve?.() === false) return;
   const startedAt = deps.now().toISOString();
   const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
   const empty = emptyStoredReport(startedAt);
@@ -56,11 +57,12 @@ export async function runPinnedSourceBatch(input: {
     result = await deps.runPiSourceScan({
       source, model, budget, timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
       beforeDispatch: ceilingUsd => {
-        if (claim || input.interrupt?.requested() || Date.now() >= input.deadline) return false;
+        if (claim || input.canReserve?.() === false || input.interrupt?.requested() || Date.now() >= input.deadline) return false;
         claim = coordinator.claimPinnedSource({
           scanId: setup.scan.id, gitHead: source.head, batch: batch.index, unitIds: batch.units.map(unit => unit.id),
           minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true,
         });
+        if (claim) input.onReserved?.();
         return claim !== null;
       },
     });
@@ -133,19 +135,35 @@ export function pinnedBatchRunner(
 ) {
   let dispatched = false;
   let ordinaryStarted = false;
+  let unresolved = false;
+  const checking = new Set<Promise<void>>();
+  const blocked = (error: string) => ({ outcome: {
+    reviewed: false, budgetExhausted: false, timedOut: false, failed: true, error,
+  } });
   return {
     async run(ctx: PassContext, batch: Batch, budget: number, files: string[], fileCount: number, prePass: PrePassLeads | undefined):
       Promise<{ outcome: BatchOutcome; pass?: PassResult } | undefined> {
       if (ordinaryStarted) return;
+      if (unresolved) return blocked("An earlier committed-source reservation is unresolved.");
       if (!prePass && files.length === fileCount) {
-        const pinned = await runPinnedSourceBatch({
-          setup, batch, budget, files, options: ctx.options, model: modelField(ctx.options).model,
-          modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
-          batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, deps: ctx.deps,
-        });
+        let done!: () => void;
+        const preflight = new Promise<void>(resolve => { done = resolve; });
+        checking.add(preflight);
+        const ready = () => { checking.delete(preflight); done(); };
+        let pinned: PinnedBatchRun | undefined;
+        try {
+          pinned = await runPinnedSourceBatch({
+            setup, batch, budget, files, options: ctx.options, model: modelField(ctx.options).model,
+            modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
+            batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, deps: ctx.deps,
+            canReserve: () => !unresolved && !ordinaryStarted,
+            onReserved: () => { dispatched = true; ready(); },
+          });
+          if (pinned?.outcome.durable === "pending") unresolved = true;
+        } finally { ready(); }
         if (pinned) {
           const { outcome } = pinned;
-          if (outcome.durable) dispatched = true;
+          if (unresolved && !outcome.durable) return blocked("An earlier committed-source reservation is unresolved.");
           const pass: PassResult | undefined = outcome.threadId ? {
             threadId: outcome.threadId, stored: pinned.report,
             done: { session: {}, usage: pinned.usage, failed: outcome.failed, claimBlocked: false, ...(outcome.error ? { error: outcome.error } : {}) },
@@ -156,10 +174,12 @@ export function pinnedBatchRunner(
           return { outcome, pass };
         }
       }
-      if (dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) return { outcome: {
-        reviewed: false, budgetExhausted: false, timedOut: false, failed: true,
-        error: "The pending batch is ineligible for bounded source review and its scan has durable execution state.",
-      } };
+      // An ineligible worker must not downgrade while another has yet to reserve or decline.
+      while (!dispatched && checking.size) await Promise.all([...checking]);
+      if (ordinaryStarted) return;
+      if (dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
+        return blocked("The pending batch is ineligible for bounded source review and its scan has durable execution state.");
+      }
       ordinaryStarted = true;
       return undefined;
     },

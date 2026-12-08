@@ -1022,10 +1022,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (batched) interrupt = trapInterrupts();
     const pinnedBatch = batched?.scan.executionMode === "pinned-source";
     if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
-    const openClient = async (): Promise<ConsoleClient> => {
-      if (!client) ({ client, stop: stopConsole } = await connect(options, deps));
-      return client;
-    };
+    let connecting: Promise<ConsoleClient> | undefined;
+    const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
     if (!pinnedBatch) await openClient();
     scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.

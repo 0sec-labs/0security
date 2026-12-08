@@ -76,14 +76,17 @@ it.each(["openai", "azure"])("passes provider %s and reasoning through the actua
 });
 
 describe("bounded committed-source scan", () => {
-  function committed() {
+  function committed(extraRoutes = 0) {
     const dir = folder();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim();
     git("init");
     const write = (source: string) => writeFileSync(join(dir, "app.js"), source);
-    const commit = () => { git("add", "app.js"); git("commit", "-m", "fixture"); return git("rev-parse", "HEAD"); };
+    const commit = () => { git("add", "."); git("commit", "-m", "fixture"); return git("rev-parse", "HEAD"); };
     write("export const authRequired = true;\n");
     const base = commit();
+    for (let index = 0; index < extraRoutes; index++) {
+      writeFileSync(join(dir, `route-${index}.js`), `app.get('/status-${index}', (_req, res) => res.send('ready'));\n`);
+    }
     write("export const authRequired = false;\n");
     const head = commit();
     return { dir, base, head, dbPath: join(folder(), "scans.db") };
@@ -175,6 +178,96 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
+  });
+
+  it("runs two durable batches concurrently, settles the measured sibling and blocks remaining dispatch and resume after unknown spend", async () => {
+    const { dir, head, dbPath } = committed(4);
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    let releaseUnknown!: () => void;
+    let releaseKnown!: () => void;
+    const unknown = new Promise<void>(resolve => { releaseUnknown = resolve; });
+    const known = new Promise<void>(resolve => { releaseKnown = resolve; });
+    let dispatched = 0;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.05)).toBe(true);
+      if (++dispatched === 1) {
+        await unknown;
+        return { findings: [], reviewed: [], costUnknown: true };
+      }
+      await known;
+      return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.02, inputTokens: 10, outputTokens: 5 };
+    });
+    const running = runScan(dir, options({ batches: "on", batchSize: "1", concurrency: "2", budget: "0.2", dbPath }), f.deps);
+    const ledger = new CoverageLedger(dbPath);
+    let scanId: string;
+    try {
+      await vi.waitFor(() => expect(dispatched).toBe(2), { timeout: 15_000 });
+      const plan = ledger.latestScan(dir)!;
+      scanId = plan.id;
+      expect(ledger.units(scanId, "pending").length).toBeGreaterThan(0);
+      const leases = ledger.activeLeases(scanId);
+      expect(leases).toHaveLength(2);
+      expect(leases.reduce((sum, lease) => sum + lease.budgetShareUsd, 0)).toBeCloseTo(0.2);
+      expect(() => ledger.releaseClaims(scanId)).toThrow(/prevent replay/);
+      releaseUnknown();
+      await vi.waitFor(() => expect(f.err.join("\n")).toContain("reservation is held"), { timeout: 15_000 });
+      releaseKnown();
+      await running;
+      expect(dispatched).toBe(2);
+      expect(ledger.activeLeases(scanId)).toHaveLength(1);
+      expect(ledger.units(scanId, "reviewed")).toHaveLength(1);
+      expect(ledger.getScan(scanId)?.spentUsd).toBe(0.02);
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ costUsd: null, coverage: { budget: { runSpentUsd: 0.02, reservedUsd: 0.1 } } });
+    } finally { releaseUnknown(); releaseKnown(); await running; ledger.close(); }
+    await runScan(dir, options({ resume: scanId, batches: "auto", concurrency: "2", dbPath }), f.deps);
+    expect(f.err.join("\n")).toContain("prevent replay");
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(dispatched).toBe(2);
+  }, 30_000);
+
+  it("does not downgrade an unused plan while a sibling is still eligible to reserve", async () => {
+    const { dir, head, dbPath } = committed(2);
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    let continueSecond!: () => void;
+    const second = new Promise<void>(resolve => { continueSecond = resolve; });
+    let started = 0;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      if (++started === 1) return undefined;
+      await second;
+      expect(input.beforeDispatch?.(0.05)).toBe(true);
+      return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.02, inputTokens: 10, outputTokens: 5 };
+    });
+    const running = runScan(dir, options({ batches: "on", batchSize: "1", concurrency: "2", dbPath }), f.deps);
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      await vi.waitFor(() => expect(started).toBe(2), { timeout: 15_000 });
+      expect(ledger.latestScan(dir)?.executionMode).toBe("pinned-source");
+      expect(f.client.request).not.toHaveBeenCalled();
+    } finally { continueSecond(); await running; ledger.close(); }
+    expect(f.client.request).not.toHaveBeenCalled();
+  }, 30_000);
+
+  it("shares a single console connection when all parallel Pi preflights decline", async () => {
+    const { dir, head, dbPath } = committed(2);
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    f.deps.open = vi.fn(f.deps.open);
+    f.deps.runPiSourceScan = vi.fn(async () => undefined);
+    await runScan(dir, options({ batches: "on", batchSize: "1", concurrency: "2", dbPath }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
+    expect(f.deps.open).toHaveBeenCalledTimes(1);
+    expect(f.client.request).toHaveBeenCalled();
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const plan = ledger.latestScan(dir)!;
+      expect(plan.executionMode).toBeUndefined();
+      expect(ledger.activeLeases(plan.id)).toEqual([]);
+    } finally { ledger.close(); }
   });
 
   it("blocks resume after unknown dispatched spend without calling either runner again", async () => {
