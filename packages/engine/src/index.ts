@@ -265,6 +265,7 @@ export {
   createConsoleSession,
   createConsoleRuntime,
   isDangerousLocalRoot,
+  isWorkflowReadTool,
   AUTO_TITLE_TIMEOUT_MS,
   fallbackConversationTitle,
   firstExchange,

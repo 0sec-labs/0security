@@ -3,6 +3,7 @@ import { type ConsoleSession, type ConsoleSessionConfig, type ConsoleSessionChec
 import { legacyAskedFirst, type ApprovalsChoice } from "@0/engine/shared";
 import { HostConsoleProcess, type HostConsoleProcessOptions } from "./host-console-process.js";
 import { HOST_CONSOLE_CALLBACKS, encodeHostConsoleFrame, type HostConsoleBootstrap, type HostConsoleFrame, type HostConsoleStopResult } from "./host-console-protocol.js";
+import { sealConsoleWorkflowLifecycle } from "./console-workflow-lifecycle.js";
 import { captureWebConsoleRuntimeBootstrap, applyWebConsoleRuntimeBootstrap, type WebConsoleRuntimeBootstrap } from "./web/operator-services.js";
 
 type Config = Omit<ConsoleSessionConfig, "db">;
@@ -47,6 +48,7 @@ function serialConfig(config: Config): Record<string, unknown> {
     });
     if (encoded !== undefined) result[key] = JSON.parse(encoded);
   }
+  if (config.workflowLifecycle?.readOnly === true) result.workflowLifecycleReadOnly = true;
   if (config.workflowAuthoring?.editor) result.workflowEditorId = config.workflowAuthoring.editor.id;
   return result;
 }
@@ -128,7 +130,7 @@ export function createHostConsoleSession(options: HostConsoleSessionOptions): Ho
     callbacks.workflowSave = (...args) => config.workflowAuthoring!.save(args[0] as Parameters<NonNullable<Config["workflowAuthoring"]>["save"]>[0]);
     if (config.workflowAuthoring.editor) callbacks.workflowEditorRead = () => config.workflowAuthoring!.editor!.read();
   }
-  if (config.workflowLifecycle) callbacks.workflowInvoke = (...args) => config.workflowLifecycle!.invoke(...args as Parameters<NonNullable<Config["workflowLifecycle"]>["invoke"]>);
+  if (config.workflowLifecycle) callbacks.workflowInvoke = sealConsoleWorkflowLifecycle(config.workflowLifecycle);
   const bootstrap: HostConsoleBootstrap = { sessionId: config.scanId, executionProfile: "local", config: serial, dbPath: options.dbPath,
     executionEnvironment: options.executionEnvironment ?? executionEnvironment(), runtime, callbacks: Object.keys(callbacks) };
   // Eligibility must fail before an OS process is created; no silent truncation.

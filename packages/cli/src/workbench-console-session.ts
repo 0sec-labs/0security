@@ -3,6 +3,7 @@ import { z } from "zod";
 import { realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { sealConsoleWorkflowLifecycle } from "./console-workflow-lifecycle.js";
 import { DEFAULT_MAX_TOOL_ITERATIONS, runSmolvmWorkbench } from "@0/engine";
 import type { ConsoleSession, ConsoleSessionConfig, ConsoleSessionCheckpoint, ConsoleRenderCallbacks, ConsoleTurnOutcome, SmolvmWorkbenchResult, SmolvmWorkbenchOptions } from "@0/engine";
 import { findingSchema, legacyAskedFirst, type ApprovalsChoice, type Finding } from "@0/engine/shared";
@@ -190,7 +191,8 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
   const callbacks = [...DECISIONS].filter(name => name === "historyList" || name === "historyRead" ? !!config.conversationHistory : typeof (config as unknown as Record<string, unknown>)[name] === "function");
   if (config.workflowAuthoring) callbacks.push("workflowList", "workflowSave");
   if (config.workflowAuthoring?.editor) callbacks.push("workflowEditorRead");
-  if (config.workflowLifecycle) callbacks.push("workflowInvoke");
+  const workflowInvoke = config.workflowLifecycle && sealConsoleWorkflowLifecycle(config.workflowLifecycle);
+  if (workflowInvoke) callbacks.push("workflowInvoke");
   if (config.skillAuthoring) callbacks.push("skillRead", "skillCreate", "skillSave", "skillCopy");
   if (config.skillEditor) callbacks.push("skillEditorRead");
   // Memory is gone, so the isolated workbench exports no source lessons; the paths below stay inert until they are removed.
@@ -240,10 +242,7 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
       if (args.length !== 1) throw new Error("Invalid workflow save callback");
       return config.workflowAuthoring!.save(args[0] as Parameters<NonNullable<ConsoleSessionConfig["workflowAuthoring"]>["save"]>[0]);
     }
-    if (name === "workflowInvoke") {
-      if (args.length !== 2 || typeof args[0] !== "string" || !args[1] || typeof args[1] !== "object" || Array.isArray(args[1])) throw new Error("Invalid workflow lifecycle callback");
-      return config.workflowLifecycle!.invoke(args[0], args[1] as Record<string, unknown>);
-    }
+    if (name === "workflowInvoke" && workflowInvoke) return workflowInvoke(...args);
     if (name === "sourceLessons") {
       if (!sourceLearningEnabled || !sourceScopePath || !options.readSourceLessons || /^(1|true)$/i.test(process.env.ZERO_DISABLE_HUNT_MEMORY ?? "") || args.length !== 1 || typeof args[0] !== "string") return [];
       const requested = authorizedSourceRoot(args[0]);

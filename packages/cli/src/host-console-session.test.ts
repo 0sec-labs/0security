@@ -146,6 +146,50 @@ input.on('data',chunk=>{pending+=chunk;let n;while((n=pending.indexOf('\\n'))>=0
     } finally { await session.cleanup(); rmSync(root, { recursive: true, force: true }); }
   });
 
+  it("carries read-only workflow authority across the host process boundary", async () => {
+    const root = mkdtempSync(join(tmpdir(), "0-host-workflow-read-"));
+    const script = join(root, "worker.mjs");
+    const recorded = join(root, "callback-results.json");
+    writeFileSync(script, String.raw`
+import { createReadStream, createWriteStream, writeFileSync } from "node:fs";
+const input = createReadStream(null, { fd: 3 }), output = createWriteStream(null, { fd: 4 });
+const emit = value => output.write(JSON.stringify(value) + "\n");
+let pending = ""; const replies = [];
+input.on("data", chunk => {
+  pending += chunk; let n;
+  while ((n = pending.indexOf("\n")) >= 0) {
+    const frame = JSON.parse(pending.slice(0, n)); pending = pending.slice(n + 1);
+    if (frame.type === "init") {
+      const { sessionId, config } = frame.value;
+      emit({ type: "snapshot", value: { scanId: sessionId, systemPrompt: "fixture", tools: [], messages: [], workflowLifecycleReadOnly: config.workflowLifecycleReadOnly } });
+      emit({ type: "ready" });
+      emit({ type: "callback", id: "read", name: "workflowInvoke", args: ["get_workflow", { id: "approved" }] });
+      emit({ type: "callback", id: "denied", name: "workflowInvoke", args: ["save_workflow", {}] });
+    }
+    if (frame.type === "callback-result") {
+      replies.push(frame); if (replies.length === 2) writeFileSync(${JSON.stringify(recorded)}, JSON.stringify(replies));
+    }
+    if (frame.op === "close") { emit({ type: "result", id: frame.id }); process.exit(0); }
+  }
+});
+`);
+    const invoke = vi.fn(async () => ({ workflow: "approved" }));
+    const session = createHostConsoleSession({
+      config: { runtime: runtime(), scanId: "readonly-workflow", workflowLifecycle: { readOnly: true, invoke } },
+      launch: { command: process.execPath, args: [script], cwd: root, env: { PATH: process.env.PATH }, graceMs: 30 },
+    });
+    try {
+      await session.ready;
+      expect(session.executionProcess.latestSnapshot).toMatchObject({ workflowLifecycleReadOnly: true });
+      await vi.waitFor(() => expect(existsSync(recorded)).toBe(true));
+      expect(JSON.parse(readFileSync(recorded, "utf8"))).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "read", value: { workflow: "approved" } }),
+        expect.objectContaining({ id: "denied", error: "Host callback failed" }),
+      ]));
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("get_workflow", { id: "approved" });
+    } finally { await session.cleanup(); rmSync(root, { recursive: true, force: true }); }
+  });
+
   it("refuses oversized captured history before launching a process", () => {
     const config = { runtime: runtime(), scanId: "oversized", initialMessages: [{ role: "user" as const, content: [{ type: "text" as const, text: "x".repeat(9 * 1024 * 1024) }] }] };
     expect(hostConsoleSessionSupport(config).supported).toBe(false);

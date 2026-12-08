@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ sourceOnClose: undefined as unknown, lessonOnClose: undefined as unknown, destroyed: false, holdReady: false, holdSend: false, holdAutonomy: false, autonomyError: undefined as string | undefined, releaseAutonomy: undefined as (() => void) | undefined, cleanupFailed: false, sendError: undefined as string | undefined, serviceConnections: [] as Array<{id:string;enabled:boolean;fields:Record<string,string>}>, pluginDirectory: undefined as string | undefined, pluginCleanup: vi.fn(async () => {}), launches: [] as unknown[], requests: [] as Record<string, unknown>[], output: undefined as ((data: string) => void) | undefined }));
-vi.mock("@0/engine", () => ({
+vi.mock("@0/engine", async importOriginal => ({
+  ...await importOriginal<typeof import("@0/engine")>(),
   DEFAULT_MAX_TOOL_ITERATIONS: 100,
   runSmolvmWorkbench: (options: { signal: AbortSignal; onStartupProgress?: (message: string) => void; transport: { initialInput: string; onStdout(data: string): void; onReady(input: { write(data: string): void; end(): void }): void } }) => {
     mock.launches.push(options); mock.output = options.transport.onStdout;
@@ -144,6 +145,27 @@ describe("host console VM controller", () => {
       expect(save).toHaveBeenCalledWith({ id: workflow.id, revision: 3 });
       await ask("schedule", "workflowInvoke", ["list_schedules", { workflowId: workflow.id }]);
       expect(invoke).toHaveBeenCalledWith("list_schedules", { workflowId: workflow.id });
+    } finally { await session.cleanup(); }
+  });
+
+  it("keeps a read-only workflow ceiling across the workbench bridge", async () => {
+    const opts = await options();
+    const invoke = vi.fn(async () => ({ schedules: [] }));
+    const session = createWorkbenchConsoleSession({ ...opts, config: { ...opts.config, workflowLifecycle: { readOnly: true, invoke } } });
+    try {
+      await session.send("List saved schedules");
+      const launch = mock.launches[0] as { transport: { initialInput: string } };
+      expect(JSON.parse(launch.transport.initialInput)).toMatchObject({
+        callbacks: expect.arrayContaining(["workflowInvoke"]), config: { workflowLifecycleReadOnly: true },
+      });
+      for (const [id, name] of [["read", "list_schedules"], ["denied", "create_schedule"]]) {
+        mock.output!(JSON.stringify({ type: "decision", id, name: "workflowInvoke", args: [name, {}] }) + "\n");
+      }
+      await vi.waitFor(() => expect(mock.requests).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "decision-result", id: "read", value: { schedules: [] } }),
+        expect.objectContaining({ type: "decision-result", id: "denied", error: "Host decision unavailable" }),
+      ])));
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("list_schedules", {});
     } finally { await session.cleanup(); }
   });
 

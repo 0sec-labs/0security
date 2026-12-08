@@ -144,6 +144,7 @@ async function runGuest(cli: boolean): Promise<number> {
             } : {}),
           };
           if ((frame.callbacks as string[]).includes("workflowInvoke")) callbacks.workflowLifecycle = {
+            ...(config.workflowLifecycleReadOnly === true ? { readOnly: true } : {}),
             invoke: (name: string, args: Record<string, unknown>) => callback("workflowInvoke", [name, args]),
           };
           if ((frame.callbacks as string[]).includes("historyList")) callbacks.conversationHistory = { list: (...args: unknown[]) => callback("historyList", args), read: (...args: unknown[]) => callback("historyRead", args) };

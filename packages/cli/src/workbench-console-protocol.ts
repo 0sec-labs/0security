@@ -118,6 +118,7 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
   for (const key of ["role", "analysisOnly", "tools", "scanId", "maxToolIterations", "webSearchEnabled", "workerPolicy", "systemPrompt", "autonomyMode", "approvals", "refineObjective", "costModel", "contextWindowTokens", "compaction", "initialMessages"] as const) {
     if (config[key] !== undefined) result[key] = structuredClone(config[key]);
   }
+  if (config.workflowLifecycle?.readOnly === true) result.workflowLifecycleReadOnly = true;
   if (config.maxTurnTokens !== undefined && Number.isFinite(config.maxTurnTokens)) result.maxTurnTokens = config.maxTurnTokens;
   if (config.initialCheckpoint) result.initialCheckpoint = mapWorkbenchCheckpoint(config.initialCheckpoint, workspace, false);
   if (config.agentMessaging && typeof config.agentMessaging === "object") {
