@@ -374,9 +374,9 @@ export function createWorkbenchConsoleSession(options: WorkbenchConsoleSessionOp
   };
 }
 
-export async function runWorkbenchCli(options: WorkbenchControllerOptions & { args: readonly string[]; signal?: AbortSignal; onStdout?: (data: string) => void; onStderr?: (data: string) => void }): Promise<SmolvmWorkbenchResult> {
+export async function runWorkbenchCli(options: WorkbenchControllerOptions & { args: readonly string[]; sourceManifest?: import("./workbench-pinned-source.js").WorkbenchSourceManifest; signal?: AbortSignal; onStdout?: (data: string) => void; onStderr?: (data: string) => void }): Promise<SmolvmWorkbenchResult> {
   if (options.args.length > 512 || options.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid workbench CLI argv");
-  const controller = new Controller(options, { args: options.args }, true); let exitCode: number | undefined;
+  const controller = new Controller(options, { args: options.args, sourceManifest: options.sourceManifest }, true); let exitCode: number | undefined;
   controller.receive = frame => {
     if ((frame.type === "stdout" || frame.type === "stderr") && typeof frame.data === "string") (frame.type === "stdout" ? options.onStdout : options.onStderr)?.(Buffer.from(frame.data, "base64").toString("utf8"));
     else if (frame.type === "exit" && Number.isSafeInteger(frame.code)) { exitCode = frame.code as number; }

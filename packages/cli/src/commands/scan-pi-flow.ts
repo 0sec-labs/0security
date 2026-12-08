@@ -7,6 +7,7 @@ import { assertLocalEngineAvailable } from "../local-engine.js";
 import { trapInterrupts } from "../scan-interrupt.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
+import { readWorkbenchSource } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource } from "../scan-pinned-source.js";
@@ -25,13 +26,13 @@ interface PiSourceReview {
 export async function tryPiSourceReview(input: {
   options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
   model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
-  scope?: string[]; steering: Steering; eligible: boolean; runPrePass: () => Promise<PrePassLeads | undefined>;
+  scope?: string[]; steering: Steering; eligible: boolean; workbenchEligible?: boolean; runPrePass: () => Promise<PrePassLeads | undefined>;
 }): Promise<PiSourceReview> {
   const { options, deps, resolved, model, budget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
   const isPolicyReview = options.skill === "policy-check" && steering.policies.length > 0;
   const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
-  if (!deps.runPiSourceScan || !input.eligible || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
+  if (!deps.runPiSourceScan || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
@@ -40,10 +41,12 @@ export async function tryPiSourceReview(input: {
     || options.coverageRounds !== undefined || options.retries !== undefined
     || consoleExecutionProfile() !== "local") return {};
 
+  if (!input.eligible && !input.workbenchEligible) return {};
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
   if (options.onlyFiles && scope?.length !== files.length) return {};
-  const source = await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope });
+  const source = (input.eligible ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope }) : undefined)
+    ?? (input.workbenchEligible && !options.diff ? readWorkbenchSource(resolved.folder, files) : undefined);
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) : undefined;
   if (prReview && !prDiff) return {};

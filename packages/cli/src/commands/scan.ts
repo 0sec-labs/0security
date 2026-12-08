@@ -1010,7 +1010,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     });
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
-      eligible: !batched && before?.size === 0 && total === 1 && !pocImage,
+      eligible: !batched && before?.size === 0 && total === 1 && !pocImage, workbenchEligible: resolved.folder === "/workspace" && !batched && total === 1 && !pocImage,
       runPrePass: () => runPrePassFor(deps, resolved!.folder, options),
     });
     if (bounded.review) {

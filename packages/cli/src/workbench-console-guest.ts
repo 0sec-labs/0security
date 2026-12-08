@@ -6,6 +6,7 @@ import { createConsoleRuntime, isAdmittedSmolvmWorkbench } from "@0/engine";
 import type { ConsoleSession, ConsoleSessionConfig } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { findingFromRow } from "./state/findings-data.js";
+import { validateWorkbenchSource, WORKBENCH_SOURCE_MANIFEST } from "./workbench-pinned-source.js";
 import { normalizeSettings } from "./state/settings.js";
 import { parseApprovals } from "@0/engine/shared";
 import { createLocalConsoleSession } from "./console-session.js";
@@ -115,6 +116,11 @@ async function runGuest(cli: boolean): Promise<number> {
           process.env.ZERO_WORKBENCH_PROVIDER_MODEL = selection.model;
           if (cli) {
             if (!Array.isArray(frame.args) || frame.args.length > 512 || frame.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid CLI argv");
+            if (frame.sourceManifest !== undefined) {
+              const manifest = validateWorkbenchSource(frame.sourceManifest);
+              await mkdir("/home/zero/.0", { recursive: true, mode: 0o700 });
+              await writeFile(WORKBENCH_SOURCE_MANIFEST, JSON.stringify(manifest), { mode: 0o600, flag: "wx" });
+            }
             emit({ type: "ready", platform: process.platform, workspace: process.cwd() });
             const child = spawn(process.execPath, [process.argv[1]!, "--workbench-inner", ...frame.args as string[]], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
             child.stdout.on("data", data => emit({ type: "stdout", data: Buffer.from(data).toString("base64") }));
