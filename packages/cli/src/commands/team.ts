@@ -5,12 +5,13 @@ import { resolve } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { z } from "zod";
 import { hashTeamPassword, type TeamConfig } from "../web/team-auth.js";
+import { countTeamSeats } from "../web/team-setup.js";
 import { teamSeatDenial } from "../enterprise-bridge.js";
 
 const HAS_POSIX_PERMISSIONS = process.platform !== "win32";
 const memberSchema = z.object({ id: z.string().trim().min(1).max(160), name: z.string().trim().min(1).max(160), role: z.enum(["owner", "editor", "viewer"]), passwordHash: z.string().regex(/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/).optional(), oidcSub: z.string().min(1).optional() }).strict();
 const configSchema = z.object({ workspace: z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(160) }).strict(), users: z.array(memberSchema).min(1).max(1000), oidc: z.object({ issuer: z.string().url(), clientId: z.string().min(1), clientSecretEnv: z.string().min(1).optional(), redirectUri: z.string().url(), jit: z.object({ role: z.enum(["editor", "viewer"]) }).strict().optional() }).strict().optional() }).strict();
-interface TeamCommandDependencies { readPassword?: () => Promise<string>; out?: (line: string) => void; error?: (line: string) => void }
+interface TeamCommandDependencies { stateRoot?: string; readPassword?: () => Promise<string>; out?: (line: string) => void; error?: (line: string) => void }
 function readPrivateConfig(path: string): TeamConfig {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -81,7 +82,7 @@ export function registerTeamCommand(program: Command, dependencies: TeamCommandD
     finally { closeSync(fd); }
     out(`Created team configuration: ${path}`);
   }));
-  const add = team.command("add-user").description("Add a password account to an existing private configuration")
+  const add = team.command("add-user").description("Add a password account to an existing private configuration; the seat cap counts the enabled accounts of the server database too")
     .requiredOption("--config <path>", "Team configuration")
     .requiredOption("--user <id>", "Account ID")
     .requiredOption("--display-name <name>", "Display name")
@@ -93,9 +94,10 @@ export function registerTeamCommand(program: Command, dependencies: TeamCommandD
     const temporary = `${path}.${randomUUID()}.tmp`;
     try {
       const config = readPrivateConfig(path);
-      if (config.users.some(user => user.id === member.id)) throw new Error("That account ID already exists");
-      // Seats are counted from the team file here; a running server also counts accounts it created itself.
-      const denial = teamSeatDenial(config.users.length); if (denial) throw new Error(denial);
+      // Count what the server counts: enabled accounts in its database (browser, OIDC and SCIM accounts included), plus file accounts it has not imported yet.
+      const seats = countTeamSeats(config, dependencies.stateRoot);
+      if (seats.ids.has(member.id)) throw new Error("That account ID already exists");
+      const denial = teamSeatDenial(seats.used); if (denial) throw new Error(denial);
       member.passwordHash = await hashTeamPassword(await password());
       config.users.push(member); writeNew(temporary, config); renameSync(temporary, path);
       out(`Added account: ${member.id}`);
