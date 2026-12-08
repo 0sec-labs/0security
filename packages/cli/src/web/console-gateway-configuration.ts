@@ -10,6 +10,7 @@ import { applyWebConsoleRuntimeSelection, describeWebConsoleRuntime, reloadWebCo
 
 export async function configure(host: GatewayHost, id: string, value: unknown): Promise<DesktopConsoleSession> {
   const managed = host.requireOpen(id); const input = configuration(value);
+  if (managed.analysisOnly && input.webSearchEnabled) throw new ConsoleGatewayError("Web search is unavailable in analysis-only sessions.", 400);
   if (input.workerPolicy !== undefined) {
     host.assertIdle(managed);
     if ([...managed.workers.values()].some(worker => Object.hasOwn(ACTIVE_WORKERS, worker.status))) throw new ConsoleGatewayError("Finish active agents before changing agent policy.", 409);

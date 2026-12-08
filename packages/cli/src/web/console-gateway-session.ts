@@ -30,8 +30,9 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
     try {
       managed.messagingHome ??= mkdtempSync(join(tmpdir(), "0-web-messaging-"));
       const settings = getSettings();
-      const callbacks = { ...host.decisionCallbacks(managed), workflowAuthoring: host.workflowAuthoring(managed), ...((host.workflowLifecycle || host.scheduleLifecycle) ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}) };
-      const skillAuthoring = host.options.skillAuthoring ? () => host.skillAuthoring(managed) : undefined;
+      const restriction = managed.analysisOnly ? { analysisOnly: true as const } : {};
+      const callbacks = managed.analysisOnly ? {} : { ...host.decisionCallbacks(managed), workflowAuthoring: host.workflowAuthoring(managed), ...((host.workflowLifecycle || host.scheduleLifecycle) ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}) };
+      const skillAuthoring = !managed.analysisOnly && host.options.skillAuthoring ? () => host.skillAuthoring(managed) : undefined;
       const skillEditor = managed.skillId ? { read: async () => { const value = await host.skillAuthoring(managed)?.read(managed.skillId!); return value as { id: string; name: string; revision: string; writable: boolean } | undefined; } } : undefined;
       const skillDiscoveryOptions = host.options.skillDiscoveryOptions || managed.skillAllowList
         ? () => ({ ...host.options.skillDiscoveryOptions?.(managed.workspacePath ?? host.projectPath ?? process.cwd()), ...(managed.skillAllowList ? { allowedSkillIds: [...managed.skillAllowList] } : {}) })
@@ -39,12 +40,12 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
       if (managed.modelRelayId && consoleExecutionProfile(host.options.homeDir) === "smolvm") throw new ConsoleGatewayError("Local model relays currently require the operator-selected execution profile on this engine.", 409);
       if (host.options.createSession) {
         if (managed.selection.cyberAccessProgram != null) throw new ConsoleGatewayError("This custom console engine does not support explicit cyber access programs.", 400);
-        session = await host.options.createSession({ scanId: managed.id, refineObjective: false, role: managed.role, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy), skillDiscoveryOptions, skillAuthoring, skillEditor, workspaceRoot: managed.workspacePath ?? host.projectPath, initialMessages: managed.initialMessages, ...(host.workflowLifecycle ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}), ...callbacks });
+        session = await host.options.createSession({ scanId: managed.id, refineObjective: false, role: managed.role, ...restriction, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy), skillDiscoveryOptions, skillAuthoring, skillEditor, workspaceRoot: managed.workspacePath ?? host.projectPath, initialMessages: managed.initialMessages, ...(host.workflowLifecycle ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}), ...callbacks });
       } else if (consoleExecutionProfile(host.options.homeDir) === "smolvm") {
         if (!managed.runtime) { const created = await createWebConsoleRuntime(managed.selection, { allowChatGptPlan: host.options.allowChatGptPlan !== false, ...(managed.requiredProgramConnectionIdentity !== undefined ? { requiredProgramConnectionIdentity: managed.requiredProgramConnectionIdentity } : {}) }); managed.runtime = created.runtime; managed.info = created.info; }
         session = createLocalConsoleSession({
           runtime: managed.runtime, costModel: managed.runtime.resolvedModel(), contextWindowTokens: managed.info?.contextWindowTokens ?? undefined,
-          scanId: managed.id, refineObjective: false, role: managed.role, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy),
+          scanId: managed.id, refineObjective: false, role: managed.role, ...restriction, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy),
           initialMessages: managed.initialMessages, skillDiscoveryOptions, skillAuthoring, skillEditor, workspaceRoot: managed.workspacePath ?? host.projectPath, operatorInstructions: loadOperatorInstructions(managed.workspacePath ?? host.projectPath, host.options.homeDir),
           compaction: { enabled: settings.autoCompaction, thresholdFraction: Number.parseFloat(settings.compactionThreshold) / 100 },
           ...callbacks,
@@ -57,7 +58,7 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
         const localConfig: Omit<ConsoleSessionConfig, "db"> = {
           runtime: managed.runtime, costModel: managed.runtime.resolvedModel(), contextWindowTokens: managed.info?.contextWindowTokens ?? undefined,
           compaction: { enabled: settings.autoCompaction, thresholdFraction: Number.parseFloat(settings.compactionThreshold) / 100 },
-          scanId: managed.id, refineObjective: false, role: managed.role, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy),
+          scanId: managed.id, refineObjective: false, role: managed.role, ...restriction, autonomyMode: managed.autonomyMode, approvals: settings.approvals, webSearchEnabled: managed.webSearchEnabled, workerPolicy: managed.workerPolicy === undefined ? undefined : structuredClone(managed.workerPolicy),
           initialMessages: managed.initialMessages, skillDiscoveryOptions, skillAuthoring, skillEditor,
           ...(host.workflowLifecycle ? { workflowLifecycle: host.workflowCallbacks(managed) } : {}),
           workspaceRoot: managed.workspacePath ?? host.projectPath,
@@ -75,8 +76,8 @@ export async function ensureSession(host: GatewayHost, managed: ManagedSession):
         } else {
           let mcpHost: McpToolHost | undefined;
           try {
-            mcpHost = connectExtensionMcp(await connectConsoleMcp(managed.workspacePath ?? host.projectPath), managed.workspacePath ?? host.projectPath);
-            const extensionRuns = connectExtensionRuns(managed.workspacePath ?? host.projectPath);
+            if (!managed.analysisOnly) mcpHost = connectExtensionMcp(await connectConsoleMcp(managed.workspacePath ?? host.projectPath), managed.workspacePath ?? host.projectPath);
+            const extensionRuns = managed.analysisOnly ? undefined : connectExtensionRuns(managed.workspacePath ?? host.projectPath);
             session = createLocalConsoleSession({ ...localConfig, ...(mcpHost ? { mcpHost } : {}), ...(extensionRuns ? { extensionRuns } : {}) }, host.options.dbPath);
           } catch (error) { await mcpHost?.closeAll(); throw error; }
         }

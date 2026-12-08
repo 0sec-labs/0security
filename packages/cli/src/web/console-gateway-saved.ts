@@ -71,6 +71,11 @@ export async function resume(host: GatewayHost, id: string, value: unknown = {})
     ...(configuration ? { role: configuration.role, runtime: savedRuntime } : stored.model && !emptyDraft ? { runtime: { model: stored.model } } : {}),
   };
   const created = host.createRecord({ ...defaults, ...raw, ...(configuration || raw.runtime !== undefined ? { runtime: restoredRuntime } : {}), ...((configuration?.workerPolicy !== undefined || requestedPolicy !== undefined) ? { workerPolicy: intersectWorkerPolicy(configuration?.workerPolicy, requestedPolicy) } : {}) }); const managed = host.require(created.id);
+  if (configuration?.analysisOnly) {
+    managed.analysisOnly = true;
+    managed.role = "report";
+    managed.webSearchEnabled = false;
+  }
   if (restoredRuntime.cyberAccessProgram != null && overrides.cyberAccessProgram === undefined) managed.requiredProgramConnectionIdentity = savedConnectionIdentity ?? null;
   
   if (Number.isFinite(stored.savedAt) && stored.savedAt > 0) { managed.activityAt = stored.savedAt; }
@@ -171,6 +176,7 @@ export function privateTranscript(host: GatewayHost, managed: ManagedSession, id
       ...(managed.workerPolicy !== undefined ? { workerPolicy: structuredClone(managed.workerPolicy) } : {}),
       ...(managed.requiresModelRelay ? { modelSource: "local" as const } : {}),
       role: managed.role,
+      ...(managed.analysisOnly ? { analysisOnly: true as const } : {}),
       webSearchEnabled: managed.session?.webSearchEnabled ?? managed.webSearchEnabled,
       ...(managed.workflowId ? { workflowId: managed.workflowId } : {}),
       ...(managed.skillId ? { skillId: managed.skillId } : {}),

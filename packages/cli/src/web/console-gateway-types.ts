@@ -76,7 +76,7 @@ export type ManagedSession = {
   usage: ConsoleSessionSnapshot["usage"]; contextInputTokens?: number;
   costCeilingUsd?: number; costCeilingExceeded?: boolean;
   lastOutcome: ConsoleTurnOutcome | null; /** The last turn made a successful tool call: a silent finish is then completed work, not a missing reply. Unknown after a restore. */ lastTurnSilentWork?: boolean; compaction: ConsoleJsonValue | null;
-  objective: string; todos: ConsoleTodos | null; focusedFinding?: Finding; stagedPrompt?: string;
+  objective: string; todos: ConsoleTodos | null; focusedFinding?: Finding; stagedPrompt?: string; analysisOnly?: true;
   workflowRequests: Map<string, QueuedWorkflowRequest>; workflowDraining: boolean;
   executionEpoch: number; execution: ConsoleExecutionSnapshot; workspacePath?: string; workspaceError?: { path: string; message: string; at: string };
 };

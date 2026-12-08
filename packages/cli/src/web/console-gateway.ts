@@ -74,14 +74,19 @@ export class ConsoleGateway {
     const now = this.#now().toISOString();
     let focusedFinding: Finding | undefined;
     let stagedPrompt: string | undefined;
+    let analysisOnly = false;
     if (raw.findingId !== undefined) {
       try {
         const focus = loadFindingFocus(text(raw.findingId, "Finding ID", 256), { dbPath: this.#options.dbPath });
         const intent = resolveFindingChatIntent(raw.findingIntent === undefined ? undefined : text(raw.findingIntent, "Finding intent", 32));
         focusedFinding = focus.finding;
         stagedPrompt = buildFindingChatPrompt(focus, intent);
+        analysisOnly = intent === "impact";
       } catch (error) { throw new ConsoleGatewayError(errorMessage(error), 400); }
     } else if (raw.findingIntent !== undefined) throw new ConsoleGatewayError("Finding intent requires a finding ID.", 400);
+    if (analysisOnly && (raw.workflowId !== undefined || raw.skillId !== undefined || raw.verifySkill !== undefined)) {
+      throw new ConsoleGatewayError("Finding-impact analysis cannot run verification or open a workflow or skill editor.", 400);
+    }
     let workflowId: string | undefined;
     if (raw.workflowId !== undefined) {
       workflowId = text(raw.workflowId, "Workflow ID", 128);
@@ -127,8 +132,9 @@ export class ConsoleGateway {
       ...(parentSessionId ? { parentSessionId } : {}),
       ...(skillId ? { skillId } : {}),
       id, createdAt: now, updatedAt: now, activityAt: Date.parse(now),
-      webSearchEnabled: raw.webSearchEnabled === undefined ? features.webSearch : z.boolean().parse(raw.webSearchEnabled),
-      role: raw.role === undefined ? "audit" : role(raw.role), autonomyMode: raw.autonomyMode === undefined ? DEFAULT_AUTONOMY_MODE : mode(raw.autonomyMode),
+      ...(analysisOnly ? { analysisOnly: true } : {}),
+      webSearchEnabled: (raw.webSearchEnabled === undefined ? features.webSearch : z.boolean().parse(raw.webSearchEnabled)) && !analysisOnly,
+      role: analysisOnly ? "report" : raw.role === undefined ? "audit" : role(raw.role), autonomyMode: raw.autonomyMode === undefined ? DEFAULT_AUTONOMY_MODE : mode(raw.autonomyMode),
       title: raw.title === undefined ? "New chat" : text(raw.title, "Title", 200),
       titleSource: raw.title === undefined ? "default" : inferTitleSource(text(raw.title, "Title", 200)),
       workerPolicy: raw.workerPolicy === undefined ? undefined : workerPolicy(raw.workerPolicy),

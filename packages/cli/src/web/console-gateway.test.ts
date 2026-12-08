@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConsoleSession, eventBus, type ConsoleSession, type ConsoleTurnOutcome, type NativeMessage } from "@0/engine";
-import { SecurityWorkflowStore } from "@0/engine/storage";
+import { osecDB, SecurityWorkflowStore } from "@0/engine/storage";
 import { estimateCost } from "@0/engine/shared";
 import { ConsoleGateway, ConsoleGatewayError, CONSOLE_CANCELLATION_TIMEOUT_MS, type ConsoleGatewaySessionFactoryInput } from "./console-gateway.js";
 import { SkillsStore } from "./skills.js";
@@ -86,6 +86,45 @@ async function idle(instance: ConsoleGateway, id: string): Promise<void> {
 }
 
 describe("ConsoleGateway", () => {
+  it("keeps finding-impact sessions tool free after save and resume", async () => {
+    const home = mkdtempSync(join(tmpdir(), "0-impact-console-")); homes.push(home);
+    const dbPath = join(home, "engine.sqlite");
+    const db = new osecDB(dbPath);
+    try {
+      db.createScan({ target: "source:./fixture", depth: "default", format: "json" }, "impact-scan");
+      db.saveFinding("impact-scan", { id: "impact-finding", templateId: "fixture", title: "Data retention",
+        description: "Retention duration is unspecified.", severity: "low", category: "other", status: "discovered",
+        evidence: { request: "Static review", response: "No configured duration" }, timestamp: Date.now() });
+    } finally { db.close(); }
+    const inference = vi.fn<import("@0/engine").NativeRuntime["executeNative"]>().mockResolvedValue({
+      content: [{ type: "text", text: "Impact analysis complete." }], stopReason: "end_turn", durationMs: 1,
+      usage: { inputTokens: 8, outputTokens: 2 },
+    });
+    const factory = vi.fn((input: ConsoleGatewaySessionFactoryInput) => createConsoleSession({
+      ...input, runtime: { type: "api", executeNative: inference } as import("@0/engine").NativeRuntime,
+    }));
+    const instance = new ConsoleGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(instance);
+    expect(() => instance.create({ findingId: "impact-finding", findingIntent: "impact", verifySkill: "workflow-hardening" }))
+      .toThrow(/cannot run verification/);
+    const chat = instance.create({ findingId: "impact-finding", findingIntent: "impact", webSearchEnabled: true });
+    expect(chat).toMatchObject({ role: "report", webSearchEnabled: false });
+    await expect(instance.configure(chat.id, { webSearchEnabled: true })).rejects.toThrow(/analysis-only/);
+    await instance.send(chat.id, "Explain impact."); await idle(instance, chat.id);
+    expect(factory).toHaveBeenCalledWith(expect.objectContaining({ analysisOnly: true, webSearchEnabled: false }));
+    const saved = instance.save(chat.id);
+    expect(loadSession(saved.id, home)?.consoleState?.configuration?.analysisOnly).toBe(true);
+    const resumedHost = new ConsoleGateway({ homeDir: home, dbPath, createSession: factory }); gateways.push(resumedHost);
+    const resumed = await resumedHost.resume(saved.id, { role: "audit", webSearchEnabled: true });
+    expect(resumed).toMatchObject({ role: "report", webSearchEnabled: false });
+    await resumedHost.send(resumed.id, "Continue the analysis."); await idle(resumedHost, resumed.id);
+    expect(factory.mock.lastCall?.[0]).toMatchObject({ analysisOnly: true, role: "report", webSearchEnabled: false });
+    expect(inference.mock.calls.map(call => call[2])).toEqual([[], []]);
+    expect(inference.mock.lastCall?.[1].flatMap(message => message.content)).toContainEqual({
+      type: "text", text: "Impact analysis complete.",
+    });
+    expect(resumedHost.get(resumed.id).lastOutcome?.usage).toEqual({ inputTokens: 8, outputTokens: 2 });
+  });
+
   it("retries the last turn in place without a second copy of its message", async () => {
     const instance = gateway();
     const chat = instance.create({});

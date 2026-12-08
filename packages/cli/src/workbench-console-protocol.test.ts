@@ -6,6 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { WorkbenchFrameReader, encodeWorkbenchFrame, guestWorkspacePath, hostWorkspacePath, mapWorkbenchTarget, serializeWorkbenchConfig, mapWorkbenchCliArguments, validateWorkbenchSourceContext, validateWorkbenchSourceLesson } from "./workbench-console-protocol.js";
 
 describe("workbench controller boundary", () => {
+  it("serializes analysis-only restrictions for the guest", () => {
+    expect(serializeWorkbenchConfig({ analysisOnly: true, webSearchEnabled: false }, "/operator/repo"))
+      .toMatchObject({ analysisOnly: true, webSearchEnabled: false });
+  });
   it("retains an independent copy of child tool, HTTP and turn ceilings in guest configuration", () => {
     const workerPolicy = { allowedTools: ["read_file"], allowedHttpMethods: ["GET"] as const, maxTurns: 2 };
     const serial = serializeWorkbenchConfig({ workerPolicy: { ...workerPolicy, allowedHttpMethods: [...workerPolicy.allowedHttpMethods] } }, "/operator/repo");

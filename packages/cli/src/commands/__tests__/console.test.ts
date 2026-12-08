@@ -99,6 +99,21 @@ describe("headless console completion status", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["impact", "investigate"] as const)("maps finding intent %s to its execution restriction", async intent => {
+    const findingFocus = await import("../../finding-focus.js");
+    vi.spyOn(findingFocus, "loadFindingFocus").mockReturnValue({ finding: {
+      id: "impact-fixture", title: "Retention window", description: "No retention duration is configured.",
+      severity: "low", category: "other", status: "discovered", evidence: { request: "Source", response: "Config" },
+    } } as ReturnType<typeof findingFocus.loadFindingFocus>);
+    startup.createSession.mockReturnValue({ cleanup: async () => {}, send: async () => ({
+      stopReason: "end_turn", assistantText: "Analysis complete.", toolCalls: [], usage: { inputTokens: 3, outputTokens: 1 },
+    }) });
+    const program = new Command();
+    registerConsoleCommand(program);
+    await program.parseAsync(["console", "--finding", "impact-fixture", "--finding-intent", intent, "--print", "Explain."], { from: "user" });
+    expect(startup.createSession.mock.lastCall?.[0]?.analysisOnly).toBe(intent === "impact" ? true : undefined);
+  });
+
   it.each([
     ["error", "console", "--print"], ["end_turn", "console", "--print"],
   ] as const)("exits appropriately after a returned %s outcome via %s %s and cleans up", async (stopReason, command, promptFlag) => {
