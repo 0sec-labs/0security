@@ -6,10 +6,7 @@ import {
   dropOldestMessages,
   isContextWindowError,
   isTransientLlmError,
-  computeBudgetWarningTurns,
   toolFailureText,
-  BUDGET_WARNING_SOFT,
-  BUDGET_WARNING_HARD,
   MAX_OUTPUT_CAP_CONTINUATIONS,
   NATIVE_REQUEST_PREFLIGHT_BYTES,
   estimateNativeRequestBytes,
@@ -240,52 +237,58 @@ describe("runNativeAgentLoop", () => {
     expect(state.summary).toContain("max turns");
   });
 
-  it("does not accept a silent end_turn as a conclusion", async () => {
-    // On the Responses path a reasoning-only turn used to arrive with the
-    // model's flattened thinking in `content`, so an early exit here reported
-    // the paraphrase as the scan summary. The paraphrase is gone now, which
-    // leaves genuinely empty content — that must not exit as `done` with an
-    // empty summary. Non-zero `outputTokens` is what distinguishes this from
-    // the empty-response transient above: the model spent tokens thinking and
-    // then said nothing.
+  it("retries an empty reply without touching the transcript, then accepts a real answer", async () => {
+    const seenLengths: number[] = [];
     let callCount = 0;
     const runtime: NativeRuntime = {
       type: "api" as const,
-      async executeNative() {
+      async executeNative(_system, messages) {
         callCount++;
-        if (callCount >= 6) {
-          return {
-            content: [{ type: "text", text: "Real conclusion" }],
-            stopReason: "end_turn",
-            usage: { inputTokens: 10, outputTokens: 5 },
-            durationMs: 50,
-          };
+        seenLengths.push(messages.length);
+        if (callCount > 3) {
+          return { content: [{ type: "text", text: "Real conclusion" }], stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 }, durationMs: 50 };
         }
-        return {
-          content: [],
-          stopReason: "end_turn",
-          usage: { inputTokens: 10, outputTokens: 40 },
-          durationMs: 50,
-        };
+        return { content: [], stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 40 }, durationMs: 50 };
       },
       async isAvailable() { return true; },
     };
 
     const state = await runNativeAgentLoop({
-      config: {
-        role: "discovery",
-        systemPrompt: "test",
-        tools: [],
-        maxTurns: 10,
-        target: "https://example.com",
-        scanId: "test-scan",
-      },
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 10, target: "https://example.com", scanId: "test-scan" },
       runtime,
       db: null,
     });
 
     expect(state.summary).toBe("Real conclusion");
-    expect(state.turnCount).toBeGreaterThanOrEqual(6);
+    expect(state.errorExit).toBeUndefined();
+    expect(callCount).toBe(4);
+    // Nothing was added to the transcript between the empty replies.
+    expect(new Set(seenLengths).size).toBe(1);
+    // Empty turns do not burn the turn budget.
+    expect(state.turnCount).toBe(1);
+  });
+
+  it("ends as an error after more than three consecutive empty replies", async () => {
+    let callCount = 0;
+    const runtime: NativeRuntime = {
+      type: "api" as const,
+      async executeNative() {
+        callCount++;
+        return { content: [], stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 0 }, durationMs: 50 };
+      },
+      async isAvailable() { return true; },
+    };
+
+    const state = await runNativeAgentLoop({
+      config: { role: "discovery", systemPrompt: "test", tools: [], maxTurns: 10, target: "https://example.com", scanId: "test-scan" },
+      runtime,
+      db: null,
+    });
+
+    expect(callCount).toBe(4);
+    expect(state.done).toBe(false);
+    expect(state.errorExit?.error).toContain("empty reply");
+    expect(state.summary).toMatch(/^Error: /);
   });
 
   it("executes tool calls and collects results", async () => {
@@ -1223,157 +1226,6 @@ describe("compactMessagesWithLLM — same-role tail runs are merged, not dropped
       .find((m) => m.content.some((b) => b.type === "text" && b.text === "first"))!;
     expect(mismatched.content).toHaveLength(2);
     expect(mismatched.providerRaw).toBeUndefined();
-  });
-});
-
-// ── Two-stage budget warnings (0#408, Strix-inspired) ──
-
-describe("computeBudgetWarningTurns", () => {
-  it("returns ceil(85%) for the soft threshold and max-3 for hard (20 turns)", () => {
-    // 20 * 0.85 = 17.0 — soft turn 17. 20 - 3 = 17 — hard turn 17.
-    // Both thresholds collide on a 20-turn budget by design (matches
-    // the #408 acceptance-criteria example).
-    expect(computeBudgetWarningTurns(20)).toEqual({ soft: 17, hard: 17 });
-  });
-
-  it("returns soft=85 and hard=97 for a 100-turn budget", () => {
-    expect(computeBudgetWarningTurns(100)).toEqual({ soft: 85, hard: 97 });
-  });
-
-  it("clamps to >=1 for degenerate small budgets so warnings still fire", () => {
-    // 2 * 0.85 = 1.7 → ceil = 2; 2 - 3 = -1 → clamp to 1.
-    expect(computeBudgetWarningTurns(2)).toEqual({ soft: 2, hard: 1 });
-    // 1 * 0.85 = 0.85 → ceil = 1; 1 - 3 = -2 → clamp to 1.
-    expect(computeBudgetWarningTurns(1)).toEqual({ soft: 1, hard: 1 });
-  });
-});
-
-describe("runNativeAgentLoop budget warnings (#408)", () => {
-  const ENV_KEY = "ZERO_FEATURE_BUDGET_WARNINGS";
-  const originalEnv = process.env[ENV_KEY];
-
-  afterEach(() => {
-    if (originalEnv === undefined) delete process.env[ENV_KEY];
-    else process.env[ENV_KEY] = originalEnv;
-  });
-
-  // Build a runtime that always returns a benign tool call so the loop
-  // runs to maxTurns. The agent never calls `done`, so the only way the
-  // loop exits is the hard turn limit — exactly the path that #408
-  // exists to warn about.
-  function neverDoneRuntime(): NativeRuntime {
-    let turn = 0;
-    return {
-      type: "api" as const,
-      async executeNative() {
-        turn++;
-        return {
-          content: [
-            { type: "tool_use", id: `tc${turn}`, name: "update_target", input: { type: "api" } },
-          ],
-          stopReason: "tool_use",
-          durationMs: 5,
-        };
-      },
-      async isAvailable() { return true; },
-    };
-  }
-
-  /**
-   * Walk the final message log and pull the warning strings out in order.
-   * Returns `[ "soft" | "hard" ]` so tests can assert both presence and
-   * sequence without coupling to the exact phrasing on every check.
-   */
-  function extractBudgetWarnings(messages: NativeMessage[]): Array<"soft" | "hard"> {
-    const fired: Array<"soft" | "hard"> = [];
-    for (const msg of messages) {
-      if (msg.role !== "user") continue;
-      for (const block of msg.content) {
-        if (block.type !== "text") continue;
-        if (block.text === BUDGET_WARNING_SOFT) fired.push("soft");
-        else if (block.text === BUDGET_WARNING_HARD) fired.push("hard");
-      }
-    }
-    return fired;
-  }
-
-  it("fires soft+hard exactly once each on a 20-turn run (thresholds collide on turn 17)", async () => {
-    process.env[ENV_KEY] = "1";
-    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
-
-    const state = await runNativeAgentLoop({
-      config: {
-        role: "discovery", // not "attack" → no early-stop interference
-        systemPrompt: "test",
-        tools: [],
-        maxTurns: 20,
-        target: "https://example.com",
-        scanId: "budget-warn-20",
-      },
-      runtime: neverDoneRuntime(),
-      db: null,
-      onEvent: (type, payload) => events.push({ type, payload }),
-    });
-
-    expect(state.turnCount).toBe(20);
-    const fired = extractBudgetWarnings(state.messages);
-    expect(fired).toEqual(["soft", "hard"]);
-
-    // Both event emissions land on turn 17 (collision case).
-    const warningEvents = events.filter((e) => e.type === "budget_warning");
-    expect(warningEvents).toHaveLength(2);
-    expect(warningEvents[0].payload).toMatchObject({ turn: 17, stage: "soft" });
-    expect(warningEvents[1].payload).toMatchObject({ turn: 17, stage: "hard" });
-  });
-
-  it("fires soft on turn 85 and hard on turn 97 for a 100-turn run", async () => {
-    process.env[ENV_KEY] = "1";
-    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
-
-    const state = await runNativeAgentLoop({
-      config: {
-        role: "discovery",
-        systemPrompt: "test",
-        tools: [],
-        maxTurns: 100,
-        target: "https://example.com",
-        scanId: "budget-warn-100",
-      },
-      runtime: neverDoneRuntime(),
-      db: null,
-      onEvent: (type, payload) => events.push({ type, payload }),
-    });
-
-    expect(state.turnCount).toBe(100);
-    expect(extractBudgetWarnings(state.messages)).toEqual(["soft", "hard"]);
-
-    const warningEvents = events.filter((e) => e.type === "budget_warning");
-    expect(warningEvents).toHaveLength(2);
-    expect(warningEvents[0].payload).toMatchObject({ turn: 85, stage: "soft" });
-    expect(warningEvents[1].payload).toMatchObject({ turn: 97, stage: "hard" });
-  });
-
-  it("injects ZERO warnings when the feature flag is disabled", async () => {
-    process.env[ENV_KEY] = "0";
-    const events: Array<{ type: string; payload: Record<string, unknown> }> = [];
-
-    const state = await runNativeAgentLoop({
-      config: {
-        role: "discovery",
-        systemPrompt: "test",
-        tools: [],
-        maxTurns: 20,
-        target: "https://example.com",
-        scanId: "budget-warn-off",
-      },
-      runtime: neverDoneRuntime(),
-      db: null,
-      onEvent: (type, payload) => events.push({ type, payload }),
-    });
-
-    expect(state.turnCount).toBe(20);
-    expect(extractBudgetWarnings(state.messages)).toEqual([]);
-    expect(events.find((e) => e.type === "budget_warning")).toBeUndefined();
   });
 });
 

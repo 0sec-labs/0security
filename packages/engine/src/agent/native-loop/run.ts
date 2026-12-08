@@ -1,7 +1,6 @@
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
 import { assertWorkflowNativeRuntime, filterWorkflowAgentTools, workflowPhasePrompt } from "../../workflow-execution-policy.js";
-import { createCostBudgetWarnings } from "../cost-budget-warning.js";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,14 +23,12 @@ import { registerSignalCleanup } from "../signal-cleanup.js";
 import { externalMemoryPath, summarizeReasoning, isTransientLlmError, isContextWindowError, MAX_OUTPUT_CAP_CONTINUATIONS, OUTPUT_CAP_CONTINUATION_PROMPT, isRecoverableOutputCap } from "./helpers.js";
 import { type NativeAgentLoopOptions, type NativeAgentState } from "./types.js";
 import { ContextSummaryReceiptError, type CompactMessagesResult, compactMessagesWithLLM, dropOldestMessages, generateProgressSummary } from "./compaction.js";
-import { LoopDetector, computeBudgetWarningTurns } from "./loop-detector.js";
 import { createToolContext } from "./run-context.js";
 import { createTurnInjections } from "./turn-injections.js";
-import { resolveHarnessProfile } from "./harness-profile.js";
 import { createTurnTools } from "./turn-tools.js";
 import { createTurnCompaction } from "./turn-compaction.js";
 import { createFindingIngest } from "./finding-ingest.js";
-import { buildContinuePrompt, persistSession } from "./run-support.js";
+import { persistSession } from "./run-support.js";
 import { seedConversation } from "./journal-routing.js";
 
 /**
@@ -87,9 +84,9 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   }
 
   // 0#567 — loot / foothold ledger. Created only when the feature is on;
-  // threaded through ToolContext so finding harvests into it and use_loot
-  // reads from it. The loop below also harvests from evidence-bearing tool
-  // results and re-injects a compact "known footholds" block each turn.
+  // threaded through ToolContext so finding harvests into it. The loop below
+  // also harvests from evidence-bearing tool results; the ledger is persisted
+  // to the trust graph at the end and never re-injected into the conversation.
   const loot = features.lootLedger ? new LootLedger() : undefined;
 
   // 0#771 (extends #687, connects #786 + #780) — durable cross-scan
@@ -261,21 +258,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     }
   }
 
-  // Loop / oscillation detection (BoxPwnr-inspired)
-  // Resolved once per run; ZERO_HARNESS_PROFILE=minimal strips the nudges (see harness-profile.ts).
-  const harness = resolveHarnessProfile(process.env);
-  const loopDetector = new LoopDetector();
-
-  // Two-stage budget warnings (Strix-inspired, 0#408). Each warning
-  // fires at most once per run. Thresholds are precomputed so the test
-  // suite can assert the exact turn numbers.
-  const budgetThresholds = config.maxTurns === undefined ? undefined : computeBudgetWarningTurns(config.maxTurns);
-  const costBudgetWarnings = createCostBudgetWarnings(config.costCeilingUsd);
-  const budgetWarningsFired: { soft: boolean; hard: boolean } = {
-    soft: false,
-    hard: false,
-  };
-
   // Log session start
   if (db) {
     db.logEvent({
@@ -327,12 +309,11 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   // still terminates.
   let transientRetries = 0;
   const MAX_TRANSIENT_RETRIES = 6;
-
-  // Rolling window of recent tool-call signatures for doom-loop detection — the
-  // agent running the SAME tool with the SAME args over and over (a stuck probe)
-  // burns budget for nothing. Bounded; reset after a nudge fires so it warns
-  // once per stuck streak, not every turn.
-  const toolCallLog: string[] = [];
+  // A reply with no text and no tool calls is retried a few times, with nothing
+  // added to the transcript, and then ends the run as an error.
+  let consecutiveEmptyReplies = 0;
+  const MAX_EMPTY_REPLY_RETRIES = 3;
+  const EMPTY_REPLY_DELAY_MS = 250;
 
   const injectPendingUserMessages = getPendingUserMessages ? () => {
     const pending = getPendingUserMessages();
@@ -363,13 +344,12 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       agentRole: config.role, payload, timestamp: Date.now() });
     return true;
   };
-  const { injectBudgetWarnings, injectToolResultNotes, injectPostToolGuidance } = createTurnInjections({
-    config, state, onEvent, db, loot, loopDetector, recentToolResultTexts, toolCallLog,
-    costBudgetWarnings, pricingModel, budgetThresholds, budgetWarningsFired,
-    harness, loopStartedAt,
+  const { injectToolResultNotes, injectPostToolGuidance } = createTurnInjections({
+    config, state, recentToolResultTexts, loopStartedAt,
+    contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
   const { executeToolCalls } = createTurnTools({
-    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph, toolCallLog,
+    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   });
   const { compactContextIfNeeded, preflightCompactRequest } = createTurnCompaction({
@@ -421,8 +401,6 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     try {
     // ── Inject user messages queued from the TUI ──
     injectPendingUserMessages?.();
-
-    injectBudgetWarnings();
 
     ({ compactionCount, tokensAtLastCompaction } = await compactContextIfNeeded({ compactionCount, tokensAtLastCompaction }));
     refreshPackTools();
@@ -583,11 +561,37 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     }
 
 
-    // Handle error or empty response
-    if (result.stopReason === "error" || result.error || (result.checkpoint && !isRecoverableOutputCap(result)) ||
-        (result.content.length === 0 && !isRecoverableOutputCap(result) && (!result.usage || result.usage.outputTokens === 0))) {
+    // Empty reply: no tool call and no text. Retry the same turn after a short
+    // delay without touching the transcript; give up as an error after
+    // MAX_EMPTY_REPLY_RETRIES consecutive empty replies.
+    const emptyReply = !result.error && !result.cancelled && !executionSignal.aborted && result.stopReason !== "error"
+      && !result.checkpoint && !isRecoverableOutputCap(result)
+      && !result.content.some((b) => b.type === "tool_use" || (b.type === "text" && b.text.trim()));
+    if (emptyReply) {
+      consecutiveEmptyReplies++;
+      if (consecutiveEmptyReplies <= MAX_EMPTY_REPLY_RETRIES) {
+        process.stderr.write(`[0] empty model reply (retry ${consecutiveEmptyReplies}/${MAX_EMPTY_REPLY_RETRIES})\n`);
+        onEvent?.("agent_error", { turn: state.turnCount, error: `empty reply (retry ${consecutiveEmptyReplies})` });
+        if (state.turnCount > 0) state.turnCount--; // an empty turn must not burn budget
+        try {
+          await delay(EMPTY_REPLY_DELAY_MS, undefined, { signal: executionSignal });
+        } catch (error) {
+          if (!executionSignal.aborted) throw error;
+        }
+        if (executionSignal.aborted) {
+          state.summary = "Error: Agent execution cancelled.";
+          break;
+        }
+        continue;
+      }
+    } else {
+      consecutiveEmptyReplies = 0;
+    }
+
+    // Handle error response
+    if (result.stopReason === "error" || result.error || (result.checkpoint && !isRecoverableOutputCap(result)) || emptyReply) {
       const errorMsg = result.error || (result.checkpoint ? "Invalid output-cap checkpoint; refusing incomplete function calls."
-        : "API returned empty response (0 tokens) — model may be rate-limited or unavailable");
+        : `Model returned an empty reply (no text, no tool calls) ${MAX_EMPTY_REPLY_RETRIES + 1} times in a row; ending the run`);
       // Operator cancellation is terminal, even if the runtime supplied an
       // error string that also resembles a rate limit or context rejection.
       if (result.cancelled || executionSignal.aborted) {
@@ -763,48 +767,15 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         if (db) persistSession(db, state, config, "running");
         continue;
       }
-      // A reply with text and no tool calls ends the run, as in Pi: the loop
-      // runs until the model answers without calling a tool.
-      // `textContent.trim()` is load-bearing: an empty-text end_turn is not a
-      // conclusion. It used to be impossible to hit on the Responses path
-      // because the reasoning summary was flattened into `content`, so the
-      // model's *thinking* became the scan's reported summary. That paraphrase
-      // no longer enters `content` (the pi-ai runtime), which leaves a genuinely
-      // silent turn silent — and marking it `done` with an empty summary would
-      // report `status: "success"` alongside the "reached max turns" fallback
-      // string from the tail of this function. Nudge the agent instead.
-      if (state.done || (result.stopReason === "end_turn" && textContent.trim())) {
-        // A steer can arrive while the final response is in flight. Honor it
-        // before retiring this worker, without extending its turn budget.
-        if (!turnLimitReached() && injectPendingUserMessages?.()) { state.done = false; continue; }
-        if (!state.done) state.summary = textContent;
-        state.done = true;
-        break;
-      }
-
-      // Push the agent to keep working — but only if the last message
-      // in the conversation is from the user (avoid invalid sequences
-      // where two user messages follow each other on the Responses API)
-      // Minimal profile: no nudge, a reply without tools is the model's answer.
-      if (!harness.continueNudge) {
-        if (!turnLimitReached() && injectPendingUserMessages?.()) continue;
-        state.summary = textContent;
-        state.done = true;
-        break;
-      }
-      const lastMsg = state.messages[state.messages.length - 1];
-      if (lastMsg?.role !== "user") {
-        state.messages.push({
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: buildContinuePrompt(config, state.turnCount, memoryPath),
-            },
-          ],
-        });
-      }
-      continue;
+      // A reply without tool calls ends the run, as in Pi: the model is done
+      // when it answers without calling a tool. No "keep going" nudge. (An
+      // empty reply never gets here: it is retried above.) A steer can arrive
+      // while the final response is in flight; honor it without extending the
+      // turn budget.
+      if (!turnLimitReached() && injectPendingUserMessages?.()) { state.done = false; continue; }
+      if (!state.done) state.summary = textContent;
+      state.done = true;
+      break;
     }
 
     // Execute each tool call and collect results
@@ -830,7 +801,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // Append tool results as user message
     state.messages.push({ role: "user", content: toolResultBlocks });
 
-    injectPostToolGuidance(toolCalls, toolResultBlocks);
+    injectPostToolGuidance(toolResultBlocks);
 
     // Track tool usage for early-stop logic
     for (const call of toolCalls) {

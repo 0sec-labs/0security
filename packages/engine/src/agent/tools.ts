@@ -12,6 +12,9 @@ import { PRIMARY_AGENT_NAME } from "../hub/name-generator.js";
 import { captureWorkspaceIdentity } from "./workspace-identity.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, type WorkerPolicy, snapshotWorkerPolicy } from "../workflow-execution-policy.js";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as joinPath } from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Finding } from "../shared/index.js";
 import { FindingHookRegistry, findingPersistence, type FindingHook } from "./finding-hooks.js";
@@ -268,6 +271,26 @@ export class ToolExecutor {
     };
   }
 
+  /** Private per-executor folder for full bash output that was cut for the model; removed in cleanup(). */
+  private _bashSpillDir: string | undefined;
+  private _bashSpillCount = 0;
+
+  /** Save the full output of a truncated bash result and return its path; undefined when it cannot be written. */
+  private spillBashOutput(full: string): string | undefined {
+    try {
+      this._bashSpillDir ??= mkdtempSync(joinPath(tmpdir(), "0-bash-"));
+      const file = joinPath(this._bashSpillDir, `output-${++this._bashSpillCount}.txt`);
+      writeFileSync(file, full, { mode: 0o600 });
+      return file;
+    } catch { return undefined; }
+  }
+
+  private removeBashSpillDir(): void {
+    const dir = this._bashSpillDir;
+    this._bashSpillDir = undefined;
+    if (dir) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
+  }
+
   /** Stop an owned subtree; completion means all worker cleanup has drained. */
   async stopPersistentAgent(agentId: string): Promise<boolean> {
     return this._workerTree.stop(agentId, this.ctx.scanId);
@@ -280,6 +303,7 @@ export class ToolExecutor {
 
   /** Clean up background workers and processes. Call when the agent loop ends. */
   async cleanup(): Promise<void> {
+    this.removeBashSpillDir();
     if (this._ownsWorkerTree) await this._workerTree.close();
   }
 
@@ -522,7 +546,7 @@ export class ToolExecutor {
       return {
         success: false,
         output: null,
-        error: `bash tool timed out after ${Math.round(timeoutMs / 1000)}s (ZERO_BASH_TIMEOUT_MS=${ceilingMs})${sandboxStatus ? ` [${sandboxStatus}]` : ""}`,
+        error: `bash tool timed out after ${Math.round(timeoutMs / 1000)}s (ZERO_BASH_TIMEOUT_MS=${ceilingMs})${sandboxStatus ? ` [${sandboxStatus}]` : ""}\n[killed after ${Math.round(timeoutMs / 1000)}s timeout]`,
         // Display-only card sidecar (never seen by the model): the partial
         // output plus the wall clock, so a timed-out run still renders a card.
         meta: {
@@ -557,8 +581,12 @@ export class ToolExecutor {
     // Middle-out under the shared tool-output policy. The old head-only
     // 10,000-CHAR slice dropped the tail of every long run — and for a scanner
     // the tail is the verdict (exit status, sanitizer summary, final error).
-    const rawCombined = formatTruncated(outcome.combined);
-    const combined = sandboxStatus ? `[${sandboxStatus}]\n${rawCombined}` : rawCombined;
+    const rawCombined = formatTruncated(outcome.combined, { spill: (full) => this.spillBashOutput(full) });
+    // The last line always states how the command ended, so a failing command is
+    // never read as bare success (many tools exit non-zero yet still print output).
+    const exitLine = `[exit ${outcome.exitCode}, ${(durationMs / 1000).toFixed(1)}s]`;
+    const display = sandboxStatus ? `[${sandboxStatus}]\n${rawCombined}` : rawCombined;
+    const combined = `${display}${display && !display.endsWith("\n") ? "\n" : ""}${exitLine}`;
 
     // Many pentesting tools exit non-zero on findings — if we got output,
     // surface it as success regardless of exit code (preserves prior behaviour).
@@ -569,7 +597,7 @@ export class ToolExecutor {
       durationMs,
       timeoutMs,
       timedOut: false,
-      stdout: combined,
+      stdout: display, // the card shows the output; the exit status has its own field
     };
     if (outcome.exitCode === 0 || rawCombined.length > 0) {
       this.persistToolArtifact("bash", {

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { features } from "../config/features.js";
 
 import {
   resolveCompactionThresholds,
@@ -61,5 +62,20 @@ describe("shouldCompactByTokens (gates on the last call, not the cumulative sum)
 
   it("does not fire right after a compaction reset (lastInputTokens 0)", () => {
     expect(shouldCompactByTokens({ ...base, lastInputTokens: 0 })).toBe(false);
+  });
+});
+
+describe("proactive threshold compaction flag", () => {
+  const KEY = "ZERO_FEATURE_CONTEXT_COMPACTION";
+  const saved = process.env[KEY];
+  afterEach(() => {
+    if (saved === undefined) delete process.env[KEY]; else process.env[KEY] = saved;
+  });
+
+  it("is opt-in: off by default, on with ZERO_FEATURE_CONTEXT_COMPACTION=1", () => {
+    delete process.env[KEY];
+    expect(features.contextCompaction).toBe(false);
+    process.env[KEY] = "1";
+    expect(features.contextCompaction).toBe(true);
   });
 });
