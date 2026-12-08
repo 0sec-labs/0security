@@ -19,7 +19,7 @@ import { parseFindingReproduction, proposeProof, type ReproProof } from "../shar
 import { REPRODUCTION_LIMITS, REPRODUCTION_TIMEOUT_MS, hashAppFiles, reproduceFinding } from "./harness.js";
 import { planPathTraversal } from "./path-traversal.js";
 
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../../../scripts/bench/repro-fixtures/path-traversal");
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__/path-traversal");
 const IMAGE = `node:24-bookworm-slim@sha256:${"c".repeat(64)}`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const scratch: string[] = [];
@@ -279,7 +279,7 @@ describe("the intentionally vulnerable fixture", () => {
   }, 30_000);
   it("has no package.json, no start script and no workflow that runs it", () => {
     for (const variant of ["vulnerable", "fixed"]) expect(existsSync(join(FIXTURES, variant, "package.json"))).toBe(false);
-    const root = join(FIXTURES, "../../../..");
+    const root = join(FIXTURES, "../../../../../..");
     const workflows = join(root, ".github/workflows");
     for (const file of readdirSync(workflows)) expect(readFileSync(join(workflows, file), "utf8")).not.toContain("repro-fixtures");
     expect(readFileSync(join(root, "package.json"), "utf8")).not.toContain("repro-fixtures");

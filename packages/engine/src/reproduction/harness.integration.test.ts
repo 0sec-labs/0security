@@ -15,7 +15,7 @@ import { REPRODUCTION_LIMITS, reproduceFinding } from "./harness.js";
 
 const hasDocker = ["docker", "podman"].some((bin) => spawnSync(bin, ["info"], { stdio: "ignore", timeout: 10_000 }).status === 0);
 const NODE = "node@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a"; // node:22-alpine
-const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "../../../../scripts/bench/repro-fixtures/path-traversal");
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "__fixtures__/path-traversal");
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const ACK = "REPRO_FIXTURE_ACK=intentionally-vulnerable node server.js";
 const proof = proposeProof({ pocSteps: [{ id: "e", kind: "exploit", summary: "x", action: { type: "http", method: "GET", url: "http://victim.example/download?name=../../etc/passwd" } }] })!;

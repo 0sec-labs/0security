@@ -1,6 +1,8 @@
 # Real-model measurement: code-index tools, variant hunting, executed PoC
 
-Measured on 2026-11-26 with the CLI built from `main` (0.45.0, `fc29c3fee`) and Foxguard built from `packages/foxguard` in the same checkout. Harness: `scripts/bench/code-index/` (`run.mjs`, `poc-probe.mjs`, fixtures, raw results). Method and scoring follow [benchmark.md](benchmark.md).
+> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+
+Measured on 2026-11-26 with the CLI built from `main` (0.45.0, `fc29c3fee`) and Foxguard built from `packages/foxguard` in the same checkout. Harness: `bench/code-index/` (`run.mjs`, `poc-probe.mjs`, fixtures, raw results). Method and scoring follow [benchmark.md](benchmark.md).
 
 ## Connection
 
@@ -16,10 +18,10 @@ Fixtures (all with an answer key, planted bugs and correctly guarded decoy route
 
 | fixture | where | what | planted | decoys |
 |---|---|---|---|---|
-| `ts-shop` | new, `scripts/bench/code-index/fixtures/` | TypeScript/Express, 10 files: order read without ownership, role change under `/admin` without the role guard, refund without owner or amount check (route and service), invite acceptance not bound to the invited email | 4 | 6 (guards live in middleware and services: cancel, admin list/delete, self-profile, team invite, own-order list) |
+| `ts-shop` | new, `bench/code-index/fixtures/` | TypeScript/Express, 10 files: order read without ownership, role change under `/admin` without the role guard, refund without owner or amount check (route and service), invite acceptance not bound to the invited email | 4 | 6 (guards live in middleware and services: cancel, admin list/delete, self-profile, team invite, own-order list) |
 | `java-bank` | new, same folder | Spring, 8 files: account read without owner check, transfer approval by the creator (no maker-checker), admin report export without the class-level `@PreAuthorize` its sibling has, password reset that trusts a customer id from the body | 4 | 5 |
-| `medium-app` | existing, `scripts/bench/fixtures/` | Express/Flask/Go, about 40 files, 71 entry points, written for the batch benchmark; two of its ten planted bugs are authorization (order read, role route) | 10 (2 authz) | 4 |
-| `variants-docs` | new, `scripts/bench/code-index/variants/` | Express: the owner check was added to `GET /docs/:id`; six sibling routes (update, delete, export, versions, bulk delete, and share in a second router) are unfixed; six look-alikes are guarded or intentionally public | 6 | 6 |
+| `medium-app` | existing, `bench/fixtures/` | Express/Flask/Go, about 40 files, 71 entry points, written for the batch benchmark; two of its ten planted bugs are authorization (order read, role route) | 10 (2 authz) | 4 |
+| `variants-docs` | new, `bench/code-index/variants/` | Express: the owner check was added to `GET /docs/:id`; six sibling routes (update, delete, export, versions, bulk delete, and share in a second router) are unfixed; six look-alikes are guarded or intentionally public | 6 | 6 |
 
 The two new scan fixtures and the variant fixture were written before any model ran on them and were not changed after seeing results. `medium-app` was reused unchanged; the harness reports its authz subset separately.
 
@@ -30,7 +32,7 @@ Scan arms (fresh `HOME`, answer key not in the copy, `--prepass off`, `--model g
 - `index-skill`: `--skill seedless-depth-review`, the product path that loads the pack.
 - `baseline-single`: plain scan with `--batches off`. Added after round 1, because any `--skill` other than `scan` forces one thread, so `index-skill` has to be compared with a one-thread control.
 
-Variant arms (3 repeats): `variants` imports the fixed bug as a finding from SARIF and runs `0 findings variants <id>` (the root cause is derived by the thread, since no earlier verify run recorded one); `plain-scan` is a plain scan of the same folder with no knowledge of the seed, scored on the same six siblings. Caps: at most 27, 9 and 6 runs per round, 150, 90 and 45 minutes. Raw per-run results (findings, counts, tool calls, tokens, seconds): `scripts/bench/code-index/results/*.json`.
+Variant arms (3 repeats): `variants` imports the fixed bug as a finding from SARIF and runs `0 findings variants <id>` (the root cause is derived by the thread, since no earlier verify run recorded one); `plain-scan` is a plain scan of the same folder with no knowledge of the seed, scored on the same six siblings. Caps: at most 27, 9 and 6 runs per round, 150, 90 and 45 minutes. Raw per-run results (findings, counts, tool calls, tokens, seconds): `bench/code-index/results/*.json`.
 
 ## Scan results
 
@@ -74,7 +76,7 @@ Pooled over the three fixtures (9 runs per arm; 54 planted items each): baseline
 
 ## Executed PoC (Docker)
 
-Docker is available (server 29.2.1 through Colima). A digest-pinned image was pulled (`node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`). `poc-probe.mjs` scanned `scripts/bench/repro-fixtures/path-traversal/vulnerable` with the real model twice (47 s each). Both runs found the path traversal. In both, `findings reproduce` answered `inconclusive: no-proposed-steps`, and `findings verify` with `ZERO_POC_IMAGE` set left `executedPoc` empty. Nothing was labelled `executed-proven` or `executed-failed`, so the container run itself was not exercised with a model finding. This is 2 runs on one tiny app, and reproduce supports only path traversal on a Node HTTP route.
+Docker is available (server 29.2.1 through Colima). A digest-pinned image was pulled (`node:24-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`). `poc-probe.mjs` scanned `bench/repro-fixtures/path-traversal/vulnerable` with the real model twice (47 s each). Both runs found the path traversal. In both, `findings reproduce` answered `inconclusive: no-proposed-steps`, and `findings verify` with `ZERO_POC_IMAGE` set left `executedPoc` empty. Nothing was labelled `executed-proven` or `executed-failed`, so the container run itself was not exercised with a model finding. This is 2 runs on one tiny app, and reproduce supports only path traversal on a Node HTTP route.
 
 ## What this does not show
 
@@ -99,21 +101,23 @@ Docker is available (server 29.2.1 through Colima). A digest-pinned image was pu
 
 ## Reproduce
 
+These commands run in the private harness.
+
 ```bash
-node scripts/bench/code-index/run.mjs --dry-run
-node scripts/bench/code-index/run.mjs --run --mode scan --repeat 3 --max-runs 27 --max-minutes 150 --concurrency 2
-node scripts/bench/code-index/run.mjs --run --mode scan --arms baseline-single --repeat 3 --max-runs 9
-node scripts/bench/code-index/run.mjs --run --mode variants --repeat 3 --max-runs 6
-node scripts/bench/code-index/poc-probe.mjs --image node:24-bookworm-slim@sha256:<digest>
+node bench/code-index/run.mjs --dry-run
+node bench/code-index/run.mjs --run --mode scan --repeat 3 --max-runs 27 --max-minutes 150 --concurrency 2
+node bench/code-index/run.mjs --run --mode scan --arms baseline-single --repeat 3 --max-runs 9
+node bench/code-index/run.mjs --run --mode variants --repeat 3 --max-runs 6
+node bench/code-index/poc-probe.mjs --image node:24-bookworm-slim@sha256:<digest>
 ```
 
-The harness needs a built CLI (`pnpm build`) and Foxguard (`bash scripts/build-foxguard.sh`, picked up from `target/foxguard-bin`). Results are written to `scripts/bench/code-index/results/`.
+The harness needs a built CLI (`pnpm build`) and Foxguard (`bash scripts/build-foxguard.sh`, picked up from `target/foxguard-bin`). Results are written to `bench/code-index/results/`.
 
 ## After the follow-ups (same harness, same model)
 
 The first five follow-ups above were implemented in one change: `seedless-depth-review` batches and keeps the coverage report, other skills that keep one thread say so in the report, the `scan` skill tells a thread to load the small `code-index` skill when it reviews routes, the report lists `spawn_agent` helper threads (count, scope, result, turns, tokens), and the scan prompt and `finding` tool ask for `poc_steps` on high and critical findings. Tokens: the console already charged helper calls to the thread's usage, so the old totals were complete; the saved sessions simply did not contain the helper threads. The report now has a `tokens` total and a `children` breakdown.
 
-Re-run on 2026-11-26 with `--arms baseline,index-skill --fixtures ts-shop,java-bank --repeat 3 --concurrency 2` (12 runs, `gpt-6-luna` through `chatgpt-codex`, raw results in `scripts/bench/code-index/results/scan-after-small-*.json`). "Before" is the table above, recorded earlier the same day on the build before the change (not re-run), so the two are not interleaved.
+Re-run on 2026-11-26 with `--arms baseline,index-skill --fixtures ts-shop,java-bank --repeat 3 --concurrency 2` (12 runs, `gpt-6-luna` through `chatgpt-codex`, raw results in `bench/code-index/results/scan-after-small-*.json`). "Before" is the table above, recorded earlier the same day on the build before the change (not re-run), so the two are not interleaved.
 
 | fixture | arm | found per run before | found per run after | turns before / after | tokens before / after | index tool calls (sum of 3) before / after |
 |---|---|---|---|---|---|---|

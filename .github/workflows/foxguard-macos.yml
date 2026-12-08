@@ -12,10 +12,6 @@ on:
       - "packages/foxguard/**"
       - "scripts/ensure-rust.sh"
       - "scripts/build-foxguard.sh"
-      - "scripts/bench/compare/owasp-guard.*"
-      - "scripts/bench/compare/score.mjs"
-      - "scripts/bench/compare/normalize.mjs"
-      - "scripts/bench/compare/datasets.mjs"
       - ".github/workflows/foxguard-macos.yml"
 
 permissions:

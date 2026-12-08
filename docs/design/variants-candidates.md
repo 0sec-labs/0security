@@ -1,5 +1,7 @@
 # Variant hunt with a code-computed candidate checklist
 
+> The benchmark harness, its fixtures and their answer keys are maintained in a private repository, so that fixtures with public answer keys do not leak into tuning. Paths such as `bench/...` below are relative to that harness, not to this repository. This page keeps the method, the numbers and the caveats.
+
 Follow-up to [the hard benchmark](hard-benchmark.md). That benchmark showed `findings variants` finding 1.4 of 8 far-away siblings (53k tokens, about 30 s) while a plain scan that was not told about the seed found 7.2 of 8 (5.85M tokens, about 30 min). The model searched near the fix and stopped early, and models almost never opt into extra tools, so a tool is not the fix. The change here: build the list of sites in code, and let the model only judge them.
 
 ## What changed
@@ -16,7 +18,7 @@ The prompt carries the list as numbered `<candidate>` blocks: id, file, line, sy
 
 ## Measurement
 
-`variants-tenant` (frozen fixture, 8 siblings, 18 look-alikes), `gpt-6-luna` through `chatgpt-codex` (subscription, nothing billed), fresh `HOME` per run, `ZERO_CODEX_AUTH_JSON_PATH` only, seed imported from SARIF, root cause derived by the model (no stored one), the same harness command as the hard benchmark with `--arms variants`. 5 runs per configuration, budget $3 per run, no rate limit seen. Raw results: `scripts/bench/code-index-hard/results/variants-candidates*.json`.
+`variants-tenant` (frozen fixture, 8 siblings, 18 look-alikes), `gpt-6-luna` through `chatgpt-codex` (subscription, nothing billed), fresh `HOME` per run, `ZERO_CODEX_AUTH_JSON_PATH` only, seed imported from SARIF, root cause derived by the model (no stored one), the same harness command as the hard benchmark with `--arms variants`. 5 runs per configuration, budget $3 per run, no rate limit seen. Raw results: `bench/code-index-hard/results/variants-candidates*.json`.
 
 | configuration | found of 8 (per run) | false variants | tokens | time |
 |---|---|---|---|---|
