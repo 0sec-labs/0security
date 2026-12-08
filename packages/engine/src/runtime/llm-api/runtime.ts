@@ -11,19 +11,19 @@ import { MESSAGE_CACHE_BREAKPOINTS, planMessageBreakpoints, providerSupportsProm
 import { type CodexCatalogModel } from "../codex-models.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
-import { completionTokenLimit, isWireBlockArray, readChatUsage, readGoogleUsage, readResponsesUsage, safeParseJson } from "./usage-parsing.js";
+import { completionTokenLimit, isWireBlockArray, readChatUsage, readGoogleUsage, readResponsesUsage, safeParseJson } from "../providers/usage-parsing.js";
 import { appendNativeTrace, logProviderStartup } from "./startup-log.js";
 import { providerRefusalMessage } from "../../shared/provider-refusal.js";
-import { OperatorAbortError, QuotaExhaustedError, classifyTransportFailure, composeCallAbort, delayWithAbort, providerRefusalOf, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, llmStreamMaxAttempts, withRetryListener, shouldRetryNativeStream, streamRetryBackoffMs, type CallAbort, unknownTransportOutcome } from "./retry.js";
-import { CODEX_API_ENDPOINT, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "./provider-config.js";
-import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "./fallback.js";
-import { readChatGptCodexAuthFile, readChatGptCodexEnv, refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "./codex-auth.js";
-import { parseCodexAzureConfig } from "./provider-config.js";
-import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "./azure-entra.js";
-import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, detectProvider, providerForModel, type ApiRuntimeDiagnostics } from "./provider-detect.js";
-import { buildHeaders, buildUrl, anthropicThinkingField, googleContents, isAnthropicWire, isGoogleWire, isOpenAICompat, maxTokensParamKey, wireView, type WireView } from "./wire-shape.js";
-import { getConfigurationDiagnostics, logCacheUsage, noKeyError, providerLabel, type DiagnosticsView } from "./diagnostics.js";
-import { assertAccessProgramRoute, type AccessProgramRouteView } from "./access-program.js";
+import { OperatorAbortError, QuotaExhaustedError, classifyTransportFailure, composeCallAbort, delayWithAbort, providerRefusalOf, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, llmStreamMaxAttempts, withRetryListener, shouldRetryNativeStream, streamRetryBackoffMs, type CallAbort, unknownTransportOutcome } from "../providers/retry.js";
+import { CODEX_API_ENDPOINT, FREE_OPENROUTER_MODEL, PROCESS_SESSION_ID, defaultReasoningEffort, normalizeModelForProvider, openAICompatibleWireApi, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "../providers/fallback.js";
+import { readChatGptCodexAuthFile, readChatGptCodexEnv, refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
+import { parseCodexAzureConfig } from "../providers/provider-config.js";
+import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, detectProvider, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
+import { buildHeaders, buildUrl, anthropicThinkingField, googleContents, isAnthropicWire, isGoogleWire, isOpenAICompat, maxTokensParamKey, wireView, type WireView } from "../providers/wire-shape.js";
+import { getConfigurationDiagnostics, logCacheUsage, noKeyError, providerLabel, type DiagnosticsView } from "../providers/diagnostics.js";
+import { assertAccessProgramRoute, type AccessProgramRouteView } from "../providers/access-program.js";
 import { _tryFailover, gatewayRequestAdmission, postWithRetry, type RequestHost } from "./request-admission-gateway.js";
 import { consumeResponsesStream, type StreamView } from "./responses-stream.js";
 
@@ -44,27 +44,8 @@ let googleFunctionCallSequence = 0;
  * - Legacy: single-prompt execute() for backward compat with existing agent loop
  * - Native: structured multi-turn messages with tool_use for the new agent loop
  */
-/** Secret-bearing host IPC state. Never expose through public snapshots or logs. */
-export interface PrivateWorkerRuntimeBinding {
-  config: RuntimeConfig;
-  env: Record<string, string>;
-  provider: ApiProvider;
-  apiKey: string;
-  baseUrl: string;
-  model: string;
-  wireApi: WireApi;
-  reasoningEffort?: string;
-  azureConfig: ReturnType<typeof parseCodexAzureConfig>;
-  serverCompactionTokens?: number;
-  codexAuthState?: Omit<ChatGptCodexAuthState, "inflightRefresh">;
-  fallbackChain: Array<FallbackEntry & { credentials?: ApiProviderConnection }>;
-  fallbackIndex: number;
-  identity: string;
-  opencodeConversationId: string;
-  accessProgramReceipt?: AccessProgramMetadata;
-  /** "pi-ai" from the pi runtime; absent or "legacy" in bindings stored by the removed legacy runtime (served by pi-ai). */
-  runtimeKind?: "pi-ai" | "legacy";
-}
+export type { PrivateWorkerRuntimeBinding } from "../providers/worker-binding.js";
+import type { PrivateWorkerRuntimeBinding } from "../providers/worker-binding.js";
 
 export class LlmApiRuntime implements Runtime, NativeRuntime {
   readonly type = "api" as const;

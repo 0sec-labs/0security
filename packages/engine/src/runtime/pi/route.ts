@@ -14,10 +14,10 @@
  */
 import type { GrantedProviderTransport, RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
-import { detectProvider } from "../llm-api/provider-detect.js";
-import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../llm-api/provider-config.js";
-import { providerLabel } from "../llm-api/diagnostics.js";
-import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../llm-api/codex-auth.js";
+import { detectProvider } from "../providers/provider-detect.js";
+import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { providerLabel } from "../providers/diagnostics.js";
+import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
 import { grantedPiRoute, grantedRouteForModel, guestProxyTransport, relayRoute } from "./transport.js";
 

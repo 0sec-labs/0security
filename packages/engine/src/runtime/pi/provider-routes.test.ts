@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LlmApiRuntime } from "../llm-api.js";
-import { __resetChatGptCodexAuthStateForTests } from "../llm-api/codex-auth.js";
+import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { PiAiRuntime } from "./runtime.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { resolvePiRoute } from "./route.js";

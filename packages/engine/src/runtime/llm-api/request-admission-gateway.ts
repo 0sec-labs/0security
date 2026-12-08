@@ -3,10 +3,10 @@ import { listSiwcModels, type SiwcConnection } from "../siwc-connection.js";
 import { type RuntimeConfig } from "../types.js";
 import { assertRequestAdmission, LOCAL_ADMISSION_UNAVAILABLE, parseRequestAdmission, type RequestAdmission } from "../request-admission.js";
 import { appendNativeTrace } from "./startup-log.js";
-import { modelFetch } from "./transport.js";
-import { QuotaExhaustedError, classifyTransportFailure, isRetryableHttpStatus, llm429MaxRetries, llm429MaxRetryWaitMs, llmMaxRetries, llmMaxRetryWaitMs, noteRateLimitCooldown, parseRetryAfterMs, parseUsageLimitReached, retryAfterMsFromHeaders, retryBackoffMs, retryNoticeFor, notifyRetry, sleepWithAbort, waitForRateLimitCooldown, type CallAbort, unknownTransportOutcome } from "./retry.js";
-import { normalizeModelForProvider, type ApiProvider, type WireApi } from "./provider-config.js";
-import { type ApiProviderConnection, type FallbackEntry } from "./fallback.js";
+import { modelFetch } from "../providers/transport.js";
+import { QuotaExhaustedError, classifyTransportFailure, isRetryableHttpStatus, llm429MaxRetries, llm429MaxRetryWaitMs, llmMaxRetries, llmMaxRetryWaitMs, noteRateLimitCooldown, parseRetryAfterMs, parseUsageLimitReached, retryAfterMsFromHeaders, retryBackoffMs, retryNoticeFor, notifyRetry, sleepWithAbort, waitForRateLimitCooldown, type CallAbort, unknownTransportOutcome } from "../providers/retry.js";
+import { normalizeModelForProvider, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { type ApiProviderConnection, type FallbackEntry } from "../providers/fallback.js";
 
 /**
  * The runtime state the admission, failover and retry code reads and writes. The runtime passes a live view

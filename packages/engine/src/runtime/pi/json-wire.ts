@@ -10,7 +10,7 @@
  * Retry, admission, quota and failover stay in the policy fetch above this layer; non-2xx replies pass through
  * untouched so those policies see the real status.
  */
-import { buildHeaders, buildUrl, maxTokensParamKeyFor, wireView, type WireSource } from "../llm-api/wire-shape.js";
+import { buildHeaders, buildUrl, maxTokensParamKeyFor, wireView, type WireSource } from "../providers/wire-shape.js";
 import { planMessageBreakpoints, withCacheControl } from "../prompt-cache.js";
 
 function record(value: unknown): Record<string, unknown> | undefined {

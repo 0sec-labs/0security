@@ -19,8 +19,8 @@ import {
   __resetProviderStartupLogForTests,
 } from "./llm-api.js";
 import type { NativeMessage, NativeContentBlock } from "./types.js";
-import { XAI_DEFAULT_MODEL } from "./llm-api/provider-config.js";
-import { detectProvider, providerForModel } from "./llm-api/provider-detect.js";
+import { XAI_DEFAULT_MODEL } from "./providers/provider-config.js";
+import { detectProvider, providerForModel } from "./providers/provider-detect.js";
 
 // ── Provider Detection ──
 

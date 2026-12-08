@@ -1,6 +1,6 @@
 export {
   NATIVE_COMPLETION_TOKEN_LIMIT,
-} from "./llm-api/usage-parsing.js";
+} from "./providers/usage-parsing.js";
 export {
   probeAzureRegion,
   __resetAzureRegionCacheForTests,
@@ -18,7 +18,7 @@ export {
   parseUsageLimitReached,
   parseRetryAfterMs,
   retryBackoffMs,
-} from "./llm-api/retry.js";
+} from "./providers/retry.js";
 export {
   logProviderStartup,
   __resetProviderStartupLogForTests,
@@ -29,20 +29,20 @@ export {
   type ApiProviderConnection,
   resolveFailoverProvider,
   __resetFallbackChainForTests,
-} from "./llm-api/fallback.js";
+} from "./providers/fallback.js";
 export {
   CODEX_CLIENT_VERSION,
   CODEX_PROTOCOL_HEADERS,
   LOOP_SERVER_COMPACTION_TOKENS,
-} from "./llm-api/provider-config.js";
+} from "./providers/provider-config.js";
 export {
   __resetChatGptCodexAuthStateForTests,
   getChatGptCodexAccessToken,
-} from "./llm-api/codex-auth.js";
+} from "./providers/codex-auth.js";
 export {
   type ApiRuntimeDiagnostics,
-} from "./llm-api/provider-detect.js";
+} from "./providers/provider-detect.js";
 export {
   LlmApiRuntime,
 } from "./llm-api/runtime.js";
-export type { PrivateWorkerRuntimeBinding } from "./llm-api/runtime.js";
+export type { PrivateWorkerRuntimeBinding } from "./providers/worker-binding.js";

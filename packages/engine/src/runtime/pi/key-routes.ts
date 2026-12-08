@@ -8,8 +8,8 @@ import { VERSION } from "../../shared/index.js";
 import { features } from "../../config/features.js";
 import { isOpenCodeGoEndpoint } from "../opencode-go.js";
 import { providerSupportsPromptCache } from "../prompt-cache.js";
-import { anthropicThinkingField, wireView, type WireSource } from "../llm-api/wire-shape.js";
-import type { ApiProvider, WireApi } from "../llm-api/provider-config.js";
+import { anthropicThinkingField, wireView, type WireSource } from "../providers/wire-shape.js";
+import type { ApiProvider, WireApi } from "../providers/provider-config.js";
 import { createChatJsonFetch, createGoogleJsonFetch, createMessagesJsonFetch } from "./json-wire.js";
 import type { PiRoute } from "./route.js";
 

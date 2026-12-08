@@ -1,9 +1,9 @@
 import { diag } from "../../diagnostics/channel.js";
 import { type NativeStreamCallbacks, type NativeRuntimeResult, type NativeContentBlock } from "../types.js";
 import { appendNativeTrace } from "./startup-log.js";
-import { OperatorAbortError, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, type CallAbort } from "./retry.js";
-import { parseResponsesFunctionCall, readResponsesUsage } from "./usage-parsing.js";
-import { type ApiProvider, type WireApi } from "./provider-config.js";
+import { OperatorAbortError, llmStreamEventIdleTimeoutMs, llmStreamIdleTimeoutMs, type CallAbort } from "../providers/retry.js";
+import { parseResponsesFunctionCall, readResponsesUsage } from "../providers/usage-parsing.js";
+import { type ApiProvider, type WireApi } from "../providers/provider-config.js";
 
 /** The runtime state `consumeResponsesStream` reads; the two methods are bound to the runtime. */
 export interface StreamView {

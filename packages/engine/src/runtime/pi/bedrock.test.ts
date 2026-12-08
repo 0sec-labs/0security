@@ -4,8 +4,8 @@ import { crc32 } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createNativeApiRuntime } from "../native-api.js";
 import { resolvePiRoute } from "./route.js";
-import { resolveFailoverProvider } from "../llm-api/fallback.js";
-import { detectProvider } from "../llm-api/provider-detect.js";
+import { resolveFailoverProvider } from "../providers/fallback.js";
+import { detectProvider } from "../providers/provider-detect.js";
 import type { NativeMessage, NativeToolDef } from "../types.js";
 
 // Amazon Bedrock through the AWS SDK (pi-ai bedrock-converse-stream). A loopback

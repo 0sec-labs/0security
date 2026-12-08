@@ -20,11 +20,11 @@ import type {
   Runtime, RuntimeConfig, RuntimeContext, RuntimeResult, SubagentModelSelection,
 } from "./types.js";
 import type { CodexCatalogModel } from "./codex-models.js";
-import type { ApiRuntimeDiagnostics } from "./llm-api/provider-detect.js";
-import type { ApiProvider } from "./llm-api/provider-config.js";
+import type { ApiRuntimeDiagnostics } from "./providers/provider-detect.js";
+import type { ApiProvider } from "./providers/provider-config.js";
 // Imported through the runtime/llm-api.js barrel on purpose: it is the module tests mock to stub the legacy client.
 import { LlmApiRuntime } from "./llm-api.js";
-import type { PrivateWorkerRuntimeBinding } from "./llm-api/runtime.js";
+import type { PrivateWorkerRuntimeBinding } from "./providers/worker-binding.js";
 import { PiAiRuntime } from "./pi/runtime.js";
 
 let warnedLegacyRuntime = false;
@@ -103,7 +103,7 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   refreshConnection(env: NodeJS.ProcessEnv): void { this.#impl.refreshConnection(env); }
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics { return this.#impl.getConfigurationDiagnostics(); }
   workbenchCredentialResolver(): () => Promise<{ accessToken: string; accountId?: string }> { return this.#impl.workbenchCredentialResolver(); }
-  workbenchBrokerRoute(): { baseUrl: string; wireApi: import("./llm-api/provider-config.js").WireApi } { return this.#impl.workbenchBrokerRoute(); }
+  workbenchBrokerRoute(): { baseUrl: string; wireApi: import("./providers/provider-config.js").WireApi } { return this.#impl.workbenchBrokerRoute(); }
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
     // Both implementations move in place; the selection is validated against the grant before any state changes.
     this.#impl.useGrantedProviderTransport(transport, selection);

@@ -15,10 +15,10 @@
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { NativeToolDef } from "../types.js";
 import { siwcHeaders } from "../siwc-connection.js";
-import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, type AzureEntraTokenProvider } from "../llm-api/azure-entra.js";
-import { refreshChatGptCodexAuthState } from "../llm-api/codex-auth.js";
-import { PROCESS_SESSION_ID, type ApiProvider, type WireApi } from "../llm-api/provider-config.js";
-import { buildHeaders, buildUrl, wireView, type WireSource } from "../llm-api/wire-shape.js";
+import { AZURE_ENTRA_PLACEHOLDER, assertAzureEntraEndpoint, azureEntraEnabled, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { refreshChatGptCodexAuthState } from "../providers/codex-auth.js";
+import { PROCESS_SESSION_ID, type ApiProvider, type WireApi } from "../providers/provider-config.js";
+import { buildHeaders, buildUrl, wireView, type WireSource } from "../providers/wire-shape.js";
 import { createChatJsonFetch } from "./json-wire.js";
 import type { KeyRouteContext, KeyRoutePlan } from "./key-routes.js";
 import type { PiRoute } from "./route.js";

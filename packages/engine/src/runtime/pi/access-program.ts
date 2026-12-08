@@ -13,8 +13,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import type { AccessProgramMetadata, CyberAccessProgram, NativeRuntimeResult, RuntimeConfig } from "../types.js";
-import { assertAccessProgramRoute } from "../llm-api/access-program.js";
-import type { ApiProvider } from "../llm-api/provider-config.js";
+import { assertAccessProgramRoute } from "../providers/access-program.js";
+import type { ApiProvider } from "../providers/provider-config.js";
 import type { PiRoute } from "./route.js";
 
 export const CYBER_ACCESS_PROGRAMS: readonly CyberAccessProgram[] = ["standard", "daybreak_blue", "daybreak_red"];

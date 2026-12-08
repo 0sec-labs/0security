@@ -19,7 +19,7 @@
  * so typed outcomes are recorded on a per-call {@link PolicyState} that the
  * runtime reads after the stream ends.
  */
-import { modelFetch } from "../llm-api/transport.js";
+import { modelFetch } from "../providers/transport.js";
 import { diag } from "../../diagnostics/channel.js";
 import {
   QuotaExhaustedError,
@@ -39,7 +39,7 @@ import {
   sleepWithAbort,
   unknownTransportOutcome,
   waitForRateLimitCooldown,
-} from "../llm-api/retry.js";
+} from "../providers/retry.js";
 import {
   LOCAL_ADMISSION_UNAVAILABLE,
   assertRequestAdmission,

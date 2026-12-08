@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { VERSION } from "../shared/index.js";
 import { classifyAddress } from "../policy/scoped-target.js";
-import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./llm-api/provider-config.js";
+import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./providers/provider-config.js";
 
 /**
  * Providers the host broker can serve. Guest processes never receive their

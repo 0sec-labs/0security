@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PROVIDER_MODELS } from "./llm-api/provider-detect.js";
+import { DEFAULT_PROVIDER_MODELS } from "./providers/provider-detect.js";
 import { estimateCost, hasKnownPricing } from "../shared/pricing.js";
 
 // A default model with no price makes the per-run cost ceiling unenforceable, so every default we

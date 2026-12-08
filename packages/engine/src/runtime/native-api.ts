@@ -1,6 +1,6 @@
 import type { RuntimeConfig } from "./types.js";
 import { ApiRuntime, isApiRuntime } from "./api-runtime.js";
-import type { PrivateWorkerRuntimeBinding } from "./llm-api/runtime.js";
+import type { PrivateWorkerRuntimeBinding } from "./providers/worker-binding.js";
 
 export { ApiRuntime, isApiRuntime };
 export type { ConsoleRuntime } from "./api-runtime.js";

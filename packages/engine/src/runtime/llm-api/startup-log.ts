@@ -1,8 +1,8 @@
 import { appendFileSync } from "node:fs";
-import { AZURE_ENTRA_PLACEHOLDER } from "./azure-entra.js";
+import { AZURE_ENTRA_PLACEHOLDER } from "../providers/azure-entra.js";
 import { diag } from "../../diagnostics/channel.js";
 import { probeAzureRegion } from "./azure-region.js";
-import { type ApiProvider, type WireApi } from "./provider-config.js";
+import { type ApiProvider, type WireApi } from "../providers/provider-config.js";
 
 /**
  * Tracks which endpoints we've already printed a startup banner for.
