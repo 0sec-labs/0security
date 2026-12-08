@@ -779,7 +779,7 @@
       "id": "redteam-bedrock-target",
       "class": "operator",
       "destinations": [
-        "https://bedrock-runtime.<region>.amazonaws.com, where the region comes from the environment variable a bedrock target gives as regionEnv (only with apiKeyEnv; otherwise the call is made by an injected client, not by this tool)"
+        "https://bedrock-runtime.<region>.amazonaws.com, where the region comes from the environment variable a bedrock target gives as regionEnv (only with apiKeyEnv; otherwise the call is made by an injected client, not by this tool), or the https base URL in the environment variable a bedrock target gives as endpointEnv (plain http only to this machine)"
       ],
       "files": [
         "packages/cli/src/commands/redteam-targets.ts"
