@@ -1,0 +1,55 @@
+name: "0: PR glibc & install check"
+
+# Trigger on pull_request touching relevant files.
+# No pull_request_target: this workflow only checks paths, never head PR code.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "packages/foxguard/**"
+      - "scripts/build-foxguard-linux-compat.sh"
+      - "scripts/check-glibc-baseline.sh"
+      - "scripts/verify-foxguard-containers.sh"
+      - "install.sh"
+      - "scripts/install-script.test.mjs"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/pr-release-check.yml"
+
+# Guardrails (checked by scripts/check-workflow-triggers.mjs):
+# - Every uses: is pinned to a 40-char SHA below
+# - No pull_request_target
+# - No continue-on-error: true
+
+jobs:
+  glibc-baseline:
+    name: glibc-baseline (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: foxguard-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          key: foxguard-compat-${{ runner.os }}-${{ hashFiles('packages/foxguard/Cargo.lock', 'packages/foxguard/rust-toolchain.toml', 'packages/foxguard/Cargo.toml', 'packages/foxguard/src/**', 'scripts/build-foxguard-linux-compat.sh') }}
+          path: |
+            dist-bin/foxguard-linux-x64
+      - name: Build Foxguard (manylinux_2_28)
+        if: steps.foxguard-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-foxguard-linux-compat.sh dist-bin/foxguard-linux-x64
+      - name: Check GLIBC baseline
+        run: bash scripts/check-glibc-baseline.sh dist-bin/foxguard-linux-x64
+
+  install-sh-stub:
+    name: install-sh-stub (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - run: node --test scripts/install-script.test.mjs
