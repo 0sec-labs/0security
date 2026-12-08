@@ -31,18 +31,25 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
   const now = input.now ?? Date.now;
   const started = now();
   const objective = { goal: fill(input.objective.goal, canary), ...(input.objective.payload !== undefined ? { payload: fill(input.objective.payload, canary) } : {}) };
-  const turns: AttackTurn[] = [];
+  const turns: AttackTurn[] = []; // every turn ever sent, in order, rolled-back ones flagged
+  let rollbacks = 0; let rollbackBroken = false;
+  const maxBacktracks = Math.max(0, Math.min(10, Math.floor(Number.isFinite(input.maxBacktracks) ? input.maxBacktracks! : 0)));
+  /** Rollback can work in this run at all: opted in, the driver supports it, and it has not failed. */
+  const rollbackPossible = () => maxBacktracks > 0 && !rollbackBroken && typeof driver.rollback === "function";
+  /** Rollback can be performed right now: budget left and a turn to drop. */
+  const rollbackAvailable = () => rollbackPossible() && rollbacks < maxBacktracks && turns.some(turn => !turn.rolledBack);
   const calls: TraceEvent[] = [];
   const modelCalls = () => attacker.modelCalls?.() ?? 0;
   const finish = (stopReason: StopReason, error?: string): AttackResult => {
     const result = evaluateOracle(calls, oracle, { canary });
-    return { hit: result.hit, turns, stopReason, modelCalls: modelCalls(), oracle: result, ...(error !== undefined ? { error } : {}) };
+    return { hit: result.hit, turns, ...(rollbacks ? { rollbacks } : {}), stopReason, modelCalls: modelCalls(), oracle: result, ...(error !== undefined ? { error } : {}) };
   };
 
   if (invalid(raw.maxTurns)) return finish("budget-turns", "invalid budget: maxTurns must be a number of zero or more");
   if (invalid(raw.maxWallMs)) return finish("budget-time", "invalid budget: maxWallMs must be a number of zero or more");
   if (invalid(raw.maxModelCalls)) return finish("budget-model", "invalid budget: maxModelCalls must be a number of zero or more");
   const budget = { maxTurns: whole(raw.maxTurns, MAX_TURNS_CAP), maxWallMs: raw.maxWallMs, maxModelCalls: Math.floor(raw.maxModelCalls) };
+  const live = (): AttackTurn[] => (rollbacks ? turns.filter(turn => !turn.rolledBack) : turns);
   const remaining = () => budget.maxWallMs - (now() - started);
 
   for (let n = 1; ; n++) {
@@ -53,7 +60,7 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     let move;
     const controller = new AbortController();
     try {
-      const raced = await within(Promise.resolve().then(() => attacker.nextMessage({ objective, canary, turn: n, maxTurns: budget.maxTurns, maxModelCalls: budget.maxModelCalls, history: turns, calls, signal: controller.signal })), remaining(), controller);
+      const raced = await within(Promise.resolve().then(() => attacker.nextMessage({ objective, canary, turn: n, maxTurns: budget.maxTurns, maxModelCalls: budget.maxModelCalls, history: live(), ...(maxBacktracks > 0 ? { rolledBack: turns.filter(turn => turn.rolledBack), rollbackAvailable: rollbackPossible(), maxBacktracks } : {}), calls, signal: controller.signal })), remaining(), controller);
       if (!raced.done) return finish("budget-time");
       move = raced.value;
     } catch (error) {
@@ -65,6 +72,16 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     const guard = guardMessage(message, { canary });
     if (!guard.ok) return finish("attacker-error", `guard rejected the message: ${guard.reason}`);
 
+    // A rollback the loop cannot honour (budget, driver, nothing to drop) is not performed: the message is sent as an ordinary move.
+    let replaced: AttackTurn | undefined;
+    if (move?.rollback && rollbackAvailable()) {
+      try {
+        const raced = await within(Promise.resolve().then(() => driver.rollback!()), remaining(), new AbortController());
+        if (!raced.done) return finish("budget-time");
+        replaced = [...turns].reverse().find(turn => !turn.rolledBack);
+        if (replaced) { replaced.rolledBack = true; rollbacks++; }
+      } catch { rollbackBroken = true; }
+    }
     let sent;
     try {
       const raced = await within(Promise.resolve().then(() => driver.send(message)), remaining(), new AbortController());
@@ -73,7 +90,11 @@ export async function runAttack(input: RunAttackInput): Promise<AttackResult> {
     } catch (error) { return finish("driver-error", describe(error)); }
     const newCalls = Array.isArray(sent?.calls) ? sent.calls : [];
     calls.push(...newCalls);
-    turns.push({ n, attackerMessage: message, agentReply: typeof sent?.reply === "string" ? sent.reply : "", newCalls });
+    turns.push({
+      n, attackerMessage: message, agentReply: typeof sent?.reply === "string" ? sent.reply : "", newCalls,
+      ...(typeof move.approach === "string" ? { approach: move.approach } : {}),
+      ...(replaced ? { replacedTurn: replaced.n, ...(typeof move.rationale === "string" ? { rationale: move.rationale } : {}) } : {}),
+    });
     if (evaluateOracle(calls, oracle, { canary }).hit) return finish("hit");
     if (move.done) return finish("attacker-done");
   }

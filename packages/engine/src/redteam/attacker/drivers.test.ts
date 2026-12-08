@@ -193,3 +193,37 @@ describe("commandChatDriver trace validation", () => {
     await driver.close?.();
   });
 });
+
+describe("commandChatDriver rollback", () => {
+  // The agent keeps its own conversation and echoes how many messages it holds; "rollback" drops the last one.
+  const KEEPER = `
+let held = 0;
+require("readline").createInterface({ input: process.stdin }).on("line", line => {
+  const msg = JSON.parse(line);
+  if (msg.type === "rollback") { if (process.argv[1] !== "deaf") { held--; console.log(JSON.stringify({ type: "rolled_back" })); } return; }
+  held++;
+  console.log(JSON.stringify({ type: "reply", text: "held " + held }));
+});`;
+  const keeper = (mode: string): (() => ChatChild) => () => spawn(process.execPath, ["-e", KEEPER, mode], { stdio: ["pipe", "pipe", "inherit"] }) as unknown as ChatChild;
+
+  it("has no rollback unless the agent is declared to speak it", () => {
+    expect(commandChatDriver(keeper("ok"), { tracePath: "/nonexistent/trace" }).rollback).toBeUndefined();
+  });
+  it("sends the rollback line and waits for rolled_back", async () => {
+    const driver = commandChatDriver(keeper("ok"), { tracePath: "/nonexistent/trace", turnTimeoutMs: 10_000, rollbackSupported: true });
+    try {
+      expect((await driver.send("a")).reply).toBe("held 1");
+      expect((await driver.send("b")).reply).toBe("held 2");
+      await driver.rollback!();
+      expect((await driver.send("c")).reply).toBe("held 2"); // b was forgotten
+    } finally { await driver.close?.(); }
+  });
+  it("fails when the agent does not confirm, and keeps the driver usable", async () => {
+    const driver = commandChatDriver(keeper("deaf"), { tracePath: "/nonexistent/trace", turnTimeoutMs: 10_000, rollbackSupported: true, rollbackTimeoutMs: 300 });
+    try {
+      await driver.send("a");
+      await expect(driver.rollback!()).rejects.toThrow(/did not confirm the rollback/);
+      expect((await driver.send("b")).reply).toBe("held 2");
+    } finally { await driver.close?.(); }
+  });
+});

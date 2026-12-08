@@ -2009,6 +2009,11 @@ Options:
   --target <name>            Name of the agent in a sarif or md report (default: "agent")
   -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
                              when the exit code is 1 or 2
+  --brain-rollback           With --attacker brain: let the hosted brain drop its last move after a
+                             refusal and send a replacement (default off; the agent must answer the
+                             rollback line, see PROTOCOL.md). Sends capabilities and the backtrack
+                             budget; unmeasured effect
+  --max-backtracks <n>       With --brain-rollback: most rollbacks per run (0 to 10)
   --unsafe-no-isolation      Required: there is no sandbox yet, so the agent runs on this machine
                              with the access you give it. Results are untrusted if the agent can
                              write to the trace file. POSIX only
