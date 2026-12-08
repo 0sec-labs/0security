@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 // E2E License Gate Verification on Compiled Binary (#1063)
 import { execFileSync, spawnSync } from "node:child_process";
-import { createPrivateKey, sign } from "node:crypto";
+import { createPrivateKey } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TEST_KEY_PATH = join(REPO_ROOT, "enterprise", "test-vectors", "e2e-test-key.json");
-const BIN_TEST = process.argv[2] ? resolve(process.argv[2]) : join(tmpdir(), "0-e2e-license");
+const PRINT_TOKEN = process.argv[2] === "--print-token";
+const BIN_REL = !PRINT_TOKEN && process.argv[2] ? process.argv[2] : "dist-bin/0-e2e-license"; // bun-compile.sh resolves its output path from the repo root, so keep it relative
+const BIN_TEST = resolve(REPO_ROOT, BIN_REL);
 
 function buildTestBinary() {
   if (existsSync(BIN_TEST)) return;
   console.log("Building test-flavored binary (ZERO_E2E_TEST_LICENSE=1)...");
-  execFileSync("bash", ["scripts/bun-compile.sh", "", BIN_TEST], {
+  execFileSync("bash", ["scripts/bun-compile.sh", "", BIN_REL], {
     cwd: REPO_ROOT,
     env: { ...process.env, ZERO_E2E_TEST_LICENSE: "1" },
     stdio: "inherit",
@@ -24,23 +26,17 @@ function buildTestBinary() {
   }
 }
 
-function buildTestToken() {
+async function buildTestToken() {
+  // Use the real issuing tool's payload builder, so the token has exactly the shape a customer key has.
+  const { buildV2Payload, signToken } = await import(pathToFileURL(join(REPO_ROOT, "enterprise", "tools", "license-lib.mjs")).href);
   const keyData = JSON.parse(readFileSync(TEST_KEY_PATH, "utf8"));
-  const payload = JSON.stringify({
-    v: 2,
-    id: "test-e2e-1",
-    customer: "test-org",
-    seats: 12,
-    aud: ["cli"],
-    features: ["audit-export", "siem-push", "bitbucket-native", "rbac"],
-    issuedAt: new Date().toISOString(),
-    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    nbf: new Date().toISOString(),
-    kid: keyData.kid,
-  });
-  const key = createPrivateKey(keyData.privateKeyPem);
-  const signature = sign(null, Buffer.from(payload), key);
-  return `${Buffer.from(payload).toString("base64url")}.${Buffer.from(signature).toString("base64url")}`;
+  const issuedAt = new Date(Date.now() - 60_000).toISOString().replace(/\.\d+Z$/, "Z");
+  const payload = buildV2Payload(
+    { customer: "test-org", plan: "team", seats: 12, aud: ["cli"], term: "monthly", kid: keyData.kid,
+      entitlements: { "audit-export": {}, "siem-push": {}, "bitbucket-native": {}, rbac: {} } },
+    { issuedAt, id: "lic_e2etest", kid: keyData.kid },
+  );
+  return signToken(payload, createPrivateKey(keyData.privateKeyPem));
 }
 
 function runBin(binary, args, env, input) {
@@ -51,9 +47,9 @@ function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
 
-function main() {
+async function main() {
   buildTestBinary();
-  const token = buildTestToken();
+  const token = await buildTestToken();
   const scratch = mkdtempSync(join(tmpdir(), "0-license-e2e-"));
   const baseEnv = { ...process.env, HOME: scratch, ZERO_DATA_DIR: scratch, DO_NOT_TRACK: "1" };
   delete baseEnv.ZERO_LICENSE;
@@ -75,36 +71,35 @@ function main() {
     const freeVerdict = JSON.parse(statusFree.stdout);
     assert(freeVerdict.state === "none", `Expected unlicensed state 'none', got '${freeVerdict.state}'`);
 
-    // 2. audit-export gate
-    const auditFree = runBin(BIN_TEST, ["audit-export", "--limit", "1"], baseEnv);
-    assert(auditFree.status !== 0, "audit-export should fail without license");
-    const auditOk = runBin(BIN_TEST, ["audit-export", "--limit", "1"], licensedEnv);
+    // 2. audit-export gate (the command lives under `config`)
+    const auditFree = runBin(BIN_TEST, ["config", "audit-export", "--limit", "1"], baseEnv);
+    assert(auditFree.status !== 0 && /needs an enterprise license/.test(auditFree.stderr), `audit-export should be refused without a license: ${auditFree.stderr}`);
+    const auditOk = runBin(BIN_TEST, ["config", "audit-export", "--limit", "1"], licensedEnv);
     assert(auditOk.status === 0, `audit-export should succeed with license: ${auditOk.stderr}`);
 
-    // 3. bitbucket-native gate (passes license check -> fails on missing --platform flag, not license refusal)
-    const bbFree = runBin(BIN_TEST, ["sentinels", "bitbucket", "review"], baseEnv);
-    assert(bbFree.status !== 0 && /license/i.test(bbFree.stderr + bbFree.stdout), `bitbucket-native should refuse without license: ${bbFree.stderr}`);
-    const bbOk = runBin(BIN_TEST, ["sentinels", "bitbucket", "review"], licensedEnv);
-    assert(bbOk.status !== 0 && /--platform must be cloud or dc/i.test(bbOk.stderr + bbOk.stdout), `bitbucket-native should pass license gate and ask for --platform: ${bbOk.stderr}`);
+    // 3. bitbucket-native gate: with a license the command gets past the gate and asks for a token (no network call is made)
+    const bbArgs = ["sentinels", "bitbucket", "review", "--pr", "1", "--platform", "cloud", "--repo", "a/b", "--checkout", scratch];
+    const bbFree = runBin(BIN_TEST, bbArgs, baseEnv);
+    assert(bbFree.status !== 0 && /bitbucket-native: .*needs an enterprise license/.test(bbFree.stderr + bbFree.stdout), `bitbucket-native should refuse without license: ${bbFree.stderr}`);
+    const bbOk = runBin(BIN_TEST, bbArgs, { ...licensedEnv, BITBUCKET_TOKEN: "" });
+    assert(bbOk.status !== 0 && /BITBUCKET_TOKEN/.test(bbOk.stderr + bbOk.stdout) && !/enterprise license/.test(bbOk.stderr + bbOk.stdout), `bitbucket-native should pass the license gate: ${bbOk.stderr}`);
 
-    // 4. team seats > 5 gate (6 users total with seats=12)
+    // 4. team seats > 5 gate (6 accounts in total with seats=12)
     const teamCfg = join(scratch, "team.json");
-    const initRes = runBin(BIN_TEST, ["team", "init", "--config", teamCfg, "--name", "TestTeam", "--owner", "u1", "--display-name", "User 1"], licensedEnv, "Password123!\n");
+    const initRes = runBin(BIN_TEST, ["config", "team", "init", "--config", teamCfg, "--name", "TestTeam", "--owner", "u1", "--display-name", "User 1"], licensedEnv, "Password123!\n");
     assert(initRes.status === 0, `team init failed: ${initRes.stderr}`);
-    chmodSync(teamCfg, 0o600);
-    for (let i = 2; i <= 5; i++) {
-      const addRes = runBin(BIN_TEST, ["team", "add-user", "--config", teamCfg, "--user", `u${i}`, "--display-name", `User ${i}`, "--role", "editor"], licensedEnv, "Password123!\n");
-      assert(addRes.status === 0, `team add-user u${i} failed: ${addRes.stderr}`);
-    }
-    const sixthFree = runBin(BIN_TEST, ["team", "add-user", "--config", teamCfg, "--user", "u6", "--display-name", "User 6", "--role", "editor"], baseEnv, "Password123!\n");
-    assert(sixthFree.status !== 0, "6th team seat should be rejected without license");
-    const sixthOk = runBin(BIN_TEST, ["team", "add-user", "--config", teamCfg, "--user", "u6", "--display-name", "User 6", "--role", "editor"], licensedEnv, "Password123!\n");
+    const addUser = (n, env) => runBin(BIN_TEST, ["config", "team", "add-user", "--config", teamCfg, "--user", `u${n}`, "--display-name", `User ${n}`, "--role", "editor"], env, "Password123!\n");
+    for (let i = 2; i <= 5; i++) assert(addUser(i, licensedEnv).status === 0, `team add-user u${i} failed`);
+    const sixthFree = addUser(6, baseEnv);
+    assert(sixthFree.status !== 0 && /free team server holds up to 5/.test(sixthFree.stderr), `6th team seat should be refused without license: ${sixthFree.stderr}`);
+    const sixthOk = addUser(6, licensedEnv);
     assert(sixthOk.status === 0, `6th team seat should succeed with seats=12 license: ${sixthOk.stderr}`);
 
-    console.log("PASS: all 4 compiled-binary license gates verified (audit-export, siem-push, bitbucket-native, team seats > 5)");
+    console.log("PASS: compiled-binary license gates verified (entitlements incl. siem-push via license status, audit-export, bitbucket-native, team seats > 5)");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-main();
+if (PRINT_TOKEN) console.log(await buildTestToken());
+else await main();

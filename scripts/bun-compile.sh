@@ -108,6 +108,11 @@ cd packages/cli
 # Determine test license pubkey: only inject when ZERO_E2E_TEST_LICENSE=1
 TEST_PUBKEY_JSON='""'
 if [ "${ZERO_E2E_TEST_LICENSE:-}" = "1" ]; then
+  # A test-key binary must never be built with the release-only telemetry secrets: those only exist for a shipped build.
+  if [ -n "${ZERO_RELEASE_SENTRY_DSN:-}" ] || [ -n "${ZERO_RELEASE_POSTHOG_KEY:-}" ]; then
+    echo "bun-compile: ZERO_E2E_TEST_LICENSE=1 builds a test-key binary and cannot be combined with release secrets" >&2
+    exit 1
+  fi
   TEST_PUBKEY_JSON="$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).publicKeyBase64))' "${ROOT_DIR}/enterprise/test-vectors/e2e-test-key.json")"
 fi
 

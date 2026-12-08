@@ -83,3 +83,12 @@ test("a pull_request_target workflow may not check out or run PR code", () => {
   const head = ok.replace("echo hi", "echo ${{ github.event.pull_request.head.sha }}");
   assert.ok(checkWorkflows({ ...real, "x.yml": head }).some((e) => /pull_request_target/.test(e)));
 });
+test("the e2e test license key cannot reach a shipped binary through the workflows", () => {
+  const rel = good["release.yml"];
+  const leak = rel.replace(/(  build:\n[\s\S]*?    env:\n)/, '$1      ZERO_E2E_TEST_LICENSE: "1"\n');
+  assert.ok(checkWorkflows({ ...good, "release.yml": leak }).some((e) => /only appear in the e2e-license-gates job/.test(e)));
+  const other = checkWorkflows({ ...good, "main.yml": `${good["main.yml"]}\n# ZERO_E2E_TEST_LICENSE=1\n` });
+  assert.ok(other.some((e) => /main\.yml: ZERO_E2E_TEST_LICENSE/.test(e)));
+  const always = rel.replace(/(  e2e-license-gates:[\s\S]*?)    if: [^\n]*\n/, "$1");
+  assert.ok(checkWorkflows({ ...good, "release.yml": always }).some((e) => /skipped for real releases/.test(e)));
+});

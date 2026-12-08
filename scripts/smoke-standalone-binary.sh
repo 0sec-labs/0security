@@ -70,30 +70,6 @@ kill "$dashboard_pid" >/dev/null 2>&1 || true; wait "$dashboard_pid" >/dev/null 
 mv node_modules.release-build node_modules
 trap 'rm -rf "$smoke_dir"' EXIT
 
-# Smoke test: verify release binary rejects test key (negative proof)
-# Run the binary with a token signed by the test key; should report bad-signature
-TOKEN=$(node --input-type=module -e '
-  import { createPrivateKey, sign } from "node:crypto";
-  import { readFileSync } from "node:fs";
-  const keyData = JSON.parse(readFileSync("enterprise/test-vectors/e2e-test-key.json", "utf8"));
-  const payload = JSON.stringify({
-    v: 2,
-    id: "test-e2e-1",
-    customer: "test-org",
-    seats: 12,
-    aud: ["cli"],
-    features: ["audit-export", "siem-push", "bitbucket-native", "rbac"],
-    issuedAt: new Date().toISOString(),
-    expires: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-    nbf: new Date().toISOString(),
-    kid: keyData.kid
-  });
-  const key = createPrivateKey(keyData.privateKeyPem);
-  const signature = sign(null, Buffer.from(payload), key);
-  const token = Buffer.from(payload).toString("base64url") + "." + Buffer.from(signature).toString("base64url");
-  console.log(token);
-')
-
 bun scripts/check-host-console-worker-bun.ts "$BIN"
 node scripts/smoke-extension-runtime.mjs "$BIN"
 node scripts/smoke-web-setup.mjs "$BIN"
@@ -102,13 +78,20 @@ node scripts/smoke-scan-autostart.mjs "$BIN"
 # Every pi-ai model route must load its provider module inside the artifact (Bedrock shipped without it in v0.48.x).
 node scripts/smoke-provider-routes.mjs "$BIN"
 
-# Verify release binary rejects test key
-RESULT=$(ZERO_LICENSE="$TOKEN" "$BIN" license status --json 2>&1) || true
-if echo "$RESULT" | grep -qE "unknown-key|bad-signature"; then
-  echo "PASS: release binary correctly rejects test key"
-else
-  echo "FAIL: release binary should reject test key (unknown-key/bad-signature), got: $RESULT"
-  exit 1
+# Negative proof for the e2e license test key (#1063): a token signed by the checked-in test key must not be trusted by
+# the release artifact, neither for `license status` nor for a paid gate.
+E2E_TOKEN="$(node scripts/e2e-license-gates.mjs --print-token)"
+license_json="$(ZERO_LICENSE="$E2E_TOKEN" HOME="$smoke_dir" "$BIN" license status --json)"
+LICENSE_JSON="$license_json" node --input-type=module -e '
+  const v = JSON.parse(process.env.LICENSE_JSON);
+  if (v.state !== "invalid" || v.reason !== "unknown-key" || (v.features ?? []).length !== 0) {
+    console.error(`FAIL: release binary must reject the e2e test key (invalid/unknown-key), got ${process.env.LICENSE_JSON}`);
+    process.exit(1);
+  }
+'
+if ZERO_LICENSE="$E2E_TOKEN" HOME="$smoke_dir" "$BIN" config audit-export --limit 1 >/dev/null 2>&1; then
+  echo "FAIL: release binary ran a paid command with the e2e test key"; exit 1
 fi
+echo "release binary rejects the e2e test key"
 
 echo "standalone smoke passed: $BIN"

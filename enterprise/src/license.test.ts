@@ -1,7 +1,7 @@
 // Licensed under the 0security Enterprise License. See enterprise/LICENSE.
 // All tests are offline. The signing key is generated in memory; no private key is stored anywhere.
 import { execFileSync, spawnSync } from "node:child_process";
-import { createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,6 +101,13 @@ describe("verifyLicense", () => {
     expect(verifyLicense(mint(payload()), NOW).reason).toBe("unknown-key");
     expect(verifyLicense(mint(payload({ kid: "k2" })), NOW).reason).toBe("bad-signature");
     expect(verifyLicense(mint(payload({ kid: "__proto__" })), NOW, KEYS).reason).toBe("unknown-key");
+  });
+
+  it("does not trust the checked-in e2e test key outside a test-flavoured compile (#1063)", () => {
+    const e2e = JSON.parse(readFileSync(fileURLToPath(new URL("../test-vectors/e2e-test-key.json", import.meta.url)), "utf8")) as { kid: string; privateKeyPem: string };
+    const token = mint(payload({ kid: e2e.kid }), createPrivateKey(e2e.privateKeyPem));
+    expect(verifyLicense(token, NOW).reason).toBe("unknown-key");
+    expect(Object.keys(PRODUCTION_PUBLIC_KEYS)).not.toContain(e2e.kid);
   });
 
   it("keeps unknown features out of the granted list", () => {
