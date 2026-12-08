@@ -5,7 +5,7 @@ import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.j
 
 export interface PiThreatModelInput {
   folder: string;
-  model: string;
+  model?: string;
   budget: number;
   timeoutMs: number;
   headings: readonly string[];

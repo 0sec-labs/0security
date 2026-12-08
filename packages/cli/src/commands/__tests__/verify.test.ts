@@ -54,7 +54,7 @@ describe("bounded Pi verification", () => {
   it("keeps the source receipt and escalates a verdict whose citation is outside the snapshot", async () => {
     const h = harness([cand("a")], () => undefined);
     const sourceHead = "a".repeat(40);
-    const called: string[] = [];
+    const called: Array<string | undefined> = [];
     h.deps.piVerify = async input => {
       called.push(input.model);
       return { tokens: 15, costUsd: 0.03, evidence: { head: sourceHead, lines: new Map([["src/a.ts", 3]]) },
@@ -66,6 +66,18 @@ describe("bounded Pi verification", () => {
     expect(h.messages).toEqual([]);
     expect(h.saved.get("a")).toMatchObject({ verdict: "false-positive", sourceHead, sourceScope: "finding-files", model: "full-model" });
     expect(report).toMatchObject({ costUsd: 0.06, items: [{ sourceHead, sourceScope: "finding-files" }] });
+  });
+
+  it("uses the pinned provider default and records the model resolved by Pi", async () => {
+    const h = harness([cand("a")], () => undefined, { env: { ZERO_SELECTED_PROVIDER: "anthropic" } });
+    h.deps.piVerify = async ({ model }) => {
+      expect(model).toBeUndefined();
+      return { model: "claude-fixture", costUsd: 0.02, tokens: 20,
+        reply: block({ finding: "a", verdict: "uncertain", reasoning: "The caller is outside the cited file." }) };
+    };
+    await runVerify([], options(), h.deps);
+    expect(h.messages).toEqual([]);
+    expect(h.saved.get("a")).toMatchObject({ model: "claude-fixture" });
   });
 
   it("does not replay or launch subsequent paid verification after unknown Pi spend", async () => {

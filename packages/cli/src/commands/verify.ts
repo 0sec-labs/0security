@@ -444,9 +444,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
   const localPi = !preset ? deps.piVerify : undefined;
   if (!options.dryRun && groups.length && !localPi) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
-    const model = scanModelLabel(modelOptions);
-    const pi = model === "provider default" ? undefined : await localPi?.({
-      folder, model, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
+    const pi = await localPi?.({
+      folder, ...scanModelField(modelOptions, deps.env), findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
     });
     return pi ?? runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
@@ -487,7 +486,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
       sourceScope: thread.evidence.applyCurrent ? "repository-source" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {
       ...source,
-      verdict, reasoning, verifiedAt: deps.now().toISOString(), model: modelLabel,
+      verdict, reasoning, verifiedAt: deps.now().toISOString(), model: thread.model ?? modelLabel,
       ...(duplicateOf ? { duplicateOf } : {}), ...(control ? { control } : {}), ...(advisory ? { advisorySeverity: advisory } : {}),
       ...(confidence ? { confidence } : {}), ...(claimMatchesCode !== undefined ? { claimMatchesCode } : {}),
       ...(thread.id ? { threadId: thread.id } : {}), ...(share !== undefined ? { costUsd: share } : {}),

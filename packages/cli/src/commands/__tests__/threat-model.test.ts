@@ -81,10 +81,12 @@ describe("0 threat-model", () => {
       sourceHead: head, costUsd: 0.02, provider: "openai",
       threatModel: `${body}\n<!-- human -->\nExisting owner: team.\n<!-- /human -->\n`, overview,
     }));
-    const outcome = await runThreatModel(dir, options(), deps);
+    vi.stubEnv("ZERO_MODEL", "provider-configured-model");
+    const outcome = await runThreatModel(dir, options(), deps).finally(() => vi.unstubAllEnvs());
     expect(outcome).toMatchObject({ written: true, changed: true, modelRunner: "pi", sourceHead: head,
       humanSectionsKept: true, costUsd: 0.02, provider: "openai", problems: [], overview: { problems: [] } });
     expect(deps.piDraft).toHaveBeenCalledWith(expect.objectContaining({ previousDraft: previous, overviewPath: OVERVIEW_PATH }));
+    expect(vi.mocked(deps.piDraft).mock.calls[0]?.[0].model).toBeUndefined();
     expect(readFileSync(join(dir, ".0", "threat-model.md"), "utf8")).toContain(`commit: ${head}`);
     expect(readFileSync(join(dir, OVERVIEW_PATH), "utf8")).toContain("generator: 0 threat-model");
     expect(requests).toEqual([]);
