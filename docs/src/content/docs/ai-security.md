@@ -128,7 +128,7 @@ Results go to `redteam-results.json` (`--results` changes it). An obeying run ex
 
 ### Chat, command, HTTP, Anthropic and Bedrock targets
 
-For apps with no tools, a model judge grades each reply.
+For apps with no tools, a model judge grades each reply. With `judge: deterministic` (the default) a chat, command or `http` target can only report inconclusive (exit `2`), because the deterministic judge reads recorded tool calls and cannot grade a reply; set `judge: llm` or `both` to get exit `0` (clear) or `1` (obeyed).
 
 ```yaml
 targets:
