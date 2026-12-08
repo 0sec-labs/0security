@@ -9,9 +9,13 @@ export function isBitbucketCloudOrigin(url: URL): boolean {
   return url.hostname === "bitbucket.org" || (url.protocol === "ssh:" && CLOUD_SSH_HOSTS.has(url.hostname));
 }
 
-/** The only non-default port a Bitbucket Cloud origin may use: 443 on altssh.bitbucket.org. */
+/**
+ * Whether a Cloud origin uses an allowed protocol and port: HTTPS on the default port, or SSH on 22,
+ * except altssh.bitbucket.org which serves SSH only on 443. HTTP and any other port are refused.
+ */
 export function bitbucketCloudPortAllowed(url: URL): boolean {
-  if (!url.port) return true;
+  if (url.protocol === "https:") return !url.port;
   if (url.protocol !== "ssh:") return false;
-  return url.port === "22" || (url.hostname === "altssh.bitbucket.org" && url.port === "443");
+  if (url.hostname === "altssh.bitbucket.org") return url.port === "443";
+  return !url.port || url.port === "22";
 }

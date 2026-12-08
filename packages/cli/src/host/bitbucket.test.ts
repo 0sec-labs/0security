@@ -33,6 +33,7 @@ describe("origin-aware fix host selection", () => {
   it("treats ssh.bitbucket.org only as an SSH host and refuses odd Cloud ports", async () => {
     // A web origin on ssh.bitbucket.org is not Cloud; without BITBUCKET_URL it falls to Data Center and stops there.
     await expect(selectFixHost({ git: originRunner("https://ssh.bitbucket.org/team/repo.git"), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } })).rejects.toThrow("BITBUCKET_URL");
+    for (const bad of ["http://bitbucket.org/team/repo.git", "https://bitbucket.org:8443/team/repo.git", "ssh://git@altssh.bitbucket.org/team/repo.git", "ssh://git@ssh.bitbucket.org:443/team/repo.git"]) await expect(selectFixHost({ git: originRunner(bad), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } })).rejects.toThrow();
     await expect(selectFixHost({ git: originRunner("ssh://git@ssh.bitbucket.org:2222/team/repo.git"), run: async () => "", env: { BITBUCKET_TOKEN: "secret" } })).rejects.toThrow("match origin");
   });
   it("keeps GitHub and rejects unsupported hosts", async () => {
