@@ -566,8 +566,8 @@ It writes files on this machine, so it needs the local console and rejects `--co
 | `--format <format>` | — | json prints the outcome as JSON |
 | `--budget <usd>` | `3` | Stop when the estimated spend reaches this many USD |
 | `--model <model>` | — | Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned provider's default when set) |
-| `--provider <provider>` | — | Provider for the bounded Pi draft and interview |
-| `--reasoning <effort>` | — | Reasoning effort for the bounded Pi draft and interview |
+| `--provider <provider>` | — | Provider for threat modeling and its optional interview and scan |
+| `--reasoning <effort>` | — | Reasoning effort for threat modeling and its optional interview and scan |
 | `--timeout <seconds>` | `1800` | Maximum seconds to wait |
 | `--engine-url <url>` | — | Attach directly to a running trusted engine |
 | `--engine-token-env <name>` | — | Environment variable holding the attached engine token |

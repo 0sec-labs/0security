@@ -86,7 +86,7 @@ describe("0 threat-model --interview", () => {
     const dir = folder();
     const path = "src/internal.js";
     put(join(dir, path), "export const audience = 'staff';\n");
-    const { deps, prompts } = fakes({ answers: ["1: staff controls apply", "", "y"] });
+    const { deps, prompts } = fakes({ answers: ["y", "1: staff controls apply", "", "y"] });
     deps.piDraft = vi.fn(async () => ({
       sourceHead: "c".repeat(40), costUsd: 0.02,
       threatModel: good.slice(good.indexOf("# Threat model")),
@@ -100,7 +100,9 @@ describe("0 threat-model --interview", () => {
       ] }), costUsd: 0.1 })
       .mockResolvedValueOnce({ reply: fenced({ entries: [{ questionId: "audience", reason: "staff controls apply" }] }), costUsd: 0.05 });
     deps.piInterviewText = model;
-    const outcome = await runThreatModel(dir, options({ interview: true, interviewBudget: "0.5" }), deps);
+    deps.runScan = vi.fn(async () => ({ note: "empty fixture" }));
+    const outcome = await runThreatModel(dir, options({ interview: true, scan: true, interviewBudget: "0.5", provider: "openai", reasoning: "low" }), deps);
+    expect(deps.runScan).toHaveBeenCalledWith(dir, expect.objectContaining({ provider: "openai", reasoning: "low" }));
     expect(outcome).toMatchObject({ modelRunner: "pi", interview: { mode: "model", asked: 1, answered: 1, wroteSecurity: true } });
     expect(outcome.costUsd).toBeCloseTo(0.17);
     expect(model.mock.calls.map(([request]) => request.budget)).toEqual([0.5, 0.4]);

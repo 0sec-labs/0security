@@ -76,7 +76,7 @@ export interface ThreatModelDeps extends Pick<ScanDeps, "open" | "err" | "sleep"
   /** A rough cost range for a scan of the folder, from its files alone. Calls no model. */
   estimateScan?(folder: string, budgetUsd: number, matchers?: MatcherFlags): { lowUsd: number; highUsd: number };
   /** Run a scan of the folder as `0 scan --format json` and return its report text. */
-  runScan?(folder: string, options: { budget: number; model?: string; timeout: string; dbPath?: string; matchers?: MatcherFlags }): Promise<{ text?: string; costUsd?: number; note?: string }>;
+  runScan?(folder: string, options: { budget: number; model?: string; provider?: string; reasoning?: string; timeout: string; dbPath?: string; matchers?: MatcherFlags }): Promise<{ text?: string; costUsd?: number; note?: string }>;
 }
 
 /** Lines typed at the terminal, one per question. Prompts and notes go to standard error so standard output stays for the result. */
@@ -128,7 +128,7 @@ export const defaultThreatModelDeps: ThreatModelDeps = {
     try {
       const program = new Command().exitOverride();
       registerScanCommand(program, { ...defaultScanDeps, scopeHint: () => undefined });
-      await program.parseAsync(["scan", folder, "--budget", String(options.budget), "--format", "json", "--output", out, "--timeout", options.timeout, ...(options.dbPath ? ["--db-path", options.dbPath] : []), ...(options.model ? ["--model", options.model] : []), ...(options.matchers?.matchers !== undefined ? ["--matchers", options.matchers.matchers] : []), ...(options.matchers?.repoMatchers ? ["--repo-matchers"] : [])], { from: "user" });
+      await program.parseAsync(["scan", folder, "--budget", String(options.budget), "--format", "json", "--output", out, "--timeout", options.timeout, ...(options.dbPath ? ["--db-path", options.dbPath] : []), ...(options.model ? ["--model", options.model] : []), ...(options.provider ? ["--provider", options.provider] : []), ...(options.reasoning ? ["--reasoning", options.reasoning] : []), ...(options.matchers?.matchers !== undefined ? ["--matchers", options.matchers.matchers] : []), ...(options.matchers?.repoMatchers ? ["--repo-matchers"] : [])], { from: "user" });
       const failed = process.exitCode === 2 || process.exitCode === 1 && !existsSync(out);
       if (!existsSync(out)) return { note: failed ? "the scan failed before it wrote a report" : "the scan wrote no report" };
       const text = readFileSync(out, "utf8");
@@ -363,7 +363,8 @@ export async function runThreatModel(folderArg: string | undefined, options: Thr
         const go = ((await io.ask("Run the scan now? [y/N]: ")) ?? "n").trim().toLowerCase();
         if (go === "y" || go === "yes") {
           const ran = (await deps.runScan?.(folder, {
-            budget: scanBudget, model: options.model, timeout: options.timeout, matchers, dbPath: options.dbPath,
+            budget: scanBudget, model: options.model, provider: options.provider, reasoning: options.reasoning,
+            timeout: options.timeout, matchers, dbPath: options.dbPath,
           })) ?? { note: "no scan runner" };
           scanCost = ran.costUsd ?? 0;
           if (ran.text) {
@@ -611,8 +612,8 @@ export function registerThreatModelCommand(program: Command, deps: ThreatModelDe
     .option("--format <format>", "json prints the outcome as JSON")
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD", String(DEFAULT_BUDGET_USD))
     .option("--model <model>", `Model for the thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
-    .option("--provider <provider>", "Provider for the bounded Pi draft and interview")
-    .option("--reasoning <effort>", "Reasoning effort for the bounded Pi draft and interview")
+    .option("--provider <provider>", "Provider for threat modeling and its optional interview and scan")
+    .option("--reasoning <effort>", "Reasoning effort for threat modeling and its optional interview and scan")
     .option("--timeout <seconds>", "Maximum seconds to wait", String(DEFAULT_TIMEOUT_SECONDS)))
     .addHelpText("after", `\nSections you mark with <!-- human --> are kept unchanged when the file is updated. It also writes a short overview, ${OVERVIEW_PATH}; scans take it with --repo-context, or --context ${OVERVIEW_PATH}. Later scans take the threat model with \`0security scan --context ${THREAT_MODEL_PATH}\`.\nExit codes: 0 file written and well formed, 1 not written or malformed, 2 usage error, 3 stopped at the budget or time limit.`)
     .action(async (folder: string | undefined, options: ThreatModelOptions) => {
