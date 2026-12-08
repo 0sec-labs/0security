@@ -6,7 +6,6 @@ import type { LootLedger } from "../loot.js";
 import type { ShadowJournal } from "../journal/shadow.js";
 import type { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";
 import { toolCallSignature } from "../doom-loop.js";
-import { SECURITY_RULES, selectRules, type EngagementPhase, type Rule } from "../rules.js";
 import { eventBus } from "../../events/bus.js";
 import { toolCallPreview } from "../tool-preview.js";
 import { newCorrelationId, buildToolCallLogEntry, type ToolCallLogEntry } from "../action-log.js";
@@ -29,15 +28,13 @@ export interface TurnToolsHost {
   loot: LootLedger | undefined;
   trustGraph: ReturnType<typeof maybeCreateTrustGraphSession>;
   toolCallLog: string[];
-  injectedRuleIds: Set<string>;
-  derivePhase: () => EngagementPhase;
   publishSavedFinding: ReturnType<typeof createFindingIngest>["publishSavedFinding"];
 }
 
 export function createTurnTools(host: TurnToolsHost) {
   const {
     state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph, toolCallLog,
-    injectedRuleIds, derivePhase, publishSavedFinding,
+    publishSavedFinding,
   } = host;
 
   /** One turn's tool calls, run serially in model order; results are appended to the passed collections. */
@@ -46,7 +43,6 @@ export function createTurnTools(host: TurnToolsHost) {
     toolCalls: ToolCall[],
     toolResults: ToolResult[],
     toolResultBlocks: NativeContentBlock[],
-    turnRuleMatches: Rule[],
     actionLog: ToolCallLogEntry[],
     textContent: string,
     turnTelemetry: TurnTelemetry,
@@ -61,34 +57,6 @@ export function createTurnTools(host: TurnToolsHost) {
         // Track the call signature for doom-loop detection (see after the loop).
         toolCallLog.push(toolCallSignature(call.name, call.arguments));
         if (toolCallLog.length > 12) toolCallLog.shift();
-
-        // JIT rule injection: match atomic DO/DON'T rules against THIS action (the
-        // tool + its input + the file it edits + the phase) and collect any fresh
-        // ones to inject with the tool results below. Feature-gated (default OFF).
-        if (features.ruleInjection) {
-          const args = (call.arguments ?? {}) as Record<string, unknown>;
-          const editedPath = typeof args.path === "string" ? args.path : undefined;
-          const matched = selectRules(
-            SECURITY_RULES,
-            {
-              phase: derivePhase(),
-              toolName: call.name,
-              toolInput: (() => {
-                try {
-                  return JSON.stringify(call.arguments);
-                } catch {
-                  return String(call.arguments);
-                }
-              })(),
-              ...(editedPath ? { editedPath } : {}),
-            },
-            injectedRuleIds,
-          );
-          for (const m of matched) {
-            if (!turnRuleMatches.some((x) => x.id === m.id)) turnRuleMatches.push(m);
-            injectedRuleIds.add(m.id);
-          }
-        }
 
         // Correlation id for this single invocation — threaded into the executor
         // so any `tool_artifact` it persists carries the same key, and recorded
