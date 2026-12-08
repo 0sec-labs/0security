@@ -3,10 +3,6 @@
   "published": [
     "ghcr.io/0sec-labs/0security"
   ],
-  "unpublished": {
-    "ghcr.io/0sec-labs/0security-pipe": "The release workflow builds it, but the GHCR package is not public, so an anonymous pull is refused. Build it from ci/bitbucket-pipe/Dockerfile and push it to your own registry, or use ci/bitbucket-pipelines.yml."
-  },
-  "metadataOnly": [
-    "ci/bitbucket-pipe/pipe.yml"
-  ]
+  "unpublished": {},
+  "metadataOnly": []
 }

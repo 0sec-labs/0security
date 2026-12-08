@@ -74,7 +74,7 @@ export function policyDistributionRefusal(): string | null {
 /**
  * The native Bitbucket integration (bitbucket-native entitlement, honoured by the CLI): the pull request review trigger and
  * fix pull requests on Bitbucket. Null when allowed, else the message to show. Not memoised: it is evaluated before every write of a
- * running review, so a key that lapses or arrives is seen at once. The free Bitbucket Pipe, 0 scan and Code Insights upload never call it.
+ * running review, so a key that lapses or arrives is seen at once. The free Bitbucket Pipelines template, 0 scan and Code Insights upload never call it.
  */
 export function bitbucketNativeRefusal(): string | null {
   if (featureMode("bitbucket-native") === "full") return null;

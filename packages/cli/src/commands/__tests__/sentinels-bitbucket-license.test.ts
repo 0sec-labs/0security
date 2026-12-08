@@ -1,5 +1,5 @@
 // The paid native Bitbucket integration (bitbucket-native): `sentinels bitbucket review` and `watch` refuse without a license
-// and name the feature; `doctor` and the free harness (Pipe, Code Insights upload) do not call the gate. No network is used:
+// and name the feature; `doctor` and the free harness (Pipelines template, Code Insights upload) do not call the gate. No network is used:
 // a licensed run stops at the missing token, which proves the gate let it through.
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -43,7 +43,7 @@ describe("sentinels bitbucket review and watch need the bitbucket-native license
     expect(out).toMatch(/native Bitbucket integration needs an enterprise license/);
     expect(out).toContain("bitbucket-native");
     expect(out).toContain("https://0.security/enterprise/");
-    expect(out).toMatch(/Bitbucket Pipe.*stay free/);
+    expect(out).toMatch(/Bitbucket Pipelines template.*stay free/);
     expect(process.exitCode).toBe(2);
   });
 

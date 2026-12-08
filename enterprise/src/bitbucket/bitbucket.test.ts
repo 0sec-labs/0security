@@ -29,7 +29,7 @@ describe("bitbucket-native gate", () => {
     const m = bitbucketNativeRefusal({}, at(-10), KEYS);
     expect(m).toMatch(/^bitbucket-native: The native Bitbucket integration needs an enterprise license/);
     expect(m).toContain("https://0.security/enterprise/");
-    expect(m).toMatch(/Bitbucket Pipe.*stay free/);
+    expect(m).toMatch(/Bitbucket Pipelines template.*stay free/);
   });
   it("refuses a license that lacks the name", () => expect(bitbucketNativeRefusal(env(["rbac"]), at(-10), KEYS)).toMatch(/does not include/));
   it("refuses a forged key and a key signed by another pair", () => {

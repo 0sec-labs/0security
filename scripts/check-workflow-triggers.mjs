@@ -7,8 +7,7 @@
 //    tag's own run and commit, and the publishing `release` job needs it (and `build`).
 //  - docker-publish.yml publishes only after a successful Main on the tag commit and
 //    still refuses any image name other than ghcr.io/<owner>/0security.
-//  - The Bitbucket Pipe release job may publish its own image after the binaries ship.
-//    All other images must use the engine name and publish from docker-publish.yml.
+//  - Every image must use the engine name and publish from docker-publish.yml.
 //  - Every third-party action is pinned by a full commit SHA.
 // Dependency-free: reads only the top-level `on:` block of each workflow.
 import { readFileSync, readdirSync } from "node:fs";
@@ -122,20 +121,14 @@ export function checkWorkflows(files) {
     if (!/Refuse any tag outside/.test(publish) || !/ghcr\.io\/\*\/0security:\*\) ;;/.test(publish)) errors.push("docker-publish.yml: the image-name refusal guard is missing");
   }
   for (const [name, text] of Object.entries(files)) {
-    let job;
     text.split("\n").forEach((line, i) => {
       if (/^\s*#/.test(line)) return;
-      const heading = line.match(/^  ([\w-]+):\s*$/);
-      if (heading) job = heading[1];
-      const pipeRelease = name === "release.yml" && job === "bitbucket-pipe";
       for (const m of line.matchAll(/ghcr\.io\/([^\s"'`]+)/g)) {
-        if (pipeRelease) {
-          if (m[1] !== "0sec-labs/0security-pipe") errors.push(`${name}:${i + 1}: the Pipe job may publish only ghcr.io/0sec-labs/0security-pipe`);
-        } else if (!/^[^/]+\/0security(?![\w-])/.test(m[1]) && !/^\*\/0security/.test(m[1])) errors.push(`${name}:${i + 1}: image ghcr.io/${m[1]} is not ghcr.io/<owner>/0security`);
+        if (!/^[^/]+\/0security(?![\w-])/.test(m[1]) && !/^\*\/0security/.test(m[1])) errors.push(`${name}:${i + 1}: image ghcr.io/${m[1]} is not ghcr.io/<owner>/0security`);
       }
       const uses = line.match(/^\s*(?:-\s*)?uses:\s*([^\s#]+)/);
       if (uses && !uses[1].startsWith("./") && !/@[0-9a-f]{40}$/.test(uses[1])) errors.push(`${name}:${i + 1}: ${uses[1]} must be pinned by a full commit SHA`);
-      if (!pipeRelease && name !== "docker-publish.yml" && /^\s*push:\s*true\s*$/.test(line)) errors.push(`${name}:${i + 1}: only docker-publish.yml may push container images outside the Bitbucket Pipe release job`);
+      if (name !== "docker-publish.yml" && /^\s*push:\s*true\s*$/.test(line)) errors.push(`${name}:${i + 1}: only docker-publish.yml may push container images`);
     });
   }
   const main = files["main.yml"];

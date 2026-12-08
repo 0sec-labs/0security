@@ -230,6 +230,8 @@ The scan step runs a model agent over what the pull request's author wrote, so t
 
 ### Bitbucket Pipelines
 
+There is no Bitbucket Pipe: copy this plain template into `bitbucket-pipelines.yml`. The install step downloads the pinned release and checks it against the SHA-256 written in the file; the scan step runs `0-ci-scan.sh`, and a second step runs `0-ci-publish.sh` to upload the report to Code Insights.
+
 ```yaml
 # Scan each pull request with 0 and show the findings in Bitbucket Code Insights.
 # Add OPENAI_API_KEY (or your model's key) as a secured repository variable.
@@ -435,7 +437,7 @@ Set `ZERO_FINDINGS_URL` and `ZERO_FINDINGS_API_KEY` (from `0security findings ke
 - What the server did not take is spooled and sent first on the next push; on clean runners point `ZERO_FINDINGS_SPOOL_DIR` at a persistent folder.
 - A failed push does not fail the build unless `--strict`.
 
-In the Action set `findings-url` and `findings-key`. In the pipe, Jenkins library and templates, set both on the publish step only, never the scan step.
+In the Action set `findings-url` and `findings-key`. In the Jenkins library and the templates, set both on the publish step only, never the scan step.
 
 ## Create Jira issues from findings
 
@@ -531,6 +533,6 @@ For an actively exploited vulnerability, draft one stage (`early-warning`, `noti
 
 Add `--product`, `--affected-versions`, `--mitigation`, `--contact` or `--facts file.json`; anything left out stays a visible `[to be completed by the manufacturer: ...]` blank. A person reviews and submits it; 0 sends nothing.
 
-## Packaged Bitbucket Pipe and Jenkins library
+## Packaged Jenkins library
 
-`ci/bitbucket-pipe/` and `ci/jenkins-library/` keep the model key (scan) apart from the Bitbucket token (publish); build them with the [packaging guide](https://github.com/0sec-labs/0security/tree/main/ci/packaging). The image `ghcr.io/0sec-labs/0security-pipe` is not public, so a `pipe: docker://...` line fails: use the [shared scripts](#bitbucket-pipelines) or build and push the image to a registry your workspace can pull from. Tested with stand-ins only.
+`ci/jenkins-library/` keeps the model key (scan) apart from the Bitbucket token (publish); build it with the [packaging guide](https://github.com/0sec-labs/0security/tree/main/ci/packaging).  Tested with stand-ins only.

@@ -1,4 +1,4 @@
-/** The two commands that apply a central policy before they start: `0security scan` (so CI recipes, the Bitbucket pipe and the Jenkins library too) and `0security findings fix`. */
+/** The two commands that apply a central policy before they start: `0security scan` (so CI recipes, the Bitbucket template and the Jenkins library too) and `0security findings fix`. */
 import { resolve } from "node:path";
 import { recordAudit } from "@0/engine/storage";
 import { UsageError } from "../commands/output.js";
