@@ -10,17 +10,17 @@ import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
+import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (options.skill !== "scan" && options.skill !== "review")
-    || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
     || options.diff || options.onlyFiles || options.rescan || options.force || options.serveLedger || options.workers
     || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
     || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
-    || options.centralGuard || options.known?.length || steering.context.length || steering.policies.length
-    || consoleExecutionProfile() !== "local") return false;
+    || options.centralGuard || options.known?.length || steering.context.length || steering.policies.length) return false;
+  if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
 
@@ -83,7 +83,7 @@ export async function runPinnedSourceBatch(input: {
   }
   const pending = (): PinnedBatchRun => ({ ...blank, outcome: {
     threadId: reserved.runId, durable: "pending", reviewed: false, failed: true, budgetExhausted: false, timedOut: false,
-    interrupted, error: "Committed-source batch usage is unresolved. Its reservation is held and cannot be replayed.",
+    interrupted, error: result?.error ?? "Committed-source batch usage is unresolved. Its reservation is held and cannot be replayed.",
   } });
   const cost = result?.costUsd;
   if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > reserved.budgetShareUsd) return pending();
@@ -155,7 +155,8 @@ export function pinnedBatchRunner(
           pinned = await runPinnedSourceBatch({
             setup, batch, budget, files, options: ctx.options, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
-            batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, deps: ctx.deps,
+            batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt,
+            deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx) } : ctx.deps,
             canReserve: () => !unresolved && !ordinaryStarted,
             onReserved: () => { dispatched = true; ready(); },
           });

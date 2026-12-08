@@ -351,20 +351,24 @@ export class ConsoleGateway {
       : text(raw.text, "Remaining task", MAX_MESSAGE_LENGTH);
     return this.send(id, remaining, author);
   }
-  async preflightSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewPreflight> {
+  async #sourceReviewReadySession(id: string): Promise<ManagedSession> {
     const managed = this.#requireOpen(id);
-    return preflightConsoleSourceReview(managed, input, { ...this.#options, signal });
-  }
-
-  async startSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {
-    const managed = this.#requireOpen(id);
-    // Workspace configuration can acknowledge while the existing host applies it in the background.
-    // A failed folder change must never allow review of the previously selected workspace.
+    // Configuration can acknowledge before the host applies it. Never select the previous workspace.
     while (!managed.turn && (managed.configuration || managed.initialization)) {
       await Promise.all([managed.configuration, managed.initialization]);
       this.#requireOpen(id);
     }
     if (managed.workspaceError) throw new ConsoleGatewayError("The workspace change did not complete.", 409);
+    return managed;
+  }
+
+  async preflightSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewPreflight> {
+    const managed = await this.#sourceReviewReadySession(id);
+    return preflightConsoleSourceReview(managed, input, { ...this.#options, signal });
+  }
+
+  async startSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {
+    const managed = await this.#sourceReviewReadySession(id);
     return startConsoleSourceReview(this.#host, managed, input, signal);
   }
 

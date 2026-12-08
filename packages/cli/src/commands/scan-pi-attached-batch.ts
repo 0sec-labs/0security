@@ -1,0 +1,63 @@
+import { z } from "zod";
+import { ConsoleRequestError } from "../console-client.js";
+import type { PassContext } from "./scan.js";
+import type { runPiSourceScan } from "./scan-pi-source.js";
+import { tryAttachedSourceReview } from "./scan-remote-source.js";
+
+const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
+const preflight = z.object({ preflight: z.object({
+  version: z.literal(1), head: z.string(), files: z.number().int().positive(),
+  model: z.string().min(1).max(256), maximumCostUsd: z.number().finite().positive(),
+}) });
+
+/** The CLI keeps the shared batch ledger. Each inference runs on its explicitly selected engine. */
+export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan {
+  return async ({ source, model, provider, budget, timeoutMs, signal, beforeDispatch }) => {
+    const client = await ctx.openClient();
+    if (!await client.supportsCapability?.("source-review-v1")) return;
+    const deadline = Math.min(ctx.deadline, Date.now() + timeoutMs);
+    if (signal?.aborted || Date.now() >= deadline) return;
+    const timeout = AbortSignal.timeout(Math.min(30_000, Math.max(1, deadline - Date.now())));
+    const admissionSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const runtime = { ...(model ? { model } : {}), ...(provider ? { providerId: provider } : {}) };
+    const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", {
+      title: `Scan ${ctx.resolved.label} batch`, runtime, costCeilingUsd: budget,
+    }, admissionSignal));
+    const path = `/api/console/sessions/${id}`;
+    const selection = { head: source.head, paths: source.files.map(file => file.path) };
+    const refused = (error: string) => ({ error, reviewed: [], findings: [], costUsd: 0 });
+    let verdict: z.infer<typeof preflight>;
+    try {
+      await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
+      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection }, admissionSignal));
+    } catch (error) {
+      return refused(error instanceof ConsoleRequestError && error.status === 403
+        ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
+    }
+    const { head, files, maximumCostUsd, model: actualModel } = verdict.preflight;
+    if (head !== source.head || files !== selection.paths.length || maximumCostUsd > budget) {
+      return refused("The selected engine did not confirm the requested batch.");
+    }
+    if (signal?.aborted || Date.now() >= deadline || !beforeDispatch?.(maximumCostUsd)) {
+      return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: !signal?.aborted && Date.now() < deadline, timedOut: Date.now() >= deadline };
+    }
+
+    const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, budget, { selection });
+    if (!remote || remote.costUsd === undefined) {
+      return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
+        error: `The attached batch in session ${id} has no settled receipt.` };
+    }
+    const { inputTokens, outputTokens } = remote.done.usage;
+    const input = typeof inputTokens === "number" ? inputTokens : undefined;
+    const output = typeof outputTokens === "number" ? outputTokens : undefined;
+    const fullyReviewed = !remote.done.failed && !remote.interrupted && remote.stored.sourceReview?.reviewed === selection.paths.length;
+    return {
+      findings: fullyReviewed ? remote.stored.findings : [],
+      reviewed: fullyReviewed ? selection.paths : [],
+      costUsd: remote.costUsd, model: actualModel, inputTokens: input, outputTokens: output,
+      ...(input !== undefined && output !== undefined ? { tokens: input + output } : {}),
+      budgetExhausted: remote.budgetExhausted, timedOut: remote.timedOut,
+      ...(remote.done.error ? { error: remote.done.error } : {}),
+    };
+  };
+}

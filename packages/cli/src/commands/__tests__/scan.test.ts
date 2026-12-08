@@ -326,6 +326,69 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
   });
 
+  it("dispatches reserved batches to the selected engine and resumes without replay", async () => {
+    const { dir, head, dbPath } = committed(3);
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    const localInference = vi.fn();
+    f.deps.runPiSourceScan = localInference;
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" });
+    const selections = new Map<string, string[]>();
+    const reports = new Map<string, string[]>();
+    let sessions = 0;
+    f.client.request.mockImplementation(async (method, path, body) => {
+      f.requests.push([method, path, body]);
+      if (path === "/api/console/sessions") return { session: { id: `r${++sessions}` } };
+      if (method === "PATCH") return { session: { id: path.split("/")[4]! } };
+      const id = path.split("/")[4]!;
+      if (path.endsWith("/preflight")) {
+        const input = body as { head: string; paths: string[] };
+        expect(input.head).toBe(head);
+        selections.set(id, input.paths);
+        return { preflight: { version: 1, head, files: input.paths.length, model: "gpt-6-luna", maximumCostUsd: 0.05 } } as never;
+      }
+      if (path.endsWith("/start")) {
+        const selected = selections.get(id)!;
+        expect(body).toEqual({ version: 1, head, paths: selected });
+        const ledger = new CoverageLedger(dbPath);
+        try {
+          const scan = ledger.latestScan(dir)!;
+          expect(ledger.activeLeases(scan.id).some(lease => lease.pinnedRunId)).toBe(true);
+        } finally { ledger.close(); }
+        const reportId = `0548c530-383d-4c4d-9875-${id.slice(1).padStart(12, "0")}`;
+        reports.set(reportId, selected);
+        return { sourceReview: { version: 1, state: "complete", sessionId: id, head, files: selected.length, reportId,
+          opened: selected.length, usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
+      }
+      throw new Error(`Unexpected engine request ${path}`);
+    });
+    f.deps.loadReport = vi.fn(async (_client, id) => {
+      const files = reports.get(id)!;
+      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: files.length, reviewed: files.length } } as never;
+    });
+    const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", prepass: "off", concurrency: "2", budget: "0.2" };
+    await runScan(dir, options(config), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report.status).toBe("complete");
+    expect(selections.size).toBeGreaterThan(1);
+    expect(report.costUsd).toBeCloseTo(selections.size * 0.02);
+    expect(localInference).not.toHaveBeenCalled();
+    expect(f.deps.startConsole).not.toHaveBeenCalled();
+    const ledger = new CoverageLedger(dbPath);
+    let id: string;
+    try {
+      const plan = ledger.latestScan(dir)!;
+      id = plan.id;
+      expect(ledger.activeLeases(id)).toEqual([]);
+      expect(ledger.summary(id).complete).toBe(true);
+    } finally { ledger.close(); }
+    const requests = f.requests.length;
+    await runScan(dir, options({ ...config, batches: "auto", resume: id }), f.deps);
+    expect(f.requests).toHaveLength(requests);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+  });
+
   it("runs two durable batches concurrently, settles the measured sibling and blocks remaining dispatch and resume after unknown spend", async () => {
     const { dir, head, dbPath } = committed(4);
     const f = fakes(finishedSnapshot());
