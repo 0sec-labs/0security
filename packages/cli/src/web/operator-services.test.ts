@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, w
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LlmApiRuntime } from "@0/engine";
+import { LlmApiRuntime, PiAiRuntime } from "@0/engine";
 import { saveSession, loadSession, type StoredSession } from "../state/session-store.js";
 import { syncModelCatalog } from "../state/model-catalog-sync.js";
 import * as nativePlanStore from "../state/chatgpt-plan-store.js";
@@ -45,7 +45,7 @@ beforeEach(() => {
   for (const key of ["ZERO_MODEL", "ZERO_PROVIDER", "ZERO_SELECTED_PROVIDER", "ZERO_FORCE_PROVIDER", "ZERO_LLM_FALLBACK", "OPENAI_MODEL"]) vi.stubEnv(key, undefined);
   vi.stubEnv("OPENAI_API_KEY", "synthetic-openai-key");
   vi.stubEnv("DEEPSEEK_API_KEY", "synthetic-deepseek-key");
-  vi.spyOn(LlmApiRuntime.prototype, "availableModelCatalog").mockImplementation(async function(this: LlmApiRuntime) {
+  vi.spyOn(PiAiRuntime.prototype, "availableModelCatalog").mockImplementation(async function(this: PiAiRuntime) {
     return [{ id: this.resolvedProvider() === "openai" ? "account-only-model" : "provider-only-model" }];
   });
 });
@@ -88,7 +88,7 @@ describe("web model connection inspection", () => {
   });
   it("answers a cold picker with partial rows after the soft deadline, and keeps the full ten-second deadline for fresh=1", async () => {
     vi.useFakeTimers();
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: LlmApiRuntime) {
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: PiAiRuntime) {
       if (this.resolvedProvider() === "deepseek") return new Promise(() => {});
       return [{ id: "verified-account-model" }];
     });
@@ -111,7 +111,7 @@ describe("web model connection inspection", () => {
   });
   it("reports a slow provider without a fallback as pending, not as a failure that hides it", async () => {
     vi.useFakeTimers();
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: LlmApiRuntime) {
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: PiAiRuntime) {
       if (this.resolvedProvider() === "openai") return new Promise(() => {});
       return [{ id: "provider-only-model" }];
     });
@@ -124,7 +124,7 @@ describe("web model connection inspection", () => {
   it("serves discovery from a stale-while-revalidate cache with coalesced background refreshes", async () => {
     vi.useFakeTimers();
     let calls = 0;
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: LlmApiRuntime) {
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: PiAiRuntime) {
       calls += 1; const n = calls; await new Promise(resolve => setTimeout(resolve, 1_000));
       return [{ id: `${this.resolvedProvider()}-model-${n}` }];
     });
@@ -215,10 +215,10 @@ describe("web model connection inspection", () => {
     const metadata = await service.handle("/api/console/providers", "GET", undefined, new URLSearchParams());
     const { connectionIdentity } = (metadata!.data as { providers: Array<{ id: string; connectionIdentity: string }> }).providers.find(provider => provider.id === "openai")!;
     vi.stubEnv("OPENAI_API_KEY", "synthetic-new-account-key");
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockClear();
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockClear();
     const rejected = await service.handle("/api/console/models", "GET", undefined, new URLSearchParams({ providerId: "openai", expectedConnectionIdentity: connectionIdentity }));
     expect(rejected).toMatchObject({ status: 409, data: { code: "model_connection_changed", error: "The model connection changed. Refresh Connections and try again." } });
-    expect(LlmApiRuntime.prototype.availableModelCatalog).not.toHaveBeenCalled();
+    expect(PiAiRuntime.prototype.availableModelCatalog).not.toHaveBeenCalled();
     expect(syncModelCatalog).not.toHaveBeenCalled();
     expect(JSON.stringify(rejected)).not.toContain("synthetic-new-account-key");
     const refreshed = await service.handle("/api/console/providers", "GET", undefined, new URLSearchParams());
@@ -232,7 +232,7 @@ describe("web model connection inspection", () => {
 
   it("explains an expired Codex model-discovery login without exposing its provider error body", async () => {
     vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "synthetic-codex-access");
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockRejectedValue(new Error('ChatGPT Codex token refresh failed: 401 {"error":{"code":"refresh_token_expired","message":"private-provider-detail"}}'));
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockRejectedValue(new Error('ChatGPT Codex token refresh failed: 401 {"error":{"code":"refresh_token_expired","message":"private-provider-detail"}}'));
     const result = await new WebOperatorServices().handle("/api/console/models", "GET", undefined, new URLSearchParams("providerId=chatgpt-codex"));
     expect(result?.data).toMatchObject({ models: [], diagnostics: [{ providerId: "chatgpt-codex", message: expect.stringContaining("Reconnect ChatGPT / Codex in Connections") }] });
     expect(JSON.stringify(result?.data)).not.toContain("private-provider-detail");
@@ -242,7 +242,7 @@ describe("web model connection inspection", () => {
   it("keeps a configured custom model selectable when gateway discovery fails", async () => {
     vi.stubEnv("OPENAI_BASE_URL", "http://192.0.2.10:20128/v1");
     vi.stubEnv("OPENAI_MODEL", "9router/unlisted-model");
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockRejectedValue(new Error("No model catalog"));
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockRejectedValue(new Error("No model catalog"));
     const result = await new WebOperatorServices().handle("/api/console/models", "GET", undefined, new URLSearchParams("providerId=openai"));
     expect(result?.data).toMatchObject({ models: [{ id: "9router/unlisted-model", provider: "openai", source: "account" }] });
   });
@@ -251,7 +251,7 @@ describe("web model connection inspection", () => {
     vi.stubEnv("AZURE_OPENAI_API_KEY", "synthetic-azure-key");
     vi.stubEnv("AZURE_OPENAI_BASE_URL", "https://example.openai.azure.com/openai/v1");
     vi.stubEnv("AZURE_OPENAI_MODEL", "my-gpt-deployment");
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: LlmApiRuntime) {
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockImplementation(async function(this: PiAiRuntime) {
       if (this.resolvedProvider() === "azure") throw new Error("Azure deployment discovery requires Azure CLI installed.");
       return [{ id: "verified-account-model" }];
     });
@@ -271,17 +271,17 @@ describe("web model connection inspection", () => {
     vi.stubEnv("AZURE_OPENAI_API_KEY", "synthetic-azure-key");
     vi.stubEnv("AZURE_OPENAI_BASE_URL", "https://azure.fixture/openai/v1");
     vi.stubEnv("AZURE_OPENAI_MODEL", "");
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockResolvedValue([{ id: "production-chat" }]);
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockResolvedValue([{ id: "production-chat" }]);
     const result = await new WebOperatorServices().handle("/api/console/models", "GET", undefined, new URLSearchParams("providerId=azure"));
     expect(result?.data).toMatchObject({ models: [{ id: "production-chat", provider: "azure", source: "account" }], diagnostics: [] });
-    expect(vi.mocked(LlmApiRuntime.prototype.availableModelCatalog)).toHaveBeenCalledOnce();
+    expect(vi.mocked(PiAiRuntime.prototype.availableModelCatalog)).toHaveBeenCalledOnce();
   });
 
   it("offers the configured Azure deployment when deployment discovery is unavailable", async () => {
     vi.stubEnv("AZURE_OPENAI_API_KEY", "synthetic-azure-key");
     vi.stubEnv("AZURE_OPENAI_BASE_URL", "https://azure.fixture/openai/v1");
     vi.stubEnv("AZURE_OPENAI_MODEL", "unverified-deployment");
-    vi.mocked(LlmApiRuntime.prototype.availableModelCatalog).mockRejectedValue(new Error("Deployment discovery unavailable"));
+    vi.mocked(PiAiRuntime.prototype.availableModelCatalog).mockRejectedValue(new Error("Deployment discovery unavailable"));
     const result = await new WebOperatorServices().handle("/api/console/models", "GET", undefined, new URLSearchParams("providerId=azure"));
     expect(result?.data).toMatchObject({ models: [{ id: "unverified-deployment", provider: "azure" }], diagnostics: [] });
   });
@@ -341,7 +341,7 @@ describe("explicit captured connection refresh", () => {
     vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "synthetic-reconnected-token"); vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "new-account");
     const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-old-token", ZERO_CHATGPT_ACCOUNT_ID: "old-account", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "" } });
     const prior = runtime.connectionIdentity();
-    vi.spyOn(LlmApiRuntime.prototype, "codexModelCatalog").mockRejectedValue(new Error("Codex model discovery failed (HTTP 401)"));
+    vi.spyOn(PiAiRuntime.prototype, "codexModelCatalog").mockRejectedValue(new Error("Codex model discovery failed (HTTP 401)"));
     await expect(reloadWebConsoleRuntimeConnection(runtime)).rejects.toThrow("expired");
     expect(runtime.connectionIdentity()).toBe(prior); expect(runtime.resolvedModel()).toBe("gpt-6.1-sol");
   });
