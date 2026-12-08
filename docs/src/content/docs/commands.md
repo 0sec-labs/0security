@@ -535,6 +535,8 @@ A thread follows the `threat-model` skill and writes `.0/threat-model.md` in the
 0security threat-model --output THREAT_MODEL.md
 ```
 
+Ctrl+C cancels a pending Pi draft or interview request. The outcome records the interruption and flags unknown cost when a dispatched request returns no usage receipt.
+
 `--interview` asks up to 8 specific questions on the terminal after the draft and writes your answers to the `## Scope` section of SECURITY.md and to a human block of the threat model. It asks one question per class of vulnerability, from the latest scan of the folder and from the code. It needs a terminal and exits with 2 without one.
 
 ```bash

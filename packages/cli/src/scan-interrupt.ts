@@ -39,11 +39,11 @@ export function trapInterrupts(host: InterruptHost = process as unknown as Inter
   host.on("SIGINT", onInt);
   host.on("SIGTERM", onTerm);
   // The first signal is ours (the child cleanup would otherwise kill the console before the report is written).
-  setSignalInterceptor(() => { if (taken) return false; taken = true; return true; });
+  const previous = setSignalInterceptor(() => { if (taken) return false; taken = true; return true; });
   return {
     requested: () => received !== undefined,
     signal: () => received,
     exitCode: () => (received ? INTERRUPT_EXIT_CODE[received] : undefined),
-    dispose: () => { host.off("SIGINT", onInt); host.off("SIGTERM", onTerm); setSignalInterceptor(undefined); if (watchdog) clearTimeout(watchdog); },
+    dispose: () => { host.off("SIGINT", onInt); host.off("SIGTERM", onTerm); setSignalInterceptor(previous); if (watchdog) clearTimeout(watchdog); },
   };
 }

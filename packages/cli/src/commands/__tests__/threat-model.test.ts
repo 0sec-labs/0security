@@ -103,6 +103,23 @@ describe("0 threat-model", () => {
     expect(requests).toEqual([]);
   });
 
+  it("preserves documents and unknown spend when a Pi draft is interrupted", async () => {
+    const dir = folder();
+    const { deps, requests, ghCalls } = fakes(() => { throw new Error("console draft must not run"); });
+    const controller = new AbortController();
+    put(join(dir, ".0", "threat-model.md"), good);
+    deps.piDraft = vi.fn(async ({ signal }) => {
+      expect(signal).toBe(controller.signal);
+      controller.abort();
+      return { sourceHead: "b".repeat(40), costUnknown: true as const, error: "No usage receipt." };
+    });
+    const outcome = await runThreatModel(dir, options({ signal: controller.signal }), deps);
+    expect(outcome).toMatchObject({ interrupted: true, changed: false, modelRunner: "pi", costUnknown: true });
+    expect(readFileSync(join(dir, ".0", "threat-model.md"), "utf8")).toBe(good);
+    expect(requests).toEqual([]);
+    expect(ghCalls).toEqual([]);
+  });
+
   it("preserves the current documents and avoids a second run when a metered Pi draft is invalid", async () => {
     const dir = folder();
     const { deps, requests, ghCalls } = fakes(() => { throw new Error("console draft must not run"); });
