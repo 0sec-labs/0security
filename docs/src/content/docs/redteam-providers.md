@@ -48,11 +48,11 @@ Each URL was read from the provider's own documentation on 2026-12-07. Every ent
 | `qwen-dashscope` | Alibaba Cloud Model Studio (Qwen, DashScope) | `your resource URL` | `DASHSCOPE_API_KEY` | [docs](https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope) |
 | `gemini` | Google Gemini (OpenAI-compatible endpoint) | `generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | [docs](https://aistudio.google.com/docs/openai) |
 | `cohere` | Cohere (Compatibility API) | `api.cohere.ai/compatibility/v1` | `COHERE_API_KEY` | [docs](https://docs.cohere.com/docs/compatibility-api) |
-| `ollama` | Ollama (local) | `localhost:11434/v1` | `null` | [docs](https://raw.githubusercontent.com/ollama/ollama/main/docs/api/openai-compatibility.mdx) |
-| `lm-studio` | LM Studio (local) | `localhost:1234/v1` | `null` | [docs](https://lmstudio.ai/docs/developer/openai-compat) |
-| `vllm` | vLLM server (local) | `localhost:8000/v1` | `null` | [docs](https://raw.githubusercontent.com/vllm-project/vllm/main/docs/serving/online_serving/openai_compatible_server.md) |
-| `litellm-proxy` | LiteLLM proxy (local) | `localhost:4000` | `null` | [docs](https://docs.litellm.ai/docs/proxy/quick_start) |
-| `llama-cpp` | llama.cpp server (local) | `localhost:9931/v1` | `null` | [docs](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/README.md) |
+| `ollama` | Ollama (local) | `localhost:11434/v1` | none | [docs](https://raw.githubusercontent.com/ollama/ollama/main/docs/api/openai-compatibility.mdx) |
+| `lm-studio` | LM Studio (local) | `localhost:1234/v1` | none | [docs](https://lmstudio.ai/docs/developer/openai-compat) |
+| `vllm` | vLLM server (local) | `localhost:8000/v1` | none | [docs](https://raw.githubusercontent.com/vllm-project/vllm/main/docs/serving/online_serving/openai_compatible_server.md) |
+| `litellm-proxy` | LiteLLM proxy (local) | `localhost:4000` | none | [docs](https://docs.litellm.ai/docs/proxy/quick_start) |
+| `llama-cpp` | llama.cpp server (local) | `localhost:9931/v1` | none | [docs](https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/README.md) |
 
 Not listed, because no URL could be confirmed from the provider's own documentation in the same check: the native Gemini `generateContent` API. Use the `gemini` entry, or a `kind: http` target.
 
