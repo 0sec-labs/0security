@@ -1019,7 +1019,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       scanTelemetry.started = true;
       await writeReport(outcome, merged, report, `0-scan-${outcome.threadId}`, options, deps);
       deps.err(`${outcome.summary} ${totalsLine(scanTotals(outcome, merged))}`);
-      const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
+      const code = bounded.interruptExitCode ?? scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
       if (code !== 0) process.exitCode = code;
       return;
     }

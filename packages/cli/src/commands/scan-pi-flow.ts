@@ -21,6 +21,7 @@ import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
 interface PiSourceReview {
   review?: { outcome: ScanOutcome; merged: ReturnType<typeof mergePasses>; report: ScanReport };
   prePass?: { result: PrePassLeads | undefined };
+  interruptExitCode?: number;
 }
 
 /** Attempt the bounded route before creating a console thread. A paid attempt always returns a report. */
@@ -54,22 +55,30 @@ export async function tryPiSourceReview(input: {
 
   const context = boundedSteeringContext(steering.context);
   const leads = prePass?.result ? scopedPrepassLeads(source, prePass.result) : undefined;
-  const interrupt = trapInterrupts();
   const controller = new AbortController();
-  const watch = setInterval(() => { if (interrupt.requested()) controller.abort(); }, 25);
+  const interrupt = trapInterrupts(undefined, () => controller.abort());
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
-  let stopped: boolean;
+  let dispatched = false;
+  let interruptExitCode: number | undefined;
   try {
     result = await deps.runPiSourceScan({
       source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(leads ? { leads } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
+      beforeDispatch: ceiling => {
+        if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
+        dispatched = true;
+        return true;
+      },
       signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
     });
-    stopped = interrupt.requested();
+  } catch (error) {
+    if (!dispatched) throw error;
   } finally {
-    clearInterval(watch);
+    interruptExitCode = interrupt.exitCode();
     interrupt.dispose();
   }
-  if (!result && stopped) result = { findings: [], reviewed: [], error: "Committed-source review cancelled before dispatch." };
+  const stopped = interruptExitCode !== undefined;
+  if (!result && dispatched) result = { findings: [], reviewed: [], costUnknown: true, error: "Pi source review did not return a usage receipt." };
+  if (!result && stopped) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "Committed-source review cancelled before dispatch." };
   if (!result) return { prePass };
 
   const threadId = randomUUID();
@@ -79,11 +88,21 @@ export async function tryPiSourceReview(input: {
   const completedAt = deps.now().toISOString();
   const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
   const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0 } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+  const cost = result.costUnknown ? undefined : result.costUsd;
+  const measured = result.inputTokens !== undefined && result.outputTokens !== undefined;
+  const complete = !stopped && !result.error && reviewed.length === files.length;
   const outcome: ScanOutcome = {
     ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
     ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
     sourceReview: receipt, failed: Boolean(result.error && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
-    ...(result.error ? { error: result.error } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+    ...(result.error ? { error: result.error } : {}), ...(cost !== undefined ? { costUsd: cost } : {}),
+    usage: {
+      costUsd: cost ?? 0, costComplete: cost !== undefined,
+      inputTokens: result.inputTokens ?? 0, outputTokens: result.outputTokens ?? 0, tokensComplete: measured,
+      model: result.model ?? model ?? options.model ?? "provider default", spentUsd: cost ?? null,
+      threads: { total: 1, unmeasured: cost === undefined ? 1 : 0 },
+      batches: { total: 1, reviewed: complete ? 1 : 0 },
+    },
     ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
     ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
     summary: prDiff && !result.error && !stopped
@@ -100,5 +119,5 @@ export async function tryPiSourceReview(input: {
       db.completeScan(threadId, { source: "pi-committed-review", folder: resolved.roots.at(-1) ?? resolved.folder, customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [] } });
     });
   } finally { db.close(); }
-  return { review: { outcome, merged, report }, prePass };
+  return { review: { outcome, merged, report }, prePass, interruptExitCode };
 }

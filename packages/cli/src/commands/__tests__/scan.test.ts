@@ -110,6 +110,22 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
+  it("retains an unknown-cost single Pi scan if inference fails after dispatch", async () => {
+    const { dir, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.05)).toBe(true);
+      expect(beforeDispatch?.(0.05)).toBe(false);
+      throw new Error("Response lost");
+    });
+    await runScan(dir, options({ dbPath, prepass: "off" }), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "failed", costUsd: null, costKnown: false, sourceReview: { runner: "pi", reviewed: 0 } });
+    expect(retainedScanSnapshot(report.threadId, dbPath)).toMatchObject({ scanStatus: "failed" });
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
   it("retains custom-rule provenance for a bounded Pi finding", async () => {
     const { dir, dbPath } = committed();
     const rules = join(folder(), "rules.yml");
