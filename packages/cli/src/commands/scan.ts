@@ -23,7 +23,7 @@ import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
-import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
+import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
@@ -55,6 +55,7 @@ import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
+import { concurrencyText } from "../scan-eta.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
 import { checkMatchers, inventoryOptions, matcherFlags, scanScope } from "../inventory-options.js";
 import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
@@ -633,7 +634,7 @@ async function printPlan(resolved: ResolvedTarget, options: ScanOptions, deps: S
   const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
   checkMatchers(resolved.folder, options, deps.err);
   const inventory = buildInventory(resolved.folder, inventoryOptions(scope, matcherFlags(options)));
-  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)), triageMin: triageMin(options) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
+  const plan = planScan(inventory, { folder: resolved.label, shardOf: moduleShardOf(resolved.folder), ownersOf: ownersOfFile(options.codeowners), batchSize: Number(options.batchSize ?? DEFAULT_BATCH_SIZE), batchesMode: options.batches ?? "auto", budgetUsd: Number(options.budget), ...(options.concurrency !== undefined ? { concurrency: options.concurrency } : {}), ...(options.triage !== undefined ? { triageBudgetUsd: triageBudget(options, Number(options.budget)), triageMin: triageMin(options) } : {}), ...(tier ? { tier: tierInfo(tier) } : {}), ...(options.minCoverage !== undefined ? { minCoverage: parseMinCoverage(options.minCoverage)! } : {}) });
   deps.out(planOutput(plan, inventory, options.format === "json"));
 }
 
@@ -665,7 +666,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   // Batch numbers are the scan's own (batch 18 of 58 in every run); run-relative counts are labelled as this run's.
   const scanTotal = new Set(ledger.units(scan.id).map(unit => unit.batch)).size;
   const batchRuns = new Map<number, { attempts: number; durationMs: number; costUsd: number | null; threadIds: string[] }>();
-  deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : setup.rescanOf ? `scan ${scan.id} (rescan of ${setup.rescanOf})` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run in this run${scanTotal !== count ? ` (of ${scanTotal} in the scan)` : ""}; whole-scan time limit ${ctx.timeoutSeconds}s${ctx.timeoutExplicit ? " (--timeout)" : " (worked out from the batches; --timeout sets it exactly)"}` : "nothing is pending"}`);
+  const concurrency = batchConcurrency(options.concurrency, count);
+  deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : setup.rescanOf ? `scan ${scan.id} (rescan of ${setup.rescanOf})` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run in this run${scanTotal !== count ? ` (of ${scanTotal} in the scan)` : ""}; whole-scan time limit ${ctx.timeoutSeconds}s${ctx.timeoutExplicit ? " (--timeout)" : " (worked out from the batches; --timeout sets it exactly)"}; ${concurrencyText(concurrency, count)}` : "nothing is pending"}`);
 
   const runOneBatch = async (passCtx: PassContext, batch: Batch, totalBatches: number, batchBudget: number): Promise<BatchOutcome> => {
     // Hits of the pattern scanners that sit in this batch's files are its leads; the others belong to other batches.
@@ -693,7 +695,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const serveWarning = serveFlagWarnings(workerMode, options);
   if (serveWarning) deps.err(serveWarning);
   let run = await runBatchesOrServe(workerMode, {
-    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, ...retryInput(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
+    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: concurrency.value, total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, ...retryInput(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
     run: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget),
   }, { ...(scan.gitHead !== undefined ? { gitHead: scan.gitHead } : {}), batchTimeoutSeconds: Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS) });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
@@ -709,7 +711,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   if (fallback && remainingBudget >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
     const ownersOf = ownersOfFile(options.codeowners);
     const fallbackCtx: PassContext = { ...ctx, options: { ...options, model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) } };
-    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
+    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: concurrency.value, ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
     if (result) {
       refusedRerun = result.refusedRerun;
       refusedBatches = result.refusedBatches;
@@ -1151,7 +1153,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--coverage-rounds <n>", `After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to ${MAX_COVERAGE_ROUNDS}; 0 turns it off). Each round counts against --budget`, String(DEFAULT_COVERAGE_ROUNDS))
     .option("--batch-ceiling <usd>", "The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency)")
     .option("--batch-timeout <seconds>", `Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan`, String(DEFAULT_BATCH_TIMEOUT_SECONDS))
-    .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). With --target-url: Nuclei templates that run at once (1 to 25, default 5)`, "1")
+    .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). Default: ${AUTO_BATCH_CONCURRENCY} for a scan of more than ${AUTO_CONCURRENCY_MIN_BATCHES} batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5)`)
     .option("--serve-ledger", "Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database")
     .option("--workers <n>", `In-process claim workers (1 to ${BATCH_CONCURRENCY_CEILING}); implies --serve-ledger. Default without the flag: runBatches`)
     .option("--resume <scan>", "Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force")

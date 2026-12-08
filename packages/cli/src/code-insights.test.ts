@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { buildCodeInsights, planRequests, postCodeInsights, readInsightFindings, type FetchLike, type InsightFinding } from "./code-insights.js";
-import { runBitbucketUpload, type UploadDeps } from "./commands/findings-upload.js";
+import { buildCodeInsights, planRequests, postCodeInsights, readInsightFindings, readScanState, scanCompletion, type FetchLike, type InsightFinding } from "./code-insights.js";
+import { runBitbucketUpload, runUpload, type UploadDeps } from "./commands/findings-upload.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/code-insights/${name}`, import.meta.url), "utf8");
 const SHA = "a".repeat(40);
@@ -108,6 +108,77 @@ describe("Code Insights payloads", () => {
   it("reads SARIF too", () => {
     const sarif = JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "x", rules: [{ id: "r1", properties: { tags: ["external/cwe/cwe-79"] } }] } }, results: [{ ruleId: "r1", level: "error", message: { text: "bad" }, locations: [{ physicalLocation: { artifactLocation: { uri: "src/a.js" }, region: { startLine: 3 } } }] }] }] });
     expect(readInsightFindings(sarif)).toMatchObject([{ ruleId: "r1", severity: "high", path: "src/a.js", line: 3, cwe: "CWE-79" }]);
+  });
+});
+
+describe("Code Insights for a scan that did not complete", () => {
+  // The shape `0 scan --format json` writes when the model call fails (for example a model id the provider does not know).
+  const failedScan = JSON.stringify({ schemaVersion: 1, target: "app", status: "failed", failure: { cause: "provider_error", message: "Provider answered 404:\n model `nope` not found" }, error: "Provider answered 404", unlocatedFindings: 0, counts: { total: 0 }, findings: [] });
+  const report = (text: string, platform: "bitbucket-cloud" | "bitbucket-dc") => {
+    const scan = readScanState(text);
+    return buildCodeInsights(readInsightFindings(text), platform, scan ? { scan } : {}).report as { result: string; details: string };
+  };
+
+  it("reads the status and the failure message from scan JSON, preferring failure.message over error", () => {
+    expect(readScanState(failedScan)).toEqual({ status: "failed", message: "Provider answered 404: model `nope` not found" });
+    expect(readScanState(JSON.stringify({ status: "failed", error: "boom", findings: [] }))).toEqual({ status: "failed", message: "boom" });
+    expect(readScanState(JSON.stringify({ findings: [] }))).toBeUndefined();
+    expect(readScanState(fixture("scan.json"))).toEqual({ status: "complete" });
+    expect(readScanState("not json")).toBeUndefined();
+  });
+
+  it("publishes FAILED with the reason, never PASSED with 'No findings.', on Cloud and Data Center", () => {
+    expect(report(failedScan, "bitbucket-cloud")).toMatchObject({ result: "FAILED", details: "Scan failed: Provider answered 404: model `nope` not found. The scan did not complete, so this report cannot show that the change is safe. Before it stopped: No findings." });
+    expect(report(failedScan, "bitbucket-dc")).toMatchObject({ result: "FAIL" });
+    expect(report(failedScan, "bitbucket-dc").details).toMatch(/^Scan failed: Provider answered 404/);
+    const interrupted = JSON.stringify({ status: "interrupted", findings: [] });
+    expect(report(interrupted, "bitbucket-cloud")).toMatchObject({ result: "FAILED", details: expect.stringMatching(/^Scan interrupted\. The scan did not complete/) });
+  });
+
+  it("fails a scan that stopped early, whatever the reason, and keeps the findings it did report", () => {
+    for (const status of ["partial", "budget_exhausted", "timed_out", "ceiling_stop", "some_future_stop"]) {
+      const text = JSON.stringify({ status, findings: [] });
+      expect(scanCompletion(readScanState(text))).toBe("incomplete");
+      expect(report(text, "bitbucket-cloud")).toMatchObject({ result: "FAILED", details: expect.stringContaining(`Scan incomplete (${status}). Not everything was reviewed`) });
+      expect(report(text, "bitbucket-dc").result).toBe("FAIL");
+    }
+    const withFinding = JSON.stringify({ status: "budget_exhausted", findings: [{ category: "xss", severity: "low", title: "t", description: "d", status: "discovered", location: { path: "a.py", startLine: 1 } }] });
+    const payload = buildCodeInsights(readInsightFindings(withFinding), "bitbucket-cloud", { scan: readScanState(withFinding)! });
+    expect(payload).toMatchObject({ total: 1, emitted: 1, scan: { status: "budget_exhausted", completion: "incomplete" } });
+    expect(String(payload.report["details"])).toContain("Before it stopped: 1 finding");
+  });
+
+  it("passes a completed or pre-pass-only scan with no findings, and a tier skip says nothing was scanned", () => {
+    for (const status of ["complete", "prepass_only"]) expect(report(JSON.stringify({ status, findings: [] }), "bitbucket-cloud")).toEqual(expect.objectContaining({ result: "PASSED", details: "No findings." }));
+    expect(report(JSON.stringify({ status: "skipped", failure: { message: "docs only" }, findings: [] }), "bitbucket-dc")).toMatchObject({ result: "PASS", details: "Scan skipped: docs only: nothing was scanned. No findings." });
+  });
+
+  it("reads 0's SARIF too: the run status, the failure, and an invocation that did not succeed", () => {
+    const sarif = (run: Record<string, unknown>) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0" } }, results: [], ...run }] });
+    const failed = sarif({ invocations: [{ executionSuccessful: false }], properties: { status: "failed", failure: { cause: "provider_error", message: "model 404" } } });
+    expect(readScanState(failed)).toEqual({ status: "failed", message: "model 404" });
+    expect(report(failed, "bitbucket-cloud").result).toBe("FAILED");
+    expect(readScanState(sarif({ invocations: [{ executionSuccessful: false, toolExecutionNotifications: [{ message: { text: "crashed" } }] }] }))).toEqual({ status: "failed", message: "crashed" });
+    expect(readScanState(sarif({ invocations: [{ executionSuccessful: false }], properties: { status: "complete" } }))).toEqual({ status: "failed" });
+    // SARIF from another tool that ran fine says nothing, and passes as before.
+    expect(readScanState(sarif({ invocations: [{ executionSuccessful: true }] }))).toBeUndefined();
+  });
+
+  it("findings upload --to bitbucket-* publishes the failed report and says why on stderr", async () => {
+    const bodies: string[] = [];
+    const err = vi.fn();
+    const value: UploadDeps = { out: vi.fn(), err, sleep: async () => {}, readText: () => failedScan, gh: async () => "", git: async () => `${SHA}\n`, env: { BITBUCKET_TOKEN: "tok", BITBUCKET_WORKSPACE: "acme", BITBUCKET_REPO_SLUG: "app", BITBUCKET_COMMIT: SHA }, fetch: async (_url, init) => { bodies.push(init.body); return { ok: true, status: 200, text: async () => "" }; } };
+    await expect(runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).resolves.toMatchObject({ published: true, total: 0, scanStatus: "failed" });
+    expect(JSON.parse(bodies[0]!)).toMatchObject({ result: "FAILED", details: expect.stringMatching(/^Scan failed: /) });
+    expect(err.mock.calls.flat().join("\n")).toContain("did not complete (status failed");
+  });
+
+  it("findings upload --to github refuses the SARIF of a failed scan instead of closing alerts", async () => {
+    const gh = vi.fn(async () => "");
+    const sarif = JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0" } }, results: [], invocations: [{ executionSuccessful: false }], properties: { status: "failed", failure: { message: "model 404" } } }] });
+    const value: UploadDeps = { out: vi.fn(), err: vi.fn(), sleep: async () => {}, readText: () => sarif, gh, git: async () => `${SHA}\n` };
+    await expect(runUpload("scan.sarif", { wait: false, repo: "acme/app", commit: SHA, ref: "refs/heads/main" }, value)).rejects.toThrow("did not complete (status failed: model 404), so it was not uploaded");
+    expect(gh).not.toHaveBeenCalled();
   });
 });
 

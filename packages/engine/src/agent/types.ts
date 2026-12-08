@@ -341,11 +341,10 @@ export interface ToolContext {
   /**
    * Typed loot / foothold ledger (0#567). When set, `finding`
    * harvests reusable artifacts (credentials, tokens, cookies, hashes,
-   * endpoints, paths) from the finding's evidence into it, and the `use_loot`
-   * tool reads from it so the agent can replay a captured artifact in a
-   * follow-up request to chain to higher impact. The agent loop also harvests
-   * from evidence-bearing tool results and re-injects a compact "known
-   * footholds" block each turn. Created only when `features.lootLedger` is on;
+   * endpoints, paths) from the finding's evidence into it. The agent loop also
+   * harvests from evidence-bearing tool results; the ledger is persisted to the
+   * trust graph at the end of the run and is not re-injected into the
+   * conversation. Created only when `features.lootLedger` is on;
    * undefined otherwise so the default scan path is unchanged.
    */
   loot?: LootLedger;
