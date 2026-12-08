@@ -10,7 +10,7 @@ import { MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
 import { mergePasses, scanExitCode, type ScanOutcome } from "../scan-report.js";
 import { trapInterrupts } from "../scan-interrupt.js";
 import { scanTimeout } from "../scan-timeout.js";
-import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
+import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote-batch-run.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
@@ -31,21 +31,19 @@ function assertSupported(options: ScanOptions): void {
   const settings = loadSettings();
   if (options.prepassTimeout !== undefined || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff)
         || (options.skill === "policy-check" && (options.policy?.length || options.orgPolicy?.length)))
-      || (options.batches !== undefined && options.batches !== "auto")
-      || (options.batchSize !== undefined && Number(options.batchSize) !== DEFAULT_BATCH_SIZE)
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
       || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
       || options.businessContext || options.repository
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
-      || options.resume || options.rescan || options.serveLedger || options.workers || options.triage || options.triageBudget !== undefined
+      || options.rescan || options.serveLedger || options.workers || options.triage || options.triageBudget !== undefined
       || options.coverageRounds !== undefined || options.retries !== undefined || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
     throw new UsageError("A remote-only checkout currently supports a single bounded source review. This request needs a checkout on the CLI machine to apply its scan settings.");
   }
 }
 
 export async function scanRemoteWorkspace(
-  target: string, options: ScanOptions, deps: ScanDeps, model: { model?: string }, writeReport: ReportWriter,
+  target: string, options: ScanOptions, deps: ScanDeps, model: { model?: string }, writeReport: ReportWriter, batchRunner: RemoteBatchRunner,
 ): Promise<void> {
   assertSupported(options);
   if (options.diff && options.onlyFiles !== undefined) throw new UsageError("--only-files and --diff both limit the scan to some files; use one.");
@@ -81,6 +79,7 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
+    if (await runRemoteWorkspaceBatches({ target, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
     const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { remoteWorkspace: { diff, paths, prepass, repositoryContext }, context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });

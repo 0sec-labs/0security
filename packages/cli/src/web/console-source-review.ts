@@ -28,6 +28,7 @@ const requestSchema = z.object({
   head: revision.optional(),
   base: revision.optional(),
   remoteWorkspace: z.literal(true).optional(),
+  remoteBatch: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
   context: boundedContextSchema.optional(),
   repositoryContext: z.enum(["threat-model", "with-overview"]).optional(),
@@ -41,6 +42,7 @@ const requestSchema = z.object({
   paths: pathList.optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
+  .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace && !input.base), "Remote batch requires an exact source selection")
   .refine(input => !(input.remoteDiff || input.remotePrepass || input.remoteFiles || input.repositoryContext) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
   .refine(input => !input.policies || !(input.base || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
@@ -57,6 +59,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
+  if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, paths: [...request.paths!].sort() })).digest("hex");
   if (request.remoteFiles) {
     return createHash("sha256").update(JSON.stringify({ files: [...request.remoteFiles].sort(), prepass: Boolean(request.remotePrepass) })).digest("hex");
   }
@@ -99,6 +102,15 @@ function assertReviewWorkspace(workspace: string, root: string | undefined): voi
   throw new ConsoleGatewayError("The scan workspace is outside the engine's configured review workspace.", 403);
 }
 
+export function assertRemoteReviewPolicy(workspacePath: string, options: ReviewAdmission): void {
+  if (!options.sourceReviewWorkspace) throw new ConsoleGatewayError("Remote-only review requires an engine configured with --engine-workspace.", 403);
+  assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
+  const settings = loadSettings(options.homeDir, workspacePath);
+  if (centralPolicyRequested(process.env) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
+    throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
+  }
+}
+
 export async function prepareConsoleSourceReview(
   managed: ManagedSession,
   input: unknown,
@@ -139,12 +151,8 @@ export async function prepareConsoleSourceReview(
   }
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
+  if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options);
   if (remoteWorkspace) {
-    if (!options.sourceReviewWorkspace) throw new ConsoleGatewayError("Remote-only review requires an engine configured with --engine-workspace.", 403);
-    const settings = loadSettings(options.homeDir, workspacePath);
-    if (centralPolicyRequested(process.env) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
-      throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
-    }
     if (!remoteDiff && !remoteFiles && shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
       throw new ConsoleGatewayError("This remote-only workspace requires batched review.", 403);
     }

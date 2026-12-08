@@ -1,6 +1,7 @@
 import type { PolicyEntry, SteeringFile } from "@0/engine/shared";
 import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
+import { REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
@@ -19,7 +20,7 @@ export const REMOTE_PREPASS_CAPABILITY = "source-review-remote-prepass-v1";
 const REMOTE_FILES_CAPABILITY = "source-review-remote-files-v1";
 type RemoteDiff = { ref: string; pr: boolean };
 interface RemoteWorkspaceSelection { diff?: RemoteDiff; paths?: readonly string[]; prepass?: boolean; repositoryContext?: RepositoryContextMode }
-interface SourceRequestOptions { selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
+interface SourceRequestOptions { onDefinitiveIneligible?: () => void; remoteBatch?: boolean; selection?: SourceSelection; remoteWorkspace?: RemoteWorkspaceSelection; context?: readonly SteeringFile[]; policies?: readonly PolicyEntry[] }
 
 export function remoteWorkspaceCapability(selection: RemoteWorkspaceSelection): string {
   if (selection.diff) return REMOTE_DIFF_CAPABILITY;
@@ -78,9 +79,9 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { selection, remoteWorkspace, context, policies }: SourceRequestOptions = {},
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, { selection, remoteWorkspace, context, policies, remoteBatch, onDefinitiveIneligible }: SourceRequestOptions = {},
 ): Promise<PassResult | undefined> {
-  if (!await client.supportsCapability?.(remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
+  if (!await client.supportsCapability?.(remoteBatch ? REMOTE_BATCH_CAPABILITY : remoteWorkspace ? remoteWorkspaceCapability(remoteWorkspace) : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   if (context?.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) return;
   if (policies?.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) return;
   if (remoteWorkspace?.repositoryContext && !await client.supportsCapability?.(REPOSITORY_CONTEXT_CAPABILITY)) return;
@@ -97,7 +98,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteBatch ? { remoteBatch: true } : {}), ...(context?.length ? { context } : {}), ...(policies?.length ? { policies } : {}), ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.paths ? { remoteFiles: remoteWorkspace.paths } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}), ...(remoteWorkspace.repositoryContext ? { repositoryContext: remoteWorkspace.repositoryContext } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -112,7 +113,7 @@ export async function tryAttachedSourceReview(
     };
   }
   let state = await request("start");
-  if (state?.state === "ineligible") return;
+  if (state?.state === "ineligible") { onDefinitiveIneligible?.(); return; }
   if (state?.state === "empty" && remoteWorkspace?.diff && state.head && state.base) {
     return {
       threadId: "none",

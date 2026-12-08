@@ -35,7 +35,7 @@ import { printCoverage, printPlan } from "./scan-planning-output.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
 import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
-import { resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
+import { attachedResumeArgs, resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
 import { loadContextFor } from "../business-context-load.js";
 import { applyBusinessContext } from "../scan-report.js";
@@ -56,7 +56,7 @@ import { runPiSourceScan } from "./scan-pi-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, pinnedBatchRunner } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
-import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { tryPiSourceReview } from "./scan-pi-flow.js";
+import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
@@ -368,7 +368,7 @@ export async function connect(options: ConsoleTransportOptions, deps: Pick<ScanD
   throw new Error("Could not start a console within 30s. Start one with `0security --headless` and run the scan again.");
 }
 
-export interface PassContext { sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
+export interface PassContext { remoteOnly?: boolean; sourceHead?: string; /** Frameworks detected once per scan, for the prompt. */ frameworks?: DetectedFramework[]; /** The source files a thread is expected to open (empty: no check). */ scopeFiles: readonly string[]; prePass?: PrePassLeads; scope?: string[]; known?: KnownItem[]; extras: Partial<ScanOutcome>; steering: Steering; openClient: () => Promise<ConsoleClient>; pinnedBatch?: boolean; deps: ScanDeps; resolved: ResolvedTarget; options: ScanOptions; total: number; budget: number; deadline: number; timeoutSeconds: number; timeoutExplicit: boolean; interrupt?: Interrupt }
 /** Never estimate missing usage as zero. Repeated coverage rounds share cumulative thread usage. */
 function measuredTokens(results: readonly PassResult[]): number | undefined {
   if (!results.length) return undefined;
@@ -636,7 +636,7 @@ async function writeEvaluationSheet(outcome: ScanOutcome, merged: ReturnType<typ
  * The batched flow: one thread per batch of units, a ledger row per unit, and a report that says how much was reviewed.
  * A unit is reviewed only when its batch's thread finished normally; everything else stays pending with the reason.
  */
-async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set<string> | undefined, startedAt: string, budget: number): Promise<string[]> {
+async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, before: Set<string> | undefined, startedAt: string, budget: number): Promise<string[]> {
   const { deps, resolved, options } = ctx;
   const pinnedBatches = ctx.pinnedBatch ? pinnedBatchRunner(setup, scanModelField, scanModelLabel) : undefined;
   const { ledger, scan } = setup;
@@ -718,7 +718,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const unresolvedRuns = new Set(run.outcomes.filter(item => item.outcome.durable === "pending").map(item => item.outcome.threadId));
   const reservedSourceSpend = unresolvedRuns.size > 0;
   const reservedUsd = reservedSourceSpend ? ledger.activeLeases(scan.id).filter(lease => unresolvedRuns.has(lease.pinnedRunId)).reduce((sum, lease) => sum + lease.budgetShareUsd, 0) : 0;
-  const hint: ResumeHint | undefined = reservedSourceSpend ? undefined : resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } });
+  const hint: ResumeHint | undefined = reservedSourceSpend ? undefined : resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } }, attachedResumeArgs(options));
   const unitResults = ledger.unitResults(scan.id).map(row => ({
     unitId: row.unitId, attempt: row.attempt, outcome: row.outcome, model: row.model, settingsHash: row.settingsHash, findingIds: row.findingIds,
     ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}), ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}),
@@ -778,7 +778,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
   const status = stopStatusOf({ complete: summary.complete, interrupted: run.interrupted, budgetHit: run.budgetHit, tooSmall: run.tooSmall !== undefined, timedOut: run.timedOut, ceilingBatches: run.ceilingHits, failures });
   try { ledger.setStatus(scan.id, status); } catch { /* the ledger status is a label; the report already carries it */ }
   // Last line of the run, printed once the console is gone: what happened and the exact next command.
-  if (run.interrupted) return [interruptLine({ reviewed: summaryBatches.reviewed, total: summaryBatches.total, spentUsd: run.spentUsd, budgetUsd: budget, command: resumeCommand(resolved.label, scan.id) })];
+  if (run.interrupted) return [interruptLine({ reviewed: summaryBatches.reviewed, total: summaryBatches.total, spentUsd: run.spentUsd, budgetUsd: budget, command: resumeCommand(resolved.label, scan.id, attachedResumeArgs(options)) })];
   return hint ? [hint.command] : [];
 }
 
@@ -924,7 +924,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Opt in to the executed PoC: the flag or the setting becomes ZERO_POC_IMAGE, which the console this scan starts inherits.
     const pocImage = applyPocImage(options.pocImage, loadSettings().executedPocImage);
     if (pocImage) deps.err("Executed PoC is on: high and critical findings get their proof of concept run in a container with the network off.");
-    const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport); return; }
+    const remoteWorkspace = !GIT_TARGET.test(target?.trim() ?? "") && remoteWorkspacePath(target, options); if (remoteWorkspace) { await scanRemoteWorkspace(remoteWorkspace, options, deps, scanModelField(options), writeReport, runBatchedScan); return; }
     resolved = await resolveScanTarget(target?.trim() ? target : ".", deps);
     // The operator's tier map decides budget, batches and skill unless a flag was typed, and may skip the scan.
     let tier: ResolvedTier | undefined;

@@ -8,6 +8,7 @@ import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@
 import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
+import { planConsoleSourceBatches } from "./console-source-batch-plan.js";
 import { ConsoleGateway } from "./console-gateway.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
@@ -140,6 +141,24 @@ describe("durable server-owned bounded source review", () => {
     const ledger = new CoverageLedger(host.options.dbPath);
     try { expect(ledger.getScan(attachedPinnedSourceScanId(managed.id))).toBeUndefined(); }
     finally { ledger.close(); }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("returns an engine-owned plan for the clean commit without making a provider request", async () => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    for (let index = 0; index < 3; index++) {
+      writeFileSync(join(workspacePath, `route-${index}.ts`), `app.get('/state-${index}', (_req, res) => res.send('ready'));\n`);
+    }
+    git("add", ".");
+    git("commit", "-m", "entry points for remote batch plan");
+    const head = git("rev-parse", "HEAD");
+    const request = { version: 1, mode: "on", batchSize: 1 };
+    await expect(planConsoleSourceBatches(managed, request, {})).rejects.toMatchObject({ statusCode: 403 });
+    const plan = await planConsoleSourceBatches(managed, request, { sourceReviewWorkspace: workspacePath });
+    expect(plan).toMatchObject({ mode: "batched", head });
+    if (plan.mode !== "batched") throw new Error("Expected a batch plan");
+    expect(plan.batches.length).toBeGreaterThan(1);
+    expect(JSON.stringify(plan)).not.toMatch(/retentionDays|fixture-account-key/);
     expect(fetch).not.toHaveBeenCalled();
   });
 

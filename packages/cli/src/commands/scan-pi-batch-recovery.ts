@@ -48,7 +48,8 @@ export async function recoverAttachedBatchReceipts(
       if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) break;
       const units = lease.unitIds.map(id => byId.get(id)).filter(unit => unit !== undefined);
       if (units.length !== lease.unitIds.length) continue;
-      const [batch] = pendingBatches(units, { shardOf: moduleShardOf(scan.folder), ...(ownersOf ? { ownersOf } : {}) });
+      const [batch] = pendingBatches(units, scan.attachedSelectionKey?.startsWith("remote-batches:")
+        ? {} : { shardOf: moduleShardOf(scan.folder), ...(ownersOf ? { ownersOf } : {}) });
       if (!batch || batch.index !== lease.batch) continue;
       const findings = reviewed ? report.findings : [];
       const costUsd = status.usage.costUsd;

@@ -1,7 +1,7 @@
 import type { Batch } from "@0/engine";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { DEFAULT_BATCH_TIMEOUT_SECONDS, LedgerCoordinator, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
-import type { BatchedSetup } from "../scan-batched.js";
+import type { BatchExecutionSetup } from "./scan-remote-batch-run.js";
 import type { BatchOutcome } from "../scan-batches.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
@@ -35,14 +35,16 @@ export interface PinnedBatchRun {
 
 /** The worker reserves only after runtime/pricing preflight, immediately before inference. */
 export async function runPinnedSourceBatch(input: {
-  setup: BatchedSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
+  setup: BatchExecutionSetup; batch: Batch; budget: number; files: string[]; options: ScanOptions;
   model?: string; modelLabel: string; reportTarget: string; roots: readonly string[]; deadline: number; batchTimeoutSeconds: number;
-  interrupt?: Interrupt; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
+  interrupt?: Interrupt; remoteOnly?: boolean; deps: Pick<ScanDeps, "runPiSourceScan" | "now">;
   canReserve?: () => boolean; onReserved?: () => void;
 }): Promise<PinnedBatchRun | undefined> {
   const { setup, batch, budget, files, options, model, deps } = input;
   if (!deps.runPiSourceScan || !files.length) return;
-  const source = await pinScanSource(setup.scan.folder, files);
+  const source = input.remoteOnly && setup.scan.gitHead
+    ? { head: setup.scan.gitHead, files: files.map(path => ({ path, content: "" })) }
+    : await pinScanSource(setup.scan.folder, files);
   if (!source || source.head !== setup.scan.gitHead || input.canReserve?.() === false) return;
   const startedAt = deps.now().toISOString();
   const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
@@ -124,7 +126,7 @@ export async function runPinnedSourceBatch(input: {
 
 /** Fence the whole invocation: compatibility can run only before the first bounded dispatch. */
 export function pinnedBatchRunner(
-  setup: BatchedSetup, modelField: (options: ScanOptions) => { model?: string }, modelLabel: (options: ScanOptions) => string,
+  setup: BatchExecutionSetup, modelField: (options: ScanOptions) => { model?: string }, modelLabel: (options: ScanOptions) => string,
 ) {
   let dispatched = false;
   let ordinaryStarted = false;
@@ -148,7 +150,7 @@ export function pinnedBatchRunner(
           pinned = await runPinnedSourceBatch({
             setup, batch, budget, files, options: ctx.options, model: modelField(ctx.options).model,
             modelLabel: modelLabel(ctx.options), reportTarget: ctx.resolved.reportTarget, roots: ctx.resolved.roots, deadline: ctx.deadline,
-            batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt,
+            batchTimeoutSeconds: Number(ctx.options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS), interrupt: ctx.interrupt, remoteOnly: ctx.remoteOnly,
             deps: ctx.options.computer || ctx.options.engineUrl ? { ...ctx.deps, runPiSourceScan: attachedBatchInference(ctx) } : ctx.deps,
             canReserve: () => !unresolved && !ordinaryStarted,
             onReserved: () => { dispatched = true; ready(); },
@@ -171,7 +173,7 @@ export function pinnedBatchRunner(
       // An ineligible worker must not downgrade while another has yet to reserve or decline.
       while (!dispatched && checking.size) await Promise.all([...checking]);
       if (ordinaryStarted) return;
-      if (dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
+      if (ctx.remoteOnly || dispatched || setup.resumed || !setup.ledger.disableUnusedPinnedSource(setup.scan.id)) {
         return blocked("The pending batch is ineligible for bounded source review and its scan has durable execution state.");
       }
       ordinaryStarted = true;

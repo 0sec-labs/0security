@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
@@ -15,7 +16,7 @@ const preflight = z.object({ preflight: z.object({
 export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan {
   return async ({ source, model, provider, budget, timeoutMs, signal, beforeDispatch }) => {
     const client = await ctx.openClient();
-    if (!await client.supportsCapability?.("source-review-v1")) return;
+    if (!await client.supportsCapability?.(ctx.remoteOnly ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
     const deadline = Math.min(ctx.deadline, Date.now() + timeoutMs);
     if (signal?.aborted || Date.now() >= deadline) return;
     const timeout = AbortSignal.timeout(Math.min(30_000, Math.max(1, deadline - Date.now())));
@@ -30,7 +31,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     let verdict: z.infer<typeof preflight>;
     try {
       await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
-      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection }, admissionSignal));
+      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...(ctx.remoteOnly ? { remoteBatch: true } : {}) }, admissionSignal));
     } catch (error) {
       return refused(error instanceof ConsoleRequestError && error.status === 403
         ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
@@ -45,7 +46,11 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
       return { ...refused("The batch could not reserve budget before remote dispatch."), budgetExhausted: !signal?.aborted && Date.now() < deadline, timedOut: Date.now() >= deadline };
     }
 
-    const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, budget, { selection });
+    let declined = false;
+    const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, budget, {
+      selection, remoteBatch: ctx.remoteOnly, onDefinitiveIneligible: () => { declined = true; },
+    });
+    if (declined) return refused("The engine declined the pinned batch before inference.");
     if (!remote || remote.costUsd === undefined) {
       return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
         error: `The attached batch in session ${id} has no settled receipt.` };

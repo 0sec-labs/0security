@@ -39,6 +39,16 @@ const worktreeStatus = async (run: ReturnType<typeof pinnedGit>["run"]): Promise
 const changedSources = async (run: ReturnType<typeof pinnedGit>["run"], base: string, head: string): Promise<string[]> =>
   decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0").filter(Boolean);
 
+/** Read the exact head only while a repository root is clean. */
+export async function cleanPinnedHead(folder: string): Promise<string | undefined> {
+  try {
+    const { run, resolve } = pinnedGit(folder);
+    if (decode(await run("rev-parse", "--show-prefix")).trim() || await worktreeStatus(run)) return;
+    const head = await resolve("HEAD");
+    return SHA.test(head) ? head : undefined;
+  } catch { return undefined; }
+}
+
 /** Resolve the engine's ref and changed source paths before capturing either commit. */
 export async function resolvePinnedSourceDiff(folder: string, ref: string): Promise<{ head: string; base: string; paths: string[] } | undefined> {
   try {

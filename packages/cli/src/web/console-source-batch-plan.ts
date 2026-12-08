@@ -1,0 +1,40 @@
+import { realpathSync } from "node:fs";
+import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
+import { moduleShardOf, shouldBatch } from "../scan-batched.js";
+import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
+import { reviewScopeFiles } from "../scan-review.js";
+import { remoteBatchPlan, remoteBatchPlanInput } from "../remote-batch-plan.js";
+import { consoleExecutionProfile } from "../console-execution.js";
+import { assertRemoteReviewPolicy } from "./console-source-review.js";
+import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
+
+export async function planConsoleSourceBatches(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions) {
+  const parsed = remoteBatchPlanInput.safeParse(input);
+  if (!parsed.success) throw new ConsoleGatewayError("Invalid remote batch plan request.", 400);
+  const { workspacePath, executionEpoch } = managed;
+  const ready = () => managed.status === "ready" && managed.execution.workspacePath === workspacePath
+    && managed.executionEpoch === executionEpoch && managed.execution.backend === "local"
+    && managed.execution.status === "ready" && !managed.turn && !managed.configuration && !managed.pendingConfiguration;
+  if (!workspacePath || !ready() || consoleExecutionProfile(options.homeDir) !== "local") {
+    throw new ConsoleGatewayError("The engine workspace is not ready for a remote batch plan.", 409);
+  }
+  assertRemoteReviewPolicy(workspacePath, options);
+  if (realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine workspace changed.", 409);
+  const head = await cleanPinnedHead(workspacePath);
+  if (!head) throw new ConsoleGatewayError("A remote batch plan requires a clean Git checkout.", 409);
+  const inventory = buildInventory(workspacePath);
+  const batchSize = parsed.data.batchSize;
+  if (parsed.data.mode === "auto" && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
+  const batches = planBatches(inventory.units, batchSize, { shardOf: moduleShardOf(workspacePath) });
+  const reviewable = new Set(reviewScopeFiles(workspacePath));
+  if (!batches.length || batches.some(batch => {
+    const files = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
+    return files.size > MAX_PINNED_SOURCE_FILES || [...files].some(path => !reviewable.has(path));
+  })) throw new ConsoleGatewayError("The engine could not create a complete bounded plan for these source files.", 409);
+  if (head !== await cleanPinnedHead(workspacePath) || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
+    throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
+  }
+  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, summary: inventorySummaryText(inventory.summary), batches });
+  if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
+  return plan.data;
+}

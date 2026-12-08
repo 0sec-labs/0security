@@ -237,7 +237,9 @@ export async function handleWebConsoleApiRequest(
     if (parts[0] !== "sessions" || !parts[1]) return false;
     const id = parts[1];
     const action = parts[2];
-    if (action === "source-review" && parts[3] === "preflight" && parts.length === 4 && method === "POST") {
+    if (action === "source-review" && parts[3] === "batch-plan" && parts.length === 4 && method === "POST") {
+      json(res, 200, { plan: await gateway.planSourceReviewBatches(id, input) });
+    } else if (action === "source-review" && parts[3] === "preflight" && parts.length === 4 && method === "POST") {
       const abort = new AbortController();
       const onClose = () => abort.abort();
       res.once("close", onClose);

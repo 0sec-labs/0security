@@ -256,6 +256,50 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { policyVerdicts: [{ id: "auth", verdict: "pass" }] } });
   });
 
+  it("batches an engine-only checkout without local source reads and retains the plan on resume", async () => {
+    const target = join(folder(), "engine-only");
+    const { head, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = vi.fn(async () => { throw new Error("No local checkout"); });
+    Object.assign(f.client, { attachedEngineId: async () => "remote-plan-engine",
+      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1"].includes(id) });
+    const plan = { mode: "batched", head, summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
+      index, units: [{ id: path, path, kind: "other" }],
+    })) };
+    let sessions = 0;
+    const reports = new Map<string, string>();
+    f.client.request.mockImplementation(async (method, path, body) => {
+      f.requests.push([method, path, body]);
+      if (path === "/api/console/sessions") return { session: { id: `remote-${++sessions}` } };
+      const id = path.split("/")[4]!;
+      if (method === "PATCH" || path.endsWith("/delete")) return { session: { id } };
+      if (path.endsWith("/batch-plan")) return { plan } as never;
+      const selection = body as { head: string; remoteBatch: boolean; paths: string[] };
+      expect(selection).toMatchObject({ head, remoteBatch: true });
+      if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
+      if (path.endsWith("/start")) {
+        const reportId = `0548c530-383d-4c4d-9875-${id.slice(7).padStart(12, "0")}`;
+        reports.set(reportId, selection.paths[0]!);
+        return { sourceReview: { version: 1, state: "complete", sessionId: id, head, files: 1, opened: 1, reportId,
+          usage: { inputTokens: 10, outputTokens: 5, costUsd: 0.01 } } } as never;
+      }
+      throw new Error(`Unexpected request ${method} ${path}`);
+    });
+    f.deps.loadReport = vi.fn(async (_client, id) => {
+      expect(reports.has(id)).toBe(true);
+      return { ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } } as never;
+    });
+    const config = { computer: "attached", dbPath, batchSize: "1", prepass: "off", concurrency: "2" };
+    await runScan(target, options({ ...config, batches: "on" }), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });
+    expect(new Set(reports.values())).toEqual(new Set(["a.ts", "b.ts"]));
+    await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02 });
+    expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(2);
+    expect(f.deps.changedFiles).not.toHaveBeenCalled();
+  });
+
   it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());

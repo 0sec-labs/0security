@@ -1,0 +1,80 @@
+import { z } from "zod";
+import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
+import type { ConsoleClient } from "../console-client.js";
+import { assertLocalEngineAvailable } from "../local-engine.js";
+import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
+import { remoteBatchPlan, REMOTE_BATCH_CAPABILITY } from "../remote-batch-plan.js";
+import { scanTimeout } from "../scan-timeout.js";
+import type { Interrupt } from "../scan-interrupt.js";
+import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
+import type { PassContext, ScanDeps, ScanOptions } from "./scan.js";
+import { UsageError } from "./output.js";
+
+export type BatchExecutionSetup = Omit<BatchedSetup, "inventory">;
+export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, before: undefined, startedAt: string, budget: number) => Promise<string[]>;
+
+export async function runRemoteWorkspaceBatches(input: {
+  target: string; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
+  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string;
+}): Promise<boolean> {
+  const { target, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
+  if (options.batches === "off" && options.resume === undefined) return false;
+  const forced = options.batches === "on" || options.resume !== undefined;
+  const plain = options.skill === "scan" && !options.diff && !options.onlyFiles && !options.context?.length
+    && !options.policy?.length && !options.orgPolicy?.length && !options.repoContext;
+  if (!plain || !await client.supportsCapability?.(REMOTE_BATCH_CAPABILITY)) {
+    if (forced) throw new UsageError("The selected engine or scan settings do not support remote-only batches.");
+    return false;
+  }
+  const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
+  const route = `/api/console/sessions/${sessionId}`;
+  const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, {
+    version: 1, batchSize, mode: forced ? "on" : "auto",
+  }));
+  if (plan.mode === "single") return false;
+  if (options.prepass !== "off") throw new UsageError("Remote-only batches currently require --prepass off.");
+  const engine = await client.attachedEngineId?.();
+  if (!engine) throw new UsageError("The engine did not provide a stable identity for the batch ledger.");
+  const units = plan.batches.flatMap(batch => batch.units.map(unit => ({ ...unit, batch: batch.index })));
+  if (new Set(units.map(unit => unit.id)).size !== units.length
+      || new Set(plan.batches.map(batch => batch.index)).size !== plan.batches.length) {
+    throw new UsageError("The selected engine returned an invalid batch plan.");
+  }
+  assertLocalEngineAvailable(options.dbPath);
+  const budget = Number(options.budget);
+  const ledger = (deps.openLedger ?? (path => new CoverageLedger(path)))(options.dbPath);
+  let tail: string[] = [];
+  try {
+    const key = `remote-batches:${engine}`;
+    const wanted = options.resume?.trim();
+    const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
+      : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
+    if (options.resume !== undefined && (!old || old.folder !== target || old.attachedSelectionKey !== key || old.gitHead !== plan.head || old.executionMode !== "pinned-source")) {
+      throw new UsageError("Resume requires the original engine, workspace, and pinned commit.");
+    }
+    const scan = old ?? ledger.createScan({ folder: target, label: target, gitHead: plan.head,
+      attachedSelectionKey: key, batchSize, budgetUsd: budget, executionMode: "pinned-source" }, units);
+    const timeout = scanTimeout({ timeout: options.timeout, batches: plan.batches.length });
+    const resolved = { folder: target, label: target, reportTarget: `source:${target}`, roots: [target] };
+    const ctx: PassContext = {
+      remoteOnly: true, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined }, extras: {},
+      steering: { context: [], policies: [] }, openClient: async () => client, budget, total: 1,
+      deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, interrupt,
+      scopeFiles: [...new Set(ledger.units(scan.id).flatMap(unit => unit.files ?? [unit.path]))],
+    };
+    if (old) {
+      const coordinator = new LedgerCoordinator(ledger);
+      for (const lease of ledger.activeLeases(scan.id)) if (lease.pinnedRunId) coordinator.reconcilePinnedSource(lease.leaseId);
+      await recoverAttachedBatchReceipts(ctx, { ledger, scan });
+      ledger.releaseClaims(scan.id);
+    }
+    if (interrupt.requested()) return true;
+    await client.request("POST", `${route}/delete`, {}).catch(() => undefined);
+    const batches = old ? pendingBatches(ledger.units(scan.id, "pending")) : plan.batches;
+    tail = await runner(ctx, { ledger, scan, batches, summaryText: plan.summary, resumed: Boolean(old) }, undefined, startedAt, budget);
+    return true;
+  } finally {
+    ledger.close();
+    for (const line of tail) deps.err(line);
+  }
+}

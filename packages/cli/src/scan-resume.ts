@@ -52,9 +52,21 @@ export function shellQuote(value: string): string {
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+export function attachedResumeArgs(options: {
+  computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string;
+}): string {
+  if (!options.computer && !options.engineUrl) return "";
+  const entries = [
+    ["--computer", options.computer], ["--computers-config", options.computersConfig],
+    ["--engine-url", options.engineUrl], ["--engine-token-env", options.engineTokenEnv], ["--db-path", options.dbPath],
+    ["--prepass", options.prepass === "off" ? "off" : undefined],
+  ];
+  return entries.flatMap(([flag, value]) => value ? [` ${flag} ${shellQuote(value)}`] : []).join("");
+}
+
 /** The command that continues scan `scanId` of `folder`. */
-export function resumeCommand(folder: string, scanId: string): string {
-  return `0security scan ${shellQuote(folder)} --resume ${shellQuote(scanId)}`;
+export function resumeCommand(folder: string, scanId: string, args = ""): string {
+  return `0security scan ${shellQuote(folder)} --resume ${shellQuote(scanId)}${args}`;
 }
 
 const usd = (value: number): string => `$${Number(value.toFixed(4))}`;
@@ -80,7 +92,7 @@ export function leftText(summary: CoverageSummary): string {
 }
 
 /** The hint for a scan with units pending; undefined when the review is complete. */
-export function resumeHint(folder: string, summary: CoverageSummary, stop: StopFacts): ResumeHint | undefined {
+export function resumeHint(folder: string, summary: CoverageSummary, stop: StopFacts, args = ""): ResumeHint | undefined {
   if (summary.complete) return undefined;
   const derived = stopStatusOf({ interrupted: stop.interrupted === true, budgetHit: stop.budgetHit, tooSmall: stop.tooSmall !== undefined, timedOut: stop.timedOut, ceilingBatches: stop.ceilingBatches ?? [], failures: stop.failures });
   // Units left with no cause of their own (files the model did not open), or a few failed batches among reviewed ones, are a partial result; "failed" is when every batch failed.
@@ -89,7 +101,7 @@ export function resumeHint(folder: string, summary: CoverageSummary, stop: StopF
   const by = stoppedBy(derived, stop, summary);
   // A ceiling stop would stop at the same ceiling again, so the next command lifts it.
   const raisedCeiling = status === "ceiling_stop" && stop.batchCeilingUsd !== undefined ? Number(Math.min(stop.budgetUsd, stop.batchCeilingUsd * 2).toFixed(4)) : undefined;
-  const command = `${resumeCommand(folder, summary.scanId)}${raisedCeiling !== undefined ? ` --batch-ceiling ${raisedCeiling}` : ""}`;
+  const command = `${resumeCommand(folder, summary.scanId, args)}${raisedCeiling !== undefined ? ` --batch-ceiling ${raisedCeiling}` : ""}`;
   const refusedMore = summary.notReached["refused by the model provider"] ? "\nThe same model refuses these units again: resume with --model <provider/model>, or add --fallback-model <model> (or --rerun-refused with ZERO_LLM_FALLBACK) to re-run the refused batches on it." : "";
   const more = status === "budget_exhausted" ? "\nThe next command gets a budget of its own: --budget is per command, not for the whole scan, so the money left of this one is not carried over. Add --budget <usd> to set it." : status === "ceiling_stop" ? "\nThe command after it lifts the per-batch ceiling (--batch-ceiling <usd>)." : status === "timed_out" ? "\nAdd --timeout <seconds> to allow more time." : refusedMore;
   const remaining = stop.batches ? stop.batches.total - stop.batches.reviewed : 0;
