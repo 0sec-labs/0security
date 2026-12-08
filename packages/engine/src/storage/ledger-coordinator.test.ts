@@ -167,7 +167,9 @@ describe("committed-source reservations", () => {
     try {
       const coordinator = new LedgerCoordinator(second);
       expect(coordinator.expireLeases(scan.id, 10_000)).toEqual([]);
-      expect(() => second.releaseClaims(scan.id)).toThrow(/prevent replay/);
+      expect(() => second.releaseClaims(scan.id)).toThrow(
+        `Scan ${scan.id} has 1 committed-source batch with unresolved usage and $0.333333 reserved. Resume is blocked to prevent replay.`,
+      );
       expect(second.units(scan.id, "claimed").map(unit => unit.unitId)).toEqual(["a", "b"]);
       second.mark(scan.id, ["a", "b"], { status: "pending", reason: "stale scheduler update" });
       expect(second.reviveAsReviewed(scan.id, ["a", "b"], "late-ordinary-result")).toEqual([]);
