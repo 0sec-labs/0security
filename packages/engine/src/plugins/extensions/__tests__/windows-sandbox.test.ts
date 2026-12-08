@@ -170,7 +170,7 @@ describe("windows sandbox backend", () => {
     const b64 = Buffer.from(JSON.stringify(adversarial), "utf8").toString("base64");
     const script = [...WINDOWS_QUOTER_SCRIPT, "$a = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64 + "')))", "[Console]::Out.Write((ConvertTo-Json -Compress @($a | ForEach-Object { Quote-WinArg $_ })))"].join("\n");
     const res = spawnSync(pwsh!, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 30_000 });
-    expect(res.status, detail).toBe(0);
+    expect(res.status, res.stderr).toBe(0);
     const quoted = JSON.parse(res.stdout) as string[];
     expect(parseWinCommandLine(quoted.join(" "))).toEqual(adversarial);
   }, LIVE_TIMEOUT_MS + 30_000);
