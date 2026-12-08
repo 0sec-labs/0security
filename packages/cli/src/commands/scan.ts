@@ -27,6 +27,7 @@ import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENC
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
+import { mergeRerun, rerunUnopenedUnits, type UnopenedRerunSummary } from "../scan-unopened-rerun.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
 import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { coverageJson, coverageText, DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
@@ -36,7 +37,7 @@ import { planOutput } from "../plan-matchers.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
 import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
-import { resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
+import { resumeCommand, resumeHint, runBatchTally, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
 import { loadContextFor } from "../business-context-load.js";
 import { applyBusinessContext } from "../scan-report.js";
@@ -459,7 +460,10 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     const after = finishedThread(waited.snapshot);
     if (typeof after.usage.costUsd === "number" && spent !== undefined) lastRoundCost = Math.max(0, after.usage.costUsd - spent);
     calls = await transcript(waited.snapshot);
-    const still = unopenedFiles(expected, calls, resolved.folder);
+    // A file seen opened stays opened: the transcript read after a round can be shorter than the one before (a compacted or
+    // windowed snapshot), and must not turn files already read back into unopened ones (that printed "opened -6 of 3 files").
+    const asked = new Set(unopened);
+    const still = unopenedFiles(expected, calls, resolved.folder).filter(file => asked.has(file));
     const opened = unopened.length - still.length;
     deps.err(`thread ${id}: follow-up round ${rounds} opened ${opened} of ${unopened.length} file${unopened.length === 1 ? "" : "s"}`);
     stalled = opened > 0 ? 0 : stalled + 1;
@@ -718,23 +722,37 @@ async function runBatchedScan(ctx: PassContext, setup: BatchedSetup, before: Set
     }
   }
 
+  // Units a thread of this run finished without opening get one more pass in fresh threads, while budget and time last.
+  let unopenedRerun: UnopenedRerunSummary | undefined;
+  if (workerMode.kind === "inline" && coverageRounds(options) > 0 && !run.interrupted && !run.budgetHit && !run.timedOut && ctx.interrupt?.requested() !== true && Math.max(0, budget - run.spentUsd) >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
+    const ownersOf = ownersOfFile(options.codeowners);
+    const result = await rerunUnopenedUnits({ scanId: scan.id, batchSize: scan.batchSize, ledger, threadIds: new Set(ran.keys()), remainingBudget: Math.max(0, budget - run.spentUsd), deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(options), options, resolved.roots), runBatch: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget), total: scanTotal });
+    if (result) {
+      unopenedRerun = result.summary;
+      run = mergeRerun(run, result.rerun);
+      deps.err(`the extra pass reviewed ${result.summary.reviewedUnits} of ${result.summary.units} unit${result.summary.units === 1 ? "" : "s"} not opened before`);
+    }
+  }
+
   const units = ledger.units(scan.id);
   const summary = summarizeCoverage(scan.id, units);
   const fileCoverage = fileCoverageOf([...ran.values()], coverageRounds(options));
   const children = summarizeChildren([...ran.values()].map(pass => pass.children));
   // Files of a thread that finished and were never opened: their units are pending ("not opened"), and the sentence says so.
-  const neverOpened = coverageRounds(options) > 0 ? new Set([...ran.values()].filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut && !pass.failure).flatMap(pass => pass.files.unopened)).size : 0;
+  const finishedPasses = [...ran.values()].filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut && !pass.failure);
+  const openedByAny = new Set(finishedPasses.flatMap(pass => { const left = new Set(pass.files.unopened); return pass.files.expected.filter(file => !left.has(file)); }));
+  const neverOpened = coverageRounds(options) > 0 ? new Set(finishedPasses.flatMap(pass => pass.files.unopened).filter(file => !openedByAny.has(file))).size : 0;
   const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
   const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));
   const summaryBatches = { total: batchIds.size, reviewed: batchIds.size - new Set(units.filter(unit => unit.status === "pending").map(unit => unit.batch)).size };
-  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } });
+  const hint: ResumeHint | undefined = resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), ...(setup.resumed ? { resumed: true } : {}), ...(setup.resumed || count !== summaryBatches.total ? { run: runBatchTally(setup.batches, units) } : {}), unreached: units.filter(unit => unit.status === "pending" || unit.status === "claimed").map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(unit.files ? { files: unit.files } : {}), batch: unit.batch + 1, ...(unit.reason ? { reason: unit.reason } : {}) })) });
   const unitResults = ledger.unitResults(scan.id).map(row => ({
     unitId: row.unitId, attempt: row.attempt, outcome: row.outcome, model: row.model, settingsHash: row.settingsHash, findingIds: row.findingIds,
     ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}), ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}),
     ...(row.threadId ? { threadId: row.threadId } : {}), startedAt: row.startedAt, finishedAt: row.finishedAt,
   }));
-  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
+  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: run.spentUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(unopenedRerun ? { unopenedRerun } : {}), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
     ...(children ? { children: childTotals(children) } : {}),
     ...(unitResults.length ? { unitResults } : {}),
     batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),

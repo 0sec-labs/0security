@@ -14,6 +14,10 @@ on the GitHub Release tag.
 
 ### Fixed
 
+- A batched scan whose threads left a few units unopened (even after the follow-up round) reviews them once more in fresh threads before it ends, while budget and time are left, so a first run no longer exits 3 over a handful of test files and scripts that a `--resume` then finishes in seconds. When units are still left, the stop line names them (up to 10, with batch number and reason), says when every entry point was reviewed and only groups of other files are left, and blames the actual reason (`files the model did not open`) instead of `an earlier run` on a scan that had none. The exit code stays 3 (partial) in that case.
+- The follow-up round log no longer prints a negative count (`follow-up round 1 opened -6 of 3 files`): a file seen opened stays opened when the transcript read after the round is shorter than the one before.
+- Batch numbers are 1-based everywhere a person reads them: `scan --coverage` text now shows each unit's batch, `scan --coverage --format json` `units[].batch` is 1-based (it was the ledger's 0-based index), and the report's `coverage.pendingUnits` carry `batch` and `files`. `(this run: N of M)` is printed only on a resume, and counts batches whose units are all reviewed.
+
 - Bitbucket Cloud SSH clones from `ssh.bitbucket.org` (and `altssh.bitbucket.org` on port 443) are recognised as Bitbucket Cloud. Bitbucket moved SSH off `bitbucket.org`, so `findings fix` on a fresh SSH clone was treated as Data Center and stopped asking for `BITBUCKET_URL`, and PR metrics lost the repository identity for those clones.
 
 ### Changed

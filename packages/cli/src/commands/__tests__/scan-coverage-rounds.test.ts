@@ -130,17 +130,51 @@ describe("batched scan with files that were not opened", () => {
   const batched = { batches: "on", batchSize: "3" };
 
   it("marks a unit reviewed only when its file was opened, and leaves the rest pending as not opened", async () => {
-    // Batch 1 opens everything, batch 2 opens one of its three files.
+    // Batch 1 opens everything, batch 2 opens one of its three files, and so does the fresh thread of the extra pass.
     const h = harness(n => (n === 1 ? ["routes/r0.js", "routes/r1.js", "routes/r2.js"] : ["routes/r3.js"]));
     await runScan(big(), opts({ ...batched }), h.deps);
     const json = JSON.parse(h.out.join(""));
     expect(json.coverage.statement).toBe("reviewed 4 of 6 entry points; 2 not reached (not opened); 2 files never opened");
-    expect(json.coverage).toMatchObject({ complete: false, inScope: 6, opened: 4, unopenedCount: 2, rounds: { allowed: 1, used: 1 } });
-    expect(json.coverage.pendingUnits.map((unit: { path: string; reason: string }) => `${unit.path} ${unit.reason}`)).toEqual(["routes/r4.js not opened", "routes/r5.js not opened"]);
+    expect(json.coverage).toMatchObject({ complete: false, inScope: 6, opened: 4, unopenedCount: 2, rounds: { allowed: 1, used: 2 }, unopenedRerun: { batches: 1, units: 2, reviewedUnits: 0 } });
+    expect(json.coverage.pendingUnits.map((unit: { path: string; reason: string; batch: number }) => `${unit.path} ${unit.reason} batch ${unit.batch}`)).toEqual(["routes/r4.js not opened batch 2", "routes/r5.js not opened batch 2"]);
     expect(json.status).toBe("partial");
     expect(process.exitCode).toBe(3);
-    // The follow-ups go to the thread of the batch that skipped them.
-    expect(h.messages.filter(message => /^You did not open/.test(message.text)).every(message => message.thread === 2)).toBe(true);
+    // The follow-ups go to the thread of the batch that skipped them, then to the fresh thread of the extra pass.
+    expect(h.messages.filter(message => /^You did not open/.test(message.text)).map(message => message.thread)).toEqual([2, 3]);
+    // The stop names what was left and why, never "an earlier run" on a first run.
+    const stderr = h.err.join("\n");
+    expect(stderr).toMatch(/1 of 2 batches reviewed\. Stopped early, not everything was reached: files the model did not open; 2 of 6 entry points not reached\./);
+    expect(stderr).not.toMatch(/an earlier run|this run:/);
+    expect(stderr).toContain("Not reached:\n  routes/r4.js:1 GET /r4 (http-route, batch 2: not opened)\n  routes/r5.js:1 GET /r5 (http-route, batch 2: not opened)");
+  });
+
+  it("reviews units a thread left unopened in a fresh thread, so a first run finishes without a --resume", async () => {
+    // Batch 2's thread never opens r4 and r5, even after its follow-up; the fresh thread of the extra pass opens both.
+    const h = harness(n => (n === 1 ? ["routes/r0.js", "routes/r1.js", "routes/r2.js"] : n === 2 ? ["routes/r3.js"] : ["routes/r4.js", "routes/r5.js"]));
+    await runScan(big(), opts({ ...batched }), h.deps);
+    const json = JSON.parse(h.out.join(""));
+    expect(json.coverage).toMatchObject({ complete: true, opened: 6, unopenedCount: 0, unopenedRerun: { batches: 1, units: 2, reviewedUnits: 2 } });
+    expect(json.coverage.statement).toBe("reviewed 6 of 6 entry points");
+    expect(process.exitCode).toBeUndefined();
+    const stderr = h.err.join("\n");
+    expect(stderr).toMatch(/2 units of batch 2 still not opened; reviewing them in a fresh thread/);
+    expect(stderr).toMatch(/batch 2 of 2: reviewed/);
+  });
+
+  it("never counts a file it saw opened as unopened again when a later transcript is shorter", async () => {
+    // The thread opens r3 first; after the follow-up the transcript it returns (compacted) shows only r4.
+    const h = harness((n, rounds) => (n === 1 ? ["routes/r0.js", "routes/r1.js", "routes/r2.js"] : n === 2 ? (rounds === 0 ? ["routes/r3.js"] : ["routes/r4.js"]) : ["routes/r5.js"]));
+    await runScan(big(), opts({ ...batched }), h.deps);
+    const stderr = h.err.join("\n");
+    expect(stderr).toMatch(/thread t2: follow-up round 1 opened 1 of 2 files/);
+    expect(stderr).not.toMatch(/opened -\d/);
+    expect(JSON.parse(h.out.join("")).coverage.complete).toBe(true);
+  });
+
+  it("does not run the extra pass with --coverage-rounds 0", async () => {
+    const h = harness(() => []);
+    await runScan(big(), opts({ ...batched, coverageRounds: "0" }), h.deps);
+    expect(h.err.join("\n")).not.toMatch(/still not opened/);
   });
 
   it("reviews every unit when the follow-up gets the model to open the files", async () => {

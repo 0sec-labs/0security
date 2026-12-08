@@ -128,7 +128,7 @@ describe("batched scan", () => {
     expect(json.summary).toMatch(/^Coverage: reviewed 12 of 20 entry points; 8 not reached/);
     expect(process.exitCode).toBe(3);
     const stderr = h.err.join("\n");
-    expect(stderr).toMatch(/3 of 4 batches reviewed \(this run: 3 of 4\)\. Stopped because of batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
+    expect(stderr).toMatch(/3 of 4 batches reviewed\. Stopped because of batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
     expect(stderr).not.toMatch(/Stopped by the \$5 budget/);
     // The last line of a partial scan is the exact next command, alone.
     expect(stderr.trim().split("\n").at(-1)).toBe(json.coverage.resume);
@@ -518,12 +518,17 @@ describe("batched scan", () => {
     await runScan(dir, opts(db, { coverage: true, format: "md" }), text.deps);
     const body = text.out.join("");
     expect(body).toContain("reviewed 12 of 20 entry points; 8 not reached (batch ceiling)");
-    expect(body).toMatch(/pending\s+http-route\s+routes\/r08\.js:1 GET \/r8\s+\(batch ceiling\)/);
+    expect(body).toMatch(/pending\s+http-route\s+routes\/r08\.js:1 GET \/r8\s+batch 2\s+\(batch ceiling\)/);
     expect(body).toMatch(/reviewed\s+http-route\s+routes\/r00\.js:1/);
     expect(text.created).toHaveLength(0);
     const json = harness(db);
     await runScan(dir, opts(db, { coverage: "latest", format: "json" }), json.deps);
-    expect(JSON.parse(json.out.join(""))).toMatchObject({ complete: false, entryPoints: { total: 20, pending: 8 } });
+    const ledger = JSON.parse(json.out.join(""));
+    expect(ledger).toMatchObject({ complete: false, entryPoints: { total: 20, pending: 8 } });
+    // The JSON numbers batches from 1, like the logs ("batch 2 of 4") and the text above.
+    const batchOf = (path: string) => ledger.units.find((unit: { path: string }) => unit.path === path).batch;
+    expect(batchOf("routes/r00.js")).toBe(1);
+    expect(batchOf("routes/r08.js")).toBe(2);
   });
 });
 

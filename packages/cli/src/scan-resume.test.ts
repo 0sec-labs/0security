@@ -1,6 +1,6 @@
 import type { CoverageSummary } from "@0/engine/storage";
 import { describe, expect, it } from "vitest";
-import { leftText, resumeCommand, resumeHint, shellQuote } from "./scan-resume.js";
+import { leftText, resumeCommand, resumeHint, runBatchTally, shellQuote, UNREACHED_LISTED, unreachedLines, type UnreachedUnit } from "./scan-resume.js";
 
 const tally = (total: number, reviewed: number, pending: number) => ({ total, reviewed, pending, skipped: 0 });
 const summary = (over: Partial<CoverageSummary> = {}): CoverageSummary => ({ scanId: "scan-abc123", entryPoints: tally(57, 41, 16), otherGroups: tally(0, 0, 0), byKind: {}, notReached: { budget: 16 }, complete: false, ...over });
@@ -111,4 +111,47 @@ describe("resumeHint: one status, one reason", () => {
   });
 
   it("is undefined when the review completed", () => expect(resumeHint("/a", summary({ complete: true }), stop)).toBeUndefined());
+});
+
+describe("a scan whose only gap is groups of other files", () => {
+  // WebGoat: all 337 entry points reviewed, 4 groups of other files left in batch 44 (0-based 43) as "not opened".
+  const webgoat = summary({ entryPoints: tally(337, 337, 0), otherGroups: tally(157, 153, 4), notReached: {} });
+  const unreached: UnreachedUnit[] = [
+    { kind: "other", path: "config/desktop", name: "2 files", files: ["config/desktop/start_webgoat.sh", "config/desktop/start_zap.sh"], batch: 44, reason: "not opened" },
+    { kind: "other", path: "src/it/java/org/owasp/webgoat", name: "1 file", files: ["src/it/java/org/owasp/webgoat/ServerUrlConfig.java"], batch: 44, reason: "not opened" },
+  ];
+
+  it("blames the files the model did not open, not an earlier run that never happened, and names the units", () => {
+    const hint = resumeHint("/code/webgoat", webgoat, { ...stop, batches: { reviewed: 60, total: 61 }, unreached })!;
+    expect(hint.stoppedBy).toBe("files the model did not open");
+    expect(hint.sentence).toBe("60 of 61 batches reviewed. Stopped early, not everything was reached: files the model did not open; 4 of 157 groups of other files not reached.");
+    expect(hint.text).not.toMatch(/an earlier run|this run:/);
+    expect(hint.text).toContain("All 337 entry points were reviewed; only groups of other files (code no entry-point pattern matched, such as tests and scripts) are left.\nNot reached:\n  config/desktop/start_webgoat.sh, config/desktop/start_zap.sh (other files, batch 44: not opened)\n  src/it/java/org/owasp/webgoat/ServerUrlConfig.java (other files, batch 44: not opened)\nContinue with: 0security scan /code/webgoat --resume scan-abc123");
+    expect(hint.status).toBe("partial");
+  });
+
+  it("blames an earlier run only on a resume, when nothing recorded why", () => {
+    expect(resumeHint("/a", webgoat, { ...stop })!.stoppedBy).toBe("units no batch reached");
+    expect(resumeHint("/a", webgoat, { ...stop, resumed: true })!.stoppedBy).toBe("an earlier run");
+  });
+
+  it("names at most 10 units, entry points first, and points at --coverage for the rest", () => {
+    const many: UnreachedUnit[] = [
+      ...Array.from({ length: 11 }, (_, i): UnreachedUnit => ({ kind: "other", path: `lib/${i}`, files: [`lib/${i}/a.js`, `lib/${i}/b.js`, `lib/${i}/c.js`, `lib/${i}/d.js`], batch: 3 })),
+      { kind: "http-route", path: "routes/r.js", startLine: 4, name: "GET /r", batch: 9, reason: "budget" },
+    ];
+    const lines = unreachedLines(many, summary({ entryPoints: tally(5, 4, 1), otherGroups: tally(11, 0, 11) }), "/my app");
+    expect(lines[0]).toBe("Not reached:");
+    expect(lines[1]).toBe("  routes/r.js:4 GET /r (http-route, batch 9: budget)");
+    expect(lines[2]).toBe("  lib/0/a.js, lib/0/b.js, lib/0/c.js and 1 more file (other files, batch 3)");
+    expect(lines).toHaveLength(1 + UNREACHED_LISTED + 1);
+    expect(lines.at(-1)).toBe("  ... and 2 more; 0security scan '/my app' --coverage lists every unit");
+  });
+});
+
+describe("runBatchTally", () => {
+  it("counts a batch of this run reviewed only when none of its units is pending", () => {
+    const units = [{ batch: 0, status: "reviewed" }, { batch: 1, status: "reviewed" }, { batch: 1, status: "pending" }, { batch: 2, status: "claimed" }, { batch: 3, status: "pending" }];
+    expect(runBatchTally([{ index: 0 }, { index: 1 }, { index: 2 }], units)).toEqual({ reviewed: 1, total: 3 });
+  });
 });

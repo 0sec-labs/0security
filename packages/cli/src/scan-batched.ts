@@ -204,12 +204,15 @@ export function coverageText(scan: LedgerScan, units: readonly LedgerUnit[], ext
     ...(extra.rescan ? [`Rescan of ${extra.rescan.previousScanId} (${extra.rescan.unitIds ? `${extra.rescan.unitIds.length} selected units` : "all units"}), model ${extra.rescan.model}, settings ${extra.rescan.settingsHash}`] : []),
     ...(extra.results?.length ? ["Results:", ...extra.results.map(resultLine)] : []),
     "",
-    ...rows.map(unit => `${unit.status.padEnd(8)} ${unit.kind.padEnd(15)} ${where(unit)}${unit.name ? ` ${unit.name}` : ""}${unit.files ? ` [${unit.files.length} files]` : ""}${unit.reason ? `  (${unit.reason})` : ""}`),
+    ...rows.map(unit => `${unit.status.padEnd(8)} ${unit.kind.padEnd(15)} ${where(unit)}${unit.name ? ` ${unit.name}` : ""}${unit.files ? ` [${unit.files.length} files]` : ""}  batch ${unit.batch + 1}${unit.reason ? `  (${unit.reason})` : ""}`),
   ].join("\n");
 }
 
-/** The ledger of one scan as JSON. */
+/**
+ * The ledger of one scan as JSON. `units[].batch` is the 1-based batch number every log line, the report and the text ledger
+ * print ("batch 44 of 61"); the ledger stores it 0-based.
+ */
 export function coverageJson(scan: LedgerScan, units: readonly LedgerUnit[], extra: CoverageExtra = {}): Record<string, unknown> {
   const summary = summarizeCoverage(scan.id, units);
-  return { schemaVersion: 1, scan, statement: coverageSentence(summary), complete: summary.complete, entryPoints: summary.entryPoints, otherGroups: summary.otherGroups, byKind: summary.byKind, notReached: summary.notReached, units, ...(extra.rescan ? { rescan: extra.rescan } : {}), ...(extra.results ? { unitResults: extra.results } : {}) };
+  return { schemaVersion: 1, scan, statement: coverageSentence(summary), complete: summary.complete, entryPoints: summary.entryPoints, otherGroups: summary.otherGroups, byKind: summary.byKind, notReached: summary.notReached, units: units.map(unit => ({ ...unit, batch: unit.batch + 1 })), ...(extra.rescan ? { rescan: extra.rescan } : {}), ...(extra.results ? { unitResults: extra.results } : {}) };
 }
