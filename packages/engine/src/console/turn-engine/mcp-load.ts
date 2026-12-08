@@ -3,6 +3,7 @@
  * (after the hash review) makes its tools advertised on the next turn. Other names still go to the deferred registry.
  */
 import type { McpToolHost } from "../../agent/mcp-host.js";
+import { isWorkflowAgentToolAllowed } from "../../workflow-execution-policy.js";
 import { LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import type { ToolCall, ToolResult } from "../../agent/types.js";
 
@@ -11,11 +12,12 @@ export async function loadMcpServers(host: McpToolHost | undefined, call: ToolCa
   if (call.name !== LOAD_TOOL_NAME || !host?.loadServer || !host.lazyServers) return null;
   const names = Array.isArray(call.arguments?.["names"]) ? (call.arguments["names"] as unknown[]).filter((n): n is string => typeof n === "string") : [];
   const known = new Set(host.lazyServers().index.map(def => def.name));
-  const servers = [...new Set(names.map(n => n.trim()))].filter(n => known.has(n));
+  const servers = [...new Set(names.map(n => n.trim()))].filter(n => known.has(n) && isWorkflowAgentToolAllowed(n));
   if (!servers.length) return null;
   const messages: string[] = [];
   for (const name of servers) messages.push((await host.loadServer(name)).message);
-  return { messages, rest: names.filter(n => !known.has(n.trim())) };
+  const started = new Set(servers);
+  return { messages, rest: names.filter(n => !started.has(n.trim())) };
 }
 
 /** Result for the model: the server messages, then whatever the registry said about the remaining names. */

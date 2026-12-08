@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildConsoleSystemPrompt, createConsoleSession, describeCaughtError } from "./turn-engine.js";
+import { buildConsoleSystemPrompt, createConsoleSession, describeCaughtError, usesScopedPiReview } from "./turn-engine.js";
 import { MAX_PLANNER_RECONNECTS } from "./turn-engine/session.js";
 import type { ConsoleUsageReport } from "./turn-engine.js";
 import type {
@@ -15,9 +16,16 @@ import type {
   NativeToolDef,
 } from "../runtime/types.js";
 import type { ToolDefinition } from "../agent/types.js";
+import { findingsToolDefinitions } from "../agent/tools/findings.js";
+import { reconToolDefinitions } from "../agent/tools/recon.js";
+import { skillsToolDefinitions } from "../agent/tools/skills.js";
+import { askOperatorToolDefinitions } from "../agent/tools/ask-operator.js";
+import { READ_CONVERSATION_DEF } from "./turn-engine/console-tools.js";
 import * as http from "../http.js";
 import { PiAiRuntime } from "../runtime/pi/runtime.js";
 import { responsesSse } from "../runtime/pi/stream-fixtures.js";
+import { createNativeApiRuntime, runtimeFromPrivateWorkerBinding } from "../runtime/native-api.js";
+import { newMessageId, sendMessage } from "../hub/mailbox.js";
 import { eventBus, type SubagentLifecyclePayload } from "../events/bus.js";
 
 import { estimateCost, DEFAULT_SECURITY_WORKFLOW_PLAN, type SecurityWorkflow, type SecurityWorkflowInput } from "../shared/index.js";
@@ -103,23 +111,47 @@ describe("Auto finding verification workflow", () => {
 
 
 describe("createConsoleSession", () => {
-  it("generates title metadata inside accounted planner rounds without executing a tool", async () => {
-    const runtime = new ScriptedRuntime([
+  it.each([
+    { implementation: "legacy", scoped: true },
+    { implementation: "pi-ai", scoped: true },
+    { implementation: "pi-ai", scoped: false },
+  ] as const)("accounts for $implementation title metadata without visible tool events (scoped=$scoped)", async ({ implementation, scoped }) => {
+    const runtime = Object.assign(new ScriptedRuntime([
       { content: [{ type: "tool_use", id: "title-1", name: "console_set_conversation_title", input: { title: "Tenant isolation review" } }], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
       { ...endTurn("Here is the review."), usage: { inputTokens: 20, outputTokens: 8 } },
-    ]);
-    const session = createConsoleSession({ runtime, refineObjective: false });
+    ]), { implementation });
+    const session = createConsoleSession({ runtime, role: "report", ...(scoped ? { tools: [] } : {}), refineObjective: false });
+    const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
     const starts = vi.fn(); const usage = vi.fn();
-    const result = await session.send("Review tenant isolation", { onToolStart: starts, onUsage: usage }, { generateTitle: true });
-    expect(result.conversationTitle).toBe("Tenant isolation review");
-    expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 13 });
-    expect(usage).toHaveBeenCalledTimes(2);
-    expect(starts).not.toHaveBeenCalled();
-    expect(result.toolCalls).toEqual([]);
-    expect(runtime.calls[0].tools.some((tool) => tool.name === "console_set_conversation_title")).toBe(true);
-    expect(runtime.calls[1].tools.some((tool) => tool.name === "console_set_conversation_title")).toBe(false);
-    expect(runtime.calls[1].messages.some((message) => message.content.some((block) => block.type === "tool_result" && block.tool_use_id === "title-1"))).toBe(true);
-    await session.cleanup();
+    try {
+      const result = await session.send("Review tenant isolation", { onToolStart: starts, onUsage: usage }, { generateTitle: true });
+      expect(result.conversationTitle).toBe("Tenant isolation review");
+      expect(session.sourceContext).toEqual({ status: "none", lessons: [] });
+      expect(result.usage).toEqual({ inputTokens: 30, outputTokens: 13 });
+      expect(usage).toHaveBeenCalledTimes(2);
+      expect(starts).not.toHaveBeenCalled();
+      expect(result.toolCalls).toEqual([]);
+      expect(runtime.calls[0].tools.some((tool) => tool.name === "console_set_conversation_title")).toBe(true);
+      expect(runtime.calls[1].tools.some((tool) => tool.name === "console_set_conversation_title")).toBe(false);
+      expect(runtime.calls[1].messages.some((message) => message.content.some((block) => block.type === "tool_result" && block.tool_use_id === "title-1"))).toBe(true);
+      expect(dispatch).toHaveBeenCalledTimes(scoped ? 0 : 1);
+    } finally { dispatch.mockRestore(); await session.cleanup(); }
+  });
+
+  it("keeps the Pi conversation title when the first tool round exhausts the budget", async () => {
+    const runtime = Object.assign(new ScriptedRuntime([{
+      content: [{ type: "tool_use", id: "title-at-limit", name: "console_set_conversation_title", input: { title: "Review summary" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 1_000_000, outputTokens: 1 },
+    }]), { implementation: "pi-ai" as const });
+    const session = createConsoleSession({ runtime, role: "report", tools: [], refineObjective: false, maxTurnTokens: 65_000 });
+    try {
+      const result = await session.send("Summarize these review notes.", undefined, { generateTitle: true });
+      expect(result).toMatchObject({ stopReason: "max_turn_tokens", conversationTitle: "Review summary", toolCalls: [] });
+      expect(runtime.calls).toHaveLength(1);
+      expect(session.exportCheckpoint().messages.at(-1)?.content).toContainEqual(expect.objectContaining({
+        type: "tool_result", tool_use_id: "title-at-limit", content: "Conversation title recorded.",
+      }));
+    } finally { await session.cleanup(); }
   });
 
   it("reports a reply the provider cut off for length instead of a clean finish, keeping its text", async () => {
@@ -180,7 +212,7 @@ describe("createConsoleSession", () => {
     }
   });
 
-  it("retains the latest streamed planner occupancy when that call fails", async () => {
+  it.each([false, true])("retains streamed planner occupancy on failure (Pi scheduler=%s)", async scoped => {
     let calls = 0;
     const runtime: NativeRuntime = {
       type: "api",
@@ -191,7 +223,7 @@ describe("createConsoleSession", () => {
         throw new Error("provider stream interrupted");
       },
     };
-    const session = createConsoleSession({ runtime, refineObjective: false });
+    const session = createConsoleSession({ runtime, role: "report", ...(scoped ? { tools: [] } : {}), refineObjective: false });
     try {
       await session.send("first");
       const outcome = await session.send("second");
@@ -258,12 +290,11 @@ describe("createConsoleSession", () => {
 
   it("caps tool-call rounds per turn to avoid runaway loops", async () => {
     // Always request a tool → would loop forever without the cap.
-    const infiniteToolCall: NativeRuntimeResult = {
-      content: [{ type: "tool_use", id: "c", name: "load_skill", input: {} }],
+    const runtime = new ScriptedRuntime(Array.from({ length: 10 }, (_, index): NativeRuntimeResult => ({
+      content: [{ type: "tool_use", id: `round-${index}`, name: "load_skill", input: {} }],
       stopReason: "tool_use",
       durationMs: 1,
-    };
-    const runtime = new ScriptedRuntime(Array.from({ length: 10 }, () => ({ ...infiniteToolCall })));
+    })));
     const session = createConsoleSession({ runtime, maxToolIterations: 3 });
     const notices: string[] = [];
     const outcome = await session.send("go", { onNotice: (m) => notices.push(m) });
@@ -309,11 +340,11 @@ describe("Responses output-cap continuation", () => {
     vi.unstubAllGlobals();
   });
 
-  it("automatically continues repeated provider caps beyond the former three-retry limit", async () => {
+  it.each([false, true])("continues repeated recoverable provider caps (Pi scheduler=%s)", async scoped => {
     let responses = 0;
     const fetchMock = vi.fn(async () => ++responses <= 5 ? cap("Saved observation.") : responsesSse({ items: [{ type: "message", text: "Review complete." }], usage: { input_tokens: 10, output_tokens: 3 } }));
     vi.stubGlobal("fetch", fetchMock);
-    const session = createConsoleSession({ runtime: runtime(), refineObjective: false });
+    const session = createConsoleSession({ runtime: runtime(), ...(scoped ? { tools: [] } : {}), refineObjective: false });
     try {
       const outcome = await session.send("Finish the review");
       expect(outcome.stopReason).toBe("end_turn");
@@ -325,11 +356,12 @@ describe("Responses output-cap continuation", () => {
     } finally { await session.cleanup(); }
   });
 
-  it.each(["abort", "budget"])("does not continue past the original %s allowance", async mode => {
+  it.each([["abort", false], ["abort", true], ["budget", false], ["budget", true]] as const)(
+    "does not continue past the original %s allowance (Pi scheduler=%s)", async (mode, scoped) => {
     const controller = new AbortController();
     const fetchMock = vi.fn(async () => cap("Saved observation.", mode === "budget" ? 30_000 : 10));
     vi.stubGlobal("fetch", fetchMock);
-    const session = createConsoleSession({ runtime: runtime(), refineObjective: false,
+    const session = createConsoleSession({ runtime: runtime(), ...(scoped ? { tools: [] } : {}), refineObjective: false,
       maxTurnTokens: mode === "budget" ? 50_000 : undefined });
     try {
       const outcome = await session.send("continue", { onNotice: () => { if (mode === "abort") controller.abort(); } }, { signal: controller.signal });
@@ -352,8 +384,10 @@ describe("Responses output-cap continuation", () => {
     try {
       const outcome = await session.send("continue", { onUsage: sample => samples.push(sample) });
       const plannerSamples = samples.filter(sample => sample.kind === "planner");
-      expect(plannerSamples.every(sample => sample.outputTokens === 8192)).toBe(true);
-      expect(outcome.usage.outputTokens).toBe(fetchMock.mock.calls.length * 8192);
+      expect(plannerSamples).toHaveLength(fetchMock.mock.calls.length);
+      expect(plannerSamples.every(sample => sample.usageUnavailable && sample.inputTokens === 0 && sample.outputTokens === 0)).toBe(true);
+      expect(outcome.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+      expect(outcome.budget.tokensUsed).toBeGreaterThanOrEqual(fetchMock.mock.calls.length * 8192);
       expect(fetchMock.mock.calls.length).toBeLessThanOrEqual(Math.ceil(100_000 / 8192));
       expect(outcome.stopReason).toBe("max_turn_tokens");
     } finally { await session.cleanup(); }
@@ -652,10 +686,11 @@ describe("createConsoleSession — seeded history (initialMessages)", () => {
 });
 
 describe("Console turn budget — token guard and iteration backstop", () => {
+  let nextBudgetToolId = 0;
   /** A turn that always asks for one cheap tool, with scripted usage numbers. */
   function toolCallWithUsage(usage?: { inputTokens: number; outputTokens: number }): NativeRuntimeResult {
     return {
-      content: [{ type: "tool_use", id: "c", name: "load_skill", input: {} }],
+      content: [{ type: "tool_use", id: `budget-tool-${nextBudgetToolId++}`, name: "load_skill", input: {} }],
       stopReason: "tool_use",
       durationMs: 1,
       ...(usage ? { usage } : {}),
@@ -688,6 +723,20 @@ describe("Console turn budget — token guard and iteration backstop", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain("150000");
     expect(notices[0]).toContain("100000");
+  });
+
+  it.each([false, true])("settles the round limit before estimating another request (scoped=%s)", async scoped => {
+    const runtime = new ScriptedRuntime([toolCallWithUsage({ inputTokens: 94_999, outputTokens: 1 })]);
+    const session = createConsoleSession({ runtime, role: "review", refineObjective: false,
+      ...(scoped ? { tools: [{ name: "load_skill", description: "List available skills.", parameters: {} }] } : {}),
+      maxTurnTokens: 100_000, maxToolIterations: 1 });
+    try {
+      const outcome = await session.send("List available skills.");
+      expect(outcome).toMatchObject({ stopReason: "max_tool_iterations",
+        budget: { tokensUsed: 95_000, iterations: 1 } });
+      expect(runtime.calls).toHaveLength(1);
+      expect(session.exportCheckpoint().messages.at(-1)?.content).toMatchObject([{ type: "tool_result" }]);
+    } finally { await session.cleanup(); }
   });
 
   it("stops before a model call that would demonstrably overrun the budget", async () => {
@@ -733,6 +782,7 @@ describe("Console turn budget — token guard and iteration backstop", () => {
     const outcome = await session.send("go");
     expect(outcome.stopReason).toBe("max_tool_iterations");
     expect(outcome.budget.tokensUsed).toBeGreaterThan(0); // Missing usage is estimated for finite budgets.
+    expect(outcome.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
     expect(outcome.budget.iterations).toBe(4);
   });
 
@@ -807,6 +857,30 @@ describe("Console turn budget — token guard and iteration backstop", () => {
     // Rounds COMPLETED at the time of each sample.
     expect(samples.map((s) => s.iterations)).toEqual([0, 1, 2]);
     expect(samples[samples.length - 1].turnTokensUsed).toBe(outcome.budget.tokensUsed);
+  });
+
+  it.each([true, false])("prices per-model planner usage only when it matches the measured total (%s)", async complete => {
+    const usage = { inputTokens: 30, outputTokens: 6, cachedInputTokens: 4 };
+    const first = { model: "gpt-6-luna", usage: { inputTokens: 10, outputTokens: 2, cachedInputTokens: 4 } };
+    const second = { model: "openai/gpt-4o", usage: { inputTokens: complete ? 20 : 19, outputTokens: 4 } };
+    const runtime = new ScriptedRuntime([{ ...endTurn("Reviewed"), usage, usageByModel: [first, second] }]);
+    const session = createConsoleSession({ runtime, role: "review", tools: [], refineObjective: false });
+    const samples: ConsoleUsageReport[] = [];
+    try {
+      const outcome = await session.send("Review the retained evidence", { onUsage: sample => samples.push(sample) });
+      expect(outcome.usage).toEqual({ inputTokens: 30, outputTokens: 6 });
+      expect(outcome.budget.tokensUsed).toBe(36);
+      if (complete) {
+        expect(samples).toMatchObject([
+          { ...first.usage, model: first.model, turnTokensUsed: 12 },
+          { ...second.usage, model: second.model, turnTokensUsed: 36 },
+        ]);
+        expect(samples.some(sample => sample.usageUnavailable)).toBe(false);
+      } else {
+        expect(samples).toMatchObject([{ ...usage, usageUnavailable: true, turnTokensUsed: 36 }]);
+        expect(samples[0]?.model).toBeUndefined();
+      }
+    } finally { await session.cleanup(); }
   });
 
   it("preserves cache token categories in per-call pricing reports without adding them to token totals twice", async () => {
@@ -924,7 +998,7 @@ describe("monotonic guard floor", () => {
       },
       endTurn("done"),
     ]);
-    const session = createConsoleSession({ runtime, autonomyMode: "yolo" });
+    const session = createConsoleSession({ runtime, role: "discovery", autonomyMode: "yolo" });
 
     const outcome = await session.send("run it");
 
@@ -1537,6 +1611,272 @@ describe("createConsoleSession — context compaction", () => {
 });
 
 describe("operator-approved workspace configuration", () => {
+  it("keeps nonliteral shell forms outside the Pi workspace-read route", async () => {
+    const { isPiWorkspaceRead } = await import("./turn-engine/pi-review-history.js");
+    for (const command of ["cat ../retention.ts", "cat /workspace/retention.ts", "cat .env",
+      "cat *.ts", "cat retention.ts | head", "cat retention.ts > output", "pwd && pwd",
+      "head -n 1 ../retention.ts", "head -c -8 retention.ts", "tail -c +10 retention.ts",
+      "head -c 8 retention.ts other.ts", "tail -f retention.ts", "head retention.ts other.ts",
+      "sed -i '1p' retention.ts", "sed -n '1w output' retention.ts", "sed -n '1p' retention.ts > output",
+      "ls ../", "ls -d .git", "ls -R src", "ls ./../src", "cat ./.env", "cat ./src/../retention.ts", "cat retention.ts\n", "ls -d src/*", "ls -d src; pwd", "wc -l < retention.ts", "wc -l retention.ts other.ts",
+      "git diff --cached -- retention.ts",
+      "git --no-pager --literal-pathspecs diff --cached --no-ext-diff --no-textconv -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --cached --no-ext-diff --no-textconv -- ../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --cached --no-ext-diff --no-textconv -- retention.ts other.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --cached --no-ext-diff --no-textconv -- retention.ts > output",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv HEAD~1 -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv HEAD -- retention.ts other.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv HEAD -- ../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv --no-index -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv HEAD -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --no-ext-diff --no-textconv HEAD~1 HEAD -- ../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager rev-parse --verify HEAD; pwd",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager rev-parse --verify HEAD~1",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-files --stage -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs -c core.fsmonitor=false ls-files --stage -- ../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs -c core.fsmonitor=false ls-files --stage -- retention.ts other.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD~1 -- retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- ../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- retention.ts other.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs ls-tree HEAD -- retention.ts > output",
+      "git --no-pager cat-file blob HEAD:retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager cat-file --filters HEAD:retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager cat-file blob HEAD~1:retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager cat-file blob HEAD:../retention.ts",
+      "GIT_NO_LAZY_FETCH=1 git --no-pager cat-file blob HEAD:retention.ts > output",
+      "nl -ba -- ../retention.ts", "nl -ba -- retention.ts other.ts", "nl -ba -- retention.ts > output"]) {
+      expect(isPiWorkspaceRead({ name: "bash", arguments: { command } })).toBe(false);
+    }
+  });
+
+  it.each([
+    [true, "nl -ba -- retention.ts"],
+    [false, "nl -ba -- retention.ts"],
+    [true, "cat -n retention.ts"],
+    [false, "cat -n retention.ts"],
+    [true, "head -n 1 retention.ts"],
+    [true, "tail -n 1 retention.ts"],
+    [true, "head -c 8 -- retention.ts", "export c"],
+    [true, "tail -c 4 -- retention.ts", "30;"],
+    [false, "head -c 8 -- retention.ts", "export c"],
+    [true, "sed -n '1,1p' retention.ts"],
+    [false, "sed -n '1p' retention.ts"],
+    [true, "ls", "retention.ts"],
+    [false, "ls -d -- retention.ts", "retention.ts"],
+    [true, "wc -l -- retention.ts", "1 retention.ts"],
+    [true, "wc -c -- ./retention.ts", "33 ./retention.ts"],
+    [true, "ls ./retention.ts", "./retention.ts"],
+    [false, "cat ./retention.ts"],
+  ] as const)("respects host approval=%s for the Pi workspace read %s", async (approved, command, expected) => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-workspace-read-")));
+    const source = "export const retentionDays = 30;";
+    writeFileSync(join(directory, "retention.ts"), source + "\n");
+    const approveTool = vi.fn(async () => approved);
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "workspace-read", name: "bash", input: { command } }],
+        stopReason: "tool_use", durationMs: 1 },
+      endTurn("Done"),
+    ]);
+    const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
+    const session = createConsoleSession({ runtime, role: "review", workspaceRoot: directory, approvals: "ask",
+      refineObjective: false, approveTool });
+    try {
+      const result = await session.send("Read the retention setting.");
+      expect(dispatch).toHaveBeenCalledOnce();
+      expect(approveTool).toHaveBeenCalledOnce();
+      expect(result.toolCalls[0]?.result.success).toBe(approved);
+      const checkpoint = session.exportCheckpoint();
+      const receipts = checkpoint.messages.flatMap(message => message.content).filter(block =>
+        block.type === "tool_result" && block.tool_use_id === "workspace-read");
+      expect(receipts).toHaveLength(1);
+      if (approved) expect(JSON.stringify(receipts)).toContain(expected ?? source);
+      else expect(result.toolCalls[0]?.result.output).toBeNull();
+    } finally {
+      dispatch.mockRestore();
+      await session.cleanup();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { approved: true, mixed: false }, { approved: false, mixed: false },
+    { approved: true, mixed: true }, { approved: false, mixed: true },
+    { approved: true, mixed: false, quoted: true }, { approved: false, mixed: false, quoted: true },
+    { approved: true, mixed: false, quoted: true, search: true },
+    { approved: false, mixed: false, quoted: true, search: true },
+    { approved: true, mixed: false, quoted: true, byteLimited: true },
+    { approved: false, mixed: false, quoted: true, byteLimited: true },
+    { approved: true, mixed: false, quoted: true, stagedDiff: true },
+    { approved: false, mixed: true, quoted: true, stagedDiff: true },
+  ])("enforces a finite workspace read allow-list (approved=$approved, mixed catalog=$mixed, quoted=$quoted, search=$search, byte limit=$byteLimited, staged diff=$stagedDiff)", async ({ approved, mixed, quoted, search, byteLimited, stagedDiff }) => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-read-")));
+    const path = quoted ? "rétention [EU] (draft).ts" : "retention.ts";
+    writeFileSync(join(directory, path), "export const retentionDays = 30;\n");
+    if (stagedDiff) {
+      execFileSync("git", ["init", "--quiet", "--template=", directory]);
+      execFileSync("git", ["-C", directory, "add", "--", path]);
+      writeFileSync(join(directory, path), "export const retentionDays = 999;\n");
+    }
+    const command = stagedDiff ? `GIT_NO_LAZY_FETCH=1 git --no-pager --literal-pathspecs diff --cached --no-ext-diff --no-textconv -- '${path}'`
+      : byteLimited ? `head -c 32 -- '${path}'` : search ? `grep -Fn -- 'retentionDays = 30' '${path}'` : quoted ? `cat -- '${path}'` : "cat ./retention.ts";
+    const runtime = new ScriptedRuntime([
+      { content: [
+        { type: "tool_use", id: "allowed-read", name: "bash", input: search ? { command, timeout: 5 } : { command } },
+        { type: "tool_use", id: "excluded-read", name: "bash", input: { command: search ? `grep -Fn -- 'different' '${path}'` : "ls" } },
+        ...(search ? [
+          { type: "tool_use" as const, id: "coerced-timeout", name: "bash", input: { command, timeout: "5" } },
+          { type: "tool_use" as const, id: "unadvertised-argument", name: "bash", input: { command, cwd: "/tmp" } },
+        ] : []),
+        { type: "tool_use", id: "compound-read", name: "bash", input: { command: quoted ? `${command} && cat -- 'other.ts'` : "pwd && pwd" } },
+      ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 50, outputTokens: 12 } },
+      endTurn("Done."),
+    ]);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const approveTool = vi.fn(async () => approved);
+    const session = createConsoleSession({ runtime, role: "review", workspaceRoot: directory, approvals: "ask",
+      refineObjective: false, approveTool, tools: [{
+        name: "bash", description: "Read the retention configuration.",
+        parameters: { command: { type: "string", description: "Allowed read", enum: [command] },
+          ...(search ? { timeout: { type: "number" as const, description: "Timeout" } } : {}) }, required: ["command"],
+      }, ...(mixed ? [{ name: "load_skill", description: "Load a skill.",
+        parameters: { skill_id: { type: "string" as const, description: "Skill ID" } } }] : [])] });
+    try {
+      const outcome = await session.send("Read the retention configuration.");
+      expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
+      expect(approveTool).toHaveBeenCalledOnce();
+      expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 12 },
+        toolCalls: [{ result: { success: approved } }, { result: { success: false } },
+          ...(search ? [{ result: { success: false } }, { result: { success: false } }] : []),
+          { result: { success: false } }] });
+      const receipt = session.exportCheckpoint().messages.at(-2)?.content;
+      expect(receipt).toMatchObject([
+        { type: "tool_result", tool_use_id: "allowed-read" },
+        { type: "tool_result", tool_use_id: "excluded-read", is_error: true },
+        ...(search ? [
+          { type: "tool_result", tool_use_id: "coerced-timeout", is_error: true },
+          { type: "tool_result", tool_use_id: "unadvertised-argument", is_error: true },
+        ] : []),
+        { type: "tool_result", tool_use_id: "compound-read", is_error: true },
+      ]);
+      if (approved) expect(JSON.stringify(receipt)).toContain("retentionDays = 30");
+      if (stagedDiff) expect(JSON.stringify(receipt)).not.toContain("retentionDays = 999");
+    } finally {
+      scheduler.mockRestore();
+      await session.cleanup();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { approved: true, mixed: false }, { approved: false, mixed: false },
+    { approved: true, mixed: true }, { approved: false, mixed: true },
+  ])("checks listed defensive edits through Pi (approved=$approved, mixed catalog=$mixed)", async ({ approved, mixed }) => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-edit-")));
+    const listedPath = "rétention [EU] (draft).ts";
+    const allowedPath = join(directory, listedPath);
+    const excludedPath = join(directory, "other.ts");
+    const oldText = "export const retentionDays = 365;";
+    const newText = "export const retentionDays = 30;";
+    writeFileSync(allowedPath, oldText);
+    writeFileSync(excludedPath, oldText);
+    const edit = (id: string, path: string) => ({
+      type: "tool_use" as const, id, name: "str_replace", input: { path, old_string: oldText, new_string: newText },
+    });
+    const bulkEdit = edit("unadvertised-bulk-edit", listedPath);
+    const runtime = new ScriptedRuntime([
+      { content: [{ ...bulkEdit, input: { ...bulkEdit.input, replace_all: true } },
+        edit("allowed-edit", listedPath), edit("excluded-edit", "other.ts")],
+        stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 50, outputTokens: 12 } },
+      endTurn("Done."),
+    ]);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
+    const approveTool = vi.fn(async () => approved);
+    const session = createConsoleSession({ runtime, role: "review", workspaceRoot: directory, approvals: "ask",
+      refineObjective: false, approveTool, tools: [{
+        name: "str_replace", description: "Edit the configured retention policy.",
+        parameters: {
+          path: { type: "string", description: "Approved file", enum: [listedPath] },
+          old_string: { type: "string", description: "Original text" },
+          new_string: { type: "string", description: "Replacement text" },
+        }, required: ["path", "old_string", "new_string"],
+      }, ...(mixed ? [{ name: "load_skill", description: "Load a skill.",
+        parameters: { skill_id: { type: "string" as const, description: "Skill ID" } } }] : [])] });
+    try {
+      const outcome = await session.send("Reduce the configured retention period.");
+      expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
+      expect(dispatch).toHaveBeenCalledTimes(mixed ? 3 : 0);
+      expect(approveTool).toHaveBeenCalledOnce();
+      expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 12 } });
+      expect(outcome.toolCalls).toMatchObject([
+        { call: { arguments: { path: listedPath, replace_all: true } }, result: { success: false } },
+        { call: { arguments: { path: listedPath } }, result: { success: approved } },
+        { call: { arguments: { path: "other.ts" } }, result: { success: false } },
+      ]);
+      expect(readFileSync(allowedPath, "utf8")).toBe(approved ? newText : oldText);
+      expect(readFileSync(excludedPath, "utf8")).toBe(oldText);
+      expect(session.exportCheckpoint().messages.at(-2)?.content).toMatchObject([
+        { type: "tool_result", tool_use_id: "unadvertised-bulk-edit", is_error: true },
+        { type: "tool_result", tool_use_id: "allowed-edit" },
+        { type: "tool_result", tool_use_id: "excluded-edit", is_error: true },
+      ]);
+    } finally {
+      scheduler.mockRestore();
+      dispatch.mockRestore();
+      await session.cleanup();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("lists skills in a scoped Pi session without admitting skill loading", async () => {
+    const runtime = new ScriptedRuntime([
+      { content: [
+        { type: "tool_use", id: "list-skills", name: "load_skill", input: {} },
+        { type: "tool_use", id: "load-skill", name: "load_skill", input: { skill_id: "anything" } },
+      ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 14, outputTokens: 3 } },
+      endTurn("Listed."),
+    ]);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const session = createConsoleSession({ runtime, role: "review", refineObjective: false,
+      skillDiscoveryOptions: { homeDir: null }, tools: [{ name: "load_skill", description: "List skills.", parameters: {} }] });
+    try {
+      const result = await session.send("List review skills.");
+      expect(scheduler).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 14, outputTokens: 3 },
+        toolCalls: [{ result: { success: true } }, { result: { success: false } }] });
+      expect(session.exportCheckpoint().sessionData.loadedSkills).toEqual([]);
+    } finally { scheduler.mockRestore(); await session.cleanup(); }
+  });
+
+  it.each([false, true])("closes a rejected approval callback with a saved error (scoped=%s)", async scoped => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-approval-error-")));
+    const command = scoped ? "pwd" : "echo fixture";
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "failed-approval", name: "bash", input: { command } }],
+        stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 43, outputTokens: 9 } },
+      endTurn("Review paused."),
+    ]);
+    const approveTool = vi.fn(async () => { throw new Error("Fixture approval channel closed."); });
+    const session = createConsoleSession({ runtime, role: "review", workspaceRoot: directory, approvals: "ask",
+      refineObjective: false, approveTool, ...(scoped ? { tools: [{
+        name: "bash", description: "Read the current workspace.",
+        parameters: { command: { type: "string", description: "Allowed read", enum: [command] } }, required: ["command"],
+      }] } : {}) });
+    try {
+      expect(await session.send("Inspect the fixture.")).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 43, outputTokens: 9 },
+        toolCalls: [{ result: { success: false, output: null, error: "Review tool dispatch failed." } }] });
+      expect(approveTool).toHaveBeenCalledOnce();
+      const blocks = session.exportCheckpoint().messages.flatMap(message => message.content);
+      expect(blocks.filter(block => block.type === "tool_result" && block.tool_use_id === "failed-approval"))
+        .toMatchObject([{ is_error: true }]);
+      expect(runtime.calls[1]?.messages.at(-1)?.content).toMatchObject([{ type: "tool_result", tool_use_id: "failed-approval", is_error: true }]);
+    } finally {
+      await session.cleanup();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("binds shell cwd and checkpoint context to the approved folder while keeping action approval", async () => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-engine-workspace-")));
     const approveTool = vi.fn(async () => true);
@@ -1569,6 +1909,179 @@ describe("console workflow draft authoring", () => {
     ], edges: [{ source: "start", target: "audit" }, { source: "audit", target: "report" }],
   };
   const saved: SecurityWorkflow = { ...input, id: "workflow-fixture", revision: 1, createdAt: "2026-09-30T00:00:00Z", updatedAt: "2026-09-30T00:00:00Z" };
+
+  it("schedules deferred draft reads through Pi under a read-only workflow tool allow-list", async () => {
+    const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const list = vi.fn(() => [saved]);
+    const save = vi.fn(() => saved);
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-write", name: "load_tool",
+        input: { names: ["console_save_workflow"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "load-read", name: "load_tool",
+        input: { names: ["console_list_workflows"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "read-draft", name: "console_list_workflows",
+        input: { id: saved.id } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Read the draft."),
+    ]);
+    const session = createConsoleSession({ runtime, role: "report", refineObjective: false, workflowAuthoring: { list, save } });
+    try {
+      await withWorkflowAuditExecutionPolicy({
+        instructions: "Summarize the saved draft.", allowedAgentTools: ["load_tool", "console_list_workflows"], allowedHttpMethods: [],
+      }, async () => {
+        const outcome = await session.send("Read the saved workflow draft.");
+        expect(outcome.stopReason).toBe("end_turn");
+        expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([false, true, true]);
+      });
+      expect(scheduler).toHaveBeenCalledOnce();
+      expect(runtime.calls[0]?.tools).toMatchObject([{ name: "load_tool", input_schema: {
+        properties: { names: { items: { enum: ["console_list_workflows"] } } },
+      } }]);
+      expect(runtime.calls[2]?.tools.some(tool => tool.name === "console_list_workflows")).toBe(true);
+      expect(runtime.calls.every(call => call.tools.every(tool => tool.name !== "console_save_workflow"))).toBe(true);
+      expect(list).toHaveBeenCalledExactlyOnceWith();
+      expect(save).not.toHaveBeenCalled();
+    } finally {
+      scheduler.mockRestore();
+      await session.cleanup();
+    }
+  });
+
+  it("keeps authorized workflow draft writes on the host scheduler", async () => {
+    const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const save = vi.fn(() => saved);
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-write", name: "load_tool",
+        input: { names: ["console_save_workflow"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "write-draft", name: "console_save_workflow", input: { ...input } }],
+        stopReason: "tool_use", durationMs: 1 },
+      endTurn("Saved the draft."),
+    ]);
+    const session = createConsoleSession({
+      runtime, role: "report", refineObjective: false, workflowAuthoring: { list: () => [], save },
+    });
+    try {
+      await withWorkflowAuditExecutionPolicy({
+        instructions: "Save the operator's draft.", allowedAgentTools: ["load_tool", "console_save_workflow"], allowedHttpMethods: [],
+      }, async () => {
+        const outcome = await session.send("Save the draft.");
+        expect(outcome.stopReason).toBe("end_turn");
+        expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([true, true]);
+      });
+      expect(scheduler).not.toHaveBeenCalled();
+      expect(save).toHaveBeenCalledOnce();
+    } finally {
+      scheduler.mockRestore();
+      await session.cleanup();
+    }
+  });
+
+  it("applies the canonical Pi schema to deferred draft reads", async () => {
+    const list = vi.fn(() => [saved]);
+    const runtime = Object.assign(new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-draft-read", name: "load_tool",
+        input: { names: ["console_list_workflows"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "bad-draft-read", name: "console_list_workflows",
+        input: { id: 2 } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "long-draft-read", name: "console_list_workflows",
+        input: { id: "a".repeat(129) } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "read-draft", name: "console_list_workflows",
+        input: { id: saved.id } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Read the draft."),
+    ]), { implementation: "pi-ai" as const });
+    const session = createConsoleSession({
+      runtime, role: "report", refineObjective: false,
+      workflowAuthoring: { list, save: () => saved },
+    });
+    try {
+      const outcome = await session.send("Read the saved workflow draft.");
+      expect(list).toHaveBeenCalledExactlyOnceWith();
+      expect(runtime.calls[1]?.tools.find(tool => tool.name === "console_list_workflows")?.input_schema)
+        .toMatchObject({ properties: { id: { type: "string", maxLength: 128 } } });
+      expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([true, false, false, true]);
+      expect(outcome.toolCalls.slice(1, 3).map(({ result }) => result.error)).toEqual([
+        "Pi rejected the workflow listing arguments.", "Pi rejected the workflow listing arguments.",
+      ]);
+      expect(outcome.stopReason).toBe("end_turn");
+    } finally { await session.cleanup(); }
+  });
+
+  it("uses Pi for draft and run lookups in a restricted workflow editor phase", async () => {
+    const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const list = vi.fn(() => [saved]);
+    const save = vi.fn(() => saved);
+    const editorRead = vi.fn(() => saved);
+    const invoke = vi.fn(async () => ({ status: "completed" }));
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-both", name: "load_tool",
+        input: { names: ["console_list_workflows", "get_run"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [
+        { type: "tool_use", id: "read-draft", name: "console_list_workflows", input: { id: saved.id } },
+        { type: "tool_use", id: "read-run", name: "get_run", input: { runId: "owned" } },
+      ], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Reviewed the draft and the run."),
+    ]);
+    const session = createConsoleSession({ runtime, role: "report", refineObjective: false,
+      workflowAuthoring: { list, save, editor: { id: saved.id, read: editorRead } }, workflowLifecycle: { invoke } });
+    try {
+      const outcome = await withWorkflowAuditExecutionPolicy({
+        instructions: "Read the saved workflow and its run.", allowedAgentTools: ["load_tool", "console_list_workflows", "get_run"], allowedHttpMethods: [],
+      }, () => session.send("Summarize this draft and run."));
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([true, true, true]);
+      expect(scheduler).toHaveBeenCalledOnce();
+      expect(list).toHaveBeenCalledOnce();
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("get_run", { runId: "owned" });
+      expect(editorRead).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
+      for (const request of runtime.calls) {
+        expect(request.system).toContain("Read the saved workflow and its run.");
+        expect(request.system).not.toMatch(/console_save_workflow|start_run|Workflow editor context/);
+      }
+    } finally { scheduler.mockRestore(); await session.cleanup(); }
+  });
+
+  it.each([true, false])("reads a bound editor skill through Pi (scoped=%s)", async scoped => {
+    const bound = { id: "workspace/retention", name: "retention", revision: "a".repeat(64), writable: true };
+    let current = bound;
+    const read = vi.fn(async () => {
+      current = { ...bound, revision: "b".repeat(64) };
+      return { ...bound, content: "Retention review guidance" };
+    });
+    const write = vi.fn(() => { throw new Error("unexpected skill write"); });
+    const runtime = new ScriptedRuntime([{
+      content: [
+        { type: "tool_use", id: "typed", name: "read_skill", input: { skill_id: 42 } },
+        { type: "tool_use", id: "unbound", name: "read_skill", input: { skill_id: "workspace/other" } },
+        { type: "tool_use", id: "bound", name: "read_skill", input: { skill_id: bound.id } },
+      ], stopReason: "tool_use", durationMs: 1,
+    }, endTurn("Read the bound skill.")]);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const session = createConsoleSession({
+      runtime, role: "review", ...(scoped ? { tools: [] } : {}), refineObjective: false,
+      skillEditor: { read: () => current },
+      skillAuthoring: { read, create: write, update: write, copy: write },
+    });
+    try {
+      const outcome = await session.send("Read this skill.");
+      expect(scheduler).toHaveBeenCalledTimes(scoped ? 1 : 0);
+      expect(runtime.calls[0]?.tools.filter(tool => tool.name === "read_skill")).toHaveLength(1);
+      if (scoped) {
+        expect(runtime.calls[0]?.tools.map(tool => tool.name)).toEqual(["read_skill"]);
+        expect(runtime.calls[0]?.system).toContain(`can read skill "${bound.id}"`);
+        expect(runtime.calls[0]?.system).not.toMatch(/save_skill|copy_skill/);
+      }
+      expect(runtime.calls[0]?.system).toContain(bound.revision);
+      expect(runtime.calls[1]?.system).toContain(current.revision);
+      expect(read).toHaveBeenCalledExactlyOnceWith(bound.id);
+      expect(write).not.toHaveBeenCalled();
+      expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([false, false, true]);
+      expect(outcome.toolCalls[0]?.result.error).toBe("Pi rejected the skill read arguments.");
+      expect(outcome.toolCalls[2]?.result.output).toMatchObject({ content: "Retention review guidance" });
+    } finally { scheduler.mockRestore(); await session.cleanup(); }
+  });
 
   it("refreshes skill editor context after customizing a read-only source", async () => {
     let current = { id: "builtin/source-review", name: "source-review", revision: "a".repeat(64), writable: false };
@@ -1607,16 +2120,60 @@ describe("console workflow draft authoring", () => {
     const draft: SecurityWorkflowInput = { ...input, nodes: input.nodes.map(node => node.type === "audit" ? { ...node, execution: { instructions: "", ...(allowedAgentTools === undefined ? {} : { allowedAgentTools: [...allowedAgentTools] }) } } : node) };
     const save = vi.fn((value: SecurityWorkflowInput) => ({ ...saved, nodes: value.nodes }));
     const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "premature-draft", name: "console_save_workflow", input: { ...draft } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "load-draft", name: "load_tool", input: { names: ["console_save_workflow"] } }], stopReason: "tool_use", durationMs: 1 },
       { content: [{ type: "tool_use", id: "restricted-draft", name: "console_save_workflow", input: { ...draft } }], stopReason: "tool_use", durationMs: 1 },
       endTurn("Draft saved."),
     ]);
     const session = createConsoleSession({ runtime, workflowAuthoring: { list: () => [], save } });
     try {
-      await session.send("Save the stage tool restriction as a draft.");
+      const outcome = await session.send("Save the stage tool restriction as a draft.");
+      expect(outcome.toolCalls[0]?.result).toMatchObject({ success: false, error: 'Tool "console_save_workflow" is unavailable in this round.' });
+      expect(runtime.calls[0]?.tools.map(tool => tool.name)).not.toContain("console_save_workflow");
+      expect(runtime.calls[2]?.tools.map(tool => tool.name)).toContain("console_save_workflow");
       expect(save).toHaveBeenCalledOnce();
       const execution = save.mock.calls[0]?.[0].nodes.find(node => node.type === "audit")?.execution;
       expect(execution?.allowedAgentTools).toEqual(allowedAgentTools);
       expect(Object.hasOwn(execution ?? {}, "allowedAgentTools")).toBe(allowedAgentTools !== undefined);
+    } finally { await session.cleanup(); }
+  });
+
+  it.each(["pi-ai", "legacy", undefined] as const)("validates workflow listing before consulting the draft store over the %s transport", async implementation => {
+    const list = vi.fn(() => [saved]);
+    const save = vi.fn(() => saved);
+    const runtime = Object.assign(new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "invalid-inventory", name: "list_tools", input: { query: ["console_list_workflows"] } }],
+        stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "valid-inventory", name: "list_tools", input: { query: "console_list_workflows" } }],
+        stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "unloaded-list", name: "console_list_workflows", input: {} }],
+        stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "load-list", name: "load_tool", input: { names: ["console_list_workflows"] } }],
+        stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "invalid-list", name: "console_list_workflows", input: { id: [] } }],
+        stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "valid-list", name: "console_list_workflows", input: {} }],
+        stopReason: "tool_use", durationMs: 1 },
+      endTurn("Drafts listed."),
+    ]), { implementation });
+    const session = createConsoleSession({ runtime, role: "audit", refineObjective: false, workflowAuthoring: { list, save } });
+    try {
+      const outcome = await session.send("List available review drafts.");
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(runtime.calls[0]?.tools.map(tool => tool.name)).not.toContain("console_list_workflows");
+      expect(runtime.calls[2]?.tools.map(tool => tool.name)).not.toContain("console_list_workflows");
+      expect(runtime.calls[4]?.tools.map(tool => tool.name)).toContain("console_list_workflows");
+      expect(outcome.toolCalls[0]?.result).toMatchObject({ success: false, error: "Pi rejected the tool listing arguments." });
+      expect(outcome.toolCalls[1]?.result.success).toBe(true);
+      expect(JSON.stringify(outcome.toolCalls[1]?.result.output)).toContain("console_list_workflows");
+      expect(outcome.toolCalls[2]?.result).toMatchObject({ success: false, error: 'Tool "console_list_workflows" is unavailable in this round.' });
+      expect(outcome.toolCalls[3]?.result.success).toBe(true);
+      expect(outcome.toolCalls.slice(4).map(item => item.result)).toEqual([
+        expect.objectContaining({ success: false, error: "Pi rejected the workflow listing arguments." }),
+        expect.objectContaining({ success: true, output: [expect.objectContaining({ id: saved.id })] }),
+      ]);
+      expect(list).toHaveBeenCalledOnce();
+      expect(save).not.toHaveBeenCalled();
     } finally { await session.cleanup(); }
   });
 
@@ -1633,6 +2190,7 @@ describe("console workflow draft authoring", () => {
   it("rejects executable or unbounded draft payloads before storage", async () => {
     const save = vi.fn((_input: SecurityWorkflowInput) => saved);
     const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-draft", name: "load_tool", input: { names: ["console_save_workflow"] } }], stopReason: "tool_use", durationMs: 1 },
       { content: [{ type: "tool_use", id: "invalid-draft", name: "console_save_workflow", input: { ...input, command: "execute shell", schedule: "every minute" } }], stopReason: "tool_use", durationMs: 1 },
       { content: [{ type: "tool_use", id: "oversized-draft", name: "console_save_workflow", input: { ...input, instructions: "x".repeat(16_001) } }], stopReason: "tool_use", durationMs: 1 },
       { content: [{ type: "tool_use", id: "wrong-stage", name: "console_save_workflow", input: { ...input, nodes: input.nodes.map(node => node.type === "trigger" ? { ...node, execution: { instructions: "Execute this trigger" } } : node) } }], stopReason: "tool_use", durationMs: 1 },
@@ -1642,16 +2200,485 @@ describe("console workflow draft authoring", () => {
     try {
       await session.send("Draft a workflow.");
       expect(save).not.toHaveBeenCalled();
-      const result = runtime.calls[1]?.messages.flatMap(message => message.content).find(block => block.type === "tool_result");
+      const result = runtime.calls[2]?.messages.flatMap(message => message.content)
+        .find(block => block.type === "tool_result" && block.tool_use_id === "invalid-draft");
       expect(result && "is_error" in result ? result.is_error : false).toBe(true);
     } finally { await session.cleanup(); }
   });
 });
 
+it.each([true, false])("restores an OpenAI client without changing scoped question scheduling (%s)", async allowed => {
+  const selected = createNativeApiRuntime({ type: "api", timeout: 1000, provider: "openai", model: "gpt-6-luna",
+    apiKey: "fixture-key", env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } });
+  const binding = selected.exportPrivateWorkerBinding();
+  const runtime = runtimeFromPrivateWorkerBinding(binding);
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false,
+    tools: [askOperatorToolDefinitions.ask_operator!],
+    ...(allowed ? { askOperator: async request => ({ requestId: request.requestId, answers: [] }) } : {}) });
+  try {
+    vi.spyOn(runtime, "executeNative").mockResolvedValue(endTurn("Reviewed."));
+    expect((await session.send("Review the saved notes.")).stopReason).toBe("end_turn");
+    expect(scheduler).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    expect(runtime.connectionIdentity()).toBe(binding.identity);
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
+it.each([
+  { listSource: "fixed", scoped: true },
+  { listSource: "host callback", scoped: true },
+  { listSource: "host callback", scoped: false },
+])("schedules approved defensive skill loading ($listSource, scoped=$scoped) through Pi across restore", async ({ listSource, scoped }) => {
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", name: "load_skill", id: "wrong-skill", input: { skill_id: "mcp-server-review" } }],
+      stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", name: "load_skill", id: "approved-skill", input: { skill_id: "web-server-config" } }],
+      stopReason: "tool_use", durationMs: 1 },
+    endTurn("Review scope loaded."),
+  ]);
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
+  let allowedSkillIds = ["web-server-config"];
+  const discovery = () => ({ homeDir: null, allowedSkillIds });
+  const config = { role: "review" as const, refineObjective: false, ...(scoped ? { tools: [skillsToolDefinitions.load_skill!] } : {}),
+    skillDiscoveryOptions: listSource === "fixed" ? discovery() : discovery };
+  const session = createConsoleSession({ ...config, runtime });
+  try {
+    const outcome = await session.send("Load the approved web server configuration review.");
+    expect(outcome.toolCalls.map(entry => entry.result.success)).toEqual([false, true]);
+    expect(outcome.toolCalls[0]?.result.error).toContain("skill allow-list");
+    const checkpoint = session.exportCheckpoint();
+    expect(checkpoint.sessionData.loadedSkills).toEqual(["web-server-config"]);
+    if (listSource === "host callback") allowedSkillIds = [];
+    const resumedRuntime = new ScriptedRuntime(listSource === "host callback" ? [
+      { content: [{ type: "tool_use", name: "load_skill", id: "revoked-skill", input: { skill_id: "web-server-config" } }],
+        stopReason: "tool_use", durationMs: 1 },
+      endTurn("Continued."),
+    ] : [endTurn("Continued.")]);
+    const resumed = createConsoleSession({ ...config, runtime: resumedRuntime, initialCheckpoint: checkpoint });
+    try {
+      const resumedOutcome = await resumed.send("Summarize the review scope.");
+      expect(resumedOutcome.stopReason).toBe("end_turn");
+      if (listSource === "host callback") {
+        expect(resumedOutcome.toolCalls[0]?.result).toMatchObject({ success: false, error: expect.stringContaining("skill allow-list") });
+      } else expect(resumedOutcome.toolCalls).toEqual([]);
+      expect(scheduler).toHaveBeenCalledTimes(scoped ? 2 : 0);
+      expect(dispatch).toHaveBeenCalledTimes(scoped ? 0 : 3);
+      expect(resumed.exportCheckpoint().sessionData.loadedSkills).toEqual(["web-server-config"]);
+      expect(resumedRuntime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toHaveLength(scoped ? 1 : 0);
+    } finally { await resumed.cleanup(); }
+  } finally { scheduler.mockRestore(); dispatch.mockRestore(); await session.cleanup(); }
+});
+
+it.each([false, true])("schedules an explicit skill selection without widening its schema (mixed catalog=%s)", async mixed => {
+  const skill = "web-server-config";
+  const tool = { ...skillsToolDefinitions.load_skill!, required: ["skill_id"],
+    parameters: { skill_id: { ...skillsToolDefinitions.load_skill!.parameters.skill_id!, enum: [skill] } } };
+  const runtime = new ScriptedRuntime([{
+    content: [
+      { type: "tool_use", name: "load_skill", id: "omitted", input: {} },
+      { type: "tool_use", name: "load_skill", id: "unlisted", input: { skill_id: "mcp-server-review" } },
+      { type: "tool_use", name: "load_skill", id: "listed", input: { skill_id: skill } },
+    ], stopReason: "tool_use", durationMs: 1,
+  }, endTurn("Reviewed.")]);
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false,
+    tools: [tool, ...(mixed ? [{ name: "bash", description: "Workspace shell",
+      parameters: { command: { type: "string" as const, description: "Command" } } }] : [])],
+    skillDiscoveryOptions: { homeDir: null },
+  });
+  try {
+    const outcome = await session.send("Load the configured review reference.");
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(Object.fromEntries(outcome.toolCalls.map(({ call, result }) =>
+      [call.arguments.skill_id ?? "omitted", result.success]))).toEqual({
+      omitted: false, "mcp-server-review": false, [skill]: true,
+    });
+    expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
+    expect(session.exportCheckpoint().sessionData.loadedSkills).toEqual([skill]);
+    expect(session.exportCheckpoint().messages.at(-2)?.content).toMatchObject([
+      { type: "tool_result", tool_use_id: "omitted", is_error: true },
+      { type: "tool_result", tool_use_id: "unlisted", is_error: true },
+      { type: "tool_result", tool_use_id: "listed" },
+    ]);
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
+it("dispatches skill catalog browsing through Pi in a general defensive review", async () => {
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", name: "load_skill", id: "catalog", input: {} }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 40, outputTokens: 10 } },
+    endTurn("Catalog reviewed."),
+  ]);
+  const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
+  const session = createConsoleSession({ role: "review", refineObjective: false, runtime, skillDiscoveryOptions: { homeDir: null } });
+  try {
+    const outcome = await session.send("List the available review skills.");
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(outcome.toolCalls[0]?.result).toMatchObject({ success: true, output: { skills: expect.any(Array) } });
+    expect(outcome.budget.tokensUsed).toBe(50);
+    const checkpoint = session.exportCheckpoint();
+    expect(checkpoint.sessionData.loadedSkills ?? []).toEqual([]);
+    expect(checkpoint.messages.flatMap(message => message.content).filter(block =>
+      block.type === "tool_result" && block.tool_use_id === "catalog")).toHaveLength(1);
+  } finally { dispatch.mockRestore(); await session.cleanup(); }
+});
+
+it("keeps the defensive Pi scheduler when the operator enables and disables web search", async () => {
+  const query = "JSON Schema official documentation";
+  const runtime = new ScriptedRuntime([
+    endTurn("Scoped."),
+    { content: [
+      { type: "tool_use", id: "malformed-search", name: "web_search", input: { query: 123 } },
+      { type: "tool_use", id: "valid-search", name: "web_search", input: { query } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 25, outputTokens: 8 } },
+    endTurn("Search denied."),
+    endTurn("Scoped again."),
+  ]);
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const approveTool = vi.fn(async () => false);
+  const config = { runtime, role: "review" as const, refineObjective: false, webSearchEnabled: false,
+    tools: [reconToolDefinitions.web_search!], approvals: "ask" as const, approveTool };
+  const session = createConsoleSession(config);
+  try {
+    expect(usesScopedPiReview(config)).toBe(true);
+    expect(usesScopedPiReview({ ...config, webSearchEnabled: true })).toBe(false);
+    expect(await session.send("Summarize the supplied context.")).toMatchObject({ stopReason: "end_turn" });
+    session.setWebSearchEnabled(true);
+    const searched = await session.send("Find JSON Schema documentation.");
+    expect(searched).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 25, outputTokens: 8 } });
+    expect(searched.toolCalls.map(({ result }) => result.success)).toEqual([false, false]);
+    expect(searched.toolCalls[0]?.result.error).toBe("Pi rejected the web search arguments.");
+    expect(approveTool).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "web_search", arguments: { query } }), expect.anything());
+    session.setWebSearchEnabled(false);
+    expect(await session.send("Finish the source summary.")).toMatchObject({ stopReason: "end_turn" });
+    expect(scheduler).toHaveBeenCalledTimes(3);
+    expect(runtime.calls.map(call => call.tools.map(tool => tool.name))).toEqual([[], ["web_search"], ["web_search"], []]);
+    expect(session.exportCheckpoint().messages.flatMap(message => message.content)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "tool_result", tool_use_id: "malformed-search", is_error: true }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "valid-search", is_error: true }),
+    ]));
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
+it("retains an approved Pi web search result across console restore without a second search", async () => {
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const parallel = await import("../agent/tools/web-search-parallel.js");
+  const query = "JSON Schema official documentation";
+  const result = { title: "JSON Schema", url: "https://json-schema.org/", snippet: "Fixture documentation." };
+  const search = vi.spyOn(parallel, "searchParallel").mockResolvedValue({ ok: true, results: [result] });
+  const scopedFetch = vi.spyOn(http, "fetchScoped").mockRejectedValue(new Error("Unexpected network request in fixture."));
+  vi.stubEnv("ZERO_WEB_SEARCH_PROVIDER", "parallel");
+  vi.stubEnv("ZERO_ENTERPRISE", undefined);
+  const approval = vi.fn(async () => true);
+  const config = { role: "review" as const, refineObjective: false, approvals: "ask" as const, approveTool: approval,
+    tools: [reconToolDefinitions.web_search!] };
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "docs-search", name: "web_search", input: { query } }], stopReason: "tool_use", durationMs: 1 },
+    endTurn("Found the documentation."),
+  ]);
+  const session = createConsoleSession({ ...config, runtime, webSearchEnabled: true });
+  try {
+    const response = await session.send("Find the JSON Schema documentation.");
+    expect(response.toolCalls[0]?.result).toMatchObject({ success: true, output: { results: [result] } });
+    expect(approval).toHaveBeenCalledOnce();
+    expect(search).toHaveBeenCalledExactlyOnceWith(query, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    const checkpoint = session.exportCheckpoint();
+    await session.cleanup();
+    const resumedRuntime = new ScriptedRuntime([endTurn("Used the saved documentation.")]);
+    const resumed = createConsoleSession({ ...config, runtime: resumedRuntime, initialCheckpoint: checkpoint });
+    try {
+      expect((await resumed.send("Use the saved documentation.")).stopReason).toBe("end_turn");
+      const history = resumedRuntime.calls[0]?.messages.flatMap(message => message.content);
+      expect(history?.filter(block => block.type === "tool_result" && block.tool_use_id === "docs-search")).toEqual([
+        expect.objectContaining({ content: expect.stringContaining(result.url), is_error: false }),
+      ]);
+      expect(resumedRuntime.calls[0]?.tools.map(tool => tool.name)).toEqual(["web_search"]);
+      expect(scheduler).toHaveBeenCalledTimes(2);
+      expect(search).toHaveBeenCalledOnce();
+      expect(scopedFetch).not.toHaveBeenCalled();
+    } finally {
+      await resumed.cleanup();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    scopedFetch.mockRestore();
+    search.mockRestore();
+    scheduler.mockRestore();
+    await session.cleanup();
+  }
+});
+
+it("uses the Pi scheduler with no callable tools for finding impact analysis", async () => {
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", name: "read_conversation", id: "unadvertised", input: { session_id: "outside" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 9, outputTokens: 2 } },
+    endTurn("Only the supplied evidence was assessed."),
+  ]);
+  const read = vi.fn(async () => ({ messages: [] }));
+  const invoke = vi.fn(async () => ({}));
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const session = createConsoleSession({ runtime, role: "audit", analysisOnly: true, webSearchEnabled: true,
+    conversationHistory: { read, list: async () => [] }, workflowLifecycle: { invoke }, refineObjective: false });
+  try {
+    expect(await session.send("Explain the retained evidence.", undefined, { generateTitle: true })).toMatchObject({
+      stopReason: "error", toolCalls: [], usage: { inputTokens: 9, outputTokens: 2 },
+    });
+    expect(await session.send("Summarize the available context.")).toMatchObject({ stopReason: "end_turn" });
+    expect(runtime.calls.map(call => call.tools)).toEqual([[], []]);
+    expect(scheduler).toHaveBeenCalledTimes(2);
+    expect(read).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(session.exportCheckpoint().role).toBe("report");
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
 describe("caller-owned workflow lifecycle tools", () => {
+  it.each([
+    { approvals: "ask", scoped: true },
+    { approvals: "auto", scoped: true },
+    { approvals: "ask", scoped: false },
+    { approvals: "auto", scoped: false },
+  ] as const)("uses Pi and retains findings with $approvals approvals (scoped=$scoped)", async ({ approvals, scoped }) => {
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "finding-1", name: "finding",
+        input: { title: "Retention policy requires review", description: "The static retention configuration specifies no expiration.",
+          severity: "medium", category: "other-fixture-retention-classification" } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Review recorded."),
+    ]);
+    const approveTool = vi.fn(async () => true);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const dispatch = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "dispatchPiReviewTool");
+    const session = createConsoleSession({ runtime, role: "review",
+      ...(scoped ? { tools: [findingsToolDefinitions.finding!] } : {}),
+      approvals, approveTool, refineObjective: false });
+    try {
+      const outcome = await session.send("Record the static retention finding.");
+      expect(scheduler).toHaveBeenCalledTimes(scoped ? 1 : 0);
+      expect(dispatch).toHaveBeenCalledTimes(scoped ? 0 : 1);
+      expect(approveTool).toHaveBeenCalledTimes(approvals === "ask" ? 1 : 0);
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(runtime.calls[0]?.system).toContain("corroborate findings with source and existing evidence");
+      expect(runtime.calls[0]?.system).not.toContain("execute a minimal PoC");
+      expect(outcome.toolCalls[0]?.result, JSON.stringify(outcome.toolCalls[0]?.result)).toMatchObject({ success: true });
+      if (approvals === "auto") {
+        expect(outcome.toolCalls[0]?.result.output).toMatchObject({
+          verification_workflow: { source_status: "not_checked", replay_status: "not_run",
+            instruction: "This finding was saved. Report the recorded verification status and any missing evidence." },
+        });
+        expect(JSON.stringify(runtime.calls[1]?.messages)).toContain("not_run");
+      }
+      expect(session.exportCheckpoint().sessionData.findings).toMatchObject([{ title: "Retention policy requires review", category: "other", categoryLabel: "other-fixture-retention-classification" }]);
+    } finally { scheduler.mockRestore(); dispatch.mockRestore(); await session.cleanup(); }
+  });
+
+  it.each([true, false])("rejects coerced finding lines before approval (scoped=%s)", async scoped => {
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "invalid-location", name: "finding", input: {
+        title: "Retention policy requires review", severity: "medium", category: "misconfiguration",
+        source_path: "policy.ts", source_start_line: "2", source_end_line: 2,
+      } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Review complete."),
+    ]);
+    const approveTool = vi.fn(async () => true);
+    const session = createConsoleSession({ runtime, role: "review",
+      ...(scoped ? { tools: [findingsToolDefinitions.finding!] } : {}),
+      approvals: "ask", approveTool, refineObjective: false });
+    try {
+      const outcome = await session.send("Review the retention policy.");
+      expect(approveTool).not.toHaveBeenCalled();
+      expect(outcome.toolCalls[0]?.result).toMatchObject({
+        success: false, error: "Pi rejected the finding save arguments.",
+      });
+      expect(session.exportCheckpoint().sessionData.findings).toHaveLength(0);
+    } finally { await session.cleanup(); }
+  });
+
+  it.each([true, false])("pairs a cancelled Pi finding save with an error receipt without replay (scoped=%s)", async scoped => {
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "cancelled-finding", name: "finding",
+        input: { title: "Retention configuration", description: "The fixture omits a retention limit.",
+          severity: "medium", category: "security-misconfiguration" } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Continued the review."),
+    ]);
+    const waiting = Promise.withResolvers<void>();
+    const decision = Promise.withResolvers<boolean>();
+    const approveTool = vi.fn(() => {
+      waiting.resolve();
+      return decision.promise;
+    });
+    const config = { runtime, role: "review" as const, ...(scoped ? { tools: [findingsToolDefinitions.finding!] } : {}),
+      approvals: "ask" as const, approveTool, refineObjective: false };
+    const session = createConsoleSession(config);
+    const controller = new AbortController();
+    try {
+      const turn = session.send("Record the finding.", undefined, { signal: controller.signal });
+      await waiting.promise;
+      controller.abort();
+      expect((await turn).stopReason).toBe("cancelled");
+      decision.resolve(true);
+      const checkpoint = session.exportCheckpoint();
+      expect(checkpoint.sessionData.findings).toEqual([]);
+      expect(checkpoint.messages.at(-1)?.content).toEqual([
+        expect.objectContaining({ type: "tool_result", tool_use_id: "cancelled-finding", is_error: true }),
+      ]);
+      const resumed = createConsoleSession({ ...config, initialCheckpoint: checkpoint });
+      try {
+        expect((await resumed.send("Continue reviewing.")).stopReason).toBe("end_turn");
+        expect(resumed.exportCheckpoint().sessionData.findings).toEqual([]);
+        expect(approveTool).toHaveBeenCalledOnce();
+        expect(runtime.calls).toHaveLength(2);
+      } finally { await resumed.cleanup(); }
+    } finally { decision.resolve(false); await session.cleanup(); }
+  });
+
+  it.each(["injected", "explicit", "with search"] as const)("schedules deferred workflow reads and rejects mutation (%s)", async mode => {
+    const { listToolsDef, loadToolDef } = await import("../agent/deferred-tools.js");
+    const invoke = vi.fn(async () => ({ results: [] }));
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "mixed-load", name: "load_tool", input: { names: ["get_run_results", "start_run"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "load", name: "load_tool", input: { names: ["get_run_results"] } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "result", name: "get_run_results", input: { runId: "owned" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "invalid-result", name: "get_run_results", input: { limit: 101 } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "coerced-result", name: "get_run_results", input: { runId: "owned", cursor: "2" } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Owned results reviewed."),
+      { content: [{ type: "tool_use", id: "mutation", name: "start_run", input: { target: "/fixture" } }], stopReason: "tool_use", durationMs: 1 },
+    ]);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const tools = mode === "explicit" ? [listToolsDef, loadToolDef]
+      : mode === "with search" ? [reconToolDefinitions.web_search!] : [];
+    const config = { runtime, role: "report" as const, tools, webSearchEnabled: mode === "with search",
+      refineObjective: false, workflowLifecycle: { readOnly: true as const, invoke } };
+    if (mode === "with search") expect(usesScopedPiReview(config)).toBe(false);
+    const session = createConsoleSession(config);
+    try {
+      const outcome = await session.send("Review the saved results.");
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(outcome.toolCalls.map(entry => entry.result.success)).toEqual([false, true, true, false, false]);
+      for (const name of ["list_tools", "load_tool"]) {
+        expect(runtime.calls[0]?.tools.filter(tool => tool.name === name)).toHaveLength(1);
+      }
+      expect(outcome.toolCalls.slice(3).map(entry => entry.result.error)).toEqual([
+        "Pi rejected the workflow lookup arguments.",
+        "Pi rejected the workflow lookup arguments.",
+      ]);
+      expect(runtime.calls[4]?.messages.at(-1)?.content).toEqual([
+        expect.objectContaining({ type: "tool_result", tool_use_id: "invalid-result", is_error: true }),
+      ]);
+      expect(runtime.calls[5]?.messages.at(-1)?.content).toEqual([
+        expect.objectContaining({ type: "tool_result", tool_use_id: "coerced-result", is_error: true }),
+      ]);
+      expect(scheduler).toHaveBeenCalledOnce();
+      expect(runtime.calls[0]?.tools.find(tool => tool.name === "load_tool")?.input_schema)
+        .toMatchObject({ additionalProperties: false, properties: { names: {
+          minItems: 1, uniqueItems: true, items: { enum: expect.arrayContaining(["get_run_results"]) },
+        } } });
+      expect(runtime.calls[1]?.tools.map(tool => tool.name)).not.toContain("get_run_results");
+      expect(runtime.calls[0]?.tools.map(tool => tool.name)).not.toContain("get_run_results");
+      expect(runtime.calls[2]?.tools.find(tool => tool.name === "get_run_results")?.input_schema)
+        .toMatchObject({ required: ["runId"], properties: { limit: { type: "integer", maximum: 100 } } });
+      expect(runtime.calls.every(call => call.tools.every(tool => tool.name !== "start_run"))).toBe(true);
+      expect((await session.send("Continue the review.")).stopReason).toBe("error");
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("get_run_results", { runId: "owned" });
+      const resumedRuntime = new ScriptedRuntime([endTurn("Saved review continued.")]);
+      const resumed = createConsoleSession({ runtime: resumedRuntime, role: "report", tools: [],
+        refineObjective: false, initialCheckpoint: session.exportCheckpoint(), workflowLifecycle: { readOnly: true, invoke } });
+      try {
+        expect(await resumed.send("Summarize the saved review.")).toMatchObject({ stopReason: "end_turn" });
+        expect(resumedRuntime.calls[0]?.tools.some(tool => tool.name === "get_run_results")).toBe(true);
+        expect(resumedRuntime.calls[0]?.tools.some(tool => tool.name === "start_run")).toBe(false);
+        expect(invoke).toHaveBeenCalledOnce();
+        expect(scheduler).toHaveBeenCalledTimes(3);
+      } finally { await resumed.cleanup(); }
+    } finally { scheduler.mockRestore(); await session.cleanup(); }
+  });
+
+  it.each([true, false])("uses the canonical Pi schema for an explicit workflow lookup (readOnly=%s)", async readOnly => {
+    const invoke = vi.fn(async () => ({ id: "owned" }));
+    const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "invalid-limit", name: "get_run_results", input: { runId: "owned", limit: 101 } }],
+        stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "lookup", name: "get_run_results", input: { runId: "owned", limit: 25 } }],
+        stopReason: "tool_use", durationMs: 1 },
+      endTurn("Reviewed."),
+    ]);
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const session = createConsoleSession({ runtime, role: "report", refineObjective: false,
+      workflowLifecycle: { ...(readOnly ? { readOnly: true as const } : {}), invoke },
+      tools: [{ name: "get_run_results", description: "Read a saved run.",
+        parameters: { runId: { type: "string", description: "Run ID" }, limit: { type: "integer", description: "Page size" } }, required: ["runId"] }],
+    });
+    try {
+      const outcome = await session.send("Review the run.");
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(outcome.toolCalls.map(entry => entry.result.success)).toEqual([false, true]);
+      expect(scheduler).toHaveBeenCalledTimes(readOnly ? 1 : 0);
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("get_run_results", { runId: "owned", limit: 25 });
+      const advertised = runtime.calls[0]?.tools.filter(tool => tool.name === "get_run_results");
+      expect(advertised).toHaveLength(1);
+      expect(advertised?.[0]?.input_schema).toMatchObject({ required: ["runId"], properties: { limit: { maximum: 100 } } });
+      if (readOnly) {
+        expect(runtime.calls[0]?.tools.find(tool => tool.name === "load_tool")?.input_schema)
+          .toMatchObject({ properties: { names: { items: { enum: expect.not.arrayContaining(["get_run_results"]) } } } });
+      }
+    } finally { scheduler.mockRestore(); await session.cleanup(); }
+  });
+
+  it("does not dispatch a deferred lookup in the same provider response that loads it", async () => {
+    const invoke = vi.fn(async () => ({ results: [] }));
+    const runtime = new ScriptedRuntime([{
+      content: [
+        { type: "tool_use", id: "load-first", name: "load_tool", input: { names: ["get_run_results"] } },
+        { type: "tool_use", id: "not-yet-visible", name: "get_run_results", input: { runId: "owned" } },
+      ], stopReason: "tool_use", durationMs: 1,
+    }, endTurn("Done.")]);
+    const session = createConsoleSession({ runtime, role: "report", tools: [], refineObjective: false,
+      workflowLifecycle: { readOnly: true, invoke } });
+    try {
+      expect(await session.send("Review the saved run.")).toMatchObject({
+        stopReason: "error", error: "The provider returned tool calls outside the console turn contract.",
+      });
+      expect(await session.send("Continue the review.")).toMatchObject({ stopReason: "end_turn" });
+      expect(runtime.calls.every(call => !call.tools.some(tool => tool.name === "get_run_results"))).toBe(true);
+      expect(invoke).not.toHaveBeenCalled();
+    } finally { await session.cleanup(); }
+  });
+
+  it("validates passive results lookups with Pi and dispatches exact arguments through the host", async () => {
+    const invoke = vi.fn(async () => ({ results: [], cursor: 2 }));
+    const runtime = Object.assign(new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-invalid", name: "load_tool",
+        input: { names: ["get_run_results"], scope: "other-account" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "load-results", name: "load_tool",
+        input: { names: ["get_run_results"] } },
+      { type: "tool_use", id: "same-round-read", name: "get_run_results",
+        input: { runId: "owned-run" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "wrong-cursor", name: "get_run_results",
+        input: { runId: "owned-run", cursor: "2" } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "past-limit", name: "get_run_results",
+        input: { runId: "owned-run", limit: 101 } }], stopReason: "tool_use", durationMs: 1 },
+      { content: [{ type: "tool_use", id: "read-results", name: "get_run_results",
+        input: { runId: "owned-run", cursor: 2, limit: 10 } }], stopReason: "tool_use", durationMs: 1 },
+      endTurn("Reviewed the owned results."),
+    ]), { implementation: "pi-ai" as const });
+    const session = createConsoleSession({ runtime, role: "report", refineObjective: false, workflowLifecycle: { invoke } });
+    try {
+      const outcome = await session.send("Read the workflow results.");
+      expect(invoke).toHaveBeenCalledExactlyOnceWith("get_run_results", { runId: "owned-run", cursor: 2, limit: 10 });
+      expect(runtime.calls[0]?.tools.map(tool => tool.name)).not.toContain("get_run_results");
+      expect(runtime.calls[1]?.tools.map(tool => tool.name)).not.toContain("get_run_results");
+      expect(runtime.calls[2]?.tools.map(tool => tool.name)).toContain("get_run_results");
+      expect(outcome.toolCalls[0]?.result.error).toBe("Pi rejected the workflow tool loading arguments.");
+      expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([false, true, false, false, false, true]);
+      expect(outcome.toolCalls[2]?.result.error).toBe('Tool "get_run_results" is unavailable in this round.');
+      expect(outcome.stopReason).toBe("end_turn");
+    } finally { await session.cleanup(); }
+  });
+
   it("dispatches discovery and queued launch without starting a scan inside the turn", async () => {
     const invoke = vi.fn(async (name: string) => name === "list_templates" ? [{ id: "repository-review", revision: 1 }] : { requestId: "queued-1", status: "queued" });
     const runtime = new ScriptedRuntime([
+      { content: [{ type: "tool_use", id: "load-workflow-tools", name: "load_tool", input: { names: ["list_templates", "start_run"] } }], stopReason: "tool_use", durationMs: 1 },
       { content: [{ type: "tool_use", id: "templates-1", name: "list_templates", input: {} }], stopReason: "tool_use", durationMs: 1 },
       { content: [{ type: "tool_use", id: "launch-1", name: "start_run", input: { templateId: "repository-review", target: "/fixture" } }], stopReason: "tool_use", durationMs: 1 },
       endTurn("The workflow is queued for launch approval after this turn."),
@@ -1664,7 +2691,7 @@ describe("caller-owned workflow lifecycle tools", () => {
       expect(session.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["list_templates", "start_run", "get_run", "get_run_results", "cancel_run"]));
       expect(runtime.calls[0]!.tools.map(tool => tool.name)).not.toContain("start_run");
       expect(runtime.calls[0]!.system).toContain("queued requestId");
-      const result = runtime.calls[2]!.messages.flatMap(message => message.content).find(block => block.type === "tool_result" && block.tool_use_id === "launch-1");
+      const result = runtime.calls[3]!.messages.flatMap(message => message.content).find(block => block.type === "tool_result" && block.tool_use_id === "launch-1");
       expect(result && "content" in result ? result.content : "").toContain('"status":"queued"');
     } finally { await session.cleanup(); }
   });
@@ -1676,15 +2703,17 @@ describe("console planner reconnect", () => {
 
   it("retains completed tools exactly once across an unknown-outcome reconnect", async () => {
     const runtime = new ScriptedRuntime([
-      { content: [{ type: "tool_use", id: "saved-plan", name: "update_todos", input: { todos: [{ content: "Retain the checked source", status: "in_progress" }] } }], stopReason: "tool_use", durationMs: 0, usage: { inputTokens: 2, outputTokens: 1 } },
+      { content: [{ type: "tool_use", id: "saved-plan", name: "read_conversation", input: { session_id: "fixture" } }], stopReason: "tool_use", durationMs: 0, usage: { inputTokens: 2, outputTokens: 1 } },
       disconnected, { ...endTurn("Finished from retained results"), usage: { inputTokens: 3, outputTokens: 1 } },
     ]);
-    const session = createConsoleSession({ runtime, refineObjective: false });
+    const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+    const session = createConsoleSession({ runtime, role: "discovery", conversationHistory: history, refineObjective: false });
     const starts = vi.fn(); const usage = vi.fn(); const notice = vi.fn();
     try {
       const result = await session.send("Review", { onToolStart: starts, onUsage: usage, onNotice: notice });
       expect(result.stopReason).toBe("end_turn");
       expect(starts).toHaveBeenCalledTimes(1);
+      expect(history.read).toHaveBeenCalledOnce();
       expect(runtime.calls).toHaveLength(3);
       expect(runtime.calls[2].messages).toEqual(runtime.calls[1].messages);
       expect(JSON.stringify(runtime.calls[2].messages)).toContain("saved-plan");
@@ -1693,12 +2722,92 @@ describe("console planner reconnect", () => {
     } finally { await session.cleanup(); }
   });
 
+  it.each([true, false].flatMap(scoped => [true, false].flatMap(hasReceipt =>
+    [true, false].map(thrown => ({ scoped, hasReceipt, thrown }))),
+  ))("requires a reconnect receipt (scoped=$scoped, receipt=$hasReceipt, thrown=$thrown)", async ({ scoped, hasReceipt, thrown }) => {
+    const runtime = Object.assign(new ScriptedRuntime([{
+      content: [{ type: "tool_use", id: "saved-read", name: "read_conversation", input: { session_id: "fixture" } }],
+      stopReason: "tool_use", durationMs: 1,
+    }, { ...disconnected, ...(hasReceipt ? { usage: { inputTokens: 2, outputTokens: 1 } } : {}) },
+    endTurn("Finished from retained results.")]), { implementation: "pi-ai" as const });
+    if (thrown) {
+      const execute = runtime.executeNative.bind(runtime);
+      runtime.executeNative = async (...args) => {
+        const result = await execute(...args);
+        if (result.error === disconnected.error) {
+          if (result.usage) args[3]?.onUsage?.(result.usage);
+          throw new Error(result.error);
+        }
+        return result;
+      };
+    }
+    const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+    const session = createConsoleSession({ runtime, role: "review", ...(scoped ? { tools: [] } : {}), conversationHistory: history, refineObjective: false });
+    try {
+      const result = await session.send("Read the saved context and summarize it.");
+      expect(result.stopReason).toBe(hasReceipt ? "end_turn" : "error");
+      expect(history.read).toHaveBeenCalledOnce();
+      expect(runtime.calls).toHaveLength(hasReceipt ? 3 : 2);
+      if (hasReceipt) {
+        expect(runtime.calls[2]?.messages).toEqual(runtime.calls[1]?.messages);
+        expect(result.usage).toEqual({ inputTokens: 2, outputTokens: 1 });
+      }
+    } finally { await session.cleanup(); }
+  });
+
+  it.each([false, true])("does not attribute planner preparation errors to provider spend (scoped=%s)", async scoped => {
+    const runtime = new ScriptedRuntime([endTurn("Unexpected provider request.")]);
+    const session = createConsoleSession({ runtime, role: "review", ...(scoped ? { tools: [] } : {}), refineObjective: false });
+    const onUsage = vi.fn();
+    const onNotice = vi.fn();
+    try {
+      const result = await session.send("Review the fixture.", { onUsage, onNotice,
+        onPlannerTranscript() { throw new Error(disconnected.error); },
+      });
+      expect(result).toMatchObject({ stopReason: "error", error: disconnected.error, usage: { inputTokens: 0, outputTokens: 0 } });
+      expect(runtime.calls).toHaveLength(0);
+      expect(onUsage).not.toHaveBeenCalled();
+      expect(onNotice).not.toHaveBeenCalledWith("Connection interrupted; reconnecting…");
+    } finally { await session.cleanup(); }
+  });
+
+  it.each([false, true])("stops a billed disconnect at the exhausted allowance before waiting (scoped=%s)", async scoped => {
+    const runtime = new ScriptedRuntime([{ ...disconnected, usage: { inputTokens: 999_999, outputTokens: 1 } }]);
+    const notice = vi.fn();
+    const session = createConsoleSession({ runtime, role: "review", ...(scoped ? { tools: [] } : {}),
+      refineObjective: false, maxTurnTokens: 1_000_000 });
+    try {
+      expect(await session.send("Review the fixture.", { onNotice: notice })).toMatchObject({
+        stopReason: "max_turn_tokens", budget: { tokensUsed: 1_000_000 }, usage: { inputTokens: 999_999, outputTokens: 1 },
+      });
+      expect(runtime.calls).toHaveLength(1);
+      expect(notice).not.toHaveBeenCalledWith("Connection interrupted; reconnecting…");
+    } finally { await session.cleanup(); }
+  });
+
+  it.each([false, true])("caps metered reconnects at the configured limit for one defensive turn (scoped=%s)", async scoped => {
+    const charged = { ...disconnected, usage: { inputTokens: 2, outputTokens: 1 } };
+    const runtime = new ScriptedRuntime([...Array.from({ length: MAX_PLANNER_RECONNECTS + 1 }, () => charged), endTurn("Unexpected extra round.")]);
+    const notice = vi.fn();
+    const session = createConsoleSession({ runtime, role: "review", ...(scoped ? { tools: [] } : {}), refineObjective: false });
+    try {
+      expect(await session.send("Review the fixture.", { onNotice: notice })).toMatchObject({
+        stopReason: "error", usage: { inputTokens: 2 * (MAX_PLANNER_RECONNECTS + 1), outputTokens: MAX_PLANNER_RECONNECTS + 1 },
+      });
+      expect(runtime.calls).toHaveLength(MAX_PLANNER_RECONNECTS + 1);
+      expect(notice).toHaveBeenCalledTimes(MAX_PLANNER_RECONNECTS);
+    } finally { await session.cleanup(); }
+  });
+
   it("reconnects a thrown socket failure without committing incomplete function calls", async () => {
     const runtime = new ScriptedRuntime([endTurn("Recovered")]);
     const execute = runtime.executeNative.bind(runtime);
     let calls = 0;
     runtime.executeNative = async (...args) => {
-      if (++calls === 1) throw new Error(disconnected.error);
+      if (++calls === 1) {
+        args[3]?.onUsage?.({ inputTokens: 2, outputTokens: 1 });
+        throw new Error(disconnected.error);
+      }
       return execute(...args);
     };
     const session = createConsoleSession({ runtime, refineObjective: false });
@@ -1713,7 +2822,7 @@ describe("console planner reconnect", () => {
   });
 
   it("discards partial tools attached to an interrupted inference result", async () => {
-    const runtime = new ScriptedRuntime([{ ...disconnected,
+    const runtime = new ScriptedRuntime([{ ...disconnected, usage: { inputTokens: 2, outputTokens: 1 },
       content: [{ type: "tool_use", id: "incomplete", name: "update_todos", input: { todos: [] } }] }, endTurn("Recovered")]);
     const session = createConsoleSession({ runtime, refineObjective: false });
     const starts = vi.fn();
@@ -1726,7 +2835,7 @@ describe("console planner reconnect", () => {
   });
 
   it("stops reconnect backoff immediately on operator cancellation", async () => {
-    const runtime = new ScriptedRuntime([disconnected]);
+    const runtime = new ScriptedRuntime([{ ...disconnected, usage: { inputTokens: 2, outputTokens: 1 } }]);
     const controller = new AbortController();
     const session = createConsoleSession({ runtime, refineObjective: false });
     try {
@@ -1758,8 +2867,8 @@ describe("console planner reconnect", () => {
     vi.useFakeTimers();
     try {
       const runtime = new ScriptedRuntime([
-        disconnected,
-        disconnected,
+        { ...disconnected, usage: { inputTokens: 0, outputTokens: 0 } },
+        { ...disconnected, usage: { inputTokens: 0, outputTokens: 0 } },
         { ...endTurn("Recovered after two drops"), usage: { inputTokens: 4, outputTokens: 2 } },
       ]);
       const session = createConsoleSession({ runtime, refineObjective: false });
@@ -1782,7 +2891,7 @@ describe("console planner reconnect", () => {
     vi.useFakeTimers();
     try {
       const runtime = new ScriptedRuntime([
-        ...Array.from({ length: MAX_PLANNER_RECONNECTS + 2 }, () => disconnected),
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS + 2 }, () => ({ ...disconnected, usage: { inputTokens: 0, outputTokens: 0 } })),
         endTurn("Follow-up succeeded"),
       ]);
       const session = createConsoleSession({ runtime, refineObjective: false });
@@ -1818,9 +2927,9 @@ describe("console planner reconnect", () => {
         usage: { inputTokens: 2, outputTokens: 1 },
       };
       const runtime = new ScriptedRuntime([
-        ...Array.from({ length: MAX_PLANNER_RECONNECTS - 1 }, () => disconnected),
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS - 1 }, () => ({ ...disconnected, usage: { inputTokens: 0, outputTokens: 0 } })),
         toolTurn,
-        ...Array.from({ length: MAX_PLANNER_RECONNECTS }, () => disconnected),
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS }, () => ({ ...disconnected, usage: { inputTokens: 0, outputTokens: 0 } })),
         endTurn("Completed both streaks"),
       ]);
       const session = createConsoleSession({ runtime, refineObjective: false });
@@ -1848,7 +2957,7 @@ describe("console planner reconnect", () => {
       };
       const runtime = new ScriptedRuntime([
         toolTurn,
-        ...Array.from({ length: MAX_PLANNER_RECONNECTS + 1 }, () => disconnected),
+        ...Array.from({ length: MAX_PLANNER_RECONNECTS + 1 }, () => ({ ...disconnected, usage: { inputTokens: 0, outputTokens: 0 } })),
       ]);
       const session = createConsoleSession({ runtime, refineObjective: false });
       try {
@@ -2268,4 +3377,614 @@ describe("console planner reconnect", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+});
+
+describe.each([
+  { role: "review", scheduled: false },
+  { role: "review", scheduled: true },
+  { role: "report", scheduled: true },
+  { role: "report", scheduled: false },
+  { role: "audit", scheduled: false },
+  { role: "audit", scheduled: true, explicitHistoryTool: true },
+  { role: "audit", scheduled: false, mixedHistoryTool: true },
+] as const)("saved history for $role (Pi scheduler=$scheduled)", (fixture) => {
+  const { role, scheduled } = fixture;
+  const selection = "mixedHistoryTool" in fixture ? { tools: [
+    { ...READ_CONVERSATION_DEF, required: [], parameters: { session_id: { type: "string" as const } } },
+    { name: "bash", description: "Run a command.", parameters: {} },
+  ] } : scheduled ? { tools: "explicitHistoryTool" in fixture ? [READ_CONVERSATION_DEF] : [] } : {};
+  it("records one authorized tool result and resumes the saved transcript without dispatching it again", async () => {
+    const runtime = Object.assign(new ScriptedRuntime([{
+      content: [{ type: "tool_use", id: "pi-history", name: "read_conversation", input: { session_id: "previous" } }], stopReason: "tool_use", durationMs: 1,
+      usage: { inputTokens: 9, outputTokens: 2 },
+    }, { ...endTurn("Review progress saved."), usage: { inputTokens: 11, outputTokens: 3 } }]), { implementation: "pi-ai" as const });
+    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const results = vi.fn();
+    const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+    const session = createConsoleSession({ ...selection, runtime, role, refineObjective: false, conversationHistory: history });
+    try {
+      const outcome = await session.send("Read the previous review.", { onToolResult: results });
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(outcome.toolCalls).toHaveLength(1);
+      expect(outcome.usage).toEqual({ inputTokens: 20, outputTokens: 5 });
+      expect(runtime.calls[0]?.tools.filter(tool => tool.name === "read_conversation")).toHaveLength(1);
+      expect(outcome.toolCalls[0]?.result.success).toBe(true);
+      expect(results).toHaveBeenCalledOnce();
+      const checkpoint = session.exportCheckpoint();
+      const resumedRuntime = Object.assign(new ScriptedRuntime([endTurn("Continued.")]), { implementation: "pi-ai" as const });
+      const resumed = createConsoleSession({ ...selection, runtime: resumedRuntime, initialCheckpoint: checkpoint, refineObjective: false, conversationHistory: history });
+      try {
+        const continued = await resumed.send("Continue the review.", { onToolResult: results });
+        expect(continued.stopReason).toBe("end_turn");
+        expect(results).toHaveBeenCalledOnce();
+        expect(history.read).toHaveBeenCalledOnce();
+        const replayed = resumedRuntime.calls[0]?.messages.flatMap(message => message.content).filter(block =>
+          block.type === "tool_result" && block.tool_use_id === "pi-history");
+        expect(replayed).toHaveLength(1);
+        expect(scheduler).toHaveBeenCalledTimes(scheduled ? 2 : 0);
+      } finally { await resumed.cleanup(); }
+    } finally { scheduler.mockRestore(); await session.cleanup(); }
+  });
+
+  it.each([
+    ["read_conversation", {}],
+    ["read_conversation", { session_id: 123 }],
+    ["list_conversations", { all_projects: "true" }],
+  ] as const)("returns a paired error for invalid %s arguments without requesting authorization", async (name, input) => {
+    const runtime = Object.assign(new ScriptedRuntime([{
+      content: [{ type: "tool_use", id: "pi-invalid-history", name, input }],
+      stopReason: "tool_use", durationMs: 1,
+    }, endTurn("The request was invalid.")]), { implementation: "pi-ai" as const });
+    const approveTool = vi.fn(async () => true);
+    const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+    const session = createConsoleSession({ ...selection, runtime, role, refineObjective: false, approveTool, conversationHistory: history });
+    try {
+      const outcome = await session.send("Review the notes.");
+      expect(outcome.stopReason).toBe("end_turn");
+      expect(outcome.toolCalls[0]?.result).toMatchObject({
+        success: false, error: "Pi rejected the review history arguments.",
+      });
+      expect(approveTool).not.toHaveBeenCalled();
+      expect(history.read).not.toHaveBeenCalled();
+      expect(history.list).not.toHaveBeenCalled();
+      expect(runtime.calls[1]?.messages.at(-1)?.content).toEqual([
+        expect.objectContaining({ type: "tool_result", tool_use_id: "pi-invalid-history", is_error: true }),
+      ]);
+    } finally { await session.cleanup(); }
+  });
+
+  it("pairs the outstanding history call on cancellation without reading it", async () => {
+    const controller = new AbortController();
+    const history = { list: vi.fn(async () => []), read: vi.fn(async () => {
+      controller.abort();
+      return { messages: [] };
+    }) };
+    const runtime = Object.assign(new ScriptedRuntime([{
+      content: ["first", "second"].map(id => ({ type: "tool_use" as const, id, name: "read_conversation", input: { session_id: id } })),
+      stopReason: "tool_use", durationMs: 1,
+    }]), { implementation: "pi-ai" as const });
+    const session = createConsoleSession({ ...selection, runtime, role, refineObjective: false, conversationHistory: history });
+    try {
+      const outcome = await session.send("Read two saved reviews.", undefined, { signal: controller.signal });
+      expect(outcome.stopReason).toBe("cancelled");
+      expect(runtime.calls).toHaveLength(1);
+      expect(history.read).toHaveBeenCalledOnce();
+      expect(session.exportCheckpoint().messages.at(-1)?.content).toEqual([
+        expect.objectContaining({ type: "tool_result", tool_use_id: "first" }),
+        expect.objectContaining({ type: "tool_result", tool_use_id: "second", is_error: true }),
+      ]);
+    } finally { await session.cleanup(); }
+  });
+
+});
+
+it("stops the Pi history scheduler at the host's tool-round limit after persisting the paired result and usage", async () => {
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [{ type: "tool_use", id: "one", name: "read_conversation", input: { session_id: "fixture" } }],
+    stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 100, outputTokens: 12 },
+  }]), { implementation: "pi-ai" as const });
+  const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+  const session = createConsoleSession({ runtime, role: "review", tools: [], conversationHistory: history,
+    refineObjective: false, maxToolIterations: 1, maxTurnTokens: 65_000 });
+  const onUsage = vi.fn();
+  try {
+    const outcome = await session.send("Read the fixture history.", { onUsage });
+    expect(outcome.stopReason).toBe("max_tool_iterations");
+    expect(outcome.budget).toMatchObject({ iterations: 1, tokensUsed: 112 });
+    expect(runtime.calls).toHaveLength(1);
+    expect(history.read).toHaveBeenCalledOnce();
+    expect(onUsage).toHaveBeenCalledOnce();
+    expect(session.exportCheckpoint().messages.at(-1)?.content).toEqual([
+      expect.objectContaining({ type: "tool_result", tool_use_id: "one" }),
+    ]);
+  } finally { await session.cleanup(); }
+});
+
+it("continues a Pi history turn from a provider-confirmed output checkpoint without dispatching incomplete calls", async () => {
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [{ type: "text", text: "Partial observation. " }],
+    stopReason: "max_tokens", durationMs: 1, usage: { inputTokens: 100, outputTokens: 20 },
+    checkpoint: { reason: "max_output_tokens", discardedToolCalls: 1 },
+  }, endTurn("Review complete.")]), { implementation: "pi-ai" as const });
+  const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+  const session = createConsoleSession({ runtime, role: "review", tools: [], conversationHistory: history, refineObjective: false });
+  try {
+    const outcome = await session.send("Summarize the saved context.");
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(outcome.assistantText).toBe("Partial observation. Review complete.");
+    expect(runtime.calls).toHaveLength(2);
+    expect(history.read).not.toHaveBeenCalled();
+    expect(runtime.calls[1]?.messages.at(-2)?.content).toEqual([{ type: "text", text: "Partial observation. " }]);
+  } finally { await session.cleanup(); }
+});
+
+it.each([false, true])("handles a capped Pi review containing unfinished tool calls (claims a checkpoint=%s)", async claimedCheckpoint => {
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [
+      { type: "text", text: "Partial review." },
+      { type: "tool_use", id: "unfinished", name: "read_conversation", input: { session_id: "fixture" } },
+    ],
+    stopReason: "max_tokens", durationMs: 1, usage: { inputTokens: 100, outputTokens: 20 },
+    ...(claimedCheckpoint ? { checkpoint: { reason: "max_output_tokens" as const, discardedToolCalls: 0 } } : {}),
+  }, endTurn("Follow-up complete.")]), { implementation: "pi-ai" as const });
+  const history = { list: vi.fn(async () => []), read: vi.fn(async () => ({ messages: [] })) };
+  const session = createConsoleSession({ runtime, role: "review", tools: [], conversationHistory: history, refineObjective: false });
+  try {
+    expect(await session.send("Review the saved context.")).toMatchObject({
+      ...(claimedCheckpoint ? {
+        stopReason: "error", assistantText: "", error: "Invalid output-cap checkpoint; refusing incomplete function calls.",
+      } : { stopReason: "output_cap", assistantText: "Partial review." }),
+      toolCalls: [],
+      usage: { inputTokens: 100, outputTokens: 20 },
+    });
+    expect(history.read).not.toHaveBeenCalled();
+    const retainedText = claimedCheckpoint ? "Review the saved context." : "Partial review.";
+    expect(session.exportCheckpoint().messages.at(-1)?.content).toEqual([{ type: "text", text: retainedText }]);
+    expect(await session.send("Continue.")).toMatchObject({ stopReason: "end_turn" });
+    expect(runtime.calls[1]?.messages.at(-2)?.content).toEqual([{ type: "text", text: retainedText }]);
+  } finally { await session.cleanup(); }
+});
+
+it("delivers a saved inbox note once at a Pi review request boundary", async () => {
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const root = mkdtempSync(join(tmpdir(), "pi-review-inbox-"));
+  const runtime = Object.assign(new ScriptedRuntime([endTurn("Read the note."), endTurn("Finished.")]), { implementation: "pi-ai" as const });
+  const session = createConsoleSession({ runtime, role: "review", tools: [], refineObjective: false,
+    agentMessaging: { selfId: "reviewer", selfRole: "parent", operatorId: "operator", siblingPrefix: "peer",
+      siblingChannelEnabled: false, operatorChannelEnabled: true, projectPath: root, homeDir: root },
+  });
+  try {
+    const ts = Date.now();
+    expect(sendMessage(root, { id: newMessageId(ts), from: "operator", to: "reviewer", body: "Saved review note.", ts }, root).ok).toBe(true);
+    await session.send("Read the inbox.");
+    await session.send("Summarize the review.");
+    expect(scheduler).toHaveBeenCalledTimes(2);
+    expect(runtime.calls).toHaveLength(2);
+    for (const call of runtime.calls) {
+      expect(call.messages.flatMap(message => message.content).filter(block => block.type === "text" && block.text.includes("Saved review note."))).toHaveLength(1);
+    }
+  } finally {
+    scheduler.mockRestore();
+    await session.cleanup();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each(["pi-ai", "legacy", undefined] as const)("uses the Pi scheduler for a report over the %s model transport", async implementation => {
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const runtime = Object.assign(new ScriptedRuntime([endTurn("Review report.")]), { implementation });
+  const session = createConsoleSession({ runtime, role: "report", tools: [], refineObjective: false });
+  try {
+    expect(await session.send("Summarize the supplied review.")).toMatchObject({
+      stopReason: "end_turn", assistantText: "Review report.", toolCalls: [],
+    });
+    expect(scheduler).toHaveBeenCalledOnce();
+    expect(runtime.calls).toHaveLength(1);
+    expect(session.exportCheckpoint().messages.at(-1)?.content).toEqual([{ type: "text", text: "Review report." }]);
+  } finally {
+    scheduler.mockRestore();
+    await session.cleanup();
+  }
+});
+
+it.each([false, true])("selects the defensive scheduler from advertised capabilities (extension tool=%s)", async hasExtension => {
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const runtime = new ScriptedRuntime([endTurn("Review complete.")]);
+  const mcpHost = {
+    closeAll: async () => {},
+    registeredTools: () => hasExtension
+      ? [{ name: "mcp__docs__lookup", description: "Look up a document.", parameters: {} }]
+      : [],
+  } as unknown as ExtensionMcpHost;
+  const session = createConsoleSession({ runtime, role: "review", tools: [findingsToolDefinitions.finding!],
+    mcpHost, refineObjective: false });
+  try {
+    expect((await session.send("Review the supplied evidence.")).stopReason).toBe("end_turn");
+    expect(runtime.calls[0]?.tools.map(tool => tool.name)).toEqual(
+      hasExtension ? ["finding", "mcp__docs__lookup"] : ["finding"],
+    );
+    expect(scheduler).toHaveBeenCalledTimes(hasExtension ? 0 : 1);
+  } finally {
+    scheduler.mockRestore();
+    await session.cleanup();
+  }
+});
+
+it.each([
+  { trusted: true, revoke: false }, { trusted: false, revoke: false }, { trusted: true, revoke: true },
+])("routes registered local MCP metadata (trusted=$trusted, revoked before dispatch=$revoke)", async ({ trusted, revoke }) => {
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const name = "mcp__zeroverse__get_capabilities";
+  const callTool = vi.fn(async () => ({ success: true, output: { version: "fixture" } }));
+  let readOnly = trusted;
+  const mcpHost = {
+    closeAll: async () => {},
+    callTool,
+    registeredTools: () => [{ name, description: "Read server metadata.", parameters: {} }],
+    toolGateFlags: () => ({ networkCapable: !readOnly, readOnly }),
+  } as unknown as ExtensionMcpHost;
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "read-metadata", name, input: {} }], stopReason: "tool_use", durationMs: 1 },
+    endTurn("Metadata read."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "review", tools: [], mcpHost, refineObjective: false,
+    approveTool: async () => true });
+  try {
+    const outcome = await session.send("Read local server metadata.", {
+      onToolStart: () => { if (revoke) readOnly = false; },
+      onToolResult: () => { readOnly = trusted; },
+    });
+    expect(outcome).toMatchObject({ stopReason: "end_turn", toolCalls: [{ result: { success: !revoke } }] });
+    expect(scheduler).toHaveBeenCalledTimes(trusted ? 1 : 0);
+    if (revoke) expect(callTool).not.toHaveBeenCalled();
+    else expect(callTool).toHaveBeenCalledExactlyOnceWith(name, {}, undefined);
+    expect(session.exportCheckpoint().messages.flatMap(message => message.content)).toContainEqual(
+      expect.objectContaining({ type: "tool_result", tool_use_id: "read-metadata", is_error: revoke,
+        content: revoke ? "Review tool dispatch failed." : '{"version":"fixture"}' }),
+    );
+  } finally {
+    scheduler.mockRestore();
+    await session.cleanup();
+  }
+});
+
+it.each([false, true])("uses Pi after the host policy limits the catalog (explicit tools=%s)", async explicit => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const runtime = new ScriptedRuntime([endTurn("Review complete.")]);
+  try {
+    await withWorkflowAuditExecutionPolicy({
+      instructions: "Inspect source evidence.", allowedAgentTools: ["finding"], allowedHttpMethods: [],
+    }, async () => {
+      const session = createConsoleSession({
+        runtime, role: "review", refineObjective: false,
+        ...(explicit ? { tools: [findingsToolDefinitions.finding!, { name: "bash", description: "Run a command.", parameters: {} }] } : {}),
+      });
+      try {
+        expect((await session.send("Review the supplied evidence.")).stopReason).toBe("end_turn");
+        expect(scheduler).toHaveBeenCalledOnce();
+        expect(runtime.calls[0]?.tools.map(tool => tool.name)).toEqual(["finding"]);
+      } finally { await session.cleanup(); }
+    });
+  } finally { scheduler.mockRestore(); }
+});
+
+it.each([false, true])("runs a restored defensive turn on Pi under a narrower workflow policy (scoped=%s)", async scoped => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const tools = scoped ? [findingsToolDefinitions.finding!] : undefined;
+  const initial = createConsoleSession({ runtime: new ScriptedRuntime([endTurn("Saved.")]),
+    role: "review", tools, refineObjective: false });
+  let checkpoint;
+  try {
+    await initial.send("Review the retention settings.");
+    checkpoint = initial.exportCheckpoint();
+  } finally { await initial.cleanup(); }
+  const runtime = new ScriptedRuntime([endTurn("Restored."), endTurn("Follow-up complete.")]);
+  const restored = createConsoleSession({ runtime, tools, initialCheckpoint: checkpoint, refineObjective: false });
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  try {
+    const outcome = await withWorkflowAuditExecutionPolicy({
+      instructions: "Summarize the saved review.", allowedAgentTools: [], allowedHttpMethods: [],
+    }, () => restored.send("Summarize the previous result.", undefined, { generateTitle: true }));
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(scheduler).toHaveBeenCalledOnce();
+    expect(runtime.calls[0]?.tools).toEqual([]);
+    expect(JSON.stringify(runtime.calls[0]?.messages)).toContain("Saved.");
+    expect((await restored.send("Summarize once more.")).stopReason).toBe("end_turn");
+    expect(scheduler).toHaveBeenCalledTimes(scoped ? 2 : 1);
+    expect(runtime.calls[1]?.tools.some(tool => tool.name === "finding")).toBe(true);
+  } finally { scheduler.mockRestore(); await restored.cleanup(); }
+});
+
+it("limits deferred Pi workflow discovery and loading to the current policy", async () => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const invoke = vi.fn(async () => []);
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "list", name: "list_tools", input: {} }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "load-denied", name: "load_tool", input: { names: ["get_run_results"] } }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "load-allowed", name: "load_tool", input: { names: ["list_templates"] } }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "lookup", name: "list_templates", input: {} }], stopReason: "tool_use", durationMs: 1 },
+    endTurn("Reviewed templates."),
+    endTurn("Continued."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "report", tools: [], refineObjective: false,
+    workflowLifecycle: { readOnly: true, invoke } });
+  try {
+    const outcome = await withWorkflowAuditExecutionPolicy({
+      instructions: "List available templates.", allowedAgentTools: ["list_tools", "load_tool", "list_templates"], allowedHttpMethods: [],
+    }, () => session.send("Review the workflow templates."));
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(scheduler).toHaveBeenCalledOnce();
+    expect(outcome.toolCalls.map(call => call.result.success)).toEqual([true, false, true, true]);
+    expect(outcome.toolCalls[0]?.result.output).toContain("list_templates");
+    expect(outcome.toolCalls[0]?.result.output).not.toContain("get_run_results");
+    expect(invoke).toHaveBeenCalledExactlyOnceWith("list_templates", {});
+    expect((await session.send("Continue the review.")).stopReason).toBe("end_turn");
+    expect(runtime.calls.at(-1)?.tools.map(tool => tool.name)).not.toContain("get_run_results");
+    expect(session.exportCheckpoint().loadedMcpTools).toEqual(["list_templates"]);
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
+it("stops a scoped Pi turn before another request when the skill allow-list disappears", async () => {
+  let allowedSkillIds: string[] | undefined = [];
+  const runtime = new ScriptedRuntime([{
+    content: [{ type: "tool_use", id: "list-catalog", name: "list_tools", input: {} }],
+    stopReason: "tool_use", durationMs: 1,
+  }]);
+  const session = createConsoleSession({
+    runtime, role: "review", refineObjective: false,
+    skillDiscoveryOptions: () => ({ homeDir: null, allowedSkillIds }),
+    tools: [
+      { name: "load_skill", description: "Load an allowed skill.",
+        parameters: { skill_id: { type: "string", description: "Skill ID" } } },
+      { name: "list_tools", description: "List available tools.", parameters: {} },
+    ],
+  });
+  try {
+    const outcome = await session.send("List the tools.", {
+      onToolResult: () => { allowedSkillIds = undefined; },
+    });
+    expect(outcome).toMatchObject({
+      stopReason: "error", error: "The scoped Pi review tool catalog changed outside the review allow-list.",
+    });
+    expect(runtime.calls).toHaveLength(1);
+    expect(session.exportCheckpoint().messages.at(-1)?.content).toMatchObject([
+      { type: "tool_result", tool_use_id: "list-catalog", is_error: false },
+    ]);
+  } finally { await session.cleanup(); }
+});
+
+it("schedules an explicitly exposed tool catalog lookup through the Pi loop", async () => {
+  const { listToolsDef } = await import("../agent/deferred-tools.js");
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "unadvertised-query", name: "list_tools", input: { query: "finding" } }],
+      stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "catalog", name: "list_tools", input: {} }],
+      stopReason: "tool_use", durationMs: 1 },
+    endTurn("Catalog checked."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "report", tools: [{ ...listToolsDef, parameters: {} }], refineObjective: false });
+  try {
+    const outcome = await session.send("Inspect the tools available to this report.");
+    expect(scheduler).toHaveBeenCalledOnce();
+    expect(outcome).toMatchObject({ stopReason: "end_turn", toolCalls: [
+      { call: { name: "list_tools" }, result: { success: false, error: "Pi rejected the tool listing arguments." } },
+      { call: { name: "list_tools" }, result: { success: true } },
+    ] });
+    expect(runtime.calls.map(call => call.tools.map(tool => tool.name))).toEqual([["list_tools"], ["list_tools"], ["list_tools"]]);
+    expect(session.exportCheckpoint().messages.flatMap(message => message.content).filter(block =>
+      block.type === "tool_result" && block.tool_use_id === "catalog")).toHaveLength(1);
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
+it.each([false, true])("rejects duplicate calls before dispatch in a general Pi review (restored=%s)", async restored => {
+  const call = { type: "tool_use" as const, id: "catalog-call", name: "load_skill", input: {} };
+  const catalogRound = { content: [call], stopReason: "tool_use" as const, durationMs: 1 };
+  const config = { role: "review" as const, refineObjective: false, skillDiscoveryOptions: { homeDir: null } };
+  const original = createConsoleSession({ ...config, runtime: new ScriptedRuntime([catalogRound, endTurn("Catalog checked.")]) });
+  const dispatch = vi.fn();
+  try {
+    if (restored) await original.send("List the skills.");
+    const runtime = new ScriptedRuntime([{ ...catalogRound, content: restored ? [call] : [call, call],
+      usage: { inputTokens: 60, outputTokens: 10 } }]);
+    const session = createConsoleSession({ ...config, runtime, ...(restored ? { initialCheckpoint: original.exportCheckpoint() } : {}) });
+    try {
+      const outcome = await session.send("Inspect the review skill catalog.", { onToolStart: dispatch });
+      expect(outcome).toMatchObject({ stopReason: "error", error: "The provider returned tool calls outside the console turn contract.",
+        usage: { inputTokens: 60, outputTokens: 10 }, toolCalls: [] });
+      expect(dispatch).not.toHaveBeenCalled();
+      const blocks = session.exportCheckpoint().messages.flatMap(message => message.content);
+      expect(blocks.filter(block => block.type === "tool_use" && block.id === call.id)).toHaveLength(restored ? 1 : 0);
+      expect(blocks.filter(block => block.type === "tool_result" && block.tool_use_id === call.id)).toHaveLength(restored ? 1 : 0);
+    } finally { await session.cleanup(); }
+  } finally { await original.cleanup(); }
+});
+
+it.each([
+  { name: "bash", input: { command: "echo fixture" } },
+  { name: "str_replace", input: { path: "fixture.txt", old_string: "before", new_string: "after" } },
+])("rejects an unadvertised $name call in an explicit defensive catalog", async ({ name, input }) => {
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "unadvertised-tool", name, input }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 40, outputTokens: 8 } },
+    endTurn("Review complete."),
+  ]);
+  const approveTool = vi.fn(async () => true);
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false, approvals: "ask", approveTool,
+    tools: [{ name: "fixture_lookup", description: "Fixture lookup.", parameters: {} }] });
+  try {
+    const outcome = await session.send("Review the fixture.");
+    expect(runtime.calls[0]?.tools.map(tool => tool.name)).toEqual(["fixture_lookup"]);
+    expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 40, outputTokens: 8 },
+      toolCalls: [{ result: { success: false, error: `Tool "${name}" is unavailable in this round.` } }] });
+    expect(approveTool).not.toHaveBeenCalled();
+    const blocks = session.exportCheckpoint().messages.flatMap(message => message.content);
+    expect(blocks.filter(block => block.type === "tool_result" && block.tool_use_id === "unadvertised-tool"))
+      .toMatchObject([{ is_error: true }]);
+  } finally { await session.cleanup(); }
+});
+
+it("keeps unadvertised finding saves out of the general defensive dispatcher", async () => {
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "unadvertised-finding", name: "finding",
+      input: { title: "Synthetic retention concern", description: "Retention might be unlimited.",
+        severity: "medium", category: "security-misconfiguration" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 60, outputTokens: 10 } },
+    endTurn("Review complete."),
+  ]);
+  const approveTool = vi.fn(async () => true);
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false, approvals: "ask", approveTool,
+    tools: [{ name: "bash", description: "Run a shell command.", parameters: { command: { type: "string", description: "Command" } } }] });
+  try {
+    const outcome = await session.send("Review the retention setting.");
+    expect(runtime.calls[0]?.tools.map(tool => tool.name)).toEqual(["bash"]);
+    expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 60, outputTokens: 10 },
+      toolCalls: [{ result: { success: false, error: 'Tool "finding" is unavailable in this round.' } }] });
+    expect(approveTool).not.toHaveBeenCalled();
+    const checkpoint = session.exportCheckpoint();
+    expect(checkpoint.sessionData.findings).toEqual([]);
+    expect(checkpoint.messages.flatMap(message => message.content).filter(block =>
+      block.type === "tool_result" && block.tool_use_id === "unadvertised-finding")).toMatchObject([{ is_error: true }]);
+  } finally { await session.cleanup(); }
+});
+
+it.each(["review", "report"] as const)("rejects unadvertised provider tool calls in a Pi %s turn with no tools", async role => {
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [{ type: "tool_use", id: "unadvertised", name: "read_conversation", input: { session_id: "previous" } }],
+    stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 100, outputTokens: 20 },
+  }]), { implementation: "pi-ai" as const });
+  const authorize = vi.fn(async () => true);
+  const session = createConsoleSession({ runtime, role, tools: [], refineObjective: false, approveTool: authorize });
+  try {
+    const outcome = await session.send("Summarize the supplied review.");
+    expect(outcome).toMatchObject({
+      stopReason: "error", error: "The provider returned tool calls outside the console turn contract.",
+      usage: { inputTokens: 100, outputTokens: 20 }, toolCalls: [],
+    });
+    expect(runtime.calls).toHaveLength(1);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(session.exportCheckpoint().messages.flatMap(message => message.content)).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "tool_use", id: "unadvertised" })]),
+    );
+  } finally { await session.cleanup(); }
+});
+
+it.each([
+  { role: "review", implementation: "pi-ai", general: false },
+  { role: "report", implementation: "pi-ai", general: false },
+  { role: "audit", implementation: "pi-ai", general: false },
+  { role: "audit", implementation: "legacy", general: false },
+  { role: "audit", implementation: "pi-ai", general: true },
+] as const)("keeps operator questions and answers in the Pi $role checkpoint over $implementation (general console=$general)", async ({ role, implementation, general }) => {
+  const selection = general ? {} : { tools: [askOperatorToolDefinitions.ask_operator!] };
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [{ type: "tool_use", id: "review-question", name: "ask_operator", input: {
+      questions: [{ header: "Priority", question: "Which report should the review summarize?", allow_custom: true }],
+    } }], stopReason: "tool_use", durationMs: 1,
+  }, endTurn("Reviewed the parser report.")]), { implementation });
+  const askOperator = vi.fn(async (request: { requestId: string }) => ({
+    requestId: request.requestId, answers: [{ header: "Priority", customText: "Parser report" }],
+  }));
+  const session = createConsoleSession({
+    runtime, role, ...selection, askOperator, refineObjective: false,
+  });
+  try {
+    const outcome = await session.send("Summarize the report I choose.");
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(scheduler).toHaveBeenCalledTimes(general ? 0 : 1);
+    expect(outcome.toolCalls).toHaveLength(1);
+    expect(outcome.toolCalls[0]?.result).toMatchObject({
+      success: true, output: { answers: [{ header: "Priority", customText: "Parser report" }] },
+    });
+    expect(askOperator).toHaveBeenCalledOnce();
+    expect(runtime.calls).toHaveLength(2);
+    for (const call of runtime.calls) expect(call.tools.map(tool => tool.name)).toContain("ask_operator");
+    const checkpoint = session.exportCheckpoint();
+    const resumed = Object.assign(new ScriptedRuntime([endTurn("Parser report.")]), { implementation });
+    const next = createConsoleSession({
+      runtime: resumed, initialCheckpoint: checkpoint, ...selection, askOperator, refineObjective: false,
+    });
+    try {
+      expect((await next.send("What was my choice?")).stopReason).toBe("end_turn");
+      expect(askOperator).toHaveBeenCalledOnce();
+      expect(resumed.calls[0]?.messages.flatMap(message => message.content)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ type: "tool_result", tool_use_id: "review-question", content: expect.stringContaining("Parser report") }),
+      ]));
+    } finally { await next.cleanup(); }
+  } finally { scheduler.mockRestore(); await session.cleanup(); }
+});
+
+it.each([
+  { input: {}, scoped: false },
+  { input: { questions: [{ header: "Priority", question: "Which report?", allow_custom: "true" }] }, scoped: false },
+  { input: { questions: [{ header: "Priority", question: "Which report?", allow_custom: "true" }] }, scoped: true },
+  { input: { questions: [{ header: "Priority", question: "Which report?", options: [{ label: "A", recommended: "true" }, { label: "B" }] }] }, scoped: true },
+])("pairs a Pi validation error for malformed operator questions (scoped=$scoped)", async ({ input, scoped }) => {
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [{ type: "tool_use", id: "invalid-question", name: "ask_operator", input }],
+    stopReason: "tool_use", durationMs: 1,
+  }, endTurn("Review complete.")]), { implementation: "pi-ai" as const });
+  const askOperator = vi.fn(async () => null);
+  const session = createConsoleSession({ runtime, role: "audit", askOperator, refineObjective: false,
+    ...(scoped ? { tools: [askOperatorToolDefinitions.ask_operator!] } : {}) });
+  try {
+    const outcome = await session.send("Summarize the review.");
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(askOperator).not.toHaveBeenCalled();
+    expect(outcome.toolCalls).toEqual([
+      expect.objectContaining({ result: { success: false, output: null, error: "Pi rejected the operator question arguments." } }),
+    ]);
+    expect(runtime.calls[1]?.messages.at(-1)?.content).toEqual([
+      expect.objectContaining({ type: "tool_result", tool_use_id: "invalid-question", is_error: true }),
+    ]);
+  } finally { await session.cleanup(); }
+});
+
+it.each((["review", "report", "audit"] as const).flatMap(role => [true, false].map(scoped => ({ role, scoped }))))(
+  "restores paired question and title results after $role cancellation (Pi scheduler=$scoped)", async ({ role, scoped }) => {
+  const controller = new AbortController();
+  const askOperator = vi.fn(async () => {
+    controller.abort();
+    return null;
+  });
+  const runtime = Object.assign(new ScriptedRuntime([{
+    content: [...["first-question", "pending-question"].map(id => ({
+      type: "tool_use" as const, id, name: "ask_operator",
+      input: { questions: [{ header: "Priority", question: "Which report should I summarize?", allow_custom: true }] },
+    })), { type: "tool_use", id: "pending-title", name: "console_set_conversation_title",
+      input: { title: "Review scope choice" } }], stopReason: "tool_use", durationMs: 1,
+    usage: { inputTokens: 19, outputTokens: 7 },
+  }]), { implementation: "pi-ai" as const });
+  const selection = scoped ? { tools: [askOperatorToolDefinitions.ask_operator!] } : {};
+  const session = createConsoleSession({ runtime, role, ...selection, askOperator, refineObjective: false });
+  try {
+    const outcome = await session.send("Ask which report I want.", undefined, { signal: controller.signal, generateTitle: true });
+    expect(outcome.stopReason).toBe("cancelled");
+    expect(outcome.conversationTitle).toBeUndefined();
+    expect(outcome.usage).toEqual({ inputTokens: 19, outputTokens: 7 });
+    expect(runtime.calls).toHaveLength(1);
+    expect(askOperator).toHaveBeenCalledOnce();
+    const checkpoint = session.exportCheckpoint();
+    const results = checkpoint.messages.at(-1)?.content;
+    expect(results).toEqual([
+      expect.objectContaining({ type: "tool_result", tool_use_id: "first-question" }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "pending-question", is_error: true }),
+      { type: "tool_result", tool_use_id: "pending-title", is_error: true,
+        content: "Tool call cancelled by operator before dispatch." },
+    ]);
+    const restoredRuntime = Object.assign(new ScriptedRuntime([endTurn("Resumed from saved review context.")]),
+      { implementation: "pi-ai" as const });
+    const restored = createConsoleSession({ runtime: restoredRuntime, role, ...selection,
+      askOperator, refineObjective: false, initialCheckpoint: checkpoint });
+    try {
+      const resumed = await restored.send("Continue without a question.");
+      expect(resumed.stopReason).toBe("end_turn");
+      expect(resumed.toolCalls).toEqual([]);
+      expect(askOperator).toHaveBeenCalledOnce();
+      expect(restoredRuntime.calls[0]?.messages.at(-2)?.content).toEqual(results);
+    } finally { await restored.cleanup(); }
+  } finally { await session.cleanup(); }
 });

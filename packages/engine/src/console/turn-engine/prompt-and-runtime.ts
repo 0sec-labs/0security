@@ -46,6 +46,7 @@ export function buildConsoleSystemPrompt(opts: {
   scanId: string;
   autonomyMode?: ConsoleAutonomyInput;
   approvals?: ApprovalsChoice;
+  defensiveReview?: boolean;
   /** Developer-mode source root for 0dev live updates. When provided, brief
    * guidance is appended explaining that the engine source can be edited and
    * that handoff preserves conversation/refusals. Only set when the
@@ -57,7 +58,11 @@ export function buildConsoleSystemPrompt(opts: {
   const autonomyInstruction = asksFirst
     ? "You have shell access. Ask before running commands is on: the operator approves each action before it runs. Take one concrete step and wait for approval. Credential, private-network, sandbox, resource and capability controls remain independent."
     : "You have shell access: no per-action approval prompts. Credential, private-network, sandbox, resource and capability controls remain independent.";
-  const verificationWorkflow = executionPolicy(approvals).verificationReceipts ? [
+  const verificationWorkflow = opts.defensiveReview ? [
+    "For defensive review, corroborate findings with source and existing evidence, and report what remains unverified.",
+    "Record exact source lines, the applicable control, and the observed evidence. Use existing defensive checks within the approved workflow.",
+    "Saving a finding does not establish reproduction. Report any runtime verification using its recorded result.",
+  ] : executionPolicy(approvals).verificationReceipts ? [
     "Auto verification workflow: a credible security lead starts verification; it is not a reason to pause.",
     "Automatically attempt safe, bounded verification and execute a minimal PoC when the required capabilities exist.",
     "Use existing tests, bounded HTTP requests (curl) or local parser/protocol checks as appropriate.",

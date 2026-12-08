@@ -104,15 +104,21 @@ export function buildOperatorQuestionRequest(
         if (nonEmptyString(opt["description"])) {
           option.description = (opt["description"] as string).trim();
         }
-        if (typeof opt["recommended"] === "boolean") {
-          option.recommended = opt["recommended"] as boolean;
+        if (Object.hasOwn(opt, "recommended") && typeof opt.recommended !== "boolean") {
+          return { ok: false, error: `Question ${i + 1} option ${j + 1} 'recommended' must be a boolean.` };
         }
+        if (typeof opt.recommended === "boolean") option.recommended = opt.recommended;
         options.push(option);
       }
       question.options = options;
     }
 
     // Accept both snake_case (tool schema) and camelCase (defensive).
+    for (const name of ["multi_select", "multiSelect", "allow_custom", "allowCustom"]) {
+      if (Object.hasOwn(q, name) && typeof q[name] !== "boolean") {
+        return { ok: false, error: `Question ${i + 1} '${name}' must be a boolean.` };
+      }
+    }
     const multi = q["multi_select"] ?? q["multiSelect"];
     if (typeof multi === "boolean") question.multiSelect = multi;
     const custom = q["allow_custom"] ?? q["allowCustom"];

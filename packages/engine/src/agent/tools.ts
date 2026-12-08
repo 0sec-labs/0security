@@ -421,7 +421,7 @@ export class ToolExecutor {
     const args = (call.arguments ?? {}) as Record<string, unknown>;
     if (call.name === LIST_TOOLS_NAME) {
       const query = typeof args.query === "string" ? args.query : undefined;
-      return { success: true, output: formatToolCatalog(registry.catalogEntries(query), query) };
+      return { success: true, output: formatToolCatalog(filterWorkflowAgentTools(registry.catalogEntries(query)), query) };
     }
     // load_tool: names must be a string array (validate, then act).
     const raw = args.names;
@@ -433,7 +433,10 @@ export class ToolExecutor {
         error: "load_tool requires a non-empty `names` array of exact tool names (see list_tools).",
       };
     }
-    return { success: true, output: formatLoadResult(registry.load(names)) };
+    const allowed = names.filter(name => isWorkflowAgentToolAllowed(name.trim()));
+    const result = registry.load(allowed);
+    const unavailable = names.map(name => name.trim()).filter(name => name && !isWorkflowAgentToolAllowed(name));
+    return { success: true, output: formatLoadResult({ ...result, unknown: [...new Set([...result.unknown, ...unavailable])] }) };
   }
 
   /** `finding`: no `id` saves a new finding; an `id` updates that finding's status. */

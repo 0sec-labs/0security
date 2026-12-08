@@ -21,6 +21,7 @@ const WORKFLOW_LIFECYCLE_TOOLS: NativeToolDef[] = [
   { name: "get_template", description: "Read a workflow template and revision.", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   { name: "list_workflows", description: "List saved workflow definitions.", input_schema: { type: "object", properties: {} } },
   { name: "get_workflow", description: "Read a saved workflow revision before editing or running it.", input_schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  { name: "list_workflow_runs", description: "List recent retained execution summaries for a saved workflow. Results contain status and timestamps.", input_schema: { type: "object", properties: { workflowId: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 25 } }, required: ["workflowId"] } },
   { name: "save_workflow", description: "Validate and save a workflow definition only when the operator requests authoring. Saving does not execute it or grant permissions.", input_schema: { type: "object", properties: { definition: { type: "object" }, expectedRevision: { type: "integer", minimum: 1 } }, required: ["definition"] } },
   { name: "start_run", description: "Queue a template or saved workflow for execution after this chat turn finishes. Returns a queued requestId, not a running scan. The operator must approve the launch and target at the idle boundary. Poll get_run using the requestId to obtain the actual runId. Only request execution when the operator asks to run it.", input_schema: { type: "object", properties: { templateId: { type: "string" }, workflowId: { type: "string" }, revision: { type: "integer", minimum: 1 }, target: { type: "string" }, inputs: { type: "object" }, allowApply: { type: "boolean" }, timeCapMs: { type: "integer", minimum: 1, maximum: 86400000 }, costCapUsd: { type: "number", exclusiveMinimum: 0, maximum: 1000 }, idempotencyKey: { type: "string" } }, required: ["target"] } },
   { name: "get_run", description: "Read the status of an owned queued request or running workflow. Accept the queued requestId as runId until it resolves.", input_schema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] } },
@@ -32,8 +33,16 @@ const WORKFLOW_LIFECYCLE_TOOLS: NativeToolDef[] = [
   { name: "cancel_run", description: "Cancel an owned queued request or active workflow run.", input_schema: { type: "object", properties: { runId: { type: "string" } }, required: ["runId"] } },
 ];
 
+export function getWorkflowLifecycleTool(name: string): NativeToolDef | undefined {
+  return WORKFLOW_LIFECYCLE_TOOLS.find(tool => tool.name === name);
+}
+
 export const WORKFLOW_LIFECYCLE_NAMES = new Set(WORKFLOW_LIFECYCLE_TOOLS.map(tool => tool.name));
 const WORKFLOW_DRAFT_LIFECYCLE_NAMES = new Set(["list_workflows", "get_workflow", "save_workflow"]);
+
+export function getWorkflowDraftLifecycleAlias(name: string): NativeToolDef | undefined {
+  return WORKFLOW_DRAFT_LIFECYCLE_NAMES.has(name) ? getWorkflowLifecycleTool(name) : undefined;
+}
 
 /** Prefer the typed draft tools when a draft store is wired; keep lifecycle aliases dispatchable for saved conversations. */
 export function getWorkflowLifecycleTools(hasAuthoring: boolean): NativeToolDef[] {

@@ -1,6 +1,6 @@
 /** Native release qualification. No preload, real credentials, or external traffic. */
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createNativeApiRuntime } from "../packages/engine/dist/index.js";
@@ -39,11 +39,24 @@ function responsesStream(id: string, output: Array<Record<string, any>>, usage: 
   return new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
 }
 let requests = 0;
+let scopedRound = 0;
+const readCommand = "cat -- retention.ts";
+const evidence = "export const retentionDays = 37;";
+writeFileSync(join(root, "retention.ts"), evidence + "\n");
 const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
   assert.equal(new URL(request.url).pathname, "/v1/responses");
   assert.equal(request.headers.get("authorization"), "Bearer synthetic-loopback-only");
-  const body = await request.json() as { model?: string };
+  const body = await request.json() as { model?: string; input?: unknown; tools?: Array<{ name: string }> };
   assert.equal(body.model, "gpt-native-fixture"); requests++; assert(requests <= 8, "Unexpected unbounded synthetic provider traffic");
+  if (scopedRound > 0) {
+    assert.deepEqual(body.tools?.map(tool => tool.name).sort(), ["bash", "list_conversations", "read_conversation"]);
+    if (scopedRound++ === 1) {
+      return responsesStream(`loopback-${requests}`, [{
+        type: "function_call", call_id: "retention-read", name: "bash", arguments: JSON.stringify({ command: readCommand }),
+      }], { input_tokens: 3, output_tokens: 2 });
+    }
+    assert.match(JSON.stringify(body.input), /export const retentionDays = 37/);
+  }
   return responsesStream(`loopback-${requests}`, [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "Compiled worker request completed" }] }], { input_tokens: 3, output_tokens: 2 });
 } });
 const sessions: HostConsoleSession[] = [];
@@ -51,9 +64,9 @@ try {
   const selected = createNativeApiRuntime({ type: "api", timeout: 5000, provider: "openai", model: "gpt-native-fixture", env: {
     OPENAI_API_KEY: "synthetic-loopback-only", OPENAI_BASE_URL: `http://127.0.0.1:${server.port}/v1`, OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "",
   } });
-  const create = (scanId: string) => {
+  const create = (scanId: string, config: Partial<Parameters<typeof createHostConsoleSession>[0]["config"]> = {}) => {
     const session = createHostConsoleSession({
-      config: { runtime: selected, scanId, workspaceRoot: root, codebaseLearning: false, refineObjective: false, autonomyMode: "changes" }, dbPath: join(root, "selected.db"),
+      config: { runtime: selected, scanId, workspaceRoot: root, codebaseLearning: false, refineObjective: false, autonomyMode: "changes", ...config }, dbPath: join(root, "selected.db"),
       executionEnvironment: { ZERO_0VERSE_MCP: "0", ZERO_DISABLE_HUNT_MEMORY: "1", DO_NOT_TRACK: "1" },
       launch: { command: binary, args: ["--host-console-worker"], cwd: root, env: { PATH: process.env.PATH, HOME: root }, graceMs: 100 },
     }); sessions.push(session); return session;
@@ -69,7 +82,28 @@ try {
   const other = create("compiled-worker-other"); await other.ready;
   assert.equal((await other.send("Another compiled worker remains usable")).assistantText, "Compiled worker request completed");
   assert(requests > firstRequests, "The second compiled worker did not reach the loopback provider");
-  console.log(JSON.stringify({ nativeWorker: "qualified", privateBootstrap: true, confirmedExit: true, databaseWritable: true, loopbackRequests: requests }));
+  const approved: string[] = [];
+  const scopedConfig: Partial<Parameters<typeof createHostConsoleSession>[0]["config"]> = {
+    role: "review", approvals: "ask", tools: [{
+      name: "bash", description: "Read the selected source file.",
+      parameters: { command: { type: "string", enum: [readCommand] } }, required: ["command"],
+    }],
+    approveTool: async call => { approved.push(String(call.arguments.command)); return true; },
+  };
+  const scoped = create("compiled-worker-scoped", scopedConfig);
+  scopedRound = 1;
+  const reviewed = await scoped.send("Read the retention setting.");
+  assert.equal(reviewed.stopReason, "end_turn");
+  assert.deepEqual(reviewed.usage, { inputTokens: 6, outputTokens: 4 });
+  assert.deepEqual(approved, [readCommand]);
+  const saved = scoped.exportCheckpoint();
+  await scoped.cleanup();
+  const restored = create("compiled-worker-scoped", { ...scopedConfig, initialCheckpoint: saved });
+  assert.equal((await restored.send("Summarize the retained setting.")).stopReason, "end_turn");
+  assert.deepEqual(approved, [readCommand]);
+  assert.equal(scopedRound, 4);
+  console.log(JSON.stringify({ nativeWorker: "qualified", privateBootstrap: true, confirmedExit: true, databaseWritable: true,
+    restoredScopedRead: true, loopbackRequests: requests }));
 } finally {
   const cleanup = await Promise.allSettled(sessions.map(session => session.cleanup()));
   server.stop(true); rmSync(root, { recursive: true, force: true });

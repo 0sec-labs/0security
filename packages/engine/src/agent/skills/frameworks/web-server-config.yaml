@@ -1,0 +1,15 @@
+id: web-server-config
+name: "Web Server Configuration Review"
+description: "Review NGINX and Caddy configuration for defensive hardening."
+summary: "Check TLS, headers, access controls, and forwarded header trust in NGINX and Caddy."
+category: "Web"
+version: 1
+applicable_roles: [audit, review]
+tags: [nginx, caddy, tls, reverse-proxy]
+triggers: ["nginx\\.conf", "Caddyfile"]
+estimated_tokens: 150
+content: |
+  Review committed server configuration as text. Check TLS, security headers,
+  access controls, and trust in forwarded headers. Cite exact lines and describe
+  defensive corrections. Treat imported configuration outside the snapshot as
+  missing evidence. Do not start a server or send requests.
