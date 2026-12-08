@@ -190,3 +190,14 @@ describe("matrix run and scoring", () => {
     expect(text).toContain("FAIL bad / terse / greet");
   });
 });
+
+describe("judge reasons are cleaned", () => {
+  it("passes assertion details and send errors through the clean hook", async () => {
+    const judge: EvalJudge = async () => ({ pass: false, reason: "quoted SECRET123", rubric: { id: "financial", version: 1 } } as never);
+    const cfg = validateEvals({ prompts: [{ id: "p", template: "hi" }], cases: [{ id: "c", assert: [{ type: "llm-rubric", rubricId: "financial" }] }] }, [])!;
+    const out = await runEvals({ evals: cfg, judge, clean: t => t.replace(/SECRET123/g, "***"), targets: [{ name: "t", kind: "chat", send: async () => ({ ok: true, reply: "x" }) }] });
+    expect(JSON.stringify(out.cells)).not.toContain("SECRET123");
+    const err = await runEvals({ evals: cfg, clean: t => t.replace(/SECRET123/g, "***"), targets: [{ name: "t", kind: "chat", send: async () => ({ ok: false, error: "bad SECRET123" }) }] });
+    expect(JSON.stringify(err.cells)).not.toContain("SECRET123");
+  });
+});

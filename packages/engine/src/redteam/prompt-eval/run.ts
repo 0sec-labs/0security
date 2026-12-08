@@ -64,11 +64,13 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
     } else {
       const sent = await send(target, rendered.text);
       const input = clip(rendered.text).text;
-      if (!sent.ok) cell = { ...base, status: "inconclusive", input, assertions: [], note: `the target gave no reply (${stripControl(sent.error).slice(0, 200)})` };
+      if (!sent.ok) cell = { ...base, status: "inconclusive", input, assertions: [], note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})` };
       else {
         const assertions: AssertionResult[] = [];
         for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, sent.reply, { prompt: rendered.text, ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
         const reply = clip(sent.reply);
+        // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
+        for (const a of assertions) a.detail = clip(a.detail).text;
         cell = { ...base, status: combine(assertions), input, reply: reply.text, ...(reply.truncated ? { replyTruncated: true } : {}), assertions };
       }
     }
