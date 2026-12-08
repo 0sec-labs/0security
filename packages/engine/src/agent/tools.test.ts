@@ -1681,9 +1681,52 @@ describe("approved workspace shell directory", () => {
       executor.configureWorkspace(directory);
       const result = await executor.execute({ name: "bash", arguments: { command: "pwd" } });
       expect(result.success).toBe(true);
-      expect(String(result.output).trim()).toBe(directory);
+      expect(String(result.output).trim()).toMatch(new RegExp(`^${directory.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n\\[exit 0, \\d+\\.\\ds\\]$`));
       expect(process.cwd()).toBe(previous);
     } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+});
+
+describe("bash result honesty and truncation spill", () => {
+  const mk = () => new ToolExecutor({ target: "", scanId: "bash-honesty", findings: [], attackResults: [], targetInfo: {}, approvals: "auto" }, null);
+
+  it("ends a successful result with an exit line", async () => {
+    const result = await mk().execute({ name: "bash", arguments: { command: "printf hello" } });
+    expect(result.success).toBe(true);
+    expect(String(result.output)).toMatch(/^hello\n\[exit 0, \d+\.\ds\]$/);
+  });
+
+  it("does not report a failing command with output as bare success", async () => {
+    const result = await mk().execute({ name: "bash", arguments: { command: "echo boom; exit 3" } });
+    expect(String(result.output)).toMatch(/boom\n\[exit 3, \d+\.\ds\]$/);
+  });
+
+  it("marks a timeout as killed", async () => {
+    const result = await mk().execute({ name: "bash", arguments: { command: "sleep 5", timeout: 1 } });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("[killed after 1s timeout]");
+  });
+
+  it("spills truncated output to a file named in the result, removed on cleanup", async () => {
+    const executor = mk();
+    const result = await executor.execute({ name: "bash", arguments: { command: "seq 1 40000" } });
+    const text = String(result.output);
+    expect(text).toContain("truncated output");
+    const path = /Full output saved to (\S+)/.exec(text)?.[1];
+    expect(path).toBeTruthy();
+    const full = readFileSync(path!, "utf8");
+    expect(full.startsWith("1\n2\n")).toBe(true);
+    expect(full.trimEnd().endsWith("40000")).toBe(true);
+    expect(text.trimEnd()).toMatch(/\[exit 0, \d+\.\ds\]$/);
+    await executor.cleanup();
+    expect(existsSync(path!)).toBe(false);
+  });
+
+  it("does not spill output that fits", async () => {
+    const executor = mk();
+    const result = await executor.execute({ name: "bash", arguments: { command: "seq 1 20" } });
+    expect(String(result.output)).not.toContain("Full output saved");
+    await executor.cleanup();
   });
 });
 

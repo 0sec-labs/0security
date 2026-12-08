@@ -5,7 +5,6 @@ import { features } from "../../config/features.js";
 import type { LootLedger } from "../loot.js";
 import type { ShadowJournal } from "../journal/shadow.js";
 import type { maybeCreateTrustGraphSession } from "../trust-graph-runtime.js";
-import { toolCallSignature } from "../doom-loop.js";
 import { eventBus } from "../../events/bus.js";
 import { toolCallPreview } from "../tool-preview.js";
 import { newCorrelationId, buildToolCallLogEntry, type ToolCallLogEntry } from "../action-log.js";
@@ -27,13 +26,12 @@ export interface TurnToolsHost {
   shadowJournal: ShadowJournal;
   loot: LootLedger | undefined;
   trustGraph: ReturnType<typeof maybeCreateTrustGraphSession>;
-  toolCallLog: string[];
   publishSavedFinding: ReturnType<typeof createFindingIngest>["publishSavedFinding"];
 }
 
 export function createTurnTools(host: TurnToolsHost) {
   const {
-    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph, toolCallLog,
+    state, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
     publishSavedFinding,
   } = host;
 
@@ -54,10 +52,6 @@ export function createTurnTools(host: TurnToolsHost) {
         const call: ToolCall = { name: block.name, arguments: block.input };
         toolCalls.push(call);
         onToolUpdate?.(state.turnCount, toolCalls, toolResults, textContent, turnTelemetry);
-        // Track the call signature for doom-loop detection (see after the loop).
-        toolCallLog.push(toolCallSignature(call.name, call.arguments));
-        if (toolCallLog.length > 12) toolCallLog.shift();
-
         // Correlation id for this single invocation — threaded into the executor
         // so any `tool_artifact` it persists carries the same key, and recorded
         // on the action-log entry below.
