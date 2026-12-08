@@ -47,6 +47,14 @@ describe("console snapshot window routes", () => {
     expect(preflightSourceReview).toHaveBeenCalledTimes(1);
   });
 
+  it("returns an explicit successful admission verdict when no bounded request started", async () => {
+    const sourceReview = { version: 1, sessionId: "s1", state: "ineligible" };
+    const call = await serve({ startSourceReview: async () => sourceReview });
+    const reply = await call("/api/console/sessions/s1/source-review/start", { "content-type": "application/json" }, '{"version":1}');
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ sourceReview });
+  });
+
   it("serves the legacy snapshot by default and the windowed one only on request", async () => {
     const get = vi.fn(() => ({ legacy: true })); const getWindowed = vi.fn(() => ({ windowed: true }));
     const call = await serve({ get, getWindowed });

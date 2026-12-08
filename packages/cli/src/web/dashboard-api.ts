@@ -247,7 +247,7 @@ export async function handleWebConsoleApiRequest(
       res.once("close", onClose);
       try {
         const sourceReview = await gateway.startSourceReview(id, input, abort.signal);
-        if (!res.destroyed) json(res, sourceReview.state === "ineligible" ? 409 : sourceReview.state === "running" ? 202 : 200, { sourceReview });
+        if (!res.destroyed) json(res, sourceReview.state === "running" ? 202 : 200, { sourceReview });
       } finally { res.removeListener("close", onClose); }
     } else if (action === "source-review" && parts.length === 4 && method === "POST" && (parts[3] === "status" || parts[3] === "cancel")) {
       json(res, 200, { sourceReview: gateway.sourceReviewStatus(id, input, parts[3] === "cancel") });
