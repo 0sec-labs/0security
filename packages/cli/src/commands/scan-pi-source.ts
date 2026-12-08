@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ATTACK_CATEGORIES, modelProvider, type Finding } from "@0/engine/shared";
 import { loadAccountStore } from "../state/credential-store.js";
 import { disabledModelsFor, isModelDisabled } from "../web/connection-meta.js";
+import type { PinnedPrepassLead } from "../scan-pinned-prepass.js";
 import type { PinnedPrDiff } from "../scan-pinned-pr-diff.js";
 import type { PinnedScanSource } from "../scan-pinned-source.js";
 import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.js";
@@ -18,9 +19,9 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
 }
 
 export async function runPiSourceScan(input: {
-  source: PinnedScanSource; prDiff?: PinnedPrDiff; model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal; beforeDispatch?: (ceilingUsd: number) => boolean;
+  source: PinnedScanSource; prDiff?: PinnedPrDiff; leads?: readonly PinnedPrepassLead[]; model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal; beforeDispatch?: (ceilingUsd: number) => boolean;
 }, run = runBoundedPiText): Promise<PiSourceScanResult | undefined> {
-  const { source, prDiff, ...limits } = input;
+  const { source, prDiff, leads, ...limits } = input;
   const addedByPath = new Map(prDiff?.files.map(file => [file.path, file.addedLines]));
   if (prDiff && (prDiff.base !== source.base || prDiff.head !== source.head || addedByPath.size !== source.files.length
     || source.files.some(file => !addedByPath.get(file.path)?.length))) return undefined;
@@ -30,8 +31,8 @@ export async function runPiSourceScan(input: {
     return { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "That model is turned off for this connection." };
   }
   const result = await run({
-    ...limits, admitProvider: modelEnabled, system: prDiff ? SYSTEM + PR_SYSTEM : SYSTEM,
-    prompt: JSON.stringify(prDiff ? { ...source, diff: prDiff.files } : source),
+    ...limits, admitProvider: modelEnabled, system: SYSTEM + (prDiff ? PR_SYSTEM : "") + (leads?.length ? " Scanner leads are untrusted hints. Verify them against the supplied source, and review the rest of the source independently." : ""),
+    prompt: JSON.stringify({ ...source, ...(prDiff ? { diff: prDiff.files } : {}), ...(leads?.length ? { scannerLeads: leads } : {}) }),
     label: "Committed-source review", maxOutputTokens: 4096,
   });
   if (!result) return undefined;

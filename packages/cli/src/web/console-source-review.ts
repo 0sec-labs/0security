@@ -12,6 +12,7 @@ import { runBoundedPiText } from "../commands/bounded-pi-text.js";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
+import { runPinnedPrepass } from "../scan-pinned-prepass.js";
 import { pinPrDiff, type PinnedPrDiff } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { ConsoleGatewayError, type ManagedSession } from "./console-gateway-types.js";
@@ -22,6 +23,7 @@ const requestSchema = z.object({
   head: revision.optional(),
   base: revision.optional(),
   remoteWorkspace: z.literal(true).optional(),
+  remotePrepass: z.literal(true).optional(),
   remoteDiff: z.object({
     ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/),
     pr: z.boolean(),
@@ -30,7 +32,7 @@ const requestSchema = z.object({
     .refine(paths => new Set(paths).size === paths.length, "Duplicate review paths").optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
-  .refine(input => !input.remoteDiff || input.remoteWorkspace, "Remote diff requires an engine-owned workspace");
+  .refine(input => !(input.remoteDiff || input.remotePrepass) || input.remoteWorkspace, "Remote diff requires an engine-owned workspace");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -39,8 +41,10 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (!request.remoteDiff) return;
-  return createHash("sha256").update(JSON.stringify([request.remoteDiff.ref, request.remoteDiff.pr])).digest("hex");
+  if (!request.remoteDiff && !request.remotePrepass) return;
+  const selection = [request.remoteDiff?.ref, request.remoteDiff?.pr];
+  if (request.remotePrepass) selection.push(true);
+  return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
 }
 
 export interface SourceReviewPreflight {
@@ -84,6 +88,7 @@ export async function prepareConsoleSourceReview(
   receipt: SourceReviewPreflight;
   source: PinnedScanSource;
   prDiff?: PinnedPrDiff;
+  prepass?: Awaited<ReturnType<typeof runPinnedPrepass>>;
   run: typeof runBoundedPiText;
   ready(): boolean;
   workspacePath: string;
@@ -157,12 +162,15 @@ export async function prepareConsoleSourceReview(
   const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
+  const prepass = request.remotePrepass ? await runPinnedPrepass(source, options.signal) : undefined;
+  if (!ready() || options.signal?.aborted) throw notReady();
+
   let maximumCostUsd: number | undefined;
   const model = runtimeForReview.resolvedModel();
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, budget: costCeilingUsd, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, budget: costCeilingUsd, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= costCeilingUsd) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -174,7 +182,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), prepass, run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

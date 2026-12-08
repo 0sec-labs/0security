@@ -8,6 +8,7 @@ const CAPABILITY = "source-review-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[] };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
 export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
+export const REMOTE_PREPASS_CAPABILITY = "source-review-remote-prepass-v1";
 type RemoteDiff = { ref: string; pr: boolean };
 const sourceStatus = z.object({
   version: z.literal(1),
@@ -59,7 +60,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace?: { diff?: RemoteDiff },
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace?: { diff?: RemoteDiff; prepass?: boolean },
 ): Promise<PassResult | undefined> {
   if (!await client.supportsCapability?.(remoteWorkspace?.diff ? REMOTE_DIFF_CAPABILITY : remoteWorkspace ? REMOTE_WORKSPACE_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
@@ -75,7 +76,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}) } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}), ...(remoteWorkspace.prepass ? { remotePrepass: true } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -126,6 +127,7 @@ export async function tryAttachedSourceReview(
   const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
+    && (!remoteWorkspace?.prepass || receipt.prepass !== undefined)
     && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))
     && (!selection || (state.head === selection.head && state.files === selection.paths.length && receipt.base === selection.base))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files

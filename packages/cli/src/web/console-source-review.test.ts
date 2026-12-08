@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
 import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
+import * as prepass from "../prepass.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
 import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
 import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
@@ -276,6 +277,40 @@ describe("durable server-owned bounded source review", () => {
     await expect(startConsoleSourceReview(host, restored, { ...request, remoteDiff: { ref: "HEAD^", pr: !pr } }))
       .rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("runs the default scanner on a private copy of the pinned blobs and supplies only scoped hints", async () => {
+    const { managed, head, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    let snapshotDirectory: string | undefined;
+    const lead = { tool: "foxguard", ruleId: "fixture-rule", title: "fixture title", description: "raw output must stay local",
+      severity: "low" as const, category: "code-injection" as const, path: "review.ts", startLine: 1, fingerprint: "fixture", cwe: [] };
+    const scanner = vi.spyOn(prepass, "runPrePass").mockImplementation(async (folder, scanners, rules, io) => {
+      snapshotDirectory = folder;
+      expect(folder).not.toBe(workspacePath);
+      expect(scanners).toEqual(["foxguard"]);
+      expect(rules).toEqual([]);
+      expect(io?.repoIgnores).toBe(false);
+      expect(readFileSync(join(folder, "review.ts"), "utf8")).toContain("retentionDays = 30");
+      return { tools: ["foxguard"], leads: [lead, { ...lead, path: "../outside.ts" }], total: 2 };
+    });
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    const request = { version: 1, remoteWorkspace: true, remotePrepass: true };
+    await expect(startConsoleSourceReview(host, managed, request)).resolves.toMatchObject({ state: "running", head });
+    await managed.turn;
+    expect(scanner).toHaveBeenCalledOnce();
+    expect(existsSync(snapshotDirectory!)).toBe(false);
+    const payload = JSON.stringify(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)).input);
+    expect(payload).toContain("fixture-rule");
+    expect(payload).not.toMatch(/raw output|outside\.ts|fixture title/);
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({
+      sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } },
+    });
+    await expect(startConsoleSourceReview(host, managed, request)).resolves.toEqual(done);
+    expect(scanner).toHaveBeenCalledOnce();
   });
 
   it("returns an empty diff without sending a provider request", async () => {
