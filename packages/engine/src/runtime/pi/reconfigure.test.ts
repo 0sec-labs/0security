@@ -1,22 +1,22 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "./llm-api.js";
-import { createWorkbenchProviderBroker } from "./workbench-provider-broker.js";
+import { PiAiRuntime } from "./runtime.js";
+import { chatFixture, responsesFixture } from "./chat-fixtures.js";
+import { createWorkbenchProviderBroker } from "../workbench-provider-broker.js";
 
 const environment = () => ({ "ZERO_FORCE_PROVIDER": "", "ZERO_SELECTED_PROVIDER": "", "ZERO_SUPPRESS_PROVIDER_STARTUP_LOG": "1", "ZERO_LLM_FALLBACK": "" });
 
-// Reach past the type surface to assert the private route/selection state the
-// live reconfiguration mutates in place — the same fields the constructor and
-// fork branch write.
-type Internals = {
-  provider: string;
-  model: string;
-  wireApi: string;
-  apiKey: string;
-  baseUrl: string;
-  reasoningEffort?: string;
-  config: { agentModels?: Readonly<Record<string, string>>; singleModel?: boolean; model?: string };
-};
-const peek = (runtime: LlmApiRuntime): Internals => runtime as unknown as Internals;
+const messages = [{ role: "user" as const, content: [{ type: "text" as const, text: "fixture" }] }];
+type Seen = { url: string; authorization: string | null; body: { model: string } };
+/** Answers chat completions and Responses requests, recording what actually reached the provider. */
+function recordWire(): Seen[] {
+  const seen: Seen[] = [];
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    seen.push({ url, authorization: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) });
+    return url.endsWith("/responses") ? responsesFixture("ok") : chatFixture(init, { content: "ok", usage: { prompt_tokens: 1, completion_tokens: 1 } });
+  });
+  return seen;
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -27,7 +27,7 @@ afterEach(() => {
 it("binds the host workbench credential closure to the selected account across ambient and runtime switches", async () => {
   vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "synthetic-broker-ambient-b");
   vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "broker-account-b");
-  const runtime = new LlmApiRuntime({ type: "api", provider: "chatgpt-codex", model: "gpt-5.6-sol", env: {
+  const runtime = new PiAiRuntime({ type: "api", provider: "chatgpt-codex", model: "gpt-5.6-sol", env: {
     ...environment(), ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-broker-selected-a", ZERO_CHATGPT_ACCOUNT_ID: "broker-account-a",
     ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "",
   } });
@@ -60,14 +60,14 @@ it("binds the host workbench credential closure to the selected account across a
     }
     expect(calls).toBe(2);
   } finally { await broker.close(); }
-  const openai = new LlmApiRuntime({ type: "api", provider: "openai", env: { ...environment(), OPENAI_API_KEY: "fixture-api-key" } });
+  const openai = new PiAiRuntime({ type: "api", provider: "openai", env: { ...environment(), OPENAI_API_KEY: "fixture-api-key" } });
   expect(await openai.workbenchCredentialResolver()()).toEqual({ accessToken: "fixture-api-key" });
   expect(openai.workbenchBrokerRoute()).toMatchObject({ baseUrl: "https://api.openai.com/v1" });
 });
 
 describe("live runtime reconfiguration", () => {
   it("inherits supported effort in same-model forks and resets it on model changes", async () => {
-    const runtime = new LlmApiRuntime({ type: "api", provider: "openai", model: "gpt-6.1-sol", timeout: 1000,
+    const runtime = new PiAiRuntime({ type: "api", provider: "openai", model: "gpt-6.1-sol", timeout: 1000,
       env: { ...environment(), OPENAI_API_KEY: "synthetic-key" } });
     runtime.setReasoningEffort("max");
     const fork = await runtime.forkForSubagent(1000);
@@ -82,59 +82,56 @@ describe("live runtime reconfiguration", () => {
     expect(() => runtime.setReasoningEffort("high")).toThrow("not supported");
   });
 
-  it("replaces the frozen agentModels map without touching provider or model", () => {
-    const runtime = new LlmApiRuntime({
+  it("replaces the frozen agentModels map without touching provider or model", async () => {
+    const seen = recordWire();
+    const runtime = new PiAiRuntime({
       type: "api", provider: "openai", model: "primary", timeout: 1000,
       agentModels: { review: "old-review" },
       env: { ...environment(), OPENAI_API_KEY: "key", OPENAI_BASE_URL: "https://openai.fixture/v1" },
     });
-    const before = peek(runtime);
-    const provider = before.provider;
-    const model = before.model;
-    const apiKey = before.apiKey;
-
     runtime.reconfigure({ agentModels: { review: "new-review", exploit: "new-exploit" }, singleModel: true });
 
-    const after = peek(runtime);
-    expect(after.config.agentModels).toEqual({ review: "new-review", exploit: "new-exploit" });
-    expect(Object.isFrozen(after.config.agentModels)).toBe(true);
-    expect(after.config.singleModel).toBe(true);
-    // Provider / account / model are untouched — this only steers future forks.
-    expect(after.provider).toBe(provider);
-    expect(after.model).toBe(model);
-    expect(after.apiKey).toBe(apiKey);
+    const selection = runtime.modelSelection();
+    expect(selection.agentModels).toEqual({ review: "new-review", exploit: "new-exploit" });
+    expect(selection.singleModel).toBe(true);
+    // Provider / account / model are untouched: this only steers future forks.
+    expect(runtime.resolvedProvider()).toBe("openai");
+    expect(runtime.resolvedModel()).toBe("primary");
+    await runtime.executeNative("system", messages, []);
+    expect(seen[0]).toMatchObject({ url: "https://openai.fixture/v1/chat/completions", authorization: "Bearer key", body: { model: "primary" } });
+    // A fork resolves roles against the replaced map, not the old one.
+    const child = await runtime.forkForSubagent(1000, { role: "review" });
+    expect(child.resolvedModel()).toBe("primary");
   });
 
-  it("re-resolves model and wire for a same-provider model change", () => {
-    const runtime = new LlmApiRuntime({
+  it("re-resolves model and wire for a same-provider model change", async () => {
+    const seen = recordWire();
+    const runtime = new PiAiRuntime({
       type: "api", provider: "openai", model: "primary", timeout: 1000,
       env: { ...environment(), OPENAI_API_KEY: "key", OPENAI_BASE_URL: "https://openai.fixture/v1" },
     });
-    expect(peek(runtime).wireApi).toBe("chat_completions");
-    peek(runtime).reasoningEffort = "high";
+    await runtime.executeNative("system", messages, []);
+    expect(seen[0]!.url).toBe("https://openai.fixture/v1/chat/completions");
 
-    // gpt-5.6-luna on openai is the exact pair applyModelWireApi upgrades to
-    // Responses — so a same-provider model change must re-run that resolution.
+    // gpt-5.6-luna on openai is the exact pair that speaks Responses, so a
+    // same-provider model change must re-run wire resolution.
     runtime.reconfigure({ model: "gpt-5.6-luna" });
-
-    const after = peek(runtime);
-    expect(after.provider).toBe("openai");
-    expect(after.model).toBe("gpt-5.6-luna");
-    expect(after.config.model).toBe("gpt-5.6-luna");
-    expect(after.wireApi).toBe("responses");
-    // The fork modelChanged branch resets reasoning effort; reconfigure matches.
-    expect(after.reasoningEffort).toBeUndefined();
+    expect(runtime.resolvedProvider()).toBe("openai");
+    expect(runtime.resolvedModel()).toBe("gpt-5.6-luna");
+    await runtime.executeNative("system", messages, []);
+    expect(seen[1]).toMatchObject({ url: "https://openai.fixture/v1/responses", body: { model: "gpt-5.6-luna" } });
   });
 
   it("drops role pins that name the previous provider's models on a provider switch", () => {
     const env = { ...environment(), OPENAI_API_KEY: "openai-key", DEEPSEEK_API_KEY: "deepseek-key" };
-    const runtime = new LlmApiRuntime({ type: "api", provider: "openai", model: "primary", timeout: 1000, agentModels: { audit: "old-audit" }, env });
+    const runtime = new PiAiRuntime({ type: "api", provider: "openai", model: "primary", timeout: 1000, agentModels: { audit: "old-audit" }, env });
     runtime.reconfigure({ provider: "deepseek", model: "deepseek-v4-flash", env });
     expect(runtime.modelSelection().agentModels).toEqual({});
   });
 
-  it("re-detects the provider account and endpoint after a live switch", () => {
-    const runtime = new LlmApiRuntime({
+  it("re-detects the provider account and endpoint after a live switch", async () => {
+    const seen = recordWire();
+    const runtime = new PiAiRuntime({
       type: "api", provider: "openai", model: "primary", timeout: 1000,
       env: { ...environment(), OPENAI_API_KEY: "openai-key", OPENAI_BASE_URL: "https://openai.fixture/v1" },
     });
@@ -143,16 +140,16 @@ describe("live runtime reconfiguration", () => {
       model: "deepseek-v4-flash",
       env: { ...environment(), DEEPSEEK_API_KEY: "deepseek-key", DEEPSEEK_BASE_URL: "https://deepseek.fixture/v1" },
     });
-    const after = peek(runtime);
-    expect(after.provider).toBe("deepseek");
-    expect(after.apiKey).toBe("deepseek-key");
-    expect(after.baseUrl).toBe("https://deepseek.fixture/v1");
-    expect(after.model).toBe("deepseek-v4-flash");
+    expect(runtime.resolvedProvider()).toBe("deepseek");
+    expect(runtime.resolvedModel()).toBe("deepseek-v4-flash");
+    await runtime.executeNative("system", messages, []);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ url: "https://deepseek.fixture/v1/chat/completions", authorization: "Bearer deepseek-key", body: { model: "deepseek-v4-flash" } });
   });
 
   it("retains same-provider picks but drops an omitted model on a provider-only reconnect", () => {
     vi.stubEnv("ZERO_MODEL", undefined);
-    const runtime = new LlmApiRuntime({
+    const runtime = new PiAiRuntime({
       type: "api", provider: "openai", model: "operator-platform-model",
       env: { ...environment(), OPENAI_API_KEY: "synthetic-reconnect-platform" },
     });
@@ -162,7 +159,7 @@ describe("live runtime reconfiguration", () => {
       ...environment(), DEEPSEEK_API_KEY: "synthetic-reconnect-deepseek",
       DEEPSEEK_BASE_URL: "https://deepseek.fixture/v1",
     };
-    const fresh = new LlmApiRuntime({ type: "api", provider: "deepseek", env });
+    const fresh = new PiAiRuntime({ type: "api", provider: "deepseek", env });
     runtime.reconfigure({ provider: "deepseek", env });
     expect(runtime.getConfigurationDiagnostics().provider).toBe("deepseek");
     expect(runtime.resolvedModel()).toBe(fresh.resolvedModel());
@@ -173,7 +170,7 @@ describe("live runtime reconfiguration", () => {
 
 it("discovers and infers new models with one protocol on the captured subscription account", async () => {
   const env = { ...environment(), ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-account-a", ZERO_CHATGPT_ACCOUNT_ID: "account-a" };
-  const runtime = new LlmApiRuntime({ type: "api", provider: "chatgpt-codex", model: "gpt-6.1", env });
+  const runtime = new PiAiRuntime({ type: "api", provider: "chatgpt-codex", model: "gpt-6.1", env });
   vi.stubEnv("ZERO_CHATGPT_ACCESS_TOKEN", "synthetic-account-b");
   vi.stubEnv("ZERO_CHATGPT_ACCOUNT_ID", "account-b");
   let catalogVersion: string | undefined;
@@ -202,14 +199,7 @@ it("discovers and infers new models with one protocol on the captured subscripti
         || JSON.parse(String(init?.body)).model !== "gpt-6.1") {
       return new Response(null, { status: 400 });
     }
-    return new Response(`data: ${JSON.stringify({
-      type: "response.completed",
-      response: {
-        status: "completed",
-        output: [{ type: "message", content: [{ type: "output_text", text: "subscription reply" }] }],
-        usage: { input_tokens: 1, output_tokens: 1 },
-      },
-    })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
+    return responsesFixture("subscription reply");
   }));
   expect(await runtime.codexModelCatalog()).toEqual([{ id: "gpt-6.1" }]);
   const result = await runtime.executeNative("Reply briefly.", [{ role: "user", content: [{ type: "text", text: "Hello" }] }], []);
@@ -218,7 +208,7 @@ it("discovers and infers new models with one protocol on the captured subscripti
 });
 
 it("keeps saved connection identities account-scoped across token rotation and later login changes", () => {
-  const codex = (accessToken: string, accountId?: string) => new LlmApiRuntime({
+  const codex = (accessToken: string, accountId?: string) => new PiAiRuntime({
     type: "api", provider: "chatgpt-codex", model: "gpt-6.1",
     env: {
       ...environment(), ZERO_CHATGPT_ACCESS_TOKEN: accessToken,
@@ -238,7 +228,7 @@ it("keeps saved connection identities account-scoped across token rotation and l
 
 
 it("explicit reconnect refreshes captured credentials while preserving model, effort, roles and prior forks", async () => {
-  const runtime = new LlmApiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", agentModels: { review: "gpt-6.1-sol" }, singleModel: true, autoRoute: true,
+  const runtime = new PiAiRuntime({ type: "api", timeout: 120_000, provider: "chatgpt-codex", model: "gpt-6.1-sol", agentModels: { review: "gpt-6.1-sol" }, singleModel: true, autoRoute: true,
     env: { ...environment(), ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-old-access", ZERO_CHATGPT_ACCOUNT_ID: "old-account", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "" } });
   runtime.setReasoningEffort("high"); const priorIdentity = runtime.connectionIdentity(); const fork = await runtime.forkForSubagent(1000);
   runtime.refreshConnection({ ...environment(), ZERO_CHATGPT_ACCESS_TOKEN: "synthetic-new-access", ZERO_CHATGPT_ACCOUNT_ID: "new-account", ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "" });

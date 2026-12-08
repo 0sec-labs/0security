@@ -68,7 +68,7 @@ import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from ".
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
 import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
-import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
+import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, toPiContext, type PiTargetIdentity } from "./convert.js";
 import { buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
 
@@ -221,8 +221,20 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
   accessibleModels(): string[] {
     if (this.relay) return [...this.relay.transport.models];
+    const models = new Set<string>();
     const model = this.resolvedModel();
-    return model ? [model] : [];
+    if (model) models.add(model);
+    for (const provider of this.accessibleProviders()) {
+      const def = DEFAULT_PROVIDER_MODELS[provider];
+      if (def) models.add(def);
+    }
+    return [...models];
+  }
+
+  /** Whether `model` routes to a provider whose credentials are already present in this runtime's environment. */
+  private isModelAccessible(model: string): boolean {
+    if (this.relay) return this.relay.transport.models.includes(model);
+    return providerForModel(model, this.env) !== undefined || this.accessibleModels().includes(model);
   }
 
   /** pi's own cost estimate for the most recent request (USD). Diagnostic; billing stays on our ledger. */
@@ -522,6 +534,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         siwcConnection: (sel.provider ?? next.provider) === "chatgpt-plan" ? sel.siwcConnection ?? next.siwcConnection : undefined,
         // Never carry a previous connection's explicit key to a new provider.
         ...(providerChanged ? { apiKey: undefined } : {}),
+        // Role pins name the previous provider's models; only a selection supplied with the switch survives it.
+        ...(providerChanged ? { agentModels: Object.freeze({ ...sel.agentModels }) } : {}),
         provider: (sel.provider ?? next.provider) as RuntimeConfig["provider"],
         model: sel.model ?? (providerChanged ? undefined : next.model),
         ...(sel.env !== undefined ? { env: sel.env as Record<string, string> } : {}),
@@ -546,6 +560,13 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     this.config = next;
   }
 
+  private reroutedProvider(selectedModel: string, current: ApiProvider, autoPick: boolean): ApiProvider | undefined {
+    const lower = selectedModel.toLowerCase();
+    const prefixed: ApiProvider | undefined = lower.startsWith("openrouter/") ? "openrouter" : lower.startsWith("opencode/") ? "opencode" : undefined;
+    const target = prefixed ?? (autoPick ? providerForModel(selectedModel, this.env) : undefined);
+    return target && target !== current && resolveFailoverProvider(target, selectedModel, this.env) ? target : undefined;
+  }
+
   async forkForSubagent(timeoutMs: number, selection?: SubagentModelSelection): Promise<PiAiRuntime> {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("Subagent timeout must be a positive finite number");
     const parentModel = this.resolvedModel();
@@ -561,12 +582,23 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const approved = model === parentModel || Object.values(this.config.agentModels ?? {}).some(
       (id) => id !== AUTO_MODEL_SENTINEL && (provider ? normalizeModelForProvider(provider, id) : id) === model,
     );
-    // Phase 1 has a single account/provider per runtime, so "auto" can only
-    // reach the parent's own model; an unlisted model is refused like the default runtime does.
-    if (!approved) {
+    // Auto WIDENS the guard to models whose provider already has credentials here; it never admits an unreachable one.
+    const approvedByAuto = !approved && autoInEffect && this.isModelAccessible(selectedModel);
+    if (!approved && !approvedByAuto) {
       throw new Error(autoInEffect
-        ? `Subagent model "${selectedModel}" is not reachable: pi-ai runtime serves a single provider connection.`
+        ? `Subagent model "${selectedModel}" is not reachable: its provider has no configured credentials.`
         : `Subagent model "${selectedModel}" is not operator-approved. Configure agentModels before selecting it.`);
+    }
+    // A child may pin a model another provider serves (an `openrouter/` or `opencode/` routing prefix, or an auto
+    // pick). It dispatches on that provider, resolved only from credentials already in this environment: model
+    // selection never grants a child new account authority, and never the parent's own key or fallback chain.
+    const rerouted = this.relay || !provider || selectedModel === parentModel ? undefined : this.reroutedProvider(selectedModel, provider, approvedByAuto);
+    if (rerouted) {
+      const { apiKey: _parentKey, ...inherited } = this.config;
+      return new PiAiRuntime(
+        { ...inherited, provider: rerouted, model: selectedModel, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), env: Object.fromEntries(Object.entries({ ...this.env, ZERO_LLM_FALLBACK: "" }).filter((e): e is [string, string] => e[1] !== undefined)) },
+        { sealedEnv: true, ...(this.models ? { models: this.models } : {}), requestOptions: this.requestOptions },
+      );
     }
     const child = new PiAiRuntime(
       { ...this.config, timeout: Math.min(timeoutMs, this.config.timeout || 120_000), model },
@@ -577,6 +609,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ...(this.route ? { route: routeForModel(this.route, model) } : {}),
       },
     );
+    // A same-model fork keeps the session's effort override; a different model starts from its own default.
+    if (model === parentModel) child.reasoningEffort = this.reasoningEffort;
     return child;
   }
 
@@ -626,7 +660,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       model = {
         id: route.model, name: route.model, api: route.api, provider: route.piProvider, baseUrl: route.baseUrl,
         // Unknown ids: no price table (our ledger prices from tokens anyway) and a conservative context window.
-        reasoning: defaultReasoningEffort(route.model) !== undefined, input: ["text", "image"],
+        // An explicit ZERO_REASONING_EFFORT is also honoured on chat-completions endpoints whose model has no built-in default
+        // (direct DeepSeek and other OpenAI-compatible hosts), as the legacy client did; without it the request carries none.
+        reasoning: defaultReasoningEffort(route.model) !== undefined || (route.api === "openai-completions" && thinkingLevel(this.env["ZERO_REASONING_EFFORT"]) !== undefined), input: ["text", "image"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200_000, maxTokens: completionTokenLimit(this.env),
       } as Model<Api>;
     }

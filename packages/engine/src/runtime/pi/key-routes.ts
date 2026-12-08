@@ -49,6 +49,15 @@ export function goEndpointHeaders(route: Pick<PiRoute, "rawBaseUrl">, conversati
     ? { "x-opencode-session": `ses_${conversationId}`, "User-Agent": `0/${VERSION}` } : {};
 }
 
+/**
+ * pi-ai adds its own session header to any `opencode.ai` host regardless of scheme, port or path. Only a verified Go
+ * endpoint may carry the conversation id, so every other destination explicitly drops it (a null header is removed).
+ */
+export function sessionHeaders(route: Pick<PiRoute, "rawBaseUrl">, conversationId: string): Record<string, string | null> {
+  const go = goEndpointHeaders(route, conversationId);
+  return Object.keys(go).length ? go : { "x-opencode-session": null };
+}
+
 export function planKeyRoute(route: PiRoute, ctx: KeyRouteContext): KeyRoutePlan | undefined {
   if (!["kimi", "z-ai", "qwen", "opencode"].includes(route.zeroProvider)) return undefined;
   return planJsonWire(route, ctx);
