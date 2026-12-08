@@ -442,12 +442,15 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
     return connected.client;
   };
   const localPi = !preset ? deps.piVerify : undefined;
-  if (!options.dryRun && groups.length && !localPi) await getClient();
+  const requirePi = !preset && Boolean(options.provider || options.reasoning);
+  if (!options.dryRun && groups.length && !localPi && !requirePi) await getClient();
   const runCheck = async (group: VerifyCandidate[], allowance: number, modelOptions: VerifyOptions): Promise<ThreadOutcome> => {
     const pi = await localPi?.({
       folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply,
     });
-    return pi ?? runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
+    if (pi) return pi;
+    if (requirePi) return { tokens: 0, costUsd: 0, error: "The selected provider or reasoning effort requires bounded Pi verification for this source." };
+    return runThread(await getClient(), deps, folder, group, options, allowance, modelOptions);
   };
 
   let stoppedReason: string | undefined;

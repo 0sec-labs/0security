@@ -92,6 +92,15 @@ describe("bounded Pi verification", () => {
     expect(h.saved.get("a")).toMatchObject({ verdict: "uncertain" });
   });
 
+  it("keeps explicit reasoning on Pi when the bounded source route is unavailable", async () => {
+    const h = harness([cand("a")], () => undefined);
+    h.deps.piVerify = async () => undefined;
+    const report = await runVerify([], options({ provider: "openai", reasoning: "low" }), h.deps);
+    expect(report).toMatchObject({ costUsd: 0, items: [{ result: "failed", reason: expect.stringContaining("requires bounded Pi verification") }] });
+    expect(h.messages).toEqual([]);
+    expect(h.saved.size).toBe(0);
+  });
+
   it("keeps the verification settings when a console client owns execution", async () => {
     const h = harness([cand("a")], () => block({ finding: "a", verdict: "uncertain", reasoning: "More context is needed." }));
     h.deps.piVerify = async () => { throw new Error("Local inference must not replace the preset console client"); };

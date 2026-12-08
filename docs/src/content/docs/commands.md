@@ -3285,7 +3285,7 @@ Experimental: re-check findings against source and record a verdict next to them
 0security findings verify [options] [finding...]
 ```
 
-Verify reviews the finding's claim against the cited source. For eligible code-only checks in a clean Git checkout, Pi reads the cited files at the committed revision and records that revision with the verdict. This path sends a bounded source snapshot and runs without tools. The console handles checks that need a wider source context.
+Verify reviews the finding's claim against the cited source. For eligible code-only checks, Pi reads the unchanged cited files at the committed revision and records that revision with the verdict. Other working-tree edits can stay in place for advisory checks. This path sends a bounded source snapshot and runs without tools. Explicit `--provider` or `--reasoning` requires the bounded Pi route. The console remains available for default checks that need wider source context.
 
 Verdicts include true-positive, false-positive, fixed, uncertain and, within a batch, duplicate. The verdict records reasoning with source citations, advisory severity, confidence and whether the claim matches the code. A false-positive verdict requires a control or reason cited at `path:line`.
 

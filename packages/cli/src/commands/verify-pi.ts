@@ -48,10 +48,11 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   const filterOverrides = [...drivers].flatMap(driver => [
     "-c", `${driver}.clean=`, "-c", `${driver}.process=`, "-c", `${driver}.required=false`,
   ]);
-  const statusArgs = [...filterOverrides, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all"];
-  const indexArgs = ["ls-files", "-v", "-z"];
+  const checkedPaths = apply ? [] : ["--", ...paths];
+  const statusArgs = ["--literal-pathspecs", ...filterOverrides, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all", ...checkedPaths];
+  const indexArgs = ["--literal-pathspecs", "ls-files", "-v", "-z", ...checkedPaths];
   const unchangedIndex = (flags: Buffer) => flags.toString("utf8").split("\0").every(entry => !entry || entry.startsWith("H "));
-  const clean = async () => !(await git(statusArgs)).length && (!apply || unchangedIndex(await git(indexArgs)));
+  const clean = async () => !(await git(statusArgs)).length && unchangedIndex(await git(indexArgs));
   const head = await headBefore();
   if (!COMMIT.test(head) || (await git(["rev-parse", "--show-prefix"])).toString().trim() || !await clean()) return undefined;
   const authorized = new Set(paths);

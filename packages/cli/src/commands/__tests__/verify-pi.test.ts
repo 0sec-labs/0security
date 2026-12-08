@@ -11,7 +11,7 @@ vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }))
 const modelEnabled = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: modelEnabled }));
 
-it.each(["success", "disabled model", "provider model alias", "dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
+it.each(["success", "disabled model", "provider model alias", "dirty", "unrelated dirty", "apply unrelated dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
     const path = join(root, "settings.ts");
@@ -25,6 +25,7 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "symlink"
       git("add", "."); git("commit", "-qm", "Settings");
       const head = git("rev-parse", "HEAD");
       if (mode === "assume unchanged") git("update-index", "--assume-unchanged", "settings.ts");
+      if (mode.endsWith("unrelated dirty")) writeFileSync(join(root, "untouched.ts"), "// DIRTY_UNRELATED_FIXTURE\n");
       if (mode === "dirty") writeFileSync(path, "// DIRTY_FIXTURE\n");
       if (mode === "configured filter") git("config", "filter.fixture.clean", "false");
       const executeNative = vi.fn(async (_system: string, messages: unknown, tools: unknown[]) => {
@@ -46,9 +47,9 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "symlink"
       }));
       modelEnabled.mockReturnValue(mode !== "disabled model");
       const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
-        timeoutMs: 10_000, apply: mode === "apply" || mode === "assume unchanged" || mode === "apply stale citation", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
+        timeoutMs: 10_000, apply: mode === "apply" || mode === "apply unrelated dirty" || mode === "assume unchanged" || mode === "apply stale citation", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
-      if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
+      if (mode === "dirty" || mode === "apply unrelated dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
         expect(result).toBeUndefined();
         expect(createRuntime).not.toHaveBeenCalled();
       } else if (mode === "disabled model") {
