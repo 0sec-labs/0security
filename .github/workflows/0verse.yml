@@ -2,7 +2,7 @@ name: "0verse: Main"
 
 # 0verse is the binary-native research engine exported into this repository
 # under packages/0verse/ (ADR-094). Repository branch pushes validate trusted changes
-# before merge. Fork PRs use the protected public-PR policy-only workflow.
+# before merge. Fork PRs run no workflow here.
 
 on:
   push:

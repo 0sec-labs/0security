@@ -12,13 +12,13 @@ name: "0: Main"
 # The same workflow also runs for GitHub merge queue (`merge_group`) on the merge
 # result; `verify` is the check the queue waits for. PR branches are tested by the
 # `push` trigger at the branch head (there is no `pull_request` trigger: fork PRs
-# are handled by public-pr.yml and never execute code here).
+# run no workflow, so fork code never executes in Actions).
 # scripts/ci-local.sh replays these jobs (steps are read from this file).
 
 on:
   push:
     # Repository branch pushes are authenticated before code can reach this
-    # workflow. Fork PRs retain the protected public-PR policy-only lane.
+    # workflow. Fork PRs run no workflow.
     branches: ["**"]
     # A tag run is never path-gated: it is the full gate a release depends on.
     tags: ["v*"]
