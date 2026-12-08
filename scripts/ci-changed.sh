@@ -8,6 +8,8 @@
 #   docker   Docker image + server-mode smoke
 #   deps     dependency manifests changed (advisory audit)
 #   rust     packages/foxguard (crate, Cargo workspace, toolchain pin) changed (Foxguard tests)
+#   glibc    the Linux release build or its glibc guards changed (Linux glibc baseline job)
+#   installer install.sh or its test changed (installer test job)
 #   netns    the sandbox / egress-netns code or its tests changed (live Linux namespace job)
 #
 # Safe by construction: on tags, for new branches (no base), when the
@@ -16,7 +18,7 @@
 # single required check.
 set -uo pipefail
 BASE="${1:-}"
-KEYS="code engine docs docker deps rust netns windows"
+KEYS="code engine docs docker deps rust glibc installer netns windows"
 all() { for k in $KEYS; do printf '%s=true\n' "$k"; done; exit 0; }
 case "${GITHUB_REF:-}" in refs/tags/*) all ;; esac
 # On main the caller passes the last green Main sha as the base.
@@ -48,6 +50,14 @@ while IFS= read -r f; do
   esac
   case "$f" in
     packages/foxguard/*|scripts/ensure-rust.sh|scripts/build-foxguard.sh) rust=true ;;
+  esac
+  case "$f" in
+    # Everything that can move the glibc floor of the Linux build: the crate's dependency and toolchain inputs,
+    # the build and guard scripts, the release workflow (Bun pin included).
+    packages/foxguard/Cargo.toml|packages/foxguard/Cargo.lock|packages/foxguard/rust-toolchain.toml|packages/foxguard/build.rs|scripts/build-foxguard-linux-compat.sh|scripts/check-glibc-baseline.sh|scripts/verify-foxguard-containers.sh|scripts/ensure-rust.sh|scripts/bun-compile.sh|.github/workflows/release.yml) glibc=true ;;
+  esac
+  case "$f" in
+    install.sh|scripts/install-script.test.mjs) installer=true ;;
   esac
   case "$f" in
     packages/engine/src/sandbox/*|packages/engine/src/plugins/extensions/*|scripts/ci-netns-live.sh) netns=true ;;

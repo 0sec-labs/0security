@@ -60,6 +60,8 @@ jobs:
       docker: ${{ steps.diff.outputs.docker }}
       deps: ${{ steps.diff.outputs.deps }}
       rust: ${{ steps.diff.outputs.rust }}
+      glibc: ${{ steps.diff.outputs.glibc }}
+      installer: ${{ steps.diff.outputs.installer }}
       netns: ${{ steps.diff.outputs.netns }}
       windows: ${{ steps.diff.outputs.windows }}
     steps:
@@ -554,6 +556,68 @@ jobs:
         # positives fall below, the recorded limits in packages/foxguard/scripts/owasp-guard.json.
         run: node packages/foxguard/scripts/owasp-guard.mjs --foxguard "$GITHUB_WORKSPACE/packages/foxguard/target/release/foxguard" --check
 
+  glibc:
+    name: glibc baseline (linux)
+    # Cheap PR version of the release guard (#1062, #1061). The release workflow builds Foxguard in a
+    # glibc 2.28 image and checks it; here the same build is cached by everything that decides the glibc
+    # floor (dependency lock, toolchain pin, build script and its pinned image digests), so it is rebuilt
+    # only when one of those changes, not on every source edit. Gated by path (scripts/ci-changed.sh `glibc`),
+    # and always on tags.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.glibc == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the glibc 2.28 Foxguard build
+        id: foxguard-compat
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: dist-bin/foxguard-linux-x64
+          key: foxguard-compat-${{ runner.arch }}-${{ hashFiles('packages/foxguard/Cargo.toml', 'packages/foxguard/Cargo.lock', 'packages/foxguard/rust-toolchain.toml', 'packages/foxguard/build.rs', 'scripts/build-foxguard-linux-compat.sh', 'scripts/ensure-rust.sh') }}
+      - name: Build Foxguard in the glibc 2.28 image
+        # The script runs scripts/check-glibc-baseline.sh on the result itself.
+        if: steps.foxguard-compat.outputs.cache-hit != 'true'
+        run: bash scripts/build-foxguard-linux-compat.sh dist-bin/foxguard-linux-x64
+      - name: Check the Foxguard glibc baseline
+        run: bash scripts/check-glibc-baseline.sh dist-bin/foxguard-linux-x64
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Keep in step with the Bun pin in release.yml: a Bun bump that raises the glibc floor of the
+          # compiled `0` fails here instead of at release time.
+          bun-version: "1.3.14"
+      - name: Check the Bun runtime glibc baseline
+        # The runtime stub is the same whatever payload is appended; a one-line program is enough to measure it.
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          echo 'console.log("ok")' > "$work/stub.ts"
+          bun build --compile --target=bun-linux-x64-baseline "$work/stub.ts" --outfile "$work/0-linux-x64"
+          bash scripts/check-glibc-baseline.sh "$work/0-linux-x64"
+
+  installer:
+    name: installer script
+    # install.sh is exercised against stubbed curl/uname/gh; nothing else in CI runs these tests.
+    needs: changes
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/') || (needs.changes.result == 'success' && needs.changes.outputs.installer == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node --test scripts/install-script.test.mjs
+
   netns-live:
     name: live egress netns
     # The only lane that runs the real `ip`/`iptables`/`sysctl` egress-netns code (#819); everywhere else it is
@@ -665,7 +729,7 @@ jobs:
 
   verify:
     name: verify
-    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, netns-live, windows-sandbox-live]
+    needs: [changes, foxguard, build, static, engine, browser, smoke, unit, docker-server, docs, rust, glibc, installer, netns-live, windows-sandbox-live]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -674,7 +738,7 @@ jobs:
         env:
           # Every job is judged strictly. The Rust matrix is ubuntu-only off tags (macOS runs in the
           # advisory foxguard-macos.yml) and [ubuntu, macos] on tags, so a tag still needs macOS green.
-          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }}
+          RESULTS: ${{ needs.changes.result }} ${{ needs.foxguard.result }} ${{ needs.build.result }} ${{ needs.static.result }} ${{ needs.engine.result }} ${{ needs.browser.result }} ${{ needs.smoke.result }} ${{ needs.unit.result }} ${{ needs.docker-server.result }} ${{ needs.docs.result }} ${{ needs.rust.result }} ${{ needs.glibc.result }} ${{ needs.installer.result }}
         run: |
           echo "job results: $RESULTS"
           for r in $RESULTS; do
