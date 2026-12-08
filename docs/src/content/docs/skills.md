@@ -36,6 +36,16 @@ The default is the built-in `scan` skill. If two skills share a name, 0 stops an
 
 Install only skills you have read: `SKILL.md` goes to the model as instructions. Bundled scripts are stored, never run on install, and run only after you approve.
 
+## Built-in skills
+
+Pass any of these ids to `--skill`, or let the agent load them with `load_skill`. `0security skills list` shows the full set.
+
+- Web frameworks: `nextjs-appsec` (Server Actions, middleware), `python-web-appsec` (Django, Flask), `supabase-appsec` (Row-Level Security, PostgREST), `wordpress-deep`, `graphql-introspection`.
+- Injection and requests: `sqli-advanced`, `structural-sqli`, `blind-exploitation`, `ssti-exploitation`, `ssrf-bypass`, `request-smuggling`, `deserialization-chains`, `jwt-attacks`.
+- LLM apps: `llm-prompt-injection`, `llm-rag-poisoning`, `llm-excessive-agency`, `llm-insecure-output-handling`, `llm-prompt-layer-write`.
+- Code and triage: `secrets-hunting`, `pr-diff-review` (only changed lines), `assumption-mining`, `native-memory-safety`, `cardano-eutxo-validators`, `cloud-iac-review`, `incident-triage`.
+- Reports: `attack-surface-diff` (only what is new), `advisory-disclosure` (advisory draft with CVSS).
+
 ## Folder format
 
 [Agent Skills format](https://agentskills.io/specification); only `SKILL.md` is required.

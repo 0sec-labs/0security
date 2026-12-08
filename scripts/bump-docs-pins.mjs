@@ -16,10 +16,6 @@ const RULES = [
   { re: /(version:\s*v?)(\d+\.\d+\.\d+)(?=\s*#\s*Pin the CLI)/g, parts: 3 },
   { re: /(\bVERSION\s*[=:]\s*['"]?)(\d+\.\d+\.\d+)(?=['"]?\s*(?:#|\/\/)\s*Pin the CLI)/g, parts: 3 },
   { re: /(0sec-labs\/0security@v)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
-  // The packaged Bitbucket Pipe: image tag, Dockerfile default build argument, and the packaging guide's CLI version.
-  { re: /(0security-pipe:)(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
-  { re: /(^ARG VERSION=)(\d+\.\d+\.\d+)(?![\d.])/gm, parts: 3 },
-  { re: /(installs CLI )(\d+\.\d+\.\d+)(?![\d.])/g, parts: 3 },
 ];
 
 export function cliVersion(root) {
@@ -39,8 +35,7 @@ export function pinFiles(root) {
   for (const name of ["bitbucket-pipelines.yml", "azure-pipelines.yml", "gitlab-ci.yml", "Jenkinsfile"]) {
     if (existsSync(join(root, "ci", name))) out.push(join(root, "ci", name));
   }
-  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md",
-    "ci/bitbucket-pipe/Dockerfile", "ci/bitbucket-pipe/pipe.yml", "ci/bitbucket-pipe/bitbucket-pipelines.yml", "ci/packaging/README.md"]) {
+  for (const extra of ["README.md", "packages/cli/README.md", "deploy/compose/.env.example", "deploy/compose/README.md", "ci/packaging/README.md"]) {
     if (existsSync(join(root, extra))) out.push(join(root, extra));
   }
   return out;

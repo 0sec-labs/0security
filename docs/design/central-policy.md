@@ -109,7 +109,7 @@ Fix policy: rules and forbidden patterns from the central and the local policy b
 
 ## Which commands apply it
 
-`0security scan` (so the CI recipes, the Bitbucket pipe and the Jenkins library, which run it, apply it before anything starts, including `--plan`), `0security findings fix` and each fix of `0security findings burndown`. It runs before the command validates its options or contacts a model. Everything else is not bound: `redteam`, `probe`, `eval`, `threads`, `sentinels`, `sbom`, `threat-model` and the interactive agent run without the policy, even on a configured runner. A bound run also needs a current license: an expired license past its grace period (read-only), or none, makes a bound run stop (fail closed) with the license message.
+`0security scan` (so the CI recipes, the Bitbucket template and the Jenkins library, which run it, apply it before anything starts, including `--plan`), `0security findings fix` and each fix of `0security findings burndown`. It runs before the command validates its options or contacts a model. Everything else is not bound: `redteam`, `probe`, `eval`, `threads`, `sentinels`, `sbom`, `threat-model` and the interactive agent run without the policy, even on a configured runner. A bound run also needs a current license: an expired license past its grace period (read-only), or none, makes a bound run stop (fail closed) with the license message.
 
 ## HTTP contract
 
