@@ -5,6 +5,8 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { createNativeApiRuntime, isIaCYamlPath, isGitHubWorkflowPath, isReviewableGitHubWorkflow, isInventorySourceFile, isRecoverableOutputCap, isReviewableIaCYaml, MAX_IAC_YAML_BYTES, type NativeRuntimeResult } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost, type FixPolicy } from "@0/engine/shared";
 import type { FixDeps, FindingToFix } from "./fix.js";
+import { isConnectionModelEnabled } from "../web/connection-meta.js";
+import { webRuntimeEnv } from "../web/operator-services.js";
 import { supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
 
 const MAX_SOURCE_BYTES = 24 * 1024;
@@ -196,7 +198,7 @@ export async function proposePiFix(input: {
       ? { sources: context }
       : { source: numberedSource }),
   });
-  const env = { ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
+  const env = { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
     ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: String(MAX_OUTPUT_TOKENS), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" };
   const runtime = createRuntime({ type: "api", ...(input.model ? { model: input.model } : {}), ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
     timeout: input.timeoutMs, env, singleModel: true, autoRoute: false });
@@ -210,6 +212,9 @@ export async function proposePiFix(input: {
     && runtime.resolvedProvider?.() === provider && runtime.resolvedModel?.() === resolvedModel
     && runtime.connectionIdentity?.() === connection && runtime.outputTokenLimit === outputLimit
     && runtime.resolvedWireApi?.() === wire;
+  if (provider && resolvedModel && !isConnectionModelEnabled(provider, resolvedModel, input.model)) {
+    return refused("That model is turned off for this connection.");
+  }
   if (!connection || (input.provider && provider !== input.provider) || !hasKnownPricing(model)
       || !supportsBoundedPiOutputCap(provider, wire)
       || typeof outputLimit !== "number" || !Number.isSafeInteger(outputLimit) || outputLimit <= 0

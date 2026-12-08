@@ -1,5 +1,6 @@
 import { createNativeApiRuntime, normalizeModelForProvider } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
+import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
 export interface BoundedPiTextOutcome {
@@ -48,8 +49,10 @@ export async function runBoundedPiText(input: {
   const selectionMatches = () => runtime.resolvedModel() === model && runtime.resolvedProvider() === provider
     && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
     && runtime.resolvedWireApi?.() === wire;
+  if (model && (!isConnectionModelEnabled(provider, model, input.model) || (input.admitProvider && !input.admitProvider(provider, model)))) {
+    return { costUsd: 0, tokens: 0, error: "That model is turned off for this connection." };
+  }
   if (!model || (input.model && normalizeModelForProvider(provider, input.model) !== model) || !selectionMatches()
-      || (input.admitProvider && !input.admitProvider(provider, model))
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
       || !supportsBoundedPiOutputCap(provider, wire)
       || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens || !await runtime.isAvailable()) return undefined;

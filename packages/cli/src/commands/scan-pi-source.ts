@@ -26,7 +26,9 @@ export async function runPiSourceScan(input: {
     || source.files.some(file => !addedByPath.get(file.path)?.length))) return undefined;
   const accounts = loadAccountStore();
   const modelEnabled = (provider: string, model: string) => !isModelDisabled(disabledModelsFor(provider, accounts), model);
-  if (input.model && !modelEnabled(input.provider ?? modelProvider(input.model), input.model)) return undefined;
+  if (input.model && !modelEnabled(input.provider ?? modelProvider(input.model), input.model)) {
+    return { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: "That model is turned off for this connection." };
+  }
   const result = await run({
     ...limits, admitProvider: modelEnabled, system: prDiff ? SYSTEM + PR_SYSTEM : SYSTEM,
     prompt: JSON.stringify(prDiff ? { ...source, diff: prDiff.files } : source),

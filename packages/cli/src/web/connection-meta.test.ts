@@ -3,7 +3,7 @@ import { lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addAccount, loadAccountStore, saveAccountStore, accountEnvPatch } from "../state/credential-store.js";
-import { ConnectionExtras, applySpread, disabledModelsFor, fetchConnectionUsage, isModelDisabled, loadConnectionMeta, pruneConnectionMeta } from "./connection-meta.js";
+import { ConnectionExtras, applySpread, disabledModelsFor, fetchConnectionUsage, isConnectionModelEnabled, isModelDisabled, loadConnectionMeta, pruneConnectionMeta } from "./connection-meta.js";
 
 describe("connection extras", () => {
   let home: string; let extras: ConnectionExtras;
@@ -67,6 +67,9 @@ describe("connection extras", () => {
     expect(isModelDisabled(disabled, "anthropic/claude-x")).toBe(true);
     expect(isModelDisabled(disabled, "openrouter/gpt-y")).toBe(true);
     expect(isModelDisabled(disabled, "other")).toBe(false);
+    expect(isConnectionModelEnabled("openrouter", "provider-normalized", "openrouter/gpt-y", home)).toBe(false);
+    expect(isConnectionModelEnabled("openrouter", "anthropic/claude-x", undefined, home)).toBe(false);
+    expect(isConnectionModelEnabled("openrouter", "other", undefined, home)).toBe(true);
     expect((await call("connections/openrouter%3Awork/models", "PUT", { disabled: "all" }))?.status).toBe(400);
   });
 
