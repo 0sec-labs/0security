@@ -36,6 +36,12 @@ export interface TruncateOptions {
   limit?: number;
   /** Whether `limit` counts tokens (default) or raw UTF-8 bytes. */
   mode?: TruncateMode;
+  /**
+   * Called with the FULL text only when it is truncated. Returns the path where
+   * the full text was saved (or undefined when it could not be); the path is
+   * named in the model-visible header so the rest can be read back.
+   */
+  spill?: (full: string) => string | undefined;
 }
 
 export interface TruncateResult {
@@ -145,9 +151,12 @@ export function formatTruncated(text: string, policy: TruncateOptions = {}): str
   const limit = policy.limit ?? DEFAULT_TOOL_OUTPUT_TOKENS;
   const mode = policy.mode ?? "tokens";
   const byteBudget = Math.max(0, mode === "tokens" ? limit * BYTES_PER_TOKEN : limit);
+  let spillPath: string | undefined;
+  try { spillPath = policy.spill?.(text); } catch { spillPath = undefined; }
   const header = [
     `Warning: truncated output (original token count: ${initial.originalTokens})`,
     `Total output lines: ${initial.originalLines}`,
+    ...(spillPath ? [`Full output saved to ${spillPath} (read the middle with bash, e.g. sed -n '1,200p' or grep -n)`] : []),
     "",
   ].join("\n");
   const headerBytes = Buffer.byteLength(header, "utf8");

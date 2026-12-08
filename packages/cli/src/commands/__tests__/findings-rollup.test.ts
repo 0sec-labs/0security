@@ -228,7 +228,7 @@ describe("rollup command: labels, trend and SARIF input", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "0-rollup-")); out = []; err = []; for (const k of Object.keys(written)) delete written[k]; });
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
   const sarif = (results: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "scanner", rules: [{ id: "r1", shortDescription: { text: "Rule one" } }] } }, results, ...extra }] });
-  const result = (file: string, line: number, level = "error") => ({ ruleId: "r1", level, message: { text: `bad at ${file}` }, locations: [{ physicalLocation: { artifactLocation: { uri: file }, region: { startLine: line } } }] });
+  const result = (file: string, line: number, level = "error") => ({ ruleId: "r1", level, message: { text: `bad at line ${line}` }, locations: [{ physicalLocation: { artifactLocation: { uri: file }, region: { startLine: line } } }] });
 
   it("reads a SARIF file directly and names the repository from the flag or the provenance", () => {
     const file = join(dir, "scan.sarif");

@@ -20,7 +20,7 @@ import { loadFixPolicyFile, parseFixPolicyDocument, type FixPolicyOptions, type 
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleClient, type ConsoleTransportOptions } from "../console-client.js";
 import { VariantBudget, defaultVariantStore, DEFAULT_VARIANT_BUDGET_USD, huntVariants, rescanSummary, rescanVariants, type VariantParent, type VariantStore } from "./variants.js";
-import { connect, DEFAULT_SCAN_MODEL, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
+import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelField, scanModelLabel, defaultScanDeps, waitForThread, type ScanDeps } from "./scan.js";
 import { threadErrorText, threadRefusal } from "../scan-failure.js";
 import type { ProviderRefusalRecord } from "@0/engine/shared";
 import { resolveFindingId, shortFindingId } from "../finding-id.js";
@@ -661,7 +661,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--variant-budget <usd>", "Spend cap for each variant thread, in USD", String(DEFAULT_VARIANT_BUDGET_USD))
     .option("--no-pr", "Commit on the fix branch but do not push or open a pull request")
     .option("--budget <usd>", "Stop when the estimated spend reaches this many USD", String(DEFAULT_BUDGET_USD))
-    .option("--model <model>", `Model for the fix thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--model <model>", `Model for the fix thread (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--timeout <seconds>", "Maximum seconds to wait for the fix", String(DEFAULT_TIMEOUT_SECONDS))
     .addOption(new Option("--format <format>", "Output: text or json").choices(["text", "json"]))
     )

@@ -6,6 +6,10 @@
  * totals it reports are the scan's (`findingTotals`), so the pull request and the report never disagree. `postCodeInsights` sends it with an
  * injected `fetch`, so tests never touch a network.
  *
+ * The report fails closed: a scan whose file says it failed, was interrupted or stopped before it reviewed everything
+ * (`readScanState`) gets result FAILED (Data Center: FAIL) and says why, whatever it found. Only a completed scan with no
+ * counted findings passes; a scan skipped by its tier passes too, as `0 scan` does, and says nothing was scanned.
+ *
  * Limits, as published by Atlassian:
  * - Cloud (OpenAPI document of api.bitbucket.org): at most 100 annotations per bulk POST, 1000 per report, 10 report
  *   data items; severities CRITICAL, HIGH, MEDIUM, LOW; report result PASSED, FAILED, PENDING.
@@ -112,6 +116,61 @@ export function readInsightFindings(text: string): InsightFinding[] {
   });
 }
 
+/** How the scan behind a file ended: its `status` and, when it did not finish, why. */
+export interface ScanState { status: string; message?: string }
+/** What a scan's status means for a report: only a scan that ran to its end (or was skipped by policy) can pass. */
+export type ScanCompletion = "complete" | "skipped" | "failed" | "incomplete";
+
+const COMPLETE_STATUSES = new Set(["complete", "prepass_only"]);
+const FAILED_STATUSES = new Set(["failed", "interrupted"]);
+const MESSAGE_MAX = 300;
+
+/**
+ * Whether the scan completed. No status (SARIF from another tool, an older file) counts as complete, as before. Any status
+ * this version does not know counts as incomplete, so a new way to stop can never pass for a clean scan.
+ */
+export function scanCompletion(state: ScanState | undefined): ScanCompletion {
+  if (!state || COMPLETE_STATUSES.has(state.status)) return "complete";
+  if (state.status === "skipped") return "skipped";
+  return FAILED_STATUSES.has(state.status) ? "failed" : "incomplete";
+}
+
+const oneLineMessage = (value: unknown): string | undefined => {
+  const text = typeof value === "string" ? value.replace(/\s+/g, " ").trim() : "";
+  return text ? truncate(text, MESSAGE_MAX) : undefined;
+};
+
+/**
+ * How the scan ended, read from the same file as the findings: `0 scan --format json` (`status`, `failure.message`,
+ * `error`) or 0's SARIF (`runs[].properties.status` and `failure`, `invocations[].executionSuccessful`). Undefined when
+ * the file does not say, which is the case for SARIF from other tools that ran successfully.
+ */
+export function readScanState(text: string): ScanState | undefined {
+  let document: unknown;
+  try { document = JSON.parse(text.replace(/^﻿/, "")); } catch { return undefined; }
+  if (!isObject(document)) return undefined;
+  if (Array.isArray(document.runs)) {
+    let found: ScanState | undefined;
+    for (const run of document.runs.filter(isObject)) {
+      const properties = isObject(run.properties) ? run.properties : {};
+      const message = oneLineMessage(isObject(properties.failure) ? properties.failure.message : undefined)
+        ?? oneLineMessage(Array.isArray(run.invocations) ? run.invocations.filter(isObject).flatMap(invocation => Array.isArray(invocation.toolExecutionNotifications) ? invocation.toolExecutionNotifications.filter(isObject) : []).map(note => (isObject(note.message) ? note.message.text : undefined)).find(Boolean) : undefined);
+      const unsuccessful = Array.isArray(run.invocations) && run.invocations.some(invocation => isObject(invocation) && invocation.executionSuccessful === false);
+      const status = str(properties.status) || (unsuccessful ? "failed" : "");
+      // A run that says it completed but whose invocation did not succeed did not complete.
+      const state: ScanState | undefined = status ? { status: unsuccessful && COMPLETE_STATUSES.has(status) ? "failed" : status, ...(message ? { message } : {}) } : undefined;
+      // The worst run decides: failed over incomplete over skipped over complete.
+      const rank = (value: ScanState | undefined) => ["complete", "skipped", "incomplete", "failed"].indexOf(scanCompletion(value));
+      if (state && rank(state) > rank(found)) found = state; else found ??= state;
+    }
+    return found;
+  }
+  const status = str(document.status);
+  if (!status) return undefined;
+  const message = oneLineMessage(isObject(document.failure) ? document.failure.message : undefined) ?? oneLineMessage(document.error);
+  return { status, ...(message ? { message } : {}) };
+}
+
 /** Bitbucket Cloud has no INFO and Data Center has neither INFO nor CRITICAL. */
 export function mapSeverity(platform: CodeInsightsPlatform, severity: Level): "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" {
   switch (severity) {
@@ -166,9 +225,23 @@ export interface CodeInsightsPayload {
   emitted: number;
   /** Unique findings that did not fit the 1000-annotation cap (the least severe ones). */
   dropped: number;
+  /** How the scan ended, when the file said: a scan that failed or stopped early never yields a passing report. */
+  scan?: ScanState & { completion: ScanCompletion };
 }
 
-export function buildCodeInsights(findings: readonly InsightFinding[], platform: CodeInsightsPlatform, options: { reportId?: string } = {}): CodeInsightsPayload {
+/** The opening of the report's details when the scan did not run to its end; empty when it did. */
+function scanStateText(state: ScanState | undefined): string {
+  const completion = scanCompletion(state);
+  const reason = state?.message ? `: ${state.message}` : "";
+  switch (completion) {
+    case "failed": return `Scan ${state!.status === "interrupted" ? "interrupted" : "failed"}${reason}. The scan did not complete, so this report cannot show that the change is safe.`;
+    case "incomplete": return `Scan incomplete (${truncate(state!.status, 40)})${reason}. Not everything was reviewed, so this report cannot show that the change is safe.`;
+    case "skipped": return `Scan skipped${reason}: nothing was scanned.`;
+    default: return "";
+  }
+}
+
+export function buildCodeInsights(findings: readonly InsightFinding[], platform: CodeInsightsPlatform, options: { reportId?: string; scan?: ScanState } = {}): CodeInsightsPayload {
   // The same counting definition as every other output; a finding is located when it cites a file and a line.
   const counts = (finding: InsightFinding) => ({ severity: finding.severity, status: finding.dismissed ? "false-positive" : finding.verdict?.split(",")[0], scope: finding.outOfScope ? "out-of-scope" : undefined, reviewAnnotation: finding.path && finding.line >= 1 ? { path: finding.path } : undefined, mergedFrom: Array.from({ length: finding.merged ?? 0 }) });
   const totals = findingTotals(findings.map(counts));
@@ -186,13 +259,19 @@ export function buildCodeInsights(findings: readonly InsightFinding[], platform:
   const cloud = platform === "bitbucket-cloud";
   const number = (title: string, value: number) => ({ title, type: "NUMBER", value });
   const data = cloud
-    ? [number("Findings", total), number("Critical", critical), number("High", high), number("Medium", medium), number("Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : []), ...(totals.dismissed ? [number("Dismissed", totals.dismissed)] : []), ...(totals.merged ? [number("Merged", totals.merged)] : [])]
+    ? [number("Findings", total), number("Critical", critical), number("High", high), number("Medium", medium), number(info ? "Low or info" : "Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : []), ...(totals.dismissed ? [number("Dismissed", totals.dismissed)] : []), ...(totals.merged ? [number("Merged", totals.merged)] : [])]
     // Data Center allows 6 data items and has no CRITICAL; dismissed and merged are in the details text.
-    : [number("Findings", total), number("High or critical", high + critical), number("Medium", medium), number("Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])];
-  const details = `${total ? `${totalsLine(totals)}.` : `No findings${totals.dismissed || totals.merged ? ` (${[totals.dismissed ? `${totals.dismissed} dismissed` : "", totals.merged ? `${totals.merged} merged` : ""].filter(Boolean).join(", ")})` : ""}.`}${dropped ? ` ${dropped} less severe finding${dropped === 1 ? "" : "s"} exceeded the ${MAX_ANNOTATIONS}-annotation limit and ${dropped === 1 ? "is" : "are"} not annotated.` : ""}${unplaced ? ` ${unplaced} finding${unplaced === 1 ? " has" : "s have"} no file and line, so ${unplaced === 1 ? "it is" : "they are"} counted here but not annotated.` : ""}`;
+    : [number("Findings", total), number("High or critical", high + critical), number("Medium", medium), number(info ? "Low or info" : "Low", low + info), ...(dropped ? [number("Not annotated (cap)", dropped)] : []), ...(unplaced ? [number("Without a location", unplaced)] : [])];
+  const completion = scanCompletion(options.scan);
+  // A scan that failed or stopped early never passes: no findings from it means nothing about the code.
+  const stopped = completion === "failed" || completion === "incomplete";
+  const findingsText = `${total ? `${totalsLine(totals)}.` : `No findings${totals.dismissed || totals.merged ? ` (${[totals.dismissed ? `${totals.dismissed} dismissed` : "", totals.merged ? `${totals.merged} merged` : ""].filter(Boolean).join(", ")})` : ""}.`}${dropped ? ` ${dropped} less severe finding${dropped === 1 ? "" : "s"} exceeded the ${MAX_ANNOTATIONS}-annotation limit and ${dropped === 1 ? "is" : "are"} not annotated.` : ""}${unplaced ? ` ${unplaced} finding${unplaced === 1 ? " has" : "s have"} no file and line, so ${unplaced === 1 ? "it is" : "they are"} counted here but not annotated.` : ""}`;
+  const stateText = scanStateText(options.scan);
+  const details = truncate(stateText ? `${stateText} ${stopped ? `Before it stopped: ${findingsText}` : findingsText}` : findingsText, TEXT_MAX);
+  const failing = total > 0 || stopped;
   const report: Json = {
     title: "0 security scan", details, reporter: "0", data,
-    result: cloud ? (total ? "FAILED" : "PASSED") : (total ? "FAIL" : "PASS"),
+    result: cloud ? (failing ? "FAILED" : "PASSED") : (failing ? "FAIL" : "PASS"),
     ...(cloud ? { report_type: "SECURITY" } : {}),
   };
 
@@ -205,7 +284,7 @@ export function buildCodeInsights(findings: readonly InsightFinding[], platform:
     const chunk = annotations.slice(start, start + size);
     batches.push(cloud ? chunk : { annotations: chunk });
   }
-  return { platform, reportId: options.reportId ?? DEFAULT_REPORT_ID, report, batches, totals, total, unlocatedFindings: unplaced, emitted: annotations.length, dropped };
+  return { platform, reportId: options.reportId ?? DEFAULT_REPORT_ID, report, batches, totals, total, unlocatedFindings: unplaced, emitted: annotations.length, dropped, ...(options.scan ? { scan: { ...options.scan, completion } } : {}) };
 }
 
 export interface CodeInsightsTarget {
@@ -219,10 +298,18 @@ export interface CodeInsightsTarget {
   cloudApiUrl?: string;
 }
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: "manual" }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; redirect: "manual" }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
-/** The requests that publish the payload, in order, without the token. */
-export function planRequests(payload: CodeInsightsPayload, target: CodeInsightsTarget): Array<{ method: "PUT" | "POST"; url: string; body: unknown }> {
+export interface PlannedRequest { method: "DELETE" | "PUT" | "POST"; url: string; body?: unknown }
+
+/**
+ * The requests that publish the payload, in order, without the token. The first removes the report already on the commit:
+ * a PUT to the same report id replaces the report but keeps every annotation posted before (Bitbucket has no way to
+ * replace or clear them), so a rerun after a fix or a dismissal would show findings that are gone. Deleting the report
+ * deletes its annotations too (both products document this). A 404 for that DELETE means there was nothing yet.
+ * `fresh` skips it, for a report id just made up that cannot exist yet.
+ */
+export function planRequests(payload: CodeInsightsPayload, target: CodeInsightsTarget, options: { fresh?: boolean } = {}): PlannedRequest[] {
   const part = (value: string) => encodeURIComponent(value);
   let base: string;
   if (payload.platform === "bitbucket-cloud") base = `${(target.cloudApiUrl ?? "https://api.bitbucket.org/2.0").replace(/\/+$/, "")}/repositories/${part(target.owner)}/${part(target.repo)}/commit/${part(target.commit)}/reports/${part(payload.reportId)}`;
@@ -230,23 +317,45 @@ export function planRequests(payload: CodeInsightsPayload, target: CodeInsightsT
     if (!target.baseUrl) throw new Error("Data Center needs the server's base URL (--url or BITBUCKET_URL).");
     base = `${target.baseUrl.replace(/\/+$/, "")}/rest/insights/latest/projects/${part(target.owner)}/repos/${part(target.repo)}/commits/${part(target.commit)}/reports/${part(payload.reportId)}`;
   }
-  return [{ method: "PUT", url: base, body: payload.report }, ...payload.batches.map(body => ({ method: "POST" as const, url: `${base}/annotations`, body }))];
+  return [...(options.fresh ? [] : [{ method: "DELETE" as const, url: base }]), { method: "PUT", url: base, body: payload.report }, ...payload.batches.map(body => ({ method: "POST" as const, url: `${base}/annotations`, body }))];
 }
 
-/** Send the report, then its annotation batches. The token goes only in the Authorization header and never into a message. */
-export async function postCodeInsights(payload: CodeInsightsPayload, target: CodeInsightsTarget, token: string, fetcher: FetchLike): Promise<{ requests: number }> {
-  const requests = planRequests(payload, target);
+/** Enough of a token to tell which secret CI passed (its length and, for a token of 20 characters or more, its first 5, a type prefix for Atlassian tokens), never enough to use it. */
+export function tokenFingerprint(token: string): string { return token.length >= 20 ? `${token.length} characters, starting ${token.slice(0, 5)}` : `${token.length} characters`; }
+
+function failureHint(status: number, platform: CodeInsightsPlatform, token: string): string {
+  if (status === 401 || status === 403) {
+    const needs = platform === "bitbucket-cloud"
+      ? "Bitbucket Cloud needs a repository, project or workspace access token with the Repositories and Pull requests write scopes"
+      : "Data Center needs an HTTP access token with repository write permission";
+    return `\nHint: ${needs}. The token sent was ${tokenFingerprint(token)}; check that CI passes the secret you expect.`;
+  }
+  if (status === 404) return "\nHint: check the workspace (or project) and repository spelling, that the token can see the repository, and that the commit is pushed.";
+  return "";
+}
+
+/**
+ * Delete the earlier report, send the report, then its annotation batches. The token goes only in the Authorization header
+ * and never into a message. A failure after the DELETE leaves the commit without a report until the next upload; the error says so.
+ */
+export async function postCodeInsights(payload: CodeInsightsPayload, target: CodeInsightsTarget, token: string, fetcher: FetchLike, options: { fresh?: boolean } = {}): Promise<{ requests: number }> {
+  const requests = planRequests(payload, target, options);
+  let removed = false;
   for (const request of requests) {
+    const where = `${request.method} ${new URL(request.url).pathname}`;
+    const afterDelete = removed ? " The earlier report was already deleted, so the commit has no report until the upload succeeds." : "";
     let response;
     try {
-      response = await fetcher(request.url, { method: request.method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(request.body), redirect: "manual" });
+      response = await fetcher(request.url, { method: request.method, headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(request.body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }), redirect: "manual" });
     } catch (error) {
-      throw new Error(`${request.method} ${new URL(request.url).pathname} failed: ${(error instanceof Error ? error.message : String(error)).split(token).join("***")}`);
+      throw new Error(`${where} failed: ${(error instanceof Error ? error.message : String(error)).split(token).join("***")}${afterDelete}`);
     }
+    if (request.method === "DELETE" && response.status === 404) continue;
     if (!response.ok) {
       const body = (await response.text().catch(() => "")).split(token).join("***").replace(/\s+/g, " ").slice(0, 300);
-      throw new Error(`Bitbucket answered ${response.status} to ${request.method} ${new URL(request.url).pathname}${body ? `: ${body}` : ""}`);
+      throw new Error(`Bitbucket answered ${response.status} to ${where}${body ? `: ${body}` : ""}${afterDelete}${failureHint(response.status, payload.platform, token)}`);
     }
+    if (request.method === "DELETE") removed = true;
   }
   return { requests: requests.length };
 }

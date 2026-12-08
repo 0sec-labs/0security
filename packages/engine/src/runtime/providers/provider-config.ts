@@ -133,7 +133,7 @@ export const OPENCODE_DEFAULT_MODEL = "muse-spark-1.3-contributor-free";
 // bearer token), not an API key. The chain is resolved by the AWS SDK at request
 // time; 0 only decides whether Bedrock looks configured. Never auto-selected:
 // reach it with ZERO_SELECTED_PROVIDER=bedrock or a `bedrock:<model>` fallback.
-export const BEDROCK_DEFAULT_MODEL = "global.anthropic.claude-sonnet-4-5-20250929-v1:0";
+export const BEDROCK_DEFAULT_MODEL = "global.anthropic.claude-sonnet-5-5";
 /** Placeholder stored where other providers keep an API key; carries no secret. */
 export const BEDROCK_CREDENTIAL_CHAIN_MARKER = "aws-credential-chain";
 const BEDROCK_DEFAULT_REGION = "us-east-1";

@@ -1551,7 +1551,7 @@ describe("operator-approved workspace configuration", () => {
       session.configureWorkspace(directory);
       const result = await session.send("Check your directory");
       expect(result.toolCalls[0]!.result.success).toBe(true);
-      expect(String(result.toolCalls[0]!.result.output).trim()).toBe(directory);
+      expect(String(result.toolCalls[0]!.result.output).split("\n")[0]).toBe(directory);
       expect(approveTool).toHaveBeenCalled();
       expect(session.exportCheckpoint()).toMatchObject({ workspaceRoot: directory });
     } finally { await session.cleanup(); rmSync(directory, { recursive: true, force: true }); }

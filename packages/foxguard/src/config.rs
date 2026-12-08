@@ -1,6 +1,9 @@
 use crate::cli::{ScanArgs, SecretsArgs, SeverityFilter};
 use crate::pr_policy::PrSecurityPolicyInput;
 use crate::rules::common::SecretScanThresholds;
+pub use crate::test_code::{
+    apply_test_code_policy, is_test_source_path, TestCodePolicy, TEST_CODE_TAG,
+};
 use crate::{Finding, Severity};
 use regex::Regex;
 use serde::Deserialize;
@@ -73,6 +76,9 @@ pub struct ScanConfig {
     /// is suppressed. Useful for silencing known false positives in test
     /// or fixture directories without a per-file ignore entry.
     pub suppressions: Vec<SuppressionPattern>,
+    /// What to do with findings in test sources (`src/test/`, `tests/`,
+    /// `*Test.java`, `*_test.go`, ...). See [`TestCodePolicy`].
+    pub test_code: TestCodePolicy,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -187,6 +193,8 @@ struct RawScanConfig {
     sca_cache: Option<String>,
     #[serde(default)]
     suppressions: Vec<RawSuppressionPattern>,
+    #[serde(default)]
+    test_code: TestCodePolicy,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -482,6 +490,7 @@ impl FoxguardConfig {
                 sca_db: scan_sca_db,
                 sca_cache: scan_sca_cache,
                 suppressions,
+                test_code: raw.scan.test_code,
             },
             secrets: SecretsConfig {
                 baseline: secrets_baseline,

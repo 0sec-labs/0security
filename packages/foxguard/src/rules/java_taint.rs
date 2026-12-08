@@ -25,6 +25,10 @@ pub use crate::rules::taint_engine::{
 };
 mod guards;
 mod html_values;
+mod sql;
+
+pub(crate) use sql::{is_jdbc_template_sql_call, is_plausible_jdbc_execute};
+use sql::{is_sql_text_method, sql_text_argument_taint};
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -1670,8 +1674,14 @@ fn find_sinks(
         let Some(sink_description) = match_sink(node, src, spec) else {
             return;
         };
-        let taint = sink_argument_taint(node, src, spec, policy, state)
-            .or_else(|| read_object_receiver_taint(node, src, state));
+        let taint = if is_sql_text_method(node, src) {
+            // JDBC and JPA take the statement text first; later arguments are
+            // flags, column lists, result classes or bound values, never SQL.
+            sql_text_argument_taint(node, src, spec, policy, state)
+        } else {
+            sink_argument_taint(node, src, spec, policy, state)
+        }
+        .or_else(|| read_object_receiver_taint(node, src, state));
         if let Some(info) = taint {
             // Flow-sensitive veto: the insensitive walk above cannot see a value
             // that was replaced or folded to a constant before this call.
@@ -2651,30 +2661,6 @@ pub(crate) fn xxe_creation_unhardened(creation: Node<'_>, source: &str) -> bool 
     guards::xxe_creation_unhardened(creation, source)
 }
 
-/// True when an `execute(...)` call can plausibly be `Statement.execute`.
-///
-/// `execute` is also the name of `Executor.execute(Runnable)`, Struts
-/// `Action.execute(mapping, form, request, response)` and every
-/// `super.execute(...)` delegation in a framework subclass, none of which run
-/// SQL. JDBC's `execute` takes one argument (the SQL) or two (SQL plus
-/// auto-generated-keys flag / column indexes / column names).
-pub(crate) fn is_plausible_jdbc_execute(node: Node<'_>, source: &str) -> bool {
-    let arity = call_arguments(node).map_or(0, |args| args.named_child_count());
-    if !(1..=2).contains(&arity) {
-        return false;
-    }
-    match call_receiver_text(node, source) {
-        None => true,
-        Some(receiver) => {
-            let lower = receiver.trim().to_ascii_lowercase();
-            lower != "super"
-                && !["executor", "pool", "scheduler", "dispatcher"]
-                    .iter()
-                    .any(|hint| lower.contains(hint))
-        }
-    }
-}
-
 /// A `.load(...)` call that deserializes YAML: the receiver is named like a YAML object
 /// (`yaml`, `snakeYaml`, `new Yaml()`), or is a variable, field or parameter declared with a type
 /// named `Yaml` anywhere in the file. `Properties.load`, `ServiceLoader.load`, `Config.load` and
@@ -3063,7 +3049,7 @@ mod tests {
     use crate::engine::parser::parse_file;
     use crate::Language;
 
-    fn analyze(src: &str, spec: &TaintSpec) -> Vec<TaintFinding> {
+    pub(super) fn analyze(src: &str, spec: &TaintSpec) -> Vec<TaintFinding> {
         let Some(tree) = parse_file(src, Language::Java) else {
             panic!("Java fixture should parse");
         };

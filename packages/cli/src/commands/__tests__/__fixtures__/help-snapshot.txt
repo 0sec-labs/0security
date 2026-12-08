@@ -991,8 +991,9 @@ Options:
                                   --min-attempts) (default: "0.5")
   --min-attempts <n>              Fixes to attempt before the failure share can stop the run
                                   (default: "4")
-  --model <model>                 Model for the fix threads (default: gpt-6-luna; ZERO_MODEL or a
-                                  pinned provider's default when set)
+  --model <model>                 Model for the fix threads (default: gpt-6-luna with an OpenAI key
+                                  or ChatGPT sign-in, else the detected provider's default;
+                                  ZERO_MODEL or a pinned provider's default when set)
   --timeout <seconds>             Maximum seconds to wait for one fix (default: "1800")
   --retry                         Work again on findings that already have a fix branch or pull
                                   request
@@ -1169,8 +1170,9 @@ Options:
   --no-pr                           Commit on the fix branch but do not push or open a pull request
   --budget <usd>                    Stop when the estimated spend reaches this many USD (default:
                                     "3")
-  --model <model>                   Model for the fix thread (default: gpt-6-luna; ZERO_MODEL or a
-                                    pinned provider's default when set)
+  --model <model>                   Model for the fix thread (default: gpt-6-luna with an OpenAI key
+                                    or ChatGPT sign-in, else the detected provider's default;
+                                    ZERO_MODEL or a pinned provider's default when set)
   --timeout <seconds>               Maximum seconds to wait for the fix (default: "1800")
   --format <format>                 Output: text or json (choices: "text", "json")
   --engine-url <url>                Attach directly to a running trusted engine
@@ -1598,7 +1600,8 @@ Options:
   --rescan                   Check the variants already recorded for this finding and mark each
                              fixed or still open; hunt for no new ones
   --budget <usd>             Spend cap for the thread, in USD (default: "1")
-  --model <model>            Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned
+  --model <model>            Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT
+                             sign-in, else the detected provider's default; ZERO_MODEL or a pinned
                              provider's default when set)
   --timeout <seconds>        Maximum seconds to wait for the thread (default: "600")
   --format <format>          Output: text or json (choices: "text", "json")
@@ -1635,8 +1638,9 @@ Options:
   --per-finding <usd>             Spend cap for one finding, in USD (default: "0.3")
   --max-consecutive-failures <n>  Stop after this many checks in a row that return no verdict
                                   (default: "3")
-  --model <model>                 Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned
-                                  provider's default when set)
+  --model <model>                 Model for the threads (default: gpt-6-luna with an OpenAI key or
+                                  ChatGPT sign-in, else the detected provider's default; ZERO_MODEL
+                                  or a pinned provider's default when set)
   --triage-model <model>          Optional small model tried first; unclear verdicts escalate to
                                   --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting;
                                   omit both to keep a single-model run
@@ -2616,8 +2620,9 @@ Options:
                                (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security
                                config set executedPocImage`; otherwise off. Needs Docker or podman
   --skill <id>                 Skill that holds the scan method (default: "scan")
-  --model <model>              Model for the scan thread (default: gpt-6-luna; ZERO_MODEL or a
-                               pinned provider's default when set)
+  --model <model>              Model for the scan thread (default: gpt-6-luna with an OpenAI key or
+                               ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or
+                               a pinned provider's default when set)
   --provider <id>              Explicit model provider for this scan (its default model unless
                                --model is given)
   --fallback-model <model>     Opt in: re-run the batches the model provider refused, once, on this
@@ -2651,8 +2656,9 @@ Options:
                                (the scan goes on with the next batch); --timeout limits the whole
                                scan (default: "900")
   --concurrency <n>            Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY
-                               allows up to 16). With --target-url: Nuclei templates that run at
-                               once (1 to 25, default 5) (default: "1")
+                               allows up to 16). Default: 4 for a scan of more than 10 batches, else
+                               1. With --target-url: Nuclei templates that run at once (1 to 25,
+                               default 5)
   --serve-ledger               Own the coverage ledger for multi-worker batches
                                (claim/lease/result); workers never open the database
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
@@ -3915,7 +3921,8 @@ Options:
                              (default: .0/threat-model.md); for example THREAT_MODEL.md
   --format <format>          json prints the outcome as JSON
   --budget <usd>             Stop when the estimated spend reaches this many USD (default: "3")
-  --model <model>            Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned
+  --model <model>            Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT
+                             sign-in, else the detected provider's default; ZERO_MODEL or a pinned
                              provider's default when set)
   --timeout <seconds>        Maximum seconds to wait (default: "1800")
   --engine-url <url>         Attach directly to a running trusted engine
