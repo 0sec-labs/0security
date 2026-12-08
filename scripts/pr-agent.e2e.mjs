@@ -79,17 +79,17 @@ const model = createServer(async (request, response) => {
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
-  if (request.url?.endsWith('/models')) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify({ data: [{ id: 'mock-reviewer' }] })); return; }
+  if (request.url?.endsWith('/models')) { response.writeHead(200, { 'content-type': 'application/json', connection: 'close' }); response.end(JSON.stringify({ data: [{ id: 'mock-reviewer' }] })); return; }
   if (!request.url?.endsWith('/chat/completions')) { response.writeHead(404); response.end(); return; }
   modelRequests.push(body);
   const text = 'No security issues found in this diff.';
   if (body.stream === true) {
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.writeHead(200, { 'content-type': 'text/event-stream', connection: 'close' });
     response.end(sse({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: { role: 'assistant', content: text }, finish_reason: null }] })
       + sse({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 8, total_tokens: 13 } }) + 'data: [DONE]\n\n');
     return;
   }
-  response.writeHead(200, { 'content-type': 'application/json' });
+  response.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
   response.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: text }, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 8 } }));
 });
 await new Promise(done => model.listen(0, '127.0.0.1', done));
@@ -131,7 +131,7 @@ try {
   const control = /<meta name="0-control-token" content="([^"]+)"/.exec(html)?.[1];
   assert.ok(control, 'control token meta tag missing');
   const api = async (method, path, body) => {
-    const response = await fetch(new URL(path, origin), { method, headers: { 'X-0-Control-Token': control, 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const response = await fetch(new URL(path, origin), { method, headers: { 'X-0-Control-Token': control, 'content-type': 'application/json', connection: 'close' /* the script blocks in spawnSync; a pooled socket the engine idles out meanwhile resets */ }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, data: await response.json().catch(() => ({})) };
   };
 
@@ -191,7 +191,7 @@ try {
     const reviews = all.filter(item => item.status !== 'skipped');
     assert.equal(reviews.length, 1, 'exactly one thread for the new same-repo pull request');
     assert.equal(reviews[0].trigger.event.pr, 4);
-    assert.equal(reviews[0].status, 'completed');
+    assert.equal(reviews[0].status, 'completed', `the review ended ${reviews[0].status}: ${reviews[0].error ?? 'no error recorded'}\n${errors.slice(-2000)}`);
     assert.ok(reviews[0].missionId, 'activation records its thread');
     const skipped = Object.fromEntries(all.filter(item => item.status === 'skipped').map(item => [item.trigger.event.pr, item.trigger.event.skipped]));
     assert.deepEqual(skipped, { 5: 'fork pull request', 6: 'draft pull request' });
