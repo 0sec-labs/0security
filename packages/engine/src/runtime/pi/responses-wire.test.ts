@@ -148,6 +148,41 @@ describe("server-side compaction (opt-in)", () => {
   it("clamps up to the API minimum of 1000", async () => {
     expect((await bodyFor(10)).context_management).toEqual([{ type: "compaction", compact_threshold: 1000 }]);
   });
+
+  it("replays completed Codex compaction after worker restore only for the captured account", async () => {
+    const codex = (account: string, token: string) => runtime({ provider: "chatgpt-codex", model: "gpt-6.1", serverCompactionTokens: 150_000 }, {
+      ZERO_CHATGPT_ACCESS_TOKEN: token, ZERO_CHATGPT_ACCOUNT_ID: account, ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "",
+    });
+    const compaction: ResponsesItem = { type: "compaction", id: "cmp_fixture", encrypted_content: "opaque-compaction-fixture" };
+    const { inference } = installStreamFetch([
+      reply({ type: "message", text: "Before." }, compaction, { type: "message", text: "After." }),
+      responsesText("same account"), responsesText("different account"), responsesText("retention disabled"),
+    ]);
+    const host = codex("fixture-a", "synthetic-access-a");
+    const worker = PiAiRuntime.fromPrivateWorkerBinding(host.exportPrivateWorkerBinding());
+    const first = await worker.executeNative("sys", go, []);
+    expect(first.stopReason).toBe("end_turn");
+    expect(first.usage).toEqual({ inputTokens: 10, outputTokens: 5 });
+    expect(first.content).toEqual([{ type: "text", text: "Before." }, { type: "text", text: "After." }]);
+    const assistant = JSON.parse(JSON.stringify({ role: "assistant", content: first.content, providerRaw: first.providerRaw })) as NativeMessage;
+    const history = [...go, assistant, user("continue")];
+    const resumed = PiAiRuntime.fromPrivateWorkerBinding(codex("fixture-a", "synthetic-access-rotated").exportPrivateWorkerBinding());
+    for (const rt of [resumed, codex("fixture-b", "synthetic-access-b")]) {
+      expect((await rt.executeNative("sys", history, [])).stopReason).toBe("end_turn");
+    }
+    process.env["ZERO_FEATURE_RETAINED_REASONING"] = "0";
+    expect((await resumed.executeNative("sys", history, [])).stopReason).toBe("end_turn");
+    const [firstCall, same, other, disabled] = inference();
+    expect(firstCall).toMatchObject({ url: "https://chatgpt.com/backend-api/codex/responses", body: {
+      store: false, context_management: [{ type: "compaction", compact_threshold: 150_000 }],
+    } });
+    expect(same!.headers.get("authorization")).toBe("Bearer synthetic-access-rotated");
+    expect(same!.headers.get("chatgpt-account-id")).toBe("fixture-a");
+    expect(same!.body!.input.map((item: { type?: string; role?: string }) => item.type ?? item.role)).toEqual(["user", "assistant", "compaction", "assistant", "user"]);
+    expect(same!.body!.input[2]).toEqual(compaction);
+    expect(other!.headers.get("chatgpt-account-id")).toBe("fixture-b");
+    for (const call of [other!, disabled!]) expect(JSON.stringify(call.body!.input)).not.toContain(compaction.encrypted_content);
+  });
 });
 
 describe("token delta forwarding", () => {

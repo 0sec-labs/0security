@@ -69,7 +69,7 @@ import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
 import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../providers/provider-config.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, providerForModel, type ApiRuntimeDiagnostics } from "../providers/provider-detect.js";
-import { fromPiAssistant, mapPiStopReason, mapPiUsage, toPiContext, type PiTargetIdentity } from "./convert.js";
+import { fromPiAssistant, mapPiStopReason, mapPiUsage, retainResponsesCompaction, toPiContext, type PiTargetIdentity } from "./convert.js";
 import { buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
 
 export interface PiAiRuntimeOptions {
@@ -801,6 +801,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         : await this.materialize(this.route!);
       const legacyWire = model.api === "openai-responses" ? "responses" : model.api === "anthropic-messages" ? "anthropic_messages" : undefined;
       const target: PiTargetIdentity = { provider: model.provider, api: model.api, model: model.id, ...(this.route && legacyWire ? { legacy: { provider: this.route.zeroProvider, wireApi: legacyWire } } : {}) };
+      if (this.route?.auth?.kind === "codex" && this.route.auth.state.accountId) target.compactionScope = this.connectionIdentity();
       // ZERO_FEATURE_RETAINED_REASONING=0 (A/B runs): never replay retained reasoning; rebuild every turn from its visible blocks.
       const context = toPiContext(system, features.retainedReasoning ? messages : messages.map(({ providerRaw: _dropped, ...rest }) => rest), tools, target);
       const effort = thinkingLevel(this.reasoningEffort) ?? thinkingLevel(this.env["ZERO_REASONING_EFFORT"]) ?? thinkingLevel(defaultReasoningEffort(model.id));
@@ -833,7 +834,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       // A program's confirmation is read off the reply stream as it passes; the program itself rides the request body.
       const baseFetch = cyber !== undefined ? observeAccessProgramFetch(planFetch ?? modelFetch, (response) => this.accessProgram.observe(response)) : planFetch;
       // pi coerces a missing or malformed usage into numbers; the receipt is validated off the raw stream instead.
-      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) ? createUsageObserver() : undefined;
+      const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning) : undefined;
       const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
       keyReasoning = keyPlan?.retainsReasoning ?? true;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
@@ -942,7 +943,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       // Operator pressed Esc after the provider finished but before we returned: honour it.
       if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage);
 
-      const converted = fromPiAssistant(final, target);
+      const completedOutput = receipt?.completedOutput;
+      const retained = target.compactionScope && completedOutput
+        ? retainResponsesCompaction(final, completedOutput, target.compactionScope) : final;
+      const converted = fromPiAssistant(retained, target);
       // kimi / z-ai / OpenCode-Claude never had their thinking replayed; keep it out of the sidecar.
       if (!keyReasoning) delete converted.providerRaw;
       // A provider-confirmed Responses output cap is a checkpoint, not a failure: only the observed text survives (a

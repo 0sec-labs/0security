@@ -48,6 +48,7 @@ export interface PiTargetIdentity {
   /** pi wire API, e.g. "anthropic-messages". */
   api: string;
   model: string;
+  compactionScope?: string;
   /**
    * Identity the pre-pi-ai runtime stamped on `providerRaw` for this connection (its provider id and wire name). Only
    * a sidecar from exactly this provider + model + wire is converted; never across accounts, models or wires.
@@ -63,6 +64,31 @@ export function piRawIdentity(target: PiTargetIdentity): Pick<ProviderRawOutput,
 }
 
 type PiAssistantBlock = AssistantMessage["content"][number];
+type ScopedThinking = Extract<PiAssistantBlock, { type: "thinking" }> & { compactionScope?: string };
+
+/** Insert completed compaction items at their provider output positions. Pi skips these opaque items. */
+export function retainResponsesCompaction(message: AssistantMessage, output: unknown[], scope: string): AssistantMessage {
+  const blocks: PiAssistantBlock[] = [];
+  let next = 0;
+  for (const value of output) {
+    const item = rec(value);
+    if (item?.type === "compaction") {
+      if (typeof item.id === "string" && item.id && typeof item.encrypted_content === "string" && item.encrypted_content) {
+        const block: ScopedThinking = { type: "thinking", thinking: "", compactionScope: scope,
+          thinkingSignature: JSON.stringify({ type: "compaction", id: item.id, encrypted_content: item.encrypted_content }) };
+        blocks.push(block);
+      }
+      continue;
+    }
+    const expected = item?.type === "message" ? "text" : item?.type === "reasoning" ? "thinking"
+      : item?.type === "function_call" || item?.type === "custom_tool_call" ? "toolCall" : undefined;
+    if (!expected) continue;
+    const block = message.content[next++];
+    if (block?.type !== expected) return message;
+    blocks.push(block);
+  }
+  return next === message.content.length && blocks.length > next ? { ...message, content: blocks } : message;
+}
 
 function zeroUsage(): Usage {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
@@ -99,7 +125,10 @@ function replayableRaw(message: NativeMessage, target: PiTargetIdentity): PiAssi
   if (rawToolIds.length !== nativeIds.length || rawToolIds.some((x, i) => x !== nativeIds[i])) return undefined;
   const rawText = blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
   if (rawText !== visibleText(message.content)) return undefined;
-  return blocks;
+  return blocks.filter((block) => {
+    const scope = block.type === "thinking" ? (block as ScopedThinking).compactionScope : undefined;
+    return scope === undefined || scope === target.compactionScope;
+  });
 }
 
 const rec = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? v as Record<string, unknown> : undefined);

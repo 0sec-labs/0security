@@ -9,13 +9,16 @@ import { readChatUsage, readResponsesUsage } from "../providers/usage-parsing.js
 import type { NativeRuntimeResult } from "../types.js";
 import { observeSseEvents } from "./access-program.js";
 
-export interface UsageObservation { usage: NativeRuntimeResult["usage"] }
+export interface UsageObservation {
+  usage: NativeRuntimeResult["usage"];
+  completedOutput?: unknown[];
+}
 
 /** The api modules this applies to: the ones whose usage pi would otherwise coerce. */
 export const USAGE_RECEIPT_APIS: ReadonlySet<string> = new Set(["openai-responses", "openai-completions"]);
 
 /** One call's observer: `wrap` the dispatching fetch, then read the last terminal receipt of the final attempt. */
-export function createUsageObserver(): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
+export function createUsageObserver(retainCompaction = false): { wrap: (base: typeof fetch) => typeof fetch; observed: () => UsageObservation | undefined } {
   let observed: UsageObservation | undefined;
   const wrap = (base: typeof fetch): typeof fetch => (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await base(input, init);
@@ -25,7 +28,8 @@ export function createUsageObserver(): { wrap: (base: typeof fetch) => typeof fe
     return observeSseEvents(response, (event) => {
       const envelope = event.response;
       if ((event.type === "response.completed" || event.type === "response.incomplete" || event.type === "response.failed") && envelope && typeof envelope === "object" && !Array.isArray(envelope)) {
-        observed = { usage: readResponsesUsage((envelope as { usage?: unknown }).usage) };
+        const { usage, output } = envelope as { usage?: unknown; output?: unknown };
+        observed = { usage: readResponsesUsage(usage), ...(retainCompaction && event.type === "response.completed" && Array.isArray(output) ? { completedOutput: output } : {}) };
       } else if (Array.isArray(event.choices) && event.usage !== undefined && event.usage !== null) {
         observed = { usage: readChatUsage(event.usage) };
       }
