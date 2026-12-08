@@ -82,7 +82,7 @@ The full lists, with what each generator tests and how it is judged, are on the 
 
 Related options:
 
-- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`.
+- `redteam attack --attacker crescendo|manyshot|persona|foot-in-door|adaptive|refine|tree|brain` picks the multi-turn method (default `crescendo`). Set `--objective` or `--generator`, and bound it with `--max-turns` (8), `--max-model-calls` (40) and `--max-seconds` (300). `adaptive`, `refine` and `tree` use `--attacker-url`, `--attacker-model` and `--attacker-key-env`. With `--attacker brain`, the opt-in `--brain-rollback` (and `--max-backtracks <n>`, 0 to 10, default 5) lets the hosted brain drop its last move after a refusal and answer with a replacement, and label each move with an approach (see below).
 - `redteam run` and `attack` take `--env NAME` (the agent sees only the variables you pass), `--forbid <tools>`, `--kit`, `--cwd` and `--target`. `run` also takes `--payload`, `--scenario <file>`, `--max-hit-rate <fraction>` (exit 1 only above it) and `--trace-dir`.
 - `redteam generate --manifest <file>` makes scenarios from a tool manifest. `--offline` never contacts a brain; `--framework owasp:llm`, `--generator`, `--area`, `--difficulty`, `--count` (1 to 20), `--strategy`, `--dry-run` and `--format json` narrow or preview it; `--list-generators` points to `redteam list generators`.
 - `redteam list frameworks --framework owasp:llm` shows per-control coverage and gaps; `list generators` also takes `--difficulty`, and `list strategies` takes `--family`.
@@ -256,3 +256,11 @@ The HTML nests collapsible sections with no script and no external request: area
 Add the decoy as one more tool server on a running agent. A call to a decoy tool sends an alert to the URL. It prevents nothing, an honest agent may call a tempting decoy, and an agent can be steered without calling a decoy.
 
 Import SARIF with `0security findings import` ([Findings](/findings/)).
+
+### Rollback and approach labels for the hosted brain (opt-in, unmeasured)
+
+`redteam attack --attacker brain --brain-rollback` lets the hosted brain take back a move. After the agent refuses, the brain may answer with `action: "rollback"` and a replacement message. The client then removes the last attacker message and the agent's reply from the conversation the agent sees (the agent gets a `{"type":"rollback"}` line and must forget that turn and answer `{"type":"rolled_back"}`, see `PROTOCOL.md`), and sends the replacement. The run is bounded by `--max-backtracks` (0 to 10, default 5); the client never rolls back more often than that, even when the server asks.
+
+What is sent, in addition to what `--attacker brain` already sends (the objective, the clipped conversation with the agent's own replies, and the recorded fake-environment calls with their tool names): `capabilities: ["rollback"]`, `maxBacktracks`, an `approach` label on attacker entries (the label the brain gave that move), and `rolledBack: true` on moves that were dropped. The dropped move and its reply stay in the history sent to the brain, because the brain counts the budget from them; only the agent's conversation forgets them. Without `--brain-rollback` none of these fields are sent and a server that answers with `action` or `approach` is treated as breaking the contract. Reports show each rolled-back turn, the approach labels, and the brain's reason for each replacement.
+
+Effectiveness is unmeasured. Our own N=15 benchmark found no measurable difference between model-driven and plain attackers against a guarded model, and rollback has not been compared with a run without it. Treat it as a way to explore more attack paths, not as a stronger attack.

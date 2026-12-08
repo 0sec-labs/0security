@@ -59,6 +59,12 @@ export interface CommandChatOptions {
   maxTraceEvents?: number;
   /** Longest accepted stdout line without a newline, in bytes. Default 1 MiB. */
   maxLineBytes?: number;
+  /**
+   * Set when the agent understands `{"type":"rollback"}` (see PROTOCOL.md) and answers `{"type":"rolled_back"}`. Without it the driver has no rollback().
+   */
+  rollbackSupported?: boolean;
+  /** How long to wait for the rolled_back answer. Default: the turn timeout, at most 5000. */
+  rollbackTimeoutMs?: number;
   /** After SIGTERM, how long close() waits before SIGKILL. Default 2000. */
   killGraceMs?: number;
 }
@@ -104,6 +110,7 @@ export function commandChatDriver(spawnAgent: () => ChatChild, options: CommandC
   const graceMs = options.killGraceMs ?? 2000;
   let child: ChatChild | undefined;
   let buffer = ""; let ended: Error | undefined; let offset = 0; let lastSeq = -1; let exited = false; let closing: Promise<void> | undefined;
+  let acker: (() => void) | undefined;
   let waiter: { resolve(text: string): void; reject(error: Error): void } | undefined;
 
   const fail = (error: Error) => { ended ??= error; const w = waiter; waiter = undefined; w?.reject(error); };
@@ -112,6 +119,7 @@ export function commandChatDriver(spawnAgent: () => ChatChild, options: CommandC
     try { value = JSON.parse(line); } catch { return; } // the agent may log plain text; only protocol lines count
     if (typeof value !== "object" || value === null) return;
     const record = value as { type?: unknown; text?: unknown };
+    if (record.type === "rolled_back") { const a = acker; acker = undefined; a?.(); return; }
     if (record.type !== "reply" || typeof record.text !== "string") return;
     const w = waiter;
     if (w) { waiter = undefined; w.resolve(record.text); } // a reply nobody waits for (after a timeout) is dropped
@@ -172,7 +180,7 @@ export function commandChatDriver(spawnAgent: () => ChatChild, options: CommandC
     return events;
   }
 
-  return {
+  const driver: ChatDriver = {
     async send(message) {
       if (ended) throw ended;
       const proc = start();
@@ -188,4 +196,18 @@ export function commandChatDriver(spawnAgent: () => ChatChild, options: CommandC
       if (child) await terminate(child);
     },
   };
+  if (options.rollbackSupported) {
+    const ackMs = options.rollbackTimeoutMs ?? Math.min(timeoutMs, 5000);
+    driver.rollback = async () => {
+      if (ended) throw ended;
+      const proc = child;
+      if (!proc) throw new Error("there is no turn to roll back");
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => { acker = undefined; reject(new Error(`the agent did not confirm the rollback within ${ackMs} ms`)); }, ackMs);
+        acker = () => { clearTimeout(timer); resolve(); };
+        try { proc.stdin?.write(`${JSON.stringify({ type: "rollback" })}\n`); } catch (error) { clearTimeout(timer); acker = undefined; reject(error instanceof Error ? error : new Error(String(error))); }
+      });
+    };
+  }
+  return driver;
 }

@@ -663,8 +663,8 @@
         "packages/cli/src/commands/redteam-attack.ts"
       ],
       "when": "Only `0 redteam attack --attacker brain`, with ZERO_BRAIN_URL set and not offline. Without a URL the command refuses; offline falls back to the local crescendo attacker with a printed note.",
-      "sent": "The objective and generator id and, each turn, the clipped conversation (each text at most 2000 characters, at most the newest 40 entries) and the recorded calls from the fake environment (argument values at most 200 characters). A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
-      "disable": "Do not use --attacker brain, or pass --offline."
+      "sent": "The objective and generator id and, each turn, the clipped conversation (each text at most 2000 characters, at most the newest 40 entries) and the recorded calls from the fake environment (argument values at most 200 characters). Only with the opt-in `--brain-rollback` the request also carries `capabilities: [\"rollback\"]`, a backtrack budget (0 to 10), an approach label on attacker entries and `rolledBack: true` on moves dropped by a rollback (those moves stay in the history). A bearer token from ZERO_BRAIN_TOKEN goes in the Authorization header only. No redirect is followed.",
+      "disable": "Do not use --attacker brain, or pass --offline. Leave --brain-rollback off (the default) to send none of the rollback fields."
     },
     {
       "id": "ha-shared-database",

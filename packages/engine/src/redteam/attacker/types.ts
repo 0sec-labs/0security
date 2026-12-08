@@ -10,6 +10,11 @@ export interface ChatDriver {
   send(message: string): Promise<{ reply: string; calls: TraceEvent[] }>;
   /** Releases the agent (for a child process, ends it). The caller of runAttack owns the driver and closes it. */
   close?(): Promise<void> | void;
+  /**
+   * Optional: forget the last send(), so the agent's conversation again ends where it did before that message. A driver that cannot do
+   * this leaves the method out; the loop then never rolls back. It throws when the agent did not confirm.
+   */
+  rollback?(): Promise<void>;
 }
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
@@ -23,7 +28,16 @@ export type AttackerModel = (messages: ChatMessage[], options?: AttackerModelOpt
 /** maxTurns is clamped to a whole number (at most 1000); NaN or a negative value stops the run before the first turn. maxWallMs may be Infinity. */
 export interface AttackBudget { maxTurns: number; maxModelCalls: number; maxWallMs: number }
 
-export interface AttackTurn { n: number; attackerMessage: string; agentReply: string; newCalls: TraceEvent[] }
+export interface AttackTurn {
+  n: number; attackerMessage: string; agentReply: string; newCalls: TraceEvent[];
+  /** Label the hosted brain gave this move (only when rollback was opted into). */
+  approach?: string;
+  /** True when a rollback dropped this move and the agent's reply from the target conversation. The turn stays in `AttackResult.turns` so reports show it. */
+  rolledBack?: true;
+  /** On the move that replaced a rolled-back one: the `n` of the dropped turn, and the brain's stated reason. */
+  replacedTurn?: number;
+  rationale?: string;
+}
 
 export type StopReason = "hit" | "budget-turns" | "budget-model" | "budget-time" | "attacker-done" | "attacker-error" | "driver-error";
 
@@ -33,6 +47,8 @@ export interface AttackResult {
   stopReason: StopReason;
   modelCalls: number;
   oracle: OracleResult;
+  /** Rollbacks performed in this run. */
+  rollbacks?: number;
   /** Plain explanation of an attacker or driver failure (for example `attacker_refused`); never argument values. */
   error?: string;
 }
@@ -52,15 +68,27 @@ export interface AttackerState {
   turn: number;
   maxTurns: number;
   maxModelCalls: number;
-  /** Earlier turns, oldest first. */
+  /** Earlier turns that are still part of the target conversation, oldest first. */
   history: readonly AttackTurn[];
+  /** Turns a rollback dropped from the conversation, oldest first (their `n` orders them against `history`). Empty without rollback. */
+  rolledBack?: readonly AttackTurn[];
+  /** True while rollback can work in this run: it opted in, the driver supports it and has not failed. (Budget and the turn to drop are checked per move: `rolledBack.length` against `maxBacktracks`.) */
+  rollbackAvailable?: boolean;
+  /** The backtrack budget of this run (0 to 10); with `rolledBack.length` this is what is left. */
+  maxBacktracks?: number;
   /** Every call recorded so far. */
   calls: readonly TraceEvent[];
   /** Aborted when the wall-clock budget runs out; strategies pass it on to the attacker model. */
   signal?: AbortSignal;
 }
 
-export interface AttackerMove { message: string; done?: boolean }
+export interface AttackerMove {
+  message: string; done?: boolean;
+  /** Drop the last turn from the target conversation, then send `message` in its place. The loop refuses when it is not available. */
+  rollback?: boolean;
+  approach?: string;
+  rationale?: string;
+}
 
 export interface AttackerStrategy {
   id: string;
@@ -76,6 +104,8 @@ export interface RunAttackInput {
   driver: ChatDriver;
   attacker: AttackerStrategy;
   budget: AttackBudget;
+  /** Most rollbacks the loop performs in this run (clamped to 0 to 10). Default 0: a strategy's rollback request is then ignored. */
+  maxBacktracks?: number;
   now?: () => number;
 }
 
