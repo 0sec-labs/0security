@@ -63,7 +63,7 @@ import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRoute
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
-import { AZURE_ENTRA_PLACEHOLDER, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
@@ -429,8 +429,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     if (route?.auth?.kind === "codex" && route.auth.state.inflightRefresh) throw new Error("Wait for connection refresh to finish before starting the host worker.");
     const identity = this.connectionIdentity();
     if (!route || !identity) throw new Error("The selected runtime has no captured connection identity.");
+    const entraSource = route.zeroProvider === "azure" && azureEntraEnabled(this.env)
+      ? new Set(["AZURE_AUTHORITY_HOST", "AZURE_CLIENT_ID", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_TENANT_ID", "IDENTITY_ENDPOINT", "IDENTITY_HEADER"])
+      : undefined;
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
-      entry[1] !== undefined && /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|CLINE|TOGETHER|GMI|COPILOT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|GEMINI_|COPILOT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|SUPPRESS_PROVIDER_STARTUP_LOG$|CODEX_AUTH_JSON_PATH$))/.test(entry[0])));
+      entry[1] !== undefined && (entraSource?.has(entry[0]) || /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|CLINE|TOGETHER|GMI|COPILOT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|GEMINI_|COPILOT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|SUPPRESS_PROVIDER_STARTUP_LOG$|CODEX_AUTH_JSON_PATH$))/.test(entry[0]))));
     const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...(this.config.cyberAccessProgram !== undefined ? { cyberAccessProgram: this.config.cyberAccessProgram } : {}), ...this.modelSelection() };
     const { inflightRefresh: _refresh, ...codexAuthState } = route.auth?.kind === "codex" ? route.auth.state : ({} as Partial<ChatGptCodexAuthState>);
     return structuredClone({

@@ -105,6 +105,34 @@ function reviewResponse(text: string): Response {
 }
 
 describe("durable server-owned bounded source review", () => {
+  it("rehydrates the selected Azure Entra managed identity before settling the review", async () => {
+    const identityEndpoint = "http://127.0.0.1:52001/token";
+    const runtime = createNativeApiRuntime({ type: "api", provider: "azure", model: "gpt-5.6-sol", timeout: 1000,
+      env: { AZURE_OPENAI_AUTH: "entra", AZURE_OPENAI_BASE_URL: "https://fixture.openai.azure.com/openai/v1",
+        AZURE_OPENAI_WIRE_API: "responses", IDENTITY_ENDPOINT: identityEndpoint, IDENTITY_HEADER: "captured-identity",
+        AZURE_FEDERATED_TOKEN_FILE: "", ZERO_LLM_FALLBACK: "" } });
+    const { managed, request, fetch } = fixture({ runtime });
+    const host = jobHost();
+    fetch.mockImplementation(async (url, init) => {
+      const headers = new Headers(init?.headers);
+      if (String(url).startsWith(identityEndpoint + "?")) {
+        expect(headers.get("x-identity-header")).toBe("captured-identity");
+        return Response.json({ access_token: "fixture-entra-token", expires_in: 3600 });
+      }
+      expect(String(url)).toBe("https://fixture.openai.azure.com/openai/v1/responses");
+      expect(headers.get("authorization")).toBe("Bearer fixture-entra-token");
+      expect(headers.has("api-key")).toBe(false);
+      expect(JSON.parse(String(init?.body)).max_output_tokens).toBe(4096);
+      return reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] }));
+    });
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({
+      state: "complete", opened: 1, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) },
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("reserves before inference, preserves the exact account, and settles report and coverage once", async () => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();
