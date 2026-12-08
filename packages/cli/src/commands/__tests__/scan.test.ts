@@ -110,6 +110,26 @@ describe("bounded committed-source scan", () => {
     expect(retainedScanSnapshot(immediate.threadId, dbPath)).toMatchObject({ sourceReview: immediate.sourceReview, estimatedCostUsd: 0.02 });
   });
 
+  it("retains custom-rule provenance for a bounded Pi finding", async () => {
+    const { dir, dbPath } = committed();
+    const rules = join(folder(), "rules.yml");
+    writeFileSync(rules, "rules: []\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.prePass = async () => ({ tools: ["semgrep"], total: 1, leads: [{
+      ruleId: "operator-rule", tool: "semgrep", title: "fixture", description: "fixture",
+      severity: "low", category: "code-injection", path: "app.js", startLine: 1, ruleSource: "custom", cwe: [], fingerprint: "fixture",
+    }] });
+    f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [storedFinding as never], reviewed: ["app.js"], costUsd: 0.02 }));
+    await runScan(dir, options({ dbPath, scanner: ["semgrep"], rules: [rules] }), f.deps);
+    const report = JSON.parse(String(f.out[0]));
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+      leads: [{ path: "app.js", line: 1, rule: "operator-rule" }],
+    }));
+    expect(report.findings[0]).toMatchObject({ ruleSource: "custom", description: expect.stringContaining("operator-rule") });
+    expect(retainedScanSnapshot(report.threadId, dbPath).findings[0]).toMatchObject({ ruleSource: "custom" });
+  });
+
   it.each([
     { engineUrl: "https://engine.example", engineTokenEnv: "FIXTURE_ENGINE_TOKEN" },
     { computer: "fixture-engine", computersConfig: "/fixture/computers.json" },
@@ -362,7 +382,9 @@ describe("bounded committed-source scan", () => {
       for (const file of reviewed) seen.add(file);
       return { findings: [], reviewed, costUsd: 0.01 };
     });
-    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", scanner: ["foxguard"], prepass: "off",
+    const rules = join(folder(), "rules.yml");
+    writeFileSync(rules, "rules: []\n");
+    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", scanner: ["semgrep"], rules: [rules],
       ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
@@ -372,7 +394,8 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
     const inferenceCount = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
-    await runScan(dir, options({ ...config, scanner: ["gitleaks"], resume: report.coverage.scanId }), f.deps);
+    writeFileSync(rules, "rules: [] # modified\n");
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(inferenceCount);
     expect(f.client.request).not.toHaveBeenCalled();

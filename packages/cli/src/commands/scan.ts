@@ -1035,6 +1035,10 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
     let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
+    if (pinnedBatch && options.rules?.length
+      && batched?.scan.attachedSelectionKey !== pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource))) {
+      throw new UsageError("The custom rules changed during scan preparation. Retry with the original rule files.");
+    }
     if (prePass) extras.prepassTools = prePass.tools;
     const customLeads = prePass?.leads.filter(lead => lead.ruleSource === "custom");
     if (prePass && scope) {

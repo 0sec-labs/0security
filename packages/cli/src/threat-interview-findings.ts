@@ -109,7 +109,7 @@ export function latestScanFindings(folder: string, options: DatabaseOptions): Sc
     let ledger: CoverageLedger | undefined;
     try {
       db = new osecDB(dbPath);
-      const labels = new Set([basename(real) || real, basename(folder) || folder, `source:${real}`, `source:${resolve(folder)}`]);
+      const labels = new Set([basename(real) || real, basename(folder) || folder, `source:${basename(real)}`, `source:${basename(folder)}`, `source:${real}`, `source:${resolve(folder)}`]);
       for (const row of [...labels].flatMap(label => db!.listScansByTarget(label, { limit: 1000 }))) {
         if (!row.summary || !row.completedAt) continue;
         let summary;

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { readWorkbenchPrDiff, readWorkbenchSource, workbenchSourceRevision } from "../workbench-pinned-source.js";
+import { ruleFileDigests, tagCustomFindings } from "../scan-rules.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import type { Batch } from "@0/engine";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
@@ -25,7 +26,8 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
     || options.coverageRounds !== undefined || options.retries !== undefined
-    || ((options.computer || options.engineUrl) && options.scanner?.length) || options.rules?.length
+    || ((options.computer || options.engineUrl) && (options.scanner?.length || options.rules?.length))
+    || (options.rules?.length && !ruleFileDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
@@ -40,7 +42,7 @@ export async function localPinnedBatchBase(folder: string, options: ScanOptions,
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false): string | undefined {
   const scannerSettings = options.scanner?.length ? {
-    scanners: parseScannerList(options.scanner), prepass: options.prepass !== "off",
+    scanners: parseScannerList(options.scanner), rules: options.rules?.length ? ruleFileDigests(options.rules) : undefined, prepass: options.prepass !== "off",
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
   if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime) return;
@@ -122,7 +124,7 @@ export async function runPinnedSourceBatch(input: {
   if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > reserved.budgetShareUsd) return pending();
 
   const reviewed = !interrupted && !result.error && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
-  const findings = reviewed ? result.findings : [];
+  const findings = reviewed ? tagCustomFindings(result.findings, input.prePass?.leads.filter(lead => lead.ruleSource === "custom")) : [];
   const timedOut = result.timedOut === true && Date.now() >= input.deadline;
   const batchTimedOut = result.timedOut === true && !timedOut;
   const failed = !reviewed && !interrupted && !result.budgetExhausted && !result.timedOut;

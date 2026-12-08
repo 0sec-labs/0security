@@ -2,7 +2,8 @@
  * Rules the operator names with `0 scan --rules`. They are passed to the pattern scanners as given and are never found by
  * looking inside the scanned folder: a change under review could otherwise delete the rule that catches its own bug.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseScannerList, scannerById, scannerTakesRules, type ImportedFinding } from "@0/engine/shared";
 import type { Finding } from "@0/engine/shared";
@@ -19,6 +20,15 @@ export function resolveRulePaths(values: readonly string[] | undefined): string[
     if (!out.includes(real)) out.push(real);
   }
   return out;
+}
+
+/** Bind durable review receipts to operator rule files. Directory packs keep their existing scan path. */
+export function ruleFileDigests(values: readonly string[] | undefined): Array<[string, string]> | undefined {
+  try {
+    const paths = resolveRulePaths(values);
+    if (paths.some(path => !statSync(path).isFile())) return;
+    return paths.map(path => [path, createHash("sha256").update(readFileSync(path)).digest("hex")]);
+  } catch { return undefined; }
 }
 
 /** Throws unless a scanner that reads these rules is selected, and the pre-pass is on. */
@@ -41,6 +51,8 @@ export function tagCustomFindings<T extends Finding>(findings: readonly T[], lea
     const hit = leads.find(lead => sameRule(lead.ruleId, finding.templateId)
       || (where && lead.path === where.path && lead.startLine !== undefined && where.startLine >= lead.startLine - GAP && where.startLine <= (lead.endLine ?? lead.startLine) + GAP));
     if (!hit) return finding;
-    return { ...finding, ruleSource: "custom" as const, description: `${finding.description}\n\nFlagged by your rule ${hit.ruleId} (from --rules).` };
+    const note = `Flagged by your rule ${hit.ruleId} (from --rules).`;
+    if (finding.ruleSource === "custom" && finding.description.endsWith(note)) return finding;
+    return { ...finding, ruleSource: "custom" as const, description: `${finding.description}\n\n${note}` };
   });
 }

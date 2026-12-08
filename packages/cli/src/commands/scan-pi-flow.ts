@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { osecDB } from "@0/engine/storage";
 import { consoleExecutionProfile } from "../console-execution.js";
+import { tagCustomFindings } from "../scan-rules.js";
 import { matcherFlags } from "../inventory-options.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { trapInterrupts } from "../scan-interrupt.js";
@@ -37,7 +38,6 @@ export async function tryPiSourceReview(input: {
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
-    || options.rules?.length
     || options.coverageRounds !== undefined || options.retries !== undefined
     || consoleExecutionProfile() !== "local") return {};
 
@@ -72,7 +72,7 @@ export async function tryPiSourceReview(input: {
   if (!result) return { prePass };
 
   const threadId = randomUUID();
-  const findings = stopped ? [] : result.findings;
+  const findings = stopped ? [] : tagCustomFindings(result.findings, prePass?.result?.leads.filter(lead => lead.ruleSource === "custom"));
   const reviewed = stopped ? [] : result.reviewed;
   const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
   const completedAt = deps.now().toISOString();
@@ -96,7 +96,7 @@ export async function tryPiSourceReview(input: {
     db.transaction(() => {
       db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
       for (const finding of findings) db.saveFinding(threadId, finding);
-      db.completeScan(threadId, { source: "pi-committed-review", folder: resolved.roots.at(-1) ?? resolved.folder, originalReport: { ...report, findings: [] } });
+      db.completeScan(threadId, { source: "pi-committed-review", folder: resolved.roots.at(-1) ?? resolved.folder, customFindingIds: findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [] } });
     });
   } finally { db.close(); }
   return { review: { outcome, merged, report }, prePass };

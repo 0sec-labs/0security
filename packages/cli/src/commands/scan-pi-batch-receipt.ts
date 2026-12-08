@@ -14,7 +14,7 @@ export function settlePinnedBatchReport(
       if (db.getScan(receipt.runId)) return;
       db.createScan({ target: report.target, depth: "default", format: "json", runtime: "api" }, receipt.runId);
       for (const finding of report.findings) db.saveFinding(receipt.runId, finding);
-      db.completeScan(receipt.runId, { source: "pi-committed-batch", folder: canonicalFolder, receipt, originalReport: { ...report, findings: [] } });
+      db.completeScan(receipt.runId, { source: "pi-committed-batch", folder: canonicalFolder, receipt, customFindingIds: report.findings.filter(finding => finding.ruleSource === "custom").map(finding => finding.id), originalReport: { ...report, findings: [] } });
     });
   } finally { db.close(); }
   return new LedgerCoordinator(ledger).reconcilePinnedSource(receipt.leaseId);

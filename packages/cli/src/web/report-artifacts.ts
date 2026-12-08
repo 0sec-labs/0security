@@ -34,7 +34,9 @@ export function retainedScanSnapshot(scanId: string, dbPath?: string, original?:
     try { const value = JSON.parse(scan.summary ?? "{}"); if (value && typeof value === "object" && !Array.isArray(value)) retained = value; } catch { /* older summaries are not report documents */ }
     if ((retained.source === "pi-committed-review" || retained.source === "pi-committed-batch") && retained.originalReport && typeof retained.originalReport === "object") {
       const source = retained.originalReport as ScanReport;
-      return finish({ ...source, findings, summary: summary(findings, 0) });
+      const customIds = new Set(Array.isArray(retained.customFindingIds) ? retained.customFindingIds : []);
+      const retainedFindings = findings.map(finding => customIds.has(finding.id) ? { ...finding, ruleSource: "custom" as const } : finding);
+      return finish({ ...source, findings: retainedFindings, summary: summary(retainedFindings, 0) });
     }
     if (ciReportProvenance(scan.summary) && retained.originalReport && typeof retained.originalReport === "object") {
       const source = retained.originalReport as ScanReport;
