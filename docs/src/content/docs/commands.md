@@ -163,6 +163,8 @@ Eligible local, single-pass scans of small clean Git checkouts send a bounded sn
 
 Console-backed scans appear in `0security threads` and in the web app. They use the running console or the engine named by `--engine-url` or `--computer`. When a scan needs a console and none is running, it starts a headless console and stops it afterwards.
 
+An attached single-pass scan can also use bounded Pi review when the selected engine supports it and can access the checkout at the configured path. The engine selects and pins its own clean checkout and stores the report and usage there. If the start response is lost, the CLI checks the original session. Use its session ID to investigate an unresolved run before retrying. Remote batches, isolated worker profiles, and custom-policy scans still use the console workflow.
+
 Exit codes:
 
 - 0: done
