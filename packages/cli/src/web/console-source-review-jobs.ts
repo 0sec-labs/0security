@@ -1,0 +1,190 @@
+import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
+import { z } from "zod";
+import { runPiSourceScan } from "../commands/scan-pi-source.js";
+import { emptyStoredReport, toScanReport } from "../scan-report.js";
+import { prepareConsoleSourceReview, validateSourceReviewInput } from "./console-source-review.js";
+import { ConsoleGatewayError, type GatewayHost, type ManagedSession } from "./console-gateway-types.js";
+
+const version = z.object({ version: z.literal(1) }).strict();
+const terminalSchema = z.object({
+  usage: z.object({ inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), costUsd: z.number().nonnegative() }),
+  cancelled: z.boolean(), timedOut: z.boolean(), budgetExhausted: z.boolean(), error: z.string().optional(),
+});
+type Terminal = z.infer<typeof terminalSchema>;
+
+export type SourceReviewJob =
+  | { version: 1; state: "ineligible"; sessionId: string }
+  | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; files: number; opened: number }
+    & { cancelled?: boolean })
+  | ({ version: 1; state: "complete"; sessionId: string; head: string; files: number; opened: number; reportId: string } & Terminal);
+
+function readTerminal(dbPath: string | undefined, reportId: string): Terminal | undefined {
+  const db = new osecDB(dbPath);
+  try {
+    const summary = db.getScan(reportId)?.summary;
+    if (typeof summary !== "string") return undefined;
+    const parsed = terminalSchema.safeParse(JSON.parse(summary)?.sourceReviewTerminal);
+    return parsed.success ? parsed.data : undefined;
+  } catch { return undefined; }
+  finally { db.close(); }
+}
+
+export function hasAcceptedConsoleSourceReview(managed: ManagedSession, dbPath?: string): boolean {
+  if (managed.sourceReviewAbort) return true;
+  if (managed.costCeilingUsd === undefined && !managed.savedId) return false;
+  const ledger = new CoverageLedger(dbPath);
+  try { return ledger.getScan(attachedPinnedSourceScanId(managed.savedId ?? managed.id))?.executionMode === "pinned-source"; }
+  finally { ledger.close(); }
+}
+
+function jobStatus(managed: ManagedSession, dbPath?: string,
+  expected?: ReturnType<typeof validateSourceReviewInput>): SourceReviewJob | undefined {
+  const sessionId = managed.id;
+  const scanId = attachedPinnedSourceScanId(managed.savedId ?? sessionId);
+  const ledger = new CoverageLedger(dbPath);
+  try {
+    let scan = ledger.getScan(scanId);
+    if (!scan?.gitHead || scan.executionMode !== "pinned-source") return undefined;
+    const active = ledger.activeLeases(scanId)[0];
+    if (active?.pinnedRunId) {
+      new LedgerCoordinator(ledger).reconcilePinnedSource(active.leaseId);
+      scan = ledger.getScan(scanId)!;
+    }
+    const units = ledger.units(scanId);
+    if (expected?.head && (expected.head !== scan.gitHead || expected.paths!.length !== units.length
+      || units.some(unit => !expected.paths!.includes(unit.path)))) {
+      throw new ConsoleGatewayError("This session already accepted a different committed source selection.", 409);
+    }
+    const base = { version: 1 as const, sessionId, head: scan.gitHead!, files: units.length,
+      opened: units.filter(unit => unit.status === "reviewed").length };
+    const reportId = scan.threadIds[0];
+    const terminal = reportId ? readTerminal(dbPath, reportId) : undefined;
+    if (reportId && terminal) return { ...base, state: "complete", reportId, ...terminal };
+    return { ...base, state: managed.sourceReviewAbort ? "running" : "unresolved",
+      ...(scan.status === "interrupted" || managed.sourceReviewAbort?.signal.aborted ? { cancelled: true } : {}) };
+  } finally { ledger.close(); }
+}
+
+type Prepared = Awaited<ReturnType<typeof prepareConsoleSourceReview>>;
+class NoReviewReservation extends Error {}
+
+function reserve(dbPath: string | undefined, id: string, prepared: Prepared): PinnedSourceClaim | null {
+  const ledger = new CoverageLedger(dbPath);
+  try {
+    return ledger.transaction(() => {
+      if (ledger.getScan(attachedPinnedSourceScanId(id))) return null;
+      const files = prepared.source.files;
+      const scan = ledger.createScan({ attachedSessionId: id, folder: prepared.workspacePath, label: "Committed source review",
+        gitHead: prepared.source.head, batchSize: files.length, budgetUsd: prepared.budget, executionMode: "pinned-source" },
+      files.map(file => ({ id: file.path, kind: "other", path: file.path, batch: 0 })));
+      const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: prepared.budget }).claimPinnedSource({
+        scanId: scan.id, gitHead: prepared.source.head, batch: 0, unitIds: files.map(file => file.path),
+        minBudgetUsd: prepared.receipt.maximumCostUsd, maxBudgetUsd: prepared.budget, requirePinnedMode: true,
+      });
+      if (!claim) throw new NoReviewReservation();
+      return claim;
+    });
+  } finally { ledger.close(); }
+}
+
+async function execute(host: GatewayHost, managed: ManagedSession, prepared: Prepared, claim: PinnedSourceClaim, signal: AbortSignal): Promise<void> {
+  const dbPath = host.options.dbPath;
+  const id = attachedPinnedSourceScanId(managed.savedId ?? managed.id);
+  const startedAt = host.now().toISOString();
+  const ledger = new CoverageLedger(dbPath);
+  try {
+    const result = await runPiSourceScan({ source: prepared.source, model: prepared.receipt.model, provider: "openai",
+      budget: claim.budgetShareUsd, timeoutMs: 120_000, signal,
+      beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling <= prepared.receipt.maximumCostUsd,
+    }, prepared.run);
+    const cost = result?.costUsd;
+    if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > claim.budgetShareUsd) {
+      if (signal.aborted) ledger.setStatus(id, "interrupted");
+      return; // The reservation remains held. No outcome can authorize another request.
+    }
+    const cancelled = signal.aborted;
+    const files = prepared.source.files.map(file => file.path);
+    const covered = !cancelled && !result.error && cost > 0 && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
+    const findings = covered ? result.findings : [];
+    const completedAt = host.now().toISOString();
+    const terminal: Terminal = { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: cost },
+      cancelled, timedOut: result.timedOut === true, budgetExhausted: result.budgetExhausted === true,
+      ...(result.error ? { error: result.error } : {}) };
+    const receipt: PinnedSourceReceipt = { runId: claim.runId, leaseId: claim.leaseId, scanId: id, batch: 0,
+      gitHead: prepared.source.head, unitIds: files, costUsd: cost, reviewed: covered,
+      ...(!covered ? { failureCause: cancelled ? "cancelled" : terminal.timedOut ? "timeout" : terminal.budgetExhausted ? "budget" : "incomplete" } : {}),
+    };
+    const target = `source:${prepared.workspacePath}`;
+    const report = toScanReport({ target, threadId: claim.runId, startedAt, completedAt,
+      budgetUsd: claim.budgetShareUsd, costUsd: cost, tokens: result.tokens,
+      failed: !covered && !cancelled && !terminal.timedOut && !terminal.budgetExhausted,
+      interrupted: cancelled, timedOut: terminal.timedOut, budgetExhausted: terminal.budgetExhausted,
+      ...(terminal.error ? { error: terminal.error } : {}),
+      sourceReview: { runner: "pi", head: prepared.source.head, files: files.length, reviewed: covered ? files.length : 0 },
+      fileCoverage: { inScope: files.length, opened: covered ? files.length : 0, unopened: covered ? [] : files,
+        unopenedCount: covered ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
+    }, { ...emptyStoredReport(startedAt), findings });
+    const db = new osecDB(dbPath);
+    try {
+      db.transaction(() => {
+        db.createScan({ target, depth: "default", format: "json", runtime: "api" }, claim.runId);
+        for (const finding of findings) db.saveFinding(claim.runId, finding);
+        db.completeScan(claim.runId, { source: "pi-committed-batch", receipt, sourceReviewTerminal: terminal,
+          originalReport: { ...report, findings: [] } });
+      });
+    } finally { db.close(); }
+    new LedgerCoordinator(ledger).reconcilePinnedSource(claim.leaseId);
+    managed.usage = { inputTokens: result.inputTokens ?? 0, outputTokens: result.outputTokens ?? 0, costUsd: cost,
+      costUnavailable: false, costKind: "estimated" };
+  } finally { ledger.close(); }
+}
+
+export async function startConsoleSourceReview(host: GatewayHost, managed: ManagedSession, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {
+  const request = validateSourceReviewInput(input);
+  const existing = jobStatus(managed, host.options.dbPath, request);
+  if (existing) return existing;
+
+  let prepared: Prepared;
+  try { prepared = await prepareConsoleSourceReview(managed, input, { homeDir: host.options.homeDir, signal }); }
+  catch (error) {
+    const raced = jobStatus(managed, host.options.dbPath, request);
+    if (raced) return raced;
+    if (error instanceof ConsoleGatewayError && error.statusCode === 409) return { version: 1, state: "ineligible", sessionId: managed.id };
+    throw error;
+  }
+  const ineligible = { version: 1 as const, state: "ineligible" as const, sessionId: managed.id };
+  if (!prepared.ready() || signal?.aborted) return jobStatus(managed, host.options.dbPath, request) ?? ineligible;
+
+  let claim: PinnedSourceClaim | null;
+  try { claim = reserve(host.options.dbPath, managed.savedId ?? managed.id, prepared); }
+  catch (error) { if (error instanceof NoReviewReservation) return ineligible; throw error; }
+  if (!claim) return jobStatus(managed, host.options.dbPath, request)!;
+  const abort = new AbortController();
+  managed.sourceReviewAbort = abort;
+  managed.abort = abort;
+  managed.status = "working";
+  managed.turn = Promise.resolve().then(() => execute(host, managed, prepared, claim, abort.signal)).catch(() => {
+    // Recorded job and ledger ownership are the recovery boundary even on an unknown failure.
+  }).finally(() => {
+    managed.turn = null;
+    managed.abort = null;
+    managed.sourceReviewAbort = undefined;
+    if (managed.status !== "closed") managed.status = "ready";
+    host.emitSession(managed);
+    host.save(managed);
+  });
+  host.emitSession(managed);
+  return { version: 1, state: "running", sessionId: managed.id,
+    head: prepared.receipt.head, files: prepared.receipt.files, opened: 0 };
+}
+
+export function consoleSourceReviewStatus(host: GatewayHost, managed: ManagedSession, input: unknown, cancel = false): SourceReviewJob {
+  if (!version.safeParse(input).success) throw new ConsoleGatewayError("Invalid bounded source review request.", 400);
+  const status = jobStatus(managed, host.options.dbPath);
+  if (!status) throw new ConsoleGatewayError("No bounded source review has been accepted.", 404);
+  if (cancel && status.state === "running") {
+    managed.sourceReviewAbort?.abort();
+    return { ...status, cancelled: true };
+  }
+  return status;
+}

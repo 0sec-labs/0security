@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Version of 0's frontend/engine HTTP and event contract, independent of model APIs. */
 export const BACKEND_PROTOCOL_VERSION = 1 as const;
 export const BACKEND_CAPABILITIES = [
-  "sessions", "workflows", "workflow-engine", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "process-controls", "operator-services", "learning",
+  "sessions", "workflows", "workflow-engine", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "process-controls", "operator-services", "learning", "source-review-v1",
 ] as const;
 export type BackendCapability = typeof BACKEND_CAPABILITIES[number];
 export const BackendCapabilitySchema = z.enum(BACKEND_CAPABILITIES);
@@ -122,9 +122,12 @@ export function backendCapabilitiesForApiPath(pathname: string): BackendCapabili
       if (operation === "events") add("events");
       if (["models", "providers", "connections", "accounts", "runtime"].includes(operation ?? "")) add("model-connections");
       if (["files", "directories", "paths", "workspace", "project"].includes(operation ?? "")) add("workspaces");
-      if (family === "sessions" && operation === "source-review" && parts.length === 5 && parts[4] === "preflight") {
-        add("workspaces");
-        add("model-connections");
+      if (family === "sessions" && operation === "source-review" && parts.length === 5) {
+        if (["preflight", "start", "status", "cancel"].includes(parts[4]!)) {
+          add("workspaces");
+          add("model-connections");
+        }
+        if (["start", "status", "cancel"].includes(parts[4]!)) add("source-review-v1");
       }
     } else if (family === "learning") add("learning");
     else if (["workflow-triggers", "workflow-schedules"].includes(family ?? "")) add("schedules");

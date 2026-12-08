@@ -29,7 +29,10 @@ describe("console snapshot window routes", () => {
     const source = { version: 1, head: "a".repeat(40), paths: ["review.ts"] };
     const verdict = { version: 1, head: source.head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.1 };
     const preflightSourceReview = vi.fn(async () => verdict);
-    const call = await serve({ preflightSourceReview });
+    const sourceReview = { version: 1, sessionId: "s1", state: "running" };
+    const startSourceReview = vi.fn(async () => sourceReview);
+    const sourceReviewStatus = vi.fn(() => sourceReview);
+    const call = await serve({ preflightSourceReview, startSourceReview, sourceReviewStatus });
     const path = "/api/console/sessions/s1/source-review/preflight";
     const body = JSON.stringify(source);
     const reply = await call(path, { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }, body);
@@ -37,7 +40,10 @@ describe("console snapshot window routes", () => {
     expect(JSON.parse(reply.body)).toEqual({ preflight: verdict });
     expect(preflightSourceReview).toHaveBeenCalledExactlyOnceWith("s1", source, expect.any(AbortSignal));
     expect((await call(path)).status).not.toBe(200);
-    expect((await call("/api/console/sessions/s1/source-review/start", { "content-type": "application/json" }, body)).status).not.toBe(200);
+    expect((await call("/api/console/sessions/s1/source-review/start", { "content-type": "application/json" }, body)).status).toBe(202);
+    expect(startSourceReview).toHaveBeenCalledExactlyOnceWith("s1", source, expect.any(AbortSignal));
+    await call("/api/console/sessions/s1/source-review/cancel", { "content-type": "application/json" }, '{"version":1}');
+    expect(sourceReviewStatus).toHaveBeenCalledExactlyOnceWith("s1", { version: 1 }, true);
     expect(preflightSourceReview).toHaveBeenCalledTimes(1);
   });
 

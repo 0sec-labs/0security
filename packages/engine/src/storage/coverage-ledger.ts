@@ -9,6 +9,10 @@ import { appendUnitResults, insertRescanLink, readRescanLink, readUnitResults, U
 /** `claimed` is in-flight under a lease (reports treat it as pending); `failed` is parked after the coordinator retry cap (reports treat it as skipped). */
 export type CoverageStatus = "pending" | "claimed" | "reviewed" | "skipped" | "failed";
 
+export function attachedPinnedSourceScanId(sessionId: string): string {
+  return `attached-source-${sessionId}`;
+}
+
 export interface LedgerScan {
   id: string;
   folder: string;
@@ -164,14 +168,18 @@ export class CoverageLedger {
     if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
   }
 
-  createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source" }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
-    const id = `scan-${randomBytes(4).toString("hex")}`;
+  createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source"; attachedSessionId?: string }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
+    if (input.attachedSessionId !== undefined
+      && (input.executionMode !== "pinned-source" || !/^[A-Za-z0-9_-]{1,128}$/.test(input.attachedSessionId))) {
+      throw new Error("Invalid attached pinned source scan.");
+    }
+    const id = input.attachedSessionId === undefined ? `scan-${randomBytes(4).toString("hex")}` : attachedPinnedSourceScanId(input.attachedSessionId);
     const stamp = now.toISOString();
-    this.#db.transaction(() => {
+    this.transaction(() => {
       this.#db.prepare("INSERT INTO coverage_scans(id,folder,label,gitHead,batchSize,budgetUsd,spentUsd,createdAt,updatedAt,executionMode) VALUES(?,?,?,?,?,?,0,?,?,?)").run(id, input.folder, input.label, input.gitHead ?? null, input.batchSize, input.budgetUsd, stamp, stamp, input.executionMode ?? null);
       const insert = this.#db.prepare("INSERT OR IGNORE INTO coverage_units(scanId,unitId,kind,path,startLine,name,files,batch,status,updatedAt) VALUES(?,?,?,?,?,?,?,?,'pending',?)");
       for (const unit of units) insert.run(id, unit.id, unit.kind, unit.path, unit.startLine ?? null, unit.name ?? null, unit.files ? JSON.stringify(unit.files) : null, unit.batch, stamp);
-    })();
+    });
     return this.getScan(id)!;
   }
 

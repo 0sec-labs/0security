@@ -72,7 +72,7 @@ export { workflowRestorePolicy, type WorkflowRestoreSuggestion, SecurityWorkflow
 export { WorkflowTriggerStore, nextWorkflowTriggerFire, TRIGGER_INTERVAL_MS, type WorkflowTrigger, type WorkflowTriggerCadence } from "./workflow-triggers.js";
 export * from "./learning.js";
 export type { NewUnitResult, RescanLink, UnitOutcome, UnitResult } from "./unit-results.js";
-export { CoverageLedger, coverageSentence, summarizeCoverage, type CoverageStatus, type CoverageSummary, type LedgerScan, type LedgerUnit, type NewLedgerUnit } from "./coverage-ledger.js";
+export { CoverageLedger, attachedPinnedSourceScanId, coverageSentence, summarizeCoverage, type CoverageStatus, type CoverageSummary, type LedgerScan, type LedgerUnit, type NewLedgerUnit } from "./coverage-ledger.js";
 export {
   DEFAULT_BATCH_TIMEOUT_SECONDS,
   LEASE_EXPIRED_REASON,

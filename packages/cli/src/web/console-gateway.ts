@@ -22,6 +22,7 @@ import { applyPendingConfiguration, configure, reloadConnection } from "./consol
 import { approveModeDecisions, canApproveModeDecision, decisionCallbacks, denyDecisions, requestDecision, resolveDecision } from "./console-gateway-decisions.js";
 import { exportWorker, nativeSavedMessages, privateTranscript, resume, save, search } from "./console-gateway-saved.js";
 import { preflightConsoleSourceReview, type SourceReviewPreflight } from "./console-source-review.js";
+import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview, type SourceReviewJob } from "./console-source-review-jobs.js";
 import { ensureSession, skillAuthoring, subscribeBus, workflowAuthoring } from "./console-gateway-session.js";
 import { autoTitle, cancelTurn, chargeAuxiliary, clearCancellation, consoleTurnOutcome, forceStop, generateTitle, regenerateTitle, saveTurnStart, startTurn, syncSessionRuntime } from "./console-gateway-turns.js";
 import { drainWorkflowRequest, processIdleWork, workflowCallbacks, workflowRequestView } from "./console-gateway-workflows.js";
@@ -231,6 +232,9 @@ export class ConsoleGateway {
   async send(id: string, value: unknown, author?: ConsoleMessageAuthor, options?: { automated?: boolean }): Promise<DesktopConsoleSession & { queuedMessageId?: string }> {
     const managed = this.#requireOpen(id);
     if (managed.forceStopBlocked) throw new ConsoleGatewayError(managed.forceStopBlocked, 409);
+    if (hasAcceptedConsoleSourceReview(managed, this.#options.dbPath)) {
+      throw new ConsoleGatewayError("This session is reserved for its accepted bounded source review.", 409);
+    }
     if (managed.workflowDraining) throw new ConsoleGatewayError("Wait for the queued automation launch and decisions to finish.", 409);
     const input = messageInput(value);
     const attribution = author === undefined ? undefined : serverAuthorSchema.parse(author);
@@ -289,10 +293,14 @@ export class ConsoleGateway {
   }
   async cancel(id: string): Promise<DesktopConsoleSession> {
     const managed = this.#requireOpen(id);
+    if (managed.sourceReviewAbort) { managed.sourceReviewAbort.abort(); return this.#summary(managed); }
     if (!managed.turn && !managed.initialization) throw new ConsoleGatewayError("Console thread has no active turn or initialization to cancel.", 409);
     managed.pauseQueue = true; managed.pauseReason = "stopped"; this.#cancelTurn(managed); return this.#summary(managed);
   }
-  forceStop(id: string): Promise<DesktopConsoleSession> { return forceStop(this.#host, id); }
+  async forceStop(id: string): Promise<DesktopConsoleSession> {
+    if (this.#requireOpen(id).sourceReviewAbort) throw new ConsoleGatewayError("Use cancellation for a bounded source review.", 409);
+    return forceStop(this.#host, id);
+  }
   sendQueuedNow(id: string, value: unknown): DesktopConsoleSession {
     const managed = this.#requireOpen(id);
     if (typeof value !== "string" || !value.trim()) throw new ConsoleGatewayError("Choose a queued message to send.", 409);
@@ -346,6 +354,22 @@ export class ConsoleGateway {
   async preflightSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewPreflight> {
     const managed = this.#requireOpen(id);
     return preflightConsoleSourceReview(managed, input, { homeDir: this.#options.homeDir, signal });
+  }
+
+  async startSourceReview(id: string, input: unknown, signal?: AbortSignal): Promise<SourceReviewJob> {
+    const managed = this.#requireOpen(id);
+    // Workspace configuration can acknowledge while the existing host applies it in the background.
+    // A failed folder change must never allow review of the previously selected workspace.
+    while (!managed.turn && (managed.configuration || managed.initialization)) {
+      await Promise.all([managed.configuration, managed.initialization]);
+      this.#requireOpen(id);
+    }
+    if (managed.workspaceError) throw new ConsoleGatewayError("The workspace change did not complete.", 409);
+    return startConsoleSourceReview(this.#host, managed, input, signal);
+  }
+
+  sourceReviewStatus(id: string, input: unknown, cancel = false): SourceReviewJob {
+    return consoleSourceReviewStatus(this.#host, this.#requireOpen(id), input, cancel);
   }
 
   configure(id: string, value: unknown): Promise<DesktopConsoleSession> { return configure(this.#host, id, value); }

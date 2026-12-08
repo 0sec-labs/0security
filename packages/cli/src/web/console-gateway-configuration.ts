@@ -10,6 +10,7 @@ import { applyWebConsoleRuntimeSelection, describeWebConsoleRuntime, reloadWebCo
 
 export async function configure(host: GatewayHost, id: string, value: unknown): Promise<DesktopConsoleSession> {
   const managed = host.requireOpen(id); const input = configuration(value);
+  if (managed.sourceReviewAbort) throw new ConsoleGatewayError("Wait for the bounded source review to finish.", 409);
   if (managed.analysisOnly && input.webSearchEnabled) throw new ConsoleGatewayError("Web search is unavailable in analysis-only sessions.", 400);
   if (input.workerPolicy !== undefined) {
     host.assertIdle(managed);

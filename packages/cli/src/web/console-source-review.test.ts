@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ManagedSession } from "./console-gateway-types.js";
+import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
+import { retainedScanSnapshot } from "./report-artifacts.js";
+import { consoleSourceReviewStatus, hasAcceptedConsoleSourceReview, startConsoleSourceReview } from "./console-source-review-jobs.js";
+import type { GatewayHost, ManagedSession } from "./console-gateway-types.js";
 import { preflightConsoleSourceReview } from "./console-source-review.js";
 
 vi.mock("../console-execution.js", () => ({ consoleExecutionProfile: () => "local" }));
@@ -27,7 +30,7 @@ function fixture(overrides: Partial<ManagedSession> = {}, baseUrl = "https://api
   const head = git("rev-parse", "HEAD");
   const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
     env: { OPENAI_API_KEY: "fixture-account-key", OPENAI_BASE_URL: baseUrl, OPENAI_WIRE_API: "responses", ZERO_LLM_FALLBACK: "" } });
-  const managed = { workspacePath, runtime, costCeilingUsd: 1, executionEpoch: 0, initialMessages: [],
+  const managed = { id: "attached-review", workspacePath, runtime, costCeilingUsd: 1, executionEpoch: 0, initialMessages: [],
     session: { messages: [] }, status: "ready", role: "review", execution: { backend: "local", status: "ready", workspacePath },
     pending: new Map(), queued: [], usage: { inputTokens: 0, outputTokens: 0 },
     ...overrides } as ManagedSession;
@@ -60,5 +63,90 @@ describe("server-owned bounded source review preflight", () => {
     const alternate = fixture({}, "https://proxy.example/v1");
     await expect(preflightConsoleSourceReview(alternate.managed, alternate.request)).rejects.toMatchObject({ statusCode: 409 });
     expect(alternate.fetch).not.toHaveBeenCalled();
+  });
+});
+
+function jobHost() {
+  const path = mkdtempSync(join(tmpdir(), "0-remote-source-ledger-"));
+  roots.push(path);
+  return { options: { dbPath: join(path, "engine.sqlite") }, now: () => new Date(),
+    emitSession: vi.fn(), save: vi.fn() } as unknown as GatewayHost;
+}
+
+function reviewResponse(text: string): Response {
+  const message = { type: "message", id: "message-1", role: "assistant", content: [{ type: "output_text", text }] };
+  return new Response([
+    { type: "response.output_item.added", output_index: 0, item: { ...message, content: [] } },
+    { type: "response.output_item.done", output_index: 0, item: message },
+    { type: "response.completed", response: { id: "response-1", status: "completed", output: [message],
+      usage: { input_tokens: 12, output_tokens: 5 } } },
+  ].map(event => `data: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+}
+
+describe("durable server-owned bounded source review", () => {
+  it("reserves before inference, preserves the exact account, and settles report and coverage once", async () => {
+    const { managed, head, fetch } = fixture();
+    const host = jobHost();
+    const id = attachedPinnedSourceScanId(managed.id);
+    let wasReserved = false;
+    fetch.mockImplementation(async () => {
+      const ledger = new CoverageLedger(host.options.dbPath);
+      try { wasReserved = Boolean(ledger.activeLeases(id)[0]?.pinnedRunId); }
+      finally { ledger.close(); }
+      return reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] }));
+    });
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({ state: "running", head, files: 1 });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(wasReserved).toBe(true);
+    const [url, init] = fetch.mock.lastCall!;
+    expect(String(url)).toBe("https://api.openai.com/v1/responses");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-account-key");
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ model: "gpt-6-luna", max_output_tokens: 4096 });
+    expect(body.tools ?? []).toEqual([]);
+    expect(JSON.stringify(body.input)).toContain("retentionDays");
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    expect(done).toMatchObject({ state: "complete", sessionId: managed.id, head, files: 1, opened: 1,
+      usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, files: 1, reviewed: 1 } });
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toEqual(done);
+    await expect(startConsoleSourceReview(host, managed, { version: 1, head: "f".repeat(40), paths: ["review.ts"] })).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("recovers the committed report after an interrupted ledger settlement without another inference", async () => {
+    const { managed, fetch } = fixture();
+    const host = jobHost();
+    const resumed = { ...managed, id: "resumed-review", savedId: managed.id };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    vi.spyOn(LedgerCoordinator.prototype, "reconcilePinnedSource").mockImplementationOnce(() => {
+      throw new Error("Fixture stopped after the report committed");
+    });
+    await startConsoleSourceReview(host, managed, { version: 1 });
+    await managed.turn;
+    const done = consoleSourceReviewStatus(host, resumed, { version: 1 });
+    expect(done).toMatchObject({ state: "complete", sessionId: resumed.id, opened: 1,
+      usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } });
+    expect(await startConsoleSourceReview(host, resumed, { version: 1 })).toEqual(done);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("cancels in-flight inference and keeps an unknown-cost reservation unreplayable after restore", async () => {
+    const { managed, fetch } = fixture();
+    const host = jobHost();
+    const resumed = { ...managed, id: "restored-review", savedId: managed.id, sourceReviewAbort: undefined };
+    fetch.mockImplementation((_url, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    }));
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({ state: "running" });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 }, true)).toMatchObject({ state: "running", cancelled: true });
+    await managed.turn;
+    expect(consoleSourceReviewStatus(host, resumed, { version: 1 })).toMatchObject({ state: "unresolved", cancelled: true });
+    expect(hasAcceptedConsoleSourceReview({ ...resumed, costCeilingUsd: undefined }, host.options.dbPath)).toBe(true);
+    expect(await startConsoleSourceReview(host, resumed, { version: 1 })).toMatchObject({ state: "unresolved" });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 });

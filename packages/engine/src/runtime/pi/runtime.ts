@@ -873,6 +873,18 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         options.onPayload = withServerCompactionPayload(options.onPayload, Math.max(1000, this.config.serverCompactionTokens));
       }
 
+      if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-responses"
+        && this.route?.zeroProvider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(rawBase)) {
+        // A catalog compatibility flag can omit a supported output cap. A reserved request must carry its exact cap.
+        if (maxTokens < 16) throw new Error("OpenAI Responses requires at least 16 output tokens; no inference request sent.");
+        const adapt = options.onPayload;
+        options.onPayload = async (body, selected) => {
+          const payload = (await adapt?.(body, selected)) ?? body;
+          if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Responses request.");
+          return { ...payload, max_output_tokens: maxTokens };
+        };
+      }
+
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
       let retriedTimes = 0;
