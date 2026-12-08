@@ -5,6 +5,7 @@ import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
 import { homeStateDir } from "@0/engine/shared";
 import { centralPolicyRequested } from "../central-policy/config.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
+import { boundedContextSchema } from "../scan-bounded-context.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { z } from "zod";
@@ -26,6 +27,7 @@ const requestSchema = z.object({
   base: revision.optional(),
   remoteWorkspace: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
+  context: boundedContextSchema.optional(),
   remoteDiff: z.object({
     ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/),
     pr: z.boolean(),
@@ -45,6 +47,11 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
+  if (request.context) {
+    const key = attachedSelectionKey({ ...request, context: undefined });
+    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context };
+    return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
+  }
   if (request.remoteFiles) {
     return createHash("sha256").update(JSON.stringify({ files: [...request.remoteFiles].sort(), prepass: Boolean(request.remotePrepass) })).digest("hex");
   }
@@ -96,6 +103,7 @@ export async function prepareConsoleSourceReview(
   source: PinnedScanSource;
   prDiff?: PinnedPrDiff;
   prepass?: Awaited<ReturnType<typeof runPinnedPrepass>>;
+  context?: z.infer<typeof boundedContextSchema>;
   run: typeof runBoundedPiText;
   ready(): boolean;
   workspacePath: string;
@@ -182,7 +190,7 @@ export async function prepareConsoleSourceReview(
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, budget: costCeilingUsd, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context: request.context, budget: costCeilingUsd, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= costCeilingUsd) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -194,7 +202,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), prepass, run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), prepass, context: request.context, run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

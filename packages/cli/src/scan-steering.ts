@@ -66,14 +66,18 @@ export function readRepoContext(folder: string): SteeringFile | undefined {
   return text === undefined ? undefined : { name: "threat-model.md", text };
 }
 
-export function loadSteering(folder: string, options: SteeringOptions, err: (text: string) => void): Steering {
-  const context: SteeringFile[] = (options.context ?? []).map(raw => {
+export function loadContextFiles(paths: readonly string[]): SteeringFile[] {
+  return paths.map(raw => {
     const path = resolve(raw);
     let isFile = false;
     try { isFile = statSync(path).isFile(); } catch { /* reported below */ }
     if (!isFile) throw new UsageError(`--context ${raw} is not a file.`);
     return { name: path, text: readText(path, "The context file") };
   });
+}
+
+export function loadSteering(folder: string, options: SteeringOptions, err: (text: string) => void): Steering {
+  const context = loadContextFiles(options.context ?? []);
   // An overview passed with --context (for example the base branch's copy in CI) gets the same freshness check. It uses the
   // text already read under the size limit above, never a second read of the path.
   if (options.overview !== false) for (const file of context) {

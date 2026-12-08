@@ -99,7 +99,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const startedAt = host.now().toISOString();
   const ledger = new CoverageLedger(dbPath);
   try {
-    const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: prepared.provider, leads: prepared.prepass?.leads,
+    const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: prepared.provider, leads: prepared.prepass?.leads, context: prepared.context,
       budget: claim.budgetShareUsd, timeoutMs: Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000), signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling <= prepared.receipt.maximumCostUsd,
     }, prepared.run);
@@ -128,6 +128,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       interrupted: cancelled, timedOut: terminal.timedOut, budgetExhausted: terminal.budgetExhausted,
       ...(terminal.error ? { error: terminal.error } : {}),
       sourceReview: { runner: "pi", head: prepared.source.head, ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: covered ? files.length : 0,
+        ...(prepared.context ? { contextFiles: prepared.context.map(file => file.name) } : {}),
         ...(prepared.prepass ? { prepass: { tools: prepared.prepass.tools, leads: prepared.prepass.leads.length } } : {}) },
       fileCoverage: { inScope: files.length, opened: covered ? files.length : 0, unopened: covered ? [] : files,
         unopenedCount: covered ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
