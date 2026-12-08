@@ -56,6 +56,21 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["https://fixture.cognitiveservices.azure.com/openai/v1", "responses", true],
+    ["https://fixture.openai.azure.com/openai/v1", "chat_completions", false],
+    ["https://fixture.example/openai/v1", "responses", false],
+  ] as const)("qualifies Azure key preflight for %s with %s", async (baseUrl, wire, qualified) => {
+    const runtime = createNativeApiRuntime({ type: "api", provider: "azure", model: wire === "responses" ? "gpt-5.6-sol" : "gpt-5.4", timeout: 1000,
+      env: { AZURE_OPENAI_API_KEY: "fixture-azure-key", AZURE_OPENAI_BASE_URL: baseUrl, AZURE_OPENAI_WIRE_API: wire,
+        AZURE_OPENAI_AUTH: "key", ZERO_LLM_FALLBACK: "" } });
+    const { managed, request, fetch } = fixture({ runtime });
+    const result = preflightConsoleSourceReview(managed, request);
+    if (qualified) await expect(result).resolves.toMatchObject({ model: "gpt-5.6-sol", maximumCostUsd: expect.any(Number) });
+    else await expect(result).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("rejects caller overrides, Git drift, unsafe paths, an incompatible route, or insufficient budget", async () => {
     const { managed, request, fetch, workspacePath } = fixture();
     await expect(preflightConsoleSourceReview(managed, { ...request, workspacePath })).rejects.toMatchObject({ statusCode: 400 });

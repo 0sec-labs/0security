@@ -251,9 +251,9 @@ pi-ai is the only model runtime and serves every route (API keys, Azure with a k
 
 ### Attached source reviews
 
-The provider list above describes the shared API runtime. Engine-owned committed-source reviews also need a provider that enforces the request's output ceiling and returns metered usage. That path currently accepts OpenAI Responses at `https://api.openai.com/v1` and Anthropic Messages at `https://api.anthropic.com`. The engine verifies the selected connection before reserving budget and keeps any unresolved reservation until a matching receipt can be recovered.
+The provider list above describes the shared API runtime. Engine-owned committed-source reviews also need a provider that enforces the request's output ceiling and returns metered usage. That path accepts OpenAI Responses at `https://api.openai.com/v1`, Anthropic Messages at `https://api.anthropic.com`, and Azure Responses with an API key at a Microsoft resource endpoint under `/openai/v1`. The engine verifies the selected connection before reserving budget and keeps any unresolved reservation until a matching receipt can be recovered.
 
-Azure, subscription connections, granted transports, and custom endpoints use Pi for general API inference. The attached source-review gate still excludes those routes. Azure key streaming and cancellation were exercised against the configured Chat Completions deployment. Azure Entra, ChatGPT subscription routing, and granted transport behavior are covered by simulated provider tests. Live qualification for those routes is pending.
+Azure Chat Completions, Azure Entra, subscription connections, granted transports, and custom endpoints use Pi for general API inference. The attached source-review gate still excludes those routes. Azure key streaming and cancellation were exercised against the configured Chat Completions deployment. A live Azure Responses review also checked the output ceiling, metered batch receipts, and zero additional spend on resume. [Azure Responses API reference](https://learn.microsoft.com/en-us/rest/api/microsoft-foundry/azureopenai/responses?view=rest-microsoft-foundry-v1) Azure Entra, ChatGPT subscription routing, and granted transport behavior are covered by simulated provider tests. Live qualification for those routes is pending.
 
 ## Cyber access programs
 

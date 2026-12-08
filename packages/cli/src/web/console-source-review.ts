@@ -178,7 +178,10 @@ export async function prepareConsoleSourceReview(
     // The provider must enforce the output ceiling on this exact endpoint.
     const endpoint = binding.baseUrl.replace(/\/$/, "");
     const qualified = (binding.provider === "openai" && binding.wireApi === "responses" && endpoint === "https://api.openai.com/v1")
-      || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages" && endpoint === "https://api.anthropic.com");
+      || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages" && endpoint === "https://api.anthropic.com")
+      || (binding.provider === "azure" && binding.wireApi === "responses"
+        && binding.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() !== "entra"
+        && /^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(endpoint));
     if (!qualified || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
       || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
     const cap = Math.min(runtime.outputTokenLimit ?? 0, 4096);
