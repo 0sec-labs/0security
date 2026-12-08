@@ -136,17 +136,18 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "pinned diff", "wrong revision"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "pinned diff", "wrong revision", "pinned PR", "wrong PR base"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
-      const scoped = mode === "pinned diff" || mode === "wrong revision";
+      const pr = mode === "pinned PR" || mode === "wrong PR base";
+      const scoped = pr || mode === "pinned diff" || mode === "wrong revision";
       const returnedHead = mode === "wrong revision" ? base : head;
       const f = fakes(finishedSnapshot(), []);
       f.deps.gitHead = async () => head;
       f.deps.changedFiles = async () => new Set();
       f.deps.diffFiles = async () => ["app.js"];
-      Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" });
+      Object.assign(f.client, { supportsCapability: async (id: string) => id === (pr ? "source-review-pr-v1" : "source-review-v1") });
       const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
       const reply = f.client.request.getMockImplementation()!;
       f.client.request.mockImplementation(async (method, path, body) => {
@@ -157,21 +158,21 @@ describe("bounded committed-source scan", () => {
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, files: 1, reviewed: 1 },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "pinned PR" ? base : head } : {}), files: 1, reviewed: 1 },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
-      await runScan(dir, options({ computer: "attached", dbPath, prepass: "off", ...(scoped ? { diff: base } : {}) }), f.deps);
+      await runScan(dir, options({ computer: "attached", dbPath, prepass: "off", ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
       expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual([
-        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(scoped ? { head, paths: ["app.js"] } : {}) }],
+        ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(scoped ? { head, paths: ["app.js"], ...(pr ? { base } : {}) } : {}) }],
       ]);
       expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (mode === "accepted" || mode === "lost response" || mode === "pinned diff") {
+      if (mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId);
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
-          sourceReview: { runner: "pi", head }, fileCoverage: { opened: 1 } });
-      } else if (mode === "wrong revision") {
+          sourceReview: { runner: "pi", head, ...(pr ? { base } : {}) }, fileCoverage: { opened: 1 } });
+      } else if (mode === "wrong revision" || mode === "wrong PR base") {
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "failed" });
         expect(JSON.parse(String(f.out[0]))).not.toHaveProperty("sourceReview");
       } else if (mode === "unresolved") {

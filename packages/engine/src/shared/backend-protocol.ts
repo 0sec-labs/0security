@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Version of 0's frontend/engine HTTP and event contract, independent of model APIs. */
 export const BACKEND_PROTOCOL_VERSION = 1 as const;
 export const BACKEND_CAPABILITIES = [
-  "sessions", "workflows", "workflow-engine", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "process-controls", "operator-services", "learning", "source-review-v1",
+  "sessions", "workflows", "workflow-engine", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "process-controls", "operator-services", "learning", "source-review-v1", "source-review-pr-v1",
 ] as const;
 export type BackendCapability = typeof BACKEND_CAPABILITIES[number];
 export const BackendCapabilitySchema = z.enum(BACKEND_CAPABILITIES);

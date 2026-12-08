@@ -5,6 +5,7 @@ import { runBoundedPiText } from "../commands/bounded-pi-text.js";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinScanSource, type PinnedScanSource } from "../scan-pinned-source.js";
+import { pinPrDiff, type PinnedPrDiff } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { ConsoleGatewayError, type ManagedSession } from "./console-gateway-types.js";
 
@@ -12,9 +13,10 @@ const revision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const requestSchema = z.object({
   version: z.literal(1),
   head: revision.optional(),
+  base: revision.optional(),
   paths: z.array(z.string().min(1).max(256)).min(1).max(40)
     .refine(paths => new Set(paths).size === paths.length, "Duplicate review paths").optional(),
-}).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head");
+}).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -39,12 +41,13 @@ export async function prepareConsoleSourceReview(
 ): Promise<{
   receipt: SourceReviewPreflight;
   source: PinnedScanSource;
+  prDiff?: PinnedPrDiff;
   run: typeof runBoundedPiText;
   ready(): boolean;
   workspacePath: string;
   budget: number;
 }> {
-  const { head, paths: requestedPaths } = validateSourceReviewInput(input);
+  const { head, base, paths: requestedPaths } = validateSourceReviewInput(input);
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
   const identity = runtime?.connectionIdentity();
   const ready = () => managed.status === "ready" && managed.execution.backend === "local" && managed.execution.status === "ready"
@@ -76,13 +79,16 @@ export async function prepareConsoleSourceReview(
   const inventory = reviewScopeFiles(workspacePath, requestedPaths);
   const paths = requestedPaths ?? inventory;
   if (paths.some(path => !inventory.includes(path))) throw notReady();
-  const source = await pinScanSource(workspacePath, paths);
+  const source = await pinScanSource(workspacePath, paths, base);
   if (!source || (head !== undefined && source.head !== head) || !ready() || options.signal?.aborted) throw notReady();
+
+  const prDiff = base ? await pinPrDiff(workspacePath, source) : undefined;
+  if (base && (source.base !== base || !prDiff)) throw notReady();
 
   let maximumCostUsd: number | undefined;
   const model = runtimeForReview.resolvedModel();
   const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
-  await runPiSourceScan({ source, model, provider: "openai", budget: costCeilingUsd, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider: "openai", budget: costCeilingUsd, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= costCeilingUsd) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -93,7 +99,7 @@ export async function prepareConsoleSourceReview(
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
   } catch { throw notReady(); }
   return { receipt: { version: 1, head: source.head, files: source.files.length, model, maximumCostUsd },
-    source, run, ready, workspacePath, budget: costCeilingUsd };
+    source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

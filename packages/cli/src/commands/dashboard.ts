@@ -258,7 +258,7 @@ export function registerDashboardCommand(program: Command): void {
       }
       const imported = runStartupImport();
       if (imported && !imported.alreadyDone && (imported.migrated.length || imported.notMigrated.length)) process.stderr.write(`Imported ${imported.migrated.length} item(s) from your earlier setup; ${imported.notMigrated.length} could not be migrated. See the Extensions page.\n`);
-      const capabilities = ["sessions", "workflows", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "operator-services", "process-controls", "learning", "workflow-engine", "source-review-v1"];
+      const capabilities = ["sessions", "workflows", "schedules", "approvals", "events", "workspaces", "artifacts", "model-connections", "provider-relay", "operator-services", "process-controls", "learning", "workflow-engine", "source-review-v1", "source-review-pr-v1"];
       let localHandshake = createBackendHandshake(opts.dbPath, capabilities);
       let backends = new BackendConnectionRegistry({ configPath: opts.enginesConfig, localHandshake });
       // Keep model frames independent of long-lived browser event subscriptions.

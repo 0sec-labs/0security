@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { ConsoleClient } from "../console-client.js";
+import { pinScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport } from "../scan-report.js";
 import type { PassContext, PassResult } from "./scan.js";
 
 const CAPABILITY = "source-review-v1";
-type SourceSelection = { head: string; paths: readonly string[] };
+type SourceSelection = { head: string; base?: string; paths: readonly string[] };
 const sourceStatus = z.object({
   version: z.literal(1),
   state: z.enum(["ineligible", "running", "complete", "unresolved"]),
@@ -28,7 +29,7 @@ type SourceStatus = z.infer<typeof sourceStatus>;
 export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
   const { options } = ctx;
   return Boolean((options.engineUrl || options.computer) && ctx.total === 1 && !batch && !hasLeads
-    && (options.skill === "scan" || options.skill === "review")
+    && (options.skill === "scan" || options.skill === "review" || (options.skill === "pr-diff-review" && options.diff))
     && (!(options.diff || options.onlyFiles) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
     && !options.scope && !options.repoScope && !options.resume && !options.rescan
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
@@ -43,6 +44,11 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0) return;
   const requested = new Set(ctx.scope);
   if (ctx.scopeFiles.some(path => !requested.has(path))) return;
+  if (ctx.options.skill === "pr-diff-review") {
+    const source = await pinScanSource(ctx.resolved.folder, ctx.scopeFiles, ctx.options.diff, { changedPaths: ctx.scope });
+    if (source?.head !== head || !source.base) return;
+    return tryAttachedSourceReview(client, id, ctx, budget, { head, base: source.base, paths: ctx.scopeFiles });
+  }
   return tryAttachedSourceReview(client, id, ctx, budget, { head, paths: ctx.scopeFiles });
 }
 
@@ -50,7 +56,7 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 export async function tryAttachedSourceReview(
   client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection,
 ): Promise<PassResult | undefined> {
-  if (!await client.supportsCapability?.(CAPABILITY)) return;
+  if (!await client.supportsCapability?.(selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
@@ -95,7 +101,7 @@ export async function tryAttachedSourceReview(
   const costUsd = measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
-    && (!selection || (state.head === selection.head && state.files === selection.paths.length))
+    && (!selection || (state.head === selection.head && state.files === selection.paths.length && receipt.base === selection.base))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);

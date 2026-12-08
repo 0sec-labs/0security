@@ -262,6 +262,7 @@ CREATE TABLE IF NOT EXISTS coverage_scans (
   folder TEXT NOT NULL,
   label TEXT NOT NULL,
   gitHead TEXT,
+  gitBase TEXT,
   batchSize INTEGER NOT NULL,
   budgetUsd REAL NOT NULL,
   spentUsd REAL NOT NULL DEFAULT 0,

@@ -37,7 +37,7 @@ function fixture(overrides: Partial<ManagedSession> = {}, baseUrl = "https://api
     ...overrides } as ManagedSession;
   const request = { version: 1, head, paths: ["review.ts"] };
   const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Preflight must not dispatch"));
-  return { managed, request, head, fetch, workspacePath };
+  return { managed, request, head, fetch, workspacePath, git };
 }
 
 describe("server-owned bounded source review preflight", () => {
@@ -163,6 +163,29 @@ describe("durable server-owned bounded source review", () => {
     expect(done).toMatchObject({ state: "complete", sessionId: resumed.id, opened: 1,
       usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } });
     expect(await startConsoleSourceReview(host, resumed, { version: 1 })).toEqual(done);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("pins the PR base, sends added-line evidence, and fences a different base after restore", async () => {
+    const { managed, head: base, fetch, workspacePath, git } = fixture();
+    writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 30;\nexport const consentRequired = true;\n");
+    git("add", "review.ts");
+    git("commit", "-m", "change");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, { version: 1, head, base, paths: ["review.ts"] }))
+      .toMatchObject({ state: "running", head });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledOnce();
+    const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    expect(JSON.stringify(body.input)).toContain("addedLines");
+    const restored = { ...managed, id: "restored", savedId: managed.id };
+    const done = consoleSourceReviewStatus(host, restored, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, base, files: 1, reviewed: 1 } });
+    await expect(startConsoleSourceReview(host, restored, { version: 1, head, base: head, paths: ["review.ts"] }))
+      .rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledOnce();
   });
 

@@ -51,7 +51,7 @@ function jobStatus(managed: ManagedSession, dbPath?: string,
       scan = ledger.getScan(scanId)!;
     }
     const units = ledger.units(scanId);
-    if (expected?.head && (expected.head !== scan.gitHead || expected.paths!.length !== units.length
+    if (expected?.head && (expected.head !== scan.gitHead || expected.base !== scan.gitBase || expected.paths!.length !== units.length
       || units.some(unit => !expected.paths!.includes(unit.path)))) {
       throw new ConsoleGatewayError("This session already accepted a different committed source selection.", 409);
     }
@@ -75,7 +75,7 @@ function reserve(dbPath: string | undefined, id: string, prepared: Prepared): Pi
       if (ledger.getScan(attachedPinnedSourceScanId(id))) return null;
       const files = prepared.source.files;
       const scan = ledger.createScan({ attachedSessionId: id, folder: prepared.workspacePath, label: "Committed source review",
-        gitHead: prepared.source.head, batchSize: files.length, budgetUsd: prepared.budget, executionMode: "pinned-source" },
+        gitHead: prepared.source.head, ...(prepared.source.base ? { gitBase: prepared.source.base } : {}), batchSize: files.length, budgetUsd: prepared.budget, executionMode: "pinned-source" },
       files.map(file => ({ id: file.path, kind: "other", path: file.path, batch: 0 })));
       const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: prepared.budget }).claimPinnedSource({
         scanId: scan.id, gitHead: prepared.source.head, batch: 0, unitIds: files.map(file => file.path),
@@ -93,7 +93,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const startedAt = host.now().toISOString();
   const ledger = new CoverageLedger(dbPath);
   try {
-    const result = await runPiSourceScan({ source: prepared.source, model: prepared.receipt.model, provider: "openai",
+    const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: "openai",
       budget: claim.budgetShareUsd, timeoutMs: 120_000, signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling <= prepared.receipt.maximumCostUsd,
     }, prepared.run);
@@ -120,7 +120,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       failed: !covered && !cancelled && !terminal.timedOut && !terminal.budgetExhausted,
       interrupted: cancelled, timedOut: terminal.timedOut, budgetExhausted: terminal.budgetExhausted,
       ...(terminal.error ? { error: terminal.error } : {}),
-      sourceReview: { runner: "pi", head: prepared.source.head, files: files.length, reviewed: covered ? files.length : 0 },
+      sourceReview: { runner: "pi", head: prepared.source.head, ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: covered ? files.length : 0 },
       fileCoverage: { inScope: files.length, opened: covered ? files.length : 0, unopened: covered ? [] : files,
         unopenedCount: covered ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
     }, { ...emptyStoredReport(startedAt), findings });

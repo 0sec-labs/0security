@@ -18,6 +18,7 @@ export interface LedgerScan {
   folder: string;
   label: string;
   gitHead?: string;
+  gitBase?: string;
   batchSize: number;
   budgetUsd: number;
   spentUsd: number;
@@ -124,7 +125,8 @@ function parseList(value: unknown): string[] {
 
 function scanFromRow(row: Row): LedgerScan {
   const head = optionalString(row["gitHead"]);
-  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), ...(row["executionMode"] === "pinned-source" ? { executionMode: "pinned-source" as const } : {}), ...(optionalString(row["status"]) ? { status: optionalString(row["status"])! } : {}), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
+  const base = optionalString(row["gitBase"]);
+  return { id: String(row["id"]), folder: String(row["folder"]), label: String(row["label"]), ...(head ? { gitHead: head } : {}), ...(base ? { gitBase: base } : {}), batchSize: Number(row["batchSize"]), budgetUsd: Number(row["budgetUsd"]), spentUsd: Number(row["spentUsd"]), threadIds: parseList(row["threadIds"]), ...(row["executionMode"] === "pinned-source" ? { executionMode: "pinned-source" as const } : {}), ...(optionalString(row["status"]) ? { status: optionalString(row["status"])! } : {}), createdAt: String(row["createdAt"]), updatedAt: String(row["updatedAt"]) };
 }
 
 function unitFromRow(row: Row): LedgerUnit {
@@ -159,6 +161,7 @@ export class CoverageLedger {
     if (!columns.includes("status")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN status TEXT");
     this.transaction(() => {
       const scanColumns = (this.#db.prepare("PRAGMA table_info(coverage_scans)").all() as Row[]).map(column => String(column["name"]));
+      if (!scanColumns.includes("gitBase")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN gitBase TEXT");
       if (!scanColumns.includes("executionMode")) this.#db.exec("ALTER TABLE coverage_scans ADD COLUMN executionMode TEXT");
     });
     this.#db.exec(UNIT_RESULTS_SQL);
@@ -168,7 +171,7 @@ export class CoverageLedger {
     if (!unitColumns.includes("error")) this.#db.exec("ALTER TABLE unit_results ADD COLUMN error TEXT");
   }
 
-  createScan(input: { folder: string; label: string; gitHead?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source"; attachedSessionId?: string }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
+  createScan(input: { folder: string; label: string; gitHead?: string; gitBase?: string; batchSize: number; budgetUsd: number; executionMode?: "pinned-source"; attachedSessionId?: string }, units: readonly NewLedgerUnit[], now = new Date()): LedgerScan {
     if (input.attachedSessionId !== undefined
       && (input.executionMode !== "pinned-source" || !/^[A-Za-z0-9_-]{1,128}$/.test(input.attachedSessionId))) {
       throw new Error("Invalid attached pinned source scan.");
@@ -176,7 +179,7 @@ export class CoverageLedger {
     const id = input.attachedSessionId === undefined ? `scan-${randomBytes(4).toString("hex")}` : attachedPinnedSourceScanId(input.attachedSessionId);
     const stamp = now.toISOString();
     this.transaction(() => {
-      this.#db.prepare("INSERT INTO coverage_scans(id,folder,label,gitHead,batchSize,budgetUsd,spentUsd,createdAt,updatedAt,executionMode) VALUES(?,?,?,?,?,?,0,?,?,?)").run(id, input.folder, input.label, input.gitHead ?? null, input.batchSize, input.budgetUsd, stamp, stamp, input.executionMode ?? null);
+      this.#db.prepare("INSERT INTO coverage_scans(id,folder,label,gitHead,batchSize,budgetUsd,spentUsd,createdAt,updatedAt,executionMode,gitBase) VALUES(?,?,?,?,?,?,0,?,?,?,?)").run(id, input.folder, input.label, input.gitHead ?? null, input.batchSize, input.budgetUsd, stamp, stamp, input.executionMode ?? null, input.gitBase ?? null);
       const insert = this.#db.prepare("INSERT OR IGNORE INTO coverage_units(scanId,unitId,kind,path,startLine,name,files,batch,status,updatedAt) VALUES(?,?,?,?,?,?,?,?,'pending',?)");
       for (const unit of units) insert.run(id, unit.id, unit.kind, unit.path, unit.startLine ?? null, unit.name ?? null, unit.files ? JSON.stringify(unit.files) : null, unit.batch, stamp);
     });
