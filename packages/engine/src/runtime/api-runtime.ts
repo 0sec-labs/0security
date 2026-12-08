@@ -3,10 +3,9 @@
  * facade over one implementation chosen by the factory:
  *
  *   - `PiAiRuntime`      (pi-ai provider layer) - default for the routes it serves
- *   - `LegacyRuntimeAdapter` (= LlmApiRuntime)  - routes pi-ai cannot serve yet
- *     (ChatGPT Codex / ChatGPT plan / Azure / OpenCode / z-ai /
- *     kimi / qwen, cyber-access programs, granted transports,
- *     workbench proxy) and the `ZERO_RUNTIME=legacy` escape hatch.
+ *   - `LegacyRuntimeAdapter` (= LlmApiRuntime)  - routes pi-ai cannot serve
+ *     (cyber-access programs, granted transports, the workbench proxy)
+ *     and the `ZERO_RUNTIME=legacy` escape hatch.
  *
  * The facade keeps ONE stable object identity for a live console session while
  * the implementation underneath can change when the operator switches
@@ -51,8 +50,9 @@ export function selectRuntimeKind(config: RuntimeConfig, processEnv: Readonly<No
   const bedrock = (config.provider ?? config.env?.["ZERO_SELECTED_PROVIDER"] ?? processEnv["ZERO_SELECTED_PROVIDER"])?.trim() === "bedrock";
   if (mode === "legacy" && !bedrock) return "legacy";
   // Routes pi-ai does not serve: always legacy, even when pi is forced (the caller gets legacy's own behaviour).
-  if (config.providerTransport || config.siwcConnection || config.cyberAccessProgram !== undefined || config.provider === "chatgpt-plan") return "legacy";
-  if (mode === "pi-ai") return "pi-ai";
+  if (config.providerTransport || config.cyberAccessProgram !== undefined) return "legacy";
+  // A ChatGPT plan without its verified connection and model is invalid; legacy reports that, so it always goes through resolution.
+  if (mode === "pi-ai" && config.provider !== "chatgpt-plan") return "pi-ai";
   try {
     resolvePiRoute(config, Object.freeze({ ...processEnv, ...config.env }));
     return "pi-ai";

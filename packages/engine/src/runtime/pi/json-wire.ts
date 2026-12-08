@@ -26,6 +26,8 @@ export interface JsonWireOptions {
   fetchImpl: typeof fetch;
   /** Called with the final serialized request body before dispatch (gateway admission). */
   beforeDispatch?: (url: URL, init: RequestInit) => Promise<void>;
+  /** Replaces the credential headers per request (OAuth / Entra bearer refreshed at send time). Receives the wire's own headers. */
+  resolveHeaders?: (headers: Record<string, string>, signal?: AbortSignal) => Promise<Record<string, string>>;
 }
 
 export interface MessagesWireOptions extends JsonWireOptions {
@@ -45,11 +47,16 @@ function sse(frames: Array<[string | undefined, unknown]>, status: number): Resp
   return new Response(text, { status, headers: { "content-type": "text/event-stream" } });
 }
 
+async function headersFor(options: JsonWireOptions, signal?: AbortSignal): Promise<Record<string, string>> {
+  const headers = { ...buildHeaders.call(wireView(options.source)), ...options.extraHeaders };
+  return options.resolveHeaders ? options.resolveHeaders(headers, signal) : headers;
+}
+
 async function dispatch(options: JsonWireOptions, init: RequestInit, body: Record<string, unknown>): Promise<Response> {
   const url = new URL(buildUrl.call(wireView(options.source)));
   const request: RequestInit = {
     method: "POST", signal: init.signal, redirect: "error",
-    headers: { ...buildHeaders.call(wireView(options.source)), ...options.extraHeaders },
+    headers: { ...(await headersFor(options, init.signal ?? undefined)) },
     body: JSON.stringify(body),
   };
   await options.beforeDispatch?.(url, request);

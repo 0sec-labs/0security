@@ -1,22 +1,31 @@
 /**
- * Provider/model/credential resolution for PiAiRuntime (API-key providers only).
+ * Provider/model/credential resolution for PiAiRuntime.
  *
  * Reuses `detectProvider` so env precedence, ZERO_SELECTED_PROVIDER/FORCE
- * pins and explicit-apiKey rules stay byte-identical to LlmApiRuntime. The
- * result is then restricted to the Phase 1 provider set; everything that needs
- * OAuth, special headers or a bespoke wire is REFUSED (never silently routed).
+ * pins and explicit-apiKey rules stay byte-identical to LlmApiRuntime. Routes
+ * pi cannot serve (granted transports, cyber access programs, the workbench
+ * provider proxy) throw a PiRouteError, which the factory turns into the
+ * legacy client.
  *
- * Subscription OAuth (pi-ai `oauth`, Anthropic/Codex logins) is
- * deliberately NOT enabled: provider terms for third-party OAuth use are
- * unverified.
+ * Azure, ChatGPT Codex and the ChatGPT plan keep the legacy request wire (see
+ * provider-routes.ts). The two OAuth routes carry their credential source in
+ * `auth`; we refresh tokens with our own code, never pi-ai's `oauth` logins
+ * (provider terms for third-party OAuth use are unverified).
  */
 import type { RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { detectProvider } from "../llm-api/provider-detect.js";
-import { normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider } from "../llm-api/provider-config.js";
+import { CODEX_API_ENDPOINT, normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider } from "../llm-api/provider-config.js";
 import { providerLabel } from "../llm-api/diagnostics.js";
+import { readChatGptCodexAuthFile, readChatGptCodexEnv, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../llm-api/codex-auth.js";
+import { captureSiwcConnection, type SiwcConnection } from "../siwc-connection.js";
 
 export type PiApi = "bedrock-converse-stream" | "anthropic-messages" | "openai-responses" | "openai-completions" | "google-generative-ai";
+
+/** Credential sources that are not a static API key: the ChatGPT Codex OAuth state and the verified ChatGPT plan (SIWC) connection. */
+export type PiRouteAuth = { kind: "codex"; state: ChatGptCodexAuthState } | { kind: "plan"; connection: SiwcConnection };
+
+export const CHATGPT_PLAN_BASE_URL = "https://api.openai.com/v1";
 
 export interface PiRoute {
   /** Our provider label (from detectProvider / config). */
@@ -33,6 +42,10 @@ export interface PiRoute {
   rawBaseUrl: string;
   /** The connection's wire as detected (before per-model upgrades), so a model change can recompute the route. */
   connWireApi: string;
+  /** OAuth-style credential for chatgpt-codex / chatgpt-plan; their `apiKey` is empty. */
+  auth?: PiRouteAuth;
+  /** The effort the connection itself configured (ZERO_REASONING_EFFORT or the Azure config), before any per-session override. */
+  configuredEffort?: string;
 }
 
 const LABELS: Record<string, string> = {
@@ -42,11 +55,6 @@ const LABELS: Record<string, string> = {
 export class PiRouteError extends Error {
   override readonly name = "PiRouteError";
 }
-
-/** Providers that need OAuth, bespoke headers or a non-standard wire; later migration phases. */
-const UNSUPPORTED_IN_PHASE_1 = new Set<string>([
-  "chatgpt-codex", "chatgpt-plan", "azure",
-]);
 
 /**
  * Key-based providers whose request/response framing is the legacy JSON wire (see json-wire.ts): kimi and z-ai on
@@ -64,11 +72,19 @@ function envString(env: Readonly<NodeJS.ProcessEnv>, key: string): string | unde
 }
 
 export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.ProcessEnv>): PiRoute {
-  if (config.providerTransport || config.siwcConnection) {
-    throw new PiRouteError("pi-ai runtime does not support granted provider transports or ChatGPT plan connections");
+  if (config.providerTransport) {
+    throw new PiRouteError("pi-ai runtime does not support granted provider transports");
   }
   if (config.cyberAccessProgram !== undefined) {
     throw new PiRouteError("pi-ai runtime does not support cyber access programs (OpenAI Responses account headers)");
+  }
+  if (config.provider === "chatgpt-plan") {
+    // The verified SIWC connection is host-injected; it never touches ambient env, API keys or the workbench proxy.
+    if (!config.siwcConnection || !config.model) throw new PiRouteError("ChatGPT plan requires a verified connection and a model selected from its catalog");
+    if (config.apiKey) throw new PiRouteError("ChatGPT plan cannot use API keys or Codex transport");
+    const connection = captureSiwcConnection(config.siwcConnection);
+    return buildPiRoute("chatgpt-plan", { apiKey: "", baseUrl: CHATGPT_PLAN_BASE_URL, wireApi: "responses", auth: { kind: "plan", connection },
+      ...(config.env?.["ZERO_REASONING_EFFORT"] ? { reasoningEffort: config.env["ZERO_REASONING_EFFORT"] } : {}) }, config.model);
   }
   if (resolveWorkbenchProviderProxy(env)) {
     // Guest inference is host-brokered; pi-ai does not own that relay path.
@@ -84,26 +100,31 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
   }
   const detected = detectProvider(config.apiKey, config.model ?? env["ZERO_MODEL"], env, config.provider as ApiProvider | undefined);
   const provider = detected.provider;
-  if (UNSUPPORTED_IN_PHASE_1.has(provider)) {
-    throw new PiRouteError(`pi-ai runtime does not support provider "${provider}" yet; use the default runtime`);
-  }
-  if (!detected.apiKey) {
+  let auth: PiRouteAuth | undefined;
+  if (provider === "chatgpt-codex") {
+    // OAuth bearer refreshed per request; the "key" is the refresh/access token captured here, shared across runtimes by credential.
+    if (!(readChatGptCodexEnv(env) || readChatGptCodexAuthFile(env))) throw new PiRouteError("ChatGPT Codex auth: no credential captured for this runtime");
+    auth = { kind: "codex", state: resolveChatGptCodexAuthState(env) };
+  } else if (!detected.apiKey) {
     throw new PiRouteError(`No API key resolved for provider "${provider}"`);
   }
   const requested = config.model ?? env["ZERO_MODEL"];
   const model = normalizeModelForProvider(provider, requested ?? detected.defaultModel);
-  return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi }, model);
+  const effort = env["ZERO_REASONING_EFFORT"] ?? detected.reasoningEffort;
+  return buildPiRoute(provider, { apiKey: detected.apiKey, baseUrl: detected.baseUrl, wireApi: detected.wireApi, ...(auth ? { auth } : {}), ...(effort ? { reasoningEffort: effort } : {}) }, model);
 }
+
+export interface PiConnection { apiKey: string; baseUrl: string; wireApi: string; auth?: PiRouteAuth; reasoningEffort?: string }
 
 /** Map a resolved provider connection to a pi route. Throws PiRouteError for providers pi-ai Phase 2 does not serve. */
-export function buildPiRoute(provider: ApiProvider | "google", conn: { apiKey: string; baseUrl: string; wireApi: string }, model: string): PiRoute {
-  return { ...buildRouteInner(provider, conn, model), rawBaseUrl: conn.baseUrl, connWireApi: conn.wireApi };
+export function buildPiRoute(provider: ApiProvider | "google", conn: PiConnection, model: string): PiRoute {
+  return {
+    ...buildRouteInner(provider, conn, model), rawBaseUrl: conn.baseUrl, connWireApi: conn.wireApi,
+    ...(conn.auth ? { auth: conn.auth } : {}), ...(conn.reasoningEffort ? { configuredEffort: conn.reasoningEffort } : {}),
+  };
 }
 
-function buildRouteInner(provider: ApiProvider | "google", conn: { apiKey: string; baseUrl: string; wireApi: string }, model: string): Omit<PiRoute, "rawBaseUrl" | "connWireApi"> {
-  if (UNSUPPORTED_IN_PHASE_1.has(provider)) {
-    throw new PiRouteError(`pi-ai runtime does not support provider "${provider}"`);
-  }
+function buildRouteInner(provider: ApiProvider | "google", conn: PiConnection, model: string): Omit<PiRoute, "rawBaseUrl" | "connWireApi"> {
   if (provider === "google") {
     // Gemini API-key surface only.
     if (!conn.apiKey) throw new PiRouteError("Google (pi-ai) requires an API key");
@@ -127,6 +148,20 @@ function buildRouteInner(provider: ApiProvider | "google", conn: { apiKey: strin
     if (wire === "anthropic_messages") return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label };
     if (wire === "google_generate_content") return { zeroProvider: provider, piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
     return { zeroProvider: provider, piProvider: "openai-compat", api: wire === "responses" ? "openai-responses" : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
+  }
+  if (provider === "chatgpt-codex") {
+    // Fixed backend endpoint; the SDK base only has to be well-formed because the wire adapter sends to CODEX_API_ENDPOINT.
+    if (!conn.auth || conn.auth.kind !== "codex") throw new PiRouteError("ChatGPT Codex requires a captured OAuth credential");
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: CODEX_API_ENDPOINT.replace(/\/responses$/, ""), apiKey: "", model, label: providerLabel.call({ provider }) };
+  }
+  if (provider === "chatgpt-plan") {
+    if (!conn.auth || conn.auth.kind !== "plan") throw new PiRouteError("ChatGPT plan requires a verified connection");
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-responses", baseUrl: conn.baseUrl, apiKey: "", model, label: providerLabel.call({ provider }) };
+  }
+  if (provider === "azure") {
+    // Same per-model upgrade LlmApiRuntime applies: this deployment rejects function tools + reasoning on /chat/completions.
+    const api: PiApi = conn.wireApi === "responses" || (conn.wireApi === "chat_completions" && model.toLowerCase() === "gpt-5.6-sol") ? "openai-responses" : "openai-completions";
+    return { zeroProvider: provider, piProvider: "openai-compat", api, baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
   }
   if (provider === "anthropic") {
     return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: LABELS.anthropic! };
@@ -160,5 +195,10 @@ function stripV1(url: string): string {
 /** Recompute a route for a different model on the same connection (fork, reconfigure). */
 export function routeForModel(route: PiRoute, model: string): PiRoute {
   if (route.zeroProvider === "google") return { ...route, model };
-  return buildPiRoute(route.zeroProvider as ApiProvider, { apiKey: route.apiKey, baseUrl: route.rawBaseUrl, wireApi: route.connWireApi }, model);
+  // A different model drops the connection's configured effort, as the legacy client does on every model change.
+  const effort = model === route.model ? route.configuredEffort : undefined;
+  return buildPiRoute(route.zeroProvider as ApiProvider, {
+    apiKey: route.apiKey, baseUrl: route.rawBaseUrl, wireApi: route.connWireApi,
+    ...(route.auth ? { auth: route.auth } : {}), ...(effort ? { reasoningEffort: effort } : {}),
+  }, model);
 }
