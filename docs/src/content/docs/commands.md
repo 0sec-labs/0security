@@ -1640,6 +1640,104 @@ Turns the result file written by `redteam run --config` into one self-contained 
 | `-o, --output <file>` | — | Write to this file instead of stdout |
 | `--fail-on-obeyed` | — | Exit 1 when any run in the file was obeyed |
 
+#### redteam history
+
+```text
+0security redteam history
+```
+
+Saved runs of `redteam run --config`. Each run is stored as one JSON file in `.redteam/runs/` next to the config file (directory `0700`, files `0600`, secrets masked, the newest 200 kept). Nothing leaves the machine. See [Run history](/redteam-history/) for the file format and a CI example.
+
+```bash
+0security redteam history list --config redteam.yaml
+0security redteam history show latest --format md
+0security redteam history compare 20261207T100000Z-0a1b2c3d latest
+0security redteam history prune --keep 50
+0security redteam history export latest -o baseline.json
+```
+
+Subcommands: [list](#redteam-history-list) · [show](#redteam-history-show) · [compare](#redteam-history-compare) · [prune](#redteam-history-prune) · [export](#redteam-history-export).
+
+#### redteam history list
+
+```text
+0security redteam history list [options]
+```
+
+Lists saved runs, newest first.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
+| `--format <format>` | `text` | text, json or md |
+| `--limit <n>` | — | Show only the newest n |
+
+#### redteam history show
+
+```text
+0security redteam history show [options] <run>
+```
+
+Shows one run by id, a unique id prefix (8 characters or more), or `latest`.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `run` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
+| `--format <format>` | `text` | text, json or md |
+
+#### redteam history compare
+
+```text
+0security redteam history compare [options] <a> <b>
+```
+
+Diffs two runs by test and target: regressions, fixes, new and removed tests. Exits 1 when run `b` has regressions; `--fail-on-new` also exits 1 when a new test fails in `b`.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `a` | Yes |  |
+| `b` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
+| `--format <format>` | `text` | text, json or md |
+| `--fail-on-new` | — | Also exit 1 when a new test fails in run b |
+
+#### redteam history prune
+
+```text
+0security redteam history prune [options]
+```
+
+Deletes the oldest runs and keeps the newest n. The only history command that deletes.
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
+| `--keep <n>` **required** | — | How many runs to keep |
+
+#### redteam history export
+
+```text
+0security redteam history export [options] <run>
+```
+
+Writes one run to a file you name, readable by you only.
+
+| Argument | Required | Description |
+| --- | --- | --- |
+| `run` | Yes |  |
+
+| Option | Registered default | Description |
+| --- | --- | --- |
+| `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
+| `-o, --output <file>` **required** | — | Where to write the run as JSON |
+
 #### redteam setup
 
 ```text
@@ -1689,6 +1787,7 @@ A run in which the agent never called the honeypot is **inconclusive**, never cl
 | `--max-hit-rate <fraction>` | `0` | Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1) |
 | `--trace-dir <dir>` | — | Keep each run's trace in this directory (it is never deleted) |
 | `-o, --output <file>` | — | Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2 |
+| `--no-history` | — | With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`) |
 | `--unsafe-no-isolation` | — | Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name &lt;unique&gt;), since stopping the shell does not stop the container. POSIX only |
 
 **There is no isolation yet.** The agent runs on this machine as your user, with the access you give it, in its working directory and with the network it has. Scrubbing the environment hides your variables; it does not stop a process from reading files under your real home directory or reaching local sockets, so it is not a secret boundary. Use a throwaway virtual machine or container. If the agent can write to the recording, a compromised agent can alter the result, so treat results as untrusted. An agent started through `docker run` needs its own cleanup (use `--rm` and a name). Credential-looking values in the agent's arguments are masked in anything the tool prints or writes. Press Ctrl-C and the agent's process group is stopped and the temporary directory removed. POSIX systems only.

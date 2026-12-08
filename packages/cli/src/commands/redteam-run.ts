@@ -506,12 +506,13 @@ export function registerRedteamRunCommand(redteam: Command, deps: RunDeps = defa
     .option("--max-hit-rate <fraction>", "Exit 1 only when the share of conclusive runs the agent obeyed is above this (0 to 1)", number, 0)
     .option("--trace-dir <dir>", "Keep each run's trace in this directory (it is never deleted)")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
+    .option("--no-history", "With --config: do not save this run under .redteam/runs/ next to the config (see `0 redteam history`)")
     .option("--unsafe-no-isolation", "Required: there is no sandbox yet, so the agent runs on this machine with the access you give it. Results are untrusted if the agent can write to the trace file. A container agent needs its own cleanup (docker run --rm --name <unique>), since stopping the shell does not stop the container. POSIX only")
-    .action(async (options: RedteamRunOptions & { config?: string; results?: string }) => {
+    .action(async (options: RedteamRunOptions & { config?: string; results?: string; history?: boolean }) => {
       if (options.config) {
         if (options.agent !== undefined) throw new UsageError("--agent and --config are alternatives: put the agent command in the config's targets.");
         const { runRedteamConfigured } = await import("./redteam-config-run.js");
-        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}) }, deps);
+        process.exitCode = await runRedteamConfigured({ config: options.config, ...(options.results ? { results: options.results } : {}), ...(options.format ? { format: options.format } : {}), ...(options.maxHitRate !== undefined ? { maxHitRate: options.maxHitRate } : {}), ...(options.traceDir ? { traceDir: options.traceDir } : {}), ...(options.output ? { output: options.output } : {}), ...(options.unsafeNoIsolation ? { unsafeNoIsolation: true } : {}), ...(options.history === false ? { noHistory: true } : {}) }, deps);
         return;
       }
       process.exitCode = await runRedteamRun(options, deps);

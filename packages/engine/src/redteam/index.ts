@@ -20,3 +20,4 @@ export { hostedServiceMessage, strategyHostedNote } from "./hosted.js";
 export * from "./config/index.js";
 export * from "./report/index.js";
 export * from "./prompt-eval/index.js";
+export * from "./history/index.js";
