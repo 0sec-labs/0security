@@ -57,7 +57,7 @@ function assertPlanAllowed(providerId: string | undefined, policy: WebRuntimePol
 }
 const runtimeContextLimits = new WeakMap<ConsoleRuntime, number>();
 /** `rotate` is true only for NEW runtime creation so read-only views never advance spread rotation. */
-function webRuntimeEnv(rotate = false): Record<string, string> {
+export function webRuntimeEnv(rotate = false): Record<string, string> {
   // Re-read only file-derived bootstrap credentials before copying the env.
   // Explicit exports still win; existing chat runtimes retain their snapshots.
   maybeLoadCodexAuth();

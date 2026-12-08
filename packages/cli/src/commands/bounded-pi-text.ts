@@ -1,0 +1,71 @@
+import { createNativeApiRuntime } from "@0/engine";
+import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
+import { webRuntimeEnv } from "../web/operator-services.js";
+
+export interface BoundedPiTextOutcome {
+  reply?: string;
+  error?: string;
+  costUsd?: number;
+  tokens?: number;
+  budgetExhausted?: boolean;
+  timedOut?: boolean;
+  costUnknown?: true;
+  provider?: string;
+}
+
+export async function runBoundedPiText(input: {
+  model: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
+  system: string; prompt: string; label: string; maxOutputTokens: number;
+}, createRuntime = createNativeApiRuntime): Promise<BoundedPiTextOutcome | undefined> {
+  const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
+  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+  if (signal.aborted) return { costUsd: 0, tokens: 0, error: `${input.label} cancelled before dispatch.` };
+  const runtime = createRuntime({
+    type: "api", model: input.model, timeout: input.timeoutMs, singleModel: true, autoRoute: false,
+    ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
+    env: { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
+      ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1",
+      ZERO_MAX_COMPLETION_TOKENS: String(input.maxOutputTokens), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
+  });
+  const pricing = runtime.resolvedPricingModel();
+  const provider = runtime.resolvedProvider();
+  const connection = runtime.connectionIdentity();
+  const output = runtime.outputTokenLimit;
+  const resolvedWireApi = (runtime as typeof runtime & { resolvedWireApi?(): string | undefined }).resolvedWireApi?.bind(runtime);
+  const wire = resolvedWireApi?.();
+  const selectionMatches = () => runtime.resolvedModel() === input.model && runtime.resolvedProvider() === provider
+    && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
+    && resolvedWireApi?.() === wire;
+  if (!selectionMatches() || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
+      || !output || !Number.isSafeInteger(output) || output < 1 || output > input.maxOutputTokens || !await runtime.isAvailable()) return undefined;
+  if (!selectionMatches() || signal.aborted) return undefined;
+  const rates = getRates(pricing);
+  const inputCeiling = Buffer.byteLength(input.system) + Buffer.byteLength(input.prompt) + 16384;
+  const costCeiling = (inputCeiling * Math.max(rates.input, rates.cachedInput ?? rates.input, rates.cacheWrite ?? rates.input * 1.25)
+    + output * rates.output) / 1_000_000;
+  if (costCeiling > input.budget) return { budgetExhausted: true, tokens: 0, costUsd: 0, error: `${input.label} request does not fit its budget.` };
+  const response = await runtime.executeNative(input.system, [{ role: "user", content: [{ type: "text", text: input.prompt }] }], [], undefined, signal)
+    .catch(() => undefined);
+  const usage = response?.usage;
+  const cached = usage?.cachedInputTokens ?? 0;
+  const written = usage?.cacheWriteTokens ?? 0;
+  if (!usage || !selectionMatches() || ![usage.inputTokens, usage.outputTokens, cached, written].every(count => Number.isSafeInteger(count) && count >= 0)
+      || usage.inputTokens <= 0 || usage.inputTokens > inputCeiling || usage.outputTokens > output || cached + written > usage.inputTokens) {
+    return { costUnknown: true, error: `${input.label} did not return a valid usage receipt.` };
+  }
+  const cost = splitCost(usage, pricing);
+  const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
+  const tokens = usage.inputTokens + usage.outputTokens;
+  if (!Number.isFinite(costUsd) || costUsd < 0) return { costUnknown: true, error: `${input.label} spend could not be measured.` };
+  if (costUsd > input.budget) return { costUsd, tokens, budgetExhausted: true, error: `${input.label} exceeded its budget.` };
+  if (!response || response.stopReason !== "end_turn" || response.error || response.cancelled || signal.aborted
+      || response.content.some(block => block.type !== "text")) {
+    return { costUsd, tokens, timedOut: response?.timedOut || signal.aborted, error: `${input.label} did not complete.` };
+  }
+  return { costUsd, tokens, ...(provider ? { provider } : {}),
+    reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };
+}
+
+export function encodeNumberedSources(sources: ReadonlyArray<{ path: string; lines: string[] }>) {
+  return sources.map(({ path, lines }) => ({ path, source: lines.join("\n") }));
+}
