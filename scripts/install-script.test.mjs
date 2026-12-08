@@ -443,7 +443,7 @@ test("the last line says exactly which checks ran and never calls a skipped chec
 test("missing gh or cosign prints exact offline workstation verification commands once", () => {
   const { root, env } = fixture();
   try {
-    const noTools = { ...env, PATH: `${join(root, "tools-min")}:/usr/bin:/bin` };
+    const noTools = { ...env, INSTALL_SIGNATURE: "auto", PATH: `${join(root, "tools-min")}:/usr/bin:/bin` };
     mkdirSync(join(root, "tools-min"));
     for (const name of ["uname", "curl"]) writeFileSync(join(root, "tools-min", name), readFileSync(join(root, "tools", name)), { mode: 0o755 });
     const run = spawnSync("bash", ["install.sh"], { env: noTools, encoding: "utf8" });
