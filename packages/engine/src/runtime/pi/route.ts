@@ -13,7 +13,8 @@
 import type { RuntimeConfig } from "../types.js";
 import { resolveWorkbenchProviderProxy } from "../workbench-provider-proxy.js";
 import { detectProvider } from "../llm-api/provider-detect.js";
-import { normalizeModelForProvider, type ApiProvider } from "../llm-api/provider-config.js";
+import { normalizeModelForProvider, opencodeWireApiForModel, type ApiProvider } from "../llm-api/provider-config.js";
+import { providerLabel } from "../llm-api/diagnostics.js";
 
 export type PiApi = "bedrock-converse-stream" | "anthropic-messages" | "openai-responses" | "openai-completions" | "google-generative-ai";
 
@@ -42,10 +43,18 @@ export class PiRouteError extends Error {
   override readonly name = "PiRouteError";
 }
 
-/** Providers that need OAuth, bespoke headers or a non-standard wire; Phase 2+ or never. */
+/** Providers that need OAuth, bespoke headers or a non-standard wire; later migration phases. */
 const UNSUPPORTED_IN_PHASE_1 = new Set<string>([
-  "chatgpt-codex", "chatgpt-plan", "azure", "opencode", "z-ai", "kimi", "qwen",
+  "chatgpt-codex", "chatgpt-plan", "azure",
 ]);
+
+/**
+ * Key-based providers whose request/response framing is the legacy JSON wire (see json-wire.ts): kimi and z-ai on
+ * Anthropic Messages, qwen on chat completions, OpenCode on the wire its model family documents.
+ */
+export function isJsonWireProvider(provider: string): boolean {
+  return provider === "kimi" || provider === "z-ai" || provider === "qwen" || provider === "opencode";
+}
 
 export const DEFAULT_GOOGLE_MODEL = "gemini-2.5-pro";
 
@@ -104,6 +113,21 @@ function buildRouteInner(provider: ApiProvider | "google", conn: { apiKey: strin
     // Credentials come from the AWS SDK chain (or a bearer token in apiKey); the SDK dials the regional endpoint itself.
     return { zeroProvider: provider, piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: "Amazon Bedrock" };
   }
+  if (provider === "kimi" || provider === "z-ai") {
+    // Anthropic-compatible; the base may or may not carry /v1 (the Kimi default does). The JSON adapter sends to the legacy URL.
+    return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+  }
+  if (provider === "qwen") {
+    return { zeroProvider: provider, piProvider: "openai-compat", api: "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label: providerLabel.call({ provider }) };
+  }
+  if (provider === "opencode") {
+    // The wire follows the model family (as legacy recomputes it on every model change), not the detected connection.
+    const wire = opencodeWireApiForModel(model);
+    const label = providerLabel.call({ provider });
+    if (wire === "anthropic_messages") return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label };
+    if (wire === "google_generate_content") return { zeroProvider: provider, piProvider: "google", api: "google-generative-ai", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
+    return { zeroProvider: provider, piProvider: "openai-compat", api: wire === "responses" ? "openai-responses" : "openai-completions", baseUrl: conn.baseUrl, apiKey: conn.apiKey, model, label };
+  }
   if (provider === "anthropic") {
     return { zeroProvider: provider, piProvider: "anthropic", api: "anthropic-messages", baseUrl: stripV1(conn.baseUrl), apiKey: conn.apiKey, model, label: LABELS.anthropic! };
   }
@@ -135,6 +159,6 @@ function stripV1(url: string): string {
 
 /** Recompute a route for a different model on the same connection (fork, reconfigure). */
 export function routeForModel(route: PiRoute, model: string): PiRoute {
-  if (route.piProvider === "google") return { ...route, model };
+  if (route.zeroProvider === "google") return { ...route, model };
   return buildPiRoute(route.zeroProvider as ApiProvider, { apiKey: route.apiKey, baseUrl: route.rawBaseUrl, wireApi: route.connWireApi }, model);
 }

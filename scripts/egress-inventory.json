@@ -231,7 +231,8 @@
         "packages/engine/src/runtime/llm-api/azure-region.ts",
         "packages/engine/src/runtime/provider-model-discovery.ts",
         "packages/engine/src/runtime/pi/runtime.ts",
-        "packages/engine/src/runtime/pi/policy.ts"
+        "packages/engine/src/runtime/pi/policy.ts",
+        "packages/engine/src/runtime/pi/json-wire.ts"
       ],
       "when": "Every model call and model-list discovery for the configured provider.",
       "sent": "Prompts, tool results and code excerpts the model needs. This is the product.",

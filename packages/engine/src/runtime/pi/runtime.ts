@@ -3,11 +3,10 @@
  * `@earendil-works/pi-ai`. Opt-in (`ZERO_RUNTIME=pi-ai`); the hand-written
  * `LlmApiRuntime` stays the default.
  *
- * Phase 1 scope: API-key providers only (Anthropic, OpenAI, OpenAI-compatible
- * base URLs incl. OpenRouter/Ollama, Google Gemini API). Out of scope and
- * refused at construction/availability time: subscription OAuth (provider
- * terms unverified), Codex/Copilot/Cline/Azure/OpenCode/z-ai/kimi/qwen routes,
- * cyber-access programs, granted transports, cross-provider failover.
+ * Scope so far: API-key providers (Anthropic, OpenAI, OpenAI-compatible base URLs
+ * incl. OpenRouter/Ollama, Google Gemini API, Bedrock, and kimi / z-ai / qwen /
+ * OpenCode Zen+Go through the JSON-wire adapters in json-wire.ts). Still refused:
+ * subscription OAuth, Codex, Azure, cyber-access programs, granted transports.
  *
  * Contract kept from `NativeRuntime.executeNative`:
  *  - an already-aborted signal makes NO request;
@@ -48,11 +47,14 @@ import { QuotaExhaustedError, composeCallAbort, llmStreamMaxAttempts, withRetryL
 import { getFallbackChain, resolveFailoverProvider, type ApiProviderConnection, type FallbackEntry } from "../llm-api/fallback.js";
 import { isLocalAdmissionFailure, type RequestAdmission } from "../request-admission.js";
 import { diag } from "../../diagnostics/channel.js";
-import { createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
+import { publishedOpenCodeGoContext } from "../opencode-go.js";
+import { modelFetch } from "../llm-api/transport.js";
+import { checkRequestAdmission, createPolicyFetch, type FailoverReason, type PolicyState } from "./policy.js";
+import { goEndpointHeaders, planKeyRoute } from "./key-routes.js";
 import { BEDROCK_CREDENTIAL_CHAIN_MARKER, bedrockRegion, defaultReasoningEffort, normalizeModelForProvider, parseCodexAzureConfig, type ApiProvider } from "../llm-api/provider-config.js";
 import { AUTO_MODEL_SENTINEL, DEFAULT_PROVIDER_MODELS, type ApiRuntimeDiagnostics } from "../llm-api/provider-detect.js";
 import { fromPiAssistant, mapPiStopReason, mapPiUsage, toPiContext, type PiTargetIdentity } from "./convert.js";
-import { buildPiRoute, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
+import { buildPiRoute, isJsonWireProvider, resolvePiRoute, routeForModel, type PiRoute } from "./route.js";
 
 /** Env flag value that selects this runtime. */
 export const PI_RUNTIME_ENV_KEY = "ZERO_RUNTIME";
@@ -225,7 +227,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   }
 
   publishedContextWindowTokens(): number | undefined {
-    return undefined;
+    if (this.route?.zeroProvider !== "openai" && this.route?.zeroProvider !== "opencode") return undefined;
+    try { return publishedOpenCodeGoContext(new URL(this.route.rawBaseUrl), this.route.model); }
+    catch { return undefined; }
   }
 
   accessibleProviders(): ApiProvider[] {
@@ -280,7 +284,8 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...this.modelSelection() };
     return structuredClone({
       config, env, provider: route.zeroProvider as ApiProvider, apiKey: route.apiKey, baseUrl: route.rawBaseUrl, model: route.model,
-      wireApi: route.api === "openai-responses" ? "responses" as const : "chat_completions" as const,
+      wireApi: route.api === "openai-responses" ? "responses" as const : route.api === "anthropic-messages" ? "anthropic_messages" as const
+        : route.api === "google-generative-ai" ? "google_generate_content" as const : "chat_completions" as const,
       reasoningEffort: this.reasoningEffort, azureConfig: parseCodexAzureConfig({}),
       fallbackChain: this.fallbackChain, fallbackIndex: this.fallbackIndex, identity,
       opencodeConversationId: `ses_${this.conversationId}`, runtimeKind: "pi-ai" as const,
@@ -467,6 +472,10 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       });
       (models as unknown as { setProvider(p: unknown): void }).setProvider(provider);
     }
+    if (isJsonWireProvider(route.zeroProvider) && route.api === "openai-completions") {
+      // These endpoints take the plain `system` role and no `store`; the JSON adapter sets the token-cap field.
+      model = { ...model, compat: { ...model.compat, supportsDeveloperRole: false, supportsStore: false, maxTokensField: "max_tokens" } } as Model<Api>;
+    }
     this.materialized = { key, model };
     return { models, model };
   }
@@ -557,6 +566,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const bedrockToken = bedrockChain && apiKey !== BEDROCK_CREDENTIAL_CHAIN_MARKER ? apiKey : undefined;
     const redact = (text: string): string => (apiKey.length >= 8 ? text.split(apiKey).join("[redacted]") : text);
     const state: PolicyState = {};
+    let keyReasoning = true;
     try {
       const { models, model } = this.fixedModel
         ? { models: await this.getModels(), model: this.fixedModel }
@@ -564,26 +574,42 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const target: PiTargetIdentity = { provider: model.provider, api: model.api, model: model.id };
       const context = toPiContext(system, messages, tools, target);
       const effort = thinkingLevel(this.reasoningEffort) ?? thinkingLevel(this.env["ZERO_REASONING_EFFORT"]) ?? thinkingLevel(defaultReasoningEffort(model.id));
-      const baseFetch = this.requestOptions.fetch;
+      const maxTokens = Math.min(model.maxTokens, completionTokenLimit(this.env, model.maxTokens), this.requestOptions.maxTokens ?? Number.POSITIVE_INFINITY);
+      const rawFetch = this.requestOptions.fetch;
+      const rawBase = this.route?.rawBaseUrl ?? model.baseUrl;
+      const keyPlan = this.route && !this.fixedModel ? planKeyRoute(this.route, {
+        env: this.env, system, maxTokens, conversationId: this.conversationId, baseFetch: rawFetch ?? modelFetch,
+        admit: async (url, init) => {
+          if (this.env["ZERO_REQUIRE_REQUEST_ADMISSION"] === "1") {
+            await checkRequestAdmission({ baseUrl: rawBase, admissionCache: this.admissionCache, signal: call.signal, ...(rawFetch ? { baseFetch: rawFetch } : {}) }, url, init, this.route!.model);
+          }
+        },
+        ...(this.requestOptions.onPayload ? { innerOnPayload: this.requestOptions.onPayload } : {}),
+      }) : undefined;
+      const baseFetch = keyPlan?.baseFetch ?? rawFetch;
+      keyReasoning = keyPlan?.retainsReasoning ?? true;
       const options: SimpleStreamOptions & ModelsRequestTransforms = {
         ...this.requestOptions,
         ...(bedrockChain ? (bedrockToken ? { apiKey: bedrockToken } : {}) : { apiKey }),
         ...(bedrockChain ? { env: awsProviderEnv(this.env, this.route?.baseUrl), ...(bedrockRegion(this.env) ? { region: bedrockRegion(this.env) } : {}) } : {}),
         signal: call.signal,
         sessionId: this.conversationId,
-        maxTokens: Math.min(model.maxTokens, completionTokenLimit(this.env, model.maxTokens), this.requestOptions.maxTokens ?? Number.POSITIVE_INFINITY),
+        maxTokens,
         // Retry/backoff/failover live in the policy fetch (one budget, our semantics); pi's SDK-level retry is off.
         maxRetries: 0,
         fetch: createPolicyFetch({
-          env: this.env, label, baseUrl: this.route?.baseUrl ?? model.baseUrl, state, signal: call.signal, operatorAborted: () => call.operatorAborted(),
+          env: this.env, label, baseUrl: keyPlan ? rawBase : this.route?.baseUrl ?? model.baseUrl, state, signal: call.signal, operatorAborted: () => call.operatorAborted(),
           tryFailover: (reason) => this.tryFailover(reason), admissionCache: this.admissionCache,
           ...(baseFetch ? { baseFetch } : {}),
+          ...(keyPlan?.transformsBody ? { admissionAfterTransform: true } : {}),
         }),
         // pi owns Anthropic cache_control breakpoint placement; "short" is its 5-minute tier (our 1.25x write rate).
         ...(model.provider === "anthropic" ? { cacheRetention: "short" as const } : {}),
-        // Attribution headers the default runtime sends to OpenRouter.
+        // Attribution headers the default runtime sends to OpenRouter; Go session headers keyed on the destination.
         ...(this.route?.zeroProvider === "openrouter" ? { headers: { ...this.requestOptions.headers, "HTTP-Referer": "https://0.security", "X-Title": "0 Security Scanner" } } : {}),
+        ...(this.route && Object.keys(goEndpointHeaders(this.route, this.conversationId)).length ? { headers: { ...this.requestOptions.headers, ...goEndpointHeaders(this.route, this.conversationId) } } : {}),
         ...(model.reasoning && effort ? { reasoning: effort } : {}),
+        ...keyPlan?.options,
       };
 
       const maxAttempts = this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
@@ -636,12 +662,17 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       if (final.stopReason === "aborted" || final.stopReason === "error") {
         if (call.operatorAborted()) return this.cancelledResult(start, label);
         if (state.failure) return this.failureResult(start, label, state.failure, redact, timeout.signal.aborted);
-        return this.errorResult(start, label, redact(final.errorMessage ?? "unknown error"), timeout.signal.aborted, usage);
+        // Some pi api modules (the Google SDK) drop the HTTP status from their message; keep it, as the default client did.
+        const text = redact(final.errorMessage ?? "unknown error");
+        const status = state.httpStatus !== undefined && !text.includes(String(state.httpStatus)) ? `${state.httpStatus} ` : "";
+        return this.errorResult(start, label, `${status}${text}`, timeout.signal.aborted, usage);
       }
       // Operator pressed Esc after the provider finished but before we returned: honour it.
       if (call.operatorAborted()) return this.cancelledResult(start, label);
 
       const converted = fromPiAssistant(final, target);
+      // kimi / z-ai / OpenCode-Claude never had their thinking replayed; keep it out of the sidecar.
+      if (!keyReasoning) delete converted.providerRaw;
       const result: NativeRuntimeResult = {
         content: converted.content,
         stopReason: mapPiStopReason(final.stopReason, converted.content.some((b) => b.type === "tool_use")),

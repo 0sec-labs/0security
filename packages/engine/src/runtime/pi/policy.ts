@@ -43,6 +43,7 @@ import {
 import {
   LOCAL_ADMISSION_UNAVAILABLE,
   assertRequestAdmission,
+  isLocalAdmissionFailure,
   parseRequestAdmission,
   type RequestAdmission,
 } from "../request-admission.js";
@@ -74,6 +75,8 @@ export interface PolicyFetchOptions {
   /** Catalog cache shared across calls so admission does one GET per route. */
   admissionCache: Map<string, Promise<RequestAdmission>>;
   baseFetch?: typeof fetch;
+  /** The base fetch rewrites the body (JSON-wire adapters) and checks admission on the final request itself. */
+  admissionAfterTransform?: boolean;
 }
 
 export class FailoverRequested extends Error {
@@ -117,6 +120,17 @@ async function gatewayAdmission(
   return pending;
 }
 
+/** Gateway admission for an already-final request body; the JSON-wire adapters call this just before dispatch. */
+export async function checkRequestAdmission(
+  options: Pick<PolicyFetchOptions, "baseUrl" | "admissionCache" | "signal" | "baseFetch">,
+  url: URL,
+  init: RequestInit,
+  model: string,
+): Promise<void> {
+  if (typeof init.body !== "string") throw new Error(`${LOCAL_ADMISSION_UNAVAILABLE} serialized JSON request body is required; no inference request sent`);
+  assertRequestAdmission(init.body, await gatewayAdmission(options as PolicyFetchOptions, url, init, model));
+}
+
 /** Build a `fetch` implementing the retry / failover / replay-safety policy above. */
 export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
   const { env, label, state } = options;
@@ -137,7 +151,7 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
       await waitForRateLimitCooldown(label, options.signal);
       if (options.operatorAborted()) throw new DOMException("cancelled by operator", "AbortError");
 
-      if (env["ZERO_REQUIRE_REQUEST_ADMISSION"] === "1" && typeof init?.body === "string") {
+      if (env["ZERO_REQUIRE_REQUEST_ADMISSION"] === "1" && !options.admissionAfterTransform && typeof init?.body === "string") {
         let model = "";
         try { model = String((JSON.parse(init.body) as { model?: unknown }).model ?? ""); } catch { /* admission below rejects */ }
         try { assertRequestAdmission(init.body, await gatewayAdmission(options, url, init, model)); }
@@ -149,6 +163,7 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         res = await base(input, { ...init, redirect: "error" });
       } catch (error) {
         if (options.operatorAborted()) throw error;
+        if (error instanceof Error && isLocalAdmissionFailure(error.message)) return fail(error);
         const failure = classifyTransportFailure(error);
         if (!failure.beforeDispatch) return fail(new Error(unknownTransportOutcome(label, failure), { cause: error }));
         if (retrySafe) return fail(new Error(`${label} connection failed before inference dispatch [${failure.code}]. Automatic replay is disabled by the configured retry policy`, { cause: error }));

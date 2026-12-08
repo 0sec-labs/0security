@@ -170,7 +170,12 @@ export function buildUrl(this: WireView): string {
  * legacy name, so we flip based on model prefix.
  */
 export function maxTokensParamKey(this: WireView): "max_tokens" | "max_completion_tokens" {
-  return /^gpt-[56](?:[-.]|$)|^o[1-3](?:[-_]|$)/i.test(this.model)
+  return maxTokensParamKeyFor(this.model);
+}
+
+/** The same choice by model id alone, for callers that hold no wire view (the pi-ai JSON chat adapter). */
+export function maxTokensParamKeyFor(model: string): "max_tokens" | "max_completion_tokens" {
+  return /^gpt-[56](?:[-.]|$)|^o[1-3](?:[-_]|$)/i.test(model)
     ? "max_completion_tokens"
     : "max_tokens";
 }
