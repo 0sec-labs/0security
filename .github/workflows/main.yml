@@ -628,6 +628,34 @@ jobs:
           DEEPSEEK_API_KEY: ""
           AZURE_OPENAI_API_KEY: ""
           KIMI_API_KEY: ""
+      - name: Run the portable sandbox unit tests
+        run: pnpm --filter @0/engine exec vitest run src/plugins/extensions/__tests__/sandbox.test.ts
+        env:
+          ZERO_CHATGPT_ACCESS_TOKEN: ""
+          ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+          ZERO_CHATGPT_ACCOUNT_ID: ""
+          ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+          OPENAI_API_KEY: ""
+          OPENROUTER_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          QWEN_API_KEY: ""
+          DEEPSEEK_API_KEY: ""
+          AZURE_OPENAI_API_KEY: ""
+          KIMI_API_KEY: ""
+      - name: Run the GitHub webhook tests
+        run: pnpm --filter @0/cli exec vitest run src/web/github-webhook.test.ts
+        env:
+          ZERO_CHATGPT_ACCESS_TOKEN: ""
+          ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: ""
+          ZERO_CHATGPT_ACCOUNT_ID: ""
+          ZERO_CODEX_AUTH_JSON_PATH: "/tmp/0-ci-no-auth.json"
+          OPENAI_API_KEY: ""
+          OPENROUTER_API_KEY: ""
+          ANTHROPIC_API_KEY: ""
+          QWEN_API_KEY: ""
+          DEEPSEEK_API_KEY: ""
+          AZURE_OPENAI_API_KEY: ""
+          KIMI_API_KEY: ""
 
   verify:
     name: verify
