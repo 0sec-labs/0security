@@ -67,11 +67,13 @@ export async function runRemoteWorkspaceBatches(input: {
     const contextKey = context.length || options.repoContext || policies.length
       ? createHash("sha256").update(JSON.stringify(policies.length ? [context, Boolean(options.repoContext), options.overview !== false, policies] : [context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
       : undefined;
-    const key = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
+    const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
+    const runtimeKey = createHash("sha256").update(JSON.stringify([options.provider ?? null, options.model ?? null, options.prepass !== "off"])).digest("hex");
+    const key = `${previousKey}:settings-v2:${runtimeKey}`;
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
-    if (options.resume !== undefined && (!old || old.folder !== target || old.attachedSelectionKey !== key || old.gitHead !== plan.head || old.executionMode !== "pinned-source")) {
+    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && old.attachedSelectionKey !== previousKey) || old.gitHead !== plan.head || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
     const scan = old ?? ledger.createScan({ folder: target, label: target, gitHead: plan.head,
