@@ -53,6 +53,7 @@ export async function tryPiSourceReview(input: {
   const prePass = options.prepass === "off" ? undefined : { result: await input.runPrePass() };
 
   const context = boundedSteeringContext(steering.context);
+  const leads = prePass?.result ? scopedPrepassLeads(source, prePass.result) : undefined;
   const interrupt = trapInterrupts();
   const controller = new AbortController();
   const watch = setInterval(() => { if (interrupt.requested()) controller.abort(); }, 25);
@@ -60,7 +61,7 @@ export async function tryPiSourceReview(input: {
   let stopped: boolean;
   try {
     result = await deps.runPiSourceScan({
-      source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(prePass?.result ? { leads: scopedPrepassLeads(source, prePass.result) } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
+      source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(leads ? { leads } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
       signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
     });
     stopped = interrupt.requested();
@@ -77,7 +78,7 @@ export async function tryPiSourceReview(input: {
   const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
   const completedAt = deps.now().toISOString();
   const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-  const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+  const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0 } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
   const outcome: ScanOutcome = {
     ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
     ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),

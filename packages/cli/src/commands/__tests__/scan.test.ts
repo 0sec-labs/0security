@@ -126,6 +126,7 @@ describe("bounded committed-source scan", () => {
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
       leads: [{ path: "app.js", line: 1, rule: "operator-rule" }],
     }));
+    expect(report.sourceReview.prepass).toEqual({ tools: ["semgrep"], leads: 1 });
     expect(report.findings[0]).toMatchObject({ ruleSource: "custom", description: expect.stringContaining("operator-rule") });
     expect(retainedScanSnapshot(report.threadId, dbPath).findings[0]).toMatchObject({ ruleSource: "custom" });
   });
