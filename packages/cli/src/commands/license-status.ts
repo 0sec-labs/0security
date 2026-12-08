@@ -2,9 +2,8 @@
 // Offline: the key is verified on this machine and nothing is sent anywhere.
 import { existsSync } from "node:fs";
 import type { Command } from "commander";
-import { TeamUserTable } from "@0/engine/storage";
 import { licenseStatusLines, readLicenseStatus, teamSeatLimit } from "../enterprise-bridge.js";
-import { findTeamConfigPath, isolatedTeamPaths, readPrivateConfig } from "../web/team-setup.js";
+import { countTeamSeats, findTeamConfigPath, readPrivateConfig } from "../web/team-setup.js";
 
 export interface LicenseCommandDeps { out?: (line: string) => void; cwd?: string; stateRoot?: string }
 
@@ -25,12 +24,8 @@ export function readTeamSeats(options: { cwd?: string; stateRoot?: string; confi
     const path = findTeamConfigPath({ workspacePath: options.cwd ?? process.cwd(), stateRoot: options.stateRoot, explicitConfigPath: options.configPath ?? process.env.ZERO_TEAM_CONFIG });
     if (!path || !existsSync(path)) return { ...base, used: null, counted: "none" };
     const config = readPrivateConfig(path);
-    const { dbPath } = isolatedTeamPaths(config.workspace.id, options.stateRoot);
-    if (existsSync(dbPath)) {
-      const table = new TeamUserTable(dbPath);
-      try { return { ...base, used: table.list().filter((row) => row.active && !row.deleted).length, counted: "database" }; } finally { table.close(); }
-    }
-    return { ...base, used: config.users.length, counted: "team-file" };
+    const count = countTeamSeats(config, options.stateRoot);
+    return { ...base, used: count.used, counted: count.counted };
   } catch {
     return { ...base, used: null, counted: "none" };
   }

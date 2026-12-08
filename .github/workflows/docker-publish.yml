@@ -321,6 +321,14 @@ jobs:
             echo "ALL_TOOLS_OK"
           '
 
+      - name: Smoke-test model routes in the published image
+        run: |
+          set -euo pipefail
+          # Every pi-ai route must load its provider module from /app/dist (Bedrock shipped without it in v0.48.x).
+          IMAGE="${{ steps.image.outputs.name }}@${{ steps.digest.outputs.digest }}"
+          docker run --rm -v "$PWD/scripts/smoke-provider-routes.mjs:/smoke/smoke-provider-routes.mjs:ro" \
+            --entrypoint node "$IMAGE" /smoke/smoke-provider-routes.mjs /app/dist/0.js
+
       - name: Upload digest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
