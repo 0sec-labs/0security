@@ -140,6 +140,7 @@ export async function prepareConsoleSourceReview(
   const { head, base, remoteWorkspace, remoteDiff, remoteFiles, paths: requestedPaths } = request;
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
   const identity = runtime?.connectionIdentity();
+  const reasoningEffort = runtime?.reasoningConfiguration()?.effort;
   const ready = () => managed.status === "ready" && managed.execution.backend === "local" && managed.execution.status === "ready"
     && managed.execution.workspacePath === workspacePath && consoleExecutionProfile(options.homeDir) === "local"
     && !managed.turn && !managed.initialization && !managed.configuration && !managed.pendingConfiguration
@@ -149,7 +150,8 @@ export async function prepareConsoleSourceReview(
     && !managed.initialMessages.length && session?.messages.length === 0 && managed.session === session
     && !managed.lastOutcome && managed.usage.inputTokens === 0 && managed.usage.outputTokens === 0
     && managed.executionEpoch === executionEpoch && managed.workspacePath === workspacePath && managed.costCeilingUsd === costCeilingUsd
-    && managed.runtime === runtime && managed.runtime?.connectionIdentity() === identity;
+    && managed.runtime === runtime && managed.runtime?.connectionIdentity() === identity
+    && managed.runtime?.reasoningConfiguration()?.effort === reasoningEffort;
   if (workspacePath) assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   const costCap = options.sourceReviewCostCapUsd;
   if (costCap !== undefined && costCeilingUsd !== undefined && costCeilingUsd > costCap) {
@@ -190,6 +192,7 @@ export async function prepareConsoleSourceReview(
       ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_STREAM_MAX_ATTEMPTS: "1",
       ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };
     runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
+    if (runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
   } catch { throw notReady(); }
   const selectedPaths = remoteFiles ?? requestedPaths;
   const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
@@ -221,7 +224,7 @@ export async function prepareConsoleSourceReview(
   const model = runtimeForReview.resolvedModel();
   const provider = runtimeForReview.resolvedProvider();
   if (!provider) throw notReady();
-  const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
+  const run: typeof runBoundedPiText = request => runBoundedPiText({ ...request, reasoning: reasoningEffort }, () => runtimeForReview);
   await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, leads: prepass?.leads, context, policies: request.policies, budget, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= budget) maximumCostUsd = ceiling;

@@ -56,6 +56,16 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("rejects a worker binding with a different reasoning effort", async () => {
+    const { managed, request, fetch } = fixture();
+    const runtime = managed.runtime!;
+    runtime.setReasoningEffort("low");
+    const binding = runtime.exportPrivateWorkerBinding();
+    vi.spyOn(runtime, "exportPrivateWorkerBinding").mockReturnValue({ ...binding, reasoningEffort: "high" });
+    await expect(preflightConsoleSourceReview(managed, request)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["https://fixture.cognitiveservices.azure.com/openai/v1", "responses", true],
     ["https://fixture.openai.azure.com/openai/v1", "chat_completions", false],
@@ -136,6 +146,7 @@ describe("durable server-owned bounded source review", () => {
   it("reserves before inference, preserves the exact account, and settles report and coverage once", async () => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();
+    managed.runtime!.setReasoningEffort("low");
     const id = attachedPinnedSourceScanId(managed.id);
     let wasReserved = false;
     fetch.mockImplementation(async () => {
@@ -153,6 +164,7 @@ describe("durable server-owned bounded source review", () => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-account-key");
     const body = JSON.parse(String(init?.body));
     expect(body).toMatchObject({ model: "gpt-6-luna", max_output_tokens: 4096 });
+    expect(body.configuration_update?.reasoning?.effort ?? body.reasoning?.effort).toBe("low");
     expect(body.tools ?? []).toEqual([]);
     expect(JSON.stringify(body.input)).toContain("retentionDays");
     const done = consoleSourceReviewStatus(host, managed, { version: 1 });
