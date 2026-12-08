@@ -441,3 +441,5 @@ export function scanExitCode(outcome: ScanOutcome, findings: readonly Finding[],
   // Units not reviewed mean the review is partial, whatever stopped it.
   return isPartial(outcome) && !outcome.allowPartial ? 3 : 0;
 }
+
+export const emptyStoredReport = (startedAt: string): ScanReport => ({ target: "", scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], warnings: [] } as unknown as ScanReport);

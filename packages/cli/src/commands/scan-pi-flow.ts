@@ -1,0 +1,94 @@
+import { randomUUID } from "node:crypto";
+import type { PrePassLeads, ScanReport } from "@0/engine/shared";
+import { osecDB } from "@0/engine/storage";
+import { consoleExecutionProfile } from "../console-execution.js";
+import { matcherFlags } from "../inventory-options.js";
+import { assertLocalEngineAvailable } from "../local-engine.js";
+import { trapInterrupts } from "../scan-interrupt.js";
+import { pinPrDiff } from "../scan-pinned-pr-diff.js";
+import { pinScanSource } from "../scan-pinned-source.js";
+import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
+import { reviewScopeFiles } from "../scan-review.js";
+import type { Steering } from "../scan-steering.js";
+import { scanTimeout } from "../scan-timeout.js";
+import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
+
+interface PiSourceReview {
+  review?: { outcome: ScanOutcome; merged: ReturnType<typeof mergePasses>; report: ScanReport };
+  prePass?: { result: PrePassLeads | undefined };
+}
+
+/** Attempt the bounded route before creating a console thread. A paid attempt always returns a report. */
+export async function tryPiSourceReview(input: {
+  options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
+  model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
+  scope?: string[]; steering: Steering; eligible: boolean; runPrePass: () => Promise<PrePassLeads | undefined>;
+}): Promise<PiSourceReview> {
+  const { options, deps, resolved, model, budget, startedAt, extras, scope, steering } = input;
+  const prReview = options.skill === "pr-diff-review";
+  if (!deps.runPiSourceScan || !input.eligible || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff))
+    || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
+    || options.reasoning || options.onlyFiles || options.resume || options.rescan || options.force || options.serveLedger
+    || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
+    || options.centralGuard || options.known?.length || steering.context.length || steering.policies.length
+    || options.scanner?.length || options.rules?.length
+    || options.coverageRounds !== undefined || options.retries !== undefined
+    || consoleExecutionProfile() !== "local") return {};
+
+  try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
+  const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
+  const source = await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope });
+  if (!source) return {};
+  const prDiff = prReview ? await pinPrDiff(resolved.folder, source) : undefined;
+  if (prReview && !prDiff) return {};
+  const prePass = options.prepass === "off" ? undefined : { result: await input.runPrePass() };
+  if (prePass?.result?.leads.length) return { prePass };
+
+  const interrupt = trapInterrupts();
+  const controller = new AbortController();
+  const watch = setInterval(() => { if (interrupt.requested()) controller.abort(); }, 25);
+  let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
+  let stopped: boolean;
+  try {
+    result = await deps.runPiSourceScan({
+      source, ...(prDiff ? { prDiff } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
+      signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
+    });
+    stopped = interrupt.requested();
+  } finally {
+    clearInterval(watch);
+    interrupt.dispose();
+  }
+  if (!result && stopped) result = { findings: [], reviewed: [], error: "Committed-source review cancelled before dispatch." };
+  if (!result) return { prePass };
+
+  const threadId = randomUUID();
+  const findings = stopped ? [] : result.findings;
+  const reviewed = stopped ? [] : result.reviewed;
+  const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
+  const completedAt = deps.now().toISOString();
+  const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
+  const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length };
+  const outcome: ScanOutcome = {
+    ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
+    ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
+    sourceReview: receipt, failed: Boolean(result.error && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
+    ...(result.error ? { error: result.error } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+    ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
+    ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
+    summary: prDiff && !result.error && !stopped
+      ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
+      : `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`,
+    fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: 0, used: 0 } },
+  };
+  const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
+  const db = new osecDB(options.dbPath);
+  try {
+    db.transaction(() => {
+      db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
+      for (const finding of findings) db.saveFinding(threadId, finding);
+      db.completeScan(threadId, { source: "pi-committed-review", originalReport: { ...report, findings: [] } });
+    });
+  } finally { db.close(); }
+  return { review: { outcome, merged, report }, prePass };
+}

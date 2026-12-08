@@ -7,7 +7,6 @@
  */
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
 import { analyticsPipeline } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
-import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +21,7 @@ import { prePassExtras, prepassFailureMessage, runPrePass, scannerVersion, type 
 import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } from "../evaluation-sheet.js";
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
-import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
+import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
 import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
@@ -54,10 +53,8 @@ import { appendRunMetric, type RunMetric } from "../run-metrics.js";
 import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
-import { consoleExecutionProfile } from "../console-execution.js";
-import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource } from "../scan-pinned-source.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
+import { tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
@@ -660,7 +657,6 @@ async function printCoverage(resolved: ResolvedTarget, options: ScanOptions, dep
   } finally { ledger.close(); }
 }
 
-const emptyStoredReport = (startedAt: string): ScanReport => ({ target: "", scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], warnings: [] } as unknown as ScanReport);
 
 /**
  * The batched flow: one thread per batch of units, a ledger row per unit, and a report that says how much was reviewed.
@@ -1011,78 +1007,19 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: deps.gitHead ?? defaultScanDeps.gitHead!, err: deps.err,
     });
-    const model = scanModelField(options).model;
-    const prReview = options.skill === "pr-diff-review";
-    let boundedPrePass: { result: PrePassLeads | undefined } | undefined;
-    if (deps.runPiSourceScan && !batched && before?.size === 0 && total === 1 && (options.skill === "scan" || options.skill === "review" || (prReview && options.diff))
-      && !options.engineUrl && !options.engineTokenEnv && !options.computer && !options.computersConfig
-      && !options.reasoning && !options.onlyFiles && !options.resume && !options.rescan && !options.force && !options.serveLedger
-      && !options.rerunRefused && !options.fallbackModel && !options.triage && options.triageBudget === undefined
-      && !options.centralGuard && !options.known?.length && !steering.context.length && !steering.policies.length && !pocImage
-      && !options.scanner?.length && !options.rules?.length
-      && options.coverageRounds === undefined && options.retries === undefined
-      && consoleExecutionProfile() === "local") {
-      let isolated = true;
-      try { assertLocalEngineAvailable(options.dbPath); } catch { isolated = false; }
-      const source = isolated ? await pinScanSource(resolved.folder, reviewScopeFiles(resolved.folder, scope, matcherFlags(options)), options.diff, scope ? { changedPaths: scope } : {}) : undefined;
-      const prDiff = prReview && source ? await pinPrDiff(resolved.folder, source) : undefined;
-      if (source && (!prReview || prDiff) && options.prepass !== "off") {
-        boundedPrePass = { result: await runPrePassFor(deps, resolved.folder, options) };
-      }
-      if (source && (!prReview || prDiff) && !boundedPrePass?.result?.leads.length) {
-        interrupt = trapInterrupts();
-        const controller = new AbortController();
-        const watch = setInterval(() => { if (interrupt?.requested()) controller.abort(); }, 25);
-        let result: Awaited<ReturnType<typeof runPiSourceScan>>;
-        try {
-          result = await deps.runPiSourceScan({
-            source, ...(prDiff ? { prDiff } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
-            signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
-          });
-        } finally {
-          clearInterval(watch);
-        }
-        if (interrupt.requested() && !result) result = { findings: [], reviewed: [], error: "Committed-source review cancelled before dispatch." };
-        if (result) {
-          scanTelemetry.started = true;
-          const threadId = randomUUID();
-          const stopped = interrupt.requested();
-          const findings = stopped ? [] : result.findings;
-          const reviewed = stopped ? [] : result.reviewed;
-          const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
-          const completedAt = deps.now().toISOString();
-          const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-          const receipt = { runner: "pi" as const, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length };
-          const outcome: ScanOutcome = {
-            ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
-            ...(boundedPrePass?.result ? { prepassTools: boundedPrePass.result.tools } : {}),
-            sourceReview: receipt, failed: Boolean(result.error && !result.timedOut && !result.budgetExhausted && !stopped), budgetExhausted: result.budgetExhausted === true,
-            ...(result.error ? { error: result.error } : {}), ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
-            ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
-            ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
-            summary: prDiff && !result.error && !stopped
-              ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
-              : `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`,
-            fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: 0, used: 0 } },
-          };
-          const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });
-          const db = new osecDB(options.dbPath);
-          try {
-            db.transaction(() => {
-              db.createScan({ target: outcome.target, depth: "default", format: "json", runtime: "api" }, threadId);
-              for (const finding of findings) db.saveFinding(threadId, finding);
-              db.completeScan(threadId, { source: "pi-committed-review", originalReport: { ...report, findings: [] } });
-            });
-          } finally { db.close(); }
-          await writeReport(outcome, merged, report, `0-scan-${threadId}`, options, deps);
-          deps.err(`${outcome.summary} ${totalsLine(scanTotals(outcome, merged))}`);
-          const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
-          if (code !== 0) process.exitCode = code;
-          return;
-        }
-        interrupt.dispose();
-        interrupt = undefined;
-      }
+    const bounded = await tryPiSourceReview({
+      options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,
+      eligible: !batched && before?.size === 0 && total === 1 && !pocImage,
+      runPrePass: () => runPrePassFor(deps, resolved!.folder, options),
+    });
+    if (bounded.review) {
+      const { outcome, merged, report } = bounded.review;
+      scanTelemetry.started = true;
+      await writeReport(outcome, merged, report, `0-scan-${outcome.threadId}`, options, deps);
+      deps.err(`${outcome.summary} ${totalsLine(scanTotals(outcome, merged))}`);
+      const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
+      if (code !== 0) process.exitCode = code;
+      return;
     }
     // A skill that is not a source review method keeps one thread. When that costs the batches, the report says so.
     const unbatched = !batched && keepsOneThread(options.skill) && (options.batches ?? "auto") === "auto" && total === 1 && options.resume === undefined
@@ -1094,7 +1031,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     ({ client, stop: stopConsole } = await connect(options, deps));
     scanTelemetry.started = true; announceProvider(options, deps, defaultScanModel(options));
     // --budget is the total: each pass gets an equal share, so the cost stays predictable however many passes run.
-    let prePass = boundedPrePass ? boundedPrePass.result : options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
+    let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : await runPrePassFor(deps, resolved.folder, options);
     if (prePass) extras.prepassTools = prePass.tools;
     const customLeads = prePass?.leads.filter(lead => lead.ruleSource === "custom");
     if (prePass && scope) {
