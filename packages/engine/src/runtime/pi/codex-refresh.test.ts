@@ -3,11 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  getChatGptCodexAccessToken,
-  LlmApiRuntime,
-  __resetChatGptCodexAuthStateForTests,
-} from "./llm-api.js";
+import { getChatGptCodexAccessToken, __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
+import { PiAiRuntime } from "./runtime.js";
 
 /**
  * Regression: OpenAI rotates the Codex refresh_token on every refresh. If the
@@ -84,7 +81,7 @@ describe("Codex refresh-token rotation write-back", () => {
 
   it("keeps an existing runtime identity without overwriting a later file login", async () => {
     writeFileSync(authPath, JSON.stringify({ tokens: { refresh_token: "older-fixture", account_id: "older-account" } }));
-    const runtime = new LlmApiRuntime({
+    const runtime = new PiAiRuntime({
       type: "api", timeout: 5000, provider: "chatgpt-codex", model: "gpt-fixture",
       env: {
         "ZERO_CODEX_AUTH_JSON_PATH": authPath, "ZERO_CHATGPT_ACCESS_TOKEN": "",

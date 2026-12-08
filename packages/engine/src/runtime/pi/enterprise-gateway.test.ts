@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "./llm-api.js";
-import { discoverAndRegisterPricing, resetPricingDiscovery } from "../shared/pricing-discovery.js";
-import type { NativeMessage, NativeToolDef } from "./types.js";
+import { PiAiRuntime } from "./runtime.js";
+import { discoverAndRegisterPricing, resetPricingDiscovery } from "../../shared/pricing-discovery.js";
+import type { NativeMessage, NativeToolDef } from "../types.js";
 
 // Enterprise gateway: a LiteLLM proxy (or any OpenAI-compatible server) in
 // front of Bedrock. LiteLLM names models `bedrock/<model-id>` and serves them
@@ -27,17 +27,28 @@ async function gateway(): Promise<string> {
     const body = JSON.parse(await readBody(req) || "{}");
     seen.push({ url: req.url ?? "", auth: req.headers.authorization, body });
     const hasToolResult = (body.messages ?? []).some((m: any) => m.role === "tool");
+    const finalText = "Reviewed.";
+    const toolCall = { id: "call_1", type: "function", function: { name: "read_file", arguments: '{"path":"src/main.ts"}' } };
+    if (body.stream === true) {
+      // pi requests chat completions as SSE; the gateway answers in kind.
+      const chunk = (delta: unknown, finish: string | null, usage?: unknown) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: body.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
+      res.setHeader("content-type", "text/event-stream");
+      res.end(hasToolResult
+        ? chunk({ role: "assistant", content: finalText }, null) + chunk({}, "stop", { prompt_tokens: 20, completion_tokens: 3, total_tokens: 23 }) + "data: [DONE]\n\n"
+        : chunk({ role: "assistant", tool_calls: [{ index: 0, ...toolCall }] }, null) + chunk({}, "tool_calls", { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }) + "data: [DONE]\n\n");
+      return;
+    }
     res.setHeader("content-type", "application/json");
     res.end(JSON.stringify(hasToolResult
-      ? { choices: [{ message: { role: "assistant", content: "Reviewed." }, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 3 } }
-      : { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "call_1", type: "function", function: { name: "read_file", arguments: '{"path":"src/main.ts"}' } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
+      ? { choices: [{ message: { role: "assistant", content: finalText }, finish_reason: "stop" }], usage: { prompt_tokens: 20, completion_tokens: 3 } }
+      : { choices: [{ message: { role: "assistant", content: null, tool_calls: [toolCall] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 5 } }));
   });
   await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve));
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
 }
 
 function runtime(base: string, extra: Record<string, string> = {}) {
-  return new LlmApiRuntime({ type: "api", timeout: 5000, provider: "openai", model: BEDROCK_MODEL, singleModel: true,
+  return new PiAiRuntime({ type: "api", timeout: 5000, provider: "openai", model: BEDROCK_MODEL, singleModel: true,
     env: { OPENAI_API_KEY: "synthetic-gateway-key", OPENAI_BASE_URL: base, OPENAI_WIRE_API: "chat_completions",
       ZERO_SELECTED_PROVIDER: "openai", ZERO_FORCE_PROVIDER: "", ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
       ZERO_CODEX_AUTH_JSON_PATH: "/nonexistent/0-test/auth.json", ...extra } });

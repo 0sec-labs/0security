@@ -1,9 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { LlmApiRuntime } from "./llm-api.js";
-import type { NativeRuntimeResult, RuntimeResult } from "./types.js";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { PiAiRuntime } from "./runtime.js";
+import type { NativeRuntimeResult, RuntimeResult } from "../types.js";
 
 // These tests count fetch calls; the shared-dispatcher warm-up fetch is not one of them.
 process.env["ZERO_LLM_SHARED_DISPATCHER"] = "1";
+
+// pi loads its model catalog lazily on the first call (real async I/O). Warm it up front so the fake-timer scenarios below
+// measure the request itself.
+beforeAll(async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ id: "c", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1 } }), { status: 200, headers: { "content-type": "application/json" } })));
+  await new PiAiRuntime({ type: "api", timeout: 5000, provider: "openai", model: "gpt-4o", env: { OPENAI_API_KEY: "synthetic-unused-credential", OPENAI_WIRE_API: "chat_completions", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } }).execute("warm");
+  vi.unstubAllGlobals();
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -12,9 +20,13 @@ afterEach(() => {
 });
 
 type Source = "runtime-first" | "operator-first" | "transport-error";
+// `http` pins the endpoint through OPENAI_BASE_URL; `http-default` leaves it to the provider default (the local relay-free
+// variant of the same scenario). `legacy` is the text-only execute() interface, `native` executeNative().
 const branches = [
   { transport: "http", method: "native" },
   { transport: "http", method: "legacy" },
+  { transport: "http-default", method: "native" },
+  { transport: "http-default", method: "legacy" },
   { transport: "relay", method: "native" },
   { transport: "relay", method: "legacy" },
 ] as const;
@@ -41,10 +53,10 @@ describe.each(branches)("timeout origin: $transport $method", ({ transport, meth
     vi.stubGlobal("fetch", fetch);
     const relayRequest = vi.fn((_envelope: unknown, signal?: AbortSignal) => request(signal));
     const runtime = transport === "relay"
-      ? new LlmApiRuntime({ type: "api", timeout: 20, provider: "chatgpt-codex", model: "gpt-6.1-sol",
+      ? new PiAiRuntime({ type: "api", timeout: 20, provider: "chatgpt-codex", model: "gpt-6.1-sol",
         providerTransport: { provider: "chatgpt-codex", models: ["gpt-6.1-sol"], identity: "synthetic-timeout-regression", request: relayRequest } })
-      : new LlmApiRuntime({ type: "api", timeout: 20, provider: "openai", model: "gpt-4o", env: {
-        OPENAI_API_KEY: "synthetic-unused-credential", OPENAI_WIRE_API: "chat_completions",
+      : new PiAiRuntime({ type: "api", timeout: 20, provider: "openai", model: "gpt-4o", env: {
+        OPENAI_API_KEY: "synthetic-unused-credential", ...(transport === "http" ? { OPENAI_BASE_URL: "https://api.openai.com/v1" } : {}), OPENAI_WIRE_API: "chat_completions",
         ZERO_FORCE_PROVIDER: "", ZERO_SELECTED_PROVIDER: "", ZERO_LLM_FALLBACK: "", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1",
       } });
     const pending = method === "native"
@@ -76,6 +88,9 @@ describe.each(branches)("timeout origin: $transport $method", ({ transport, meth
     if (transport === "relay") {
       expect(fetch).not.toHaveBeenCalled();
       expect(relayRequest).toHaveBeenCalledTimes(1);
-    } else expect(fetch).toHaveBeenCalledTimes(1);
+    } else {
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/chat/completions");
+    }
   });
 });

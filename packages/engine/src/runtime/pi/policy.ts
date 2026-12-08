@@ -184,10 +184,36 @@ export function createPolicyFetch(options: PolicyFetchOptions): typeof fetch {
         return fail(new Error(`${label} gateway HTTP ${res.status}; request outcome may be unknown. Automatic replay is disabled`));
       }
       if (!res.ok) state.httpStatus = res.status;
-      if (res.ok || !isRetryableHttpStatus(res.status)) return res;
+      if (res.ok) return guardAcceptedBody(res);
+      if (!isRetryableHttpStatus(res.status)) return res;
 
       // Retry and failover are both wrong after an operator cancellation.
       if (options.operatorAborted()) throw new DOMException("cancelled by operator", "AbortError");
+
+  /**
+   * The provider accepted the request: a socket failure while the body is still being read is an unknown outcome and is
+   * never replayed. It is recorded here because pi's stream layer would flatten it into a string its retry would accept.
+   */
+  const guardAcceptedBody = (res: Response): Response => {
+    if (!res.body) return res;
+    const reader = res.body.getReader();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) controller.close(); else controller.enqueue(value);
+        } catch (error) {
+          if (!options.signal.aborted) {
+            const wrapped = new Error(unknownTransportOutcome(label, classifyTransportFailure(error)), { cause: error });
+            state.failure ??= wrapped;
+            controller.error(wrapped);
+          } else controller.error(error);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    });
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
 
       const is429 = res.status === 429;
       let bodyText: string | undefined;

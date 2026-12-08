@@ -1,16 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { LlmApiRuntime, shouldRetryNativeStream } from "./llm-api.js";
-import { isTransientLlmError } from "../agent/native-loop.js";
+import { shouldRetryNativeStream } from "../providers/retry.js";
+import { PiAiRuntime } from "./runtime.js";
+import { isTransientLlmError } from "../../agent/native-loop.js";
 
 const socketMessage = "The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
 function runtime(env: Record<string, string> = {}, timeout = 5000) {
-  return new LlmApiRuntime({ type: "api", provider: "openrouter", model: "z-ai/glm-5.3-flash", timeout,
+  return new PiAiRuntime({ type: "api", provider: "openrouter", model: "z-ai/glm-5.3-flash", timeout,
     env: { OPENROUTER_API_KEY: "synthetic-not-a-secret", OPENROUTER_WIRE_API: "chat_completions",
       ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "", ...env } });
 }
-const complete = () => new Response(JSON.stringify({ choices: [{ message: { content: "Finished" }, finish_reason: "stop" }], usage: { prompt_tokens: 2, completion_tokens: 1 } }));
+// pi requests chat completions as SSE.
+const complete = () => {
+  const chunk = (delta: unknown, finish: string | null, usage?: unknown) => `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "z-ai/glm-5.3-flash", choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
+  return new Response(chunk({ role: "assistant", content: "Finished" }, null) + chunk({}, "stop", { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 }) + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+};
 const run = (rt = runtime(), signal?: AbortSignal) => rt.executeNative("Synthetic transport test", [], [], undefined, signal);
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -46,7 +51,7 @@ describe("inference transport retry safety", () => {
   ] as const)("retries a proven pre-dispatch %s failure within the configured bound", async (_name, error) => {
     vi.useFakeTimers(); vi.spyOn(Math, "random").mockReturnValue(0);
     vi.stubEnv("ZERO_LLM_MAX_RETRIES", "1"); vi.stubEnv("ZERO_LLM_MAX_RETRY_WAIT_MS", "500");
-    const fetch = vi.fn().mockRejectedValueOnce(error()).mockResolvedValueOnce(complete()); vi.stubGlobal("fetch", fetch);
+    const fetch = vi.fn().mockRejectedValueOnce(error()).mockImplementationOnce(async () => complete()); vi.stubGlobal("fetch", fetch);
     const pending = run(); await vi.advanceTimersByTimeAsync(500);
     expect((await pending).stopReason).toBe("end_turn");
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -56,7 +61,7 @@ describe("inference transport retry safety", () => {
     vi.useFakeTimers(); vi.stubEnv("ZERO_LLM_MAX_RETRIES", "1");
     const request = vi.fn().mockRejectedValue(Object.assign(new Error("remote connection failed"), { code: "EAI_AGAIN" }));
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
-    const rt = new LlmApiRuntime({ type: "api", provider: "chatgpt-codex", model: "gpt-6.1-sol", timeout: 1000,
+    const rt = new PiAiRuntime({ type: "api", provider: "chatgpt-codex", model: "gpt-6.1-sol", timeout: 1000,
       providerTransport: { provider: "chatgpt-codex", models: ["gpt-6.1-sol"], identity: "synthetic-transport", request } });
     const pending = run(rt); await vi.advanceTimersByTimeAsync(500);
     expect((await pending).error).toContain("Automatic replay is disabled");
@@ -150,7 +155,7 @@ describe("inference transport retry safety", () => {
 describe("Bun OpenRouter connection reuse", () => {
   it("uses a fresh connection without enabling verbose header logging or replay", async () => {
     vi.stubGlobal("Bun", { version: "synthetic" });
-    const fetch = vi.fn().mockResolvedValue(complete()); vi.stubGlobal("fetch", fetch);
+    const fetch = vi.fn().mockImplementation(async () => complete()); vi.stubGlobal("fetch", fetch);
     expect((await run()).stopReason).toBe("end_turn");
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetch.mock.calls[0][1]).toMatchObject({ keepalive: false });
@@ -158,7 +163,7 @@ describe("Bun OpenRouter connection reuse", () => {
   });
   it("preserves the default transport options under Node", async () => {
     vi.stubGlobal("Bun", undefined);
-    const fetch = vi.fn().mockResolvedValue(complete()); vi.stubGlobal("fetch", fetch);
+    const fetch = vi.fn().mockImplementation(async () => complete()); vi.stubGlobal("fetch", fetch);
     expect((await run()).stopReason).toBe("end_turn");
     expect(fetch.mock.calls[0][1]).not.toHaveProperty("keepalive");
   });

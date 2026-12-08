@@ -1,12 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import {
-  LlmApiRuntime,
-  shouldRetryNativeStream,
-  llmStreamMaxAttempts,
-  streamRetryBackoffMs,
-} from "./llm-api.js";
-import { diag, type DiagnosticEvent } from "../diagnostics/channel.js";
-import type { NativeRuntimeResult } from "./types.js";
+import { shouldRetryNativeStream, llmStreamMaxAttempts, streamRetryBackoffMs } from "../providers/retry.js";
+import { diag, type DiagnosticEvent } from "../../diagnostics/channel.js";
+import { PiAiRuntime } from "./runtime.js";
+import type { NativeRuntimeResult } from "../types.js";
 
 // A transient empty-stream outcome exactly as consumeResponsesStream shapes it.
 function transient(message: string): NativeRuntimeResult {
@@ -119,28 +115,28 @@ describe("stream retry policy knobs", () => {
   });
 });
 
-describe("executeNative bounded retry loop", () => {
-  const savedAttempts = process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"];
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (savedAttempts === undefined) delete process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"];
-    else process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"] = savedAttempts;
-  });
+describe("executeNative bounded retry loop (wire level)", () => {
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-  function newRuntime(): LlmApiRuntime {
-    return new LlmApiRuntime({
+  function newRuntime(): PiAiRuntime {
+    return new PiAiRuntime({
       type: "api", timeout: 5000, provider: "openai", model: "gpt-test",
-      env: { OPENAI_API_KEY: "test-fixture-key" },
+      env: { OPENAI_API_KEY: "test-fixture-key", OPENAI_WIRE_API: "responses", ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_LLM_FALLBACK: "" },
     });
   }
-
-  // Make the backoff instant so the loop never sleeps in the test.
-  function instantTimers(): void {
-    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void) => {
-      fn();
-      return 0 as unknown as ReturnType<typeof setTimeout>;
-    }) as typeof setTimeout);
-  }
+  const run = (rt: PiAiRuntime, signal?: AbortSignal) => rt.executeNative("sys", [{ role: "user", content: [{ type: "text", text: "hi" }] }], [], undefined, signal);
+  const sse = (events: unknown[]): Response => new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), { status: 200, headers: { "content-type": "text/event-stream" } });
+  // HTTP 200 whose stream ends before any terminal event: the transient empty-stream outcome.
+  const emptyStream = (): Response => sse([{ type: "response.created", response: { id: "r0", status: "in_progress" } }]);
+  const recovered = (): Response => {
+    const message = { type: "message", id: "m1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "recovered", annotations: [] }] };
+    return sse([
+      { type: "response.created", response: { id: "r1", status: "in_progress" } },
+      { type: "response.output_item.added", output_index: 0, item: { type: "message", id: "m1", role: "assistant", status: "in_progress", content: [] } },
+      { type: "response.output_item.done", output_index: 0, item: message },
+      { type: "response.completed", response: { id: "r1", status: "completed", output: [message], usage: { input_tokens: 1, output_tokens: 1 } } },
+    ]);
+  };
 
   function captureDiag(): { events: DiagnosticEvent[]; release: () => void } {
     const events: DiagnosticEvent[] = [];
@@ -148,81 +144,71 @@ describe("executeNative bounded retry loop", () => {
     return { events, release };
   }
 
+  async function settle<T>(pending: Promise<T>): Promise<T> {
+    // The model catalog loads lazily on the first call; keep advancing until the backoff timers have all fired.
+    let done = false;
+    void pending.finally(() => { done = true; });
+    for (let i = 0; i < 200 && !done; i++) await vi.advanceTimersByTimeAsync(100);
+    return pending;
+  }
+
   it("retries a transient empty stream and returns the eventual success", async () => {
-    process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"] = "3";
-    instantTimers();
-    const rt = newRuntime();
-    const attempt = vi.fn()
-      .mockResolvedValueOnce(transient("stream completed without final response"))
-      .mockResolvedValueOnce(transient("stream completed without final response"))
-      .mockResolvedValueOnce({
-        content: [{ type: "text", text: "recovered" }],
-        stopReason: "end_turn",
-        durationMs: 1,
-      } satisfies NativeRuntimeResult);
-    (rt as unknown as { executeNativeAttempt: unknown }).executeNativeAttempt = attempt;
-
+    vi.stubEnv("ZERO_LLM_STREAM_MAX_ATTEMPTS", "3");
+    vi.useFakeTimers();
+    const fetch = vi.fn().mockImplementationOnce(async () => emptyStream()).mockImplementationOnce(async () => emptyStream()).mockImplementationOnce(async () => recovered());
+    vi.stubGlobal("fetch", fetch);
     const { events, release } = captureDiag();
-    const result = await rt.executeNative("sys", [], []);
+    const result = await settle(run(newRuntime()));
     release();
-
-    expect(attempt).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(result.stopReason).toBe("end_turn");
     expect(result.content).toEqual([{ type: "text", text: "recovered" }]);
     expect(events.filter((e) => e.code === "stream_retry")).toHaveLength(2);
   });
 
   it("stops at the attempt cap and annotates the exhausted error", async () => {
-    process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"] = "3";
-    instantTimers();
-    const rt = newRuntime();
-    const attempt = vi.fn().mockResolvedValue(transient("stream completed without final response"));
-    (rt as unknown as { executeNativeAttempt: unknown }).executeNativeAttempt = attempt;
-
+    vi.stubEnv("ZERO_LLM_STREAM_MAX_ATTEMPTS", "3");
+    vi.useFakeTimers();
+    const fetch = vi.fn().mockImplementation(async () => emptyStream());
+    vi.stubGlobal("fetch", fetch);
     const { events, release } = captureDiag();
-    const result = await rt.executeNative("sys", [], []);
+    const result = await settle(run(newRuntime()));
     release();
-
-    expect(attempt).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(result.stopReason).toBe("error");
-    expect(result.error).toContain("stream completed without final response");
     expect(result.error).toContain("retried 3 times");
     expect(events.filter((e) => e.code === "stream_retry")).toHaveLength(2);
   });
 
-  it("does NOT retry a real API error — returns after one attempt", async () => {
-    process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"] = "3";
-    instantTimers();
-    const rt = newRuntime();
-    const attempt = vi.fn().mockResolvedValue({
-      content: [{ type: "text", text: "" }],
-      stopReason: "error",
-      durationMs: 1,
-      error: "OpenAI API error 400: invalid_request_error",
-    } satisfies NativeRuntimeResult);
-    (rt as unknown as { executeNativeAttempt: unknown }).executeNativeAttempt = attempt;
-
-    const result = await rt.executeNative("sys", [], []);
-
-    expect(attempt).toHaveBeenCalledTimes(1);
-    expect(result.error).toBe("OpenAI API error 400: invalid_request_error");
+  it("does NOT retry a real API error: it returns after one attempt, unannotated", async () => {
+    vi.stubEnv("ZERO_LLM_STREAM_MAX_ATTEMPTS", "3");
+    const fetch = vi.fn().mockImplementation(async () => new Response('{"error":{"message":"invalid_request_error","type":"invalid_request_error"}}', { status: 400, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    const result = await run(newRuntime());
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(result.stopReason).toBe("error");
+    expect(result.error).toContain("invalid_request_error");
     expect(result.error).not.toContain("retried");
   });
 
   it("does NOT retry when the operator has already aborted", async () => {
-    process.env["ZERO_LLM_STREAM_MAX_ATTEMPTS"] = "3";
-    instantTimers();
-    const rt = newRuntime();
-    const attempt = vi.fn().mockResolvedValue(transient("stream completed without final response"));
-    (rt as unknown as { executeNativeAttempt: unknown }).executeNativeAttempt = attempt;
-
+    vi.stubEnv("ZERO_LLM_STREAM_MAX_ATTEMPTS", "3");
+    const fetch = vi.fn().mockImplementation(async () => emptyStream());
+    vi.stubGlobal("fetch", fetch);
     const controller = new AbortController();
     controller.abort();
-    const result = await rt.executeNative("sys", [], [], undefined, controller.signal);
+    const result = await run(newRuntime(), controller.signal);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result.cancelled).toBe(true);
+  });
 
-    // One attempt runs (the attempt method itself decides how to treat an
-    // already-aborted signal); the loop never schedules a retry.
-    expect(attempt).toHaveBeenCalledTimes(1);
+  it("ZERO_LLM_STREAM_MAX_ATTEMPTS=1 makes a single attempt", async () => {
+    vi.stubEnv("ZERO_LLM_STREAM_MAX_ATTEMPTS", "1");
+    const fetch = vi.fn().mockImplementation(async () => emptyStream());
+    vi.stubGlobal("fetch", fetch);
+    const result = await run(newRuntime());
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(result.stopReason).toBe("error");
+    expect(result.error).not.toContain("retried");
   });
 });
