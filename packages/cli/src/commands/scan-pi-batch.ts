@@ -1,3 +1,4 @@
+import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
@@ -24,7 +25,7 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
     || options.coverageRounds !== undefined || options.retries !== undefined
-    || options.scanner?.length || options.rules?.length
+    || ((options.computer || options.engineUrl) && options.scanner?.length) || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
@@ -38,8 +39,12 @@ export async function localPinnedBatchBase(folder: string, options: ScanOptions,
 }
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false): string | undefined {
-  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !bindRuntime) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
+  const scannerSettings = options.scanner?.length ? {
+    scanners: parseScannerList(options.scanner), prepass: options.prepass !== "off",
+    timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
+  } : undefined;
+  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime) return;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : []), ...(scannerSettings ? [scannerSettings] : []), ...(bindRuntime ? [{ provider: process.env.ZERO_WORKBENCH_PROVIDER, model: process.env.ZERO_WORKBENCH_PROVIDER_MODEL, prepass: options.prepass !== "off" }] : [])])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {

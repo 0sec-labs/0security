@@ -93,13 +93,13 @@ describe("bounded committed-source scan", () => {
     return { dir, base, head, dbPath: join(folder(), "scans.db") };
   }
 
-  it("uses the default bounded route for a clean committed diff and retains the report", async () => {
+  it.each([undefined, ["foxguard"]])("uses the bounded route for a clean committed diff with scanner %j", async scanner => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => ["app.js"];
     f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 }));
-    await runScan(dir, options({ diff: base, dbPath }), f.deps);
+    await runScan(dir, options({ diff: base, dbPath, scanner }), f.deps);
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
       source: { head, base, files: [{ path: "app.js", content: "export const authRequired = false;\n" }] },
@@ -362,7 +362,7 @@ describe("bounded committed-source scan", () => {
       for (const file of reviewed) seen.add(file);
       return { findings: [], reviewed, costUsd: 0.01 };
     });
-    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", prepass: "off",
+    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", scanner: ["foxguard"], prepass: "off",
       ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
@@ -371,6 +371,10 @@ describe("bounded committed-source scan", () => {
     expect(seen.size).toBe(kind === "files" ? 2 : 4);
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    const inferenceCount = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
+    await runScan(dir, options({ ...config, scanner: ["gitleaks"], resume: report.coverage.scanId }), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(inferenceCount);
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
