@@ -94,7 +94,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   const startedAt = host.now().toISOString();
   const ledger = new CoverageLedger(dbPath);
   try {
-    const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: "openai",
+    const result = await runPiSourceScan({ source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model, provider: prepared.provider,
       budget: claim.budgetShareUsd, timeoutMs: Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000), signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling <= prepared.receipt.maximumCostUsd,
     }, prepared.run);

@@ -46,6 +46,7 @@ export async function prepareConsoleSourceReview(
   ready(): boolean;
   workspacePath: string;
   budget: number;
+  provider: string;
 }> {
   const { head, base, paths: requestedPaths } = validateSourceReviewInput(input);
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
@@ -67,8 +68,10 @@ export async function prepareConsoleSourceReview(
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
     const binding = runtime.exportPrivateWorkerBinding();
     // The provider must enforce the output ceiling on this exact endpoint.
-    if (binding.provider !== "openai" || binding.wireApi !== "responses" || binding.baseUrl.replace(/\/$/, "") !== "https://api.openai.com/v1"
-      || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
+    const endpoint = binding.baseUrl.replace(/\/$/, "");
+    const qualified = (binding.provider === "openai" && binding.wireApi === "responses" && endpoint === "https://api.openai.com/v1")
+      || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages" && endpoint === "https://api.anthropic.com");
+    if (!qualified || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
       || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
     const cap = Math.min(runtime.outputTokenLimit ?? 0, 4096);
     binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
@@ -87,8 +90,10 @@ export async function prepareConsoleSourceReview(
 
   let maximumCostUsd: number | undefined;
   const model = runtimeForReview.resolvedModel();
+  const provider = runtimeForReview.resolvedProvider();
+  if (!provider) throw notReady();
   const run: typeof runBoundedPiText = request => runBoundedPiText(request, () => runtimeForReview);
-  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider: "openai", budget: costCeilingUsd, timeoutMs: 10_000,
+  await runPiSourceScan({ source, ...(prDiff ? { prDiff } : {}), model, provider, budget: costCeilingUsd, timeoutMs: 10_000,
     signal: options.signal, beforeDispatch(ceiling) {
       if (Number.isFinite(ceiling) && ceiling > 0 && ceiling <= costCeilingUsd) maximumCostUsd = ceiling;
       return false; // Preflight never authorizes a model request.
@@ -99,7 +104,7 @@ export async function prepareConsoleSourceReview(
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
   } catch { throw notReady(); }
   return { receipt: { version: 1, head: source.head, files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd };
+    source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd, provider };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

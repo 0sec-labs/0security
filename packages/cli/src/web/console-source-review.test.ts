@@ -117,6 +117,38 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("enforces the bounded Messages payload and settles the captured Anthropic account once", async () => {
+    const runtime = createNativeApiRuntime({ type: "api", provider: "anthropic", model: "claude-sonnet-4-6", timeout: 1000,
+      env: { ANTHROPIC_API_KEY: "fixture-anthropic-key", ANTHROPIC_BASE_URL: "https://api.anthropic.com", ZERO_LLM_FALLBACK: "" } });
+    const { managed, head, fetch } = fixture({ runtime });
+    const host = jobHost();
+    const reply = { reviewed: ["review.ts"], findings: [] };
+    const events = [
+      { type: "message_start", message: { id: "msg_fixture", type: "message", role: "assistant", model: "claude-sonnet-4-6",
+        content: [], usage: { input_tokens: 12, output_tokens: 1 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: JSON.stringify(reply) } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 5 } },
+      { type: "message_stop" },
+    ];
+    fetch.mockResolvedValueOnce(new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+      { headers: { "content-type": "text/event-stream" } }));
+    expect(await startConsoleSourceReview(host, managed, { version: 1 })).toMatchObject({ state: "running", head });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledOnce();
+    const [url, init] = fetch.mock.lastCall!;
+    const endpoint = new URL(String(url));
+    expect(endpoint.origin + endpoint.pathname).toBe("https://api.anthropic.com/v1/messages");
+    expect(new Headers(init?.headers).get("x-api-key")).toBe("fixture-anthropic-key");
+    const body = JSON.parse(String(init?.body));
+    expect(body).toMatchObject({ model: "claude-sonnet-4-6", max_tokens: 4096 });
+    expect(body.tools ?? []).toEqual([]);
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({
+      state: "complete", head, opened: 1, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) },
+    });
+  });
+
   it("returns the retained report to the CLI when the start acknowledgement is lost", async () => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();
