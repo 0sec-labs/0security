@@ -171,9 +171,10 @@ export function pinnedBatchRunner(
       Promise<{ outcome: BatchOutcome; pass?: PassResult } | undefined> {
       if (ordinaryStarted) return;
       if (unresolved) return blocked("An earlier committed-source reservation is unresolved.");
-      const localScanner = Boolean(!ctx.remoteOnly && (ctx.options.scanner?.length || ctx.options.rules?.length));
-      const scannerReady = localScanner ? Boolean(ctx.prePass || ctx.options.prepass === "off")
-        : Boolean(!prePass || setup.scan.gitBase || !(ctx.options.computer || ctx.options.engineUrl));
+      const attached = Boolean(ctx.options.computer || ctx.options.engineUrl);
+      const mirroredScanner = attached && !ctx.remoteOnly && Boolean(ctx.options.scanner?.length || ctx.options.rules?.length);
+      const scannerReady = mirroredScanner ? Boolean(ctx.prePass || ctx.options.prepass === "off")
+        : Boolean(!prePass || setup.scan.gitBase || !attached);
       if (scannerReady && files.length === fileCount) {
         let done!: () => void;
         const preflight = new Promise<void>(resolve => { done = resolve; });
