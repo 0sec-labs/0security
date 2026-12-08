@@ -33,7 +33,7 @@ export async function tryPiSourceReview(input: {
   const policies = isPolicyReview ? boundedPolicySchema.safeParse(steering.policies).data : undefined;
   if (!deps.runPiSourceScan || !input.eligible || !(options.skill === "scan" || options.skill === "review" || (prReview && options.diff) || policies)
     || options.engineUrl || options.engineTokenEnv || options.computer || options.computersConfig
-    || options.reasoning || options.resume || options.rescan || options.force || options.serveLedger
+    || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
     || options.scanner?.length || options.rules?.length
@@ -57,7 +57,7 @@ export async function tryPiSourceReview(input: {
   let stopped: boolean;
   try {
     result = await deps.runPiSourceScan({
-      source, ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(prePass?.result ? { leads: scopedPrepassLeads(source, prePass.result) } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
+      source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(prePass?.result ? { leads: scopedPrepassLeads(source, prePass.result) } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
       signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
     });
     stopped = interrupt.requested();

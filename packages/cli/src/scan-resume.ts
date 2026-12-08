@@ -53,14 +53,14 @@ export function shellQuote(value: string): string {
 }
 
 export function attachedResumeArgs(options: {
-  onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
+  reasoning?: string; onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
   computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean;
 }, pinned = false): string {
   if (!pinned && !options.computer && !options.engineUrl) return "";
   const entries = [
     ["--computer", options.computer], ["--computers-config", options.computersConfig],
     ["--engine-url", options.engineUrl], ["--engine-token-env", options.engineTokenEnv], ["--db-path", options.dbPath],
-    ["--diff", options.diff], ["--skill", options.diff && options.skill === "pr-diff-review" ? options.skill : undefined], ["--only-files", options.onlyFiles], ["--model", options.model], ["--provider", options.provider], ["--batch-ceiling", options.batchCeiling], ["--workers", options.workers],
+    ["--diff", options.diff], ["--skill", options.diff && options.skill === "pr-diff-review" ? options.skill : undefined], ["--only-files", options.onlyFiles], ["--reasoning", options.reasoning], ["--model", options.model], ["--provider", options.provider], ["--batch-ceiling", options.batchCeiling], ["--workers", options.workers],
     ["--prepass", options.prepass === "off" ? "off" : undefined],
   ];
   const files = [["--context", options.context], ["--policy", options.policy], ["--org-policy", options.orgPolicy]] as const;

@@ -15,7 +15,7 @@ const preflight = z.object({ preflight: z.object({
 
 /** The CLI keeps the shared batch ledger. Each inference runs on its explicitly selected engine. */
 export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan {
-  return async ({ source, model, provider, budget, timeoutMs, signal, beforeDispatch, context, policies }) => {
+  return async ({ source, model, provider, reasoning, budget, timeoutMs, signal, beforeDispatch, context, policies }) => {
     const client = await ctx.openClient();
     const engineBatch = Boolean(ctx.remoteOnly || source.base);
     if (!await client.supportsCapability?.(engineBatch ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
@@ -29,7 +29,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     if (signal?.aborted || Date.now() >= deadline) return;
     const timeout = AbortSignal.timeout(Math.min(30_000, Math.max(1, deadline - Date.now())));
     const admissionSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const runtime = { ...(model ? { model } : {}), ...(provider ? { providerId: provider } : {}) };
+    const runtime = { ...(model ? { model } : {}), ...(provider ? { providerId: provider } : {}), ...(reasoning ? { reasoningEffort: reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", {
       title: `Scan ${ctx.resolved.label} batch`, runtime, costCeilingUsd: budget,
     }, admissionSignal));

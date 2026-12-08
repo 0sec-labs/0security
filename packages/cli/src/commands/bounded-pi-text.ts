@@ -25,7 +25,7 @@ export function supportsBoundedPiOutputCap(provider: string | undefined, wire: s
 }
 
 export async function runBoundedPiText(input: {
-  model?: string; provider?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
+  model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
   system: string; prompt: string; label: string; maxOutputTokens: number;
   beforeDispatch?: (ceilingUsd: number) => boolean;
   admitProvider?: (provider: string, model: string) => boolean;
@@ -40,6 +40,11 @@ export async function runBoundedPiText(input: {
       ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1",
       ZERO_MAX_COMPLETION_TOKENS: String(input.maxOutputTokens), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" },
   });
+  if (input.reasoning) {
+    try { runtime.setReasoningEffort(input.reasoning); } catch { return undefined; }
+  }
+  const effort = input.reasoning ? runtime.reasoningConfiguration()?.effort : undefined;
+  if (input.reasoning && effort !== input.reasoning) return undefined;
   const model = runtime.resolvedModel();
   const pricing = runtime.resolvedPricingModel();
   const provider = runtime.resolvedProvider();
@@ -48,7 +53,7 @@ export async function runBoundedPiText(input: {
   const wire = runtime.resolvedWireApi?.();
   const selectionMatches = () => runtime.resolvedModel() === model && runtime.resolvedProvider() === provider
     && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
-    && runtime.resolvedWireApi?.() === wire;
+    && runtime.resolvedWireApi?.() === wire && (!effort || runtime.reasoningConfiguration()?.effort === effort);
   if (model && (!isConnectionModelEnabled(provider, model, input.model) || (input.admitProvider && !input.admitProvider(provider, model)))) {
     return { costUsd: 0, tokens: 0, error: "That model is turned off for this connection." };
   }

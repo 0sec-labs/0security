@@ -22,7 +22,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
-    || options.reasoning || options.coverageRounds !== undefined || options.retries !== undefined
+    || options.coverageRounds !== undefined || options.retries !== undefined
     || options.scanner?.length || options.rules?.length
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
@@ -37,8 +37,8 @@ export async function localPinnedBatchBase(folder: string, options: ScanOptions,
 }
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[]): string | undefined {
-  if (!steering.context.length && !steering.policies.length && !scope) return;
-  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : [])])).digest("hex")}`;
+  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning) return;
+  return `local-steering:${createHash("sha256").update(JSON.stringify([boundedSteeringContext(steering.context), steering.policies, ...(scope ? [options.skill, [...scope].sort()] : []), ...(options.reasoning ? [{ reasoning: options.reasoning }] : [])])).digest("hex")}`;
 }
 
 export interface PinnedBatchRun {
@@ -79,7 +79,7 @@ export async function runPinnedSourceBatch(input: {
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
   try {
     result = await deps.runPiSourceScan({
-      source, model, budget, ...(prDiff ? { prDiff } : {}),
+      source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
       ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
       ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
       ...(leads ? { leads } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,

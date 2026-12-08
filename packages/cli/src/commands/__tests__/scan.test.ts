@@ -347,6 +347,7 @@ describe("bounded committed-source scan", () => {
     f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js", "route-2.js"];
     const seen = new Set<string>();
     f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.reasoning).toBe("low");
       expect(input.source.head).toBe(head);
       expect(input.source.base).toBe(kind === "files" ? undefined : base);
       expect(Boolean(input.prDiff)).toBe(kind === "pr");
@@ -355,7 +356,7 @@ describe("bounded committed-source scan", () => {
       for (const file of reviewed) seen.add(file);
       return { findings: [], reviewed, costUsd: 0.01 };
     });
-    const config = { dbPath, batches: "on", batchSize: "1", prepass: "off",
+    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", prepass: "off",
       ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));

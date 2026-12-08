@@ -26,10 +26,11 @@ it.each(["engine-only", "mirrored-pr"] as const)("uses the shared budget grant a
   } as unknown as PassContext;
   const beforeDispatch = vi.fn(() => 0.05);
   const result = await attachedBatchInference(ctx)({
-    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, budget: 0.1, timeoutMs: 5000, beforeDispatch,
+    source: { head, ...diff, files: [{ path: "app.ts", content: "" }] }, context, reasoning: "low", budget: 0.1, timeoutMs: 5000, beforeDispatch,
   });
   expect(beforeDispatch).toHaveBeenCalledWith(0.03, expect.objectContaining({ engineId: "fixture-engine", sessionId: "batch-session" }));
   const calls = request.mock.calls;
+  expect(calls.find(([, path]) => path === "/api/console/sessions")?.[2]).toMatchObject({ runtime: { reasoningEffort: "low" } });
   expect(calls.find(([, path]) => path.endsWith("/preflight"))?.[2]).toEqual({
     version: 1, head, ...diff, paths: ["app.ts"], remoteBatch: true, remotePrepass: true, context, ...(base ? { remoteBatchPr: true } : { repositoryContext: "threat-model" }),
   });
