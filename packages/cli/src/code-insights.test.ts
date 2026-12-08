@@ -167,7 +167,7 @@ describe("Code Insights for a scan that did not complete", () => {
   it("findings upload --to bitbucket-* publishes the failed report and says why on stderr", async () => {
     const bodies: string[] = [];
     const err = vi.fn();
-    const value: UploadDeps = { out: vi.fn(), err, sleep: async () => {}, readText: () => failedScan, gh: async () => "", git: async () => `${SHA}\n`, env: { BITBUCKET_TOKEN: "tok", BITBUCKET_WORKSPACE: "acme", BITBUCKET_REPO_SLUG: "app", BITBUCKET_COMMIT: SHA }, fetch: async (_url, init) => { bodies.push(init.body); return { ok: true, status: 200, text: async () => "" }; } };
+    const value: UploadDeps = { out: vi.fn(), err, sleep: async () => {}, readText: () => failedScan, gh: async () => "", git: async () => `${SHA}\n`, env: { BITBUCKET_TOKEN: "tok", BITBUCKET_WORKSPACE: "acme", BITBUCKET_REPO_SLUG: "app", BITBUCKET_COMMIT: SHA }, fetch: async (_url, init) => { if (init.body) bodies.push(init.body); return { ok: true, status: 200, text: async () => "" }; } };
     await expect(runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).resolves.toMatchObject({ published: true, total: 0, scanStatus: "failed" });
     expect(JSON.parse(bodies[0]!)).toMatchObject({ result: "FAILED", details: expect.stringMatching(/^Scan failed: /) });
     expect(err.mock.calls.flat().join("\n")).toContain("did not complete (status failed");
