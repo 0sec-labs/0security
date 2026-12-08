@@ -18,6 +18,7 @@ pub mod report;
 pub mod rules;
 pub mod scan_plan;
 pub mod secrets;
+pub mod test_code;
 pub mod tui;
 
 use serde::{Deserialize, Serialize};
