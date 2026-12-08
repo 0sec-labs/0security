@@ -45,6 +45,16 @@ describe("pinScanSource", () => {
     expect(await pinScanSource(folder, ["app.ts"], undefined, opts)).toBeUndefined();
   });
 
+  it.each(["--assume-unchanged", "--skip-worktree"])("rejects a selected file hidden from Git status by %s", async flag => {
+    const { folder, write, commit, git } = repo();
+    write("app.ts", "export const enabled = true;");
+    commit();
+    git("update-index", flag, "app.ts");
+    write("app.ts", "export const enabled = false;");
+    expect(git("status", "--porcelain")).toBe("");
+    expect(await pinScanSource(folder, ["app.ts"])).toBeUndefined();
+  });
+
   it("rejects symlinks, oversized source, and paths outside the declared root", async () => {
     const { folder, write, commit } = repo();
     write("large.ts", "x".repeat(65537));

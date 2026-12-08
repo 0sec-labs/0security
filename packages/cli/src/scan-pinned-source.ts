@@ -35,8 +35,12 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
     };
     const decode = (value: Buffer): string => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
     const resolve = async (ref: string) => decode(await run("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`)).trim();
-    const clean = async () => decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")).split("\0")
-      .every(entry => entry === "" || ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(entry.slice(3))));
+    const clean = async () => {
+      const index = decode(await run("ls-files", "-v", "-z", "--", ...paths)).split("\0").filter(Boolean);
+      if (index.length !== wanted.size || index.some(entry => !entry.startsWith("H ") || !wanted.has(entry.slice(2)))) return false;
+      return decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")).split("\0")
+        .every(entry => entry === "" || ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(entry.slice(3))));
+    };
     if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;
     const head = await resolve("HEAD");
     const base = diff === undefined ? undefined : await resolve(diff);
