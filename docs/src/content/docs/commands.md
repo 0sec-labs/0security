@@ -159,9 +159,9 @@ Run it on a folder or a git URL:
 0security scan ~/code/app --format sarif -o scan.sarif --fail-on high
 ```
 
-A scan is a thread that follows the `scan` skill, so it appears in `0security threads` and in the web app. Findings are stored under the thread id, and `0security findings export --scan <thread id>` gives the same report later.
+Eligible local, single-pass scans of small clean Git checkouts send a bounded snapshot of the committed source to Pi. JSON and SARIF record the commit and the reviewed file count. Run `0security findings export --scan <scan id>` to export the retained report later.
 
-The scan uses the running console, or the engine named by `--engine-url` or `--computer`. With none running, it starts a headless console and stops it afterwards.
+Console-backed scans appear in `0security threads` and in the web app. They use the running console or the engine named by `--engine-url` or `--computer`. When a scan needs a console and none is running, it starts a headless console and stops it afterwards.
 
 Exit codes:
 
@@ -334,7 +334,7 @@ To review a change instead of the whole folder, pass `--diff <ref>`, for example
 0security scan . --diff origin/main --format sarif -o scan.sarif
 ```
 
-0 reviews the files that differ from the ref (committed or not) and the code they connect to. The folder must be a git work tree. An empty diff starts no thread and writes an empty report.
+The folder must be a Git worktree. Eligible committed diffs pin both the base and head. With `--skill pr-diff-review`, findings in a bounded Pi review must cite a line added by the diff. Console-backed diff reviews can also follow related code. An empty diff writes an empty report.
 
 If FoxGuard is installed, the scan runs it first. It takes seconds and costs nothing. The thread treats its hits as leads, checks each against the code, records only the real ones and says which it rejected. A pattern scanner cannot see logic bugs such as a missing ownership check, so the thread still reviews the entry points itself.
 
@@ -3272,7 +3272,7 @@ Pass the folder that was scanned with `--folder` (default: the current directory
 
 The verdict is stored next to the finding by its id. [findings list](#findings-list) and [findings show](#findings-show) print it, for example `verified: likely false positive`. Severity and status do not change, and the advisory severity is kept apart from the finding's own. A thread that returns no verdict for a finding is recorded as uncertain with the reason `no verdict returned`. A thread that fails to run stores nothing, so the next run tries it again.
 
-`--apply` never suppresses a critical or high finding. It suppresses a lower-severity finding only when the verdict is false-positive, its confidence is high, the claim matched the code (`claimMatchesCode` is true) and it names a control at `path:line` that exists in the folder and the reasoning cites a `path:line` too. The suppression note starts with `False positive (model-verified):` and `0security findings reopen` undoes it. Without `--apply` no status changes.
+`--apply` never suppresses a critical or high finding. It suppresses a lower-severity finding only when the verdict is false-positive, its confidence is high, the claim matched the code (`claimMatchesCode` is true) and it names a control at `path:line` that exists in the folder and the reasoning cites a `path:line` too. Automatic suppression also requires a complete bounded source snapshot. The write checks that the finding and the clean committed source still match. Outside that scope, `--apply` records an advisory verdict. Use `0security findings reopen` to undo a suppression. Without `--apply` no status changes.
 
 `--budget` is the total for the run and `--per-finding` caps one finding. `--concurrency` (1 to 3) runs threads side by side. The run stops when `--max-consecutive-failures` threads in a row return no verdict, or when the budget is spent. `--dry-run` lists what would be checked. `--format json` prints the report with counts per verdict, the reasoning, the cost and what `--apply` did.
 
