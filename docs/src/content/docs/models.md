@@ -164,7 +164,18 @@ For an inference profile (the default is one), allow both actions on the profile
 
 This policy has not been run against a real Bedrock endpoint.
 
-**Connections → AWS identity → Amazon Bedrock** saves a region and model ID without verifying them. Host region settings win.
+Bedrock has no API key, so `models connect` never asks for one. It saves non-secret settings and tells you what this host is missing:
+
+```bash
+0security models connect bedrock --region eu-central-1 --profile audit-prod --model eu.anthropic.claude-sonnet-4-5-20250929-v1:0
+0security models connect bedrock --test
+```
+
+- `--region` is validated offline (for example `eu-central-1`). `--profile` takes a profile name, never a key. `amazon-bedrock` and `aws-bedrock` work as aliases. `--key-env` and `--stdin` are refused.
+- `connect` lists which credential sources it sees in the environment (names only, never values), the region, the model, and whether `ZERO_SELECTED_PROVIDER=bedrock` is set. It does not contact AWS. An EC2 instance role or `~/.aws` files cannot be detected offline.
+- `--test` sends one real minimal request with the model you would scan with. It can cost a fraction of a cent. Exit 0 means AWS answered it. On failure it names the step (no credentials, credentials rejected, not allowed to invoke the model, expired session, model ID not accepted in the region, or AWS not reachable) and says when no credential check happened because AWS could not be reached.
+
+**Connections → AWS identity → Amazon Bedrock** saves a region and model ID without verifying them. Host region and profile settings win.
 
 ### Together AI
 

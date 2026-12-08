@@ -140,7 +140,7 @@ const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
   models: ["0security models connect", "0security models connect anthropic --key-env ANTHROPIC_API_KEY", "0security models list", "0security models set claude-sonnet-4-6 --provider anthropic"],
   "models list": ["0security models list", "0security models list --provider anthropic --format json"],
   "models set": ["0security models set", "0security models set claude-sonnet-4-6 --provider anthropic"],
-  "models connect": ["0security models connect", "0security models connect anthropic --key-env ANTHROPIC_API_KEY", "0security models connect anthropic --test", "0security models connect anthropic --remove --yes"],
+  "models connect": ["0security models connect", "0security models connect anthropic --key-env ANTHROPIC_API_KEY", "0security models connect anthropic --test", "0security models connect anthropic --remove --yes", "0security models connect bedrock --region eu-central-1", "0security models connect bedrock --test"],
   policy: ["0security policy status", "0security policy status --json", "0security policy refresh"],
   "policy status": ["0security policy status", "0security policy status --json"],
   "policy refresh": ["0security policy refresh"],

@@ -249,6 +249,10 @@ jobs:
           (cd dist && npm install --omit=dev --no-audit --no-fund)
           node dist/0.js --help
           bash scripts/smoke-cli.sh "node dist/0.js"
+      - name: Smoke model routes through the dist bundle
+        # One model call per route (Bedrock, Anthropic, OpenAI, Google) against a local stub: proves each provider
+        # module is inside the bundle, not only that the route table names it.
+        run: node scripts/smoke-provider-routes.mjs dist/0.js
 
   unit:
     name: package and script tests
@@ -353,6 +357,13 @@ jobs:
           docker run --rm --entrypoint git zero-server-smoke:ci --version
           # one-shot use still works: arguments replace the default command
           docker run --rm zero-server-smoke:ci --help >/dev/null
+      - name: Model routes inside the image (Bedrock, Anthropic, OpenAI, Google)
+        # The image runs `node /app/dist/0.js`. Each route must load its provider module from that bundle and send a
+        # request to a stub started inside the container; placeholder credentials only, no network.
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/scripts/smoke-provider-routes.mjs:/smoke/smoke-provider-routes.mjs:ro" \
+            --entrypoint node zero-server-smoke:ci /smoke/smoke-provider-routes.mjs /app/dist/0.js
       - name: Start like the compose service does
         run: |
           set -euo pipefail

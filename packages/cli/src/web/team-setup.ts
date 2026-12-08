@@ -37,6 +37,24 @@ export function isolatedTeamPaths(workspaceId: string, stateRoot = homeStateDir(
   const stateDir = join(stateRoot, "teams", createHash("sha256").update(workspaceId).digest("hex"));
   return { stateDir, dbPath: join(stateDir, "data.db") };
 }
+/**
+ * The accounts a server started on this configuration would count. One rule for the server, `team add-user` and
+ * `license status`: once the server database exists it holds the accounts (including those made in the browser,
+ * by OIDC or by SCIM), and file accounts it does not know yet are imported as active at the next start, so they count too.
+ * Only enabled, not deleted accounts hold a seat. `ids` is every account ID the store knows, deleted or not.
+ */
+export function countTeamSeats(config: TeamConfig, stateRoot?: string): { used: number; counted: "database" | "team-file"; ids: Set<string> } {
+  const { dbPath } = isolatedTeamPaths(config.workspace.id, stateRoot);
+  if (!existsSync(dbPath)) return { used: config.users.length, counted: "team-file", ids: new Set(config.users.map(user => user.id)) };
+  const table = new TeamUserTable(dbPath);
+  try {
+    const rows = table.list();
+    const ids = new Set(rows.map(row => row.id));
+    const fileOnly = config.users.filter(user => !ids.has(user.id));
+    for (const user of fileOnly) ids.add(user.id);
+    return { used: rows.filter(row => row.active && !row.deleted).length + fileOnly.length, counted: "database", ids };
+  } finally { table.close(); }
+}
 export interface PreparedTeamWorkspace {
   auth: TeamAuth; configPath: string; stateDir: string; dbPath: string; workspaceId: string; name: string;
 }

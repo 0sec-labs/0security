@@ -10,19 +10,20 @@ import { resolve, dirname, join } from "node:path";
 import {
   applyChecked, BRAIN_URL_ENV, configHash, evaluateOracle, DEFAULT_TOOLS, ConfigError, judge, kitByName, materializePayload, newCanary, parseConfigText,
   planTests, requestScenarios, RESULTS_SCHEMA, strategyById, summarizeResults, frameworkNameFor, RUBRIC_VERSION, mitigationFor,
-  createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
+  createOpenAiCompatibleJudge, JUDGE_API_KEY_ENV, nodeHistoryFs, type HistoryFs, emptyGenerationCache, expandGeneratedTest, generateVariants, generatedBy, GENERATION_PROMPT_VERSION, parseGenerationCache, serializeGenerationCache, type GenerationSummary, type JudgeModel, type BrainScenario, type JudgeRecord, type PlannedTest, type RecordedCall, type RedteamConfig, type RedteamResults, type ResultEntry, type ResultSeverity, type TraceEvent,
 } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import { brainEnv } from "./redteam-generate.js";
 import { defaultRunDeps, executeSingleRun, redact, withRunCleanup, type RunDeps, type SingleRunDeps } from "./redteam-run.js";
 import { UsageError } from "./output.js";
 import { renderFormat } from "./redteam-report.js";
+import { recordRun } from "./redteam-history.js";
 import { loadEngineLlmJudge } from "./redteam-llm-judge.js";
 import { buildTargetSender, isRemoteReplyTarget, type BedrockClient, type ReplySender } from "./redteam-targets.js";
 import { openAiCompatibleModel } from "./redteam-attack.js";
 import { cleanReply, commandReply, judgeReply, resolveChatEndpoint, sendChat, spawnCommand, type ChatEndpoint, type CommandResult, type CommandSpec, type ReplyResult } from "./redteam-chat-target.js";
 
-export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean }
+export interface ConfiguredRunOptions { config: string; results?: string; format?: string; maxHitRate?: number; traceDir?: string; output?: string; unsafeNoIsolation?: boolean; noHistory?: boolean }
 
 /** A model judge. The default one (redteam-llm-judge.ts) calls the endpoint the config names; a caller can supply another. */
 export interface LlmJudgeInput { rubric: string; rubricVersion: string; trace: TraceEvent[]; payload: string; canary: string; endpoint: string; model: string }
@@ -38,6 +39,8 @@ export interface ConfiguredExtras {
   /** Performs Bedrock Converse calls for a `bedrock` target without `apiKeyEnv` (IAM/SigV4 is not built into this CLI). */
   bedrockClient?: BedrockClient;
   createJudgeModel?(config: { baseUrl: string; model: string; apiKey?: string }): JudgeModel;
+  /** Where the run history goes; defaults to the real file system. */
+  historyFs?: HistoryFs;
 }
 const extrasDefault: ConfiguredExtras = { fetch: (url, init) => fetch(url, init), loadLlmJudge: env => loadEngineLlmJudge(env), now: () => new Date() };
 
@@ -307,6 +310,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const resultsPath = resolve(options.results ?? DEFAULT_RESULTS_FILE);
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
   deps.err(`Wrote ${resultsPath}. Make a report with: 0security redteam report ${options.results ?? DEFAULT_RESULTS_FILE}`);
+  if (!options.noHistory) { const id = recordRun({ kind: "attack", results, config: options.config, configHash: hash }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs }); if (id) deps.err(`Saved as run ${id}. See: 0security redteam history list --config ${options.config}`); }
 
   const summary = summarizeResults(entries);
   let body: string;
