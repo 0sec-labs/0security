@@ -415,12 +415,14 @@ Install Checkov with `brew install checkov` or `pipx install checkov`, or set `Z
 
 `--policy <file-or-folder>` checks the code against Markdown policies with the `policy-check` skill and answers pass, fail or not-applicable for each. `--org-policy <folder>` is an organisation's policy folder. It is evaluated first and wins over `--policy` on the same id or a conflicting rule.
 
-A folder with more than 8 entry points, or more than 150 source files, is reviewed in batches: one thread per group of entry points, each recorded in a coverage ledger. The report states what was reviewed, for example `reviewed 41 of 57 entry points; 16 not reached (budget)`, and the exit code is 3 while anything is not reached. When a scan stops early, it prints what stopped it, how much is left and the command that continues it:
+A folder with more than 8 entry points, or more than 150 source files, is reviewed in batches. Each group of entry points has a row in the coverage ledger. The report states what was reviewed, for example `reviewed 41 of 57 entry points; 16 not reached (budget)`, and the exit code is 3 while anything is not reached. When a scan stops early, it prints what stopped it, how much is left and the command that continues it:
 
 ```text
 41 of 57 batches reviewed. Stopped by the $5 budget ($4.98 spent; the $0.02 left is too little for another batch); 16 of 57 entry points not reached.
 Continue with: 0security scan /home/you/code/app --resume scan-1f3a9c  (reviews only the batches not yet reviewed; the ones already reviewed are not run or charged again)
 ```
+
+Eligible local serial batches can review committed source directly with Pi. They reserve budget before each model request and settle coverage and spend from the stored receipt. Resume recovers completed receipts without resending the request. An attempt with unknown usage holds its reservation and blocks replay. Parallel, remote, and custom-policy batches continue through their existing execution paths.
 
 Run that command, or read the ledger with `--coverage`:
 
