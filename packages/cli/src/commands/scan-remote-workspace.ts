@@ -9,7 +9,7 @@ import { DEFAULT_BATCH_SIZE } from "../scan-batched.js";
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_WORKSPACE_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_DIFF_CAPABILITY, REMOTE_WORKSPACE_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -24,11 +24,11 @@ export function remoteWorkspacePath(raw: string | undefined, options: ScanOption
 
 function assertSupported(options: ScanOptions): void {
   const settings = loadSettings();
-  if (options.prepass !== "off" || Number(options.passes) !== 1 || !["scan", "review"].includes(options.skill)
+  if (options.prepass !== "off" || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff))
       || (options.batches !== undefined && options.batches !== "auto")
       || (options.batchSize !== undefined && Number(options.batchSize) !== DEFAULT_BATCH_SIZE)
       || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
-      || options.diff || options.onlyFiles || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
+      || options.onlyFiles || options.scope || options.repoScope || options.scopeSarif === "suppress" || options.suppressions || options.suppressionsRef
       || options.businessContext || options.repository || options.repoContext || options.context?.length || options.policy?.length || options.orgPolicy?.length
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.scanner?.length || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
@@ -47,13 +47,14 @@ export async function scanRemoteWorkspace(
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
   try {
-    if (!await client.supportsCapability?.(REMOTE_WORKSPACE_CAPABILITY)) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
+    const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
+    if (!await client.supportsCapability?.(diff ? REMOTE_DIFF_CAPABILITY : REMOTE_WORKSPACE_CAPABILITY)) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
     const budget = Number(options.budget);
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, undefined, true);
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, undefined, { diff });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;
@@ -64,6 +65,7 @@ export async function scanRemoteWorkspace(
       ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
       ...(typeof inputTokens === "number" && typeof outputTokens === "number" ? { tokens: inputTokens + outputTokens } : {}),
       ...(result.done.error ? { error: result.done.error } : {}),
+      ...(result.done.reply ? { summary: result.done.reply } : {}),
       ...(sourceReview ? { sourceReview } : {}), ...(fileCoverage ? { fileCoverage } : {}),
       ...(options.allowPartial ? { allowPartial: true } : {}),
     };

@@ -2,7 +2,7 @@ import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, 
 import { z } from "zod";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
-import { prepareConsoleSourceReview, validateSourceReviewInput } from "./console-source-review.js";
+import { EmptyRemoteSourceDiff, attachedSelectionKey, prepareConsoleSourceReview, validateSourceReviewInput } from "./console-source-review.js";
 import { ConsoleGatewayError, type GatewayHost, type ManagedSession } from "./console-gateway-types.js";
 
 const version = z.object({ version: z.literal(1) }).strict();
@@ -14,10 +14,11 @@ type Terminal = z.infer<typeof terminalSchema>;
 
 export type SourceReviewJob =
   | { version: 1; state: "ineligible"; sessionId: string }
+  | { version: 1; state: "empty"; sessionId: string; head: string; base: string }
   | { version: 1; state: "blocked"; sessionId: string; error: string }
-  | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; files: number; opened: number }
+  | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; base?: string; files: number; opened: number }
     & { cancelled?: boolean; timedOut?: boolean })
-  | ({ version: 1; state: "complete"; sessionId: string; head: string; files: number; opened: number; reportId: string } & Terminal);
+  | ({ version: 1; state: "complete"; sessionId: string; head: string; base?: string; files: number; opened: number; reportId: string } & Terminal);
 
 function readTerminal(dbPath: string | undefined, reportId: string): Terminal | undefined {
   const db = new osecDB(dbPath);
@@ -52,11 +53,14 @@ function jobStatus(managed: ManagedSession, dbPath?: string,
       scan = ledger.getScan(scanId)!;
     }
     const units = ledger.units(scanId);
+    if (expected && attachedSelectionKey(expected) !== scan.attachedSelectionKey) {
+      throw new ConsoleGatewayError("This session already accepted a different remote diff.", 409);
+    }
     if (expected?.head && (expected.head !== scan.gitHead || expected.base !== scan.gitBase || expected.paths!.length !== units.length
       || units.some(unit => !expected.paths!.includes(unit.path)))) {
       throw new ConsoleGatewayError("This session already accepted a different committed source selection.", 409);
     }
-    const base = { version: 1 as const, sessionId, head: scan.gitHead!, files: units.length,
+    const base = { version: 1 as const, sessionId, head: scan.gitHead!, ...(scan.gitBase ? { base: scan.gitBase } : {}), files: units.length,
       opened: units.filter(unit => unit.status === "reviewed").length };
     const reportId = scan.threadIds[0];
     const terminal = reportId ? readTerminal(dbPath, reportId) : undefined;
@@ -76,7 +80,7 @@ function reserve(dbPath: string | undefined, id: string, prepared: Prepared): Pi
     return ledger.transaction(() => {
       if (ledger.getScan(attachedPinnedSourceScanId(id))) return null;
       const files = prepared.source.files;
-      const scan = ledger.createScan({ attachedSessionId: id, folder: prepared.workspacePath, label: "Committed source review",
+      const scan = ledger.createScan({ attachedSessionId: id, attachedSelectionKey: prepared.selectionKey, folder: prepared.workspacePath, label: "Committed source review",
         gitHead: prepared.source.head, ...(prepared.source.base ? { gitBase: prepared.source.base } : {}), batchSize: files.length, budgetUsd: prepared.budget, executionMode: "pinned-source" },
       files.map(file => ({ id: file.path, kind: "other", path: file.path, batch: 0 })));
       const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: prepared.budget }).claimPinnedSource({
@@ -152,6 +156,7 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   catch (error) {
     const raced = jobStatus(managed, host.options.dbPath, request);
     if (raced) return raced;
+    if (error instanceof EmptyRemoteSourceDiff) return { version: 1, state: "empty", sessionId: managed.id, head: error.head, base: error.base };
     if (error instanceof ConsoleGatewayError && error.statusCode === 403) return { version: 1, state: "blocked", sessionId: managed.id, error: error.message };
     if (error instanceof ConsoleGatewayError && error.statusCode === 409) return { version: 1, state: "ineligible", sessionId: managed.id };
     throw error;
@@ -179,7 +184,7 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   });
   host.emitSession(managed);
   return { version: 1, state: "running", sessionId: managed.id,
-    head: prepared.receipt.head, files: prepared.receipt.files, opened: 0 };
+    head: prepared.receipt.head, ...(prepared.receipt.base ? { base: prepared.receipt.base } : {}), files: prepared.receipt.files, opened: 0 };
 }
 
 export function consoleSourceReviewStatus(host: GatewayHost, managed: ManagedSession, input: unknown, cancel = false): SourceReviewJob {

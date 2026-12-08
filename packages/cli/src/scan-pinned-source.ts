@@ -13,32 +13,58 @@ export interface PinnedScanSource {
   files: readonly { path: string; content: string }[];
 }
 
+const decode = (value: Buffer): string => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
+
+function pinnedGit(folder: string) {
+  const deadline = Date.now() + 10_000;
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const env = { ...inherited, GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0" };
+  const selection = untrustedGitConfig(folder, args => execFileSync("git", args, {
+    env, encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
+  }));
+  const run = async (...args: string[]) => {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) throw new Error("Committed source capture timed out.");
+    return (await exec("git", ["--literal-pathspecs", ...selection, ...args], {
+      cwd: folder, env, timeout, maxBuffer: 2 * 1024 * 1024, encoding: "buffer",
+    })).stdout;
+  };
+  const resolve = async (ref: string) => decode(await run("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`)).trim();
+  return { run, resolve };
+}
+
+const worktreeStatus = async (run: ReturnType<typeof pinnedGit>["run"]): Promise<string> =>
+  decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all"));
+
+const changedSources = async (run: ReturnType<typeof pinnedGit>["run"], base: string, head: string): Promise<string[]> =>
+  decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0").filter(Boolean);
+
+/** Resolve the engine's ref and changed source paths before capturing either commit. */
+export async function resolvePinnedSourceDiff(folder: string, ref: string): Promise<{ head: string; base: string; paths: string[] } | undefined> {
+  try {
+    const { run, resolve } = pinnedGit(folder);
+    if (decode(await run("rev-parse", "--show-prefix")).trim() || await worktreeStatus(run)) return;
+    const head = await resolve("HEAD");
+    const base = await resolve(ref);
+    if (!SHA.test(head) || !SHA.test(base)) return;
+    const paths = await changedSources(run, base, head);
+    if (head !== await resolve("HEAD") || base !== await resolve(ref) || await worktreeStatus(run)) return;
+    return { head, base, paths };
+  } catch { return undefined; }
+}
+
 /** Capture exclusive, bounded committed input. Never invoke checkout filters for blob reads. */
 export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);
   const ignored = new Set(options.ignoredWorktreePaths);
   if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_FILES || wanted.size !== paths.length
     || paths.some(path => !path || path.includes("\\") || /[\x00-\x1f\x7f]/.test(path) || path.split("/").some(segment => !segment || segment === "." || segment === ".."))) return;
-  const deadline = Date.now() + 10_000;
   try {
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
-    const env = { ...inherited, GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0" };
-    const selection = untrustedGitConfig(folder, args => execFileSync("git", args, {
-      env, encoding: "utf8", timeout: 10_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "ignore"],
-    }));
-    const run = async (...args: string[]) => {
-      const timeout = deadline - Date.now();
-      if (timeout <= 0) throw new Error("Committed source capture timed out.");
-      return (await exec("git", ["--literal-pathspecs", ...selection, ...args], {
-        cwd: folder, env, timeout, maxBuffer: 2 * 1024 * 1024, encoding: "buffer",
-      })).stdout;
-    };
-    const decode = (value: Buffer): string => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(value);
-    const resolve = async (ref: string) => decode(await run("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`)).trim();
+    const { run, resolve } = pinnedGit(folder);
     const clean = async () => {
       const index = decode(await run("ls-files", "-v", "-z", "--", ...paths)).split("\0").filter(Boolean);
       if (index.length !== wanted.size || index.some(entry => !entry.startsWith("H ") || !wanted.has(entry.slice(2)))) return false;
-      return decode(await run("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=all")).split("\0")
+      return (await worktreeStatus(run)).split("\0")
         .every(entry => entry === "" || ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(entry.slice(3))));
     };
     if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;
@@ -46,7 +72,7 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
     const base = diff === undefined ? undefined : await resolve(diff);
     if (!SHA.test(head) || (base !== undefined && !SHA.test(base))) return;
     if (base) {
-      const changed = new Set(decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", "--name-only", "--diff-filter=AM", "-z", base, head, "--")).split("\0").filter(Boolean));
+      const changed = new Set(await changedSources(run, base, head));
       if (paths.some(path => !changed.has(path))) return;
       if (options.changedPaths && (changed.size !== options.changedPaths.length || options.changedPaths.some(path => !changed.has(path)))) return;
     }

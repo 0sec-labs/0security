@@ -7,11 +7,14 @@ import type { PassContext, PassResult } from "./scan.js";
 const CAPABILITY = "source-review-v1";
 type SourceSelection = { head: string; base?: string; paths: readonly string[] };
 export const REMOTE_WORKSPACE_CAPABILITY = "source-review-remote-workspace-v1";
+export const REMOTE_DIFF_CAPABILITY = "source-review-remote-diff-v1";
+type RemoteDiff = { ref: string; pr: boolean };
 const sourceStatus = z.object({
   version: z.literal(1),
-  state: z.enum(["ineligible", "running", "complete", "unresolved", "blocked"]),
+  state: z.enum(["ineligible", "running", "complete", "unresolved", "blocked", "empty"]),
   sessionId: z.string(),
   head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+  base: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   files: z.number().int().min(1).max(40).optional(),
   reportId: z.uuid().optional(),
   opened: z.number().int().min(0).max(40).optional(),
@@ -56,9 +59,9 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
 
 /** No console message or replacement inference can follow an ambiguous start. */
 export async function tryAttachedSourceReview(
-  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace = false,
+  client: ConsoleClient, id: string, ctx: Pick<PassContext, "deadline" | "interrupt"> & { deps: Pick<PassContext["deps"], "now" | "sleep" | "loadReport"> }, budget: number, selection?: SourceSelection, remoteWorkspace?: { diff?: RemoteDiff },
 ): Promise<PassResult | undefined> {
-  if (!await client.supportsCapability?.(remoteWorkspace ? REMOTE_WORKSPACE_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
+  if (!await client.supportsCapability?.(remoteWorkspace?.diff ? REMOTE_DIFF_CAPABILITY : remoteWorkspace ? REMOTE_WORKSPACE_CAPABILITY : selection?.base ? "source-review-pr-v1" : CAPABILITY)) return;
   const startedAt = ctx.deps.now().toISOString();
   const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
   const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
@@ -72,7 +75,7 @@ export async function tryAttachedSourceReview(
     }, 25) : undefined;
     try {
       const signal = watch ? AbortSignal.any([timeout, interrupt.signal]) : timeout;
-      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true } : {}) } : {}) }, signal));
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1, ...(action === "start" ? { ...selection, ...(remoteWorkspace ? { remoteWorkspace: true, ...(remoteWorkspace.diff ? { remoteDiff: remoteWorkspace.diff } : {}) } : {}) } : {}) }, signal));
       return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
     } catch { return undefined; }
     finally { clearInterval(watch); }
@@ -88,9 +91,19 @@ export async function tryAttachedSourceReview(
   }
   let state = await request("start");
   if (state?.state === "ineligible") return;
+  if (state?.state === "empty" && remoteWorkspace?.diff && state.head && state.base) {
+    return {
+      threadId: "none",
+      stored: { ...emptyStoredReport(startedAt), sourceReview: { runner: "pi", head: state.head, base: state.base, files: 0, reviewed: 0 } },
+      done: { session: {}, failed: false, claimBlocked: false, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        reply: "No committed source files changed on the engine." },
+      costUsd: 0, budgetExhausted: false, timedOut: false, batchTimedOut: false, toolCalls: "",
+      files: { expected: [], unopened: [], rounds: 0 }, children: [],
+    };
+  }
   let cancelled = false;
   let failures = 0;
-  while (state?.state !== "complete" && state?.state !== "unresolved" && state?.state !== "blocked") {
+  while (state?.state !== "complete" && state?.state !== "unresolved" && state?.state !== "blocked" && state?.state !== "empty") {
     if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) {
       state = await request("cancel");
       cancelled = true;
@@ -113,6 +126,7 @@ export async function tryAttachedSourceReview(
   const costUsd = state?.state === "blocked" ? 0 : measured?.costUsd;
   const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
     && state.head === receipt.head && state.files === receipt.files
+    && (!remoteWorkspace?.diff || (state.base !== undefined && receipt.base === state.base))
     && (!selection || (state.head === selection.head && state.files === selection.paths.length && receipt.base === selection.base))
     && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
     && (state.opened === undefined || state.opened === receipt.reviewed)

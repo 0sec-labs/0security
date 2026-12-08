@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
 import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
@@ -10,7 +11,7 @@ import { z } from "zod";
 import { runBoundedPiText } from "../commands/bounded-pi-text.js";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { pinScanSource, type PinnedScanSource } from "../scan-pinned-source.js";
+import { pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { pinPrDiff, type PinnedPrDiff } from "../scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { ConsoleGatewayError, type ManagedSession } from "./console-gateway-types.js";
@@ -21,10 +22,15 @@ const requestSchema = z.object({
   head: revision.optional(),
   base: revision.optional(),
   remoteWorkspace: z.literal(true).optional(),
+  remoteDiff: z.object({
+    ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/),
+    pr: z.boolean(),
+  }).strict().optional(),
   paths: z.array(z.string().min(1).max(256)).min(1).max(40)
     .refine(paths => new Set(paths).size === paths.length, "Duplicate review paths").optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
-  .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned");
+  .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
+  .refine(input => !input.remoteDiff || input.remoteWorkspace, "Remote diff requires an engine-owned workspace");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -32,12 +38,24 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
   return parsed.data;
 }
 
+export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
+  if (!request.remoteDiff) return;
+  return createHash("sha256").update(JSON.stringify([request.remoteDiff.ref, request.remoteDiff.pr])).digest("hex");
+}
+
 export interface SourceReviewPreflight {
   version: 1;
   head: string;
+  base?: string;
   files: number;
   model: string;
   maximumCostUsd: number;
+}
+
+export class EmptyRemoteSourceDiff extends ConsoleGatewayError {
+  constructor(readonly head: string, readonly base: string) {
+    super("No committed source additions or modifications were found in this remote diff.", 409);
+  }
 }
 
 const notReady = () => new ConsoleGatewayError("This console session is not ready for a bounded source review.", 409);
@@ -71,8 +89,10 @@ export async function prepareConsoleSourceReview(
   workspacePath: string;
   budget: number;
   provider: string;
+  selectionKey?: string;
 }> {
-  const { head, base, remoteWorkspace, paths: requestedPaths } = validateSourceReviewInput(input);
+  const request = validateSourceReviewInput(input);
+  const { head, base, remoteWorkspace, remoteDiff, paths: requestedPaths } = request;
   const { workspacePath, runtime, session, costCeilingUsd, executionEpoch } = managed;
   const identity = runtime?.connectionIdentity();
   const ready = () => managed.status === "ready" && managed.execution.backend === "local" && managed.execution.status === "ready"
@@ -98,11 +118,18 @@ export async function prepareConsoleSourceReview(
     if (centralPolicyRequested(process.env) || loadTierMap(undefined, homeStateDir(options.homeDir)) || settings.findingsContext || settings.executedPocImage) {
       throw new ConsoleGatewayError("Remote-only bounded review is unavailable with the engine's configured scan policy or context.", 403);
     }
-    if (shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
+    if (!remoteDiff && shouldBatch(buildInventory(workspacePath), DEFAULT_BATCH_SIZE)) {
       throw new ConsoleGatewayError("This remote-only workspace requires batched review.", 403);
     }
   }
 
+  const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref) : undefined;
+  if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve the diff on a clean Git checkout.", 403);
+  if (!ready() || options.signal?.aborted) throw notReady();
+  if (diff && !diff.paths.length) throw new EmptyRemoteSourceDiff(diff.head, diff.base);
+  if (diff && shouldBatch(buildInventory(workspacePath, { only: new Set(diff.paths) }), DEFAULT_BATCH_SIZE)) {
+    throw new ConsoleGatewayError("This remote-only diff requires batched review.", 403);
+  }
   let runtimeForReview: ReturnType<typeof runtimeFromPrivateWorkerBinding>;
   try {
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
@@ -119,14 +146,16 @@ export async function prepareConsoleSourceReview(
       ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };
     runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
   } catch { throw notReady(); }
-  const inventory = reviewScopeFiles(workspacePath, requestedPaths);
+  const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? requestedPaths);
   const paths = requestedPaths ?? inventory;
   if (paths.some(path => !inventory.includes(path))) throw notReady();
-  const source = await pinScanSource(workspacePath, paths, base);
-  if (!source || (head !== undefined && source.head !== head) || !ready() || options.signal?.aborted) throw notReady();
+  const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, { changedPaths: diff?.paths });
+  const expectedHead = diff?.head ?? head;
+  if (!source || (expectedHead !== undefined && source.head !== expectedHead) || !ready() || options.signal?.aborted) throw notReady();
 
-  const prDiff = base ? await pinPrDiff(workspacePath, source) : undefined;
-  if (base && (source.base !== base || !prDiff)) throw notReady();
+  const requiresPatch = Boolean(base || remoteDiff?.pr);
+  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source) : undefined;
+  if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
   let maximumCostUsd: number | undefined;
   const model = runtimeForReview.resolvedModel();
@@ -144,8 +173,8 @@ export async function prepareConsoleSourceReview(
     if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
-  return { receipt: { version: 1, head: source.head, files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd, provider };
+  return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
+    source, ...(prDiff ? { prDiff } : {}), run, ready, workspacePath, budget: costCeilingUsd, provider, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,

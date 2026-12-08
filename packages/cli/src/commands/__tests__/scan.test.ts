@@ -188,29 +188,33 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it("uses only the selected engine for a path absent from the CLI machine", async () => {
+  it.each(["full", "diff", "empty diff"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
-    const { head, dbPath } = committed();
+    const { head, base, dbPath } = committed();
+    const diff = mode !== "full";
     const f = fakes(finishedSnapshot(), []);
     const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
     const reply = f.client.request.getMockImplementation()!;
     f.deps.changedFiles = vi.fn(async () => { throw new Error("The client cannot read the remote checkout"); });
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-remote-workspace-v1" });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === (diff ? "source-review-remote-diff-v1" : "source-review-remote-workspace-v1") });
     f.client.request.mockImplementation(async (method, path, body) => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
-      return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, files: 1, reportId, opened: 1,
+      if (mode === "empty diff") return { sourceReview: { version: 1, state: "empty", sessionId: "t1", head, base } } as never;
+      return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } }) as never);
-    await runScan(target, options({ computer: "attached", dbPath, prepass: "off", batches: "auto" }), f.deps);
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1 } }) as never);
+    await runScan(target, options({ computer: "attached", dbPath, prepass: "off", batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}) }), f.deps);
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     expect(f.requests.slice(1)).toEqual([
       ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
-      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true }],
+      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
     ]);
-    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", threadId: reportId, tokens: 15 });
+    expect(JSON.parse(String(f.out[0]))).toMatchObject(mode === "empty diff"
+      ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0 } }
+      : { status: "complete", threadId: reportId, tokens: 15, ...(diff ? { sourceReview: { head, base } } : {}) });
   });
 
   it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {

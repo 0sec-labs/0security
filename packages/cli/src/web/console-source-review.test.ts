@@ -253,6 +253,40 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])("uses the engine's ref and retains the original remote diff (PR %s)", async pr => {
+    const { managed, head: base, fetch, workspacePath, git } = fixture();
+    writeFileSync(join(workspacePath, "review.ts"), "export const retentionDays = 30;\nexport const consentRequired = true;\n");
+    git("add", "review.ts");
+    git("commit", "-m", "change");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    const request = { version: 1, remoteWorkspace: true, remoteDiff: { ref: "HEAD^", pr } };
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running", head, base });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledOnce();
+    const body = JSON.parse(String(fetch.mock.lastCall?.[1]?.body));
+    expect(JSON.stringify(body.input).includes("addedLines")).toBe(pr);
+    const restored = { ...managed, id: "restored", savedId: managed.id };
+    const done = consoleSourceReviewStatus(host, restored, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ sourceReview: { head, base, files: 1, reviewed: 1 } });
+    expect(await startConsoleSourceReview(host, restored, request)).toEqual(done);
+    await expect(startConsoleSourceReview(host, restored, { ...request, remoteDiff: { ref: "HEAD^", pr: !pr } }))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("returns an empty diff without sending a provider request", async () => {
+    const { managed, head, fetch, workspacePath } = fixture();
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    expect(await startConsoleSourceReview(host, managed, { version: 1, remoteWorkspace: true, remoteDiff: { ref: "HEAD", pr: false } }))
+      .toMatchObject({ state: "empty", head, base: head });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("retains the server timeout and prevents replay when timed-out inference has unknown usage", async () => {
     const { managed, fetch } = fixture();
     const host = jobHost();
