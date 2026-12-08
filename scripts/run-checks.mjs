@@ -44,6 +44,10 @@ export const GROUPS = {
     "pnpm --filter @0/cli test",
     "pnpm --filter @0/web test",
   ],
+  // The two package suites on their own, so CI can split the heavy CLI suite across runners
+  // (CLI_SHARD=n/m runs one slice of it) while the web suite runs once.
+  "packages-cli": ["pnpm --filter @0/cli test"],
+  "packages-web": ["pnpm --filter @0/web test"],
   // Cheap script-level contracts: no browser, no network.
   "public-scripts": [
     "pnpm test:dashboard-browser",
@@ -87,10 +91,21 @@ export const GROUPS = {
 // idle runners). Failures are still reported under the original command names. Anything that is not a plain
 // path (an unexpanded `${{ ... }}`, spaces, shell characters) is ignored.
 const TIMED = { "pnpm --filter @0/cli test": "cli", "pnpm --filter @0/web test": "web" };
-export function timedCommand(cmd, dir = process.env.TEST_TIMINGS_DIR) {
+// CLI_SHARD=n/m (digits only, n <= m) limits the CLI suite to one vitest shard; anything else is ignored.
+export function cliShard(value = process.env.CLI_SHARD) {
+  const m = /^(\d+)\/(\d+)$/.exec(value ?? "");
+  return m && Number(m[1]) >= 1 && Number(m[1]) <= Number(m[2]) ? { index: m[1], count: m[2] } : null;
+}
+export function timedCommand(cmd, dir = process.env.TEST_TIMINGS_DIR, shard = cliShard()) {
   const label = TIMED[cmd];
-  if (!label || !dir || !/^[\w./-]+$/.test(dir)) return cmd;
-  return `${cmd.replace(/ test$/, " exec vitest run")} --reporter=default --reporter=json --outputFile.json=${dir}/${label}.json`;
+  if (!label) return cmd;
+  const slice = label === "cli" && shard ? shard : null;
+  const plainDir = dir && /^[\w./-]+$/.test(dir) ? dir : null;
+  if (!plainDir && !slice) return cmd;
+  const parts = [cmd.replace(/ test$/, " exec vitest run")];
+  if (slice) parts.push(`--shard=${slice.index}/${slice.count}`);
+  if (plainDir) parts.push(`--reporter=default --reporter=json --outputFile.json=${plainDir}/${label}${slice ? `-${slice.index}` : ""}.json`);
+  return parts.join(" ");
 }
 
 export function runGroup(name, run = (cmd) => spawnSync(cmd, { shell: true, stdio: "inherit" }).status ?? 1) {
