@@ -327,7 +327,7 @@ function validate(target: string | undefined, options: ScanOptions): void {
   if (options.known?.length && (options.policy?.length || options.orgPolicy?.length)) throw new UsageError("--known is for scans; it cannot be combined with --policy or --org-policy.");
   if (options.resume !== undefined) {
     if (options.batches === "off") throw new UsageError("--resume continues a batched scan; drop --batches off.");
-    if (options.diff || (options.onlyFiles && !remoteWorkspacePath(target, options))) throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
+    if ((options.diff || options.onlyFiles) && !remoteWorkspacePath(target, options)) throw new UsageError("--resume continues the units of an earlier scan; drop --diff and --only-files.");
     if (GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--resume works on a folder on this machine, not a git URL.");
   }
   if (options.coverage !== undefined && GIT_TARGET.test((target ?? "").trim())) throw new UsageError("--coverage reads the ledger of a folder on this machine, not a git URL.");
@@ -761,7 +761,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
     ...(changedError ? { error: changedError } : failed && hardError ? { error: hardError } : {}), ...(failure ? { failure } : {}),
     // The thread's own summary can say it covered everything; the ledger's account comes first.
     summary: `Coverage: ${statement}.${hint ? ` ${hint.sentence}` : ""}${lead?.done.reply ? `\n\n${lead.done.reply}` : ""}`,
-    coverage: { ...coverage, ...batchPrepass(stored), ...batchPolicy(stored, ctx.remoteOnly ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
+    coverage: { ...coverage, ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.remoteOnly ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
     ...(customLeads.length ? { customLeads } : {}),
     ...ctx.extras,
   };

@@ -50,14 +50,16 @@ export async function cleanPinnedHead(folder: string): Promise<string | undefine
 }
 
 /** Resolve the engine's ref and changed source paths before capturing either commit. */
-export async function resolvePinnedSourceDiff(folder: string, ref: string): Promise<{ head: string; base: string; paths: string[] } | undefined> {
+export async function resolvePinnedSourceDiff(folder: string, ref: string, options: { allChanges?: boolean } = {}): Promise<{ head: string; base: string; paths: string[] } | undefined> {
   try {
     const { run, resolve } = pinnedGit(folder);
     if (decode(await run("rev-parse", "--show-prefix")).trim() || await worktreeStatus(run)) return;
     const head = await resolve("HEAD");
     const base = await resolve(ref);
     if (!SHA.test(head) || !SHA.test(base)) return;
-    const paths = await changedSources(run, base, head);
+    const paths = options.allChanges
+      ? decode(await run("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", base, head, "--")).split("\0").filter(Boolean)
+      : await changedSources(run, base, head);
     if (head !== await resolve("HEAD") || base !== await resolve(ref) || await worktreeStatus(run)) return;
     return { head, base, paths };
   } catch { return undefined; }

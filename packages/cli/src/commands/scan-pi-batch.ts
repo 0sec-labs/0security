@@ -43,7 +43,7 @@ export async function runPinnedSourceBatch(input: {
   const { setup, batch, budget, files, options, model, deps } = input;
   if (!deps.runPiSourceScan || !files.length) return;
   const source = input.remoteOnly && setup.scan.gitHead
-    ? { head: setup.scan.gitHead, files: files.map(path => ({ path, content: "" })) }
+    ? { head: setup.scan.gitHead, base: setup.scan.gitBase, files: files.map(path => ({ path, content: "" })) }
     : await pinScanSource(setup.scan.folder, files);
   if (!source || source.head !== setup.scan.gitHead || input.canReserve?.() === false) return;
   const startedAt = deps.now().toISOString();
@@ -107,7 +107,7 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", head: source.head, files: files.length, reviewed: reviewed ? files.length : 0, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass ? { prepass: result.prepass } : {}) },
+    sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: reviewed ? files.length : 0, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass ? { prepass: result.prepass } : {}) },
     fileCoverage: { inScope: files.length, opened: reviewed ? files.length : 0, unopened: reviewed ? [] : files, unopenedCount: reviewed ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });

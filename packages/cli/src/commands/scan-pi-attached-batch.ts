@@ -9,7 +9,7 @@ import { tryAttachedSourceReview } from "./scan-remote-source.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
 const preflight = z.object({ preflight: z.object({
-  version: z.literal(1), head: z.string(), files: z.number().int().positive(),
+  version: z.literal(1), head: z.string(), base: z.string().optional(), files: z.number().int().positive(),
   model: z.string().min(1).max(256), maximumCostUsd: z.number().finite().positive(),
 }) });
 
@@ -33,18 +33,19 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
       title: `Scan ${ctx.resolved.label} batch`, runtime, costCeilingUsd: budget,
     }, admissionSignal));
     const path = `/api/console/sessions/${id}`;
-    const selection = { head: source.head, paths: source.files.map(file => file.path) };
+    const selection = { head: source.head, ...(source.base ? { base: source.base } : {}), paths: source.files.map(file => file.path) };
+    const remoteBatchPr = ctx.remoteOnly && ctx.options.skill === "pr-diff-review";
     const refused = (error: string) => ({ error, reviewed: [], findings: [], costUsd: 0 });
     let verdict: z.infer<typeof preflight>;
     try {
       await client.request("PATCH", `${path}/configuration`, { workspacePath: ctx.resolved.folder }, admissionSignal);
-      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(ctx.remoteOnly ? { remoteBatch: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
+      verdict = preflight.parse(await client.request("POST", `${path}/source-review/preflight`, { version: 1, ...selection, ...steering, ...(ctx.remoteOnly ? { remoteBatch: true } : {}), ...(remoteBatchPr ? { remoteBatchPr: true } : {}), ...(enginePrepass ? { remotePrepass: true } : {}) }, admissionSignal));
     } catch (error) {
       return refused(error instanceof ConsoleRequestError && error.status === 403
         ? error.message : "The selected engine did not verify this batch's pinned source and budget.");
     }
-    const { head, files, maximumCostUsd, model: actualModel } = verdict.preflight;
-    if (head !== source.head || files !== selection.paths.length || maximumCostUsd > budget) {
+    const { head, base, files, maximumCostUsd, model: actualModel } = verdict.preflight;
+    if (head !== source.head || base !== source.base || files !== selection.paths.length || maximumCostUsd > budget) {
       return refused("The selected engine did not confirm the requested batch.");
     }
     const engineId = await client.attachedEngineId?.();
@@ -61,7 +62,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     }
     let declined = false;
     const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
-      selection, ...steering, remoteBatch: ctx.remoteOnly, remoteBatchPrepass: enginePrepass,
+      selection, ...steering, remoteBatch: ctx.remoteOnly, remoteBatchPr, remoteBatchPrepass: enginePrepass,
       ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; },
     });
     if (declined) return refused("The engine declined the pinned batch before inference.");

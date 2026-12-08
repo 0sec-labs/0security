@@ -7,7 +7,7 @@ import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
 
 const tokens = z.number().int().safe().nonnegative();
 const retainedStatus = z.object({ sourceReview: z.object({
-  version: z.literal(1), state: z.literal("complete"), sessionId: z.string(), head: z.string(),
+  version: z.literal(1), state: z.literal("complete"), sessionId: z.string(), head: z.string(), base: z.string().optional(),
   pathsDigest: z.string(), files: tokens, opened: tokens, reportId: z.uuid(),
   cancelled: z.boolean(), timedOut: z.boolean(), budgetExhausted: z.boolean(),
   usage: z.object({ inputTokens: tokens.optional(), outputTokens: tokens.optional(), costUsd: z.number().finite().nonnegative() }),
@@ -37,11 +37,11 @@ export async function recoverAttachedBatchReceipts(
       const timeout = AbortSignal.timeout(Math.min(5_000, Math.max(1, ctx.deadline - Date.now())));
       const { sourceReview: status } = retainedStatus.parse(await client.request("GET",
         `/api/console/saved/${encodeURIComponent(binding.sessionId)}/source-review/status`, undefined, timeout));
-      if (status.sessionId !== binding.sessionId || status.head !== scan.gitHead || status.pathsDigest !== binding.pathsDigest
+      if (status.sessionId !== binding.sessionId || status.head !== scan.gitHead || status.base !== scan.gitBase || status.pathsDigest !== binding.pathsDigest
           || status.files !== binding.files || status.usage.costUsd > lease.budgetShareUsd) continue;
       const report = await ctx.deps.loadReport(client, status.reportId);
       const source = report.sourceReview;
-      if (!source || source.runner !== "pi" || source.head !== scan.gitHead || source.files !== binding.files
+      if (!source || source.runner !== "pi" || source.head !== scan.gitHead || source.base !== scan.gitBase || source.files !== binding.files
           || source.reviewed !== status.opened || (status.opened !== 0 && status.opened !== binding.files)) continue;
       const reviewed = status.opened === binding.files && report.scanStatus === "complete"
         && !status.cancelled && !status.timedOut && !status.budgetExhausted && status.usage.costUsd > 0;

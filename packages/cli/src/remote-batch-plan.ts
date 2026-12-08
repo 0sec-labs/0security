@@ -2,16 +2,20 @@ import { UNIT_KINDS } from "@0/engine";
 import { z } from "zod";
 
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
+export const REMOTE_BATCH_DIFF_CAPABILITY = "source-review-remote-batch-diff-v1";
 export const REMOTE_BATCH_FILES_CAPABILITY = "source-review-remote-batch-files-v1";
 export const REMOTE_BATCH_CAPABILITY = "source-review-remote-batches-v1";
+const revision = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+export const remoteBatchDiff = z.object({ ref: z.string().min(1).max(256).regex(/^[A-Za-z0-9_@.][A-Za-z0-9_@.\/^~{}+\-]*$/), pr: z.boolean() }).strict();
 export const remoteBatchPlanInput = z.object({
   version: z.literal(1),
   mode: z.enum(["auto", "on"]),
   batchSize: z.number().int().min(1).max(100),
+  diff: remoteBatchDiff.optional(),
   files: z.array(z.string().min(1).max(256).refine(path => !/[\\\x00-\x1f\x7f]/.test(path) && !/^[A-Za-z]:/.test(path)
     && path.split("/").every(segment => segment && segment !== "." && segment !== ".."))).min(1).max(5000)
     .refine(files => new Set(files).size === files.length).optional(),
-}).strict();
+}).strict().refine(input => !(input.files && input.diff));
 
 const unit = z.object({
   id: z.string().min(1).max(256),
@@ -19,6 +23,7 @@ const unit = z.object({
   path: z.string().min(1).max(1024),
   startLine: z.number().int().positive().optional(),
   name: z.string().max(1024).optional(),
+  diff: remoteBatchDiff.optional(),
   files: z.array(z.string().min(1).max(256)).min(1).max(40).optional(),
 }).strict();
 const batch = z.object({
@@ -30,7 +35,7 @@ const batch = z.object({
 export const remoteBatchPlan = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("single") }).strict(),
   z.object({
-    mode: z.literal("batched"), head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    mode: z.literal("batched"), head: revision, base: revision.optional(),
     summary: z.string().max(4096), batches: z.array(batch).min(1).max(500),
   }).strict(),
 ]);

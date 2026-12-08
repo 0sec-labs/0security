@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
 import { moduleShardOf, shouldBatch } from "../scan-batched.js";
-import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES } from "../scan-pinned-source.js";
+import { cleanPinnedHead, MAX_PINNED_SOURCE_FILES, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import { remoteBatchPlan, remoteBatchPlanInput } from "../remote-batch-plan.js";
 import { consoleExecutionProfile } from "../console-execution.js";
@@ -22,9 +22,12 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine workspace changed.", 409);
   const head = await cleanPinnedHead(workspacePath);
   if (!head) throw new ConsoleGatewayError("A remote batch plan requires a clean Git checkout.", 409);
-  const { files } = parsed.data;
+  const diff = parsed.data.diff ? await resolvePinnedSourceDiff(workspacePath, parsed.data.diff.ref, { allChanges: parsed.data.diff.pr }) : undefined;
+  if (parsed.data.diff && (!diff || diff.head !== head)) throw new ConsoleGatewayError("The engine could not resolve the pinned batch diff.", 409);
+  if (diff && !diff.paths.length) return { mode: "single" as const };
+  const files = diff?.paths ?? parsed.data.files;
   const reviewable = new Set(reviewScopeFiles(workspacePath, files));
-  if (files?.some(file => !reviewable.has(file))) throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
+  if (files?.some(file => !reviewable.has(file))) throw new ConsoleGatewayError("The engine could not review every path in the selected scope.", 403);
   const inventory = buildInventory(workspacePath, files ? { only: new Set(files) } : undefined);
   const batchSize = parsed.data.batchSize;
   if (parsed.data.mode === "auto" && (files?.length ?? 0) <= MAX_PINNED_SOURCE_FILES && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
@@ -37,7 +40,7 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (head !== await cleanPinnedHead(workspacePath) || !ready() || realpathSync.native(workspacePath) !== workspacePath) {
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
-  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, summary: inventorySummaryText(inventory.summary), batches });
+  const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(inventory.summary), batches });
   if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
   return plan.data;
 }

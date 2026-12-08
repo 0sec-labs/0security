@@ -29,6 +29,7 @@ const requestSchema = z.object({
   base: revision.optional(),
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
+  remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
@@ -43,13 +44,14 @@ const requestSchema = z.object({
   paths: pathList.optional(),
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
-  .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace && !input.base), "Remote batch requires an exact source selection")
+  .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
+  .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
   .refine(input => !input.remotePrepass || input.remoteWorkspace || input.remoteBatch, "Engine prepass needs a remote workspace or batch")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
-  .refine(input => !input.policies || !(input.base || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
+  .refine(input => !input.policies || !((input.base && !input.remoteBatch) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
 export function validateSourceReviewInput(input: unknown): z.infer<typeof requestSchema> {
   const parsed = requestSchema.safeParse(input);
@@ -63,7 +65,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
-  if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
+  if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
   if (request.remoteFiles) {
     return createHash("sha256").update(JSON.stringify({ files: [...request.remoteFiles].sort(), prepass: Boolean(request.remotePrepass) })).digest("hex");
   }
@@ -196,12 +198,14 @@ export async function prepareConsoleSourceReview(
     if (remoteFiles) throw new ConsoleGatewayError("The engine could not review every path in the supplied file list.", 403);
     throw notReady();
   }
-  const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, { changedPaths: diff?.paths });
+  const batchDiff = request.remoteBatch && base ? await resolvePinnedSourceDiff(workspacePath, base) : undefined;
+  if (request.remoteBatch && base && (!batchDiff || batchDiff.base !== base || batchDiff.head !== head)) throw notReady();
+  const source = await pinScanSource(workspacePath, paths, diff?.base ?? base, { changedPaths: diff?.paths ?? batchDiff?.paths });
   const expectedHead = diff?.head ?? head;
   if (!source || (expectedHead !== undefined && source.head !== expectedHead) || !ready() || options.signal?.aborted) throw notReady();
 
-  const requiresPatch = Boolean(base || remoteDiff?.pr);
-  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source) : undefined;
+  const requiresPatch = Boolean((base && !request.remoteBatch) || request.remoteBatchPr || remoteDiff?.pr);
+  const prDiff = requiresPatch ? await pinPrDiff(workspacePath, source, { allowSubset: request.remoteBatchPr }) : undefined;
   if (requiresPatch && (!prDiff || (base && source.base !== base))) throw notReady();
 
   let repositoryFiles: Awaited<ReturnType<typeof readPinnedRepoContext>> = [];

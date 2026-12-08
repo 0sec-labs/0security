@@ -14,7 +14,7 @@ export interface PinnedPrDiff {
 }
 
 /** Read changed hunks from the same immutable commits as the source capture. */
-export async function pinPrDiff(folder: string, source: PinnedScanSource): Promise<PinnedPrDiff | undefined> {
+export async function pinPrDiff(folder: string, source: PinnedScanSource, options: { allowSubset?: boolean } = {}): Promise<PinnedPrDiff | undefined> {
   const { base, head } = source;
   if (!base || !COMMIT.test(base) || !COMMIT.test(head) || !source.files.length) return;
   const deadline = Date.now() + 10_000;
@@ -31,7 +31,7 @@ export async function pinPrDiff(folder: string, source: PinnedScanSource): Promi
   };
   try {
     const changed = new Set((await git("--name-only", "-z", base, head, "--")).split("\0").filter(Boolean));
-    if (changed.size !== source.files.length || source.files.some(file => !changed.has(file.path))) return;
+    if ((!options.allowSubset && changed.size !== source.files.length) || source.files.some(file => !changed.has(file.path))) return;
     const files = [];
     let bytes = 0;
     for (const file of source.files) {

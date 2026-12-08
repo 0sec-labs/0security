@@ -210,6 +210,22 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("plans a pinned PR across batches and admits only files in that diff", async () => {
+    const { managed, fetch, workspacePath, git, head: base } = fixture();
+    writeFileSync(join(workspacePath, "route-a.ts"), "app.get('/a', () => 'a');\n");
+    writeFileSync(join(workspacePath, "route-b.ts"), "app.get('/b', () => 'b');\n");
+    git("add", ".");
+    git("commit", "-m", "add routes");
+    const head = git("rev-parse", "HEAD");
+    const options = { sourceReviewWorkspace: workspacePath };
+    const plan = await planConsoleSourceBatches(managed, { version: 1, mode: "on", batchSize: 1, diff: { ref: base, pr: true } }, options);
+    expect(plan).toMatchObject({ mode: "batched", base, head, batches: [{ index: 0 }, { index: 1 }] });
+    const request = { version: 1, head, base, remoteBatch: true, remoteBatchPr: true, paths: ["route-a.ts"] };
+    await expect(preflightConsoleSourceReview(managed, request, options)).resolves.toMatchObject({ head, base, files: 1 });
+    await expect(preflightConsoleSourceReview(managed, { ...request, paths: ["review.ts"] }, options)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("requires an explicit engine workspace for remote-only source selection", async () => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();
