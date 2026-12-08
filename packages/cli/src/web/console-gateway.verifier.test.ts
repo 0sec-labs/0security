@@ -62,11 +62,12 @@ function fakeRunner(available = true): ContainerRunner {
   };
 }
 
-async function run(repo: string, model: ReturnType<typeof fakeModel>, runner: ContainerRunner) {
+/** `verifyWithin` is how long the harness check may take: seconds for the fake runtime, minutes for a real one (a cold runner pulls the zizmor and actionlint images first). */
+async function run(repo: string, model: ReturnType<typeof fakeModel>, runner: ContainerRunner, verifyWithin = 20_000) {
   const gateway = new ConsoleGateway({ homeDir: temp("0-home-"), projectPath: repo, createSession: model, verifierRunner: runner, createId: () => "session-1-1", now: () => new Date("2026-09-30T00:00:00Z") });
   const created = gateway.create({ verifySkill: "workflow-hardening" });
   await gateway.send(created.id, "Harden the workflows.");
-  await vi.waitFor(() => expect(gateway.get(created.id).lastOutcome?.verification).toBeDefined(), { timeout: 20_000 });
+  await vi.waitFor(() => expect(gateway.get(created.id).lastOutcome?.verification).toBeDefined(), { timeout: verifyWithin, interval: 100 });
   const snapshot = gateway.get(created.id);
   return { snapshot, outcome: snapshot.lastOutcome! };
 }
@@ -107,7 +108,7 @@ const hasDocker = spawnSync("docker", ["info"], { stdio: "ignore", timeout: 10_0
 describe.skipIf(!hasDocker)("thread with a verifier skill (real zizmor and actionlint)", () => {
   it("verifies a pinned fixture in a real container", async () => {
     const repo = fixtureRepo();
-    const { outcome } = await run(repo, fakeModel(repo, "Pinned the action; fixed.", true), new OciRunner());
+    const { outcome } = await run(repo, fakeModel(repo, "Pinned the action; fixed.", true), new OciRunner(), 540_000);
     expect(outcome.verification?.result).toMatchObject({ status: "pass", canary: "ok" });
     expect(outcome.assistantText).toContain("Verified by:");
   }, 600_000);
