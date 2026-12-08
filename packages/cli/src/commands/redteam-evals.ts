@@ -9,7 +9,7 @@
  * one judge request to the endpoint the config's judge names (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { buildResults, createOpenAiCompatibleJudge, configHash, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
+import { buildResults, createOpenAiCompatibleJudge, configHash, DatasetError, expandDatasets, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
@@ -31,8 +31,11 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
   if (!["text", "json", "md"].includes(format)) throw new UsageError("--format must be one of: text, json, md.");
   if (options.minPass !== undefined && (!Number.isFinite(options.minPass) || options.minPass < 0 || options.minPass > 1)) throw new UsageError("--min-pass must be a number from 0 to 1.");
   const config: RedteamConfig = loadConfig(options.config, deps.readText);
-  const evals = config.evals;
-  if (!evals) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
+  const declared = config.evals;
+  if (!declared) throw new UsageError(`${options.config} has no evals: block. See the prompt evals page, or uncomment the example from \`0security redteam init\`.`);
+  let evals = declared; const datasetNotes: string[] = [];
+  try { const expanded = expandDatasets(declared, dirname(resolve(options.config))); evals = expanded.evals; datasetNotes.push(...expanded.notes); }
+  catch (error) { if (error instanceof DatasetError) throw new UsageError(`${options.config}: ${stripControl(error.message).slice(0, 240)}`); throw error; }
   const minPass = options.minPass ?? evals.thresholds.minPass;
 
   const named = options.target;
@@ -44,7 +47,7 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
   const chosen = config.targets.filter(target => target.kind !== "agent" && (named === undefined || target.name === named));
   if (!chosen.length) throw new UsageError(`${options.config} has no chat, http, anthropic, bedrock or command target to evaluate. Agent targets are not supported by \`redteam evals\`.`);
   const skippedAgents = config.targets.filter(target => target.kind === "agent").length;
-  const warnings: string[] = [];
+  const warnings: string[] = [...datasetNotes];
   if (named === undefined && skippedAgents) warnings.push(`${skippedAgents} agent target(s) were skipped: \`redteam evals\` does not run agents`);
 
   // The model judge is built only when some assertion needs it, and only when the config opts in with judge: llm or both.

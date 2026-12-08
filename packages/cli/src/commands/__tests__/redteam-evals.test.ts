@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { createMockJudge } from "@0/engine";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { UsageError } from "../output.js";
 
 const config = (extra = "", judge = "judge: {mode: llm}", cases = `
@@ -148,4 +151,30 @@ evals:
     expect(code).toBe(0);
     expect(seen[0]).toEqual({ input: "say hi", env: { PATH: "/bin", APP_TOKEN: "t" } });
   });
+});
+
+describe("redteam evals datasets", () => {
+  const withCsv = (csv: string, run: (dir: string) => Promise<void>) => async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rt-evals-ds-"));
+    try { writeFileSync(join(dir, "questions.csv"), csv); await run(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
+  };
+  const cases = `
+    - id: faq
+      dataset: questions.csv
+      assert:
+        - {type: contains, value: "30 days"}`;
+  it("expands a case into one cell per dataset row", withCsv("q\nrefund after 30 days?\ncan I return a gift?\n", async dir => {
+    const h = harness(config("", "judge: deterministic", cases));
+    h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
+    const code = await runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json", target: "bot-a" }, h.deps, extras(fakeFetch([])));
+    expect(code).toBe(0);
+    const r = results(h) as unknown as { cells: { case: string }[]; warnings: string[] };
+    expect([...new Set(r.cells.map(c => c.case))].sort()).toEqual(["faq#1", "faq#2"]);
+    expect(r.warnings.join()).toContain("case faq: 2 rows from questions.csv");
+  }));
+  it("a missing or escaping dataset is a usage error naming the problem", withCsv("q\nx\n", async dir => {
+    const h = harness(config("", "judge: deterministic", cases.replace("questions.csv", "missing.csv")));
+    h.store.set(`${dir}/redteam.yaml`, h.store.get("/work/redteam.yaml")!);
+    await expect(runRedteamEvals({ config: `${dir}/redteam.yaml`, results: "/work/r.json" }, h.deps, extras(fakeFetch([])))).rejects.toThrow(UsageError);
+  }));
 });
