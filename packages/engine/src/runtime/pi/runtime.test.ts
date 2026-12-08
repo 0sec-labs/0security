@@ -220,20 +220,23 @@ describe("route resolution and registry opt-in", () => {
       .toMatchObject({ piProvider: "openai-compat", api: "openai-completions" });
   });
 
-  it("refuses OAuth/special providers instead of routing them silently", () => {
-    for (const provider of ["chatgpt-codex", "azure"] as const) {
-      const env = { ...cleanEnv, ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "x", AZURE_OPENAI_API_KEY: "x", AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } as NodeJS.ProcessEnv;
-      expect(() => resolvePiRoute({ type: "api", timeout: 1, provider, apiKey: provider === "chatgpt-codex" ? undefined : "k", model: "m" }, env)).toThrow();
-    }
+  it("routes azure and codex, and refuses what pi cannot serve instead of routing it silently", () => {
+    const env = { ...cleanEnv, ZERO_CHATGPT_OAUTH_REFRESH_TOKEN: "x", AZURE_OPENAI_API_KEY: "x", AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } as NodeJS.ProcessEnv;
+    expect(resolvePiRoute({ type: "api", timeout: 1, provider: "azure", model: "m" }, env)).toMatchObject({ zeroProvider: "azure", piProvider: "openai-compat", api: "openai-completions" });
+    expect(resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-codex", model: "gpt-5.5" }, env)).toMatchObject({ zeroProvider: "chatgpt-codex", api: "openai-responses", apiKey: "", auth: { kind: "codex" } });
+    // Codex without a captured credential and an explicit key on the Codex provider stay with legacy's own diagnostics.
+    expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-codex", model: "gpt-5.5" }, { ...cleanEnv, HOME: "/nonexistent-home" } as NodeJS.ProcessEnv)).toThrow();
+    expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-codex", apiKey: "k", model: "gpt-5.5" }, env)).toThrow();
+    expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "chatgpt-plan", model: "gpt-5.5" }, env)).toThrow(/verified connection/);
     expect(() => resolvePiRoute({ type: "api", timeout: 1, provider: "openai", apiKey: "k", cyberAccessProgram: "standard" }, cleanEnv)).toThrow(/cyber access/);
   });
 
   it("an unusable route reports an error result and isAvailable() false instead of throwing", async () => {
-    const runtime = new PiAiRuntime({ type: "api", timeout: 1, provider: "azure", model: "m", env: { AZURE_OPENAI_API_KEY: "x", AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } });
+    const runtime = new PiAiRuntime({ type: "api", timeout: 1, provider: "openai", model: "m", cyberAccessProgram: "standard" });
     expect(await runtime.isAvailable()).toBe(false);
     const result = await runtime.executeNative("", [userMsg("a")], []);
     expect(result.stopReason).toBe("error");
-    expect(result.error).toMatch(/does not support provider/);
+    expect(result.error).toMatch(/cyber access/);
   });
 
   it("flag parsing: only ZERO_RUNTIME=pi-ai opts in; config.env overrides process env", () => {
@@ -250,13 +253,15 @@ describe("route resolution and registry opt-in", () => {
     expect(kind(createNativeApiRuntime(base))).toBe("pi-ai");
     expect(kind(createNativeApiRuntime({ ...base, env: { ...base.env, ZERO_RUNTIME: "legacy" } }))).toBe("legacy");
     expect(kind(createNativeApiRuntime({ ...base, env: { ...base.env, ZERO_RUNTIME: "pi-ai" } }))).toBe("pi-ai");
-    // Routes pi-ai does not serve stay on the legacy adapter even in the default mode.
-    expect(kind(createNativeApiRuntime({ ...base, provider: "azure", apiKey: "az_x", model: "gpt-5", env: { ...base.env, AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } }))).toBe("legacy");
+    // Azure is served by pi; ZERO_RUNTIME=legacy still forces the old client.
+    const azure = { ...base, provider: "azure" as const, apiKey: "az_x", model: "gpt-5", env: { ...base.env, AZURE_OPENAI_API_KEY: "az_x", AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } };
+    expect(kind(createNativeApiRuntime(azure))).toBe("pi-ai");
+    expect(kind(createNativeApiRuntime({ ...azure, env: { ...azure.env, ZERO_RUNTIME: "legacy" } }))).toBe("legacy");
     // kimi, qwen, z-ai and OpenCode are served by pi.
     expect(kind(createNativeApiRuntime({ ...base, provider: "z-ai", apiKey: "zk_x", model: "glm-5.3" }))).toBe("pi-ai");
     expect(selectRuntimeKind({ ...base, provider: "openai", model: "gpt-5", cyberAccessProgram: "standard" })).toBe("legacy");
     // No usable credential: legacy keeps reporting its own diagnostics.
-    expect(kind(createNativeApiRuntime({ type: "api", timeout: 1, env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" } }))).toBe("legacy");
+    expect(kind(createNativeApiRuntime({ type: "api", timeout: 1, env: { ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1", ZERO_CODEX_AUTH_JSON_PATH: "/nonexistent/auth.json", OPENAI_API_KEY: "", DEEPSEEK_API_KEY: "", AZURE_OPENAI_API_KEY: "" } }))).toBe("legacy");
     expect(isPiRuntimeSelected({ ZERO_RUNTIME: "pi-ai" })).toBe(true);
   });
 
@@ -271,7 +276,9 @@ describe("route resolution and registry opt-in", () => {
     expect(rt.implementation).toBe("pi-ai");
     expect(rt.resolvedProvider()).toBe("z-ai");
     rt.reconfigure({ provider: "azure", model: "gpt-5", env: { ...env, AZURE_OPENAI_API_KEY: "az-0123456789", AZURE_OPENAI_BASE_URL: "https://x.openai.azure.com/openai/v1" } as NodeJS.ProcessEnv });
-    expect(rt.implementation).toBe("legacy");
+    expect(rt.implementation).toBe("pi-ai");
+    expect(rt.resolvedProvider()).toBe("azure");
+    rt.setCyberAccessProgram(null);
     rt.reconfigure({ provider: "openrouter", model: "z-ai/glm-5.3-flash", env: env as NodeJS.ProcessEnv });
     expect(rt.implementation).toBe("pi-ai");
   });
