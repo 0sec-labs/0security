@@ -1,0 +1,92 @@
+import { z } from "zod";
+import type { ConsoleClient } from "../console-client.js";
+import { emptyStoredReport } from "../scan-report.js";
+import type { PassContext, PassResult } from "./scan.js";
+
+const CAPABILITY = "source-review-v1";
+const sourceStatus = z.object({
+  version: z.literal(1),
+  state: z.enum(["ineligible", "running", "complete", "unresolved"]),
+  sessionId: z.string(),
+  head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
+  files: z.number().int().min(1).max(40).optional(),
+  reportId: z.uuid().optional(),
+  opened: z.number().int().min(0).max(40).optional(),
+  cancelled: z.boolean().optional(),
+  timedOut: z.boolean().optional(),
+  budgetExhausted: z.boolean().optional(),
+  usage: z.object({
+    inputTokens: z.number().nonnegative().int().safe().optional(),
+    outputTokens: z.number().nonnegative().int().safe().optional(),
+    costUsd: z.number().nonnegative().finite().optional(),
+  }).optional(),
+});
+const envelope = z.object({ sourceReview: sourceStatus });
+type SourceStatus = z.infer<typeof sourceStatus>;
+
+export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
+  const { options } = ctx;
+  return Boolean((options.engineUrl || options.computer) && ctx.total === 1 && !batch && !hasLeads
+    && (options.skill === "scan" || options.skill === "review")
+    && !options.diff && !options.onlyFiles && !options.scope && !options.repoScope && !options.resume && !options.rescan
+    && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
+    && !options.scanner?.length && !options.rules?.length && !options.matchers && !options.repoMatchers
+    && !options.centralGuard && !ctx.known?.length && !ctx.steering.context.length && !ctx.steering.policies.length
+    && options.coverageRounds === undefined && options.retries === undefined);
+}
+
+/** No console message or replacement inference can follow an ambiguous start. */
+export async function tryAttachedSourceReview(
+  client: ConsoleClient, id: string, ctx: PassContext, budget: number,
+): Promise<PassResult | undefined> {
+  if (!await client.supportsCapability?.(CAPABILITY)) return;
+  const startedAt = ctx.deps.now().toISOString();
+  const root = `/api/console/sessions/${encodeURIComponent(id)}/source-review`;
+  const request = async (action: "start" | "status" | "cancel"): Promise<SourceStatus | undefined> => {
+    try {
+      const parsed = envelope.safeParse(await client.request("POST", `${root}/${action}`, { version: 1 }));
+      return parsed.success && parsed.data.sourceReview.sessionId === id ? parsed.data.sourceReview : undefined;
+    } catch { return undefined; }
+  };
+  let state = await request("start");
+  if (state?.state === "ineligible") return;
+  let cancelled = false;
+  let failures = 0;
+  while (state?.state !== "complete" && state?.state !== "unresolved") {
+    if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) {
+      state = await request("cancel");
+      cancelled = true;
+      break;
+    }
+    if (!state && ++failures >= 3) break;
+    if (state) failures = 0;
+    await ctx.deps.sleep(250);
+    state = await request("status");
+    if (state?.state === "ineligible") break;
+  }
+  const interrupted = ctx.interrupt?.requested() === true;
+  const timedOut = Boolean(state?.timedOut || (cancelled && !interrupted));
+  const budgetExhausted = state?.budgetExhausted === true;
+  const report = state?.state === "complete" && state.reportId
+    ? await ctx.deps.loadReport(client, state.reportId).catch(() => undefined) : undefined;
+  const receipt = report?.sourceReview;
+  const measured = state?.usage;
+  const costUsd = measured?.costUsd;
+  const verifiedReport = state?.state === "complete" && Boolean(report && receipt?.runner === "pi"
+    && state.head === receipt.head && state.files === receipt.files
+    && receipt.reviewed >= 0 && receipt.reviewed <= receipt.files
+    && (state.opened === undefined || state.opened === receipt.reviewed)
+    && costUsd !== undefined && costUsd <= budget);
+  const failed = !verifiedReport || report?.scanStatus === "failed" || report?.scanStatus === "partial";
+  const error = failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
+  const trustedCost = costUsd !== undefined && costUsd <= budget ? costUsd : undefined;
+  return {
+    threadId: verifiedReport ? state!.reportId! : id,
+    stored: verifiedReport ? report! : emptyStoredReport(startedAt),
+    done: { session: {}, failed, claimBlocked: false,
+      usage: { inputTokens: measured?.inputTokens, outputTokens: measured?.outputTokens, costUsd: trustedCost }, ...(error ? { error } : {}) },
+    budgetExhausted, timedOut, batchTimedOut: false, interrupted,
+    ...(trustedCost !== undefined ? { costUsd: trustedCost } : {}),
+    toolCalls: "", files: { expected: [], unopened: [], rounds: 0 }, children: [],
+  };
+}

@@ -1,5 +1,5 @@
 import { Option, type Command } from "commander";
-import { BackendIdSchema } from "@0/engine/shared";
+import { BackendIdSchema, type BackendHandshake } from "@0/engine/shared";
 
 /**
  * Thin client over the console API route table: the same `/api/console/...` calls the web UI makes.
@@ -12,12 +12,14 @@ export class ConsoleRequestError extends Error {
 }
 export interface ConsoleClient {
   request(method: string, path: string, body?: unknown): Promise<unknown>;
+  supportsCapability?(capability: string): Promise<boolean>;
   dispose(): void;
 }
 export interface ConsoleTransportOptions {
   engineUrl?: string; engineTokenEnv?: string; computer?: string; computersConfig?: string; dbPath?: string;
 }
 interface Registry {
+  handshake?(id: string): Promise<{ handshake?: BackendHandshake }>;
   request(id: string, path: string, options: { method: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number }): Promise<Response>;
   dispose(): void;
 }
@@ -80,6 +82,9 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
     async request(method, path, body) {
       return readBody(await registry.request(backendId, path, { method, ...(body === undefined ? {} : { body }), signal: abort.signal, timeoutMs: 30_000 }));
     },
+    ...(options.computer || options.engineUrl ? { async supportsCapability(capability: string) {
+      return (await registry.handshake?.(backendId))?.handshake?.capabilities.includes(capability) ?? false;
+    } } : {}),
     dispose() { abort.abort(); registry.dispose(); },
   };
 }

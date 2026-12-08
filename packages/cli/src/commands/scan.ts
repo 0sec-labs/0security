@@ -55,6 +55,7 @@ import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
 import { eligiblePinnedBatches, pinnedBatchRunner } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
+import { eligibleAttachedSourceReview, tryAttachedSourceReview } from "./scan-remote-source.js";
 import { tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
@@ -409,6 +410,10 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
   const path = `/api/console/sessions/${encodeURIComponent(id)}`;
   try {
     await client.request("PATCH", `${path}/configuration`, { workspacePath: resolved.folder });
+    if (eligibleAttachedSourceReview(ctx, Boolean(extra.batch), Boolean(prePass?.leads.length))) {
+      const remote = await tryAttachedSourceReview(client, id, ctx, budget);
+      if (remote) return remote;
+    }
     await client.request("POST", `${path}/messages`, { text: scanPrompt(resolved.label, options.skill, prePass, ctx.scope, ctx.steering, extra.batch, "known" in extra ? extra.known : ctx.known, ctx.frameworks) });
   } catch (error) {
     // A thread that never started is no use to anyone; do not leave it in the list.
@@ -1019,7 +1024,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       : undefined;
     if (unbatched) deps.err(unbatched);
     // From here a SIGINT or SIGTERM winds the scan down: threads are cancelled, the partial report is written, and the last line says how to resume.
-    if (batched) interrupt = trapInterrupts();
+    if (batched || options.engineUrl || options.computer) interrupt = trapInterrupts();
     const pinnedBatch = batched?.scan.executionMode === "pinned-source";
     if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
     let connecting: Promise<ConsoleClient> | undefined;
@@ -1073,16 +1078,17 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const partialFailure = results.map(result => result.failure).find(Boolean);
     const failure = scanFailure({ failed, changedError, budgetExhausted, timedOut, batchFailures: partialFailure ? [{ batch: 1, cause: partialFailure.cause, message: partialFailure.message }] : [], hardError: firstError });
     // A scan that found nothing and never named most of the source files has not shown the code is clean: say which files it did not open.
-    const shallow = merged.length === 0 && !failure && !failed && !budgetExhausted && !timedOut && !results.some(result => result.batchTimedOut) && !keepsOneThread(options.skill)
+    const shallow = !lead.stored.sourceReview && merged.length === 0 && !failure && !failed && !budgetExhausted && !timedOut && !results.some(result => result.batchTimedOut) && !keepsOneThread(options.skill)
       ? shallowReviewWarning(reviewDepth(resolved.folder, results.map(result => result.toolCalls).join("\n"), scope))
       : undefined;
-    const fileCoverage = fileCoverageOf(results, coverageRounds(options));
+    const fileCoverage = lead.stored.sourceReview ? lead.stored.fileCoverage : fileCoverageOf(results, coverageRounds(options));
     const children = summarizeChildren(results.map(result => result.children));
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId: results[0]!.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
-      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
+      ...(costKnown ? { costUsd: cost } : {}), usage: usageOf(results, scanModelLabel(options), undefined, { reviewed: !failed && !budgetExhausted && !timedOut ? 1 : 0, total: 1 }), ...(measuredTokens(results) !== undefined ? { tokens: measuredTokens(results) } : {}), budgetExhausted, ...(timedOut ? { timedOut } : {}), ...(interrupt?.requested() ? { interrupted: true } : {}), failed, ...(options.allowPartial ? { allowPartial: true } : {}),
       ...(changedError ? { error: changedError } : failed && firstError ? { error: firstError } : {}), ...(failure ? { failure } : {}), ...(lead.done.reply ? { summary: lead.done.reply } : {}),
       ...(customLeads?.length ? { customLeads } : {}),
+      ...(lead.stored.sourceReview ? { sourceReview: lead.stored.sourceReview } : {}),
       ...(shallow ? { shallowReview: shallow } : {}),
       ...(fileCoverage ? { fileCoverage } : {}),
       ...(children ? { children } : {}),
