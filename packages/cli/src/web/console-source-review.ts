@@ -1,3 +1,4 @@
+import { SCANNERS } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
@@ -31,6 +32,11 @@ const requestSchema = z.object({
   remoteBatch: z.literal(true).optional(),
   remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
+  scannerLeads: z.object({
+    tools: z.array(z.string().refine(id => SCANNERS.some(scanner => scanner.id === id))).min(1).max(SCANNERS.length),
+    leads: z.array(z.object({ path: z.string().max(256), line: z.number().int().positive(),
+      rule: z.string().min(1).max(120) }).strict()).max(60),
+  }).strict().optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
   repositoryContext: z.enum(["threat-model", "with-overview"]).optional(),
@@ -48,6 +54,7 @@ const requestSchema = z.object({
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
+  .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
   .refine(input => !input.policies || !((input.base && !input.remoteBatch) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
@@ -59,9 +66,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined) {
-    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined });
-    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd };
+  if (request.context || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads) {
+    const key = attachedSelectionKey({ ...request, context: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined });
+    const selection = { key, head: request.head, base: request.base, paths: request.paths, context: request.context, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
@@ -216,7 +223,9 @@ export async function prepareConsoleSourceReview(
     catch { throw new ConsoleGatewayError("The engine could not read committed repository context.", 403); }
   }
   const context = boundedSteeringContext([...(request.context ?? []), ...repositoryFiles]);
-  const prepass = request.remotePrepass ? await runPinnedPrepass(source, options.signal) : undefined;
+  const lines = new Map(source.files.map(file => [file.path, file.content.split("\n").length]));
+  if (request.scannerLeads?.leads.some(lead => lead.line > (lines.get(lead.path) ?? 0))) throw notReady();
+  const prepass = request.remotePrepass ? await runPinnedPrepass(source, options.signal) : request.scannerLeads;
   if (!ready() || options.signal?.aborted) throw notReady();
 
   let maximumCostUsd: number | undefined;

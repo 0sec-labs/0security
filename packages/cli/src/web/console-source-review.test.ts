@@ -381,6 +381,29 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("accepts only scanner hints within the pinned source", async () => {
+    const { managed, head, request, fetch } = fixture();
+    const host = jobHost();
+    const lead = { path: "review.ts", line: 1, rule: "operator-rule" };
+    const scannerLeads = { tools: ["semgrep"], leads: [lead] };
+    await expect(startConsoleSourceReview(host, managed, { ...request, scannerLeads: {
+      ...scannerLeads, leads: [{ ...lead, path: "outside.ts" }],
+    } })).resolves.toMatchObject({ state: "ineligible" });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    const input = { ...request, scannerLeads };
+    await expect(startConsoleSourceReview(host, managed, input)).resolves.toMatchObject({ state: "running", head });
+    await managed.turn;
+    expect(JSON.stringify(JSON.parse(String(fetch.mock.lastCall?.[1]?.body)).input)).toContain("operator-rule");
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    if (done.state !== "complete") throw new Error("Missing report");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath).sourceReview?.prepass).toEqual({ tools: ["semgrep"], leads: 1 });
+    await expect(startConsoleSourceReview(host, managed, { ...input, scannerLeads: {
+      ...scannerLeads, leads: [{ ...lead, rule: "changed" }],
+    } })).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])("runs the default scanner on a private copy of the pinned blobs (remote workspace: %s)", async remoteWorkspace => {
     const { managed, head, fetch, workspacePath } = fixture();
     const host = jobHost();
