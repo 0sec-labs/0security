@@ -6,7 +6,7 @@
  * (docs/design/scan-as-a-thread.md). The thread shows up in `0 threads` like any other.
  */
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
-import { analyticsPipeline } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
+import { analyticsPipeline, describeProviderSelection } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -71,15 +71,30 @@ const DEFAULT_BUDGET_USD = 5;
 /** Chosen by measurement: on the same one-file scan it finished in 26s and $0.0014 and recorded its finding first try; glm-5.3-flash took minutes and rejected a dozen `finding` calls. */
 export const DEFAULT_SCAN_MODEL = "gpt-6-luna";
 
+/** Providers that serve `DEFAULT_SCAN_MODEL` under that id. Azure deployments are often named after the OpenAI model, so it keeps the old default. */
+const OPENAI_FAMILY = new Set(["openai", "chatgpt-codex", "azure"]);
+
 /**
  * The model to request when `--model` is absent. A pinned provider other than OpenAI, `--provider` or `ZERO_MODEL` means the operator
  * already chose where models come from, so no model is sent and the engine resolves it (`ZERO_MODEL`, then the provider's own default).
  * An explicit model would beat `ZERO_MODEL` and, being an OpenAI id, switch a Bedrock-pinned run to OpenAI.
+ *
+ * With nothing chosen, the credentials in this shell decide, read the way the engine reads them: an OpenAI key or ChatGPT sign-in
+ * (or no credential this shell can see, for example a saved connection or a remote engine) keeps `DEFAULT_SCAN_MODEL`; any other
+ * provider (only `ANTHROPIC_API_KEY` in CI, say) gets no model, so the engine uses that provider's default instead of sending it an
+ * OpenAI id it answers with "model not found".
  */
 export function defaultScanModel(options: { provider?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const pinned = (env["ZERO_FORCE_PROVIDER"] ?? env["ZERO_SELECTED_PROVIDER"])?.trim().toLowerCase();
   if (options.provider || env["ZERO_MODEL"]?.trim() || (pinned && pinned !== "openai")) return undefined;
-  return DEFAULT_SCAN_MODEL;
+  if (pinned) return DEFAULT_SCAN_MODEL;
+  const ambient = ambientScanProvider(env);
+  return ambient && !OPENAI_FAMILY.has(ambient.provider) ? undefined : DEFAULT_SCAN_MODEL;
+}
+
+/** The provider and model the engine would pick from this shell's credentials for an unpinned scan, or undefined when it sees none. */
+function ambientScanProvider(env: NodeJS.ProcessEnv): { provider: string; model: string } | undefined {
+  try { return describeProviderSelection({ model: DEFAULT_SCAN_MODEL }, env); } catch { return undefined; }
 }
 
 /** The `model` member of a session's runtime request: the flag, else the provider-aware default, else nothing. */
@@ -90,8 +105,11 @@ export function scanModelField(options: { model?: string | undefined; provider?:
 
 /** The model as shown in metrics and reports when the engine picks it. */
 export function scanModelLabel(options: { model?: string | undefined; provider?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string {
-  return options.model ?? defaultScanModel(options, env) ?? env["ZERO_MODEL"]?.trim() ?? (env["ZERO_SELECTED_PROVIDER"]?.trim().toLowerCase() === "bedrock" ? env["ZERO_BEDROCK_MODEL"]?.trim() : undefined) ?? "provider default";
+  const pinned = Boolean(options.provider || env["ZERO_FORCE_PROVIDER"]?.trim() || env["ZERO_SELECTED_PROVIDER"]?.trim());
+  return options.model ?? defaultScanModel(options, env) ?? env["ZERO_MODEL"]?.trim() ?? (env["ZERO_SELECTED_PROVIDER"]?.trim().toLowerCase() === "bedrock" ? env["ZERO_BEDROCK_MODEL"]?.trim() : undefined) ?? (pinned ? undefined : ambientScanProvider(env)?.model) ?? "provider default";
 }
+/** What `--model` help says the default is. */
+export const DEFAULT_SCAN_MODEL_HELP = `${DEFAULT_SCAN_MODEL} with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set`;
 /** The longest one batch may run. A batch that passes it is cancelled and stays pending; the scan goes on with the next one. */
 export const DEFAULT_BATCH_TIMEOUT_SECONDS = 900;
 const MAX_RETRIES = 5;
@@ -1141,7 +1159,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--overwrite-sheet", "With --evaluation-sheet: replace the sheet files in a folder that already has files (other files are left alone)")
     .option("--poc-image <image>", "Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman")
     .option("--skill <id>", "Skill that holds the scan method", "scan")
-    .option("--model <model>", `Model for the scan thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--model <model>", `Model for the scan thread (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--provider <id>", "Explicit model provider for this scan (its default model unless --model is given)")
     .option("--fallback-model <model>", "Opt in: re-run the batches the model provider refused, once, on this model (provider:model, split at the first colon, or a bare model on the scan's provider). The provider needs credentials configured. Spends only the remaining --budget")
     .option("--rerun-refused", "Opt in: re-run the refused batches, once, on the first entry of ZERO_LLM_FALLBACK, within the remaining --budget. Without this or --fallback-model, 0 never switches models")

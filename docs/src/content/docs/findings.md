@@ -191,7 +191,7 @@ Importing 0's JSON report restores the root cause and variant link, never an exe
 
 A scan is a thread that follows the `scan` skill; it appears in `0security threads`, and its findings in `0security findings`. The target is a folder or a git URL (cloned shallow, then removed). Packages and container images are not scanned; [unpack an artifact](#scan-a-built-artifact) first. A scan must not edit the code it reads: if it changes a file in a git work tree, the scan fails and names the files. It uses the running console, or the one named by `--engine-url` or `--computer`, or starts and stops its own.
 
-Every option is in [scan](/commands/#scan). Defaults: `--budget` 5 USD (findings so far are kept), `--format md`, model `gpt-6-luna`. The scan needs a model with working tool calls, and results vary between runs: a clean scan is not proof that nothing is there.
+Every option is in [scan](/commands/#scan). Defaults: `--budget` 5 USD (findings so far are kept), `--format md`, model `gpt-6-luna` with an OpenAI key or ChatGPT sign-in, otherwise the default of the provider whose key is set (`ZERO_MODEL` overrides). The scan needs a model with working tool calls, and results vary between runs: a clean scan is not proof that nothing is there.
 
 Exit codes: `0` done, `1` a finding at or above `--fail-on` or the scan failed, `2` usage error, `3` partial. Partial means the scan stopped before reviewing everything (budget, batch ceiling, time limit, entry points not reached), so the findings cover only the reviewed part. `--allow-partial` makes a partial scan exit 0, or 1 with `--fail-on`.
 

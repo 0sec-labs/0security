@@ -210,7 +210,7 @@ const MODEL_VENDOR_PREFIXES = [
  * premiums are not modelled, so a regional id is an estimate.
  */
 export function bedrockPriceKey(model: string): string {
-  const match = /^(?:(?:global|us|eu|apac|jp|au|us-gov)\.)?(?:anthropic|amazon)\.([a-z0-9.-]+?)(?:-\d{8})?-v\d+(?::\d+)?$/.exec(model.toLowerCase());
+  const match = /^(?:(?:global|us|eu|apac|jp|au|us-gov)\.)?(?:anthropic|amazon)\.([a-z0-9.-]+?)(?:-\d{8})?(?:-v\d+(?::\d+)?)?$/.exec(model.toLowerCase());
   return match ? match[1] : model;
 }
 
