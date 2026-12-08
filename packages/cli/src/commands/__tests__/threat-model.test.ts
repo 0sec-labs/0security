@@ -93,6 +93,16 @@ describe("0 threat-model", () => {
     expect(ghCalls).toEqual([]);
   });
 
+  it("requires a bounded draft when the operator selects a provider and reasoning effort", async () => {
+    const dir = folder();
+    const { deps, requests } = fakes(() => { throw new Error("console draft must not run"); });
+    deps.piDraft = vi.fn(async () => undefined);
+    await expect(runThreatModel(dir, options({ provider: "openai", reasoning: "low" }), deps))
+      .rejects.toThrow("requires bounded Pi threat-model drafting");
+    expect(deps.piDraft).toHaveBeenCalledWith(expect.objectContaining({ provider: "openai", reasoning: "low" }));
+    expect(requests).toEqual([]);
+  });
+
   it("preserves the current documents and avoids a second run when a metered Pi draft is invalid", async () => {
     const dir = folder();
     const { deps, requests, ghCalls } = fakes(() => { throw new Error("console draft must not run"); });
