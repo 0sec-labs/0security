@@ -8,6 +8,17 @@ export const RELEASES_URL = "https://github.com/0sec-labs/0security/releases";
 
 export const RELEASES: readonly Release[] = [
   {
+    version: "0.48.2",
+    date: "2026-12-07",
+    title: "Amazon Bedrock works in the released binary and image",
+    summary: "The standalone binary and the container image in v0.48.0 and v0.48.1 shipped without the Amazon Bedrock provider, so every Bedrock request failed. This patch packages it and makes the Bedrock setup commands say what is missing.",
+    highlights: [
+      { icon: "Bug", title: "Amazon Bedrock works in the released binary and image", text: "The Bedrock provider is now packaged in the standalone binary and the container image. Before publishing, the release makes one model call per provider route (Bedrock, Anthropic, OpenAI and Google) through each built artifact." },
+      { icon: "ShieldCheck", title: "Connecting Bedrock uses the AWS credential chain, no API key", text: "models connect bedrock takes a region and an optional profile name, saves no secrets and never asks for a key. It lists which AWS credential sources it sees in the environment, by name only." },
+      { icon: "ListChecks", title: "--test makes a real request and says what failed", text: "models connect bedrock --test sends one minimal request with the model a scan would use. If it fails, it names the step: no credentials, credentials rejected, not allowed to invoke the model, expired session, model ID not accepted in the region, or AWS not reachable." },
+    ],
+  },
+  {
     version: "0.48.1",
     date: "2026-12-05",
     title: "The Linux scanner runs on Ubuntu 22.04, Debian 12 and Amazon Linux 2023",

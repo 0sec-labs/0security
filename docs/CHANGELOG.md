@@ -12,6 +12,14 @@ on the GitHub Release tag.
 
 ## [Unreleased]
 
+## [0.48.2] - 2026-12-07
+
+### Fixed
+
+- Amazon Bedrock now works in the released standalone binary and in the container image. In v0.48.0 and v0.48.1 both shipped without the Bedrock provider, so every Bedrock request failed with `Cannot find module ... bedrock-converse-stream`. The provider is now packaged in the binary and the image, and the release smoke tests make one model call per provider route (Bedrock, Anthropic, OpenAI, Google) through each built artifact before publishing. (#1080, #1081)
+- `0security models connect bedrock` no longer asks for an API key, because Bedrock uses the AWS credential chain. It takes `--region` and `--profile`, saves no secrets, and reports which credential sources it can see in the environment (names only, never values). `--key-env` and `--stdin` are refused for Bedrock. (#1081)
+- `0security models connect bedrock --test` now sends one real minimal request with the model a scan would use, instead of reporting success without contacting AWS. When it fails it names the step: no credentials, credentials rejected, not allowed to invoke the model, expired session, model ID not accepted in the region, or AWS not reachable. (#1081)
+
 ## [0.48.1] - 2026-12-05
 
 ### Changed

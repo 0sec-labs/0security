@@ -6,7 +6,7 @@ pr:
     include: [main]
 
 variables:
-  VERSION: 0.48.1 # Pin the CLI
+  VERSION: 0.48.2 # Pin the CLI
 
 pool:
   vmImage: ubuntu-latest
