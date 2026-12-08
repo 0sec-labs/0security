@@ -1,4 +1,4 @@
-import { createNativeApiRuntime } from "@0/engine";
+import { createNativeApiRuntime, normalizeModelForProvider } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost } from "@0/engine/shared";
 import { webRuntimeEnv } from "../web/operator-services.js";
 
@@ -48,7 +48,7 @@ export async function runBoundedPiText(input: {
   const selectionMatches = () => runtime.resolvedModel() === model && runtime.resolvedProvider() === provider
     && runtime.connectionIdentity() === connection && runtime.resolvedPricingModel() === pricing && runtime.outputTokenLimit === output
     && runtime.resolvedWireApi?.() === wire;
-  if (!model || (input.model && input.model !== model) || !selectionMatches()
+  if (!model || (input.model && normalizeModelForProvider(provider, input.model) !== model) || !selectionMatches()
       || (input.admitProvider && !input.admitProvider(provider, model))
       || (input.provider && input.provider !== provider) || !connection || !hasKnownPricing(pricing)
       || !supportsBoundedPiOutputCap(provider, wire)

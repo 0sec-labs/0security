@@ -50,6 +50,19 @@ describe("explicit provider selection", () => {
     expect(describeProviderSelection({ provider: "openai", model: "gpt-6-luna" }, both as NodeJS.ProcessEnv)!.why).toContain("--provider");
   });
 
+  it("reports the model used on the wire when a provider normalizes a model ID", () => {
+    const env = { ...base, OPENROUTER_API_KEY: "fixture", ZERO_MODEL: "openrouter/openai/gpt-4o-mini" };
+    expect(describeProviderSelection({ provider: "openrouter" }, env)).toMatchObject({
+      provider: "openrouter", model: "openai/gpt-4o-mini",
+    });
+  });
+
+  it("reports an explicit model instead of the provider default", () => {
+    expect(describeProviderSelection({}, { ...both, ZERO_MODEL: "gpt-4o-mini" })).toMatchObject({
+      provider: "openai", model: "gpt-4o-mini",
+    });
+  });
+
   it("without a model, names the variable to set and gives an example", () => {
     const env = { ...both, ZERO_SELECTED_PROVIDER: "deepseek" } as NodeJS.ProcessEnv;
     expect(() => detectProvider(undefined, undefined, env)).toThrow(/ZERO_SELECTED_PROVIDER=deepseek requires an explicit model\. Set ZERO_MODEL, for example ZERO_MODEL=/);

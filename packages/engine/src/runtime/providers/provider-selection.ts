@@ -1,5 +1,5 @@
 import { detectProvider, providerForModel } from "./provider-detect.js";
-import { isRemovedProvider } from "./provider-config.js";
+import { isRemovedProvider, normalizeModelForProvider } from "./provider-config.js";
 
 /**
  * The order in which detectProvider tries ambient credentials when nothing is selected explicitly.
@@ -57,7 +57,7 @@ export function describeProviderSelection(
       ? `no explicit selection; first key in the precedence order (also set but not used: ${others.join(", ")}). Set ZERO_SELECTED_PROVIDER to choose`
       : "no explicit selection; the only provider configured";
   }
-  return { provider: name, model: resolved.defaultModel, why };
+  return { provider: name, model: normalizeModelForProvider(name, model ?? resolved.defaultModel), why };
 }
 
 export function providerSelectionLine(note: ProviderSelectionNote): string {

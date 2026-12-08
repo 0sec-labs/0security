@@ -22,7 +22,7 @@ export function openrouterModelId(model: string): string { return model.replace(
  * MUST route the model through this helper — sending the prefixed routing id
  * verbatim makes the upstream reject the request ("not a valid model ID").
  */
-export function normalizeModelForProvider(provider: ApiProvider, model: string): string {
+export function normalizeModelForProvider(provider: string, model: string): string {
   if (provider === "opencode") return opencodeModelId(model);
   if (provider === "together") return togetherModelId(model);
   if (provider === "gmi") return gmiModelId(model);

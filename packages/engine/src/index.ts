@@ -43,6 +43,7 @@ export {
 export type { CodexCatalogModel } from "./runtime/codex-models.js";
 export { BEDROCK_DEFAULT_MODEL, bedrockRegion, hasBedrockCredentialSignals } from "./runtime/providers/provider-config.js";
 export { PROVIDER_PRECEDENCE, describeProviderSelection, providerSelectionLine } from "./runtime/providers/provider-selection.js";
+export { normalizeModelForProvider } from "./runtime/providers/provider-config.js";
 export type { ProviderSelectionNote } from "./runtime/providers/provider-selection.js";
 export { DEFAULT_OPENAI_MODEL } from "./runtime/providers/provider-config.js";
 export { modelTransportStats } from "./runtime/providers/transport.js";

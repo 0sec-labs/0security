@@ -9,7 +9,7 @@ import { verifyOnPi } from "../verify-pi.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
 
-it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
+it.each(["success", "provider model alias", "dirty", "symlink", "configured filter", "unknown spend", "unknown spend on timeout", "changed during dispatch", "budget", "apply", "assume unchanged", "apply stale citation"] as const)(
   "advises from exact committed source and accounts for dispatch (%s)", async mode => {
     const root = mkdtempSync(join(tmpdir(), "verify-pi-"));
     const path = join(root, "settings.ts");
@@ -36,12 +36,13 @@ it.each(["success", "dirty", "symlink", "configured filter", "unknown spend", "u
         return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn",
           ...(mode.startsWith("unknown spend") ? { timedOut: mode === "unknown spend on timeout" } : { usage: { inputTokens: 100, outputTokens: 10 } }) };
       });
+      const alias = mode === "provider model alias";
       const createRuntime = vi.fn(() => ({
-        resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
-        resolvedProvider: () => "openai", connectionIdentity: () => "test",
+        resolvedModel: () => alias ? "openai/gpt-4o-mini" : "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+        resolvedProvider: () => alias ? "openrouter" : "openai", connectionIdentity: () => "test",
         outputTokenLimit: 2048, isAvailable: async () => true, executeNative,
       }));
-      const result = await verifyOnPi({ folder: root, model: "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
+      const result = await verifyOnPi({ folder: root, model: alias ? "openrouter/openai/gpt-4o-mini" : "gpt-4o-mini", budget: mode === "budget" ? 0.0001 : 0.3,
         timeoutMs: 10_000, apply: mode === "apply" || mode === "assume unchanged" || mode === "apply stale citation", findings: [{ id: "one", path, title: "Check setting", description: "Data retention", category: "privacy", startLine: mode === "apply stale citation" ? 42 : 1 }],
       }, createRuntime as never);
       if (mode === "dirty" || mode === "symlink" || mode === "assume unchanged" || mode === "apply stale citation") {
