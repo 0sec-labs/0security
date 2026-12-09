@@ -72,6 +72,24 @@ it("uses the non-reasoning mode when available for bounded scoring", async () =>
   expect(selected).toEqual(["none"]);
 });
 
+it("cancels an in-flight triage request and applies no returned skips", async () => {
+  const abort = new AbortController();
+  let providerAborted = false;
+  const model = directTriageModel({}, "gpt-6-luna", undefined, async () => ({
+    outputTokenLimit: 4096,
+    executeNative: async (_system, _messages, _tools, _callbacks, signal) => {
+      abort.abort();
+      providerAborted = signal?.aborted === true;
+      return { content: [{ type: "text", text: '[{"id":"u1","score":0}]' }], stopReason: "end_turn",
+        usage: { inputTokens: 10, outputTokens: 3 } };
+    },
+  }), async (_cap, run) => run(), abort.signal);
+  const result = await triageUnits(base([unit("cancelled")], model, { signal: abort.signal }));
+  expect(providerAborted).toBe(true);
+  expect(result).toMatchObject({ ok: false, reason: "triage was cancelled", calls: 1 });
+  expect(result).not.toHaveProperty("decisions");
+});
+
 describe("parseTriageScores", () => {
   it("accepts one object per unit in any order, and one surrounding fence", () => {
     expect(parseTriageScores('[{"id":"u2","score":0},{"id":"u1","score":3}]', 2)).toEqual({ ok: true, scores: [3, 0] });

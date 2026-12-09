@@ -33,7 +33,6 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
     || options.force
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel
-    || (options.triage !== undefined && (options.engineUrl || options.computer))
     || options.centralGuard) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }

@@ -244,6 +244,7 @@ export interface TriageInput {
   skipHighRisk: boolean;
   batchUnits?: number;
   readSource?: (paths: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+  signal?: AbortSignal;
   /** Epoch milliseconds after which no call is started: the scan's own time limit also bounds triage. Units not scored are kept. */
   deadline?: number;
 }
@@ -259,7 +260,9 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
   let spent = 0;
   let calls = 0;
   let budgetStopped = false;
+  const cancelled = (): TriageResult => ({ ok: false, reason: "triage was cancelled", spentUsd: spent, calls });
   for (let from = 0; from < input.units.length; from += size) {
+    if (input.signal?.aborted) return cancelled();
     if (input.deadline !== undefined && Date.now() >= input.deadline) { budgetStopped = true; break; }
     const remaining = input.budgetUsd - spent;
     const slice = input.units.slice(from, from + size);
@@ -284,6 +287,7 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
     let fit = slice.length;
     try { while (fit > 0 && await worst(fit) > remaining) fit--; }
     catch (error) { return { ok: false, reason: error instanceof Error ? error.message : String(error), spentUsd: spent, calls }; }
+    if (input.signal?.aborted) return cancelled();
     if (remaining < MIN_CALL_USD || fit < 1) { budgetStopped = true; break; }
     const group = slice.slice(0, fit);
     from += fit - size;
@@ -293,6 +297,7 @@ export async function triageUnits(input: TriageInput): Promise<TriageResult> {
     catch (error) { return { ok: false, reason: `the model call failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 240), spentUsd: spent, calls }; }
     // A reply that reports no usage is charged its worst case, never zero.
     spent += reply.costUsd ?? await worst(fit);
+    if (input.signal?.aborted) return cancelled();
     if (reply.refused) return { ok: false, reason: "the model provider refused the triage request", spentUsd: spent, calls };
     if (reply.error) return { ok: false, reason: reply.error.slice(0, 240), spentUsd: spent, calls };
     const parsed = parseTriageScores(reply.text, group.length);

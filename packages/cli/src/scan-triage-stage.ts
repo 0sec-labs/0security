@@ -65,7 +65,7 @@ const WORST_CASE_BYTES_PER_TOKEN = 1;
  * repository instructions can apply to text that came from the scanned repository. A failure is returned, never thrown.
  * Every call is capped at `maxOutputTokens` on the wire, and its worst case is priced before it starts.
  */
-export function directTriageModel(selection: { model?: string; providerId?: string }, label: string, deadline: number | undefined = undefined, createRuntime: TriageRuntimeFactory = defaultRuntime, capRunner: CapRunner = (cap, fn) => withCompletionCap(cap, fn)): TriageModel {
+export function directTriageModel(selection: { model?: string; providerId?: string }, label: string, deadline: number | undefined = undefined, createRuntime: TriageRuntimeFactory = defaultRuntime, capRunner: CapRunner = (cap, fn) => withCompletionCap(cap, fn), signal?: AbortSignal): TriageModel {
   let runtime: Promise<TriageRuntime> | undefined;
   const get = (): Promise<TriageRuntime> => (runtime ??= createRuntime(selection).then(active => {
     // A small structured score should not compete with reasoning for its capped output tokens.
@@ -76,10 +76,13 @@ export function directTriageModel(selection: { model?: string; providerId?: stri
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(CALL_TIMEOUT_MS, deadline === undefined ? CALL_TIMEOUT_MS : deadline - Date.now())));
     try {
+      const callSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
       const active = await get();
-      const result = await capRunner(maxOutputTokens, () => active.executeNative(TRIAGE_SYSTEM, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], undefined, controller.signal));
+      if (callSignal.aborted) return { text: "", costUsd: 0, error: signal?.aborted ? "triage was cancelled" : "the triage call timed out" };
+      const result = await capRunner(maxOutputTokens, () => active.executeNative(TRIAGE_SYSTEM, [{ role: "user", content: [{ type: "text", text: prompt }] }], [], undefined, callSignal));
       const costUsd = result.usage ? estimateCost(result.usage, active.resolvedModel?.() || label) : undefined;
       if (result.refusal) return { text: "", costUsd, refused: true };
+      if (signal?.aborted) return { text: "", costUsd, error: "triage was cancelled" };
       if (result.cancelled || controller.signal.aborted) return { text: "", costUsd, error: "the triage call timed out" };
       if (result.stopReason === "max_tokens") return { text: "", costUsd, error: "the triage call reached its output-token limit" };
       if (result.stopReason === "error") return { text: "", costUsd, error: result.error ?? "the triage call failed" };
@@ -109,6 +112,7 @@ export interface StageInput {
   folder: string;
   prePass: PrePassLeads | undefined;
   readSource?: TriageInput["readSource"];
+  signal?: AbortSignal;
   deps: StageDeps;
   /** The runtime and label the scan itself would use, for a bare `--triage`. */
   scanModel: { model?: string };
@@ -135,14 +139,18 @@ export async function runTriageStage(input: StageInput): Promise<void> {
     const notice = triageProviderNotice({ smallModel: choice.label, mainModel: input.scanModel.model, provider: options.provider, env: process.env, receives: "the code of each unit it scores" });
     if (notice) deps.err(notice);
   }
-  const model = input.model ?? directTriageModel(choice.runtime, choice.label, input.deadline);
+  const model = input.model ?? directTriageModel(choice.runtime, choice.label, input.deadline, undefined, undefined, input.signal);
   const min = triageMin(options);
   const budgetUsd = triageBudget(options, Number(options.budget));
   const units = setup.batches.flatMap(batch => batch.units);
   let result;
   try {
-    result = await triageUnits({ units, folder: input.folder, readSource: input.readSource, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
+    result = await triageUnits({ units, folder: input.folder, readSource: input.readSource, signal: input.signal, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
   } catch (error) { result = { ok: false as const, reason: error instanceof Error ? error.message : String(error), spentUsd: 0, calls: 0 }; }
+  if (input.signal?.aborted) {
+    deps.err(`triage cancelled ($${result.spentUsd.toFixed(4)} spent). No units were skipped.`);
+    return;
+  }
   if (!result.ok) {
     deps.err(`triage failed (${result.reason}; $${result.spentUsd.toFixed(4)} spent): scanning every unit, nothing is skipped`);
     return;

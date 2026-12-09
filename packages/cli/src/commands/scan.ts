@@ -1016,7 +1016,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       : undefined;
     if (unbatched) deps.err(unbatched);
     // From here a SIGINT or SIGTERM winds the scan down: threads are cancelled, the partial report is written, and the last line says how to resume.
-    if (batched || options.engineUrl || options.computer || sourceHead) interrupt = trapInterrupts();
+    const triageCancellation = batched && options.triage !== undefined ? new AbortController() : undefined;
+    if (batched || options.engineUrl || options.computer || sourceHead) interrupt = trapInterrupts(undefined, () => triageCancellation?.abort());
     const pinnedBatch = batched?.scan.executionMode === "pinned-source";
     if (pinnedBatch && !preferPinnedBatches) throw new UsageError("Resume this committed-source scan with its clean checkout and compatible local scan settings.");
     if (!pinnedBatch) await openClient();
@@ -1049,7 +1050,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ? new Map(worktreeSource.files.map(file => [file.path, file.content]))
       : undefined;
     await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options),
-      scanLabel: scanModelLabel(options), deadline: ctx.deadline,
+      scanLabel: scanModelLabel(options), deadline: ctx.deadline, signal: triageCancellation?.signal,
       ...(triageSnapshot ? { readSource: async () => triageSnapshot }
         : triageHead ? { readSource: paths => readPinnedCommitText(resolved!.folder, triageHead, paths, MAX_PINNED_TRIAGE_BYTES) } : {}),
     });
