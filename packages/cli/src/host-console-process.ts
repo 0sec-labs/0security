@@ -98,6 +98,9 @@ export class HostConsoleProcess {
 
   constructor(readonly options: HostConsoleProcessOptions) {
     if (process.platform === "win32") throw new Error("Host session process containment is not qualified on Windows");
+    let parent: ProcessIdentity | undefined;
+    try { parent = identity(process.pid); } catch { /* A missing or incompatible ps cannot establish ownership. */ }
+    if (!parent || parent.zombie) throw new Error("Host session process containment requires a working ps command on PATH");
     this.#ready = new Promise((yes, no) => { this.#resolveReady = yes; this.#rejectReady = no; });
     void this.#ready.catch(() => {});
     this.#child = spawn(options.command, options.args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"] });

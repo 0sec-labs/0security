@@ -25,6 +25,23 @@ afterEach(async () => {
   for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true });
 });
 
+it.skipIf(process.platform === "win32")("rejects a missing process-table tool before spawning a worker", () => {
+  const root = mkdtempSync(join(tmpdir(), "0-host-no-ps-"));
+  roots.push(root);
+  const marker = join(root, "started");
+  vi.stubEnv("PATH", root);
+  try {
+    expect(() => new HostConsoleProcess({
+      command: process.execPath,
+      args: ["-e", "require('node:fs').writeFileSync(process.argv[1], 'started')", marker],
+      cwd: root, env: process.env,
+    })).toThrow(/requires a working ps command/);
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 function fixture(overrides: Partial<HostConsoleProcessOptions> = {}) {
   const root = mkdtempSync(join(tmpdir(), "0-host-execution-")); roots.push(root);
   const script = join(root, "session.mjs");
