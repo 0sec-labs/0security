@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { analyticsPipeline } from "@0/engine";
+import * as engine from "@0/engine";
 import { DEFAULT_SCAN_MODEL, defaultScanModel, scanModelField, scanModelLabel, scanCauseOfError, scanFailureCauseOf, scanOutcomeLabel, scanProviderOf, headlessConsoleArgs, resolveScanTarget, resolveSkillId, runScan, withoutCredentials, type ScanDeps } from "../scan.js";
 import { UsageError } from "../output.js";
 import { ConsoleGateway } from "../../web/console-gateway.js";
@@ -2120,6 +2121,18 @@ describe("runScan", () => {
     expect(scanModelField({ model: "explicit" }, { ZERO_SELECTED_PROVIDER: "bedrock" })).toEqual({ model: "explicit" });
     expect(scanModelLabel({}, { ZERO_SELECTED_PROVIDER: "bedrock", ZERO_MODEL: "eu.anthropic.example" })).toBe("eu.anthropic.example");
     expect(scanModelLabel({}, { ZERO_SELECTED_PROVIDER: "bedrock" })).toBe("provider default");
+  });
+
+  it("uses the primary model from an admitted workbench grant for scan requests and reports", () => {
+    const env = { ZERO_WORKBENCH_PROVIDER_MODEL: "broker-model", ZERO_WORKBENCH_PROVIDER: "openai" };
+    const admitted = vi.spyOn(engine, "isAdmittedSmolvmWorkbench").mockReturnValue(false);
+    try {
+      expect(scanModelField({}, env)).toEqual({ model: DEFAULT_SCAN_MODEL });
+      admitted.mockReturnValue(true);
+      expect(scanModelField({}, env)).toEqual({ model: "broker-model" });
+      expect(scanModelLabel({}, env)).toBe("broker-model");
+      expect(scanModelField({ model: "explicit" }, env)).toEqual({ model: "explicit" });
+    } finally { admitted.mockRestore(); }
   });
 
   describe("default model from the credentials in the shell", () => {

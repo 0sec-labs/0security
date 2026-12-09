@@ -15,6 +15,7 @@ import { loadGlobalSettings, normalizeSettings, saveSettings } from "./state/set
 import type { TuiSettings } from "./state/settings.js";
 import { enforceLinuxProfile } from "./linux-profile.js";
 import { resolveTriageModel } from "./triage-model.js";
+import { scanModelField } from "./commands/scan-provider-note.js";
 import { FEEDBACK_OPT_OUT_ENV, submissionBlockedReason } from "./state/feedback.js";
 
 // Windows has no POSIX permission bits (Node reports 0666), so the private-mode check only applies elsewhere.
@@ -240,7 +241,10 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   }
   const modelIndex = args.findIndex(argument => argument === "--model" || argument === "-m");
   const modelArgument = modelIndex >= 0 ? args[modelIndex + 1] : args.find(argument => argument.startsWith("--model="))?.slice("--model=".length);
-  const runtime = createConsoleRuntime({ provider: explicitProvider, model: command[0] === "scan" ? scanArguments.model : modelArgument });
+  const modelSelection = command[0] === "scan"
+    ? scanModelField({ ...scanArguments, model: scanArguments.model ?? hostSettings.workflows.scan?.model })
+    : { model: modelArgument };
+  const runtime = createConsoleRuntime({ provider: explicitProvider, ...modelSelection });
   const providerId = runtime.resolvedProvider();
   if (!isWorkbenchBrokerProvider(providerId) || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   const model = runtime.resolvedModel();

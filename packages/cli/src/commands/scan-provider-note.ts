@@ -1,4 +1,4 @@
-import { describeProviderSelection, providerSelectionLine } from "@0/engine";
+import { describeProviderSelection, isAdmittedSmolvmWorkbench, providerSelectionLine } from "@0/engine";
 
 /** One line near scan start: the provider and model this shell resolves, and why. It cannot see the settings of a console that was already running, so it says so. A selection the engine rejects is reported by the engine, so nothing is printed then. */
 export function announceProvider(
@@ -30,6 +30,9 @@ const OPENAI_FAMILY = new Set(["openai", "chatgpt-codex", "azure"]);
  * OpenAI id it answers with "model not found".
  */
 export function defaultScanModel(options: { provider?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  // The broker already resolved the scan default with the host credentials.
+  const grantedModel = env["ZERO_WORKBENCH_PROVIDER_MODEL"]?.trim();
+  if (grantedModel && isAdmittedSmolvmWorkbench()) return grantedModel;
   const pinned = (env["ZERO_FORCE_PROVIDER"] ?? env["ZERO_SELECTED_PROVIDER"])?.trim().toLowerCase();
   if (options.provider || env["ZERO_MODEL"]?.trim() || (pinned && pinned !== "openai")) return undefined;
   if (pinned) return DEFAULT_SCAN_MODEL;
