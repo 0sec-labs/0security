@@ -82,7 +82,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     if (declined) return refused("The engine declined the pinned batch before inference.");
     if (!remote || remote.costUsd === undefined) {
       return { findings: [], reviewed: [], costUnknown: true, timedOut: remote?.timedOut,
-        error: `The attached batch in session ${id} has no settled receipt.` };
+        error: remote?.done.error ?? `The attached batch in session ${id} has no settled receipt.` };
     }
     const { inputTokens, outputTokens } = remote.done.usage;
     const input = typeof inputTokens === "number" ? inputTokens : undefined;

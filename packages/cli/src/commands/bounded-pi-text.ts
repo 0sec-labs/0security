@@ -79,15 +79,21 @@ export async function runBoundedPiText(input: {
   if (signal.aborted) return cancelledBeforeDispatch();
   if (!reserved) return { budgetExhausted: true, costUsd: 0, tokens: 0, error: `${input.label} could not reserve its budget.` };
   if (!selectionMatches()) return { costUsd: 0, tokens: 0, error: `${input.label} provider selection changed before dispatch.` };
+  let rejected: unknown;
   const response = await runtime.executeNative(input.system, [{ role: "user", content: [{ type: "text", text: input.prompt }] }], [], undefined, signal)
-    .catch(() => undefined);
+    .catch(error => { rejected = error; return undefined; });
   const timedOut = response?.timedOut === true || timeout.aborted;
   const usage = response?.usage;
   const cached = usage?.cachedInputTokens ?? 0;
   const written = usage?.cacheWriteTokens ?? 0;
   if (!usage || !selectionMatches() || ![usage.inputTokens, usage.outputTokens, cached, written].every(count => Number.isSafeInteger(count) && count >= 0)
       || usage.inputTokens <= 0 || usage.inputTokens > inputCeiling || usage.outputTokens > output || cached + written > usage.inputTokens) {
-    return { costUnknown: true, ...(timedOut ? { timedOut } : {}), error: `${input.label} did not return a valid usage receipt.` };
+    const providerError = response?.error ?? (rejected instanceof Error ? rejected.message : undefined);
+    const authRejected = !signal.aborted && !response?.cancelled && providerError
+      && classifyFailure(providerError).cause === "provider_auth";
+    return { costUnknown: true, ...(timedOut ? { timedOut } : {}),
+      ...(authRejected ? { failure: classifyFailure(undefined, "provider_auth") } : {}),
+      error: `${input.label} did not return a valid usage receipt.` };
   }
   const cost = splitCost(usage, pricing);
   const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);

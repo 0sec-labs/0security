@@ -115,6 +115,20 @@ function reviewResponse(text: string): Response {
 }
 
 describe("durable server-owned bounded source review", () => {
+  it("reports an authentication failure without releasing the unsettled review", async () => {
+    const { managed, request, fetch } = fixture();
+    const host = jobHost();
+    fetch.mockResolvedValueOnce(Response.json({ error: { message: "Synthetic invalid API key" } }, { status: 401 }));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    const status = consoleSourceReviewStatus(host, managed, { version: 1 });
+    expect(status).toMatchObject({ state: "unresolved", authenticationRejected: true });
+    expect(status).not.toHaveProperty("usage");
+    expect(status).not.toHaveProperty("error");
+    expect(await startConsoleSourceReview(host, managed, request)).toEqual(status);
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("rehydrates the selected Azure Entra managed identity before settling the review", async () => {
     const identityEndpoint = "http://127.0.0.1:52001/token";
     const runtime = createNativeApiRuntime({ type: "api", provider: "azure", model: "gpt-5.6-sol", timeout: 1000,

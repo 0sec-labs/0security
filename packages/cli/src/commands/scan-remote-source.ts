@@ -48,6 +48,7 @@ const sourceStatus = z.object({
   failure: providerRetryFailure.optional().catch(undefined),
   opened: z.number().int().min(0).max(40).optional(),
   cancelled: z.boolean().optional(),
+  authenticationRejected: z.literal(true).optional(),
   error: z.string().transform(message => message.slice(0, 2048)).optional(),
   timedOut: z.boolean().optional(),
   budgetExhausted: z.boolean().optional(),
@@ -223,7 +224,10 @@ export async function tryAttachedSourceReview(
     && (state.opened === undefined || state.opened === receipt.reviewed)
     && costUsd !== undefined && costUsd <= budget);
   const failed = !verifiedReport || report?.scanStatus === "failed" || report?.scanStatus === "partial";
-  const error = state?.state === "blocked" && state.error ? state.error : failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
+  const error = state?.state === "blocked" && state.error ? state.error
+    : state?.state === "unresolved" && state.authenticationRejected
+      ? "The selected provider rejected authentication. The request has no settled usage receipt."
+      : failed ? `The attached source review in session ${id} did not return a complete verified report. No replacement request was sent.` : undefined;
   const trustedCost = costUsd !== undefined && costUsd <= budget ? costUsd : undefined;
   const retryFailure = verifiedReport && failed && receipt?.reviewed === 0 && !interrupted && !timedOut && !budgetExhausted
     && selection && state?.pathsDigest === sourceReviewPathsDigest(selection.paths)

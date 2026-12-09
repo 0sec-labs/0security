@@ -67,6 +67,19 @@ it("aborts an in-flight remote start at the deadline and cancels only the origin
   expect(request.mock.calls[1]?.[3]?.aborted).toBe(false);
 });
 
+it("reports a rejected provider identity without converting unknown usage to zero", async () => {
+  const request = vi.fn<ConsoleClient["request"]>(async () => ({ sourceReview: {
+    version: 1, sessionId: "session", state: "unresolved", authenticationRejected: true,
+  } }));
+  const client: ConsoleClient = { request, supportsCapability: async () => true, dispose() {} };
+  const deps = { now: () => new Date(0), sleep: vi.fn(), loadReport: vi.fn() };
+  const result = await tryAttachedSourceReview(client, "session", { deps, deadline: Date.now() + 5000 }, 1);
+  expect(result?.costUsd).toBeUndefined();
+  expect(result?.done.error).toContain("rejected authentication");
+  expect(request).toHaveBeenCalledOnce();
+  expect(deps.loadReport).not.toHaveBeenCalled();
+});
+
 it.each(["verified", "wrong paths", "missing tokens", "unresolved", "missing report"])(
   "only exposes retryable failure for a verified attached receipt (%s)", async mode => {
     const selection = { head: "a".repeat(40), paths: ["retention.ts"] };
