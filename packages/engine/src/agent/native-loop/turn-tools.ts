@@ -82,6 +82,7 @@ export function createTurnTools(host: TurnToolsHost) {
     textContent: string,
     turnTelemetry: TurnTelemetry,
   ) {
+    const offeredNames = new Set(offeredTools.map(tool => tool.name));
     const executeBlock = async (block: (typeof toolUseBlocks)[number], denied?: string) => {
       const call: ToolCall = { name: block.name, arguments: block.input };
       toolCalls.push(call);
@@ -118,9 +119,11 @@ export function createTurnTools(host: TurnToolsHost) {
         callId: block.id,
       });
 
-      const dispatchError = denied ?? (defensiveReview && executionSignal.aborted
-        ? "Tool call cancelled before dispatch."
-        : undefined);
+      let dispatchError = denied;
+      if (!dispatchError && defensiveReview) {
+        if (executionSignal.aborted) dispatchError = "Tool call cancelled before dispatch.";
+        else if (!offeredNames.has(block.name)) dispatchError = "The tool is unavailable in this round.";
+      }
       const toolResult: ToolResult = dispatchError
         ? { success: false, output: null, error: dispatchError }
         : await executor.execute(call, { correlationId, signal: executionSignal });

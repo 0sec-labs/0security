@@ -1900,10 +1900,12 @@ it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rou
 });
 
 it.each([false, true])("keeps native worker lookup rounds within the offered tools (duplicate=%s)", async duplicate => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
   const singleTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
+  const dispatch = vi.spyOn(ToolExecutor.prototype, "execute");
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-index-")));
   writeFileSync(join(folder, "retention.ts"),
     "export function getRetention() { return 30; }\nexport function configuredRetention() { return getRetention(); }\n");
@@ -1912,6 +1914,7 @@ it.each([false, true])("keeps native worker lookup rounds within the offered too
       { type: "tool_use", id: "bad", name: "callers_of", input: { symbol: "getRetention", depth: "2" } },
       { type: "tool_use", id: "blocked", name: "routes", input: {} },
       { type: "tool_use", id: "unknown", name: "unoffered_lookup", input: {} },
+      { type: "tool_use", id: "unoffered-bash", name: "bash", input: { command: "printf fixture" } },
       { type: "tool_use", id: duplicate ? "bad" : "lookup", name: "callers_of", input: { symbol: "getRetention" } },
     ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
     { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
@@ -1919,14 +1922,15 @@ it.each([false, true])("keeps native worker lookup rounds within the offered too
   ]);
   try {
     const state = await withWorkflowAuditExecutionPolicy({
-      instructions: "Inspect retention callers.", allowedAgentTools: ["callers_of"],
+      instructions: "Inspect retention callers.", allowedAgentTools: ["callers_of", "str_replace"],
     }, () => runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review this fixture.", target: folder, workspaceRoot: folder,
-        scanId: "pi-native-index", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
+        scanId: "pi-native-index", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!, systemToolDefinitions.str_replace!] },
       runtime, db: null,
     }));
     expect(hostLoop).toHaveBeenCalledOnce();
     expect(singleTool).not.toHaveBeenCalled();
+    expect(dispatch.mock.calls.map(([call]) => call.name)).toEqual(duplicate ? [] : ["callers_of"]);
     expect(state.summary).toBe("Reviewed the retention setting.");
     expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
     const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
@@ -1934,12 +1938,15 @@ it.each([false, true])("keeps native worker lookup rounds within the offered too
       expect.objectContaining({ tool_use_id: "bad", is_error: true }),
       expect.objectContaining({ tool_use_id: "blocked", is_error: true }),
       expect.objectContaining({ tool_use_id: "unknown", is_error: true }),
+      expect.objectContaining({ tool_use_id: "unoffered-bash", is_error: true,
+        content: expect.stringContaining(duplicate ? "duplicate tool call ID" : "unavailable in this round") }),
       expect.objectContaining(duplicate ? { tool_use_id: "bad", is_error: true, content: expect.stringContaining("duplicate tool call ID") }
         : { tool_use_id: "lookup", is_error: false, content: expect.stringContaining("configuredRetention") }),
     ]);
   } finally {
     hostLoop.mockRestore();
     singleTool.mockRestore();
+    dispatch.mockRestore();
     rmSync(folder, { recursive: true, force: true });
   }
 });
