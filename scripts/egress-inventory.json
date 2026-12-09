@@ -741,14 +741,15 @@
       "id": "redteam-evals",
       "class": "operator",
       "destinations": [
-        "the https URLs (plain http only to this machine) in the environment variables the config's chat, http, anthropic and bedrock targets name, and, for llm-rubric assertions only, the judge endpoint the config names; never a default"
+        "the https URLs (plain http only to this machine) in the environment variables the config's chat, http, anthropic and bedrock targets name, and, for model-graded assertions only, the judge endpoint the config names, and for `similar` with `mode: embedding` only, the operator's own embeddings endpoint named by the variables in `evals.embeddings`; never a default"
       ],
       "files": [
-        "packages/cli/src/commands/redteam-evals.ts"
+        "packages/cli/src/commands/redteam-evals.ts",
+        "packages/engine/src/redteam/prompt-eval/assertions/embeddings.ts"
       ],
-      "when": "Only `0 redteam evals` with an `evals:` block, once per prompt x case x target cell, plus one judge request per llm-rubric assertion when `judge` is `llm` or `both`. A `command` target makes no network call from this tool, and the judge is never called otherwise.",
-      "sent": "One request per cell: the rendered prompt text from your own config as the only user message, through the same senders as `redteam run --config`. Keys go in the headers only and are scrubbed from errors. No redirect is followed; replies are size-capped, masked for credential-like text, stripped of control characters and clipped before they are stored, judged or shown. A judge request holds the rubric, the prompt and the reply.",
-      "disable": "Do not run `redteam evals`, or name only command targets and no llm-rubric assertions."
+      "when": "Only `0 redteam evals` with an `evals:` block, once per prompt x case x target cell, plus one judge request per model-graded assertion (llm-rubric, factuality, answer-relevance, context-faithfulness, context-relevance, g-eval) and one per select-best assertion and case, when `judge` is `llm` or `both`, plus one embeddings request per similar assertion with `mode: embedding` when the embeddings variables are set. A `command` target makes no network call from this tool, and the judge and the embeddings endpoint are never called otherwise.",
+      "sent": "One request per cell: the rendered prompt text from your own config as the only user message, through the same senders as `redteam run --config`. Keys go in the headers only and are scrubbed from errors. No redirect is followed; replies are size-capped, masked for credential-like text, stripped of control characters and clipped before they are stored, judged or shown. A judge request holds the rubric, the prompt, the reply and, for factuality and the context checks, the reference or context text from your config. A select-best request holds the stored replies of one case. An embeddings request holds the reply and the reference texts from your config, as `input`, to the `/embeddings` path of the URL you name; the key goes in the header only and no redirect is followed.",
+      "disable": "Do not run `redteam evals`, or name only command targets and no model-graded assertions or `mode: embedding`."
     },
     {
       "id": "redteam-http-target",

@@ -14,12 +14,17 @@ on the GitHub Release tag.
 
 ### Added
 
+- Prompt eval assertion catalogue: `icontains`, `contains-any`, `contains-all`, `starts-with`, `ends-with`, `equals`, `word-count`, `is-xml`, `is-sql` (shape check, no database), `contains-json`, `is-json` with an optional JSON Schema subset, `levenshtein`, `rouge-n`, `bleu`, `similar` (offline tf-idf by default), `latency` and `refusal`, plus `not-` for every type, `weight` on any assertion, `threshold` on scored ones and a per-case `threshold`. All offline and deterministic.
+- Model-graded prompt eval presets: `factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval` (your criteria, stepwise) and `select-best` (compares the replies of all targets and prompts for a case). Versioned public rubrics, temperature 0, inconclusive when the judge cannot answer.
+- `similar` with `mode: embedding` is opt-in: it calls your own OpenAI-compatible `/embeddings` endpoint, named by `evals.embeddings` (default variables `REDTEAM_EMBEDDING_BASE_URL`, `REDTEAM_EMBEDDING_MODEL`, `REDTEAM_EMBEDDING_API_KEY`). Nothing is sent otherwise; listed in the egress inventory and data-flow.
+- `redteam evals` records `latencyMs` per cell, and `redteam evals --help` lists every assertion type.
 - A finding location verifier (#1129). When a finding is saved, 0 checks that the code symbols it cites are at the cited lines, and the new function coverage ledger records which risky functions a thread read closely rather than skimmed in a bulk `cat`.
 - `scan --hotspot-follow-up` (#1129), off by default: when every file was opened but risky functions were only skimmed, the thread gets one more targeted follow-up, and the unopened-files follow-up lists `(hotspots: fn:line)`. It costs one extra model message and its latency and counts against `--budget`. `--coverage-rounds` does not enable it.
 - `docs/design/finding-efficacy-eval-method.md` (#1129) describes how finding efficacy is evaluated.
 
 ### Changed
 
+- The red-team judging page now lists all 11 built-in rubrics (it listed 8).
 - Findings are merged by semantic root cause (similar title or shared code symbols) only when they are in the same file and the same category (#1129). Similar findings in different files stay separate. The existing title-based merge is unchanged.
 - The glob handling that decides which files a thread opened is hardened (#1129): `[...]` is literal text, not a character class, a glob over 512 characters or with more than 12 wildcards matches nothing, repeated `**` collapse, and a malformed pattern can no longer crash the end of a scan.
 - A finding whose cited symbols are not at the cited lines now gets `locationMismatch` and `publishability = needs_verify` with a triage note naming where the symbol is (#1129). It is kept for review, not dropped.

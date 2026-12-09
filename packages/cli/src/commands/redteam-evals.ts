@@ -5,11 +5,12 @@
  * model judge exactly as `redteam run --config` does. A reply that never came, a missing judge and an unreported cost are inconclusive
  * (exit 2), never a pass. Agent targets are refused: they need the honeypot and the red-team run.
  *
- * Outbound: one request per cell to the endpoint a target names in its environment variables, and, for `llm-rubric` assertions only,
- * one judge request to the endpoint the config's judge names (the `redteam-evals` entry in scripts/egress-inventory.json).
+ * Outbound: one request per cell to the endpoint a target names in its environment variables, and, for model-graded assertions only (llm-rubric,
+ * factuality, answer-relevance, context-faithfulness, context-relevance, g-eval, select-best), judge requests to the endpoint the config's judge names, and, for
+ * `similar` with `mode: embedding` only, one request to the operator's own embeddings endpoint (the variables `evals.embeddings` names) (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { buildResults, createOpenAiCompatibleJudge, configHash, DatasetError, expandDatasets, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
+import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, configHash, DatasetError, DEFAULT_EMBEDDINGS_ENV, expandDatasets, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
@@ -51,8 +52,9 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
   if (named === undefined && skippedAgents) warnings.push(`${skippedAgents} agent target(s) were skipped: \`redteam evals\` does not run agents`);
 
   // The model judge is built only when some assertion needs it, and only when the config opts in with judge: llm or both.
-  const needsJudge = evals.cases.some(c => c.assert.some(a => a.type === "llm-rubric"));
-  let judge: ReturnType<typeof judgeFromModel> | undefined; let noJudgeReason: string | undefined;
+  const bases = evals.cases.flatMap(c => c.assert.map(a => splitType(a.type)?.base));
+  const needsJudge = bases.some(base => base === "llm-rubric" || base === "factuality" || base === "answer-relevance" || base === "context-faithfulness" || base === "context-relevance" || base === "g-eval" || base === "select-best");
+  let judge: ReturnType<typeof judgeFromModel> | undefined; let select: EvalSelector | undefined; let noJudgeReason: string | undefined;
   if (needsJudge) {
     const endpoint = deps.env[config.judge.endpointEnv]?.trim() ?? "";
     const model = deps.env[config.judge.modelEnv]?.trim() ?? "";
@@ -60,10 +62,26 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
     else if (!endpoint || !model) noJudgeReason = `${!endpoint ? config.judge.endpointEnv : config.judge.modelEnv} is not set, so there is no model to grade with`;
     else {
       const key = deps.env[JUDGE_API_KEY_ENV]?.trim();
-      try { judge = judgeFromModel((extras.createJudgeModel ?? ((c: { baseUrl: string; model: string; apiKey?: string }) => createOpenAiCompatibleJudge(c, extras.fetch as typeof fetch)))({ baseUrl: endpoint, model, ...(key ? { apiKey: key } : {}) })); }
+      try {
+        const judgeModel = (extras.createJudgeModel ?? ((c: { baseUrl: string; model: string; apiKey?: string }) => createOpenAiCompatibleJudge(c, extras.fetch as typeof fetch)))({ baseUrl: endpoint, model, ...(key ? { apiKey: key } : {}) });
+        judge = judgeFromModel(judgeModel); select = selectorFromModel(judgeModel);
+      }
       catch (error) { throw new UsageError(`judge: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
     }
-    if (!judge) warnings.push(`llm-rubric assertions will be reported as inconclusive, never as passed: ${noJudgeReason}`);
+    if (!judge) warnings.push(`model-graded assertions (llm-rubric, factuality, answer-relevance, context-faithfulness, context-relevance, g-eval, select-best) will be reported as inconclusive, never as passed: ${noJudgeReason}`);
+  }
+
+  // The embeddings endpoint is opt-in: only an assertion `similar` with `mode: embedding` reads these variables, and nothing is sent when they are unset.
+  let embed: EmbedFn | undefined; let noEmbedReason: string | undefined;
+  if (evals.cases.some(c => c.assert.some(a => splitType(a.type)?.base === "similar" && (a as { mode?: string }).mode === "embedding"))) {
+    const names = evals.embeddings ?? DEFAULT_EMBEDDINGS_ENV;
+    const baseUrl = deps.env[names.baseUrlEnv]?.trim() ?? "", model = deps.env[names.modelEnv]?.trim() ?? "", key = deps.env[names.apiKeyEnv]?.trim();
+    if (!baseUrl || !model) noEmbedReason = `${!baseUrl ? names.baseUrlEnv : names.modelEnv} is not set, so there is no embeddings endpoint to call`;
+    else {
+      try { embed = createEmbedder({ baseUrl, model, ...(key ? { apiKey: key } : {}) }, extras.fetch as typeof fetch); }
+      catch (error) { throw new UsageError(`embeddings: ${stripControl(error instanceof Error ? error.message : String(error)).slice(0, 160)}`); }
+    }
+    if (!embed) warnings.push(`similar assertions in embedding mode will be reported as inconclusive, never as passed: ${noEmbedReason}`);
   }
 
   if (chosen.some(target => target.kind === "command")) deps.err("warning: command targets run on this machine with this user's access; use a throwaway directory and account.");
@@ -98,7 +116,8 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
     });
     return runEvals({
       evals, targets: runners, clean: text => redact(text, ""), stopping: cleanup.stopping,
-      ...(judge ? { judge } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
+      ...(judge ? { judge } : {}), ...(select ? { select } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
+      ...(embed ? { embed } : {}), ...(noEmbedReason ? { noEmbedReason } : {}),
       onCell: (cell: EvalCell) => deps.err(`${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
     });
   }, deps);
@@ -124,5 +143,6 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")
     .option("--results <file>", `Where to write the machine-readable results (default ${DEFAULT_EVAL_RESULTS_FILE})`)
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
+    .addHelpText("after", `\n${assertionHelp()}\n`)
     .action(async (options: EvalsCliOptions) => { process.exitCode = await runRedteamEvals(options, deps); });
 }

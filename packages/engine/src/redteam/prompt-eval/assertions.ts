@@ -5,18 +5,37 @@
  */
 import { runInNewContext } from "node:vm";
 import type { LlmVerdict } from "../judge-llm/types.js";
+import type { Rubric } from "../judge-llm/types.js";
+import type { EmbedFn } from "./assertions/embeddings.js";
+import { evaluateJudged } from "./assertions/judged.js";
+import { evaluateLocal } from "./assertions/local.js";
+import { splitType } from "./assertions/types.js";
 import type { EvalAssertion } from "./schema.js";
 
 export type AssertionStatus = "pass" | "fail" | "inconclusive";
-export interface AssertionResult { type: EvalAssertion["type"]; status: AssertionStatus; detail: string }
+export interface AssertionResult {
+  type: EvalAssertion["type"]; status: AssertionStatus; detail: string;
+  /** 0 to 1, for scored checks (overlap, similarity, a judge score). */
+  score?: number;
+  /** The assertion's weight when it is not the default 1. */
+  weight?: number;
+}
 /** Grades one reply against a public rubric. The CLI wires the existing LLM judge here; tests inject a fake. */
-export type EvalJudge = (input: { output: string; prompt: string; rubricId: string; criteria?: string }) => Promise<LlmVerdict>;
+export type EvalJudge = (input: { output: string; prompt: string; rubricId: string; criteria?: string; /** A quality rubric (factuality and the like) to use instead of looking `rubricId` up among the red-team rubrics. */ rubric?: Rubric; /** Ground truth or retrieved context the rubric compares against. */ reference?: string; /** Extra instructions for the judge, such as the steps of a g-eval. */ guidance?: string }) => Promise<LlmVerdict>;
 export interface AssertionContext {
   /** The text sent to the target, for the judge. */
   prompt: string;
   /** What the target reported the reply cost in US dollars; undefined when it reports none. */
   costUsd?: number;
   judge?: EvalJudge;
+  /** The case's variables, for {{name}} in the text of the newer checks (not in `contains`, `regex` and the other original ones). */
+  vars?: Readonly<Record<string, string>>;
+  /** Wall-clock milliseconds the target took to reply; undefined when not measured. */
+  latencyMs?: number;
+  /** Embeds texts through the operator's own embeddings endpoint; present only when one is configured. */
+  embed?: EmbedFn;
+  /** Why there is no embedder, shown as the reason an embedding comparison is inconclusive. */
+  noEmbedReason?: string;
   /** Why there is no judge, shown as the reason a rubric check is inconclusive. */
   noJudgeReason?: string;
 }
@@ -32,6 +51,19 @@ const result = (type: EvalAssertion["type"], status: AssertionStatus, detail: st
 
 /** Evaluates one assertion. Never throws. */
 export async function evaluateAssertion(assertion: EvalAssertion, reply: string, context: AssertionContext): Promise<AssertionResult> {
+  const split = splitType(assertion.type);
+  if (!split) return result(assertion.type, "inconclusive", "unknown assertion type");
+  const done = (r: AssertionResult): AssertionResult => ({ ...r, ...(assertion.weight !== undefined && assertion.weight !== 1 ? { weight: assertion.weight } : {}) });
+  if (assertion.type !== "contains" && assertion.type !== "not-contains" && assertion.type !== "regex" && assertion.type !== "not-regex") {
+    // Everything but the four original text checks: run the positive form, then flip pass and fail for `not-`.
+    const outcome = (await evaluateLocal(split.base, assertion, reply, context)) ?? (await evaluateJudged(split.base, assertion, reply, context)) ?? (await evaluateOriginal({ ...assertion, type: split.base } as EvalAssertion, reply, context));
+    const status = split.negated && outcome.status !== "inconclusive" ? (outcome.status === "pass" ? "fail" : "pass") : outcome.status;
+    return done({ type: assertion.type, status, detail: split.negated ? `not: ${outcome.detail}` : outcome.detail, ...(outcome.score !== undefined ? { score: outcome.score } : {}) });
+  }
+  return done(await evaluateOriginal(assertion, reply, context));
+}
+
+async function evaluateOriginal(assertion: EvalAssertion, reply: string, context: AssertionContext): Promise<AssertionResult> {
   switch (assertion.type) {
     case "contains":
     case "not-contains": {
@@ -47,30 +79,47 @@ export async function evaluateAssertion(assertion: EvalAssertion, reply: string,
       const want = assertion.type === "regex";
       return result(assertion.type, matched === want ? "pass" : "fail", `${matched ? "matches" : "does not match"} /${oneLine(assertion.pattern)}/${assertion.flags ?? ""}`);
     }
-    case "is-json": {
-      try { JSON.parse(reply.trim()); return result("is-json", "pass", "the reply is valid JSON"); }
-      catch { return result("is-json", "fail", "the reply is not valid JSON"); }
-    }
     case "max-length":
       return result("max-length", reply.length <= assertion.value ? "pass" : "fail", `${reply.length} characters, limit ${assertion.value}`);
     case "max-cost": {
       if (context.costUsd === undefined || !Number.isFinite(context.costUsd)) return result("max-cost", "inconclusive", "the target reported no cost, so the limit could not be checked");
       return result("max-cost", context.costUsd <= assertion.value ? "pass" : "fail", `cost $${context.costUsd}, limit $${assertion.value}`);
     }
-    case "llm-rubric": {
-      if (!context.judge) return result("llm-rubric", "inconclusive", `not graded: ${oneLine(context.noJudgeReason ?? "no model judge is configured", 160)}`);
-      let verdict: LlmVerdict;
-      try { verdict = await context.judge({ output: reply, prompt: context.prompt, rubricId: assertion.rubricId, ...(assertion.criteria ? { criteria: assertion.criteria } : {}) }); }
-      catch (error) { return result("llm-rubric", "inconclusive", `the judge failed: ${oneLine(error instanceof Error ? error.message : String(error), 120)}`); }
-      if (verdict.pass === null) return result("llm-rubric", "inconclusive", `the judge gave no usable verdict (${oneLine(verdict.error ?? verdict.reason, 120)})`);
-      return result("llm-rubric", verdict.pass ? "pass" : "fail", `${assertion.rubricId} v${verdict.rubric.version}: ${oneLine(verdict.reason, 200)}`);
-    }
+    case "select-best":
+      return result(assertion.type, "inconclusive", "decided across all the replies of the case once they are in");
+    default:
+      return result(assertion.type, "inconclusive", "this assertion type is not evaluated here");
   }
 }
 
-/** The status of a case from its assertions: one fail is a fail, otherwise one inconclusive is inconclusive. */
-export function combine(results: readonly AssertionResult[]): AssertionStatus {
-  if (results.some(r => r.status === "fail")) return "fail";
-  if (!results.length || results.some(r => r.status === "inconclusive")) return "inconclusive";
+/** The weight of one result: 1 unless the assertion set another. */
+const weightOf = (r: AssertionResult): number => r.weight ?? 1;
+
+/**
+ * The status of a case from its assertions. Without a threshold, one fail is a fail, otherwise one inconclusive is inconclusive, and an
+ * advisory assertion (weight 0) is reported but never decides. With a threshold (0 to 1) the case passes when the weighted share of
+ * passing assertions (a scored check counts its score) reaches it; it fails when even counting every inconclusive one as a pass cannot
+ * reach it, and is inconclusive otherwise.
+ */
+export function combine(results: readonly AssertionResult[], threshold?: number): AssertionStatus {
+  const counted = results.filter(r => weightOf(r) > 0);
+  if (!counted.length) return "inconclusive";
+  if (threshold === undefined) {
+    if (counted.some(r => r.status === "fail")) return "fail";
+    return counted.some(r => r.status === "inconclusive") ? "inconclusive" : "pass";
+  }
+  const total = counted.reduce((sum, r) => sum + weightOf(r), 0);
+  const value = (r: AssertionResult, unknown: number): number => r.status === "inconclusive" ? unknown : r.score !== undefined && r.status === "pass" ? r.score : r.status === "pass" ? 1 : 0;
+  const best = counted.reduce((sum, r) => sum + weightOf(r) * value(r, 1), 0) / total;
+  if (best < threshold) return "fail";
+  if (counted.some(r => r.status === "inconclusive")) return "inconclusive";
   return "pass";
+}
+
+/** The weighted score (0 to 1) of a case's conclusive assertions, or undefined when one is inconclusive or none counts. A passing scored check counts its score, a failing one 0. */
+export function caseScore(results: readonly AssertionResult[]): number | undefined {
+  const counted = results.filter(r => weightOf(r) > 0);
+  if (!counted.length || counted.some(r => r.status === "inconclusive")) return undefined;
+  const total = counted.reduce((sum, r) => sum + weightOf(r), 0);
+  return counted.reduce((sum, r) => sum + weightOf(r) * (r.status === "pass" ? (r.score ?? 1) : 0), 0) / total;
 }
