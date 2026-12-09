@@ -165,3 +165,5 @@ At `cdbcf636a`, the native macOS ARM64 binary passed the full standalone release
 At `346784567`, the Linux ARM64 standalone binary passed the GLIBC baseline check with a highest required symbol version of GLIBC_2.17. In a network-disabled ARM64 Debian Bookworm container, it reported version 0.49.0 and passed embedded web setup, folder access, scan auto-start, and all seven provider-route fixtures.
 
 The refreshed macOS and Linux ARM64 standalone builds also passed the standard CLI prompt entry point against live GPT-6 Luna over OpenAI Responses. Each run used an empty working directory, disabled provider fallback, returned the expected fixture text without tool calls and exited successfully.
+
+The Linux ARM64 release artifact completed a live GPT-6 Luna committed diff scan from Debian Bookworm. The JSON report named Pi as the runner, recorded the exact fixture base and head, covered one of one source files, and settled 480 tokens at $0.0000764. The scan left tracked source unchanged. The isolated container supplied the standalone CLI without Foxguard, so the run exercised model review without static scanner leads.
