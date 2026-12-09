@@ -270,10 +270,16 @@ async function planRescan(input: PlanInput, ownersOf: ReturnType<typeof ownersOf
     }
     const all = ledger.units(previous.id);
     const chosen = selectRescanUnits(all, input.rescanUnits);
-    const batches = planBatches(chosen.map(unitFromLedger), input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+    const units = chosen.map(unitFromLedger);
+    const available = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    const pinned = input.pinnedSource && head && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
+      && units.every(unit => (unit.files ?? [unit.path]).every(path => available.has(path)));
+    const batches = planBatches(units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
     const batchOf = new Map<string, number>();
     for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
-    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd }, chosen.map(unit => ({ ...unitFromLedger(unit), batch: batchOf.get(unit.unitId) ?? 0 })));
+    const scan = ledger.createScan({ folder: input.folder, label: input.label, ...(head ? { gitHead: head } : {}), batchSize: input.batchSize, budgetUsd: input.budgetUsd,
+      ...(pinned ? { executionMode: "pinned-source" as const, attachedSelectionKey: input.pinnedSettingsKey } : {}),
+    }, units.map(unit => ({ ...unit, batch: batchOf.get(unit.id) ?? 0 })));
     ledger.linkRescan({ scanId: scan.id, previousScanId: previous.id, ...(chosen.length < all.length ? { unitIds: chosen.map(unit => unit.unitId) } : {}), model: input.rescanRecord?.model ?? "provider default", settingsHash: input.rescanRecord?.settingsHash ?? "" });
     return { ledger, scan, inventory, summaryText: `${chosen.length} of ${all.length} units of scan ${previous.id}`, resumed: false, rescanOf: previous.id, batches };
   } catch (error) { ledger.close(); throw error; }

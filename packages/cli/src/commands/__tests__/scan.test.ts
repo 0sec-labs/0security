@@ -911,6 +911,44 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it("rescans selected clean source units through Pi and retains linked findings", async () => {
+    const { dir, head, dbPath } = committed(2);
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    const reviewed: string[][] = [];
+    let rescan = false;
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
+      expect(input.beforeDispatch?.(0.03)).toBe(true);
+      const files = input.source.files.map(file => file.path);
+      reviewed.push(files);
+      return { findings: !rescan && files.includes("route-0.js") ? [storedFinding as never] : [], reviewed: files, costUsd: 0.01 };
+    });
+    const config = { dbPath, batches: "on", batchSize: "1", prepass: "off", retries: "0", coverageRounds: "0" };
+    await runScan(dir, options(config), f.deps);
+    const first = JSON.parse(String(f.out[0]));
+    expect(first.status).toBe("complete");
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const selected = ledger.units(first.coverage.scanId).find(unit => unit.path === "route-1.js")!;
+      rescan = true;
+      reviewed.length = 0;
+      await runScan(dir, options({ ...config, rescan: first.coverage.scanId, rescanUnits: selected.unitId }), f.deps);
+      const second = JSON.parse(String(f.out[1]));
+      expect(reviewed).toEqual([["route-1.js"]]);
+      expect(second).toMatchObject({ status: "complete", costUsd: 0.01,
+        findings: [expect.objectContaining({ id: "f1", foundInScans: [first.coverage.scanId], rescanStatus: "already-known" })],
+      });
+      expect(ledger.getScan(second.coverage.scanId)).toMatchObject({ executionMode: "pinned-source", spentUsd: 0.01 });
+      expect(ledger.rescanLink(second.coverage.scanId)).toMatchObject({ previousScanId: first.coverage.scanId, unitIds: [selected.unitId] });
+      expect(ledger.getScan(first.coverage.scanId)?.spentUsd).toBeCloseTo(0.03);
+      await runScan(dir, options({ ...config, resume: second.coverage.scanId }), f.deps);
+      expect(JSON.parse(String(f.out[2]))).toMatchObject({ status: "complete", costUsd: 0 });
+      expect(reviewed).toEqual([["route-1.js"]]);
+      expect(f.client.request).not.toHaveBeenCalled();
+    } finally { ledger.close(); }
+  });
+
   it("dispatches a pinned batch only after its durable reservation and retains unit finding metadata", async () => {
     const { dir, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
