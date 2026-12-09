@@ -1,3 +1,4 @@
+import { trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
 import { isPiConsoleWorkspaceCall, violatesWorkspaceToolSelection } from "../../agent/tools/workspace-arguments.js";
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
@@ -782,16 +783,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
       } } };
     };
     const canUsePiReviewTools = runtime.type === "api" && defensiveReview;
-    const seenCallIds = new Set(canUsePiReviewTools
-      ? messages.flatMap(message => message.content.flatMap(block => block.type === "tool_use" ? [block.id] : []))
-      : []);
+    const validateCallIds = trackPiHostCallIds(canUsePiReviewTools ? messages : []);
     const toolCallContractError = "The provider returned tool calls outside the console turn contract.";
-    const validToolCallIds = (calls: ReadonlyArray<Extract<NativeContentBlock, { type: "tool_use" }>>) => {
-      const ids = new Set(calls.map(block => block.id));
-      if (ids.size !== calls.length || [...ids].some(id => !id || seenCallIds.has(id))) return false;
-      for (const id of ids) seenCallIds.add(id);
-      return true;
-    };
+    const validToolCallIds = (calls: readonly NativeContentBlock[]) => validateCallIds(calls) === undefined;
     const validPlannerReceipt = (candidate: TokenUsageForPricing | undefined): TokenUsageForPricing | undefined =>
       candidate && [candidate.inputTokens, candidate.outputTokens].every(count => Number.isSafeInteger(count) && count >= 0)
         ? candidate : undefined;

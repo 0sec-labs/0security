@@ -1,4 +1,4 @@
-import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
+import { runPiHostLoop, trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
 import { isLocalAdmissionLimit, isLocalAdmissionFailure } from "../../runtime/request-admission.js";
 import { assertWorkspaceIdentity } from "../workspace-identity.js";
 import { assertWorkflowNativeRuntime, filterWorkflowAgentTools, workflowPhasePrompt } from "../../workflow-execution-policy.js";
@@ -350,9 +350,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     contextWindowTokens: () => runtime.publishedContextWindowTokens?.(),
   });
   const defensiveReview = config.role === "review" || config.role === "report" || config.role === "audit";
-  const priorDefensiveCallIds = new Set(defensiveReview
-    ? state.messages.flatMap(message => message.content.flatMap(block => block.type === "tool_use" ? [block.id] : []))
-    : []);
+  const validateCallIds = defensiveReview ? trackPiHostCallIds(state.messages) : undefined;
   const { prepareToolRound } = createTurnTools({
     state, defensiveReview,
     onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
@@ -683,24 +681,19 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
 
     // A repeated call ID cannot be joined unambiguously to the retained tool
     // result. Stop before adding the turn to history or scheduling any calls.
-    if (defensiveReview) {
-      const callIds = result.content.flatMap(block => block.type === "tool_use" ? [block.id] : []);
-      const invalidIds = callIds.some(id => !id) || new Set(callIds).size !== callIds.length;
-      const reusedId = callIds.some(id => priorDefensiveCallIds.has(id));
-      if (invalidIds || reusedId) {
-        const error = invalidIds ? "The provider returned an empty or duplicate tool call ID."
-          : "The provider reused a tool call ID from an earlier worker turn.";
-        state.done = false;
-        state.summary = `Error: ${error}`;
-        state.errorExit = { error, turn: state.turnCount, source: "provider" };
-        if (config.requirePricedUsage && !result.usage) config.costLedger?.markUnpricedUsage(pricingModel());
-        onEvent?.("agent_error", { turn: state.turnCount, error });
-        eventBus.emit("agent_turn_completed", {
-          turn: state.turnCount, duration_ms: Date.now() - turnStartedAt, reason: "error", role: config.role,
-        });
-        break;
-      }
-      for (const id of callIds) priorDefensiveCallIds.add(id);
+    const callIdError = validateCallIds?.(result.content);
+    if (callIdError) {
+      const error = callIdError === "invalid" ? "The provider returned an empty or duplicate tool call ID."
+        : "The provider reused a tool call ID from an earlier worker turn.";
+      state.done = false;
+      state.summary = `Error: ${error}`;
+      state.errorExit = { error, turn: state.turnCount, source: "provider" };
+      if (config.requirePricedUsage && !result.usage) config.costLedger?.markUnpricedUsage(pricingModel());
+      onEvent?.("agent_error", { turn: state.turnCount, error });
+      eventBus.emit("agent_turn_completed", {
+        turn: state.turnCount, duration_ms: Date.now() - turnStartedAt, reason: "error", role: config.role,
+      });
+      break;
     }
 
     // Append assistant response. `providerRaw` rides along so the next request

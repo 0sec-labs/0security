@@ -1,8 +1,20 @@
 import type { AgentTool, AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolCall as PiToolCall } from "@earendil-works/pi-ai";
-import type { NativeContentBlock, NativeToolDef } from "../types.js";
+import type { NativeContentBlock, NativeMessage, NativeToolDef } from "../types.js";
 
 type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
+
+/** Reserve call IDs only after every call in the provider round is valid. */
+export function trackPiHostCallIds(history: readonly NativeMessage[]) {
+  const seen = new Set(history.flatMap(message => message.content.flatMap(block => block.type === "tool_use" ? [block.id] : [])));
+  return (blocks: readonly NativeContentBlock[]): "invalid" | "reused" | undefined => {
+    const calls = blocks.filter((block): block is NativeCall => block.type === "tool_use");
+    const ids = new Set(calls.map(call => call.id));
+    if (ids.size !== calls.length || calls.some(call => typeof call.id !== "string" || !call.id)) return "invalid";
+    for (const id of ids) if (seen.has(id)) return "reused";
+    for (const id of ids) seen.add(id);
+  };
+}
 
 interface PiHostLoopHooks {
   prepareRound(): Promise<boolean>;
