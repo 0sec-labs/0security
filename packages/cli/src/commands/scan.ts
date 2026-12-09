@@ -57,7 +57,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import type { PinnedScanSource } from "../scan-pinned-source.js";
+import { resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage, selectPinnedBatchSource } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
@@ -966,10 +966,21 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
     if (options.diff && scope) {
       if (!scope.length && options.resume === undefined) {
-        // Nothing changed: a valid, empty report, so a pipeline that reads the file keeps working.
-        deps.err(`no files differ from ${options.diff}; nothing to scan`);
-        const empty = { target: "", scanDepth: "default", startedAt, completedAt: startedAt, durationMs: 0, summary: { totalAttacks: 0, totalFindings: 0, critical: 0, high: 0, medium: 0, low: 0, info: 0 }, findings: [], warnings: [] } as unknown as ScanReport;
-        const outcome: ScanOutcome = { target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt, budgetUsd: budget, budgetExhausted: false, failed: false, summary: `No files differ from ${options.diff}, so nothing was scanned.` };
+        // Preserve the empty report even when Git's head-side filter omitted a deletion.
+        const pr = options.skill === "pr-diff-review";
+        const pinned = pr ? await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
+        const missingHeadSelection = pr && (!pinned || pinned.paths.length > 0);
+        const summary = missingHeadSelection
+          ? `No head-side files were selected from ${options.diff}, so nothing was scanned.`
+          : `No files differ from ${options.diff}, so nothing was scanned.`;
+        deps.err(missingHeadSelection ? summary : `no files differ from ${options.diff}; nothing to scan`);
+        const empty = emptyStoredReport(startedAt);
+        const outcome: ScanOutcome = {
+          target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
+          budgetUsd: budget, budgetExhausted: false, failed: false, summary,
+          ...(pinned ? { costUsd: 0, sourceReview: { runner: "pi", head: pinned.head, base: pinned.base,
+            files: 0, reviewed: 0, ...(pinned.paths.length ? { partialPr: true } : {}) } } : {}),
+        };
         await writeReport(outcome, [], empty, "0-scan-empty", options, deps);
         return;
       }

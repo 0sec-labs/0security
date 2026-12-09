@@ -950,6 +950,24 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", sourceReview: { runner: "pi", base, head, files: 1, reviewed: 1 } });
   });
 
+  it("reports a deletion-only PR as an empty partial review without starting a model", async () => {
+    const { dir, dbPath, commit, head: base } = committed();
+    rmSync(join(dir, "app.js"));
+    const head = commit();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => [];
+    f.deps.runPiSourceScan = vi.fn();
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+      costUsd: 0,
+      summary: expect.stringContaining("No head-side files were selected"),
+      sourceReview: { runner: "pi", base, head, files: 0, reviewed: 0, partialPr: true },
+    });
+  });
+
   it("preserves the existing route for a PR that removes a complete file", async () => {
     const { dir, base, dbPath } = committed();
     const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=/dev/null", ...args], { cwd: dir, stdio: "ignore" });
