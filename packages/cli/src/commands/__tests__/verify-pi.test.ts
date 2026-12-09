@@ -150,7 +150,8 @@ it.each([
   }
 });
 
-it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned verdict through the packaged CLI", async () => {
+it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI)).each([false, true])(
+  "persists a source-pinned verdict through the packaged CLI (excerpt=%s)", async excerpt => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const repo = join(root, "repo");
   mkdirSync(repo);
@@ -158,8 +159,12 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
     const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=Test",
       "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
     git("init", "-q");
-    writeFileSync(join(repo, "settings.ts"), "export const retentionDays = 20;\n");
-    git("add", "settings.ts");
+    const path = excerpt ? "déploy config.ts" : "settings.ts";
+    const line = excerpt ? 4001 : 1;
+    const citation = excerpt ? "`" + path + ":" + line + "`" : "settings.ts:1";
+    const padding = excerpt ? "// OMITTED_FIXTURE_PADDING\n" + "// fixture padding\n".repeat(3999) : "";
+    writeFileSync(join(repo, path), padding + "export const retentionDays = 20;\n");
+    git("add", path);
     git("commit", "-qm", "Settings");
     const sourceHead = git("rev-parse", "HEAD");
     const dbPath = join(root, "findings.sqlite");
@@ -170,7 +175,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
       db.saveFinding("fixture-scan", {
         id: "fixture-finding", templateId: "review", title: "Retention is unbounded", description: "Review the configured retention.",
         severity: "medium", category: "information-disclosure", status: "confirmed", timestamp: Date.now(),
-        reviewAnnotation: { path: "settings.ts", startLine: 1 }, evidence: { request: "", response: "" },
+        reviewAnnotation: { path, startLine: line }, evidence: { request: "", response: "" },
       });
       db.completeScan("fixture-scan", { totalAttacks: 0 });
     } finally { db.close(); }
@@ -178,7 +183,7 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
     const model = "gpt-4o-mini";
     const reply = "\x60\x60\x60json\n" + JSON.stringify({
       finding: "fixture-finding", verdict: "false-positive", confidence: "high", claim_matches_code: true,
-      control: "settings.ts:1", reasoning: "settings.ts:1 sets a 20-day limit.",
+      control: citation, reasoning: citation + " sets a 20-day limit.",
     }) + "\n\x60\x60\x60";
     const requests: string[] = [];
     let onInference: (() => void) | undefined;
@@ -217,7 +222,8 @@ it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned
       const { stdout } = await promisify(execFile)(process.env.ZERO_VERIFY_RELEASE_CLI!, args, childOptions);
       expect(JSON.parse(stdout)).toMatchObject({ items: [{ verdict: "false-positive", sourceHead, sourceScope: "finding-files" }] });
       expect(requests).toHaveLength(1);
-      expect(requests[0]).toContain("1: export const retentionDays = 20;");
+      expect(requests[0]).toContain(`${line}: export const retentionDays = 20;`);
+      expect(requests[0]).not.toContain("OMITTED_FIXTURE_PADDING");
       expect(JSON.parse(requests[0]!).tools ?? []).toEqual([]);
       const cancelled = await new Promise<{ code: unknown; stdout: string }>(done => {
         const child = execFile(process.env.ZERO_VERIFY_RELEASE_CLI!, [...args, "--force"], childOptions,
