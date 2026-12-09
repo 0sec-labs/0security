@@ -2849,15 +2849,22 @@ describe("console planner reconnect", () => {
   it.each([false, true])("caps metered reconnects at the configured limit for one defensive turn (scoped=%s)", async scoped => {
     const charged = { ...disconnected, usage: { inputTokens: 2, outputTokens: 1 } };
     const runtime = new ScriptedRuntime([...Array.from({ length: MAX_PLANNER_RECONNECTS + 1 }, () => charged), endTurn("Unexpected extra round.")]);
-    const notice = vi.fn();
+    const notice = vi.fn(() => {
+      // Let the retry install its timer before advancing the clock.
+      queueMicrotask(() => vi.advanceTimersByTime(30_000));
+    });
     const session = createConsoleSession({ runtime, role: "review", ...(scoped ? { tools: [] } : {}), refineObjective: false });
     try {
+      vi.useFakeTimers();
       expect(await session.send("Review the fixture.", { onNotice: notice })).toMatchObject({
         stopReason: "error", usage: { inputTokens: 2 * (MAX_PLANNER_RECONNECTS + 1), outputTokens: MAX_PLANNER_RECONNECTS + 1 },
       });
       expect(runtime.calls).toHaveLength(MAX_PLANNER_RECONNECTS + 1);
       expect(notice).toHaveBeenCalledTimes(MAX_PLANNER_RECONNECTS);
-    } finally { await session.cleanup(); }
+    } finally {
+      vi.useRealTimers();
+      await session.cleanup();
+    }
   });
 
   it("reconnects a thrown socket failure without committing incomplete function calls", async () => {
