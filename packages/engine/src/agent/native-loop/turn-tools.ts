@@ -1,4 +1,4 @@
-import { hasListedPiWorkspaceReads, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, violatesWorkspaceToolSelection, workspaceEditPaths } from "../tools/workspace-arguments.js";
+import { hasListedPiWorkspaceReads, hasPiWorkspaceEditSchema, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, violatesWorkspaceToolSelection, workspaceEditPaths } from "../tools/workspace-arguments.js";
 import { validPiSkillLoad } from "../tools/skills.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
@@ -218,10 +218,12 @@ export function createTurnTools(host: TurnToolsHost) {
       });
     };
 
-    const hasListedEdits = workspaceEditPaths(offeredTools.find(tool => tool.name === "str_replace")) !== undefined;
+    const editTool = offeredTools.find(tool => tool.name === "str_replace");
+    const hasWorkspaceEdits = workspaceEditPaths(editTool) !== undefined
+      || hasPiWorkspaceEditSchema(editTool?.input_schema.properties.path);
     const hasListedReads = hasListedPiWorkspaceReads(offeredTools.find(tool => tool.name === "bash")?.input_schema.properties.command);
     const supportsTool = (name: string) => isPiDefensiveWorkerTool(name)
-      || (hasListedEdits && name === "str_replace") || (hasListedReads && name === "bash");
+      || (hasWorkspaceEdits && name === "str_replace") || (hasListedReads && name === "bash");
     const scopedCatalog = offeredTools.every(tool => supportsTool(tool.name));
     const piBlocks = scopedCatalog ? toolUseBlocks : toolUseBlocks.filter(block =>
       supportsTool(block.name)

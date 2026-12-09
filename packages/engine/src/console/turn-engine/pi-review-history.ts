@@ -5,7 +5,7 @@ import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import { validPiSkillLoad } from "../../agent/tools/skills.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
-import { hasPiConsoleWorkspaceEditSchema, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
+import { hasPiWorkspaceEditSchema, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
 import type { ConsoleSessionConfig } from "./types.js";
@@ -64,7 +64,7 @@ function hasListedSkillSelection(config: ConsoleSessionConfig): boolean {
 export function isScopedReviewTool(name: string, config: ConsoleSessionConfig): boolean {
   const parameters = config.tools?.find(tool => tool.name === name)?.parameters;
   if (name === "bash") return hasListedPiWorkspaceReads(parameters?.command);
-  if (name === "str_replace") return hasPiConsoleWorkspaceEditSchema(parameters?.path);
+  if (name === "str_replace") return hasPiWorkspaceEditSchema(parameters?.path);
   return name === "finding" || name === LIST_TOOLS_NAME || isPiCodeIndexRead(name)
     || (name === "ask_operator" && !!config.askOperator)
     || (name === "read_skill" && !!config.skillEditor && !!config.skillAuthoring)

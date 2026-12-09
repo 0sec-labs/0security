@@ -1727,21 +1727,27 @@ it.each([[false, false], [true, false], [true, true]])(
   }
 });
 
-it.each([false, true])("schedules literal defensive workspace edits through Pi (listed paths=%s)", async listedPaths => {
-  const { readFileSync } = await import("node:fs");
+it.each([false, true])("schedules defensive workspace edits through Pi (listed paths=%s)", async listedPaths => {
+  const { mkdirSync, readFileSync } = await import("node:fs");
   const { systemToolDefinitions } = await import("./tools/system.js");
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-edit-")));
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-edit-")));
+  const folder = join(fixture, "workspace");
+  mkdirSync(folder);
+  const outside = join(fixture, "outside.ts");
   const listed = "retention.ts";
   const unlisted = "archive.ts";
   const before = "export const retentionDays = 30;\n";
   const after = "export const retentionDays = 14;\n";
   for (const path of [listed, unlisted]) writeFileSync(join(folder, path), before);
+  writeFileSync(outside, before);
+  const editPath = listedPaths ? listed : join(folder, listed);
   const edit = { old_string: before, new_string: after };
   const runtime = createMockRuntime([
     { content: [
       ...(listedPaths ? [{ type: "tool_use" as const, id: "unlisted", name: "str_replace", input: { ...edit, path: unlisted } }] : []),
-      { type: "tool_use", id: "invalid", name: "str_replace", input: { ...edit, path: listed, replace_all: "true" } },
-      { type: "tool_use", id: "listed", name: "str_replace", input: { ...edit, path: listed } },
+      { type: "tool_use", id: "invalid", name: "str_replace", input: { ...edit, path: editPath, replace_all: "true" } },
+      { type: "tool_use", id: "listed", name: "str_replace", input: { ...edit, path: editPath } },
+      ...(!listedPaths ? [{ type: "tool_use" as const, id: "outside", name: "str_replace", input: { ...edit, path: outside } }] : []),
     ], stopReason: "tool_use", durationMs: 1 },
     { content: [{ type: "text", text: "Corrected the retention setting." }], stopReason: "end_turn", durationMs: 1 },
   ]);
@@ -1757,11 +1763,13 @@ it.each([false, true])("schedules literal defensive workspace edits through Pi (
       ...(listedPaths ? [expect.objectContaining({ tool_use_id: "unlisted", is_error: true, content: expect.stringContaining("Pi rejected") })] : []),
       expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected") }),
       expect.objectContaining({ tool_use_id: "listed", is_error: false }),
+      ...(!listedPaths ? [expect.objectContaining({ tool_use_id: "outside", is_error: true })] : []),
     ]);
+    expect(readFileSync(outside, "utf8")).toBe(before);
     expect(readFileSync(join(folder, unlisted), "utf8")).toBe(before);
     expect(readFileSync(join(folder, listed), "utf8")).toBe(after);
   } finally {
-    rmSync(folder, { recursive: true, force: true });
+    rmSync(fixture, { recursive: true, force: true });
   }
 });
 

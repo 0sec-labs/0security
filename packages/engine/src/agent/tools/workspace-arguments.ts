@@ -62,7 +62,7 @@ export function violatesWorkspaceToolSelection(call: ToolCall, definition: Nativ
   return allowed !== undefined && !allowed.includes(call.arguments[argument]);
 }
 
-export function hasPiConsoleWorkspaceEditSchema(schema: unknown): boolean {
+export function hasPiWorkspaceEditSchema(schema: unknown): boolean {
   return hasListedPiWorkspaceEdits(schema) || (listedValues(schema) === undefined
     && !!schema && typeof schema === "object" && "type" in schema && schema.type === "string");
 }
@@ -70,7 +70,7 @@ export function hasPiConsoleWorkspaceEditSchema(schema: unknown): boolean {
 export function isPiConsoleWorkspaceCall(call: ToolCall, definition: NativeToolDef | undefined): boolean {
   const properties = definition?.input_schema.properties;
   if (call.name === "bash") return hasListedPiWorkspaceReads(properties?.command) || isPiWorkspaceRead(call);
-  return call.name === "str_replace" && hasPiConsoleWorkspaceEditSchema(properties?.path);
+  return call.name === "str_replace" && hasPiWorkspaceEditSchema(properties?.path);
 }
 
 export function validPiWorkspaceRead(block: NativeCall, definition: NativeToolDef): boolean {
