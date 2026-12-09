@@ -24,13 +24,20 @@ async function loadAttachedReceipt(client: ConsoleClient, sessionId: string, sig
   return status.parse(await client.request("GET", `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(sessionId)}/source-review/verify-status`, undefined, signal));
 }
 
+function matchesVerificationReceipt(
+  receipt: Awaited<ReturnType<typeof loadAttachedReceipt>>,
+  input: { folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[] },
+): boolean {
+  return receipt.workspace === input.folder && receipt.claimsDigest === verificationClaimsDigest(input.findings)
+    && receipt.policyDigest === verificationPolicyDigest(input.policies);
+}
+
 export async function recoverAttachedVerification(input: {
   client: ConsoleClient; sessionId: string; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[]; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
   try {
     const receipt = await loadAttachedReceipt(input.client, input.sessionId, input.signal);
-    if (receipt.workspace !== input.folder || receipt.claimsDigest !== verificationClaimsDigest(input.findings)
-      || receipt.policyDigest !== verificationPolicyDigest(input.policies)) {
+    if (!matchesVerificationReceipt(receipt, input)) {
       return { costUsd: 0, tokens: 0, error: "The retained receipt does not match the selected findings, policy evidence, and engine workspace." };
     }
     return { ...verifiedOutcome(receipt.verification, Infinity), id: input.sessionId };
@@ -72,8 +79,7 @@ export async function verifyOnAttachedPi(input: {
     if (dispatched && sessionId) {
       try {
         const status = await loadAttachedReceipt(client, sessionId, AbortSignal.timeout(2000));
-        if (!input.policies || (status.workspace === folder && status.claimsDigest === verificationClaimsDigest(findings)
-          && status.policyDigest === verificationPolicyDigest(input.policies))) return settle(status.verification);
+        if (matchesVerificationReceipt(status, input)) return settle(status.verification);
       } catch { /* A missing or unsettled receipt never authorizes another inference request. */ }
     }
     return { ...(dispatched ? { costUnknown: true as const, id: sessionId } : { costUsd: 0, tokens: 0 }),

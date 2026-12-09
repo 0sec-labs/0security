@@ -10,6 +10,9 @@ const cand = (id: string, extra: Partial<VerifyCandidate> = {}): VerifyCandidate
   scanId: "s1", status: "discovered", triage: "new", timestamp: 1, path: "src/a.ts", startLine: 3, ...extra,
 });
 
+const receiptClaim = ({ id, title, category, description, path, startLine }: VerifyCandidate) =>
+  ({ id, title, category, description, path, startLine });
+
 const block = (o: unknown) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``;
 const options = (extra: Partial<VerifyOptions> = {}): VerifyOptions => ({ folder: "/work", budget: "2", perFinding: "0.3", concurrency: "1", batch: "1", maxConsecutiveFailures: "3", timeout: "60", ...extra });
 
@@ -87,10 +90,16 @@ describe("bounded Pi verification", () => {
     await expect(runVerify([], { ...config, apply: true }, h.deps)).rejects.toThrow(/advisory/);
   });
 
-  it.each([true, false])("reads the saved engine receipt after a lost response without replay (settled: %s)", async settled => {
-    const h = harness([cand("a")], () => undefined);
+  it.each(["matched", "wrong workspace", "wrong claim", "unbound", "unresolved"] as const)("reads the saved engine receipt after a lost response without replay (%s)", async mode => {
+    const finding = cand("a");
+    const h = harness([finding], () => undefined);
     const post = vi.fn(async () => { throw new Error("response lost"); });
-    const get = vi.fn(async () => settled ? { state: "complete", verification: {
+    const get = vi.fn(async () => mode !== "unresolved" ? { state: "complete",
+      ...(mode === "unbound" ? {} : {
+        workspace: mode === "wrong workspace" ? "/engine/other" : "/engine/source",
+        claimsDigest: verificationClaimsDigest([{ ...receiptClaim(finding), description: mode === "wrong claim" ? "Different claim" : finding.description }]),
+      }),
+      verification: {
       costUsd: 0.002, tokens: 15, model: "gpt-6-luna", evidence: { head: "a".repeat(40), lines: [["src/a.ts", 3]] },
       reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }),
     } } : { state: "unresolved" });
@@ -107,7 +116,7 @@ describe("bounded Pi verification", () => {
     const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna" }), h.deps);
     expect(post).toHaveBeenCalledOnce();
     expect(get).toHaveBeenCalledOnce();
-    if (settled) {
+    if (mode === "matched") {
       expect(report).toMatchObject({ verified: 1, costUsd: 0.002 });
       expect(h.saved.get("a")).toMatchObject({ sourceHead: "a".repeat(40), sourceScope: "finding-files", verdict: "uncertain" });
     } else {
@@ -117,7 +126,8 @@ describe("bounded Pi verification", () => {
   });
 
   it.each([true, false])("recovers only accounting after cancelling an attached verification (settled: %s)", async settled => {
-    const h = harness([cand("a")], () => undefined);
+    const finding = cand("a");
+    const h = harness([finding], () => undefined);
     const controller = new AbortController();
     const request = vi.fn(async (method: string, path: string) => {
       if (path === "/api/console/sessions") return { session: { id: "fixture" } };
@@ -126,7 +136,8 @@ describe("bounded Pi verification", () => {
         throw new Error("Request aborted");
       }
       if (method === "GET" && path.endsWith("/verify-status")) return settled ? {
-        state: "complete", verification: { costUsd: 0.002, tokens: 15, model: "gpt-6-luna",
+        state: "complete", workspace: "/engine/source", claimsDigest: verificationClaimsDigest([receiptClaim(finding)]),
+        verification: { costUsd: 0.002, tokens: 15, model: "gpt-6-luna",
           evidence: { head: "a".repeat(40), lines: [["src/a.ts", 3]] },
           reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }) },
       } : { state: "unresolved" };
