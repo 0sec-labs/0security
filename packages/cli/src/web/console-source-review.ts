@@ -149,7 +149,7 @@ export function configuredEngineRulesDigest(rules: readonly string[] | undefined
 }
 
 /** Clone the captured connection with request limits and automatic retries disabled. */
-export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>, model?: string) {
+export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>, model?: string, outputCap = 4096) {
   const identity = runtime.connectionIdentity();
   const reasoningEffort = runtime.reasoningConfiguration()?.effort;
   try {
@@ -162,7 +162,7 @@ export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession[
         && /^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(endpoint));
     if (!qualified || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
       || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
-    const cap = Math.min(runtime.outputTokenLimit ?? 0, 4096);
+    const cap = Math.min(runtime.outputTokenLimit ?? 0, outputCap);
     binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
       ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_STREAM_MAX_ATTEMPTS: "1",
       ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };

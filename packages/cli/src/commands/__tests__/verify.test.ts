@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
 import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
@@ -52,6 +52,39 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
 
 describe("bounded Pi verification", () => {
+  it("records an advisory verdict from engine-only source without opening a local console", async () => {
+    const h = harness([cand("a")], () => undefined);
+    h.deps.exists = () => false;
+    h.deps.piVerify = vi.fn();
+    const head = "a".repeat(40);
+    const requests: string[] = [];
+    const dispose = vi.fn();
+    h.deps.open = async () => ({
+      dispose,
+      supportsCapability: async id => id === "source-review-verify-advisory-v1",
+      async request(method, path, body) {
+        requests.push(`${method} ${path}`);
+        if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+        if (path.endsWith("/configuration")) expect(body).toEqual({ workspacePath: "/engine/source" });
+        if (path.endsWith("/verify")) return { verification: {
+          model: "gpt-6-luna", tokens: 15, costUsd: 0.001, evidence: { head, lines: [["src/a.ts", 3]] },
+          reply: block({ finding: "a", verdict: "false-positive", claim_matches_code: true, confidence: "high",
+            control: "src/a.ts:2", reasoning: "Authorization is checked at src/a.ts:2." }),
+        } };
+        return {};
+      },
+    });
+    const config = options({ folder: "/engine/source", engineUrl: "http://engine.example", model: "gpt-6-luna", variants: true });
+    const report = await runVerify([], config, h.deps);
+    expect(report).toMatchObject({ verified: 1, applied: 0, costUsd: 0.001 });
+    expect(h.saved.get("a")).toMatchObject({ sourceHead: head, sourceScope: "finding-files", verdict: "false-positive" });
+    expect(requests).toEqual(["POST /api/console/sessions", "PATCH /api/console/sessions/fixture/configuration",
+      "POST /api/console/sessions/fixture/source-review/verify", "POST /api/console/sessions/fixture/delete"]);
+    expect(h.deps.piVerify).not.toHaveBeenCalled();
+    expect(dispose).toHaveBeenCalledOnce();
+    await expect(runVerify([], { ...config, apply: true }, h.deps)).rejects.toThrow(/advisory/);
+  });
+
   it("keeps the source receipt and escalates a verdict whose citation is outside the snapshot", async () => {
     const h = harness([cand("a")], () => undefined);
     const sourceHead = "a".repeat(40);

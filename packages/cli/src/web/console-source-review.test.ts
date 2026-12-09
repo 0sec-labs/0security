@@ -9,6 +9,7 @@ import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
 import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
+import { verifyConsoleSource } from "./console-source-verification.js";
 import { ConsoleGateway } from "./console-gateway.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
@@ -68,6 +69,22 @@ describe("server-owned bounded source review preflight", () => {
     await expect(preflightConsoleSourceReview(managed, { version: 1, head, paths: ["large.ts", "review.ts"] }))
       .rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("verifies engine-owned source once and returns citations and usage", async () => {
+    const { managed, workspacePath, head, fetch } = fixture();
+    const input = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the committed setting.",
+      category: "privacy", path: "review.ts", startLine: 1 }] };
+    const signal = new AbortController().signal;
+    await expect(verifyConsoleSource(managed, input, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse("A setting is present at review.ts:1."));
+    const settings = { sourceReviewWorkspace: workspacePath };
+    await expect(verifyConsoleSource(managed, input, settings, signal)).resolves.toMatchObject({
+      model: "gpt-6-luna", costUsd: expect.any(Number), tokens: 17, evidence: { head, lines: [["review.ts", 1]] },
+    });
+    await expect(verifyConsoleSource(managed, input, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a worker binding with a different reasoning effort", async () => {
