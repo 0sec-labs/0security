@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { finishWithError } from "../output.js";
 import { applyTestLicense } from "../../web/__fixtures__/test-license.js";
 import {
@@ -59,12 +59,19 @@ function harness(overrides: Partial<{ status: string; checks: Record<string, num
 const options = (extra: Partial<FixOptions> = {}): FixOptions => ({ budget: "3", timeout: "60", pr: true, ...extra });
 
 describe("0 findings fix", () => {
-  it.each(["retry", "other destination", "moved branch", "moved base"] as const)("pins the persisted exact Pi commit for publication (%s)", async mode => {
+  it.each(["retry", "workbench retry", "other destination", "moved branch", "moved base"] as const)("pins the persisted exact Pi commit for publication (%s)", async mode => {
     const h = harness();
     const base = "a".repeat(40), commit = "b".repeat(40), other = "c".repeat(40);
     const branch = fixBranchName(finding.fingerprint);
     let saved: import("../burndown.js").FindingRecord | undefined;
     let retrying = false;
+    const workbench = mode === "workbench retry" ? realpathSync(mkdtempSync(join(tmpdir(), "0-fix-publish-"))) : undefined;
+    const proposal = vi.fn();
+    const fixProfile = workbench
+      ? vi.spyOn(await import("../../workbench-fix-protocol.js"), "selectedWorkbenchFix")
+        .mockReturnValue({ kind: "proposal", workspace: workbench, requestProposal: proposal, check: vi.fn() })
+      : undefined;
+    if (workbench) onTestFinished(() => { fixProfile?.mockRestore(); rmSync(workbench, { recursive: true, force: true }); });
     const gh = h.deps.gh;
     h.deps.gh = async (cwd, args, input) => {
       if (!retrying && args[1] === "create") throw new Error("PR API unavailable");
@@ -72,6 +79,7 @@ describe("0 findings fix", () => {
     };
     const git = h.deps.git;
     h.deps.git = async (cwd, args) => {
+      if (workbench && args[0] === "rev-parse" && args[1] === "--show-toplevel") return workbench;
       if (args[0] === "remote" && retrying && mode === "other destination") return "https://github.com/o/other.git";
       if (args[0] === "rev-parse" && args.includes("--end-of-options")) return mode === "moved base" ? other : base;
       if (args[0] === "rev-parse" && args[1] === "HEAD") return base;
@@ -95,8 +103,12 @@ describe("0 findings fix", () => {
     expect(h.calls.some(call => call.includes(` https://github.com/o/r.git ${commit}:refs/heads/${branch}`))).toBe(true);
     h.calls.length = 0;
     retrying = true;
+    if (workbench) {
+      expect(h.deps.proposePiFix).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ requestProposal: proposal }));
+      fixProfile?.mockReturnValue({ kind: "publication-retry", workspace: workbench });
+    }
     const retry = runFix("f-1", options({ retryPublication: true }), h.deps);
-    if (mode === "retry") {
+    if (mode === "retry" || mode === "workbench retry") {
       await expect(retry).resolves.toMatchObject({ commit, pullRequest: { draft: true }, costUsd: 0, tokens: 0 });
       expect(h.calls.some(call => call.includes(`--force-with-lease=refs/heads/${branch}:${commit}`)
         && call.includes(`https://github.com/o/r.git ${commit}:refs/heads/${branch}`))).toBe(true);

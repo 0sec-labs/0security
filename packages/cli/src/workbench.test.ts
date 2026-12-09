@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +33,23 @@ describe("workbench authority boundary", () => {
     const persist = vi.spyOn(settings, "saveSettings");
     await expect(launchConfiguredWorkbench(["automation", "list", "--engine", "engine-one"])).resolves.toBeUndefined();
     expect(settingsRead).not.toHaveBeenCalled(); expect(runtime).not.toHaveBeenCalled(); expect(persist).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform !== "darwin")("retries saved publication without opening a provider connection or a VM", async () => {
+    const home = realpathSync(temporaryHome());
+    saveWorkbenchConfig({ schemaVersion: 1, image: "/approved/image.tar", imageDigest: `sha256:${"a".repeat(64)}`,
+      stateRoot: join(home, "workbench"), workspaceRoot: home, providers: ["openai"], github: false, cpus: 2, memoryMb: 4096, storageGb: 20 }, home);
+    vi.stubEnv("HOME", home);
+    vi.spyOn(settings, "loadGlobalSettings").mockReturnValue({ ...DEFAULT_SETTINGS, executionProfile: "smolvm" });
+    const select = vi.spyOn(await import("./workbench-fix-protocol.js"), "configureWorkbenchFix").mockImplementation(() => {});
+    const status = vi.spyOn(core, "getSmolvmWorkbenchStatus");
+    const runtime = vi.spyOn(core, "createConsoleRuntime");
+    try {
+      await expect(launchConfiguredWorkbench(["findings", "fix", "fixture", "--retry-publication"])).resolves.toBeUndefined();
+      expect(select).toHaveBeenCalledExactlyOnceWith({ kind: "publication-retry", workspace: home });
+      expect(status).not.toHaveBeenCalled();
+      expect(runtime).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("rejects unsupported credential forwarding instead of exposing host secrets", () => {
@@ -136,6 +153,12 @@ describe("workbench workflow arguments", () => {
       .toMatchObject({ triage: "gpt-6-luna" });
     expect(await workbenchWorkflowArguments(["findings", "verify", "--", "--triage-model=gpt-6-sol"]))
       .not.toHaveProperty("triage");
+  });
+  it("detects a publication retry only as an explicit fix option", async () => {
+    expect(await workbenchWorkflowArguments(["findings", "fix", "fixture", "--retry-publication"]))
+      .toMatchObject({ workflow: "fix", retryPublication: true });
+    expect(await workbenchWorkflowArguments(["findings", "fix", "--", "--retry-publication"]))
+      .not.toHaveProperty("retryPublication");
   });
   it("keeps model-free verification outside workflow broker selection", async () => {
     expect(await workbenchWorkflowArguments(["findings", "verify", "--live", "fixture.json", "--provider=openai"]))

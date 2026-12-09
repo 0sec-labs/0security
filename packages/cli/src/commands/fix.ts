@@ -436,8 +436,11 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
   let pendingPublication: FixOutcome | undefined;
   try {
     const workbenchFix = selectedWorkbenchFix();
-    if (workbenchFix && (options.pr || options.retryPublication || options.sandbox || options.sandboxProfile)) {
-      throw new UsageError("Workbench Pi remediation requires --no-pr and uses its own sandbox for checks.");
+    if (workbenchFix && (options.sandbox || options.sandboxProfile)) {
+      throw new UsageError("Workbench Pi remediation uses its own sandbox for checks.");
+    }
+    if (workbenchFix?.kind === "publication-retry" && !options.retryPublication) {
+      throw new UsageError("This workbench invocation can only retry the saved fix publication.");
     }
     try { options = applySandboxProfile(options); } catch (error) { throw new UsageError((error as Error).message); }
     const budget = Number(options.budget);
@@ -617,7 +620,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         timeoutMs: Number(options.timeout) * 1000, git: deps.git, signal: options.signal, policy,
         includeFile: options.includeFile, expectedHead: inferredSource?.head,
       };
-      if (workbenchFix) piInput.requestProposal = workbenchFix.requestProposal;
+      if (workbenchFix?.kind === "proposal") piInput.requestProposal = workbenchFix.requestProposal;
       if (attached) piInput.requestProposal = (head, digest, signal) => proposeFixOnAttachedPi(
         () => deps.open(options), options.engineWorkspace ?? repo, piInput, head, digest, signal, options.engineReceipt,
       );
@@ -659,7 +662,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     }
     const checks: CheckResult[] = [];
     let sandboxNotes: SandboxNotes | undefined;
-    if (workbenchFix) {
+    if (workbenchFix?.kind === "proposal") {
       if (options.test?.length && proposedPatch) {
         const files = Object.fromEntries(proposedPatch.paths.map(path => {
           const content = readFolderFile(tree, path, { maxBytes: 1024 * 1024 });
@@ -801,6 +804,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     if (!options.pr) { deps.err(`committed on ${branch}; not pushed (--no-pr).`); const done = await followUp(outcome); await remember(done); return done; }
 
     if (!host) throw new Error("No pull request host was selected.");
+    if (workbenchFix && (!verifiedCommit || !verifiedParent)) throw new Error("Workbench publication requires the validated Pi fix commit.");
     let push: VerifiedFixPush | undefined;
     if (verifiedCommit && verifiedParent) {
       push = { commit: verifiedCommit, expectedRemoteHead };

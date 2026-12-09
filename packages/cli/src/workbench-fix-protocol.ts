@@ -25,8 +25,8 @@ export const workbenchFixResult = z.object({
   output: z.string().max(64 * 1024).optional(),
 }).strict();
 
-let launch: {
-  workspace: string;
+let launch: { kind: "publication-retry"; workspace: string } | {
+  kind: "proposal"; workspace: string;
   requestProposal: NonNullable<PiFixInput["requestProposal"]>;
   check(folder: string, commands: readonly string[], files: Record<string, string>, signal?: AbortSignal): Promise<CheckResult[]>;
 } | undefined;

@@ -162,6 +162,7 @@ interface WorkbenchWorkflowArguments {
   model?: string;
   triage?: string | boolean;
   engineReceipt?: string;
+  retryPublication?: boolean;
   dryRun?: boolean;
 }
 
@@ -206,7 +207,7 @@ export async function workbenchWorkflowArguments(args: readonly string[]): Promi
   try {
     const { operands: parsed, unknown } = parser.parseOptions(operands);
     if (unknown.length) return { workflow };
-    const { provider, model, live, triage, triageModel, engineReceipt, dryRun } = parser.opts<
+    const { provider, model, live, triage, triageModel, engineReceipt, retryPublication, dryRun } = parser.opts<
       WorkbenchWorkflowArguments & { live?: string; triageModel?: string }
     >();
     if (workflow === "verify" && live !== undefined) return {};
@@ -216,6 +217,7 @@ export async function workbenchWorkflowArguments(args: readonly string[]): Promi
       ...(flag !== undefined ? { triage: typeof flag === "string" ? original(flag) : flag } : {}),
       ...(engineReceipt !== undefined ? { engineReceipt: original(engineReceipt) } : {}),
       ...(dryRun ? { dryRun } : {}),
+      ...(retryPublication ? { retryPublication } : {}),
     };
   } catch {
     return { workflow };
@@ -248,12 +250,16 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (!config) throw new Error("SmolVM profile is selected but no workbench is configured. Run 0security config doctor workbench setup --image <approved-archive>.");
   const workspaceRoot = realpathSync(config.workspaceRoot ?? process.cwd());
   if (!lstatSync(workspaceRoot).isDirectory()) throw new Error("The configured workbench workspace is not a directory.");
+  const workflowArguments = await workbenchWorkflowArguments(args);
+  const { workflow, provider: explicitProvider } = workflowArguments;
+  if (workflow === "fix" && workflowArguments.retryPublication) {
+    configureWorkbenchFix({ kind: "publication-retry", workspace: workspaceRoot });
+    return undefined;
+  }
   const status = await getSmolvmWorkbenchStatus({ stateRoot: config.stateRoot, image: config.image });
   if (!status.platformSupported || !status.runtimeReady || !status.imageApproved) {
     throw new Error(status.error ?? "SmolVM runtime or approved image is unavailable. Run 0security config doctor workbench setup; host fallback is refused.");
   }
-  const workflowArguments = await workbenchWorkflowArguments(args);
-  const { workflow, provider: explicitProvider } = workflowArguments;
   if (explicitProvider !== undefined && (!isWorkbenchBrokerProvider(explicitProvider) || !config.providers.includes(explicitProvider))) {
     throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   }
@@ -276,7 +282,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
     baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: config.allowLocalUpstream === true,
   });
   if (workflow === "fix") {
-    configureWorkbenchFix({ workspace: workspaceRoot, async check(folder, commands, files, signal) {
+    configureWorkbenchFix({ kind: "proposal", workspace: workspaceRoot, async check(folder, commands, files, signal) {
       const { runWorkbenchFixChecks } = await import("./workbench-fix-checks.js");
       return runWorkbenchFixChecks(config, folder, commands, files, signal);
     }, async requestProposal(head, payloadDigest, signal, request) {
