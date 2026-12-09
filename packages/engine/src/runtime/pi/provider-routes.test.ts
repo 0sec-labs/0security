@@ -223,7 +223,7 @@ describe.each(routes)("$name", (route) => {
       expect(post.body).toEqual(expected.body);
       const headers = Object.fromEntries([...post.headers.entries()].filter(([k]) => wire.includes(k)));
       expect(headers).toEqual(Object.fromEntries(Object.entries(expected.headers).map(([k, v]) =>
-        [k, v === "@SESSION" ? expect.stringMatching(/^0-/) : v === "@JWT" ? expect.stringMatching(/^Bearer h\./) : v])));
+        [k, v === "@SESSION" ? expect.stringMatching(/^0-/) : v === "@JWT" ? expect.stringMatching(/^Bearer h\./) : k === "user-agent" && /^0\/\d+\.\d+\.\d+$/.test(v) ? expect.stringMatching(/^0\/\d+\.\d+\.\d+$/) : v])));
     }
   });
 });

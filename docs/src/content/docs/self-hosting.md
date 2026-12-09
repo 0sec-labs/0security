@@ -70,7 +70,7 @@ Append to `/opt/zero/.env` (`COMPOSE_FILE` puts the database on `/data`):
 ZERO_DOMAIN=zero.internal.yourcompany.com
 ZERO_PUBLIC_URL=https://zero.internal.yourcompany.com
 ZERO_ALLOWED_HOSTS=zero.internal.yourcompany.com
-ZERO_IMAGE_TAG=v0.48.0
+ZERO_IMAGE_TAG=v0.49.0
 COMPOSE_FILE=docker-compose.yml:docker-compose.data-disk.yml
 ZERO_DATA_DIR=/data
 ```
@@ -230,7 +230,7 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
 Images are signed by digest, with a signed SBOM attestation:
 
 ```bash
-IMAGE=ghcr.io/0sec-labs/0security:v0.48.0
+IMAGE=ghcr.io/0sec-labs/0security:v0.49.0
 ID='^https://github\.com/0sec-labs/0security/\.github/workflows/docker-publish\.yml@refs/heads/main$'
 ISSUER=https://token.actions.githubusercontent.com
 cosign verify "$IMAGE" --certificate-identity-regexp "$ID" --certificate-oidc-issuer "$ISSUER"
@@ -287,7 +287,7 @@ Strongest check, in the image with no network:
 ```bash
 docker run --rm --network none --tmpfs /tmp:size=300m --entrypoint node \
   -v "$PWD/scripts/airgap:/airgap:ro" \
-  ghcr.io/0sec-labs/0security:v0.48.0 /airgap/verify-no-egress.mjs --cli /app/dist/0.js
+  ghcr.io/0sec-labs/0security:v0.49.0 /airgap/verify-no-egress.mjs --cli /app/dist/0.js
 ```
 
 To update, [back up](#scheduled-backups-and-restore), build a new bundle and rerun the installer. To roll back, install the previous bundle and restore.

@@ -100,7 +100,7 @@ The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-wi
       - name: Install a pinned 0
         run: |
           curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
-            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.48.0 bash
+            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.49.0 bash
           echo "$HOME/.0/bin" >> "$GITHUB_PATH"
       - name: Run the prompt evals
         env:

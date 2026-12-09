@@ -16,14 +16,14 @@ Open `ghcr.io`, `github.com`, your model endpoint (Bedrock: regional `bedrock-ru
 ## Start with Docker
 
 ```bash
-git clone --depth 1 --branch v0.48.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
+git clone --depth 1 --branch v0.49.0 https://github.com/0sec-labs/0security && cd 0security/deploy/compose
 cp .env.example .env
 docker compose up -d
 ```
 
 Before `up`, edit `.env`:
 
-- `ZERO_IMAGE_TAG=v0.48.0`, to match the checkout.
+- `ZERO_IMAGE_TAG=v0.49.0`, to match the checkout.
 - `ZERO_ACCESS_TOKEN`, from `openssl rand -base64 32`.
 - One provider block (below). Without a provider key no scan can run.
 

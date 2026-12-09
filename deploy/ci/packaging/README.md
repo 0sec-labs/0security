@@ -7,7 +7,7 @@ Bitbucket Pipelines has no packaged image: use the plain template `deploy/ci/bit
 Export the standard Jenkins library structure:
 
 ```sh
-sh deploy/ci/packaging/package-jenkins-library.sh /tmp/0security-jenkins-0.48.0
+sh deploy/ci/packaging/package-jenkins-library.sh /tmp/0security-jenkins-0.49.0
 ```
 
 The command also writes a `.tar.gz` package and `.tar.gz.sha256` sidecar beside the output directory for release publication. The output contains `vars/zeroSecurity.groovy` and `resources/0security/`. Mirror that directory into an internal SCM repository, configure it as a trusted external Jenkins Shared Library named `0security`, pin its revision and disallow overriding that revision. `ci/jenkins-library/Jenkinsfile` is the test/adoption pipeline. Put this pipeline definition in trusted SCM, not the scanned PR. The library uses `libraryResource`, documented in [Jenkins Shared Libraries](https://www.jenkins.io/doc/book/pipeline/shared-libraries/), to load the installer and canonical scan/publish scripts.
