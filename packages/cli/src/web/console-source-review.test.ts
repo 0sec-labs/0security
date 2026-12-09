@@ -8,7 +8,7 @@ import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@
 import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
-import { planConsoleSourceBatches } from "./console-source-batch-plan.js";
+import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
 import { ConsoleGateway } from "./console-gateway.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
 import { retainedScanSnapshot } from "./report-artifacts.js";
@@ -351,6 +351,23 @@ describe("durable server-owned bounded source review", () => {
     if (plan.mode !== "batched") throw new Error("Expected a batch plan");
     expect(plan.batches.map(batch => batch.units.flatMap(unit => unit.files ?? [unit.path]))).toEqual(paths.map(path => [path]));
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("scores the pinned engine source and returns only triage decisions", async () => {
+    const { managed, fetch, workspacePath, head } = fixture();
+    const selection = { version: 1, mode: "on", batchSize: 1, files: ["review.ts"] };
+    const options = { sourceReviewWorkspace: workspacePath };
+    const request = { selection, head, budgetUsd: 0.03, min: 0, skipHighRisk: false };
+    await expect(scoreConsoleSourceBatches(managed, { ...request, head: "f".repeat(40) }, options))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse('[{"id":"u1","score":2}]'));
+    const result = await scoreConsoleSourceBatches(managed, request, options);
+    expect(result).toMatchObject({ ok: true, calls: 1, decisions: [{ kind: "other", score: 2, skipped: false }] });
+    expect(JSON.stringify(result)).not.toMatch(/retentionDays|fixture-account-key/);
+    expect(fetch.mock.calls[0]?.[1]?.body).toContain("retentionDays");
+    await expect(scoreConsoleSourceBatches(managed, request, options)).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("plans a pinned PR across batches and admits only files in that diff", async () => {

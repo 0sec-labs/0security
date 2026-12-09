@@ -1,11 +1,13 @@
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches, type InventoryUnit } from "@0/engine";
 import { fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
-import { cleanPinnedHead, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
+import { cleanPinnedHead, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinnedCommitFileSizes, readPinnedCommitText, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { reviewScopeFiles } from "../scan-review.js";
-import { remoteBatchPlan, remoteBatchPlanInput } from "../remote-batch-plan.js";
+import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from "../remote-batch-plan.js";
+import { directTriageModel } from "../scan-triage-stage.js";
+import { MAX_PINNED_TRIAGE_BYTES, triageUnits } from "../scan-triage.js";
 import { consoleExecutionProfile } from "../console-execution.js";
-import { assertRemoteReviewPolicy, configuredEngineRulesDigest } from "./console-source-review.js";
+import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime, configuredEngineRulesDigest } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
 export async function planConsoleSourceBatches(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions) {
@@ -69,4 +71,52 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   const plan = remoteBatchPlan.safeParse({ mode: "batched", head, ...(diff ? { base: diff.base } : {}), summary: inventorySummaryText(fitted.summary), batches, ...(parsed.data.engineRules ? { engineRulesDigest: configuredEngineRulesDigest(options.sourceReviewRules) } : {}) });
   if (!plan.success) throw new ConsoleGatewayError("The remote batch plan exceeds the supported inventory limit.", 409);
   return plan.data;
+}
+
+const spentTriageSessions = new WeakSet<ManagedSession>();
+
+/** Score only the units in a freshly admitted plan and read their source from its commit. */
+export async function scoreConsoleSourceBatches(
+  managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal?: AbortSignal,
+) {
+  const request = remoteBatchTriageInput.safeParse(input);
+  if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
+  const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
+  const { selection, head, base, unitIds, budgetUsd, min, skipHighRisk } = request.data;
+  if (!workspacePath || !runtime || !costCeilingUsd || budgetUsd > Math.min(costCeilingUsd, options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
+    throw new ConsoleGatewayError("Remote batch triage requires a bounded workspace and model budget.", 403);
+  }
+  const plan = await planConsoleSourceBatches(managed, selection, options);
+  if (plan.mode !== "batched" || plan.head !== head || plan.base !== base) {
+    throw new ConsoleGatewayError("The pinned source changed before triage.", 409);
+  }
+  const current = () => managed.status === "ready" && managed.runtime === runtime && managed.executionEpoch === executionEpoch
+    && managed.costCeilingUsd === costCeilingUsd && managed.workspacePath === workspacePath && !managed.turn
+    && !managed.configuration && !managed.pendingConfiguration && !signal?.aborted;
+  const ids = unitIds ? new Set(unitIds) : undefined;
+  const units = plan.batches.flatMap(batch => batch.units).filter(unit => !ids || ids.has(unit.id));
+  if (ids && units.length !== ids.size) throw new ConsoleGatewayError("The triage units do not match the engine plan.", 409);
+  if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
+  const bounded = boundedConsoleSourceRuntime(runtime);
+  spentTriageSessions.add(managed);
+  const modelName = bounded.resolvedModel();
+  const deadline = Date.now() + 25_000;
+  const cancellation = new AbortController();
+  const callSignal = signal ? AbortSignal.any([signal, cancellation.signal]) : cancellation.signal;
+  managed.sourceReviewAbort = cancellation;
+  try {
+    const model = directTriageModel({}, modelName, deadline, async () => bounded, undefined, callSignal);
+    const result = await triageUnits({
+      units, folder: workspacePath, min, skipHighRisk,
+      leads: [], model, modelName, budgetUsd, signal: callSignal, deadline,
+      readSource: paths => {
+        if (!current() || realpathSync.native(workspacePath) !== workspacePath) throw new Error("The engine workspace changed.");
+        return readPinnedCommitText(workspacePath, head, paths, MAX_PINNED_TRIAGE_BYTES);
+      },
+    });
+    if (!current()) throw new ConsoleGatewayError("The engine workspace changed during triage.", 409);
+    return result;
+  } finally {
+    if (managed.sourceReviewAbort === cancellation) managed.sourceReviewAbort = undefined;
+  }
 }

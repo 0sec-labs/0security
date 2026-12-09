@@ -148,6 +148,30 @@ export function configuredEngineRulesDigest(rules: readonly string[] | undefined
   return createHash("sha256").update(JSON.stringify(packs)).digest("hex");
 }
 
+/** Clone the captured connection with request limits and automatic retries disabled. */
+export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>) {
+  const identity = runtime.connectionIdentity();
+  const reasoningEffort = runtime.reasoningConfiguration()?.effort;
+  try {
+    const binding = runtime.exportPrivateWorkerBinding();
+    // The provider must enforce the output ceiling on this exact endpoint.
+    const endpoint = binding.baseUrl.replace(/\/$/, "");
+    const qualified = (binding.provider === "openai" && binding.wireApi === "responses" && endpoint === "https://api.openai.com/v1")
+      || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages" && endpoint === "https://api.anthropic.com")
+      || (binding.provider === "azure" && binding.wireApi === "responses"
+        && /^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(endpoint));
+    if (!qualified || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
+      || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
+    const cap = Math.min(runtime.outputTokenLimit ?? 0, 4096);
+    binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
+      ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_STREAM_MAX_ATTEMPTS: "1",
+      ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };
+    const runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
+    if (runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
+    return runtimeForReview;
+  } catch { throw notReady(); }
+}
+
 export async function prepareConsoleSourceReview(
   managed: ManagedSession,
   input: unknown,
@@ -212,25 +236,9 @@ export async function prepareConsoleSourceReview(
   if (remoteScope && shouldBatch(buildInventory(workspacePath, { only: new Set(remoteScope) }), DEFAULT_BATCH_SIZE)) {
     throw new ConsoleGatewayError("This remote-only selection requires batched review.", 403);
   }
-  let runtimeForReview: ReturnType<typeof runtimeFromPrivateWorkerBinding>;
-  try {
-    if (realpathSync.native(workspacePath) !== workspacePath) throw notReady();
-    const binding = runtime.exportPrivateWorkerBinding();
-    // The provider must enforce the output ceiling on this exact endpoint.
-    const endpoint = binding.baseUrl.replace(/\/$/, "");
-    const qualified = (binding.provider === "openai" && binding.wireApi === "responses" && endpoint === "https://api.openai.com/v1")
-      || (binding.provider === "anthropic" && binding.wireApi === "anthropic_messages" && endpoint === "https://api.anthropic.com")
-      || (binding.provider === "azure" && binding.wireApi === "responses"
-        && /^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(endpoint));
-    if (!qualified || binding.serverCompactionTokens !== undefined || binding.config.cyberAccessProgram !== undefined
-      || binding.fallbackChain.length > 0 || (runtime.outputTokenLimit ?? 0) < 16 || binding.identity !== identity) throw notReady();
-    const cap = Math.min(runtime.outputTokenLimit ?? 0, 4096);
-    binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
-      ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_STREAM_MAX_ATTEMPTS: "1",
-      ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };
-    runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
-    if (runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
-  } catch { throw notReady(); }
+  try { if (realpathSync.native(workspacePath) !== workspacePath) throw notReady(); }
+  catch { throw notReady(); }
+  const runtimeForReview = boundedConsoleSourceRuntime(runtime);
   const selectedPaths = remoteFiles ?? requestedPaths;
   const inventory = reviewScopeFiles(workspacePath, diff?.paths ?? selectedPaths);
   const paths = selectedPaths ?? inventory;

@@ -42,3 +42,28 @@ export const remoteBatchPlan = z.discriminatedUnion("mode", [
     summary: z.string().max(4096), batches: z.array(batch).min(1).max(500),
   }).strict(),
 ]);
+
+export const remoteBatchTriageInput = z.object({
+  selection: remoteBatchPlanInput,
+  head: revision,
+  base: revision.optional(),
+  unitIds: z.array(z.string().min(1).max(256)).min(1).max(5000).refine(ids => new Set(ids).size === ids.length).optional(),
+  budgetUsd: z.number().finite().positive(),
+  min: z.number().int().min(0).max(3),
+  skipHighRisk: z.boolean(),
+}).strict();
+
+export const REMOTE_BATCH_TRIAGE_CAPABILITY = "source-review-remote-batch-triage-v1";
+
+const triageUsage = { spentUsd: z.number().finite().nonnegative(), calls: z.number().int().nonnegative() };
+export const remoteBatchTriageResult = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(false), reason: z.string(), ...triageUsage }),
+  z.object({
+    ok: z.literal(true), budgetStopped: z.boolean(), ...triageUsage,
+    decisions: z.array(z.object({
+      unitId: z.string(), kind: z.enum(UNIT_KINDS), path: z.string(), startLine: z.number().int().positive().optional(),
+      score: z.number().int().min(0).max(3).optional(), model: z.string(), skipped: z.boolean(),
+      kept: z.enum(["high-risk kind", "pre-pass lead", "not scored", "path not readable"]).optional(),
+    })),
+  }),
+]);

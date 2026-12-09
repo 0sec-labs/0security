@@ -37,7 +37,7 @@ import { DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBa
 import { childrenOf, childTotals, summarizeChildren } from "../scan-children.js";
 import { printCoverage, printPlan } from "./scan-planning-output.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
-import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { MAX_PINNED_TRIAGE_BYTES, TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
+import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
 import { attachedResumeArgs, resumeCommand, resumeHint, runBatchTally, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
@@ -57,7 +57,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import { readPinnedCommitText, type PinnedScanSource } from "../scan-pinned-source.js";
+import type { PinnedScanSource } from "../scan-pinned-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage, selectPinnedBatchSource } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
@@ -1045,21 +1045,12 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const scopeFiles = pinnedBatch || !keepsOneThread(options.skill) || (sourceHead && (options.skill === "pr-diff-review" || options.skill === "policy-check")) ? reviewScopeFiles(resolved.folder, scope, matcherFlags(options)) : [];
     const timeout = scanTimeout({ timeout: options.timeout, batches: batched ? batched.batches.length : 1 });
     const ctx: PassContext = { ...(sourceHead ? { sourceHead } : {}), scopeFiles, extras, ...(options.skill === "policy-check" ? {} : { frameworks: detectFrameworks(resolved.folder) }), ...(known ? { known: known.items } : {}), steering, ...(prePass ? { prePass } : {}), ...(scope ? { scope } : {}), openClient, pinnedBatch, worktreeSource, deps, resolved, options, total, budget: budget / total, deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, ...(interrupt ? { interrupt } : {}) };
-    const triageHead = pinnedBatch ? batched?.scan.gitHead : undefined;
-    const triageSnapshot = options.triage !== undefined && worktreeSource
-      ? new Map(worktreeSource.files.map(file => [file.path, file.content]))
-      : undefined;
-    await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options),
-      scanLabel: scanModelLabel(options), deadline: ctx.deadline, signal: triageCancellation?.signal,
-      ...(triageSnapshot ? { readSource: async () => triageSnapshot }
-        : triageHead ? { readSource: paths => readPinnedCommitText(resolved!.folder, triageHead, paths, MAX_PINNED_TRIAGE_BYTES) } : {}),
-    });
+    await runTriageStage({ options, setup: batched, folder: resolved.folder, prePass, deps, scanModel: scanModelField(options), scanLabel: scanModelLabel(options), deadline: ctx.deadline, signal: triageCancellation?.signal, worktreeSource, head: pinnedBatch ? batched?.scan.gitHead : undefined });
     if (batched) { tail = await runBatchedScan(ctx, batched, before, startedAt, budget); return; }
 
     const passErrors: string[] = [];
     const results = (await inPool(total, MAX_PARALLEL_PASSES, async (index): Promise<PassResult | undefined> => {
-      // The time limit covers all passes: one that has not started when it runs out is not started.
-      if (index > 0 && Date.now() > ctx.deadline) { passErrors.push(`pass ${index + 1} did not start before the time limit`); return undefined; }
+        if (index > 0 && Date.now() > ctx.deadline) { passErrors.push(`pass ${index + 1} did not start before the time limit`); return undefined; }
       try { return await runPass(ctx, index); }
       catch (error) {
         // One scan has nothing else to fall back on. With several, the others still count.

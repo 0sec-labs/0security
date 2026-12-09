@@ -239,6 +239,14 @@ export async function handleWebConsoleApiRequest(
     const action = parts[2];
     if (action === "source-review" && parts[3] === "batch-plan" && parts.length === 4 && method === "POST") {
       json(res, 200, { plan: await gateway.planSourceReviewBatches(id, input) });
+    } else if (action === "source-review" && parts[3] === "batch-triage" && parts.length === 4 && method === "POST") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const triage = await gateway.scoreSourceReviewBatches(id, input, abort.signal);
+        if (!res.destroyed) json(res, 200, { triage });
+      } finally { res.removeListener("close", onClose); }
     } else if (action === "source-review" && parts[3] === "preflight" && parts.length === 4 && method === "POST") {
       const abort = new AbortController();
       const onClose = () => abort.abort();

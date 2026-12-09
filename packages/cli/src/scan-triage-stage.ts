@@ -5,8 +5,9 @@
 import type { PrePassLeads } from "@0/engine/shared";
 import { estimateCost, withCompletionCap } from "@0/engine";
 import { getRates, hasKnownPricing } from "@0/engine/shared";
+import { readPinnedCommitText, type PinnedScanSource } from "./scan-pinned-source.js";
 import type { BatchedSetup } from "./scan-batched.js";
-import { orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageInput, type TriageModel, type TriageOptions } from "./scan-triage.js";
+import { MAX_PINNED_TRIAGE_BYTES, orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageInput, type TriageModel, type TriageOptions } from "./scan-triage.js";
 import { loadGlobalSettings } from "./state/settings.js";
 import { resolveTriageModel, triageProviderNotice } from "./triage-model.js";
 
@@ -112,6 +113,8 @@ export interface StageInput {
   folder: string;
   prePass: PrePassLeads | undefined;
   readSource?: TriageInput["readSource"];
+  worktreeSource?: PinnedScanSource;
+  head?: string;
   signal?: AbortSignal;
   deps: StageDeps;
   /** The runtime and label the scan itself would use, for a bare `--triage`. */
@@ -142,10 +145,14 @@ export async function runTriageStage(input: StageInput): Promise<void> {
   const model = input.model ?? directTriageModel(choice.runtime, choice.label, input.deadline, undefined, undefined, input.signal);
   const min = triageMin(options);
   const budgetUsd = triageBudget(options, Number(options.budget));
+  const snapshot = input.worktreeSource && new Map(input.worktreeSource.files.map(file => [file.path, file.content]));
+  const head = input.head;
+  const readSource = input.readSource ?? (snapshot ? async () => snapshot
+    : head ? (paths: readonly string[]) => readPinnedCommitText(input.folder, head, paths, MAX_PINNED_TRIAGE_BYTES) : undefined);
   const units = setup.batches.flatMap(batch => batch.units);
   let result;
   try {
-    result = await triageUnits({ units, folder: input.folder, readSource: input.readSource, signal: input.signal, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
+    result = await triageUnits({ units, folder: input.folder, readSource, signal: input.signal, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
   } catch (error) { result = { ok: false as const, reason: error instanceof Error ? error.message : String(error), spentUsd: 0, calls: 0 }; }
   if (input.signal?.aborted) {
     deps.err(`triage cancelled ($${result.spentUsd.toFixed(4)} spent). No units were skipped.`);

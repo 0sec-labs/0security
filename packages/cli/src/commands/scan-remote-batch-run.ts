@@ -1,6 +1,9 @@
 import { parseScannerList } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { knownReviewSettings, type KnownSet } from "../scan-known.js";
+import { orderBatches, recordSkips, triageBudget, triageMin, triageSummary } from "../scan-triage.js";
+import { loadGlobalSettings } from "../state/settings.js";
+import { resolveTriageModel } from "../triage-model.js";
 import { loadContextFiles, loadPolicyFiles } from "../scan-steering.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
@@ -9,7 +12,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
@@ -23,7 +26,7 @@ export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, b
 
 export async function runRemoteWorkspaceBatches(input: {
   target: string; paths?: string[]; known?: KnownSet; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
-  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string;
+  sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal;
 }): Promise<boolean> {
   const { target, paths, known, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
   if (options.batches === "off" && options.resume === undefined) return false;
@@ -38,9 +41,11 @@ export async function runRemoteWorkspaceBatches(input: {
   }
   const batchSize = Number(options.batchSize ?? DEFAULT_BATCH_SIZE);
   const route = `/api/console/sessions/${sessionId}`;
-  const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, {
-    version: 1, batchSize, mode: forced ? "on" : "auto", ...(paths ? { files: paths } : {}), ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
-  }));
+  const selection = {
+    version: 1, batchSize, mode: forced ? "on" : "auto", ...(paths ? { files: paths } : {}),
+    ...(diff ? { diff } : {}), ...(options.useEngineRules ? { engineRules: true } : {}),
+  };
+  const { plan } = z.object({ plan: remoteBatchPlan }).parse(await client.request("POST", `${route}/source-review/batch-plan`, selection));
   if (plan.mode === "single") return false;
   if (Boolean(plan.engineRulesDigest) !== Boolean(options.useEngineRules)) throw new UsageError("The engine batch plan did not bind the requested custom rule pack.");
   if (Boolean(plan.base) !== Boolean(diff)) throw new UsageError("The engine batch plan did not pin the requested diff.");
@@ -70,6 +75,16 @@ export async function runRemoteWorkspaceBatches(input: {
   const plannedFiles = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
   if (paths && (paths.length !== plannedFiles.size || paths.some(path => !plannedFiles.has(path)))) {
     throw new UsageError("The engine batch plan does not match the supplied file list.");
+  }
+  const score = options.triage !== undefined && options.resume === undefined;
+  const min = score ? triageMin(options) : 0;
+  if (score) {
+    if (!await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_CAPABILITY)) throw new UsageError("Update the selected engine to use remote-only triage.");
+    const selection = resolveTriageModel({ flag: options.triage, setting: loadGlobalSettings().triageModel, env: process.env });
+    if (selection.kind === "chosen") throw new UsageError("Remote-only triage currently uses the engine's selected scan model.");
+    if (min > 0 && options.prepass !== "off" && !options.triageSkipHighRisk) {
+      throw new UsageError("Remote-only triage with the prepass enabled currently supports ordering only. Omit --triage-min to keep every unit.");
+    }
   }
   assertLocalEngineAvailable(options.dbPath);
   const budget = Number(options.budget);
@@ -150,6 +165,44 @@ export async function runRemoteWorkspaceBatches(input: {
       ledger.releaseClaims(scan.id);
     }
     if (interrupt.requested()) return true;
+    if (score) {
+      const budgetUsd = triageBudget(options, budget);
+      const scoringUnits = batches.flatMap(batch => batch.units);
+      if (budgetUsd > 0 && scoringUnits.length > 0) {
+        let accepted: Extract<z.infer<typeof remoteBatchTriageResult>, { ok: true }> | undefined;
+        try {
+          const signal = input.triageSignal
+            ? AbortSignal.any([input.triageSignal, AbortSignal.timeout(Math.max(1, ctx.deadline - Date.now()))])
+            : AbortSignal.timeout(Math.max(1, ctx.deadline - Date.now()));
+          const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
+            "POST", `${route}/source-review/batch-triage`,
+            { selection, head: plan.head, base: plan.base, ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min, skipHighRisk: options.triageSkipHighRisk === true }, signal,
+          ));
+          if (interrupt.requested()) return true;
+          if (!triage.ok) deps.err(`Remote triage failed (${triage.reason}, $${triage.spentUsd.toFixed(4)} spent). Reviewing every unit.`);
+          else {
+            const decisions = new Map(triage.decisions.map(decision => [decision.unitId, decision]));
+            if (triage.decisions.length !== scoringUnits.length || decisions.size !== scoringUnits.length
+              || scoringUnits.some(unit => {
+                const decision = decisions.get(unit.id);
+                return !decision || decision.kind !== unit.kind || decision.path !== unit.path || decision.startLine !== unit.startLine
+                  || (decision.skipped && (decision.score === undefined || decision.score >= min));
+              }) || triage.spentUsd > budgetUsd) {
+              throw new Error("The scoring result did not match the pinned plan and budget.");
+            }
+            accepted = triage;
+          }
+        } catch (error) {
+          if (interrupt.requested()) return true;
+          deps.err(`Remote triage did not return usable decisions (${error instanceof Error ? error.message : String(error)}). Reviewing every unit.`);
+        }
+        if (accepted) {
+          recordSkips(ledger, scan.id, accepted.decisions, min);
+          batches = orderBatches(batches, accepted.decisions);
+          deps.err(triageSummary(accepted, min, budgetUsd, accepted.decisions[0]?.model ?? "engine model"));
+        }
+      }
+    }
     await client.request("POST", `${route}/delete`, {}).catch(() => undefined);
     if (old) batches = pendingBatches(ledger.units(scan.id, "pending"));
     tail = await runner(ctx, { ledger, scan, batches, summaryText: plan.summary, resumed: Boolean(old), rescanOf: previous?.id }, undefined, startedAt, budget);

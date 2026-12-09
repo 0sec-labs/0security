@@ -40,7 +40,6 @@ function assertSupported(options: ScanOptions): void {
       || options.businessContext || options.repository
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.evaluationSheet
-      || options.triage || options.triageBudget !== undefined
       || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
     throw new UsageError("A remote-only checkout currently supports a single bounded source review. This request needs a checkout on the CLI machine to apply its scan settings.");
   }
@@ -65,7 +64,8 @@ export async function scanRemoteWorkspace(
   if (policies.length && !boundedPolicySchema.safeParse(policies).success) {
     throw new UsageError("This policy set exceeds the limits for one bounded remote review.");
   }
-  const interrupt = trapInterrupts();
+  const triageCancellation = new AbortController();
+  const interrupt = trapInterrupts(undefined, () => triageCancellation.abort());
   const client = await deps.open(options).catch(error => { interrupt.dispose(); throw error; });
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
@@ -94,7 +94,8 @@ export async function scanRemoteWorkspace(
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
-    if (await runRemoteWorkspaceBatches({ target, paths, known, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
+    if (await runRemoteWorkspaceBatches({ target, paths, known, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageSignal: triageCancellation.signal })) return;
+    if (options.triage !== undefined) deps.err("--triage applies to batched scans, so this scan has no triage stage.");
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
     const retries = Number(options.retries ?? DEFAULT_RETRIES);
