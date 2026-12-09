@@ -4260,3 +4260,35 @@ it.each([false, true])("schedules local metadata loading through Pi in a mixed c
     await session.cleanup();
   }
 });
+
+it("keeps the explicit metadata schema when the MCP host registers the same tool", async () => {
+  const name = "mcp__zeroverse__get_capabilities";
+  const callTool = vi.fn(async () => ({ success: true, output: { version: "fixture" } }));
+  const mcpHost = {
+    closeAll: async () => {},
+    callTool,
+    registeredTools: () => [{ name, description: "Read server metadata.", parameters: {} }],
+    toolGateFlags: () => ({ readOnly: true, networkCapable: false }),
+  } as unknown as ExtensionMcpHost;
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "metadata", name, input: { limit: 1 } }], stopReason: "tool_use", durationMs: 1 },
+    endTurn("Metadata reviewed."),
+  ]);
+  const session = createConsoleSession({
+    runtime, role: "review", mcpHost, refineObjective: false,
+    tools: [{ name, description: "Read bounded server metadata.", parameters: { limit: { type: "integer", description: "Result limit" } } }],
+  });
+  try {
+    const result = await session.send("Read local metadata.");
+    expect(runtime.calls[0]?.tools.filter(tool => tool.name === name)).toEqual([
+      expect.objectContaining({
+        description: "Read bounded server metadata.",
+        input_schema: expect.objectContaining({ properties: { limit: expect.objectContaining({ type: "integer" }) } }),
+      }),
+    ]);
+    expect(result.toolCalls.map(call => call.result.success)).toEqual([true]);
+    expect(callTool).toHaveBeenCalledExactlyOnceWith(name, { limit: 1 }, undefined);
+  } finally {
+    await session.cleanup();
+  }
+});

@@ -175,7 +175,8 @@ export function createSessionToolCatalog(options: {
     readOnlyTools = ro;
     const injectedControls = scopedReview && catalog.length > 0 ? DEFERRED_CONTROL_TOOL_NAMES : undefined;
     const base = injectedControls ? baseNativeTools.filter(tool => !injectedControls.some(name => name === tool.name)) : baseNativeTools;
-    nativeTools = [...base, ...extras].filter(tool => webSearchEnabled() || tool.name !== "web_search");
+    // Keep the host-selected schema when a dynamic source advertises the same name.
+    nativeTools = uniqueEnabledTools([...base, ...extras]);
   };
 
   // Refresh whenever a deferred catalog or an injected source is present.
@@ -184,7 +185,16 @@ export function createSessionToolCatalog(options: {
   // `nativeTools` is a `let`: the base (built-in) portion is captured in
   // `baseNativeTools`, and the union of injected tools is refreshed at each turn
   // boundary (see `refreshInjectedTools`). Seed it once so it is never undefined.
-  let nativeTools: NativeToolDef[] = baseNativeTools.filter(tool => webSearchEnabled() || tool.name !== "web_search");
+  function uniqueEnabledTools(definitions: NativeToolDef[]): NativeToolDef[] {
+    const names = new Set<string>();
+    return definitions.filter(tool => {
+      if (names.has(tool.name) || (tool.name === "web_search" && !webSearchEnabled())) return false;
+      names.add(tool.name);
+      return true;
+    });
+  }
+
+  let nativeTools = uniqueEnabledTools(baseNativeTools);
   if (injectableToolsPresent) refreshInjectedTools();
   if (loadedTools?.length) {
     const restoredPacks = corePartition ? packTools.load(loadedTools) : { loaded: [] as string[], unknown: loadedTools };
