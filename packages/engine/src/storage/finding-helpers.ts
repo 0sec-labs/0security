@@ -349,6 +349,8 @@ export interface FindingModelVerification {
   /** Exact Git revision used for a bounded source verdict, when available. */
   sourceHead?: string;
   sourceScope?: "finding-files" | "finding-excerpts" | "repository-source";
+  /** Digest of the explicitly matched operator policy used for this verdict. */
+  policyDigest?: string;
   costUsd?: number;
   verifiedAt: string;
   /** True when `--apply` suppressed the finding on the strength of this verdict. */
@@ -361,13 +363,13 @@ export function parseFindingModelVerification(value: unknown): FindingModelVerif
   if (!parsed) return undefined;
   if (!(MODEL_VERDICTS as readonly string[]).includes(String(parsed.verdict))) return undefined;
   if (typeof parsed.reasoning !== "string" || typeof parsed.verifiedAt !== "string") return undefined;
-  const { confidence, claimMatchesCode, sourceHead, sourceScope, ...rest } = parsed;
+  const { confidence, claimMatchesCode, sourceHead, sourceScope, policyDigest, ...rest } = parsed;
   const okConfidence = confidenceSchema.safeParse(confidence);
   const okClaim = claimMatchesCodeSchema.safeParse(claimMatchesCode);
   return {
     ...rest,
     ...(typeof sourceHead === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceHead)
-      && (sourceScope === "finding-files" || sourceScope === "finding-excerpts" || sourceScope === "repository-source") ? { sourceHead, sourceScope } : {}),
+      && (sourceScope === "finding-files" || sourceScope === "finding-excerpts" || sourceScope === "repository-source") ? { sourceHead, sourceScope, ...(typeof policyDigest === "string" && /^[a-f0-9]{64}$/.test(policyDigest) ? { policyDigest } : {}) } : {}),
     ...(okConfidence.success ? { confidence: okConfidence.data } : {}),
     ...(okClaim.success ? { claimMatchesCode: okClaim.data } : {}),
   } as unknown as FindingModelVerification;

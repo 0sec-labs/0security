@@ -94,7 +94,7 @@ export interface VerifyOptions extends ConsoleTransportOptions {
 
 export interface VerifyItem {
   finding: string; title: string; severity: string; result: "verified" | "failed" | "skipped" | "planned";
-  sourceHead?: string; sourceScope?: FindingModelVerification["sourceScope"];
+  sourceHead?: string; sourceScope?: FindingModelVerification["sourceScope"]; policyDigest?: string;
   verdict?: ModelVerdict; confidence?: ModelVerdictConfidence; claimMatchesCode?: boolean; advisorySeverity?: string; reasoning?: string; duplicateOf?: string; control?: string; threadId?: string; costUsd?: number;
   applied?: boolean; applyRefused?: string; reason?: string; /** Set when the model provider refused this check: nothing was reviewed. */ refusal?: ProviderRefusalRecord; rootCause?: RootCause; variants?: HuntResult;
 }
@@ -483,7 +483,7 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning });
     }
     const pi = await localPi?.({
-      ...(policies.size ? { policies: group.map(candidate => policies.get(candidate.id)!) } : {}),
+      ...(policies.size ? { policies: group.map(candidate => policies.get(candidate.id)!.input) } : {}),
       folder, ...scanModelField(modelOptions, deps.env), provider: modelOptions.provider, reasoning: modelOptions.reasoning, findings: verificationClaims(group), budget: allowance, timeoutMs: Number(options.timeout) * 1000, apply: options.apply, signal: options.signal,
     });
     if (pi) return pi;
@@ -524,7 +524,8 @@ async function runVerifyFlow(ids: string[], options: VerifyOptions, deps: Verify
         else { verdict = "uncertain"; reasoning = `the thread called this a duplicate of a finding that is not in the same batch (${got.duplicateOf ?? "none named"}). ${reasoning}`; }
       }
     }
-    const source = thread.evidence ? { sourceHead: thread.evidence.head,
+    const policyDigest = got && thread.evidence ? policies.get(c.id)?.policyDigest : undefined;
+    const source = thread.evidence ? { sourceHead: thread.evidence.head, ...(policyDigest ? { policyDigest } : {}),
       sourceScope: thread.evidence.applyCurrent ? "repository-source" as const
         : thread.evidence.excerpts?.size ? "finding-excerpts" as const : "finding-files" as const } : {};
     const stored: FindingModelVerification = {

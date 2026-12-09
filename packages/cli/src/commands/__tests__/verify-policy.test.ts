@@ -32,14 +32,20 @@ it.each(["matched", "modified", "missing digest"] as const)("checks retained pol
         }] },
       } });
     } finally { db.close(); }
-    const piVerify = vi.fn(async () => ({ tokens: 0, costUsd: 0, error: "Fixture stops before inference." }));
+    const piVerify = vi.fn(async () => ({
+      tokens: 10, costUsd: 0.01, evidence: { head: "a".repeat(40), lines: new Map([["settings.ts", 1]]) },
+      reply: '```json\n{"id":"retention-finding","verdict":"true-positive","reasoning":"The policy limit is exceeded at settings.ts:1."}\n```',
+    }));
     const open = vi.fn();
     const run = runVerify(["retention-finding"], {
       folder: root, dbPath, policy, budget: "2", perFinding: "0.3", concurrency: "1", batch: "1",
       maxConsecutiveFailures: "3", timeout: "60",
     }, { ...defaultVerifyDeps, err: vi.fn(), metrics: undefined, piVerify, open });
     if (mode === "matched") {
-      await run;
+      const report = await run;
+      const policyDigest = normalizedPolicyDigest(entry);
+      expect(report.items[0]).toMatchObject({ verdict: "true-positive", policyDigest });
+      expect(defaultVerifyDeps.loadCandidates(dbPath)[0]?.verification?.policyDigest).toBe(policyDigest);
       expect(piVerify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         policies: [{ finding: "retention-finding", id: "retention", rule: entry.rule, appliesTo: [] }],
       }));
