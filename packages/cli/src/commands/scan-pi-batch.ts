@@ -33,7 +33,7 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
     || (options.hotspotFollowUp && coverageRounds(options) > 0 && options.skill === "policy-check")
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel
-    || (options.centralGuard && (!options.centralPiAdmission || options.computer || options.engineUrl))) return false;
+    || (options.centralGuard && (!options.centralPiAdmission || ((options.computer || options.engineUrl) && !options.centralPolicyDigest)))) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }

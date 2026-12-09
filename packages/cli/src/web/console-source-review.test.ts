@@ -1,4 +1,5 @@
 import { generateKeyPairSync, sign } from "node:crypto";
+import { enforceCentralPolicy, scopedPolicyDigest } from "../central-policy/enforce.js";
 import { CENTRAL_BUNDLE_FORMAT, centralSignedBytes } from "../central-policy/bundle.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -114,6 +115,31 @@ describe("server-owned bounded source review preflight", () => {
         expect(fetch).not.toHaveBeenCalled();
       }
     } finally { ledger.close(); }
+  });
+
+  it("requires the engine to verify the same scoped policy before attached inference", async () => {
+    const { managed, request, fetch, workspacePath } = fixture({ costCeilingUsd: 0.1 });
+    const host = jobHost();
+    const home = dirname(host.options.dbPath!);
+    host.options.homeDir = home;
+    stubSignedPolicy(home, { budgets: { maxScanUsd: 0.1 } });
+    const policy = await enforceCentralPolicy({
+      command: "scan", scanRoots: [workspacePath], dbPath: host.options.dbPath,
+      detectRepo: async () => undefined, err: () => {},
+      request: () => ({ command: "scan", model: "gpt-6-luna", modelTyped: true, provider: "openai",
+        providerKeyInEnv: false, skill: "scan", budgetUsd: 0.1, budgetTyped: true, timeoutSeconds: 60,
+        timeoutTyped: true, exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false }),
+    }, process.env, { home });
+    const digest = scopedPolicyDigest(policy!);
+    await expect(preflightConsoleSourceReview(managed, { ...request, centralPolicyDigest: digest }, host.options))
+      .resolves.toMatchObject({ model: "gpt-6-luna" });
+    expect(await startConsoleSourceReview(host, managed, { ...request, centralPolicyDigest: "f".repeat(64) }))
+      .toMatchObject({ state: "blocked" });
+    expect(fetch).not.toHaveBeenCalled();
+    vi.stubEnv("ZERO_POLICY_FILE", undefined);
+    await expect(preflightConsoleSourceReview(managed, { ...request, centralPolicyDigest: digest }, host.options))
+      .rejects.toMatchObject({ statusCode: 403 });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("shares one signed policy cap across sessions and releases only metered reservations", async () => {

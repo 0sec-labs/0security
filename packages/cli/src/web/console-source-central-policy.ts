@@ -10,16 +10,20 @@ import { ConsoleGatewayError } from "./console-gateway-types.js";
 
 export async function applyEngineSourcePolicy(input: {
   workspacePath: string; runtime: Pick<ConsoleRuntime, "resolvedModel" | "resolvedProvider" | "exportPrivateWorkerBinding">;
-  command?: "scan" | "fix"; skill: string;
+  command?: "scan" | "fix"; skill: string; expectedPolicyDigest?: string;
   budget: number; timeoutMs: number; options: { dbPath?: string; homeDir?: string };
 }): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"]; scanCapUsd?: number }> {
   const { workspacePath, runtime, command = "scan", skill, budget, timeoutMs, options } = input;
-  if (!centralPolicyRequested(process.env)) return { budget, timeoutMs };
+  const { expectedPolicyDigest } = input;
+  if (!centralPolicyRequested(process.env)) {
+    if (expectedPolicyDigest) throw new ConsoleGatewayError("The engine has no signed central policy to match the client's policy.", 403);
+    return { budget, timeoutMs };
+  }
   try {
     const model = runtime.resolvedModel();
     const provider = runtime.resolvedProvider();
     const enforced = await enforceCentralPolicy({
-      command, scanRoots: [workspacePath], dbPath: options.dbPath,
+      command, scanRoots: [workspacePath], dbPath: options.dbPath, expectedScopedDigest: expectedPolicyDigest,
       detectRepo: async () => repoIdentifier((await promisify(execFile)("git",
         ["-C", workspacePath, ...UNTRUSTED_GIT_BASE_CONFIG, "remote", "get-url", "origin"], { timeout: 5000 })).stdout),
       request: () => ({

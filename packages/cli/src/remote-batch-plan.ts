@@ -4,6 +4,7 @@ import { z } from "zod";
 
 export const ENGINE_RULES_CAPABILITY = "source-review-engine-rules-v1";
 export const engineRulesDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const ATTACHED_POLICY_MATCH_CAPABILITY = "source-review-central-policy-match-v1";
 export const ATTACHED_BATCH_BUDGET_CAPABILITY = "source-review-shared-batch-budget-v1";
 export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
@@ -51,6 +52,7 @@ export const remoteBatchPlan = z.discriminatedUnion("mode", [
 export const remoteBatchTriageInput = z.object({
   selection: remoteBatchPlanInput,
   attachedBatchId: attachedBatchId.optional(),
+  centralPolicyDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   head: revision,
   base: revision.optional(),
   model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/).optional(),

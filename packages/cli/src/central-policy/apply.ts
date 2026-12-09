@@ -7,7 +7,7 @@ import type { FixOptions } from "../commands/fix.js";
 import { repoIdentifier } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { isProviderConfigured } from "../state/provider-status.js";
-import { enforceCentralPolicy, type EnforceDeps, type Enforced } from "./enforce.js";
+import { enforceCentralPolicy, scopedPolicyDigest, type EnforceDeps, type Enforced } from "./enforce.js";
 import { mergeFixPolicy } from "./fix-policy.js";
 import { applyPrecedence, type Decision, type Effective, type RunRequest } from "./precedence.js";
 import { SEVERITIES, type Severity } from "./schema.js";
@@ -74,7 +74,7 @@ export async function applyCentralPolicyToScan(target: string | undefined, optio
     const decision = applyPrecedence(rules, request);
     return !decision.blocked && (decision.effective.model === undefined || decision.effective.model === model);
   };
-  return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission,
+  return { ...withEffective(options, enforced.outcome.effective), centralGuard: guard, centralPiAdmission, centralPolicyDigest: scopedPolicyDigest(enforced),
     ...(rules.keySources?.storedCredentials === false ? { centralEnvironmentCredentialsOnly: true } : {}),
   };
 }

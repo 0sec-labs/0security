@@ -212,6 +212,7 @@ export interface ScanOptions extends ConsoleTransportOptions, TriageOptions {
   tiers?: string; failOnSkip?: boolean; known?: string[]; onlyNew?: boolean;
   retries?: string; batchCeiling?: string; batchTimeout?: string; coverageRounds?: string; hotspotFollowUp?: boolean; centralGuard?: (options: ScanOptions) => ScanOptions;
   centralEnvironmentCredentialsOnly?: true;
+  centralPolicyDigest?: string;
   centralPiAdmission?: (options: ScanOptions, provider: string, model: string) => boolean;
   /** The option names the person typed (budget, batches, skill). Tier settings never override these. When unset, an option that differs from its default counts as typed. */
   explicit?: string[];

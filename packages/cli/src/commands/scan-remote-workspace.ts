@@ -1,7 +1,7 @@
 import { loadSuppressions } from "../committed-suppressions-load.js";
 import { UNBATCHED_TRIAGE_NOTICE } from "../scan-triage-stage.js";
 import { DEFAULT_RETRIES } from "../scan-batches.js";
-import { ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
+import { ATTACHED_POLICY_MATCH_CAPABILITY, ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
 import { checkRulesScanners } from "../scan-rules.js";
 import { existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
@@ -39,7 +39,7 @@ function assertSupported(options: ScanOptions): void {
   const settings = loadSettings();
   if (options.prepassTimeout !== undefined || Number(options.passes) !== 1 || !(["scan", "review"].includes(options.skill) || (options.skill === "pr-diff-review" && options.diff)
         || (options.skill === "policy-check" && (options.policy?.length || options.orgPolicy?.length)))
-      || options.centralGuard || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
+      || (options.centralGuard && !options.centralPolicyDigest) || options.tiers || loadTierMap(undefined, homeStateDir()) || settings.findingsContext
       || options.repoScope || options.suppressionsRef
       || options.businessContext || options.repository
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
@@ -84,6 +84,9 @@ export async function scanRemoteWorkspace(
   const timeout = scanTimeout({ timeout: options.timeout, batches: 1 });
   const deadline = Date.now() + timeout.seconds * 1000;
   try {
+    if (options.centralPolicyDigest && !await client.supportsCapability?.(ATTACHED_POLICY_MATCH_CAPABILITY)) {
+      throw new UsageError("The selected engine cannot confirm the CLI's signed central policy.");
+    }
     const diff = options.diff ? { ref: options.diff, pr: options.skill === "pr-diff-review" } : undefined;
     if (!await client.supportsCapability?.(remoteWorkspaceCapability({ diff, paths }))) throw new UsageError("The selected engine lacks remote-only Pi workspace support.");
     const repositoryContext = options.repoContext ? (options.overview === false ? "threat-model" : "with-overview") : undefined;
@@ -137,7 +140,7 @@ export async function scanRemoteWorkspace(
     if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
     const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
-      retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
+      centralPolicyDigest: options.centralPolicyDigest, retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
       ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
       ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
     });

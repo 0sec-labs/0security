@@ -201,7 +201,7 @@ export async function runRemoteWorkspaceBatches(input: {
           accounting.reportedCalls = null;
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
             "POST", `${triageRoute}/source-review/batch-triage`,
-            { selection, head: plan.head, base: plan.base, ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
+            { selection, head: plan.head, base: plan.base, ...(options.centralPolicyDigest ? { centralPolicyDigest: options.centralPolicyDigest } : {}), ...(sharedBatchBudget ? { attachedBatchId: scan.id } : {}), ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
               skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
                   ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },

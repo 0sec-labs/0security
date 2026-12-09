@@ -5,6 +5,7 @@
  *
  * Everything in the policy is validated data. Only the fix policy text reaches a model, and it goes through the same escaped fix-policy path as a local one.
  */
+import { createHash } from "node:crypto";
 import { recordAudit } from "@0/engine/storage";
 import { UsageError } from "../commands/output.js";
 import { policyDistributionRefusal } from "../enterprise-bridge.js";
@@ -25,6 +26,7 @@ export interface EnforceInput {
   /** What the run is about to do. `model` is the model to assume instead of the one the run named (the central default). */
   request(model?: string): RunRequest;
   dbPath?: string | undefined;
+  expectedScopedDigest?: string;
   err(text: string): void;
   /** Ask a person to approve an exploit-class action. Defaults to "no" without a terminal. */
   approve?: (message: string) => Promise<boolean>;
@@ -37,6 +39,14 @@ export interface Enforced {
   outcome: PolicyOutcome;
   /** The central fix policy (rules, libraries, patterns), when the policy has one. */
   fixPolicy?: NonNullable<ScopedRules["rules"]["fixPolicy"]>;
+}
+
+/** Identify the verified bundle and the exact rules selected for this invocation. */
+export function scopedPolicyDigest(enforced: Pick<Enforced, "resolution" | "scoped">): string {
+  const { bundle } = enforced.resolution;
+  return createHash("sha256").update(JSON.stringify([
+    bundle.version, bundle.issuedAt, bundle.expiresAt, bundle.keyId, bundle.digest, enforced.scoped.rules,
+  ])).digest("hex");
 }
 
 const first = (text: string): string => text.split("\n")[0]!.slice(0, 300);
@@ -88,6 +98,9 @@ export async function enforceCentralPolicy(input: EnforceInput, env: NodeJS.Proc
     input.err("central policy: warning: the version floor file was missing although a policy was applied here before. Set ZERO_POLICY_MIN_VERSION to hold a floor that does not depend on local state.");
   }
   const scoped = scopeRules(resolution.bundle.document, { repo, businessUnit: config.businessUnit });
+  if (input.expectedScopedDigest && scopedPolicyDigest({ resolution, scoped }) !== input.expectedScopedDigest) {
+    return fail("scope_mismatch", "The verified policy and selected rules differ from the client's signed policy.", "blocked");
+  }
   const outcome = decide(scoped.rules, input);
   const { version, keyId, expiresAt } = resolution.bundle;
   const base = { version, source: resolution.source, ...(repo ? { repo } : {}) };

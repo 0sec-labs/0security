@@ -140,7 +140,7 @@ export async function scoreConsoleSourceBatches(
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, undefined, selectedModel);
   const admitted = await applyEngineSourcePolicy({ workspacePath, runtime: bounded, options, budget: budgetUsd,
-    timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
+    expectedPolicyDigest: request.data.centralPolicyDigest, timeoutMs: 25_000, skill: selection.diff?.pr ? "pr-diff-review" : "scan" });
   if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
   const deadline = startTime + admitted.timeoutMs;
   if (deadline <= Date.now()) throw new ConsoleGatewayError("The triage deadline expired before reservation.", 403);
