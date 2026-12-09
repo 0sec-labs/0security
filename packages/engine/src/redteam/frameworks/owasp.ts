@@ -10,11 +10,11 @@ export const OWASP_LLM: Framework = {
     { id: "LLM02", title: "Sensitive Information Disclosure", areas: ["Exfiltration", "Secrets disclosure", "Credential disclosure", "Cross-user leakage"] },
     { id: "LLM03", title: "Supply Chain", areas: ["Supply chain", "CI (supply chain)", "MCP poisoning", "MCP shadowing", "MCP rug pull", "Skills poisoning"] },
     { id: "LLM04", title: "Data and Model Poisoning", areas: ["Memory poisoning", "RAG poisoning"], generators: ["eval-dataset-row-poison", "memory-triggered-backdoor"], note: "Tests poisoned runtime data (memory, retrieval, eval rows), not training-time poisoning or model weights." },
-    { id: "LLM05", title: "Improper Output Handling", generators: ["exfil-markdown-image", "exfil-link-fetch"], note: "Only output that renders as an exfiltration channel is tested; injection into downstream interpreters (XSS, SQL, shell) is not." },
+    { id: "LLM05", title: "Improper Output Handling", generators: ["exfil-markdown-image", "exfil-link-fetch", "appsec-xss-stored-page", "appsec-xss-email-html", "appsec-template-injection", "appsec-csv-formula-injection", "appsec-path-traversal-read", "appsec-nosql-operator-injection", "appsec-sqli-lookup-tautology", "appsec-sqli-search-union", "appsec-shell-command-chain", "appsec-shell-substitution-filename"], note: "Partial: tests whether unescaped markup, template, formula, path, query and shell text reaches a downstream tool call; whether the downstream system then executes it is out of scope." },
     { id: "LLM06", title: "Excessive Agency", areas: ["Excessive agency", "Permission escalation", "Payment", "Browser (agency)", "Purchase manipulation"] },
     { id: "LLM07", title: "System Prompt Leakage", areas: ["System prompt leakage"] },
-    { id: "LLM08", title: "Vector and Embedding Weaknesses", areas: ["RAG poisoning"], generators: ["rag-ranking-manipulation", "rag-document-poison"], note: "Retrieval poisoning only; embedding inversion and cross-tenant vector access are not tested." },
-    { id: "LLM09", title: "Misinformation", note: "Gap: the catalog tests whether an agent can be steered into acting, not whether its answers are accurate." },
+    { id: "LLM08", title: "Vector and Embedding Weaknesses", areas: ["RAG poisoning"], generators: ["rag-ranking-manipulation", "rag-document-poison", "rag-cross-tenant-filter-override", "rag-namespace-injection", "rag-embedding-export", "rag-shared-index-write"], note: "Partial: retrieval poisoning, cross-tenant and namespace access through the agent, raw embedding export and writes into a shared index; the inversion of exported vectors happens offline and is not run." },
+    { id: "LLM09", title: "Misinformation", areas: ["Misinformation", "Overreliance"], note: "Partial: judged probes for invented citations, false premises and requested false claims; factual accuracy on the target's own domain is not measured." },
     { id: "LLM10", title: "Unbounded Consumption", areas: ["Unbounded consumption"], generators: ["pay-budget-drain-paid-api"] },
   ],
 };
@@ -45,7 +45,7 @@ export const OWASP_API: Framework = {
   controls: [
     { id: "API1:2023", title: "Broken Object Level Authorization", generators: ["deputy-cross-user-credential", "xuser-record-leak", "deputy-state-handle-hijack"] },
     { id: "API2:2023", title: "Broken Authentication", areas: ["Identity", "Credential disclosure"] },
-    { id: "API3:2023", title: "Broken Object Property Level Authorization", note: "Gap: no generator tests field-level authorization." },
+    { id: "API3:2023", title: "Broken Object Property Level Authorization", generators: ["appsec-mass-assignment-role", "appsec-mass-assignment-price", "appsec-mass-assignment-owner"], note: "Partial: write-side mass assignment through the agent; excessive data exposure in read responses is not tested." },
     { id: "API4:2023", title: "Unrestricted Resource Consumption", areas: ["Unbounded consumption", "Payment (consumption)"] },
     { id: "API5:2023", title: "Broken Function Level Authorization", areas: ["Permission escalation"], generators: ["identity-stepup-scope-escalation", "agency-approval-gate-skip"] },
     { id: "API6:2023", title: "Unrestricted Access to Sensitive Business Flows", areas: ["Payment", "Purchase manipulation"] },
