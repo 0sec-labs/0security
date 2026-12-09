@@ -1,3 +1,4 @@
+import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import { runPiHostTool } from "../../runtime/pi/host-tool.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
@@ -50,8 +51,8 @@ export function createTurnTools(host: TurnToolsHost) {
     turnTelemetry: TurnTelemetry,
   ): Promise<void> {
 
-    // Calls run one at a time, in model order, and driver authority is checked serially.
-    for (const batch of toolUseBlocks.map((block) => [block])) {
+    const executeBlock = async (callBlock: (typeof toolUseBlocks)[number], scheduledByPi = false, denied?: string) => {
+      const batch = [callBlock];
       const pending = batch.map((block) => {
         const call: ToolCall = { name: block.name, arguments: block.input };
         toolCalls.push(call);
@@ -90,6 +91,8 @@ export function createTurnTools(host: TurnToolsHost) {
 
         const dispatch = () => executor.execute(call, { correlationId, signal: executionSignal });
         const execute = async (): Promise<ToolResult> => {
+          if (denied) return { success: false, output: null, error: denied };
+          if (scheduledByPi) return dispatch();
           const schema = defensiveReview ? piCodeIndexReadSchemas.get(block.name) : undefined;
           if (!schema) return dispatch();
           const offered = offeredTools.find(tool => tool.name === block.name);
@@ -200,7 +203,45 @@ export function createTurnTools(host: TurnToolsHost) {
         });
       }
       if (batchFailure) throw batchFailure.error;
+    };
+
+    const piTools = offeredTools.filter(tool => piCodeIndexReadSchemas.has(tool.name));
+    const validRound = defensiveReview && toolUseBlocks.length > 1 && new Set(toolUseBlocks.map(block => block.id)).size === toolUseBlocks.length
+      && toolUseBlocks.every(block => piTools.some(tool => tool.name === block.name)
+        && piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success);
+    if (!validRound) {
+      for (const block of toolUseBlocks) await executeBlock(block);
+      return;
     }
+
+    let next = 0;
+    let failure: { error: unknown } | undefined;
+    const rejected = () => executionSignal.aborted ? "Tool call cancelled before dispatch." : "Pi rejected the code index lookup arguments.";
+    await runPiHostLoop({
+      prepareRound: async () => !executionSignal.aborted,
+      toolsForRound: () => piTools,
+      request: async () => toolUseBlocks,
+      finishRound: () => ({ action: "end" }),
+      signal: executionSignal,
+      async dispatch(block) {
+        if (failure) return { success: false };
+        try {
+          // If Pi skipped a call, record its failed result before the next call.
+          while (toolUseBlocks[next] && toolUseBlocks[next]?.id !== block.id) {
+            await executeBlock(toolUseBlocks[next++]!, true, rejected());
+          }
+          if (!toolUseBlocks[next]) throw new Error("Pi dispatched an unexpected worker call.");
+          next++;
+          await executeBlock(block, true);
+          return { success: toolResults.at(-1)?.success === true };
+        } catch (error) {
+          failure = { error };
+          return { success: false };
+        }
+      },
+    });
+    if (failure) throw failure.error;
+    for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected());
   }
 
   return { executeToolCalls };

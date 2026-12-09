@@ -1637,6 +1637,48 @@ describe("toolFailureText", () => {
   });
 });
 
+it.each([false, true])("schedules ordered defensive worker calls as one Pi round (cancelled=%s)", async cancelled => {
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const singleTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-round-")));
+  writeFileSync(join(folder, "retention.ts"), [
+    "export function getRetention() { return 30; }",
+    "export function configuredRetention() { return getRetention(); }",
+    'app.get("/retention", configuredRetention);',
+  ].join("\n"));
+  const controller = new AbortController();
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
+      { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-round", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
+      runtime, db: null, signal: controller.signal,
+      onToolUpdate: (_turn, _calls, results) => { if (cancelled && results.length === 1) controller.abort(); },
+    });
+    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(singleTool).not.toHaveBeenCalled();
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({ tool_use_id: "callers", is_error: false, content: expect.stringContaining("configuredRetention") }),
+      expect.objectContaining({ tool_use_id: "routes", is_error: cancelled,
+        content: expect.stringContaining(cancelled ? "cancelled" : "/retention") }),
+    ]);
+    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : 25, outputTokens: cancelled ? 5 : 7 });
+  } finally {
+    hostLoop.mockRestore();
+    singleTool.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it("dispatches native defensive worker lookups through Pi without widening the offered tools", async () => {
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
