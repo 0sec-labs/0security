@@ -1778,7 +1778,10 @@ describe("bounded committed-source scan", () => {
     }
   });
 
-  it.each([false, true])("settles a lost attached receipt only from the original engine and paths (partial=%s)", async partial => {
+  it.each(["complete", "partial", "provider failure"] as const)("settles a lost attached receipt only from the original engine and paths (%s)", async mode => {
+    const partial = mode === "partial";
+    const providerFailure = mode === "provider failure";
+    const opened = providerFailure ? 0 : 1;
     const { dir, head, dbPath } = committed(partial ? 2 : 0);
     const paths = partial ? ["route-0.js", "route-1.js"] : ["app.js"];
     const files = paths.length;
@@ -1808,7 +1811,8 @@ describe("bounded committed-source scan", () => {
       }
       if (method === "GET" && path === "/api/console/saved/remote-batch/source-review/status") {
         return { sourceReview: { version: 1, state: "complete", sessionId: "remote-batch", head, pathsDigest: sourceReviewPathsDigest(returnedPaths),
-          files, opened: 1, reportId, cancelled: false, timedOut: false, budgetExhausted: false,
+          files, opened, reportId, cancelled: false, timedOut: false, budgetExhausted: false,
+          ...(providerFailure ? { failure: { cause: "provider_server", transient: true, message: "Service unavailable at /Users/operator/private/file.ts" } } : {}),
           usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
       }
       throw new Error(`Unexpected request: ${method} ${path}`);
@@ -1817,9 +1821,9 @@ describe("bounded committed-source scan", () => {
       expect(id).toBe(reportId);
       expect(signal).toBeInstanceOf(AbortSignal);
       expect(signal?.aborted).toBe(false);
-      return { ...storedReport([storedFinding]), scanStatus: partial ? "failed" : "complete",
+      return { ...storedReport([storedFinding]), scanStatus: mode !== "complete" ? "failed" : "complete",
         startedAt: new Date(0).toISOString(), completedAt: new Date(1).toISOString(),
-        sourceReview: { runner: "pi", head, files, reviewed: 1 },
+        sourceReview: { runner: "pi", head, files, reviewed: opened },
         ...(partial ? { fileCoverage: { inScope: files, opened: 1, unopened: ["route-1.js"], unopenedCount: 1, rounds: { allowed: 2, used: 1 } } } : {}) } as never;
     });
     const config = { computer: "attached", dbPath, batchSize: "2", prepass: "off", budget: "0.2" };
@@ -1840,7 +1844,7 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, resume, f.deps);
     expect(f.deps.loadReport).not.toHaveBeenCalled();
     returnedPaths = paths;
-    if (partial) {
+    if (mode !== "complete") {
       const { recoverAttachedBatchReceipts } = await import("../scan-pi-batch-recovery.js");
       const recoveryLedger = new CoverageLedger(dbPath);
       try {
@@ -1850,6 +1854,12 @@ describe("bounded committed-source scan", () => {
         expect(recoveryLedger.activeLeases(scanId)).toHaveLength(0);
         expect(recoveryLedger.getScan(scanId)?.spentUsd).toBe(0.02);
         expect(recoveryLedger.units(scanId, "reviewed")).toHaveLength(0);
+        if (providerFailure) {
+          expect(recoveryLedger.units(scanId, "pending")[0]?.reason).toBe("provider_server");
+          expect(recoveryLedger.unitResults(scanId)).toEqual(expect.arrayContaining([expect.objectContaining({
+            failureCause: "provider_server", error: "Service unavailable at [path]/file.ts",
+          })]));
+        }
         expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(1);
       } finally { recoveryLedger.close(); }
       return;

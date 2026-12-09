@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { PinnedSourceReceipt } from "@0/engine/storage";
 import { pendingBatches, moduleShardOf, ownersOfFile, type BatchedSetup } from "../scan-batched.js";
+import { providerRetryFailure, scrubFailureText, shorten } from "../scan-failure.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
 import type { PassContext } from "./scan.js";
 import { sourceReviewPathsDigest, verifiedSourceFileCoverage } from "../source-review-selection.js";
@@ -11,6 +12,7 @@ const retainedStatus = z.object({ sourceReview: z.object({
   version: z.literal(1), state: z.literal("complete"), sessionId: z.string(), head: z.string(), base: z.string().optional(),
   pathsDigest: z.string(), files: tokens, opened: tokens, reportId: z.uuid(),
   cancelled: z.boolean(), timedOut: z.boolean(), budgetExhausted: z.boolean(),
+  error: z.string().optional(), failure: providerRetryFailure.optional().catch(undefined),
   usage: z.object({ inputTokens: tokens.optional(), outputTokens: tokens.optional(), costUsd: z.number().finite().nonnegative() }),
 }) });
 
@@ -61,14 +63,18 @@ export async function recoverAttachedBatchReceipts(
       const findings = reviewed ? report.findings : [];
       const costUsd = status.usage.costUsd;
       const runId = lease.pinnedRunId!;
-      const failureCause = status.cancelled ? "cancelled" : status.timedOut ? "timeout" : status.budgetExhausted ? "budget" : "incomplete";
+      const failure = !reviewed && !status.cancelled && !status.timedOut && !status.budgetExhausted && status.opened === 0
+        && costUsd > 0 && (status.usage.inputTokens ?? 0) > 0 && status.usage.outputTokens !== undefined && status.failure
+        ? { ...status.failure, message: scrubFailureText(status.failure.message) } : undefined;
+      const error = !reviewed && status.error ? shorten(scrubFailureText(status.error), 240) : undefined;
+      const failureCause = status.cancelled ? "cancelled" : status.timedOut ? "timeout" : status.budgetExhausted ? "budget" : failure?.cause ?? "incomplete";
       const receipt: PinnedSourceReceipt = {
         runId, leaseId: lease.leaseId, scanId: scan.id, batch: lease.batch, gitHead: scan.gitHead, unitIds: [...lease.unitIds], costUsd, reviewed,
         ...(!reviewed ? { failureCause } : {}),
         unitResults: unitResultRows({ scanId: scan.id, units: batch.units, startedAt: report.startedAt, finishedAt: report.completedAt,
           record: unitRecord(binding.model, ctx.options, ctx.resolved.roots),
           outcome: { reviewed, threadId: runId, costUsd, budgetExhausted: status.budgetExhausted,
-            timedOut: status.timedOut, evidence: unitEvidence({ stored: { findings }, done: { usage: status.usage } }) },
+            timedOut: status.timedOut, ...(failure ? { failure } : {}), ...(error ? { error } : {}), evidence: unitEvidence({ stored: { findings }, done: { usage: status.usage } }) },
         }),
       };
       if (settlePinnedBatchReport(ledger, ctx.options.dbPath, { ...report, findings }, receipt, scan.folder) !== "pending") recovered++;
