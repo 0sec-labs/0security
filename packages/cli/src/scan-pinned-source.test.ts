@@ -45,6 +45,22 @@ describe("pinScanSource", () => {
     expect(await pinScanSource(folder, ["app.ts"], undefined, opts)).toBeUndefined();
   });
 
+  it.each(["staged", "unstaged", "untracked"])("admits a clean explicit selection beside unrelated %s changes", async mode => {
+    const { folder, write, commit, git } = repo();
+    const content = "export const retentionDays = 30;";
+    write("retention.ts", content);
+    write("storage.ts", "export const storageDays = 30;");
+    const head = commit();
+    write(mode === "untracked" ? "draft.ts" : "storage.ts", "export const storageDays = 45;");
+    if (mode === "staged") git("add", "storage.ts");
+    const opts = { allowUnrelatedChanges: true };
+    expect(await pinScanSource(folder, ["retention.ts"], undefined, opts))
+      .toEqual({ head, files: [{ path: "retention.ts", content }] });
+    expect(await pinScanSource(folder, ["retention.ts"])).toBeUndefined();
+    write("retention.ts", "export const retentionDays = 60;");
+    expect(await pinScanSource(folder, ["retention.ts"], undefined, opts)).toBeUndefined();
+  });
+
   it.each(["--assume-unchanged", "--skip-worktree"])("rejects a selected file hidden from Git status by %s", async flag => {
     const { folder, write, commit, git } = repo();
     write("app.ts", "export const enabled = true;");

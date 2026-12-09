@@ -34,7 +34,7 @@ interface PiSourceReview {
 export async function tryPiSourceReview(input: {
   options: ScanOptions; deps: Pick<ScanDeps, "runPiSourceScan" | "now">; resolved: ResolvedTarget;
   model?: string; budget: number; startedAt: string; extras: Partial<ScanOutcome>;
-  scope?: string[]; steering: Steering; eligible: boolean; workbenchEligible?: boolean; runPrePass: () => Promise<PrePassLeads | undefined>;
+  scope?: string[]; steering: Steering; eligible: boolean; allowUnrelatedChanges?: boolean; workbenchEligible?: boolean; runPrePass: () => Promise<PrePassLeads | undefined>;
 }): Promise<PiSourceReview> {
   const { options, deps, resolved, model, budget, startedAt, extras, scope, steering } = input;
   const prReview = options.skill === "pr-diff-review";
@@ -48,10 +48,12 @@ export async function tryPiSourceReview(input: {
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
+  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !!options.onlyFiles && !options.diff && options.prepass === "off";
+  if (input.allowUnrelatedChanges && !allowUnrelatedChanges) return {};
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
   if (options.onlyFiles && scope?.length !== files.length) return {};
-  const source = (input.eligible ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope }) : undefined)
+  const source = (input.eligible ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope, allowUnrelatedChanges }) : undefined)
     ?? (input.workbenchEligible ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined);
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;

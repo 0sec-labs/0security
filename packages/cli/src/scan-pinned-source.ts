@@ -91,7 +91,7 @@ export async function readPinnedCommitText(
 }
 
 /** Capture exclusive, bounded committed input. Never invoke checkout filters for blob reads. */
-export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[] } = {}): Promise<PinnedScanSource | undefined> {
+export async function pinScanSource(folder: string, paths: readonly string[], diff?: string, options: { ignoredWorktreePaths?: readonly string[]; changedPaths?: readonly string[]; allowUnrelatedChanges?: boolean } = {}): Promise<PinnedScanSource | undefined> {
   const wanted = new Set(paths);
   const ignored = new Set(options.ignoredWorktreePaths);
   if (paths.some(path => ignored.has(path)) || !wanted.size || wanted.size > MAX_PINNED_SOURCE_FILES || wanted.size !== paths.length
@@ -101,8 +101,13 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
     const clean = async () => {
       const index = decode(await run("ls-files", "-v", "-z", "--", ...paths)).split("\0").filter(Boolean);
       if (index.length !== wanted.size || index.some(entry => !entry.startsWith("H ") || !wanted.has(entry.slice(2)))) return false;
-      return (await worktreeStatus(run)).split("\0")
-        .every(entry => entry === "" || ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(entry.slice(3))));
+      return (await worktreeStatus(run)).split("\0").every(entry => {
+        if (!entry) return true;
+        const path = entry.slice(3);
+        if ((entry.startsWith("?? ") || entry.startsWith(" M ")) && ignored.has(path)) return true;
+        return options.allowUnrelatedChanges === true && diff === undefined && entry[2] === " " && path.length > 0
+          && paths.every(selected => selected !== path && !selected.startsWith(`${path}/`) && !path.startsWith(`${selected}/`));
+      });
     };
     if (decode(await run("rev-parse", "--show-prefix")).trim() || !await clean()) return;
     const head = await resolve("HEAD");

@@ -146,6 +146,32 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])("uses the pinned route only when worktree changes are outside the selected files (%s)", async unrelated => {
+    const { dir, head, dbPath } = committed(1);
+    const dirtyPath = unrelated ? "route-0.js" : "app.js";
+    writeFileSync(join(dir, dirtyPath), "export const retentionDays = 60;\n");
+    const selected = join(folder(), "selection.txt");
+    writeFileSync(selected, "app.js\n");
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set([` M ${dirtyPath}`]);
+    f.deps.runPiSourceScan = vi.fn(async ({ beforeDispatch }) => {
+      expect(beforeDispatch?.(0.02)).toBe(true);
+      return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
+    });
+    await runScan(dir, options({ dbPath, onlyFiles: selected, prepass: "off", allowPartial: true }), f.deps);
+    if (unrelated) {
+      expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
+        source: { head, files: [{ path: "app.js", content: "export const authRequired = false;\n" }] },
+      }));
+      expect(f.client.request).not.toHaveBeenCalled();
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({ sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } });
+    } else {
+      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+      expect(f.client.request).toHaveBeenCalled();
+    }
+    expect(readFileSync(join(dir, dirtyPath), "utf8")).toBe("export const retentionDays = 60;\n");
+  });
+
   it.each(["recovered", "unmetered", "disabled"])("runs pinned PR coverage follow-ups only for the missed files (%s)", async mode => {
     const { dir, head, base, dbPath } = committed(1);
     const f = fakes(finishedSnapshot());
