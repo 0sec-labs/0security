@@ -216,6 +216,9 @@ describe("CliNativeRuntime — claude subscription mode", () => {
     expect(args).toContain("-p");
     expect(args).toContain("--output-format");
     expect(args).toContain("stream-json");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args[args.indexOf("--mcp-config") + 1]).toBe('{"mcpServers":{}}');
+    expect(args[args.indexOf("--tools") + 1]).toBe("");
     // Turn 1 must NOT have --resume
     expect(args).not.toContain("--resume");
     // Turn 1 SHOULD pass the system prompt

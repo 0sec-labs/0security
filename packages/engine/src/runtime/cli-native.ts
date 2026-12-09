@@ -207,7 +207,8 @@ export class CliNativeRuntime implements NativeRuntime {
       };
     }
 
-    const args: string[] = ["-p", promptText, "--verbose", "--output-format", "stream-json"];
+    const args: string[] = ["-p", promptText, "--verbose", "--output-format", "stream-json",
+      "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "default"];
     if (this.config.model) args.push("--model", this.config.model);
     if (this.sessionId && !isolated) {
       args.push("--resume", this.sessionId);
