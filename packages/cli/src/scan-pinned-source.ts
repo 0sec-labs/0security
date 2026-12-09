@@ -7,7 +7,7 @@ import { untrustedGitConfig } from "@0/engine";
 
 const exec = promisify(execFile);
 export const MAX_PINNED_SOURCE_FILES = 40;
-const MAX_BYTES = 64 * 1024;
+export const MAX_PINNED_SOURCE_BYTES = 64 * 1024;
 const WORKTREE_BATCH_CAPTURE = { files: 512, bytes: 4 * 1024 * 1024 };
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
@@ -82,6 +82,28 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string, optio
   } catch { return undefined; }
 }
 
+/** Read sizes, without returning file contents, for the selected regular blobs at a pinned commit. */
+export async function pinnedCommitFileSizes(folder: string, commit: string, paths: ReadonlySet<string>): Promise<ReadonlyMap<string, number>> {
+  if (!SHA.test(commit)) throw new Error("Expected a pinned commit.");
+  const { run } = pinnedGit(folder);
+  const result = new Map<string, number>();
+  const selected = [...paths];
+  const groupSize = 100;
+  for (let offset = 0; offset < selected.length; offset += groupSize) {
+    for (const entry of decode(await run("ls-tree", "-r", "-l", "-z", commit, "--", ...selected.slice(offset, offset + groupSize))).split("\0")) {
+      const delimiter = entry.indexOf("\t");
+      if (delimiter === -1) continue;
+      const path = entry.slice(delimiter + 1);
+      if (!paths.has(path)) continue;
+      const [mode, type, , size] = entry.slice(0, delimiter).trim().split(/ +/);
+      if ((mode === "100644" || mode === "100755") && type === "blob" && size && /^\d+$/.test(size)) {
+        result.set(path, Number(size));
+      }
+    }
+  }
+  return result;
+}
+
 /** Read optional text from the supplied commit, never using the worktree or following Git symlinks. */
 export async function readPinnedCommitText(
   folder: string, commit: string, paths: readonly string[], maxTotalBytes = Infinity,
@@ -149,7 +171,7 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
       if ((mode !== "100644" && mode !== "100755") || type !== "blob" || !object || !SHA.test(object) || !size || !/^\d+$/.test(size)) return;
       inventory.set(path, { object, size: Number(size) });
     }
-    if (inventory.size !== wanted.size || [...inventory.values()].reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) return;
+    if (inventory.size !== wanted.size || [...inventory.values()].reduce((sum, file) => sum + file.size, 0) > MAX_PINNED_SOURCE_BYTES) return;
     const files = [];
     for (const path of [...wanted].sort()) {
       const { object, size } = inventory.get(path)!;
@@ -166,12 +188,12 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
 
 export function fitsPinnedInferenceSource(files: PinnedScanSource["files"]): boolean {
   return files.length > 0 && files.length <= MAX_PINNED_SOURCE_FILES
-    && files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) <= MAX_BYTES;
+    && files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) <= MAX_PINNED_SOURCE_BYTES;
 }
 
 /** Capture selected worktree bytes without writing to Git or reading through symlinks. */
 export async function pinWorktreeSource(folder: string, paths: readonly string[], mode: "single" | "batch" = "single"): Promise<PinnedScanSource | undefined> {
-  const limits = mode === "batch" ? WORKTREE_BATCH_CAPTURE : { files: MAX_PINNED_SOURCE_FILES, bytes: MAX_BYTES };
+  const limits = mode === "batch" ? WORKTREE_BATCH_CAPTURE : { files: MAX_PINNED_SOURCE_FILES, bytes: MAX_PINNED_SOURCE_BYTES };
   if (!paths.length || paths.length > limits.files || new Set(paths).size !== paths.length
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
@@ -188,7 +210,7 @@ export async function pinWorktreeSource(folder: string, paths: readonly string[]
         const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
           const before = fstatSync(fd, { bigint: true });
-          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, MAX_BYTES))) throw new Error("Selected source is outside the snapshot limits.");
+          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, MAX_PINNED_SOURCE_BYTES))) throw new Error("Selected source is outside the snapshot limits.");
           const bytes = Buffer.alloc(Number(before.size) + 1);
           let length = 0;
           while (length < bytes.length) {

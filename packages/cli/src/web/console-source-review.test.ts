@@ -337,6 +337,22 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("splits engine-only auto plans when committed files exceed one Pi request", async () => {
+    const { managed, fetch, workspacePath, git } = fixture();
+    const paths = ["large-a.ts", "large-b.ts"];
+    for (const path of paths) {
+      writeFileSync(join(workspacePath, path), `export const payload = "${"a".repeat(36 * 1024)}";\n`);
+    }
+    git("add", ".");
+    git("commit", "-m", "large sources for remote batch plan");
+    const plan = await planConsoleSourceBatches(managed, { version: 1, mode: "auto", batchSize: 10, files: paths }, {
+      sourceReviewWorkspace: workspacePath,
+    });
+    if (plan.mode !== "batched") throw new Error("Expected a batch plan");
+    expect(plan.batches.map(batch => batch.units.flatMap(unit => unit.files ?? [unit.path]))).toEqual(paths.map(path => [path]));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("plans a pinned PR across batches and admits only files in that diff", async () => {
     const { managed, fetch, workspacePath, git, head: base } = fixture();
     writeFileSync(join(workspacePath, "route-a.ts"), "app.get('/a', () => 'a');\n");
