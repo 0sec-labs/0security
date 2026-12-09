@@ -91,23 +91,26 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   const policies = ctx.steering.policies.length ? boundedPolicySchema.safeParse(ctx.steering.policies).data : undefined;
   if (ctx.steering.policies.length && !policies) return;
   const localScanner = Boolean(ctx.options.scanner?.length || ctx.options.rules?.length);
+  const pr = ctx.options.skill === "pr-diff-review";
+  const allowUnrelatedChanges = pr && Boolean(ctx.options.computer || ctx.options.engineUrl);
+  const pinSelection = (paths: readonly string[]) => pinScanSource(ctx.resolved.folder, paths, pr ? ctx.options.diff : undefined,
+    { changedPaths: ctx.scope, allowUnrelatedChanges });
   const pinnedPrepass = Boolean(!localScanner && prepass?.leads.length);
   if (localScanner) {
     if (!prepass && ctx.options.prepass !== "off") return;
     const paths = ctx.options.diff || ctx.options.onlyFiles ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder);
-    const pr = ctx.options.skill === "pr-diff-review";
-    const source = await pinScanSource(ctx.resolved.folder, paths, pr ? ctx.options.diff : undefined, { changedPaths: ctx.scope });
+    const source = await pinSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pr && !source.base)) return;
     return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head: source.head, base: source.base, paths }, context, policies,
       ...(prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
   if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, context, policies, pinnedPrepass });
   const head = ctx.sourceHead;
-  if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0) return;
+  if (!head || head !== await ctx.deps.gitHead?.(ctx.resolved.folder) || (!allowUnrelatedChanges && (await ctx.deps.changedFiles(ctx.resolved.folder))?.size !== 0)) return;
   const requested = new Set(ctx.scope);
   if (ctx.scopeFiles.some(path => !requested.has(path))) return;
-  if (ctx.options.skill === "pr-diff-review") {
-    const source = await pinScanSource(ctx.resolved.folder, ctx.scopeFiles, ctx.options.diff, { changedPaths: ctx.scope });
+  if (pr) {
+    const source = await pinSelection(ctx.scopeFiles);
     if (source?.head !== head || !source.base) return;
     return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: { head, base: source.base, paths: ctx.scopeFiles }, context, policies, pinnedPrepass });
   }

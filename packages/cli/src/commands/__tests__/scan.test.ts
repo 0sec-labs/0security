@@ -466,16 +466,18 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "wrong revision", "pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
-      const pr = mode === "pinned PR" || mode === "wrong PR base";
+      const dirtyPr = mode === "dirty pinned PR";
+      const pr = mode === "pinned PR" || dirtyPr || mode === "wrong PR base";
+      if (dirtyPr) writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
       const scoped = pr || mode === "pinned diff" || mode === "wrong revision";
       const returnedHead = mode === "wrong revision" ? base : head;
       const f = fakes(finishedSnapshot(), []);
       f.deps.gitHead = async () => head;
-      f.deps.changedFiles = async () => new Set();
+      f.deps.changedFiles = async () => new Set(dirtyPr ? ["?? draft.js"] : []);
       f.deps.diffFiles = async () => ["app.js"];
       const localPrepass = mode === "local console";
       const workerRetry = mode === "worker retry" || mode === "worker retry disabled";
@@ -499,7 +501,7 @@ describe("bounded committed-source scan", () => {
         return { sourceReview: { version: 1, state, sessionId: "t1", head: returnedHead, files: 1, reportId, opened: 1,
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "pinned PR" ? base : head } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
       await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
@@ -509,7 +511,7 @@ describe("bounded committed-source scan", () => {
       expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(mode === "ineligible");
       expect(f.requests.some(([, path]) => path.endsWith("/delete"))).toBe(false);
       expect(f.deps.startConsole).not.toHaveBeenCalled();
-      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || mode === "local console" || mode === "custom scanner") {
+      if (workerRetry || mode === "accepted" || mode === "lost response" || mode === "pinned diff" || mode === "pinned PR" || dirtyPr || mode === "local console" || mode === "custom scanner") {
         expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId, expect.any(AbortSignal));
         expect(JSON.parse(String(f.out[0]))).toMatchObject({ threadId: reportId, costUsd: 0.02, tokens: 15,
           sourceReview: { runner: "pi", head, ...(pr ? { base } : {}) }, fileCoverage: { opened: 1 } });

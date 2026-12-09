@@ -967,7 +967,6 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const total = Number(options.passes);
     const startedAt = deps.now().toISOString();
     const before = await deps.changedFiles(resolved.folder);
-    const sourceHead = before?.size === 0 ? await deps.gitHead?.(resolved.folder) : undefined;
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
     if (options.diff && scope) {
       if (!scope.length && options.resume === undefined) {
@@ -989,6 +988,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const localDiff = !workbenchSource && (before?.size === 0 || allowUnrelatedDiffChanges)
       ? await localPinnedBatchDiff(resolved.folder, options, scope, allowUnrelatedDiffChanges) : undefined;
     const pinnedBase = workbenchSource?.base ?? localDiff?.base;
+    const sourceHead = before?.size === 0 ? await deps.gitHead?.(resolved.folder)
+      : options.skill === "pr-diff-review" && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
     const pinnedBatchEligible = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase)
       && (deps.runPiSourceScan || options.engineUrl || options.computer) && total === 1 && !pocImage));
     const worktreeBatch = pinnedBatchEligible && before?.size && !options.diff ? await captureWorktreeBatch(resolved.folder, scope, options) : undefined;
