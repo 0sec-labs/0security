@@ -1585,6 +1585,7 @@ it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Lun
   const host = jobHost();
   const home = dirname(host.options.dbPath!);
   host.options.homeDir = home;
+  host.options.sourceReviewWorkspace = workspacePath;
   stubSignedPolicy(home, { budgets: { maxScanUsd: 0.1 }, severity: { failOn: "high" }, suppression: { allowScopeSuppress: false } });
   const policy = await enforceCentralPolicy({
     command: "scan", scanRoots: [workspacePath], dbPath: host.options.dbPath,
@@ -1612,6 +1613,16 @@ it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Lun
   };
 
   const signed = await review(newSession("signed-live"), input);
+  const plan = await planConsoleSourceBatches({ ...managed, runtime: null }, {
+    version: 1, mode: "on", batchSize: 1, files: ["review.ts"], sharedBatchBudget: true,
+    bindEnginePolicy: true, acceptEngineReportPolicy: true,
+  }, host.options);
+  if (plan.mode !== "batched") throw new Error("Expected a batch plan");
+  expect(plan.engineReportPolicy).toEqual({ failOn: "high", labelScope: true });
+  const engineOnly = await review(newSession("engine-policy-live"), {
+    ...request, remoteBatch: true, attachedBatchId: "scan-9876fedd",
+    enginePolicyDigest: plan.enginePolicyDigest, engineReportPolicy: plan.engineReportPolicy,
+  });
   vi.stubEnv("ZERO_POLICY_FILE", undefined);
   vi.stubEnv("ZERO_POLICY_URL", undefined);
   vi.stubEnv("ZERO_SOURCE_REVIEW_POLICY_FROM_CLIENT", "1");
@@ -1620,7 +1631,7 @@ it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Lun
   const baseline = await review(newSession("baseline-live"), request);
   const signature = JSON.parse(attachedPolicyEnvelope).signature;
   for (const [, requestInit] of network.mock.calls) expect(String(requestInit?.body)).not.toContain(signature);
-  process.stdout.write(JSON.stringify({ model: "gpt-6-luna", signed, forwarded, baseline, replayDispatches: 0 }) + "\n");
+  process.stdout.write(JSON.stringify({ model: "gpt-6-luna", signed, engineOnly, forwarded, baseline, replayDispatches: 0 }) + "\n");
 });
 
 it.skipIf(process.env.ZERO_TEST_LIVE_OPENAI_CHAT_PI !== "1")("qualifies live bounded OpenAI Chat Completions", async () => {
