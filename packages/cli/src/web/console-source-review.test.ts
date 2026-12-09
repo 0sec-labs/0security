@@ -1444,3 +1444,46 @@ it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const
   if (direct) await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
   expect(fetch).toHaveBeenCalledTimes(direct ? 1 : 0);
 });
+
+it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Luna attached reviews with and without signed policy", async () => {
+  const key = process.env.OPENAI_API_KEY;
+  expect(key).toBeTruthy();
+  const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 40_000,
+    env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "responses", ZERO_LLM_FALLBACK: "" } });
+  const { managed, request, fetch, workspacePath } = fixture({ runtime, costCeilingUsd: 0.1 });
+  const host = jobHost();
+  const home = dirname(host.options.dbPath!);
+  host.options.homeDir = home;
+  stubSignedPolicy(home, { budgets: { maxScanUsd: 0.1 }, severity: { failOn: "high" }, suppression: { allowScopeSuppress: false } });
+  const policy = await enforceCentralPolicy({
+    command: "scan", scanRoots: [workspacePath], dbPath: host.options.dbPath,
+    detectRepo: async () => undefined, err: () => {},
+    request: () => ({ command: "scan", model: "gpt-6-luna", modelTyped: true, provider: "openai",
+      providerKeyInEnv: true, skill: "scan", budgetUsd: 0.1, budgetTyped: true, timeoutSeconds: 60,
+      timeoutTyped: true, exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false }),
+  }, process.env, { home });
+  const input = { ...request, centralPolicyDigest: scopedPolicyDigest(policy!), attachedBatchMember: true, attachedBatchId: "scan-9876fedc" };
+  fetch.mockRestore();
+  const network = vi.spyOn(globalThis, "fetch");
+
+  expect(await startConsoleSourceReview(host, managed, input)).toMatchObject({ state: "running" });
+  await managed.turn;
+  const signed = consoleSourceReviewStatus(host, managed, { version: 1 });
+  expect(await startConsoleSourceReview(host, managed, input)).toEqual(signed);
+  expect(network).toHaveBeenCalledTimes(1);
+
+  vi.stubEnv("ZERO_POLICY_FILE", undefined);
+  vi.stubEnv("ZERO_POLICY_URL", undefined);
+  const baselineSession = { ...managed, id: "baseline-live", usage: { inputTokens: 0, outputTokens: 0 } };
+  expect(await startConsoleSourceReview(host, baselineSession, request)).toMatchObject({ state: "running" });
+  await baselineSession.turn;
+  const baseline = consoleSourceReviewStatus(host, baselineSession, { version: 1 });
+  expect(network).toHaveBeenCalledTimes(2);
+
+  if (signed.state !== "complete" || baseline.state !== "complete") throw new Error("Both live reviews must return a settled receipt.");
+  expect([signed.opened, baseline.opened]).toEqual([1, 1]);
+  expect([signed.head, baseline.head]).toEqual([request.head, request.head]);
+  expect(signed.usage.costUsd).toBeGreaterThan(0);
+  expect(baseline.usage.costUsd).toBeGreaterThan(0);
+  process.stdout.write(JSON.stringify({ model: "gpt-6-luna", signed: signed.usage, baseline: baseline.usage, replayDispatches: 0 }) + "\n");
+});
