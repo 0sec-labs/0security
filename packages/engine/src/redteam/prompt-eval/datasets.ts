@@ -8,7 +8,8 @@ import { DEFAULT_EXPECTED_COLUMNS } from "./dataset-config.js";
 import { loadDatasetRows, parseDatasetText, type EvalDatasetRow, type LoadColumns } from "./dataset-load.js";
 import { fetchRemoteDataset, isRemoteDataset, type RemoteDataset, type RemoteOptions } from "./dataset-remote.js";
 import { selectRows, type DatasetSelectOptions } from "./dataset-select.js";
-import { EVAL_LIMITS, validateAssertion, type EvalAssertion, type EvalsConfig } from "./schema.js";
+import { validateAssertion } from "./assertions/validate.js";
+import { EVAL_LIMITS, type EvalAssertion, type EvalsConfig } from "./schema.js";
 
 /** Most cases one run may expand to. Each case runs against every prompt and target, so this bounds the cost of a large file. */
 export const EXPANDED_CASE_LIMIT = 500;
