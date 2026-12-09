@@ -167,3 +167,5 @@ At `346784567`, the Linux ARM64 standalone binary passed the GLIBC baseline chec
 The refreshed macOS and Linux ARM64 standalone builds also passed the standard CLI prompt entry point against live GPT-6 Luna over OpenAI Responses. Each run used an empty working directory, disabled provider fallback, returned the expected fixture text without tool calls and exited successfully.
 
 The Linux ARM64 release artifact completed a live GPT-6 Luna committed diff scan from Debian Bookworm. The JSON report named Pi as the runner, recorded the exact fixture base and head, covered one of one source files, and settled 480 tokens at $0.0000764. The scan left tracked source unchanged. The isolated container supplied the standalone CLI without Foxguard, so the run exercised model review without static scanner leads.
+
+A second Linux ARM64 committed diff rehearsal paired the current standalone CLI with Foxguard 0.14.3 from a cached ARM64 image. The report recorded Foxguard in the pre-pass, zero leads, the exact base and head, one of one files reviewed by Pi, and complete GPT-6 Luna usage of 479 tokens at $0.0000759. Tracked source remained unchanged.
