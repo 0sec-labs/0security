@@ -42,11 +42,11 @@ export async function captureWorktreeBatch(folder: string, scope: readonly strin
   const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
   if (options.batches !== "on" && options.resume === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
   const files = scope ?? [...new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]))];
-  return pinWorktreeSource(folder, files);
+  return pinWorktreeSource(folder, files, "batch");
 }
 
 export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource): Promise<void> {
-  const current = await pinWorktreeSource(folder, source.files.map(file => file.path));
+  const current = await pinWorktreeSource(folder, source.files.map(file => file.path), "batch");
   if (current?.head !== source.head || current.worktreeDigest !== source.worktreeDigest) {
     throw new UsageError("The selected worktree files changed during batch planning. Retry the scan.");
   }

@@ -755,8 +755,8 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
-  it.each(["scoped", "automatic"])("pins %s worktree batches and requires the same captured bytes on resume", async mode => {
-    const { dir, head, dbPath } = committed(3);
+  it.each(["scoped", "automatic", "large automatic"])("pins %s worktree batches and requires the same captured bytes on resume", async mode => {
+    const { dir, head, dbPath } = committed(mode === "large automatic" ? 42 : 3);
     const list = join(folder(), "selected.txt");
     writeFileSync(list, "route-0.js\nroute-2.js\n");
     const route = join(dir, "route-0.js");
@@ -780,12 +780,13 @@ describe("bounded committed-source scan", () => {
       return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.01 };
     });
     const config = { dbPath, ...(mode === "scoped" ? { onlyFiles: list, batches: "on" } : { batches: "auto" }),
-      batchSize: "1", retries: "0", coverageRounds: "0", prepass: "auto" };
+      batchSize: mode === "large automatic" ? "8" : "1", retries: "0", coverageRounds: "0", prepass: "auto" };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", coverage: { pinnedWorktree: { head, digest: expect.stringMatching(/^[a-f0-9]{64}$/) } } });
     const calls = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
     expect(calls).toBeGreaterThan(1);
+    if (mode === "large automatic") expect(report.coverage.inScope).toBeGreaterThan(40);
     expect(f.deps.prePass).toHaveBeenCalled();
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
@@ -793,6 +794,23 @@ describe("bounded committed-source scan", () => {
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(f.err).toContainEqual(expect.stringContaining("original committed-source review settings"));
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(calls);
+    expect(f.client.request).not.toHaveBeenCalled();
+  });
+
+  it("rejects an oversized dirty batch before inference", async () => {
+    const { dir, head, dbPath } = committed(2);
+    const largeComment = "// " + "x".repeat(36_000) + "\n";
+    for (const file of ["route-0.js", "route-1.js"]) {
+      const path = join(dir, file);
+      writeFileSync(path, readFileSync(path, "utf8") + largeComment);
+    }
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set(["route-0.js", "route-1.js"]);
+    f.deps.gitHead = async () => head;
+    f.deps.runPiSourceScan = vi.fn();
+    await runScan(dir, options({ dbPath, batches: "on", batchSize: "8", prepass: "off" }), f.deps);
+    expect(f.err).toContainEqual(expect.stringContaining("A worktree batch exceeds the Pi request limits"));
+    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
     expect(f.client.request).not.toHaveBeenCalled();
   });
 

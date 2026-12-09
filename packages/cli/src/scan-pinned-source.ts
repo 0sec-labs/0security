@@ -8,6 +8,7 @@ import { untrustedGitConfig } from "@0/engine";
 const exec = promisify(execFile);
 export const MAX_PINNED_SOURCE_FILES = 40;
 const MAX_BYTES = 64 * 1024;
+const WORKTREE_BATCH_CAPTURE = { files: 512, bytes: 4 * 1024 * 1024 };
 const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 export interface PinnedScanSource {
@@ -149,9 +150,15 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
   }
 }
 
+export function fitsPinnedInferenceSource(files: PinnedScanSource["files"]): boolean {
+  return files.length > 0 && files.length <= MAX_PINNED_SOURCE_FILES
+    && files.reduce((bytes, file) => bytes + Buffer.byteLength(file.content), 0) <= MAX_BYTES;
+}
+
 /** Capture selected worktree bytes without writing to Git or reading through symlinks. */
-export async function pinWorktreeSource(folder: string, paths: readonly string[]): Promise<PinnedScanSource | undefined> {
-  if (!paths.length || paths.length > MAX_PINNED_SOURCE_FILES || new Set(paths).size !== paths.length
+export async function pinWorktreeSource(folder: string, paths: readonly string[], mode: "single" | "batch" = "single"): Promise<PinnedScanSource | undefined> {
+  const limits = mode === "batch" ? WORKTREE_BATCH_CAPTURE : { files: MAX_PINNED_SOURCE_FILES, bytes: MAX_BYTES };
+  if (!paths.length || paths.length > limits.files || new Set(paths).size !== paths.length
       || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
   try {
     const root = realpathSync(folder);
@@ -160,14 +167,14 @@ export async function pinWorktreeSource(folder: string, paths: readonly string[]
     const head = await resolve("HEAD");
     if (!SHA.test(head)) return;
     const capture = () => {
-      let remaining = MAX_BYTES;
+      let remaining = limits.bytes;
       return [...paths].sort().map(path => {
         const full = join(root, path);
         if (realpathSync(full) !== full) throw new Error("Selected source is a symlink.");
         const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
         try {
           const before = fstatSync(fd, { bigint: true });
-          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(remaining)) throw new Error("Selected source is outside the snapshot limits.");
+          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(Math.min(remaining, MAX_BYTES))) throw new Error("Selected source is outside the snapshot limits.");
           const bytes = Buffer.alloc(Number(before.size) + 1);
           let length = 0;
           while (length < bytes.length) {

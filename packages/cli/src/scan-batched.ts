@@ -9,6 +9,7 @@ import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
 import { unitFromLedger } from "./scan-batches.js";
+import { fitsPinnedInferenceSource, type PinnedScanSource } from "./scan-pinned-source.js";
 import { selectRescanUnits } from "./scan-rescan.js";
 
 export const DEFAULT_BATCH_SIZE = 8;
@@ -67,6 +68,7 @@ export interface PlanInput {
   pinnedSource?: boolean;
   pinnedBase?: string;
   pinnedManifestPaths?: readonly string[];
+  worktreeSource?: PinnedScanSource;
   pinnedSettingsKey?: string;
   scope?: readonly string[];
   /** The operator's matcher flags (--matchers, --repo-matchers): the inventory is built with them. */
@@ -98,6 +100,18 @@ export function unbatchedNote(input: { folder: string; skill: string; batchSize:
 /** Whether `auto` splits this folder: more entry points than one thread takes, or a large tree. */
 export function shouldBatch(inventory: Inventory, batchSize: number): boolean {
   return inventory.summary.entryPoints > batchSize || inventory.summary.sourceFiles > AUTO_BATCH_FILES;
+}
+
+function assertWorktreeBatchLimits(batches: readonly Batch[], source: PinnedScanSource | undefined): void {
+  if (!source) return;
+  const captured = new Map(source.files.map(file => [file.path, file]));
+  for (const batch of batches) {
+    const paths = new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]));
+    const files = [...paths].flatMap(path => captured.get(path) ?? []);
+    if (files.length !== paths.size || !fitsPinnedInferenceSource(files)) {
+      throw new UsageError("A worktree batch exceeds the Pi request limits. Use a smaller --batch-size or a narrower --only-files selection.");
+    }
+  }
 }
 
 export const STANDALONE_PI_REVIEW_KEY = "standalone-pi-review-v1";
@@ -149,7 +163,9 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
       // so a later lease expiry cannot revert units this run reviews.
       ledger.releaseClaims(scan.id);
       const pending = ledger.units(scan.id, "pending");
-      return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText, resumed: true, batches: pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) }) };
+      const batches = pendingBatches(pending, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+      assertWorktreeBatchLimits(batches, input.worktreeSource);
+      return { ledger, scan: ledger.getScan(scan.id) ?? scan, inventory, summaryText, resumed: true, batches };
     } catch (error) { ledger.close(); throw error; }
   }
 
@@ -160,6 +176,7 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
     if (input.scope.some(file => !plannedFiles.has(file))) throw new UsageError("The pinned scan could not plan every file in the selected scope.");
   }
   const batches = planBatches(inventory.units, input.batchSize, { shardOf: moduleShardOf(input.folder), ...(ownersOf ? { ownersOf } : {}) });
+  assertWorktreeBatchLimits(batches, input.worktreeSource);
   const batchOf = new Map<string, number>();
   for (const batch of batches) for (const unit of batch.units) batchOf.set(unit.id, batch.index);
   const ledger = input.openLedger(input.dbPath);
