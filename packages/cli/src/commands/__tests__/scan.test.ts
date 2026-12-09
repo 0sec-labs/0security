@@ -712,7 +712,7 @@ describe("bounded committed-source scan", () => {
     if (knownPath) writeFileSync(knownPath, original);
     let engineId = "remote-plan-engine";
     Object.assign(f.client, { attachedEngineId: async () => engineId,
-      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1"].includes(id) });
+      supportsCapability: async (id: string) => ["source-review-remote-workspace-v1", "source-review-remote-batches-v1", "source-review-remote-files-v1", "source-review-remote-batch-files-v1", "source-review-remote-prepass-v1", "source-review-remote-scanners-v1", "source-review-batch-cap-v1", "source-review-engine-rules-v1", "source-review-known-v1", "source-review-remote-batch-triage-v1", "source-review-remote-batch-triage-prepass-v1", "source-review-remote-batch-triage-model-v1"].includes(id) });
     const rulesDigest = "a".repeat(64);
     const plan = { mode: "batched", head, ...(explicitScanner ? { engineRulesDigest: rulesDigest } : {}), summary: "Two fixture source files", batches: ["a.ts", "b.ts"].map((path, index) => ({
       index, units: [{ id: path, path, kind: "other" }],
@@ -732,7 +732,7 @@ describe("bounded committed-source scan", () => {
       if (path.endsWith("/batch-triage")) {
         expect(scoped || explicitScanner).toBe(true);
         expect(body).toMatchObject(scoped
-          ? { selection: { files: ["a.ts", "b.ts"] }, head, min: 0 }
+          ? { selection: { files: ["a.ts", "b.ts"] }, head, min: 0, model: "gpt-6-luna" }
           : { selection: { engineRules: true }, head, min: 1, prepass: { scanners: ["semgrep"], engineRulesDigest: rulesDigest } });
         return { triage: { ok: true, calls: 1, spentUsd: 0.001, budgetStopped: false,
           decisions: plan.batches.flatMap(batch => batch.units.map(unit => ({
@@ -758,7 +758,7 @@ describe("bounded committed-source scan", () => {
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
-    const config = { computer: "attached", dbPath, batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, triage: true } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
+    const config = { computer: "attached", dbPath, batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     const report = JSON.parse(String(f.out[0]));
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });

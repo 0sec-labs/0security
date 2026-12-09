@@ -48,6 +48,7 @@ export const remoteBatchTriageInput = z.object({
   selection: remoteBatchPlanInput,
   head: revision,
   base: revision.optional(),
+  model: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/).optional(),
   unitIds: z.array(z.string().min(1).max(256)).min(1).max(5000).refine(ids => new Set(ids).size === ids.length).optional(),
   budgetUsd: z.number().finite().positive(),
   min: z.number().int().min(0).max(3),
@@ -59,6 +60,7 @@ export const remoteBatchTriageInput = z.object({
   }).strict().optional(),
 }).strict();
 
+export const REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY = "source-review-remote-batch-triage-model-v1";
 export const REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY = "source-review-remote-batch-triage-prepass-v1";
 export const REMOTE_BATCH_TRIAGE_CAPABILITY = "source-review-remote-batch-triage-v1";
 

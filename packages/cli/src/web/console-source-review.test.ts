@@ -370,6 +370,25 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("runs the selected triage model on the pinned connection without switching the review model", async () => {
+    const { managed, fetch, workspacePath, head } = fixture();
+    const options = { sourceReviewWorkspace: workspacePath };
+    const request = { selection: { version: 1, mode: "on", batchSize: 1 }, head, budgetUsd: 0.03, min: 0, skipHighRisk: false };
+    await expect(scoreConsoleSourceBatches(managed, { ...request, model: "claude-haiku-4-5" }, options))
+      .rejects.toMatchObject({ statusCode: 409 });
+    await expect(scoreConsoleSourceBatches(managed, { ...request, model: "gpt-unpriced-fixture" }, options))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+    fetch.mockResolvedValueOnce(reviewResponse('[{"id":"u1","score":2}]'));
+    const result = await scoreConsoleSourceBatches(managed, { ...request, model: "gpt-6-sol" }, options);
+    expect(result).toMatchObject({ ok: true, decisions: [{ model: "gpt-6-sol", score: 2 }] });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(String(url)).toBe("https://api.openai.com/v1/responses");
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-account-key");
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: "gpt-6-sol" });
+    expect(managed.runtime?.resolvedModel()).toBe("gpt-6-luna");
+  });
+
   it.each([true, false])("protects static leads from triage skips (scanner completed: %s)", async completed => {
     const { managed, fetch, workspacePath, head } = fixture();
     vi.spyOn(prepass, "runPrePass").mockImplementation(async folder => {

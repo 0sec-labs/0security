@@ -178,7 +178,7 @@ function validateSelection(selection: ConsoleRuntimeSelection): void {
 }
 
 /** Per-connection model switch: an explicitly selected model the operator disabled for the active account is refused. */
-function assertSelectionModelsEnabled(selection: ConsoleRuntimeSelection, currentProvider?: string): void {
+export function assertSelectionModelsEnabled(selection: ConsoleRuntimeSelection, currentProvider?: string): void {
   const models = [selection.model, ...Object.values(selection.agentModels ?? {})].filter((model): model is string => typeof model === "string" && model !== "auto");
   if (!models.length) return;
   const providerId = selection.providerId ?? (selection.model ? modelProvider(selection.model) : undefined) ?? currentProvider;

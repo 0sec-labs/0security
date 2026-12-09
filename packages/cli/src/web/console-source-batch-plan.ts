@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches, type InventoryUnit } from "@0/engine";
-import { DEFAULT_SCANNERS } from "@0/engine/shared";
+import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shared";
 import { checkRulesScanners } from "../scan-rules.js";
 import { scanPinnedPrepass } from "../scan-pinned-prepass.js";
 import { fitPinnedInventory, moduleShardOf, shouldBatch, splitPinnedBatches } from "../scan-batched.js";
@@ -10,6 +10,7 @@ import { remoteBatchPlan, remoteBatchPlanInput, remoteBatchTriageInput } from ".
 import { directTriageModel } from "../scan-triage-stage.js";
 import { MAX_PINNED_TRIAGE_BYTES, triageUnits, type TriageLead } from "../scan-triage.js";
 import { consoleExecutionProfile } from "../console-execution.js";
+import { assertSelectionModelsEnabled } from "./operator-services.js";
 import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime, configuredEngineRulesDigest } from "./console-source-review.js";
 import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
 
@@ -85,8 +86,9 @@ export async function scoreConsoleSourceBatches(
   const request = remoteBatchTriageInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid remote batch triage request.", 400);
   const { workspacePath, executionEpoch, runtime, costCeilingUsd } = managed;
-  const { selection, head, base, unitIds, budgetUsd, min, skipHighRisk, prepass } = request.data;
-  if (!workspacePath || !runtime || !costCeilingUsd || budgetUsd > Math.min(costCeilingUsd, options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
+  const identity = runtime?.connectionIdentity();
+  const { selection, head, base, unitIds, budgetUsd, min, skipHighRisk, prepass, model: selectedModel } = request.data;
+  if (!workspacePath || !runtime || !identity || !costCeilingUsd || budgetUsd > Math.min(costCeilingUsd, options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Remote batch triage requires a bounded workspace and model budget.", 403);
   }
   const plan = await planConsoleSourceBatches(managed, selection, options);
@@ -106,14 +108,24 @@ export async function scoreConsoleSourceBatches(
     try { checkRulesScanners(scanners, "auto"); }
     catch { throw new ConsoleGatewayError("Select Semgrep or OpenGrep to use the engine's custom rule pack.", 403); }
   }
-  const current = () => managed.status === "ready" && managed.runtime === runtime && managed.executionEpoch === executionEpoch
+  const current = () => managed.status === "ready" && managed.runtime === runtime && runtime.connectionIdentity() === identity
+    && managed.executionEpoch === executionEpoch
     && managed.costCeilingUsd === costCeilingUsd && managed.workspacePath === workspacePath && !managed.turn
     && !managed.configuration && !managed.pendingConfiguration && !signal?.aborted;
   const ids = unitIds ? new Set(unitIds) : undefined;
   const units = plan.batches.flatMap(batch => batch.units).filter(unit => !ids || ids.has(unit.id));
   if (ids && units.length !== ids.size) throw new ConsoleGatewayError("The triage units do not match the engine plan.", 409);
   if (!current() || managed.sourceReviewAbort || spentTriageSessions.has(managed)) throw new ConsoleGatewayError("This session cannot start another triage request.", 409);
-  const bounded = boundedConsoleSourceRuntime(runtime);
+  if (selectedModel) {
+    const provider = runtime.resolvedProvider();
+    const selectedProvider = modelProvider(selectedModel);
+    if (!hasKnownPricing(selectedModel) || (selectedProvider !== provider
+      && !(provider === "azure" && selectedProvider === "openai"))) {
+      throw new ConsoleGatewayError("Choose a priced triage model on the engine's scan connection.", 409);
+    }
+    assertSelectionModelsEnabled({ providerId: provider, model: selectedModel });
+  }
+  const bounded = boundedConsoleSourceRuntime(runtime, selectedModel);
   spentTriageSessions.add(managed);
   const modelName = bounded.resolvedModel();
   const deadline = Date.now() + 25_000;

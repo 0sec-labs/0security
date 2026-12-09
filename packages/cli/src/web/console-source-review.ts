@@ -149,7 +149,7 @@ export function configuredEngineRulesDigest(rules: readonly string[] | undefined
 }
 
 /** Clone the captured connection with request limits and automatic retries disabled. */
-export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>) {
+export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession["runtime"]>, model?: string) {
   const identity = runtime.connectionIdentity();
   const reasoningEffort = runtime.reasoningConfiguration()?.effort;
   try {
@@ -166,8 +166,15 @@ export function boundedConsoleSourceRuntime(runtime: NonNullable<ManagedSession[
     binding.env = { ...binding.env, ZERO_MAX_COMPLETION_TOKENS: String(cap), ZERO_LLM_FALLBACK: "",
       ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0", ZERO_LLM_STREAM_MAX_ATTEMPTS: "1",
       ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1" };
+    const switchModel = model !== undefined && model !== binding.model;
+    if (switchModel) {
+      binding.model = model;
+      binding.config = { ...binding.config, model, agentModels: {} };
+      delete binding.reasoningEffort;
+    }
     const runtimeForReview = runtimeFromPrivateWorkerBinding(binding);
-    if (runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
+    if (switchModel ? runtimeForReview.resolvedModel() !== model
+      : runtimeForReview.reasoningConfiguration()?.effort !== reasoningEffort) throw notReady();
     return runtimeForReview;
   } catch { throw notReady(); }
 }

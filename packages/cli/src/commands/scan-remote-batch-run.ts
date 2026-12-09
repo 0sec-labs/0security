@@ -12,7 +12,7 @@ import { CoverageLedger, LedgerCoordinator } from "@0/engine/storage";
 import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
-import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
@@ -79,10 +79,16 @@ export async function runRemoteWorkspaceBatches(input: {
   const score = options.triage !== undefined && options.resume === undefined;
   const min = score ? triageMin(options) : 0;
   const protectLeads = score && min > 0 && options.prepass !== "off" && !options.triageSkipHighRisk;
+  let triageModel: string | undefined;
   if (score) {
     if (!await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_CAPABILITY)) throw new UsageError("Update the selected engine to use remote-only triage.");
     const selection = resolveTriageModel({ flag: options.triage, setting: loadGlobalSettings().triageModel, env: process.env });
-    if (selection.kind === "chosen") throw new UsageError("Remote-only triage currently uses the engine's selected scan model.");
+    if (selection.kind === "chosen") {
+      if (!await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY)) {
+        throw new UsageError("Update the selected engine to use a separate triage model.");
+      }
+      triageModel = selection.model;
+    }
     if (protectLeads && !await client.supportsCapability?.(REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY)) {
       throw new UsageError("Update the selected engine to protect static scanner leads during triage, or omit --triage-min to keep every unit.");
     }
@@ -178,7 +184,7 @@ export async function runRemoteWorkspaceBatches(input: {
           const { triage } = z.object({ triage: remoteBatchTriageResult }).parse(await client.request(
             "POST", `${route}/source-review/batch-triage`,
             { selection, head: plan.head, base: plan.base, ...(previous ? { unitIds: scoringUnits.map(unit => unit.id) } : {}), budgetUsd, min,
-              skipHighRisk: options.triageSkipHighRisk === true, ...(protectLeads ? {
+              skipHighRisk: options.triageSkipHighRisk === true, ...(triageModel ? { model: triageModel } : {}), ...(protectLeads ? {
                 prepass: { ...(options.scanner?.length ? { scanners: parseScannerList(options.scanner) } : {}),
                   ...(plan.engineRulesDigest ? { engineRulesDigest: plan.engineRulesDigest } : {}) },
               } : {}) }, signal,
@@ -191,6 +197,7 @@ export async function runRemoteWorkspaceBatches(input: {
               || scoringUnits.some(unit => {
                 const decision = decisions.get(unit.id);
                 return !decision || decision.kind !== unit.kind || decision.path !== unit.path || decision.startLine !== unit.startLine
+                  || (triageModel !== undefined && decision.model !== triageModel)
                   || (decision.skipped && (decision.score === undefined || decision.score >= min));
               }) || triage.spentUsd > budgetUsd) {
               throw new Error("The scoring result did not match the pinned plan and budget.");
