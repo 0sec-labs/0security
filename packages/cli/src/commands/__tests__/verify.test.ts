@@ -115,6 +115,34 @@ describe("bounded Pi verification", () => {
     }
   });
 
+  it.each([true, false])("recovers only accounting after cancelling an attached verification (settled: %s)", async settled => {
+    const h = harness([cand("a")], () => undefined);
+    const controller = new AbortController();
+    const request = vi.fn(async (method: string, path: string) => {
+      if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+      if (path.endsWith("/source-review/verify")) {
+        controller.abort();
+        throw new Error("Request aborted");
+      }
+      if (method === "GET" && path.endsWith("/verify-status")) return settled ? {
+        state: "complete", verification: { costUsd: 0.002, tokens: 15, model: "gpt-6-luna",
+          evidence: { head: "a".repeat(40), lines: [["src/a.ts", 3]] },
+          reply: block({ finding: "a", verdict: "uncertain", reasoning: "The file alone is incomplete." }) },
+      } : { state: "unresolved" };
+      return {};
+    });
+    h.deps.open = async () => ({ request, supportsCapability: async () => true, dispose() {} });
+    const report = await runVerify([], options({ folder: "/engine/source", engineUrl: "http://engine.example",
+      model: "gpt-6-luna", signal: controller.signal }), h.deps);
+    expect(report).toMatchObject({ verified: 0, failed: 1,
+      items: [{ reason: "Verification cancelled.", threadId: "fixture" }],
+      ...(settled ? { costUsd: 0.002, tokens: 15 } : {}) });
+    if (!settled) expect(report.costUsd).toBeNull();
+    expect(h.saved.size).toBe(0);
+    expect(request.mock.calls.filter(([, path]) => path.endsWith("/verify"))).toHaveLength(1);
+    expect(request.mock.calls.filter(([method, path]) => method === "GET" && path.endsWith("/verify-status"))).toHaveLength(1);
+  });
+
   it.each([true, false])("recovers only a receipt bound to the original findings (matches: %s)", async matches => {
     const finding = cand("a");
     const h = harness([finding], () => undefined, { setting: "small-model" });

@@ -48,6 +48,12 @@ export async function verifyOnAttachedPi(input: {
   let sessionId: string | undefined;
   let route: string | undefined;
   let dispatched = false;
+  const settle = (verification: z.infer<typeof remotePiVerificationResult>): PiVerificationOutcome & { id?: string } => {
+    const result = verifiedOutcome(verification, budget);
+    if (!signal?.aborted) return { ...result, id: sessionId };
+    const { costUsd, tokens, costUnknown } = result;
+    return { costUsd, tokens, costUnknown, id: sessionId, error: "Verification cancelled." };
+  };
   try {
     const runtime = { model, providerId: provider, reasoningEffort: reasoning };
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions",
@@ -60,15 +66,15 @@ export async function verifyOnAttachedPi(input: {
     const { verification } = response.parse(await client.request(
       "POST", `${route}/source-review/verify`, payload.data, signal,
     ));
-    return { ...verifiedOutcome(verification, budget), id: sessionId };
+    return settle(verification);
   } catch (error) {
-    if (dispatched && sessionId && !signal?.aborted) {
+    if (dispatched && sessionId) {
       try {
         const status = await loadAttachedReceipt(client, sessionId, AbortSignal.timeout(2000));
-        return { ...verifiedOutcome(status.verification, budget), id: sessionId };
+        return settle(status.verification);
       } catch { /* A missing or unsettled receipt never authorizes another inference request. */ }
     }
-    return { ...(dispatched ? { costUnknown: true as const } : { costUsd: 0, tokens: 0 }),
+    return { ...(dispatched ? { costUnknown: true as const, id: sessionId } : { costUsd: 0, tokens: 0 }),
       error: signal?.aborted ? "Verification cancelled." : dispatched && sessionId ? `Engine verification receipt unavailable for session ${sessionId}.`
         : error instanceof Error ? error.message : String(error) };
   } finally {

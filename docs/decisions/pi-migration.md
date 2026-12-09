@@ -131,3 +131,5 @@ A live GPT-6 Luna Bash remediation changed a synthetic retention setting from 30
 A live GPT-6 Luna advisory verification cited `Jenkinsfile.release:1` from a committed synthetic fixture. It used 1,188 tokens at $0.0003756. Regression cases also cover Groovy, Vue and Svelte verification and a Terraform edit in a disposable worktree.
 
 In a live attached remediation test, a loopback proxy withheld the completed GPT-6 Luna response and interrupted the CLI with SIGINT. The CLI recovered 266 tokens and $0.0000614 from the retained receipt, exited with status 130, and reported no edit or commit. Both original checkouts were clean and the disposable worktree was gone after exit.
+
+Attached verification now checks the retained receipt after an interrupted response and uses only its accounting for a cancelled run. In a live GPT-6 Luna test the client cancelled after the engine settled the result. It recovered 1,019 tokens and $0.0002943 with one receipt read, discarded the verdict and evidence, and made no repeat inference request.
