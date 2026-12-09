@@ -1,6 +1,6 @@
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
-import { retryPiSourceScan, runPiSourceScan } from "../commands/scan-pi-source.js";
+import { continuePiSourceCoverage, retryPiSourceScan, runPiSourceScan } from "../commands/scan-pi-source.js";
 import { providerRetryFailure } from "../scan-failure.js";
 import { tagCustomFindings } from "../scan-rules.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
@@ -11,6 +11,7 @@ import { ConsoleGatewayError, type GatewayHost, type ManagedSession } from "./co
 const version = z.object({ version: z.literal(1) }).strict();
 const terminalSchema = z.object({
   usage: z.object({ inputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative().optional(), costUsd: z.number().nonnegative() }),
+  opened: z.number().int().nonnegative().optional(),
   cancelled: z.boolean(), timedOut: z.boolean(), budgetExhausted: z.boolean(), error: z.string().optional(), failure: providerRetryFailure.optional().catch(undefined),
 });
 type Terminal = z.infer<typeof terminalSchema>;
@@ -69,7 +70,7 @@ function jobStatus(managed: ReviewIdentity, dbPath?: string,
       opened: units.filter(unit => unit.status === "reviewed").length };
     const reportId = scan.threadIds[0];
     const terminal = reportId && !ledger.activeLeases(scanId).length ? readTerminal(dbPath, reportId) : undefined;
-    if (reportId && terminal) return { ...base, state: "complete", reportId, ...terminal };
+    if (reportId && terminal) return { ...base, state: "complete", reportId, ...terminal, opened: terminal.opened ?? base.opened };
     return { ...base, state: managed.sourceReviewAbort ? "running" : "unresolved",
       ...(scan.status === "timed_out" ? { timedOut: true } : {}),
       ...(scan.status === "interrupted" || managed.sourceReviewAbort?.signal.aborted ? { cancelled: true } : {}) };
@@ -106,9 +107,12 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   try {
     const timeoutMs = Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000);
     const deadline = Date.now() + timeoutMs;
-    const run = (budget: number, time: number, admit: (ceiling: number) => boolean) => runPiSourceScan({
-      source: prepared.source, ...(prepared.prDiff ? { prDiff: prepared.prDiff } : {}), model: prepared.receipt.model,
-      provider: prepared.provider, leads: prepared.prepass?.leads, context: prepared.context, policies: prepared.policies,
+    const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>) => runPiSourceScan({
+      source: paths ? { ...prepared.source, files: prepared.source.files.filter(file => paths.has(file.path)) } : prepared.source,
+      ...(prepared.prDiff ? { prDiff: paths ? { ...prepared.prDiff, files: prepared.prDiff.files.filter(file => paths.has(file.path)) } : prepared.prDiff } : {}),
+      model: prepared.receipt.model, provider: prepared.provider,
+      leads: paths ? prepared.prepass?.leads.filter(lead => paths.has(lead.path)) : prepared.prepass?.leads,
+      context: prepared.context, policies: prepared.policies,
       budget, timeoutMs: time, signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling >= 0
         && ceiling <= prepared.receipt.maximumCostUsd && admit(ceiling),
@@ -116,7 +120,13 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const budget = claim.budgetShareUsd;
     const first = await run(budget, timeoutMs, ceiling => ceiling <= budget);
     const continued = prepared.retryOnce && first ? await retryPiSourceScan({ first, budget, deadline, signal, run }) : undefined;
-    const result = continued ?? first;
+    const initial = continued ?? first;
+    const limit = prepared.coverageFollowups ?? 0;
+    const coverage = initial?.coverageIncomplete && limit > 0 ? await continuePiSourceCoverage({
+      first: initial, source: prepared.source, budget, deadline, limit, signal,
+      run: (paths, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, paths),
+    }) : undefined;
+    const result = coverage?.result ?? initial;
     const cost = result?.costUsd;
     if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > claim.budgetShareUsd) {
       if (signal.aborted) ledger.setStatus(id, "interrupted");
@@ -125,6 +135,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     }
     const cancelled = signal.aborted;
     const files = prepared.source.files.map(file => file.path);
+    const unopened = cancelled ? files : files.filter(path => !result.reviewed.includes(path));
     const covered = !cancelled && !result.error && cost > 0 && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
     const customLeads = prepared.prepass?.leads.filter(lead => lead.custom).map(lead =>
       ({ ruleId: lead.rule, path: lead.path, startLine: lead.line }));
@@ -133,7 +144,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const failure = !prepared.retryOnce && !covered && !cancelled && !result.timedOut && !result.budgetExhausted
       ? providerRetryFailure.safeParse(result.failure).data : undefined;
     const terminal: Terminal = { usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: cost },
-      cancelled, timedOut: result.timedOut === true, budgetExhausted: result.budgetExhausted === true,
+      opened: files.length - unopened.length, cancelled, timedOut: result.timedOut === true, budgetExhausted: result.budgetExhausted === true,
       ...(result.error ? { error: result.error } : {}), ...(failure ? { failure } : {}) };
     const receipt: PinnedSourceReceipt = { runId: claim.runId, leaseId: claim.leaseId, scanId: id, batch: 0,
       gitHead: prepared.source.head, unitIds: files, costUsd: cost, reviewed: covered,
@@ -145,13 +156,13 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       failed: !covered && !cancelled && !terminal.timedOut && !terminal.budgetExhausted,
       interrupted: cancelled, timedOut: terminal.timedOut, budgetExhausted: terminal.budgetExhausted,
       ...(terminal.error ? { error: terminal.error } : {}),
-      sourceReview: { runner: "pi", head: prepared.source.head, ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: covered ? files.length : 0,
+      sourceReview: { runner: "pi", head: prepared.source.head, ...(prepared.source.base ? { base: prepared.source.base } : {}), files: files.length, reviewed: files.length - unopened.length,
         ...(covered && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}),
         ...(prepared.repositoryContext ? { repositoryContext: prepared.repositoryContext } : {}),
         ...(prepared.context?.length ? { contextFiles: prepared.context.map(file => file.name) } : {}),
         ...(prepared.prepass ? { prepass: { tools: prepared.prepass.tools, leads: prepared.prepass.leads.length } } : {}) },
-      fileCoverage: { inScope: files.length, opened: covered ? files.length : 0, unopened: covered ? [] : files,
-        unopenedCount: covered ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
+      fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened,
+        unopenedCount: unopened.length, rounds: { allowed: limit, used: coverage?.rounds ?? 0 } },
     }, { ...emptyStoredReport(startedAt), findings });
     const db = new osecDB(dbPath);
     try {

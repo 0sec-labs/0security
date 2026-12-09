@@ -25,7 +25,7 @@ import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
-import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, coverageRounds, DEFAULT_COVERAGE_ROUNDS, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
+import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, coverageRounds, DEFAULT_COVERAGE_ROUNDS, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, MAX_COVERAGE_ROUNDS, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
@@ -80,7 +80,6 @@ const DEFAULT_BUDGET_USD = 5;
 export const DEFAULT_BATCH_TIMEOUT_SECONDS = 900;
 const MAX_RETRIES = 5;
 export { coverageRounds, DEFAULT_COVERAGE_ROUNDS } from "../scan-batches.js";
-const MAX_COVERAGE_ROUNDS = 5;
 /** A follow-up round starts only with this much of the thread's budget left (a share of it, and never less than the floor). */
 const ROUND_BUDGET_SHARE = 0.15;
 const ROUND_BUDGET_FLOOR_USD = 0.03;

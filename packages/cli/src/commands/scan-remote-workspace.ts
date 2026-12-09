@@ -17,7 +17,7 @@ import { runRemoteWorkspaceBatches, type RemoteBatchRunner } from "./scan-remote
 import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { UsageError } from "./output.js";
-import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, REPOSITORY_CONTEXT_CAPABILITY, SOURCE_CONTEXT_CAPABILITY, SOURCE_POLICY_CAPABILITY, SOURCE_REVIEW_RETRY_CAPABILITY, attachedCoverageFollowups, remoteWorkspaceCapability, tryAttachedSourceReview } from "./scan-remote-source.js";
 import type { ScanDeps, ScanOptions } from "./scan.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
@@ -40,7 +40,7 @@ function assertSupported(options: ScanOptions): void {
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
       || options.rescan || options.triage || options.triageBudget !== undefined
-      || Number(options.coverageRounds ?? 0) !== 0 || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
+      || (options.skill === "policy-check" && Number(options.coverageRounds ?? 0) !== 0) || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
     throw new UsageError("A remote-only checkout currently supports a single bounded source review. This request needs a checkout on the CLI machine to apply its scan settings.");
   }
 }
@@ -92,11 +92,13 @@ export async function scanRemoteWorkspace(
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
     if (await runRemoteWorkspaceBatches({ target, paths, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt })) return;
+    const coverageFollowups = await attachedCoverageFollowups(client, options);
+    if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
     const retries = Number(options.retries ?? DEFAULT_RETRIES);
     const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
     if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
-    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { retryOnce, remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies });
+    const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, { retryOnce, coverageFollowups, remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners, ...(options.useEngineRules ? { engineRules: true } : {}), context, policies });
     if (!result) throw new UsageError(`The selected engine could not admit a bounded review of this checkout (session ${id}).`);
     const merged = mergePasses([result.stored.findings], [target], { dedupe: options.dedupe !== false });
     const { sourceReview, fileCoverage } = result.stored;

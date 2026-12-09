@@ -3,6 +3,7 @@ import type { PinnedSourceReceipt } from "@0/engine/storage";
 import { pendingBatches, moduleShardOf, ownersOfFile, type BatchedSetup } from "../scan-batched.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
 import type { PassContext } from "./scan.js";
+import { sourceReviewPathsDigest, verifiedSourceFileCoverage } from "../source-review-selection.js";
 import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
 
 const tokens = z.number().int().safe().nonnegative();
@@ -42,7 +43,7 @@ export async function recoverAttachedBatchReceipts(
       const report = await ctx.deps.loadReport(client, status.reportId);
       const source = report.sourceReview;
       if (!source || source.runner !== "pi" || source.head !== scan.gitHead || source.base !== scan.gitBase || source.files !== binding.files
-          || source.reviewed !== status.opened || (status.opened !== 0 && status.opened !== binding.files)) continue;
+          || source.reviewed !== status.opened || status.opened > binding.files) continue;
       const reviewed = status.opened === binding.files && report.scanStatus === "complete"
         && !status.cancelled && !status.timedOut && !status.budgetExhausted && status.usage.costUsd > 0;
       if (ctx.interrupt?.requested() || Date.now() >= ctx.deadline) break;
@@ -51,6 +52,10 @@ export async function recoverAttachedBatchReceipts(
       const [batch] = pendingBatches(units, scan.attachedSelectionKey?.startsWith("remote-batches:")
         ? {} : { shardOf: moduleShardOf(scan.folder), ...(ownersOf ? { ownersOf } : {}) });
       if (!batch || batch.index !== lease.batch) continue;
+      if (status.opened > 0 && status.opened < binding.files) {
+        const paths = [...new Set(batch.units.flatMap(unit => unit.files ?? [unit.path]))];
+        if (sourceReviewPathsDigest(paths) !== binding.pathsDigest || !verifiedSourceFileCoverage(report.fileCoverage, paths, status.opened)) continue;
+      }
       const findings = reviewed ? report.findings : [];
       const costUsd = status.usage.costUsd;
       const runId = lease.pinnedRunId!;

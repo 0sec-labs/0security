@@ -181,6 +181,41 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("follows up only on missed attached source files (metered=%s)", async metered => {
+    const { managed, workspacePath, git, fetch } = fixture();
+    writeFileSync(join(workspacePath, "storage.ts"), "export const storageDays = 60;\n");
+    git("add", "storage.ts");
+    git("commit", "-m", "include storage");
+    const head = git("rev-parse", "HEAD");
+    const request = { version: 1, head, paths: ["review.ts", "storage.ts"], coverageFollowups: 2, remoteBatch: true };
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })))
+      .mockImplementationOnce(async () => metered
+        ? reviewResponse(JSON.stringify({ reviewed: ["storage.ts"], findings: [] }))
+        : new Response('data: {"type":"response.failed","response":{"status":"failed"}}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        }));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(String(fetch.mock.calls[1]?.[1]?.body)).toContain("storageDays");
+    expect(String(fetch.mock.calls[1]?.[1]?.body)).not.toContain("retentionDays");
+    const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
+    const state = restarted.savedSourceReviewStatus(managed.id);
+    if (metered && state?.state === "complete") {
+      expect(state).toMatchObject({ head, opened: 2, usage: { inputTokens: 24, outputTokens: 10 } });
+      expect(retainedScanSnapshot(state.reportId, host.options.dbPath)).toMatchObject({
+        fileCoverage: { opened: 2, rounds: { allowed: 2, used: 1 } },
+      });
+    } else {
+      expect(metered).toBe(false);
+      expect(state).toMatchObject({ state: "unresolved" });
+    }
+    expect(await startConsoleSourceReview(host, managed, request)).toEqual(state);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it.each([true, false])("continues an attached standalone review within its original receipt (metered retry=%s)", async metered => {
     const { managed, request, fetch } = fixture();
     const host = jobHost();

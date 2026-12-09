@@ -2,11 +2,11 @@ import { parseScannerList } from "@0/engine/shared";
 import { z } from "zod";
 import type { RepositoryContextMode } from "../scan-pinned-context.js";
 import { ATTACHED_BATCH_CAP_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
-import { sourceReviewPathsDigest } from "../source-review-selection.js";
+import { sourceReviewPathsDigest, verifiedSourceFileCoverage } from "../source-review-selection.js";
 import { ConsoleRequestError } from "../console-client.js";
 import type { PassContext } from "./scan.js";
 import type { runPiSourceScan } from "./scan-pi-source.js";
-import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, tryAttachedSourceReview } from "./scan-remote-source.js";
+import { REMOTE_PREPASS_CAPABILITY, REMOTE_SCANNERS_CAPABILITY, SCANNER_LEADS_CAPABILITY, attachedCoverageFollowups, tryAttachedSourceReview } from "./scan-remote-source.js";
 
 const session = z.object({ session: z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }) });
 const preflight = z.object({ preflight: z.object({
@@ -18,6 +18,8 @@ const preflight = z.object({ preflight: z.object({
 export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan {
   return async ({ source, model, provider, reasoning, budget, timeoutMs, signal, beforeDispatch, context, policies, leads }) => {
     const client = await ctx.openClient();
+    const coverageFollowups = await attachedCoverageFollowups(client, ctx.options);
+    if (coverageFollowups === undefined) return;
     const engineBatch = Boolean(ctx.remoteOnly || source.base);
     if (!await client.supportsCapability?.(engineBatch ? REMOTE_BATCH_CAPABILITY : "source-review-v1")) return;
     if (source.base && !await client.supportsCapability?.(REMOTE_BATCH_DIFF_CAPABILITY)) return;
@@ -70,7 +72,7 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     }
     let declined = false;
     const remote = await tryAttachedSourceReview(client, id, { ...ctx, deadline }, granted, {
-      selection, ...steering, scannerLeads, remoteScanners, engineRules, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
+      selection, coverageFollowups, ...steering, scannerLeads, remoteScanners, engineRules, remoteBatch: engineBatch, remoteBatchPr, remoteBatchPrepass: enginePrepass,
       ...(granted < budget ? { inferenceCapUsd: granted } : {}), onDefinitiveIneligible: () => { declined = true; },
     });
     if (declined) return refused("The engine declined the pinned batch before inference.");
@@ -82,9 +84,12 @@ export function attachedBatchInference(ctx: PassContext): typeof runPiSourceScan
     const input = typeof inputTokens === "number" ? inputTokens : undefined;
     const output = typeof outputTokens === "number" ? outputTokens : undefined;
     const fullyReviewed = !remote.done.failed && !remote.interrupted && remote.stored.sourceReview?.reviewed === selection.paths.length;
+    const measuredCoverage = verifiedSourceFileCoverage(remote.stored.fileCoverage, selection.paths, remote.stored.sourceReview?.reviewed, coverageFollowups);
+    const unopened = new Set(measuredCoverage?.unopened);
     return {
       findings: fullyReviewed ? remote.stored.findings : [],
-      reviewed: fullyReviewed ? selection.paths : [],
+      reviewed: fullyReviewed ? selection.paths : measuredCoverage ? selection.paths.filter(path => !unopened.has(path)) : [],
+      fileCoverage: measuredCoverage,
       costUsd: remote.costUsd, model: actualModel, inputTokens: input, outputTokens: output,
       ...(input !== undefined && output !== undefined ? { tokens: input + output } : {}),
       policyVerdicts: fullyReviewed ? remote.stored.sourceReview?.policyVerdicts : undefined,

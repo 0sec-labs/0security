@@ -23,6 +23,7 @@ const MAX_CONSECUTIVE_FAILURES = 3;
 export const DEFAULT_RETRIES = 2;
 /** Follow-up rounds that ask a review to inspect the source files it skipped. */
 export const DEFAULT_COVERAGE_ROUNDS = 1;
+export const MAX_COVERAGE_ROUNDS = 5;
 export const coverageRounds = (options: { coverageRounds?: string }) => Number(options.coverageRounds ?? DEFAULT_COVERAGE_ROUNDS);
 /** Extra retries for transient `provider_connection` socket resets when retries are enabled. */
 export const CONNECTION_EXTRA_RETRIES = 2;

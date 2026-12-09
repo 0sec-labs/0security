@@ -21,6 +21,7 @@ export interface PiSourceScanResult extends BoundedPiTextOutcome {
   findings: Finding[];
   reviewed: string[];
   coverageIncomplete?: true;
+  fileCoverage?: ScanReport["fileCoverage"];
   prepass?: NonNullable<ScanReport["sourceReview"]>["prepass"];
   policyVerdicts?: NonNullable<ScanReport["sourceReview"]>["policyVerdicts"];
 }

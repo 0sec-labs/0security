@@ -726,7 +726,7 @@ describe("bounded committed-source scan", () => {
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, spentUsd: 0.02, findings: [{ id: "f1" }] });
   });
 
-  it.each([[{ concurrency: "2" }, false], [{ workers: "2" }, false], [{ concurrency: "2" }, true], [{ concurrency: "1", retries: "1" }, false]] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j)", async (scheduling, custom) => {
+  it.each([[{ concurrency: "2" }, false], [{ workers: "2" }, false], [{ concurrency: "2" }, true], [{ concurrency: "1", retries: "1" }, false], [{ concurrency: "1", coverageRounds: "2" }, false]] as const)("dispatches reserved batches to the selected engine and resumes without replay (%j)", async (scheduling, custom) => {
     const { dir, head, dbPath } = committed(3);
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = async () => new Set();
@@ -742,7 +742,8 @@ describe("bounded committed-source scan", () => {
     } } : {};
     const localInference = vi.fn();
     f.deps.runPiSourceScan = localInference;
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || (custom && id === "source-review-scanner-leads-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => id === "source-review-v1" || ("coverageRounds" in scheduling && id === "source-review-coverage-v1") || (custom && id === "source-review-scanner-leads-v1") });
+    const withCoverage = "coverageRounds" in scheduling;
     const selections = new Map<string, string[]>();
     const reports = new Map<string, { files: string[]; failed: boolean }>();
     const retry = "retries" in scheduling;
@@ -760,7 +761,7 @@ describe("bounded committed-source scan", () => {
       }
       if (path.endsWith("/start")) {
         const selected = selections.get(id)!;
-        expect(body).toEqual({ version: 1, head, paths: selected, ...scannerLeads(selected) });
+        expect(body).toEqual({ version: 1, head, paths: selected, ...(withCoverage ? { coverageFollowups: 2 } : {}), ...scannerLeads(selected) });
         const ledger = new CoverageLedger(dbPath);
         try {
           const scan = ledger.latestScan(dir)!;
@@ -777,7 +778,8 @@ describe("bounded committed-source scan", () => {
     });
     f.deps.loadReport = vi.fn(async (_client, id) => {
       const { files, failed } = reports.get(id)!;
-      return { ...storedReport([]), ...(failed ? { scanStatus: "failed" } : {}), sourceReview: { runner: "pi", head, files: files.length, reviewed: failed ? 0 : files.length, ...(custom ? { prepass: { tools: ["semgrep"], leads: files.includes("app.js") ? 1 : 0 } } : {}) } } as never;
+      return { ...storedReport([]), ...(failed ? { scanStatus: "failed" } : {}),
+        ...(withCoverage ? { fileCoverage: { inScope: files.length, opened: files.length, unopenedCount: 0, unopened: [], rounds: { allowed: 2, used: 1 } } } : {}), sourceReview: { runner: "pi", head, files: files.length, reviewed: failed ? 0 : files.length, ...(custom ? { prepass: { tools: ["semgrep"], leads: files.includes("app.js") ? 1 : 0 } } : {}) } } as never;
     });
     const config = { computer: "attached", dbPath, batches: "on", batchSize: "1", ...(custom ? { scanner: ["semgrep"], rules: [rules] } : { prepass: "off" }), ...scheduling, budget: "0.2" };
     await runScan(dir, options(config), f.deps);
@@ -785,6 +787,7 @@ describe("bounded committed-source scan", () => {
     expect(report.status).toBe("complete");
     expect(selections.size).toBeGreaterThan(1);
     expect(report.costUsd).toBeCloseTo(selections.size * 0.02);
+    if (withCoverage) expect(report.coverage.rounds).toEqual({ allowed: 2, used: selections.size });
     expect(report.coverage.retries.total).toBe(retry ? 1 : 0);
     if (retry) expect(report.coverage.retries.batches[0]).toMatchObject({ causes: ["provider_server"], recovered: true });
     expect(localInference).not.toHaveBeenCalled();
@@ -800,11 +803,14 @@ describe("bounded committed-source scan", () => {
     const requests = f.requests.length;
     await runScan(dir, options({ ...config, batches: "auto", resume: id }), f.deps);
     expect(f.requests).toHaveLength(requests);
-    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0,
+      ...(withCoverage ? { coverage: { rounds: { allowed: 2, used: selections.size } } } : {}) });
   });
 
-  it("settles a lost attached batch receipt only from its original engine and file selection", async () => {
-    const { dir, head, dbPath } = committed();
+  it.each([false, true])("settles a lost attached receipt only from the original engine and paths (partial=%s)", async partial => {
+    const { dir, head, dbPath } = committed(partial ? 2 : 0);
+    const paths = partial ? ["route-0.js", "route-1.js"] : ["app.js"];
+    const files = paths.length;
     const f = fakes(finishedSnapshot(), []);
     f.deps.gitHead = async () => head;
     f.deps.changedFiles = async () => new Set();
@@ -818,11 +824,11 @@ describe("bounded committed-source scan", () => {
     f.client.request.mockImplementation(async (method, path, body) => {
       f.requests.push([method, path, body]);
       if (path === "/api/console/sessions" || method === "PATCH") return { session: { id: "remote-batch" } };
-      if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files: 1, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
+      if (path.endsWith("/preflight")) return { preflight: { version: 1, head, files, model: "gpt-6-luna", maximumCostUsd: 0.03 } } as never;
       if (path.endsWith("/start")) {
         const ledger = new CoverageLedger(dbPath);
         try {
-          expect(ledger.activeLeases(ledger.latestScan(dir)!.id)[0]?.attachedReview).toMatchObject({ engineId, sessionId: "remote-batch", pathsDigest: sourceReviewPathsDigest(["app.js"]) });
+          expect(ledger.activeLeases(ledger.latestScan(dir)!.id)[0]?.attachedReview).toMatchObject({ engineId, sessionId: "remote-batch", pathsDigest: sourceReviewPathsDigest(paths) });
         } finally { ledger.close(); }
         throw new Error("fixture dropped the start response");
       }
@@ -831,15 +837,16 @@ describe("bounded committed-source scan", () => {
       }
       if (method === "GET" && path === "/api/console/saved/remote-batch/source-review/status") {
         return { sourceReview: { version: 1, state: "complete", sessionId: "remote-batch", head, pathsDigest: sourceReviewPathsDigest(returnedPaths),
-          files: 1, opened: 1, reportId, cancelled: false, timedOut: false, budgetExhausted: false,
+          files, opened: 1, reportId, cancelled: false, timedOut: false, budgetExhausted: false,
           usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
       }
       throw new Error(`Unexpected request: ${method} ${path}`);
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]), scanStatus: "complete",
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport([storedFinding]), scanStatus: partial ? "failed" : "complete",
       startedAt: new Date(0).toISOString(), completedAt: new Date(1).toISOString(),
-      sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } }) as never);
-    const config = { computer: "attached", dbPath, prepass: "off", budget: "0.2" };
+      sourceReview: { runner: "pi", head, files, reviewed: 1 },
+      ...(partial ? { fileCoverage: { inScope: files, opened: 1, unopened: ["route-1.js"], unopenedCount: 1, rounds: { allowed: 2, used: 1 } } } : {}) }) as never);
+    const config = { computer: "attached", dbPath, batchSize: "2", prepass: "off", budget: "0.2" };
     await runScan(dir, options({ ...config, batches: "on" }), f.deps);
     const ledger = new CoverageLedger(dbPath);
     let scanId: string;
@@ -856,7 +863,21 @@ describe("bounded committed-source scan", () => {
     engineId = "engine-a";
     await runScan(dir, resume, f.deps);
     expect(f.deps.loadReport).not.toHaveBeenCalled();
-    returnedPaths = ["app.js"];
+    returnedPaths = paths;
+    if (partial) {
+      const { recoverAttachedBatchReceipts } = await import("../scan-pi-batch-recovery.js");
+      const recoveryLedger = new CoverageLedger(dbPath);
+      try {
+        await recoverAttachedBatchReceipts({ options: resume, resolved: { folder: dir, roots: [dir], label: dir, reportTarget: dir },
+          deps: f.deps, openClient: async () => f.client, deadline: Date.now() + 5000 },
+        { ledger: recoveryLedger, scan: recoveryLedger.getScan(scanId)! });
+        expect(recoveryLedger.activeLeases(scanId)).toHaveLength(0);
+        expect(recoveryLedger.getScan(scanId)?.spentUsd).toBe(0.02);
+        expect(recoveryLedger.units(scanId, "reviewed")).toHaveLength(0);
+        expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(1);
+      } finally { recoveryLedger.close(); }
+      return;
+    }
     await runScan(dir, resume, f.deps);
     expect(f.requests.filter(([, path]) => path.endsWith("/start"))).toHaveLength(1);
     expect(f.deps.loadReport).toHaveBeenCalledExactlyOnceWith(f.client, reportId);

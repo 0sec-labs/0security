@@ -27,7 +27,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
-    || ((options.engineUrl || options.computer || options.skill === "policy-check") && Number(options.coverageRounds ?? 0) !== 0)
+    || (options.skill === "policy-check" && Number(options.coverageRounds ?? 0) !== 0)
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
@@ -166,7 +166,7 @@ export async function runPinnedSourceBatch(input: {
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
     sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
-    fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
+    fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened, unopenedCount: unopened.length, rounds: result.fileCoverage?.rounds ?? { allowed: coverageAllowed, used: coverageUsed } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });
   const receipt: PinnedSourceReceipt = {
