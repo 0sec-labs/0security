@@ -1,6 +1,6 @@
 # Pi migration status
 
-Pi supplies the shared native API transport. The runtime facade, provider-specific wire behavior, and persisted conversation format remain compatibility contracts for existing clients. The scoped defensive console scheduler uses Pi Agent Core. Each native review, report, or audit worker enters one Pi host loop. Pi schedules rounds limited to supported code-index lookups, skill loading, and finding registration. Mixed rounds run in host call order and delegate supported calls to Pi individually. The host retains provider accounting, cancellation, finding evidence validation, permissions, and state persistence.
+Pi supplies the shared native API transport. The runtime facade, provider-specific wire behavior, and persisted conversation format remain compatibility contracts for existing clients. The scoped defensive console scheduler uses Pi Agent Core. Each native review, report, or audit worker enters one Pi host loop. Pi schedules rounds limited to supported code-index lookups, skill loading, and finding registration. Mixed rounds schedule supported calls in the same Pi loop and dispatch remaining host calls in provider order. Defensive rounds reject ambiguous call IDs before dispatch. The host retains provider accounting, cancellation, finding evidence validation, permissions, and state persistence.
 
 | Surface | Pi coverage | Remaining compatibility work |
 | --- | --- | --- |
