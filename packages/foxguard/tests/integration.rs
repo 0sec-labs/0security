@@ -1109,8 +1109,8 @@ mod go {
 
         assert_eq!(
             findings.len(),
-            24,
-            "vulnerable.go should have 24 findings, got {}",
+            23,
+            "vulnerable.go should have 23 findings (an exact duplicate on one line is reported once), got {}",
             findings.len()
         );
 
@@ -2349,8 +2349,8 @@ mod rust_lang {
 
         assert_eq!(
             findings.len(),
-            21,
-            "vulnerable.rs should have 21 findings, got {}",
+            20,
+            "vulnerable.rs should have 20 findings (an exact duplicate on one line is reported once), got {}",
             findings.len()
         );
 
@@ -5055,11 +5055,11 @@ rules:
 
         let findings: Vec<serde_json::Value> = scan_json_findings_from_slice(&output.stdout);
 
-        // High and Critical only
+        // High and Critical only (js/pq-vulnerable-crypto is low).
         assert_eq!(
             findings.len(),
-            24,
-            "high severity filter on vulnerable.js should yield 24 findings, got {}",
+            21,
+            "high severity filter on vulnerable.js should yield 21 findings, got {}",
             findings.len()
         );
 
@@ -6883,4 +6883,66 @@ fn production_only_and_taint_only_views_filter_findings() {
     assert!(taint
         .iter()
         .all(|f| f["rule_id"].as_str().unwrap().contains("taint")));
+}
+
+/// A fail-closed literal allowlist or fixed-prefix check (reject branch ends in
+/// `exit` or `return`) clears taint for the later rm, cp, curl and eval.
+#[test]
+fn test_fail_closed_bash_allowlist_and_prefix_guards_have_no_taint_findings() {
+    let output = foxguard_cmd_isolated()
+        .args(["tests/fixtures/safe_bash_guarded_inputs.sh", "-f", "json"])
+        .output()
+        .expect("failed to execute foxguard");
+    let findings: Vec<_> = scan_json_findings_from_slice(&output.stdout)
+        .into_iter()
+        .filter(|f| {
+            f["rule_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("bash/taint-"))
+        })
+        .collect();
+    assert!(
+        findings.is_empty(),
+        "guarded values must not fire: {findings:?}"
+    );
+}
+
+/// Checks that do not bound the value (no `..` rejection, no trailing slash, a guard that
+/// does not stop, a guard in one branch, a path prefix before eval) still report.
+#[test]
+fn test_weak_bash_guards_still_report_taint() {
+    let output = foxguard_cmd_isolated()
+        .args([
+            "tests/fixtures/vulnerable_bash_weak_guards.sh",
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("failed to execute foxguard");
+    let source = std::fs::read_to_string("tests/fixtures/vulnerable_bash_weak_guards.sh").unwrap();
+    let mut want: Vec<(u64, String)> = source
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            l.split_once("# FLAG ")
+                .map(|(_, rule)| ((i + 1) as u64, rule.trim().to_string()))
+        })
+        .collect();
+    let mut got: Vec<(u64, String)> = scan_json_findings_from_slice(&output.stdout)
+        .iter()
+        .filter(|f| {
+            f["rule_id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("bash/taint-"))
+        })
+        .map(|f| {
+            (
+                f["line"].as_u64().unwrap(),
+                f["rule_id"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    want.sort();
+    got.sort();
+    assert_eq!(got, want);
 }

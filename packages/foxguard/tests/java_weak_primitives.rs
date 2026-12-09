@@ -173,7 +173,8 @@ fn lines(findings: &std::collections::BTreeMap<String, Vec<u64>>, rule: &str) ->
 #[test]
 fn injection_rules_flag_every_vulnerable_sink() {
     let f = scan("vulnerable_java_injection.java");
-    assert_eq!(count(&f, "java/taint-path-traversal"), 12, "{f:?}");
+    // `Files.readAllBytes(Paths.get(..))` is one finding: one rule, one line.
+    assert_eq!(count(&f, "java/taint-path-traversal"), 11, "{f:?}");
     assert_eq!(count(&f, "java/taint-command-injection"), 5, "{f:?}");
     assert_eq!(count(&f, "java/taint-sql-injection"), 7, "{f:?}");
     assert_eq!(count(&f, "java/taint-ldap-injection"), 2, "{f:?}");

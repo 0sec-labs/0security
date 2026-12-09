@@ -16,7 +16,7 @@ import { Option, type Command } from "commander";
 import { effectiveTriageStatus, homeStateDir, compareFindingsByBusinessContext, parseFindingBusinessContext, type FindingBusinessContext } from "@0/engine/shared";
 import { osecDB, resolveOsecDbPath } from "@0/engine/storage";
 import { consoleTransportOptions, type ConsoleTransportOptions } from "../console-client.js";
-import { connect, DEFAULT_SCAN_MODEL, scanModelLabel } from "./scan.js";
+import { connect, DEFAULT_SCAN_MODEL_HELP, scanModelLabel } from "./scan.js";
 import { defaultFixDeps, PiFixExecutionError, runFix, type FixDeps, type FixOptions, type FixOutcome, type FixPublicationReceipt } from "./fix.js";
 import { shortFindingId } from "../finding-id.js";
 import { finishWithError, UsageError } from "./output.js";
@@ -351,7 +351,7 @@ export function registerBurndownCommand(program: Command, fixDeps: FixDeps = def
     .option("--min-attempts <n>", "Fixes to attempt before the failure share can stop the run", "4")
     .option("--pi", "Require bounded Pi proposals for model-backed fixes")
     .option("--provider <provider>", "API provider for bounded Pi remediation")
-    .option("--model <model>", `Model for the fix threads (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--model <model>", `Model for the fix threads (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--timeout <seconds>", "Maximum seconds to wait for one fix", "1800")
     .option("--retry", "Work again on findings that already have a fix branch or pull request")
     .option("--dry-run", "List what would be attempted and skipped; change nothing")

@@ -1125,6 +1125,17 @@
     "key"
    ]
   },
+  "reportDelete": {
+   "path": "/insights/latest/projects/{projectKey}/repos/{repositorySlug}/commits/{commitId}/reports/{key}",
+   "method": "delete",
+   "exists": true,
+   "parameters": [
+    "projectKey",
+    "commitId",
+    "repositorySlug",
+    "key"
+   ]
+  },
   "annotationsPost": {
    "path": "/insights/latest/projects/{projectKey}/repos/{repositorySlug}/commits/{commitId}/reports/{key}/annotations",
    "method": "post",

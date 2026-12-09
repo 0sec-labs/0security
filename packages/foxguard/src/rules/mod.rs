@@ -22,6 +22,7 @@ pub mod java_pathguard;
 pub mod java_primitives;
 pub mod java_scope;
 pub mod java_sink_args;
+pub(crate) mod java_sql_text;
 pub mod java_taint;
 #[cfg(test)]
 mod java_xxe_tests;
@@ -169,6 +170,36 @@ macro_rules! impl_rule {
             fn cwe(&self) -> Option<&str> { $cwe }
             fn description(&self) -> &str { $desc }
             fn language(&self) -> $crate::Language { $lang }
+            fn check(&self, $src: &str, $tree: &tree_sitter::Tree) -> Vec<$crate::Finding> {
+                let $self_ = self;
+                $($check_body)*
+            }
+        }
+    };
+
+    // ── Variant 1e: check only, with an applies_to_path predicate ────────
+    //
+    // For rules that do not hold in some kinds of file, e.g. a server-side
+    // SSRF rule in JavaScript the application serves to browsers.
+    (
+        $struct:ty,
+        id = $id:expr,
+        severity = $sev:expr,
+        cwe = $cwe:expr,
+        description = $desc:expr,
+        language = $lang:expr,
+        applies_to_path = $applies:expr,
+        fn check($self_:ident, $src:ident, $tree:ident) { $($check_body:tt)* }
+    ) => {
+        impl $crate::rules::Rule for $struct {
+            fn id(&self) -> &str { $id }
+            fn severity(&self) -> $crate::Severity { $sev }
+            fn cwe(&self) -> Option<&str> { $cwe }
+            fn description(&self) -> &str { $desc }
+            fn language(&self) -> $crate::Language { $lang }
+            fn applies_to_path(&self, path: &std::path::Path) -> bool {
+                ($applies)(path)
+            }
             fn check(&self, $src: &str, $tree: &tree_sitter::Tree) -> Vec<$crate::Finding> {
                 let $self_ = self;
                 $($check_body)*

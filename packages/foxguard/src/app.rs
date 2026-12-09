@@ -25,7 +25,7 @@ use crate::secrets::{
     scan_directory_with_config_and_notices, scan_paths_with_config_and_notices, SecretScanConfig,
 };
 use crate::Finding;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub struct ScanExecution {
@@ -453,6 +453,8 @@ fn execute_scan_resolved(
     let override_warnings =
         apply_severity_overrides(&mut findings, config.as_ref(), &known_rule_ids);
     notices.extend(override_warnings);
+    crate::config::apply_test_code_policy(&mut findings, config.as_ref(), Path::new(&scan.path));
+    dedupe_same_rule_and_line(&mut findings);
 
     if let Some(min_conf) = scan.min_confidence {
         findings.retain(|f| f.confidence >= min_conf);
@@ -715,6 +717,12 @@ pub fn execute_diff(args: &DiffArgs) -> Result<DiffExecution, String> {
         &known_rule_ids,
     );
     notices.extend(override_warnings);
+    crate::config::apply_test_code_policy(
+        &mut diff_result.new_findings,
+        config.as_ref(),
+        Path::new(&args.path),
+    );
+    dedupe_same_rule_and_line(&mut diff_result.new_findings);
 
     if let Some(min_conf) = min_confidence {
         diff_result
@@ -1059,6 +1067,30 @@ fn validate_rules_path(rules: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// Keep one finding per rule, file and line: two sinks of one rule on the same
+/// line (or two paths into one sink) are one thing to fix, and report
+/// consumers that key on rule and line otherwise show duplicates. The first
+/// finding in report order wins, except that a higher severity replaces it.
+fn dedupe_same_rule_and_line(findings: &mut Vec<Finding>) {
+    let mut index: HashMap<(String, String, usize), usize> = HashMap::new();
+    let mut kept: Vec<Finding> = Vec::with_capacity(findings.len());
+    for finding in findings.drain(..) {
+        let key = (finding.rule_id.clone(), finding.file.clone(), finding.line);
+        match index.get(&key) {
+            Some(&i) => {
+                if finding.severity > kept[i].severity {
+                    kept[i] = finding;
+                }
+            }
+            None => {
+                index.insert(key, kept.len());
+                kept.push(finding);
+            }
+        }
+    }
+    *findings = kept;
+}
+
 /// Returns `true` if the rule ID belongs to the PQ audit rule set.
 fn is_pq_rule_id(id: &str) -> bool {
     id.contains("pq-vulnerable")
@@ -1089,6 +1121,35 @@ mod tests {
     use super::*;
     use crate::cli::Cli;
     use clap::Parser;
+
+    #[test]
+    fn dedupe_keeps_one_finding_per_rule_file_and_line() {
+        let mk = |rule: &str, line: usize, column: usize, severity: crate::Severity| {
+            let mut f: Finding = serde_json::from_value(serde_json::json!({
+                "rule_id": rule, "severity": "low", "cwe": null, "description": "d",
+                "file": "a.java", "line": line, "column": column, "end_line": line,
+                "end_column": column + 1, "snippet": "x"
+            }))
+            .expect("finding");
+            f.severity = severity;
+            f
+        };
+        let mut findings = vec![
+            mk("java/a", 3, 9, crate::Severity::High),
+            mk("java/a", 3, 28, crate::Severity::Critical),
+            mk("java/b", 3, 9, crate::Severity::High),
+            mk("java/a", 4, 9, crate::Severity::High),
+        ];
+        dedupe_same_rule_and_line(&mut findings);
+        let kept: Vec<(&str, usize, usize)> = findings
+            .iter()
+            .map(|f| (f.rule_id.as_str(), f.line, f.column))
+            .collect();
+        assert_eq!(
+            kept,
+            vec![("java/a", 3, 28), ("java/b", 3, 9), ("java/a", 4, 9)]
+        );
+    }
 
     #[test]
     fn tui_keeps_baselined_findings_reviewable_while_cli_suppresses_them() {

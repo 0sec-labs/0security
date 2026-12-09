@@ -55,7 +55,9 @@ export async function startFakeBitbucket(platform: Platform, token = "fake-token
       // Code Insights (both products).
       const reportMatch = cloud ? /\/commit\/([0-9a-f]+)\/reports\/([^/]+)(\/annotations)?$/.exec(path) : /\/commits\/([0-9a-f]+)\/reports\/([^/]+)(\/annotations)?$/.exec(path);
       if (reportMatch && (cloud ? path.startsWith(base) : path.startsWith(insights))) {
-        if (method === "PUT" && !reportMatch[3]) { state.report = { path, body, annotations: [] }; return send(cloud ? 200 : 204, cloud ? body : undefined); }
+        // As on Bitbucket: a PUT to the same report keeps the annotations posted before; only a DELETE removes them.
+        if (method === "PUT" && !reportMatch[3]) { state.report = { path, body, annotations: state.report?.path === path ? state.report.annotations : [] }; return send(cloud ? 200 : 204, cloud ? body : undefined); }
+        if (method === "DELETE" && !reportMatch[3]) { if (state.report?.path !== path) return send(404, {}); state.report = undefined; return send(204); }
         if (method === "POST" && reportMatch[3] && state.report) {
           const list = cloud ? body : (body as { annotations: unknown[] }).annotations;
           state.report.annotations.push(...(list as unknown[]));

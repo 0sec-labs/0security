@@ -6,7 +6,7 @@
  * (docs/design/scan-as-a-thread.md). The thread shows up in `0 threads` like any other.
  */
 import { renderMarkdownForTerminal } from "../terminal-markdown.js";
-import { analyticsPipeline } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
+import { analyticsPipeline, describeProviderSelection } from "@0/engine"; import { announceProvider } from "./scan-provider-note.js";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,10 +23,12 @@ import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, emptyStoredReport, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchPolicy, batchPrepass, batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
 import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unexpectedChanges, unopenedFiles } from "../scan-review.js";
-import { BATCH_CONCURRENCY_CEILING, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
+import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
+import { inPool } from "../scan-pool.js";
+import { mergeRerun, neverOpenedCount, rerunUnopenedUnits, type UnopenedRerunSummary } from "../scan-unopened-rerun.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
 import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
 import { DEFAULT_BATCH_SIZE, keepsOneThread, moduleShardOf, ownersOfFile, planBatchedScan, unbatchedNote, type BatchedSetup } from "../scan-batched.js";
@@ -35,7 +37,7 @@ import { printCoverage, printPlan } from "./scan-planning-output.js";
 import { parseMinCoverage, refuseBelowMinCoverage } from "../scan-coverage-gate.js";
 import { withoutCredentials, wholeNumber } from "../scan-flags.js"; import { TRIAGE_FLAG_HELP, triageBudget, triageMin, validateTriageFlags, type TriageOptions } from "../scan-triage.js"; import { runTriageStage } from "../scan-triage-stage.js";
 import { interactiveScopeHint } from "../threat-interview-findings.js";
-import { attachedResumeArgs, resumeCommand, resumeHint, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
+import { attachedResumeArgs, resumeCommand, resumeHint, runBatchTally, type ResumeHint } from "../scan-resume.js"; import { mergeScanFindings, rescanPlan, validateRescan } from "../scan-rescan.js"; import { unitEvidence, unitRecord } from "../scan-unit-results.js";
 import { businessContextSteering } from "../business-context.js";
 import { loadContextFor } from "../business-context-load.js";
 import { applyBusinessContext } from "../scan-report.js";
@@ -59,6 +61,7 @@ import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-re
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
+import { concurrencyText } from "../scan-eta.js";
 import { exitMeaning, spendLine, withHeartbeat } from "../scan-progress.js";
 import { checkMatchers, inventoryOptions, matcherFlags, scanScope } from "../inventory-options.js";
 import { checkProposeMatchersFlags, PROPOSE_MATCHERS_OPTION, runProposeMatchers, type MatcherProposer } from "../proposed-matchers.js";
@@ -74,15 +77,30 @@ const DEFAULT_BUDGET_USD = 5;
 /** Chosen by measurement: on the same one-file scan it finished in 26s and $0.0014 and recorded its finding first try; glm-5.3-flash took minutes and rejected a dozen `finding` calls. */
 export const DEFAULT_SCAN_MODEL = "gpt-6-luna";
 
+/** Providers that serve `DEFAULT_SCAN_MODEL` under that id. Azure deployments are often named after the OpenAI model, so it keeps the old default. */
+const OPENAI_FAMILY = new Set(["openai", "chatgpt-codex", "azure"]);
+
 /**
  * The model to request when `--model` is absent. A pinned provider other than OpenAI, `--provider` or `ZERO_MODEL` means the operator
  * already chose where models come from, so no model is sent and the engine resolves it (`ZERO_MODEL`, then the provider's own default).
  * An explicit model would beat `ZERO_MODEL` and, being an OpenAI id, switch a Bedrock-pinned run to OpenAI.
+ *
+ * With nothing chosen, the credentials in this shell decide, read the way the engine reads them: an OpenAI key or ChatGPT sign-in
+ * (or no credential this shell can see, for example a saved connection or a remote engine) keeps `DEFAULT_SCAN_MODEL`; any other
+ * provider (only `ANTHROPIC_API_KEY` in CI, say) gets no model, so the engine uses that provider's default instead of sending it an
+ * OpenAI id it answers with "model not found".
  */
 export function defaultScanModel(options: { provider?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const pinned = (env["ZERO_FORCE_PROVIDER"] ?? env["ZERO_SELECTED_PROVIDER"])?.trim().toLowerCase();
   if (options.provider || env["ZERO_MODEL"]?.trim() || (pinned && pinned !== "openai")) return undefined;
-  return DEFAULT_SCAN_MODEL;
+  if (pinned) return DEFAULT_SCAN_MODEL;
+  const ambient = ambientScanProvider(env);
+  return ambient && !OPENAI_FAMILY.has(ambient.provider) ? undefined : DEFAULT_SCAN_MODEL;
+}
+
+/** The provider and model the engine would pick from this shell's credentials for an unpinned scan, or undefined when it sees none. */
+function ambientScanProvider(env: NodeJS.ProcessEnv): { provider: string; model: string } | undefined {
+  try { return describeProviderSelection({ model: DEFAULT_SCAN_MODEL }, env); } catch { return undefined; }
 }
 
 /** The `model` member of a session's runtime request: the flag, else the provider-aware default, else nothing. */
@@ -93,8 +111,11 @@ export function scanModelField(options: { model?: string | undefined; provider?:
 
 /** The model as shown in metrics and reports when the engine picks it. */
 export function scanModelLabel(options: { model?: string | undefined; provider?: string | undefined }, env: NodeJS.ProcessEnv = process.env): string {
-  return options.model ?? defaultScanModel(options, env) ?? env["ZERO_MODEL"]?.trim() ?? (env["ZERO_SELECTED_PROVIDER"]?.trim().toLowerCase() === "bedrock" ? env["ZERO_BEDROCK_MODEL"]?.trim() : undefined) ?? "provider default";
+  const pinned = Boolean(options.provider || env["ZERO_FORCE_PROVIDER"]?.trim() || env["ZERO_SELECTED_PROVIDER"]?.trim());
+  return options.model ?? defaultScanModel(options, env) ?? env["ZERO_MODEL"]?.trim() ?? (env["ZERO_SELECTED_PROVIDER"]?.trim().toLowerCase() === "bedrock" ? env["ZERO_BEDROCK_MODEL"]?.trim() : undefined) ?? (pinned ? undefined : ambientScanProvider(env)?.model) ?? "provider default";
 }
+/** What `--model` help says the default is. */
+export const DEFAULT_SCAN_MODEL_HELP = `${DEFAULT_SCAN_MODEL} with an OpenAI key or ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or a pinned provider's default when set`;
 /** The longest one batch may run. A batch that passes it is cancelled and stays pending; the scan goes on with the next one. */
 export const DEFAULT_BATCH_TIMEOUT_SECONDS = 900;
 const MAX_RETRIES = 5;
@@ -471,7 +492,9 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     const after = finishedThread(waited.snapshot);
     if (typeof after.usage.costUsd === "number" && spent !== undefined) lastRoundCost = Math.max(0, after.usage.costUsd - spent);
     calls = await transcript(waited.snapshot);
-    const still = unopenedFiles(expected, calls, resolved.folder);
+    // A file seen opened stays opened: the transcript read after a round can be shorter than the one before (a compacted or
+    // windowed snapshot), and must not turn files already read back into unopened ones (that printed "opened -6 of 3 files").
+    const still = unopenedFiles(expected, calls, resolved.folder).filter(file => unopened.includes(file));
     const opened = unopened.length - still.length;
     deps.err(`thread ${id}: follow-up round ${rounds} opened ${opened} of ${unopened.length} file${unopened.length === 1 ? "" : "s"}`);
     stalled = opened > 0 ? 0 : stalled + 1;
@@ -499,16 +522,6 @@ function childLine(children: ScanChildren | undefined): string {
   if (!children) return "";
   const tokens = children.inputTokens !== undefined ? `, ${children.inputTokens + (children.outputTokens ?? 0)} tokens (included in the usage above)` : "";
   return `; ${children.count} helper thread${children.count === 1 ? "" : "s"} (${children.turns} turns, ${children.toolCalls} tool calls${tokens})`;
-}
-
-/** Run `count` tasks, at most `limit` at a time, in order of index. */
-async function inPool<T>(count: number, limit: number, task: (index: number) => Promise<T>): Promise<T[]> {
-  const results: T[] = new Array(count);
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, count) }, async () => {
-    while (next < count) { const index = next++; results[index] = await task(index); }
-  }));
-  return results;
 }
 
 /**
@@ -644,7 +657,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   // Batch numbers are the scan's own (batch 18 of 58 in every run); run-relative counts are labelled as this run's.
   const scanTotal = new Set(ledger.units(scan.id).map(unit => unit.batch)).size;
   const batchRuns = new Map<number, { attempts: number; durationMs: number; costUsd: number | null; threadIds: string[] }>();
-  deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : setup.rescanOf ? `scan ${scan.id} (rescan of ${setup.rescanOf})` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run in this run${scanTotal !== count ? ` (of ${scanTotal} in the scan)` : ""}; whole-scan time limit ${ctx.timeoutSeconds}s${ctx.timeoutExplicit ? " (--timeout)" : " (worked out from the batches; --timeout sets it exactly)"}` : "nothing is pending"}`);
+  const concurrency = batchConcurrency(options.concurrency, count);
+  deps.err(`${setup.resumed ? `resuming scan ${scan.id}` : setup.rescanOf ? `scan ${scan.id} (rescan of ${setup.rescanOf})` : `scan ${scan.id}`}: ${setup.summaryText} ${count ? `${count} batch${count === 1 ? "" : "es"} to run in this run${scanTotal !== count ? ` (of ${scanTotal} in the scan)` : ""}; whole-scan time limit ${ctx.timeoutSeconds}s${ctx.timeoutExplicit ? " (--timeout)" : " (worked out from the batches; --timeout sets it exactly)"}; ${concurrencyText(concurrency, count)}` : "nothing is pending"}`);
 
   const runOneBatch = async (passCtx: PassContext, batch: Batch, totalBatches: number, batchBudget: number): Promise<BatchOutcome> => {
     // Hits of the pattern scanners that sit in this batch's files are its leads; the others belong to other batches.
@@ -679,7 +693,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const serveWarning = serveFlagWarnings(workerMode, options);
   if (serveWarning) deps.err(serveWarning);
   let run = await runBatchesOrServe(workerMode, {
-    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, ...retryInput(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
+    batches: setup.batches, ledger, scanId: scan.id, budgetUsd: budget, deadline: ctx.deadline, concurrency: concurrency.value, total: scanTotal, shouldStop: () => ctx.interrupt?.requested() === true, ...(options.batchCeiling !== undefined ? { batchCeilingUsd: Number(options.batchCeiling) } : {}), log: deps.err, ...retryInput(options), sleep: deps.sleep, record: unitRecord(scanModelLabel(options), options, resolved.roots),
     run: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget),
   }, { pinnedSource: ctx.pinnedBatch, ...(scan.gitHead !== undefined ? { gitHead: scan.gitHead } : {}), batchTimeoutSeconds: Number(options.batchTimeout ?? DEFAULT_BATCH_TIMEOUT_SECONDS) });
   const firstError = run.outcomes.map(item => item.outcome.error).find(Boolean);
@@ -695,7 +709,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   if (fallback && remainingBudget >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
     const ownersOf = ownersOfFile(options.codeowners);
     const fallbackCtx: PassContext = { ...ctx, options: { ...options, model: fallback.model, ...(fallback.provider ? { provider: fallback.provider } : {}) } };
-    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: Number(options.concurrency ?? 1), ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
+    const result = await rerunRefusedBatches({ scanId: scan.id, batchSize: scan.batchSize, ledger, remainingBudget, deadline: ctx.deadline, concurrency: concurrency.value, ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), fallback, shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(fallbackCtx.options), fallbackCtx.options, resolved.roots), runBatch: (batch, _runTotal, batchBudget) => runOneBatch(fallbackCtx, batch, scanTotal, batchBudget), total: scanTotal });
     if (result) {
       refusedRerun = result.refusedRerun;
       refusedBatches = result.refusedBatches;
@@ -704,12 +718,20 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
     }
   }
 
+  // Units a thread of this run finished without opening get one more pass in fresh threads, while budget and time last.
+  let unopenedRerun: UnopenedRerunSummary | undefined;
+  if (!ctx.pinnedBatch && workerMode.kind === "inline" && coverageRounds(options) > 0 && !run.interrupted && !run.budgetHit && !run.timedOut && ctx.interrupt?.requested() !== true && Math.max(0, budget - run.spentUsd) >= MIN_BATCH_BUDGET_USD && deps.now().getTime() < ctx.deadline) {
+    const ownersOf = ownersOfFile(options.codeowners);
+    const result = await rerunUnopenedUnits({ scanId: scan.id, batchSize: scan.batchSize, ledger, threadIds: new Set(ran.keys()), remainingBudget: Math.max(0, budget - run.spentUsd), deadline: ctx.deadline, concurrency: concurrency.value, ...retryInput(options), sleep: deps.sleep, log: deps.err, shardOf: moduleShardOf(resolved.folder), ...(ownersOf ? { ownersOf } : {}), shouldStop: () => ctx.interrupt?.requested() === true, record: unitRecord(scanModelLabel(options), options, resolved.roots), runBatch: (batch, batchBudget) => runOneBatch(ctx, batch, scanTotal, batchBudget), total: scanTotal });
+    if (result) { unopenedRerun = result.summary; run = mergeRerun(run, result.rerun); deps.err(`the extra pass reviewed ${result.summary.reviewedUnits} of ${result.summary.units} unit${result.summary.units === 1 ? "" : "s"} not opened before`); }
+  }
+
   const units = ledger.units(scan.id);
   const summary = summarizeCoverage(scan.id, units);
   const fileCoverage = fileCoverageOf([...ran.values()], coverageRounds(options));
   const children = summarizeChildren([...ran.values()].map(pass => pass.children));
   // Files of a thread that finished and were never opened: their units are pending ("not opened"), and the sentence says so.
-  const neverOpened = coverageRounds(options) > 0 ? new Set([...ran.values()].filter(pass => !pass.done.failed && !pass.budgetExhausted && !pass.timedOut && !pass.batchTimedOut && !pass.failure).flatMap(pass => pass.files.unopened)).size : 0;
+  const neverOpened = coverageRounds(options) > 0 ? neverOpenedCount([...ran.values()]) : 0;
   const statement = `${coverageSentence(summary)}${neverOpened ? `; ${neverOpened} file${neverOpened === 1 ? "" : "s"} never opened` : ""}${refusalStatementTail(refusedBatchesInitial, refusedBatches, refusedRerun)}`;
   const failures = run.failures.length ? run.failures.map(item => item.message) : run.outcomes.filter(item => !item.outcome.reviewed && item.outcome.failed && item.outcome.failure?.cause !== "provider_refusal").map(item => item.outcome.error ?? "no reason given");
   const batchIds = new Set(units.map(unit => unit.batch));
@@ -717,13 +739,13 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const unresolvedRuns = new Set(run.outcomes.filter(item => item.outcome.durable === "pending").map(item => item.outcome.threadId));
   const reservedSourceSpend = unresolvedRuns.size > 0;
   const reservedUsd = reservedSourceSpend ? ledger.activeLeases(scan.id).filter(lease => unresolvedRuns.has(lease.pinnedRunId)).reduce((sum, lease) => sum + lease.budgetShareUsd, 0) : 0;
-  const hint: ResumeHint | undefined = reservedSourceSpend ? undefined : resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), run: { reviewed: run.outcomes.filter(item => item.outcome.reviewed).length, total: count } }, attachedResumeArgs(options, ctx.pinnedBatch));
+  const hint: ResumeHint | undefined = reservedSourceSpend ? undefined : resumeHint(resolved.label, summary, { budgetHit: run.budgetHit, budgetUsd: budget, spentUsd: run.spentUsd, ...(run.tooSmall ? { tooSmall: run.tooSmall } : {}), ceilingBatches: run.ceilingHits, batchCeilingUsd: run.batchCeilingUsd, batches: { reviewed: summaryBatches.reviewed, total: summaryBatches.total }, timedOut: run.timedOut, timeoutSeconds: ctx.timeoutSeconds, timeoutExplicit: ctx.timeoutExplicit, failures, scanSpentUsd: ledger.getScan(scan.id)?.spentUsd, failedAll: run.outcomes.length > 0 && run.outcomes.every(item => !item.outcome.reviewed && item.outcome.failed && !item.outcome.interrupted), ...(run.interrupted ? { interrupted: true, signal: ctx.interrupt?.signal() ?? "an interrupt signal" } : {}), ...(setup.resumed ? { resumed: true } : {}), ...(setup.resumed || count !== summaryBatches.total ? { run: runBatchTally(setup.batches, units) } : {}), unreached: units.filter(unit => unit.status === "pending" || unit.status === "claimed").map(unit => ({ kind: unit.kind, path: unit.path, ...(unit.startLine !== undefined ? { startLine: unit.startLine } : {}), ...(unit.name ? { name: unit.name } : {}), ...(unit.files ? { files: unit.files } : {}), batch: unit.batch + 1, ...(unit.reason ? { reason: unit.reason } : {}) })) }, attachedResumeArgs(options, ctx.pinnedBatch));
   const unitResults = ledger.unitResults(scan.id).map(row => ({
     unitId: row.unitId, attempt: row.attempt, outcome: row.outcome, model: row.model, settingsHash: row.settingsHash, findingIds: row.findingIds,
     ...(row.costUsd !== undefined ? { costUsd: row.costUsd } : {}), ...(row.failureCause ? { failureCause: row.failureCause } : {}), ...(row.error ? { error: row.error } : {}),
     ...(row.threadId ? { threadId: row.threadId } : {}), startedAt: row.startedAt, finishedAt: row.finishedAt,
   }));
-  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: reservedSourceSpend ? run.perBatch.reduce((sum, batch) => sum + (batch.spentUsd ?? 0), 0) : run.spentUsd, reservedUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
+  const coverage = { ...coverageReport(summary, statement, units, { retried: run.retried, failures: run.failures, retriesAllowed: run.retriesAllowed, budget: { totalUsd: budget, spentUsd: reservedSourceSpend ? run.perBatch.reduce((sum, batch) => sum + (batch.spentUsd ?? 0), 0) : run.spentUsd, reservedUsd, batchCeilingUsd: run.batchCeilingUsd, perBatch: run.perBatch }, ...(fileCoverage ? { files: fileCoverage } : {}) }), ...(unopenedRerun ? { unopenedRerun } : {}), ...(refusedRerun ? { refusedRerun } : {}), ...(refusedBatches ? { refusedBatches } : {}), ...(hint ? { resume: hint.command, stoppedBy: hint.stoppedBy, stopStatus: hint.status } : {}),
     ...(children ? { children: childTotals(children) } : {}),
     ...(unitResults.length ? { unitResults } : {}),
     batchRuns: summarizeBatchRuns(setup.batches, batchRuns, units, id => ran.get(id)?.children.length, Boolean(children)),
@@ -1176,7 +1198,7 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--overwrite-sheet", "With --evaluation-sheet: replace the sheet files in a folder that already has files (other files are left alone)")
     .option("--poc-image <image>", "Run the proof of concept of each high or critical finding in this container image, network off, and label the finding script-matched, script-unmatched or static-only. Must be pinned by digest (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security config set executedPocImage`; otherwise off. Needs Docker or podman")
     .option("--skill <id>", "Skill that holds the scan method", "scan")
-    .option("--model <model>", `Model for the scan thread (default: ${DEFAULT_SCAN_MODEL}; ZERO_MODEL or a pinned provider's default when set)`)
+    .option("--model <model>", `Model for the scan thread (default: ${DEFAULT_SCAN_MODEL_HELP})`)
     .option("--provider <id>", "Explicit model provider for this scan (its default model unless --model is given)")
     .option("--fallback-model <model>", "Opt in: re-run the batches the model provider refused, once, on this model (provider:model, split at the first colon, or a bare model on the scan's provider). The provider needs credentials configured. Spends only the remaining --budget")
     .option("--rerun-refused", "Opt in: re-run the refused batches, once, on the first entry of ZERO_LLM_FALLBACK, within the remaining --budget. Without this or --fallback-model, 0 never switches models")
@@ -1188,14 +1210,14 @@ export function registerScanCommand(program: Command, deps: ScanDeps = defaultSc
     .option("--coverage-rounds <n>", `After a thread ends, send it a follow-up that names the source files it never opened, up to this many times (0 to ${MAX_COVERAGE_ROUNDS}; 0 turns it off). Each round counts against --budget`, String(DEFAULT_COVERAGE_ROUNDS))
     .option("--batch-ceiling <usd>", "The most one batch may spend. Batches draw from the shared --budget as they need it, so this only guards against one runaway batch (default: half of --budget, less with higher --concurrency)")
     .option("--batch-timeout <seconds>", `Longest one batch may run before it is cancelled and left pending (the scan goes on with the next batch); --timeout limits the whole scan`, String(DEFAULT_BATCH_TIMEOUT_SECONDS))
-    .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). With --target-url: Nuclei templates that run at once (1 to 25, default 5)`, "1")
+    .option("--concurrency <n>", `Batches that run at the same time (1 to ${DEFAULT_MAX_BATCH_CONCURRENCY}; ZERO_SCAN_MAX_CONCURRENCY allows up to ${BATCH_CONCURRENCY_CEILING}). Default: ${AUTO_BATCH_CONCURRENCY} for a scan of more than ${AUTO_CONCURRENCY_MIN_BATCHES} batches, else 1. With --target-url: Nuclei templates that run at once (1 to 25, default 5)`)
     .option("--serve-ledger", "Own the coverage ledger for multi-worker batches (claim/lease/result); workers never open the database")
     .option("--workers <n>", `In-process claim workers (1 to ${BATCH_CONCURRENCY_CEILING}); implies --serve-ledger. Default without the flag: runBatches`)
     .option("--resume <scan>", "Continue the units an earlier batched scan of this folder did not reach (a scan id from its report, or latest); refuses when the git HEAD changed unless --force")
     .option("--rescan <scan>", "Queue the units of an earlier batched scan of this folder again as a new scan linked to it (a scan id, or latest), with whatever --model and settings you give now. The earlier scan and its results are kept; the report merges the findings of both and says which scans found each")
     .option("--rescan-units <ids|glob>", "With --rescan: only the units whose id, path or path:line matches one of these comma-separated names or globs (default: all units)")
     .option("--force", "With --resume or --rescan: continue even though the folder's git HEAD changed")
-    .option("--coverage [scan]", "Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON")
+    .option("--coverage [scan]", "Print the coverage ledger of a batched scan of this folder (the latest, or the id given) and exit; --format json for JSON. Batch numbers start at 1, as in the scan's own lines")
     .option("--allow-partial", "Exit by the findings alone (0, or 1 with --fail-on) when the scan stops before it reviews everything; the report still says it is partial") .option("--no-dedupe", "Keep every finding: do not merge findings that look like the same flaw reported twice") .option("--sarif-unlocated <mode>", "SARIF for a finding that cites no file: skip (default; counted in the run properties) or repo-root (anchored at README.md line 1, marked synthetic)", "skip")
     .option("--plan", "List the entry points, the batches and a rough cost range for the folder, then exit; calls no model and writes nothing")
     .option("--min-coverage <percent>", "Refuse to start (exit 1, before any model call or spend) when fewer than this share (0 to 100) of the source files are covered by units: files too large, past the unit limit or unreadable do not count. Default: off. Narrow with --scope or raise the limits. --plan shows the same facts and the verdict")

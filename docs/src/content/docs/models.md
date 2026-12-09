@@ -74,7 +74,7 @@ To keep models in your AWS account, run a [LiteLLM](https://docs.litellm.ai) pro
 model_list:
   - model_name: claude-bedrock
     litellm_params:
-      model: bedrock/anthropic.claude-sonnet-4-5-20250929-v1:0
+      model: bedrock/eu.anthropic.claude-sonnet-5-5
       aws_region_name: eu-central-1
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
@@ -141,13 +141,13 @@ The token is sent only to an `https` Azure endpoint, kept in memory and never wr
 export AWS_PROFILE="audit-prod"
 export AWS_REGION="eu-central-1"
 env ZERO_SELECTED_PROVIDER=bedrock \
-  ZERO_MODEL="eu.anthropic.claude-sonnet-4-5-20250929-v1:0" \
+  ZERO_MODEL="eu.anthropic.claude-sonnet-5-5" \
   0 -p "Review ./authorized-repo"
 ```
 
 - Region: `AWS_REGION`, `AWS_DEFAULT_REGION`, the profile, then `us-east-1`.
 - Endpoint: `BEDROCK_BASE_URL` for a VPC endpoint or proxy.
-- Model: `--model`, then `ZERO_MODEL`, then `ZERO_BEDROCK_MODEL`. Default `global.anthropic.claude-sonnet-4-5-20250929-v1:0`. It must support tool use through the Converse API.
+- Model: `--model`, then `ZERO_MODEL`, then `ZERO_BEDROCK_MODEL`. Default `global.anthropic.claude-sonnet-5-5` (global cross-region inference). To keep requests in one geography use the `eu.` or `us.` inference profile instead, for example `eu.anthropic.claude-sonnet-5-5`. It must support tool use through the Converse API.
 
 For an inference profile (the default is one), allow both actions on the profile and on the foundation model behind it. Replace region and account:
 
@@ -156,8 +156,8 @@ For an inference profile (the default is one), allow both actions on the profile
   "Effect": "Allow",
   "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
   "Resource": [
-    "arn:aws:bedrock:eu-central-1:111122223333:inference-profile/global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-    "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-4-5-20250929-v1:0"
+    "arn:aws:bedrock:eu-central-1:111122223333:inference-profile/global.anthropic.claude-sonnet-5-5",
+    "arn:aws:bedrock:*::foundation-model/anthropic.claude-sonnet-5-5"
   ]
 }
 ```
@@ -167,7 +167,7 @@ This policy has not been run against a real Bedrock endpoint.
 Bedrock has no API key, so `models connect` never asks for one. It saves non-secret settings and tells you what this host is missing:
 
 ```bash
-0security models connect bedrock --region eu-central-1 --profile audit-prod --model eu.anthropic.claude-sonnet-4-5-20250929-v1:0
+0security models connect bedrock --region eu-central-1 --profile audit-prod --model eu.anthropic.claude-sonnet-5-5
 0security models connect bedrock --test
 ```
 

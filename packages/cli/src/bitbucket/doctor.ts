@@ -140,7 +140,8 @@ export async function runDoctor(options: DoctorOptions, deps: DoctorDeps = {}): 
     };
     let written = false;
     let failure: { detail: string; next: string } | undefined;
-    try { await client!.publishInsights(payload, { owner, repo, commit }); written = true; }
+    // The id is new, so there is no earlier report to delete first: this checks the write alone.
+    try { await client!.publishInsights(payload, { owner, repo, commit }, { fresh: true }); written = true; }
     catch (error) { failure = reasonFor(error, scopes.insights); }
     let leftover = "";
     try { await client!.deleteInsightsReport({ owner, repo, commit, reportId }); }

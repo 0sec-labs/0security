@@ -85,10 +85,13 @@ foxguard auto-discovers `.foxguard.yml` from the scan path upward.
 scan:
   baseline: .foxguard/baseline.json
   disable_rules: [py/no-eval]
+  test_code: low   # low (default) | keep | skip
 
 secrets:
   exclude_paths: [fixtures, testdata]
 ```
+
+Findings in test sources (`src/test/`, `src/it/`, `test/`, `tests/`, `__tests__/`, `FooTest.java`, `foo_test.go`, `test_foo.py`, `foo.spec.ts`, ...) are reported at `low` and tagged `test-code` by default. Use `test_code: keep` to report them at the rule's severity, or `skip` to drop them.
 
 Suppress an accepted finding inline with `// foxguard: ignore[rule-id]`.
 

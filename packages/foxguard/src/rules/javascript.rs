@@ -1171,7 +1171,7 @@ pub struct PqVulnerableCrypto;
 impl_rule! {
     PqVulnerableCrypto,
     id = "js/pq-vulnerable-crypto",
-    severity = Severity::High,
+    severity = Severity::Low,
     cwe = Some("CWE-327"),
     description = "Use of quantum-vulnerable cryptographic algorithm (RSA/ECDSA/ECDH/DH/Ed25519)",
     language = Language::JavaScript,
@@ -1445,6 +1445,29 @@ impl_rule! {
 
 // ─── Rule 10: no-prototype-pollution ────────────────────────────────────────
 
+/// True for script the application serves to browsers rather than runs on a
+/// server: JVM web resources (`src/main/resources/`, `src/main/webapp/`) and
+/// `static/`, `public/` or `wwwroot/` asset directories. A `fetch(url)` there
+/// is sent by the visitor's browser with the visitor's network position, so
+/// it is not server-side request forgery. The scanner passes paths relative
+/// to the scan root, so a checkout that happens to live under `public/` is
+/// not affected.
+pub(crate) fn is_browser_asset_path(path: &std::path::Path) -> bool {
+    let normalized = format!("/{}", path.to_string_lossy().replace('\\', "/"));
+    if normalized.contains("/src/main/resources/") || normalized.contains("/src/main/webapp/") {
+        return true;
+    }
+    path.parent().is_some_and(|dir| {
+        dir.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(name)
+                    if matches!(name.to_str(), Some("static" | "public" | "wwwroot"))
+            )
+        })
+    })
+}
+
 pub struct NoSsrf;
 
 impl_rule! {
@@ -1454,6 +1477,7 @@ impl_rule! {
     cwe = Some("CWE-918"),
     description = "Potential SSRF via dynamic outbound request URL",
     language = Language::JavaScript,
+    applies_to_path = |path: &std::path::Path| !is_browser_asset_path(path),
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();

@@ -7,7 +7,7 @@
  * Nothing the scan produced is copied into a comment without removing links, markup and @mentions first.
  */
 import { createHash } from "node:crypto";
-import { buildCodeInsights, readInsightFindings, DEFAULT_REPORT_ID, type InsightFinding } from "../code-insights.js";
+import { buildCodeInsights, readInsightFindings, readScanState, scanCompletion, DEFAULT_REPORT_ID, type InsightFinding, type ScanState } from "../code-insights.js";
 import { withoutOutOfScope } from "../commands/findings-upload.js";
 import { oneLine } from "../web/pr-review.js";
 import type { BitbucketClient, PullRequest, PullRequestComment } from "./client.js";
@@ -94,12 +94,15 @@ function inlineBody(reportId: string, finding: InsightFinding): string {
   return lines.join("\n\n").replace(/\n\n\n/g, "\n\n");
 }
 
-function summaryBody(reportId: string, pr: PullRequest, sha: string, findings: InsightFinding[], extra: { partial: boolean; filesScanned: number; outside: number; inline: number }): string {
+function summaryBody(reportId: string, pr: PullRequest, sha: string, findings: InsightFinding[], extra: { partial: boolean; filesScanned: number; outside: number; inline: number; scan?: ScanState }): string {
   const count = (level: string) => findings.filter(finding => finding.severity === level).length;
-  const lines = [`0 reviewed ${extra.filesScanned} changed file${extra.filesScanned === 1 ? "" : "s"} at commit ${sha.slice(0, 7)}.`];
+  const failed = scanCompletion(extra.scan) === "failed";
+  const lines = [failed
+    ? `0 could not finish the review of ${extra.filesScanned} changed file${extra.filesScanned === 1 ? "" : "s"} at commit ${sha.slice(0, 7)}: the scan ${extra.scan!.status === "interrupted" ? "was interrupted" : "failed"}${extra.scan!.message ? ` (${oneLine(extra.scan!.message, 300)})` : ""}. This is not a clean result.`
+    : `0 reviewed ${extra.filesScanned} changed file${extra.filesScanned === 1 ? "" : "s"} at commit ${sha.slice(0, 7)}.`];
   lines.push(findings.length
     ? `Found ${findings.length} issue${findings.length === 1 ? "" : "s"}: ${SEVERITY_ORDER.map(level => [level, count(level)] as const).filter(([, n]) => n).map(([level, n]) => `${n} ${level}`).join(", ")}.`
-    : "No findings. This does not mean the code is safe; the scan covered only these files.");
+    : failed ? "No findings were reported before the scan stopped." : "No findings. This does not mean the code is safe; the scan covered only these files.");
   for (const finding of findings.slice(0, 10)) lines.push(`- ${finding.severity}: ${oneLine(finding.title, 120)}${finding.path ? ` (${oneLine(finding.path, 120)}${finding.line ? `:${finding.line}` : ""})` : ""}`);
   if (findings.length > 10) lines.push(`- and ${findings.length - 10} more in the Code Insights report`);
   if (extra.inline) lines.push(`${extra.inline} inline comment${extra.inline === 1 ? "" : "s"} on the changed lines.`);
@@ -145,11 +148,12 @@ export async function reviewPullRequest(pr: PullRequest, deps: { client: Bitbuck
   const all = readInsightFindings(withoutOutOfScope(result.json).text);
   const inScope = all.filter(finding => finding.path !== undefined && changed.has(finding.path));
   const findings = inScope.slice().sort(bySeverity);
-  const partial = result.exitCode === 3;
+  const scan = readScanState(result.json);
+  const partial = result.exitCode === 3 || scanCompletion(scan) === "incomplete";
 
   if (options.insights !== false) {
     guard();
-    try { await client.publishInsights(buildCodeInsights(findings, client.platform, { reportId }), { owner: pr.owner, repo: pr.repo, commit: result.sha }); }
+    try { await client.publishInsights(buildCodeInsights(findings, client.platform, { reportId, ...(scan ? { scan } : {}) }), { owner: pr.owner, repo: pr.repo, commit: result.sha }); }
     catch (error) { warnings.push(`Code Insights: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400)); }
   }
 
@@ -180,7 +184,7 @@ export async function reviewPullRequest(pr: PullRequest, deps: { client: Bitbuck
       guard();
       try { await client.deleteComment(pr, comment); inlineRemoved++; } catch { /* Not ours to remove, or already gone. */ }
     }
-    await upsertSummary(summaryBody(reportId, pr, result.sha, findings, { partial, filesScanned: files.length, outside: all.length - inScope.length, inline: wanted.size }));
+    await upsertSummary(summaryBody(reportId, pr, result.sha, findings, { partial, filesScanned: files.length, outside: all.length - inScope.length, inline: wanted.size, ...(scan ? { scan } : {}) }));
   }
   deps.state.set(prKey(pr), result.sha);
   return { status: "reviewed", sha: result.sha, total: findings.length, inlinePosted, inlineRemoved, partial, warnings, ...(scanCost(result.json) !== undefined ? { costUsd: scanCost(result.json)! } : {}) };

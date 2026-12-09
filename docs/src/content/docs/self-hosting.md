@@ -100,7 +100,7 @@ kubectl -n zero create secret generic zero-secrets \
 helm install zero deploy/helm/zero -n zero \
   --set secrets.existingSecret=zero-secrets \
   --set model.provider=bedrock \
-  --set model.name=global.anthropic.claude-sonnet-4-5-20250929-v1:0 --set model.awsRegion=eu-central-1 \
+  --set model.name=global.anthropic.claude-sonnet-5-5 --set model.awsRegion=eu-central-1 \
   --set ingress.enabled=true --set ingress.className=nginx --set ingress.host=0.example.com \
   --set ingress.tlsSecretName=zero-tls
 helm test zero -n zero

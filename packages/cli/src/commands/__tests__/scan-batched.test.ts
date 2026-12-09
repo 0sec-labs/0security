@@ -128,7 +128,7 @@ describe("batched scan", () => {
     expect(json.summary).toMatch(/^Coverage: reviewed 12 of 20 entry points; 8 not reached/);
     expect(process.exitCode).toBe(3);
     const stderr = h.err.join("\n");
-    expect(stderr).toMatch(/3 of 4 batches reviewed \(this run: 3 of 4\)\. Stopped because of batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
+    expect(stderr).toMatch(/3 of 4 batches reviewed\. Stopped because of batch 2 reaching the per-batch ceiling of \$2\.5; the budget was not used up \(\$0\.4 of \$5 spent\); 8 of 20 entry points not reached\./);
     expect(stderr).not.toMatch(/Stopped by the \$5 budget/);
     // The last line of a partial scan is the exact next command, alone.
     expect(stderr.trim().split("\n").at(-1)).toBe(json.coverage.resume);
@@ -518,12 +518,17 @@ describe("batched scan", () => {
     await runScan(dir, opts(db, { coverage: true, format: "md" }), text.deps);
     const body = text.out.join("");
     expect(body).toContain("reviewed 12 of 20 entry points; 8 not reached (batch ceiling)");
-    expect(body).toMatch(/pending\s+http-route\s+routes\/r08\.js:1 GET \/r8\s+\(batch ceiling\)/);
+    expect(body).toMatch(/pending\s+http-route\s+routes\/r08\.js:1 GET \/r8\s+batch 2\s+\(batch ceiling\)/);
     expect(body).toMatch(/reviewed\s+http-route\s+routes\/r00\.js:1/);
     expect(text.created).toHaveLength(0);
     const json = harness(db);
     await runScan(dir, opts(db, { coverage: "latest", format: "json" }), json.deps);
-    expect(JSON.parse(json.out.join(""))).toMatchObject({ complete: false, entryPoints: { total: 20, pending: 8 } });
+    const ledger = JSON.parse(json.out.join(""));
+    expect(ledger).toMatchObject({ complete: false, entryPoints: { total: 20, pending: 8 } });
+    // The JSON numbers batches from 1, like the logs ("batch 2 of 4") and the text above.
+    const batchOf = (path: string) => ledger.units.find((unit: { path: string }) => unit.path === path).batch;
+    expect(batchOf("routes/r00.js")).toBe(1);
+    expect(batchOf("routes/r08.js")).toBe(2);
   });
 });
 
@@ -869,6 +874,19 @@ describe("time limit and interrupt", () => {
     const second = harness(db);
     await runScan(app(20), opts(db), second.deps);
     expect(second.err.join("\n")).toMatch(/whole-scan time limit 60s \(--timeout\)/);
+  });
+
+  it("runs a scan of more than 10 batches 4 at a time by default, says so with the expected wall time, and keeps a typed --concurrency", async () => {
+    const db = join(temp(), "db.sqlite");
+    const h = harness(db);
+    await runScan(app(90), opts(db), h.deps);
+    const text = h.err.join("\n");
+    expect(text).toMatch(/13 batches to run in this run; whole-scan time limit 60s \(--timeout\); 4 batches at a time \(more than 10 batches; --concurrency sets it\); expected wall time about 3 min to 8 min/);
+    expect(text).toMatch(/13 of 13 batches reviewed/);
+    const typedDb = join(temp(), "db.sqlite");
+    const typed = harness(typedDb);
+    await runScan(app(90), opts(typedDb, { concurrency: "1" }), typed.deps);
+    expect(typed.err.join("\n")).toMatch(/1 batch at a time \(--concurrency\); expected wall time about 10 min to 26 min \(a rough range, not a promise\); pass --concurrency 4 to finish faster/);
   });
 
   it("on SIGTERM writes the partial report, marks the scan interrupted and ends with one line that has the resume command", async () => {

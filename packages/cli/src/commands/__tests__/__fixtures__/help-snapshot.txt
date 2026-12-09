@@ -993,8 +993,9 @@ Options:
                                   (default: "4")
   --pi                            Require bounded Pi proposals for model-backed fixes
   --provider <provider>           API provider for bounded Pi remediation
-  --model <model>                 Model for the fix threads (default: gpt-6-luna; ZERO_MODEL or a
-                                  pinned provider's default when set)
+  --model <model>                 Model for the fix threads (default: gpt-6-luna with an OpenAI key
+                                  or ChatGPT sign-in, else the detected provider's default;
+                                  ZERO_MODEL or a pinned provider's default when set)
   --timeout <seconds>             Maximum seconds to wait for one fix (default: "1800")
   --retry                         Work again on findings that already have a fix branch or pull
                                   request
@@ -1178,8 +1179,11 @@ Options:
   --budget <usd>                    Stop when the estimated spend reaches this many USD (default:
                                     "3")
   --provider <provider>             API provider for bounded Pi remediation
-  --model <model>                   Model for the fix thread (default: gpt-6-luna; ZERO_MODEL or a
-                                    pinned provider's default when set)
+  --reasoning <effort>              Reasoning effort for bounded Pi remediation on a model that
+                                    supports it
+  --model <model>                   Model for the fix thread (default: gpt-6-luna with an OpenAI key
+                                    or ChatGPT sign-in, else the detected provider's default;
+                                    ZERO_MODEL or a pinned provider's default when set)
   --timeout <seconds>               Maximum seconds to wait for the fix (default: "1800")
   --format <format>                 Output: text or json (choices: "text", "json")
   --engine-url <url>                Attach directly to a running trusted engine
@@ -1607,7 +1611,8 @@ Options:
   --rescan                   Check the variants already recorded for this finding and mark each
                              fixed or still open; hunt for no new ones
   --budget <usd>             Spend cap for the thread, in USD (default: "1")
-  --model <model>            Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned
+  --model <model>            Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT
+                             sign-in, else the detected provider's default; ZERO_MODEL or a pinned
                              provider's default when set)
   --timeout <seconds>        Maximum seconds to wait for the thread (default: "600")
   --format <format>          Output: text or json (choices: "text", "json")
@@ -1644,8 +1649,11 @@ Options:
   --per-finding <usd>             Spend cap for one finding, in USD (default: "0.3")
   --max-consecutive-failures <n>  Stop after this many checks in a row that return no verdict
                                   (default: "3")
-  --model <model>                 Model for the threads (default: gpt-6-luna; ZERO_MODEL or a pinned
-                                  provider's default when set)
+  --model <model>                 Model for the threads (default: gpt-6-luna with an OpenAI key or
+                                  ChatGPT sign-in, else the detected provider's default; ZERO_MODEL
+                                  or a pinned provider's default when set)
+  --provider <id>                 Provider to use for code verification
+  --reasoning <effort>            Reasoning effort for code verification on a model that supports it
   --triage-model <model>          Optional small model tried first; unclear verdicts escalate to
                                   --model. Default: ZERO_TRIAGE_MODEL, else the triageModel setting;
                                   omit both to keep a single-model run
@@ -2533,6 +2541,8 @@ Options:
   --prepass-timeout <seconds>  Longest each pattern scanner may run before it is stopped and skipped
                                (default: 120, more for some scanners; ZERO_PREPASS_TIMEOUT_SECONDS
                                sets it too). --timeout limits the whole scan
+  --use-engine-rules           Use the engine operator’s configured rule pack with an explicit
+                               Semgrep or OpenGrep scanner on an engine-only checkout
   --prepass <mode>             auto runs the pattern scanners first when they are installed and
                                gives their hits to the scan as leads; off skips them (default:
                                "auto")
@@ -2625,8 +2635,9 @@ Options:
                                (name@sha256:...). Default: the ZERO_POC_IMAGE variable or `0security
                                config set executedPocImage`; otherwise off. Needs Docker or podman
   --skill <id>                 Skill that holds the scan method (default: "scan")
-  --model <model>              Model for the scan thread (default: gpt-6-luna; ZERO_MODEL or a
-                               pinned provider's default when set)
+  --model <model>              Model for the scan thread (default: gpt-6-luna with an OpenAI key or
+                               ChatGPT sign-in, else the detected provider's default; ZERO_MODEL or
+                               a pinned provider's default when set)
   --provider <id>              Explicit model provider for this scan (its default model unless
                                --model is given)
   --fallback-model <model>     Opt in: re-run the batches the model provider refused, once, on this
@@ -2660,8 +2671,9 @@ Options:
                                (the scan goes on with the next batch); --timeout limits the whole
                                scan (default: "900")
   --concurrency <n>            Batches that run at the same time (1 to 8; ZERO_SCAN_MAX_CONCURRENCY
-                               allows up to 16). With --target-url: Nuclei templates that run at
-                               once (1 to 25, default 5) (default: "1")
+                               allows up to 16). Default: 4 for a scan of more than 10 batches, else
+                               1. With --target-url: Nuclei templates that run at once (1 to 25,
+                               default 5)
   --serve-ledger               Own the coverage ledger for multi-worker batches
                                (claim/lease/result); workers never open the database
   --workers <n>                In-process claim workers (1 to 16); implies --serve-ledger. Default
@@ -2679,7 +2691,8 @@ Options:
   --force                      With --resume or --rescan: continue even though the folder's git HEAD
                                changed
   --coverage [scan]            Print the coverage ledger of a batched scan of this folder (the
-                               latest, or the id given) and exit; --format json for JSON
+                               latest, or the id given) and exit; --format json for JSON. Batch
+                               numbers start at 1, as in the scan's own lines
   --allow-partial              Exit by the findings alone (0, or 1 with --fail-on) when the scan
                                stops before it reviews everything; the report still says it is
                                partial
@@ -3923,8 +3936,12 @@ Options:
                              (default: .0/threat-model.md); for example THREAT_MODEL.md
   --format <format>          json prints the outcome as JSON
   --budget <usd>             Stop when the estimated spend reaches this many USD (default: "3")
-  --model <model>            Model for the thread (default: gpt-6-luna; ZERO_MODEL or a pinned
+  --model <model>            Model for the thread (default: gpt-6-luna with an OpenAI key or ChatGPT
+                             sign-in, else the detected provider's default; ZERO_MODEL or a pinned
                              provider's default when set)
+  --provider <provider>      Provider for threat modeling and its optional interview and scan
+  --reasoning <effort>       Reasoning effort for threat modeling and its optional interview and
+                             scan
   --timeout <seconds>        Maximum seconds to wait (default: "1800")
   --engine-url <url>         Attach directly to a running trusted engine
   --engine-token-env <name>  Environment variable holding the attached engine token
@@ -3951,6 +3968,10 @@ Options:
   --engine-allow-apply          Admit explicitly approved patch application in persistent workflow
                                 calls
   --engine-time-cap <ms>        Server workflow deadline ceiling (default 600000 ms)
+  --engine-rules <paths...>     Operator-managed Semgrep or OpenGrep rule files or folders for
+                                engine-owned reviews
+  --engine-scanners <ids>       Static scanners callers may explicitly select for engine-owned
+                                reviews, comma-separated (default foxguard)
   --engine-cost-cap <usd>       Server workflow estimated cost ceiling (default $5)
   --server-mode                 Serve the console to a network behind a TLS proxy: requires sign-in,
                                 an allowed-host list and a single node (off by default)

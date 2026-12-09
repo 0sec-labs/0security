@@ -13,12 +13,10 @@
 use tree_sitter::Node;
 
 use crate::rules::common::make_finding;
-use crate::rules::java::collect_declared_types;
 use crate::rules::java_primitives::{args_of, enclosing_scope, simple_name, text, walk};
+use crate::rules::java_scope::declared_type_at;
 use crate::rules::Rule;
 use crate::{Finding, Language, Severity};
-
-type DeclaredTypes = std::collections::HashMap<String, String>;
 
 // ─── Shared object-tracking engine ───────────────────────────────────────────
 
@@ -482,13 +480,7 @@ const REQUEST_ANNOTATIONS: &[&str] = &[
 /// True when `node` reads from a request: a call on a request-typed object, a
 /// request-typed or annotated parameter, or a local variable initialised from
 /// one (followed through a few single assignments).
-fn is_request_derived(
-    node: Node,
-    src: &str,
-    scope: Node,
-    types: &DeclaredTypes,
-    depth: u8,
-) -> bool {
+fn is_request_derived(node: Node, src: &str, scope: Node, depth: u8) -> bool {
     match node.kind() {
         "method_invocation" => {
             let name = node
@@ -500,8 +492,8 @@ fn is_request_derived(
                     .child_by_field_name("object")
                     .and_then(|o| chain_root(o, src))
                 {
-                    if types
-                        .get(&root)
+                    let at = node.child_by_field_name("object").unwrap_or(node);
+                    if declared_type_at(at, &root, src)
                         .is_some_and(|t| REQUEST_TYPES.contains(&t.as_str()))
                     {
                         return true;
@@ -511,8 +503,7 @@ fn is_request_derived(
         }
         "identifier" => {
             let name = text(node, src);
-            if types
-                .get(name)
+            if declared_type_at(node, name, src)
                 .is_some_and(|t| REQUEST_TYPES.contains(&t.as_str()))
             {
                 return true;
@@ -542,7 +533,7 @@ fn is_request_derived(
                 return true;
             }
             if depth < 3 && inits.len() == 1 {
-                return is_request_derived(inits[0], src, scope, types, depth + 1);
+                return is_request_derived(inits[0], src, scope, depth + 1);
             }
             return false;
         }
@@ -552,18 +543,13 @@ fn is_request_derived(
     let children: Vec<Node> = node.named_children(&mut cursor).collect();
     children
         .into_iter()
-        .any(|c| is_request_derived(c, src, scope, types, depth))
+        .any(|c| is_request_derived(c, src, scope, depth))
 }
 
 /// `unmarshaller.unmarshal(<stream, reader, file or URL>)`: JAXB parses that
 /// source with a parser nobody can configure, so the only safe input is an
 /// already-hardened `XMLStreamReader`, `Node` or `SAXSource`.
-fn unmarshal_findings(
-    rule: &JaxbUnmarshalXxe,
-    root: Node,
-    src: &str,
-    types: &DeclaredTypes,
-) -> Vec<Finding> {
+fn unmarshal_findings(rule: &JaxbUnmarshalXxe, root: Node, src: &str) -> Vec<Finding> {
     const RAW_SOURCES: &[&str] = &[
         "StreamSource",
         "InputSource",
@@ -597,7 +583,7 @@ fn unmarshal_findings(
         let is_jaxb_static = simple_name(obj_text) == "JAXB";
         let is_unmarshaller = obj_text.contains("createUnmarshaller")
             || chain_root(obj, src)
-                .and_then(|(r, _)| types.get(&r).cloned())
+                .and_then(|(r, _)| declared_type_at(obj, &r, src))
                 .is_some_and(|t| t == "Unmarshaller");
         if !is_jaxb_static && !is_unmarshaller {
             return;
@@ -608,8 +594,7 @@ fn unmarshal_findings(
             "object_creation_expression" => first
                 .child_by_field_name("type")
                 .is_some_and(|t| RAW_SOURCES.contains(&simple_name(text(t, src)))),
-            "identifier" => types
-                .get(text(*first, src))
+            "identifier" => declared_type_at(*first, text(*first, src), src)
                 .is_some_and(|t| RAW_SOURCES.contains(&t.as_str())),
             "method_invocation" => first.child_by_field_name("name").is_some_and(|m| {
                 matches!(text(m, src), "getInputStream" | "getReader" | "openStream")
@@ -619,7 +604,7 @@ fn unmarshal_findings(
         if !raw {
             return;
         }
-        let request = is_request_derived(*first, src, enclosing_scope(n), types, 0);
+        let request = is_request_derived(*first, src, enclosing_scope(n), 0);
         let mut f = make_finding(
             rule.id(),
             if request { Severity::High } else { Severity::Medium },
@@ -655,7 +640,6 @@ impl Rule for JaxbUnmarshalXxe {
     }
     fn check(&self, source: &str, tree: &tree_sitter::Tree) -> Vec<Finding> {
         let root = tree.root_node();
-        let types = collect_declared_types(root, source);
-        unmarshal_findings(self, root, source, &types)
+        unmarshal_findings(self, root, source)
     }
 }

@@ -9,7 +9,6 @@ use std::path::Path;
 use tree_sitter::Node;
 
 use crate::rules::common::make_finding;
-use crate::rules::java::collect_declared_types;
 use crate::rules::java_hardening::{
     analyse_creation, assignment_target, is_conditional, Acc, Spec,
 };
@@ -110,7 +109,6 @@ impl Rule for InsecureDeserializerConfig {
     fn check(&self, source: &str, tree: &tree_sitter::Tree) -> Vec<Finding> {
         let src = source;
         let root = tree.root_node();
-        let types = collect_declared_types(root, src);
         let mut findings = Vec::new();
 
         let xstream_spec = Spec {
@@ -200,7 +198,7 @@ impl Rule for InsecureDeserializerConfig {
                         let on_kryo = node.child_by_field_name("object").is_some_and(|o| {
                             let ot = text(o, src);
                             ot.to_ascii_lowercase().contains("kryo")
-                                || types.get(ot).is_some_and(|t| t == "Kryo")
+                                || crate::rules::java_scope::declared_type_at(o, ot, src).is_some_and(|t| t == "Kryo")
                         });
                         if false_arg && on_kryo {
                             findings.push(self.finding(

@@ -79,7 +79,9 @@ describe("Bitbucket Cloud request bodies", () => {
     expect(check(defs["report"]!, payload.report, defs)).toEqual([]);
     const batch = payload.batches[0] as unknown[];
     expect(check(cloud["bodies"]["annotationsPost"], batch, defs)).toEqual([]);
-    const [put, post] = planRequests(payload, target);
+    const [remove, put, post] = planRequests(payload, target);
+    expect(remove).toEqual({ method: "DELETE", url: put!.url });
+    expect(cloud["methods"]["reportDelete"]["path"]).toBe(cloud["methods"]["reportPut"]["path"]);
     expect(put!.url).toBe("https://api.bitbucket.org/2.0/repositories/ws/app/commit/" + "a".repeat(40) + "/reports/0-security");
     expect(post!.url).toBe(`${put!.url}/annotations`);
   });
@@ -108,6 +110,28 @@ describe("Bitbucket Cloud request bodies", () => {
   });
 });
 
+describe("uploading again to the same commit and report id", () => {
+  for (const platform of ["bitbucket-cloud", "bitbucket-dc"] as const) {
+    it(`leaves only the new annotations (${platform}): 3, then 2, then 0 findings`, async () => {
+      const fake = await startFakeBitbucket(platform);
+      try {
+        const client = platform === "bitbucket-cloud"
+          ? new BitbucketClient({ platform, token: fake.token, cloudApiUrl: `${fake.url}/2.0` })
+          : new BitbucketClient({ platform, token: fake.token, baseUrl: fake.url });
+        const target = { owner: platform === "bitbucket-cloud" ? "ws" : "PRJ", repo: "app", commit: "a".repeat(40) };
+        const seen: number[] = [];
+        for (const count of [3, 2, 0]) {
+          await client.publishInsights(buildCodeInsights(many(count, "high"), platform), target);
+          seen.push(fake.report!.annotations.length);
+        }
+        expect(seen).toEqual([3, 2, 0]);
+        expect(fake.report!.body).toMatchObject({ result: platform === "bitbucket-cloud" ? "PASSED" : "PASS" });
+        expect(fake.requests.filter(request => request.method === "DELETE")).toHaveLength(3);
+      } finally { await fake.close(); }
+    });
+  }
+});
+
 describe("Bitbucket Data Center request bodies", () => {
   const schemas = dc["schemas"] as Record<string, Schema>;
   const refs = { ...schemas } as Record<string, Schema>;
@@ -120,7 +144,10 @@ describe("Bitbucket Data Center request bodies", () => {
     const severities = (payload.batches as Array<{ annotations: Array<{ severity: string }> }>).flatMap(batch => batch.annotations.map(item => item.severity));
     expect(severities).not.toContain("CRITICAL");
     const requests = planRequests(payload, { owner: "PRJ", repo: "app", commit: "a".repeat(40), baseUrl: "https://bb.example.com/ctx" });
-    expect(requests[0]!.url).toBe(`https://bb.example.com/ctx/rest/insights/latest/projects/PRJ/repos/app/commits/${"a".repeat(40)}/reports/0-security`);
+    expect(requests.map(request => request.method)).toEqual(["DELETE", "PUT", "POST"]);
+    expect(requests[0]!.url).toBe(requests[1]!.url);
+    expect(dc["operations"]["reportDelete"]["path"]).toBe(dc["operations"]["reportPut"]["path"]);
+    expect(requests[1]!.url).toBe(`https://bb.example.com/ctx/rest/insights/latest/projects/PRJ/repos/app/commits/${"a".repeat(40)}/reports/0-security`);
     expect(dc["operations"]["reportPut"]["path"]).toBe("/insights/latest/projects/{projectKey}/repos/{repositorySlug}/commits/{commitId}/reports/{key}");
   });
 

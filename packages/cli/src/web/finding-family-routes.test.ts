@@ -23,7 +23,8 @@ function seed(path: string, scan: string, target: string, findings: Finding[]): 
   return path;
 }
 const runDb = (id: string) => join(home, ".0", "runs", id, "state.db");
-const call = (path: string, init?: RequestInit) => fetch(`${base}${path}`, { ...init, headers: { "content-type": "application/json", "x-0-control-token": TOKEN } });
+// One connection per request: server and client share this process, so a pooled socket that the server idles out during a slow synchronous stretch resets the next request (ECONNRESET).
+const call = (path: string, init?: RequestInit) => fetch(`${base}${path}`, { ...init, headers: { "content-type": "application/json", "x-0-control-token": TOKEN, connection: "close" } });
 const row = (path: string, id: string) => { const db = new osecDB(path); try { return db.getFinding(id); } finally { db.close(); } };
 
 beforeAll(async () => {
@@ -108,10 +109,10 @@ describe("findings API over scan run databases", () => {
     const outside = await scoped("/work/other");
     const inside = await scoped("/work/app");
     try {
-      const denied = await fetch(`${outside.url}/api/finding-family/fp-a`, { headers: { "x-0-control-token": TOKEN } });
+      const denied = await fetch(`${outside.url}/api/finding-family/fp-a`, { headers: { "x-0-control-token": TOKEN, connection: "close" } });
       expect(denied.status).toBe(404);
       expect(await denied.text()).not.toContain("src/a.ts");
-      const allowed = await (await fetch(`${inside.url}/api/finding-family/fp-a`, { headers: { "x-0-control-token": TOKEN } })).json() as { location: unknown; fix: { records: unknown[] } };
+      const allowed = await (await fetch(`${inside.url}/api/finding-family/fp-a`, { headers: { "x-0-control-token": TOKEN, connection: "close" } })).json() as { location: unknown; fix: { records: unknown[] } };
       expect(allowed.location).toMatchObject({ path: "src/a.ts" });
       expect(allowed.fix.records).toHaveLength(1);
     } finally { outside.close(); inside.close(); }
@@ -124,7 +125,7 @@ describe("findings API over scan run databases", () => {
       const member = createServer((req, res) => { void handleApiRequest(req, res, new URL(req.url ?? "/", "http://x").pathname, undefined, TOKEN, undefined, undefined, { engineRequest: false, teamEnabled: true, displayName: "Ada Reviewer", userId: "ada" }).then(() => undefined); });
       await new Promise<void>(done => member.listen(0, "127.0.0.1", done));
       const url = `http://127.0.0.1:${(member.address() as { port: number }).port}`;
-      const response = await fetch(`${url}/api/finding-family/fp-a/triage`, { method: "POST", headers: { "content-type": "application/json", "x-0-control-token": TOKEN }, body: JSON.stringify({ triageStatus: "suppressed" }) });
+      const response = await fetch(`${url}/api/finding-family/fp-a/triage`, { method: "POST", headers: { "content-type": "application/json", "x-0-control-token": TOKEN, connection: "close" }, body: JSON.stringify({ triageStatus: "suppressed" }) });
       expect(response.status).toBe(200);
       member.close();
       const [event] = listAudit({}, { dbPath: auditPath }).events;

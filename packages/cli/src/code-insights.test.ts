@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { buildCodeInsights, planRequests, postCodeInsights, readInsightFindings, type FetchLike, type InsightFinding } from "./code-insights.js";
-import { runBitbucketUpload, type UploadDeps } from "./commands/findings-upload.js";
+import { buildCodeInsights, planRequests, postCodeInsights, readInsightFindings, readScanState, scanCompletion, type FetchLike, type InsightFinding } from "./code-insights.js";
+import { runBitbucketUpload, runUpload, type UploadDeps } from "./commands/findings-upload.js";
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/code-insights/${name}`, import.meta.url), "utf8");
 const SHA = "a".repeat(40);
@@ -111,25 +111,156 @@ describe("Code Insights payloads", () => {
   });
 });
 
+describe("Code Insights for a scan that did not complete", () => {
+  // The shape `0 scan --format json` writes when the model call fails (for example a model id the provider does not know).
+  const failedScan = JSON.stringify({ schemaVersion: 1, target: "app", status: "failed", failure: { cause: "provider_error", message: "Provider answered 404:\n model `nope` not found" }, error: "Provider answered 404", unlocatedFindings: 0, counts: { total: 0 }, findings: [] });
+  const report = (text: string, platform: "bitbucket-cloud" | "bitbucket-dc") => {
+    const scan = readScanState(text);
+    return buildCodeInsights(readInsightFindings(text), platform, scan ? { scan } : {}).report as { result: string; details: string };
+  };
+
+  it("reads the status and the failure message from scan JSON, preferring failure.message over error", () => {
+    expect(readScanState(failedScan)).toEqual({ status: "failed", message: "Provider answered 404: model `nope` not found" });
+    expect(readScanState(JSON.stringify({ status: "failed", error: "boom", findings: [] }))).toEqual({ status: "failed", message: "boom" });
+    expect(readScanState(JSON.stringify({ findings: [] }))).toBeUndefined();
+    expect(readScanState(fixture("scan.json"))).toEqual({ status: "complete" });
+    expect(readScanState("not json")).toBeUndefined();
+  });
+
+  it("publishes FAILED with the reason, never PASSED with 'No findings.', on Cloud and Data Center", () => {
+    expect(report(failedScan, "bitbucket-cloud")).toMatchObject({ result: "FAILED", details: "Scan failed: Provider answered 404: model `nope` not found. The scan did not complete, so this report cannot show that the change is safe. Before it stopped: No findings." });
+    expect(report(failedScan, "bitbucket-dc")).toMatchObject({ result: "FAIL" });
+    expect(report(failedScan, "bitbucket-dc").details).toMatch(/^Scan failed: Provider answered 404/);
+    const interrupted = JSON.stringify({ status: "interrupted", findings: [] });
+    expect(report(interrupted, "bitbucket-cloud")).toMatchObject({ result: "FAILED", details: expect.stringMatching(/^Scan interrupted\. The scan did not complete/) });
+  });
+
+  it("fails a scan that stopped early, whatever the reason, and keeps the findings it did report", () => {
+    for (const status of ["partial", "budget_exhausted", "timed_out", "ceiling_stop", "some_future_stop"]) {
+      const text = JSON.stringify({ status, findings: [] });
+      expect(scanCompletion(readScanState(text))).toBe("incomplete");
+      expect(report(text, "bitbucket-cloud")).toMatchObject({ result: "FAILED", details: expect.stringContaining(`Scan incomplete (${status}). Not everything was reviewed`) });
+      expect(report(text, "bitbucket-dc").result).toBe("FAIL");
+    }
+    const withFinding = JSON.stringify({ status: "budget_exhausted", findings: [{ category: "xss", severity: "low", title: "t", description: "d", status: "discovered", location: { path: "a.py", startLine: 1 } }] });
+    const payload = buildCodeInsights(readInsightFindings(withFinding), "bitbucket-cloud", { scan: readScanState(withFinding)! });
+    expect(payload).toMatchObject({ total: 1, emitted: 1, scan: { status: "budget_exhausted", completion: "incomplete" } });
+    expect(String(payload.report["details"])).toContain("Before it stopped: 1 finding");
+  });
+
+  it("passes a completed or pre-pass-only scan with no findings, and a tier skip says nothing was scanned", () => {
+    for (const status of ["complete", "prepass_only"]) expect(report(JSON.stringify({ status, findings: [] }), "bitbucket-cloud")).toEqual(expect.objectContaining({ result: "PASSED", details: "No findings." }));
+    expect(report(JSON.stringify({ status: "skipped", failure: { message: "docs only" }, findings: [] }), "bitbucket-dc")).toMatchObject({ result: "PASS", details: "Scan skipped: docs only: nothing was scanned. No findings." });
+  });
+
+  it("reads 0's SARIF too: the run status, the failure, and an invocation that did not succeed", () => {
+    const sarif = (run: Record<string, unknown>) => JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0" } }, results: [], ...run }] });
+    const failed = sarif({ invocations: [{ executionSuccessful: false }], properties: { status: "failed", failure: { cause: "provider_error", message: "model 404" } } });
+    expect(readScanState(failed)).toEqual({ status: "failed", message: "model 404" });
+    expect(report(failed, "bitbucket-cloud").result).toBe("FAILED");
+    expect(readScanState(sarif({ invocations: [{ executionSuccessful: false, toolExecutionNotifications: [{ message: { text: "crashed" } }] }] }))).toEqual({ status: "failed", message: "crashed" });
+    expect(readScanState(sarif({ invocations: [{ executionSuccessful: false }], properties: { status: "complete" } }))).toEqual({ status: "failed" });
+    // SARIF from another tool that ran fine says nothing, and passes as before.
+    expect(readScanState(sarif({ invocations: [{ executionSuccessful: true }] }))).toBeUndefined();
+  });
+
+  it("findings upload --to bitbucket-* publishes the failed report and says why on stderr", async () => {
+    const bodies: string[] = [];
+    const err = vi.fn();
+    const value: UploadDeps = { out: vi.fn(), err, sleep: async () => {}, readText: () => failedScan, gh: async () => "", git: async () => `${SHA}\n`, env: { BITBUCKET_TOKEN: "tok", BITBUCKET_WORKSPACE: "acme", BITBUCKET_REPO_SLUG: "app", BITBUCKET_COMMIT: SHA }, fetch: async (_url, init) => { if (init.body) bodies.push(init.body); return { ok: true, status: 200, text: async () => "" }; } };
+    await expect(runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).resolves.toMatchObject({ published: true, total: 0, scanStatus: "failed" });
+    expect(JSON.parse(bodies[0]!)).toMatchObject({ result: "FAILED", details: expect.stringMatching(/^Scan failed: /) });
+    expect(err.mock.calls.flat().join("\n")).toContain("did not complete (status failed");
+  });
+
+  it("findings upload --to github refuses the SARIF of a failed scan instead of closing alerts", async () => {
+    const gh = vi.fn(async () => "");
+    const sarif = JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "0" } }, results: [], invocations: [{ executionSuccessful: false }], properties: { status: "failed", failure: { message: "model 404" } } }] });
+    const value: UploadDeps = { out: vi.fn(), err: vi.fn(), sleep: async () => {}, readText: () => sarif, gh, git: async () => `${SHA}\n` };
+    await expect(runUpload("scan.sarif", { wait: false, repo: "acme/app", commit: SHA, ref: "refs/heads/main" }, value)).rejects.toThrow("did not complete (status failed: model 404), so it was not uploaded");
+    expect(gh).not.toHaveBeenCalled();
+  });
+});
+
 describe("posting", () => {
   const ok = { ok: true, status: 200, text: async () => "" };
-  it("PUTs the report then POSTs each batch, with the token only in the header", async () => {
-    const calls: Array<{ url: string; method: string; headers: Record<string, string> }> = [];
-    const fetcher: FetchLike = async (url, init) => { calls.push({ url, method: init.method, headers: init.headers }); return ok; };
+  it("DELETEs the earlier report, PUTs the report, then POSTs each batch, with the token only in the header", async () => {
+    const calls: Array<{ url: string; method: string; headers: Record<string, string>; body?: string }> = [];
+    const fetcher: FetchLike = async (url, init) => { calls.push({ url, method: init.method, headers: init.headers, ...(init.body === undefined ? {} : { body: init.body }) }); return ok; };
     const many = Array.from({ length: 150 }, (_, index) => finding({ line: index + 1 }));
     await postCodeInsights(buildCodeInsights(many, "bitbucket-cloud"), target, "s3cret", fetcher);
-    expect(calls.map(call => call.method)).toEqual(["PUT", "POST", "POST"]);
+    expect(calls.map(call => call.method)).toEqual(["DELETE", "PUT", "POST", "POST"]);
     expect(calls[0]!.url).toBe(`https://api.bitbucket.org/2.0/repositories/acme/app/commit/${SHA}/reports/0-security`);
-    expect(calls[1]!.url).toBe(`${calls[0]!.url}/annotations`);
+    expect(calls[1]!.url).toBe(calls[0]!.url);
+    expect(calls[2]!.url).toBe(`${calls[0]!.url}/annotations`);
+    expect(calls[0]!.body).toBeUndefined();
+    expect(calls[0]!.headers["Content-Type"]).toBeUndefined();
+    expect(calls[1]!.headers["Content-Type"]).toBe("application/json");
     expect(calls[0]!.headers.Authorization).toBe("Bearer s3cret");
     expect(calls.some(call => call.url.includes("s3cret"))).toBe(false);
+  });
+
+  it("plans the DELETE first, without a body, and still PUTs a report when there are no annotations", () => {
+    const requests = planRequests(buildCodeInsights([], "bitbucket-dc"), target);
+    expect(requests.map(request => request.method)).toEqual(["DELETE", "PUT"]);
+    expect(requests[0]).toEqual({ method: "DELETE", url: requests[1]!.url });
+    expect(requests[1]!.body).toMatchObject({ result: "PASS" });
+  });
+
+  it("skips the DELETE for a report id that cannot exist yet", () => {
+    expect(planRequests(buildCodeInsights([finding()], "bitbucket-cloud"), target, { fresh: true }).map(request => request.method)).toEqual(["PUT", "POST"]);
+  });
+
+  it("treats a 404 to the DELETE as no earlier report and goes on", async () => {
+    const methods: string[] = [];
+    const fetcher: FetchLike = async (_url, init) => { methods.push(init.method); return init.method === "DELETE" ? { ok: false, status: 404, text: async () => "" } : ok; };
+    await expect(postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher)).resolves.toEqual({ requests: 3 });
+    expect(methods).toEqual(["DELETE", "PUT", "POST"]);
+  });
+
+  it("stops when the DELETE fails otherwise, before replacing anything", async () => {
+    const methods: string[] = [];
+    const fetcher: FetchLike = async (_url, init) => { methods.push(init.method); return { ok: false, status: 500, text: async () => "boom" }; };
+    await expect(postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher)).rejects.toThrow("500 to DELETE");
+    expect(methods).toEqual(["DELETE"]);
+  });
+
+  it("says the earlier report is gone when the PUT fails after the DELETE", async () => {
+    const fetcher: FetchLike = async (_url, init) => (init.method === "DELETE" ? { ok: true, status: 204, text: async () => "" } : { ok: false, status: 400, text: async () => "bad" });
+    const error = await postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain("400 to PUT");
+    expect((error as Error).message).toContain("earlier report was already deleted");
+  });
+
+  it("hints at the token type and shows only a fingerprint of the token on 401 and 403", async () => {
+    const token = `ATCTT3x${"k".repeat(40)}`;
+    for (const status of [401, 403]) {
+      const failing: FetchLike = async () => ({ ok: false, status, text: async () => `nope ${token}` });
+      const cloud = (await postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, token, failing).catch((caught: Error) => caught) as Error).message;
+      expect(cloud).toContain("Repositories and Pull requests write");
+      expect(cloud).toContain(`${token.length} characters, starting ATCTT`);
+      expect(cloud).not.toContain(token);
+      expect(cloud).not.toContain(token.slice(0, 6));
+    }
+    const dc = (await postCodeInsights(buildCodeInsights([finding()], "bitbucket-dc"), target, "short", async () => ({ ok: false, status: 401, text: async () => "" })).catch((caught: Error) => caught) as Error).message;
+    expect(dc).toContain("HTTP access token");
+    expect(dc).toContain("5 characters;");
+    expect(dc).not.toContain("short");
+  });
+
+  it("hints at spelling, visibility and a pushed commit on 404", async () => {
+    const fetcher: FetchLike = async () => ({ ok: false, status: 404, text: async () => "" });
+    const error = await postCodeInsights(buildCodeInsights([finding()], "bitbucket-cloud"), target, "t", fetcher).catch((caught: Error) => caught);
+    expect((error as Error).message).toContain("404 to PUT");
+    expect((error as Error).message).toContain("that the commit is pushed");
   });
 
   it("uses the Data Center insights path under the server's base URL", async () => {
     const urls: string[] = [];
     await postCodeInsights(buildCodeInsights([finding()], "bitbucket-dc"), target, "t", async url => { urls.push(url); return ok; });
     expect(urls[0]).toBe(`https://bitbucket.example.com/rest/insights/latest/projects/acme/repos/app/commits/${SHA}/reports/0-security`);
-    expect(urls[1]).toBe(`${urls[0]}/annotations`);
+    expect(urls[1]).toBe(urls[0]);
+    expect(urls[2]).toBe(`${urls[0]}/annotations`);
   });
 
   it("reports a refusal without leaking the token", async () => {
@@ -151,13 +282,30 @@ describe("0 findings upload --to bitbucket-*", () => {
     const { value, out } = deps({});
     const result = await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value);
     expect(result.published).toBe(false);
-    expect(JSON.parse(out.mock.calls[0]![0])).toMatchObject({ platform: "bitbucket-cloud", annotationsEmitted: 3 });
+    const printed = JSON.parse(out.mock.calls[0]![0]);
+    expect(printed).toMatchObject({ platform: "bitbucket-cloud", annotationsEmitted: 3 });
+    expect(printed.steps[0]).toMatch(/^DELETE reports\/0-security /);
+    expect(printed.steps.slice(1)).toEqual(["PUT reports/0-security with report", "POST reports/0-security/annotations with each annotationBatches entry"]);
+  });
+
+  it("expands a short or uppercase --commit inside the clone and explains a refusal", async () => {
+    const urls: string[] = [];
+    const git = vi.fn(async (args: string[]) => (args[3] === "abc1234^{commit}" ? `${SHA}\n` : Promise.reject(new Error("unknown revision"))));
+    const { value } = deps({ BITBUCKET_TOKEN: "tok" }, async url => { urls.push(url); return { ok: true, status: 200, text: async () => "" }; });
+    const base = { wait: false, to: "bitbucket-cloud", repo: "acme/app" };
+    await runBitbucketUpload("scan.json", { ...base, commit: "ABC1234" }, { ...value, git });
+    expect(git).toHaveBeenCalledWith(["rev-parse", "--verify", "--quiet", "abc1234^{commit}"]);
+    expect(urls[0]).toContain(`/commit/${SHA}/`);
+    await runBitbucketUpload("scan.json", { ...base, commit: "B".repeat(40) }, { ...value, git });
+    expect(urls.at(-1)).toContain(`/commit/${"b".repeat(40)}/`);
+    await expect(runBitbucketUpload("scan.json", { ...base, commit: "def5678" }, { ...value, git })).rejects.toThrow("too short");
+    await expect(runBitbucketUpload("scan.json", { ...base, commit: "main" }, { ...value, git })).rejects.toThrow("not a full sha");
   });
 
   it("posts with a token and the Pipelines environment", async () => {
     const urls: string[] = [];
     const { value } = deps({ BITBUCKET_TOKEN: "tok", BITBUCKET_WORKSPACE: "acme", BITBUCKET_REPO_SLUG: "app", BITBUCKET_COMMIT: SHA }, async url => { urls.push(url); return { ok: true, status: 200, text: async () => "" }; });
-    expect(await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).toMatchObject({ published: true, requests: 2 });
+    expect(await runBitbucketUpload("scan.json", { wait: false, to: "bitbucket-cloud" }, value)).toMatchObject({ published: true, requests: 3 });
     expect(urls[0]).toContain("/repositories/acme/app/commit/");
   });
 

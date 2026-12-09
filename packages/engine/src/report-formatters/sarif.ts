@@ -58,6 +58,23 @@ function severityToLevel(severity: Severity): "error" | "warning" | "note" {
   }
 }
 
+/**
+ * The GitHub `security-severity` score for a severity: a reader that knows only SARIF levels sees `error` for both
+ * critical and high, so the score is what keeps them apart (9.0 and up is critical, 7.0 high, 4.0 medium, above 0 low).
+ * Info has no score.
+ */
+const SECURITY_SEVERITY: Record<Severity, string | undefined> = { critical: "9.5", high: "8.0", medium: "5.5", low: "3.0", info: undefined };
+const SEVERITY_ORDER: readonly Severity[] = ["info", "low", "medium", "high", "critical"];
+
+/** A rule's name from its id, the same for every finding filed under it: `unsafe-deserialization` becomes "Unsafe deserialization". */
+const ACRONYMS = new Set(["api", "cors", "csrf", "dos", "html", "http", "idor", "jwt", "ldap", "os", "rce", "sql", "ssrf", "ssti", "url", "xpath", "xss", "xxe"]);
+function ruleNameOf(ruleId: string): string {
+  const words = (ruleId.split(/[/:]/).pop() || ruleId).split(/[-_\s]+/).filter(Boolean).map(word => ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word);
+  if (!words.length) return ruleId;
+  const name = words.join(" ");
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+}
+
 /** The rule a result is filed under: the template, else the category, never empty (every result needs a rule id). */
 function ruleIdOf(finding: Finding): string { return finding.templateId || finding.category || "finding"; }
 
@@ -234,10 +251,14 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
     }
   }
 
+  const score = SECURITY_SEVERITY[finding.severity];
   result.properties = {
     findingId: finding.id,
+    // The finding's own title: the rule text is shared by every result of the rule, so a reader takes the title from here.
+    title: finding.title,
     category: finding.category,
     severity: finding.severity,
+    ...(score ? { "security-severity": score } : {}),
     status: finding.status,
     evidence: finding.evidence,
   };
@@ -291,15 +312,23 @@ function findingToResult(finding: Finding, target: string, suppressOutOfScope = 
   return result;
 }
 
-function findingToRule(finding: Finding): SarifRule {
+/**
+ * One rule for every finding filed under it. Its name comes from the rule id, not from one finding's title (which could be a
+ * dismissed finding's, or name a parameter that only one result has); its severity is the highest of its findings.
+ */
+function findingsToRule(ruleId: string, findings: readonly Finding[]): SarifRule {
+  const severity = findings.reduce<Severity>((worst, finding) => SEVERITY_ORDER.indexOf(finding.severity) > SEVERITY_ORDER.indexOf(worst) ? finding.severity : worst, "info");
+  const score = SECURITY_SEVERITY[severity];
+  const name = ruleNameOf(ruleId);
   return {
-    id: ruleIdOf(finding),
-    name: finding.title,
-    shortDescription: { text: finding.title },
-    defaultConfiguration: { level: severityToLevel(finding.severity) },
+    id: ruleId,
+    name,
+    shortDescription: { text: name },
+    defaultConfiguration: { level: severityToLevel(severity) },
     properties: {
-      category: finding.category,
-      severity: finding.severity,
+      category: findings[0]!.category,
+      severity,
+      ...(score ? { "security-severity": score } : {}),
     },
   };
 }
@@ -307,13 +336,14 @@ function findingToRule(finding: Finding): SarifRule {
 export function formatSarif(report: ScanReport, options: SarifOptions = {}): string {
   const results = [...report.findings].sort(compareFindingsByBusinessContext).map(f => findingToResult(f, report.target, report.scopeInfo?.sarifSuppress === true, options));
   const unlocated = results.filter(result => result === undefined).length;
-  // Deduplicate rules by templateId
-  const rulesMap = new Map<string, SarifRule>();
+  // One rule per rule id, shared by all its findings.
+  const byRule = new Map<string, Finding[]>();
   for (const finding of report.findings) {
-    if (!rulesMap.has(ruleIdOf(finding))) {
-      rulesMap.set(ruleIdOf(finding), findingToRule(finding));
-    }
+    const id = ruleIdOf(finding);
+    const list = byRule.get(id);
+    if (list) list.push(finding); else byRule.set(id, [finding]);
   }
+  const rulesMap = new Map<string, SarifRule>([...byRule].map(([id, findings]) => [id, findingsToRule(id, findings)]));
 
   for (const check of report.reviewChecks ?? []) {
     rulesMap.set(`review-check/${check.id}`, {

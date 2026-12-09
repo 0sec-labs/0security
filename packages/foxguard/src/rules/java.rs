@@ -12,6 +12,7 @@ use crate::rules::java_flow;
 use crate::rules::java_pathguard;
 use crate::rules::java_scope;
 use crate::rules::java_sink_args::{file_path_arg, url_target_arg, writer_reaches_response};
+use crate::rules::java_sql_text;
 use crate::rules::java_taint;
 use crate::{Finding, Language, Severity};
 
@@ -20,7 +21,9 @@ use crate::{Finding, Language, Severity};
 fn java_sql_methods_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(executeQuery|execute|createQuery|createNativeQuery)$")
+        Regex::new(
+            r"^(executeQuery|execute|executeUpdate|executeLargeUpdate|addBatch|prepareStatement|prepareCall|createQuery|createNativeQuery)$",
+        )
             .expect("static Java SQL method regex should compile")
     })
 }
@@ -31,106 +34,6 @@ fn java_cors_wildcard_re() -> &'static Regex {
         Regex::new(r#"allowedOrigins\s*\(\s*"\*"\s*\)"#)
             .expect("static Java CORS regex should compile")
     })
-}
-
-/// True when `node` is a compile-time constant: a literal, or a `+`
-/// concatenation / parenthesised expression made only of constants.
-fn is_constant_expression(node: tree_sitter::Node, src: &str) -> bool {
-    match node.kind() {
-        "parenthesized_expression" => node
-            .named_child(0)
-            .is_some_and(|inner| is_constant_expression(inner, src)),
-        "binary_expression" => {
-            node.child_by_field_name("operator")
-                .is_some_and(|op| &src[op.byte_range()] == "+")
-                && node
-                    .child_by_field_name("left")
-                    .is_some_and(|n| is_constant_expression(n, src))
-                && node
-                    .child_by_field_name("right")
-                    .is_some_and(|n| is_constant_expression(n, src))
-        }
-        _ => is_literal(node),
-    }
-}
-
-/// Check whether any descendant of `node` is a `binary_expression` with a `+`
-/// operator that involves a `string_literal` and at least one non-constant
-/// operand. Pure literal concatenation (`"SELECT " + "1"`) cannot carry
-/// attacker input and is not reported.
-fn has_string_concat(node: tree_sitter::Node, src: &str) -> bool {
-    if node.kind() == "binary_expression" && is_constant_expression(node, src) {
-        return false;
-    }
-    if node.kind() == "binary_expression" {
-        if let Some(op) = node.child_by_field_name("operator") {
-            if &src[op.byte_range()] == "+" {
-                // Check if either side is or contains a string_literal
-                let left_has_str = node
-                    .child_by_field_name("left")
-                    .is_some_and(|n| contains_kind(n, "string_literal"));
-                let right_has_str = node
-                    .child_by_field_name("right")
-                    .is_some_and(|n| contains_kind(n, "string_literal"));
-                if left_has_str || right_has_str {
-                    return true;
-                }
-            }
-        }
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if has_string_concat(child, src) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Collect a map of local-variable / parameter / field names to their declared
-/// type text (e.g. `ois` -> `ObjectInputStream`). Used to apply type-aware
-/// checks to bare identifier receivers (e.g. `ois.readObject()`).
-pub(crate) fn collect_declared_types(
-    node: tree_sitter::Node,
-    src: &str,
-) -> std::collections::HashMap<String, String> {
-    use std::collections::HashMap;
-    let mut map: HashMap<String, String> = HashMap::new();
-    walk_tree(node, src, &mut |n, s| {
-        match n.kind() {
-            // local_variable_declaration / field_declaration both have a `type`
-            // field and one or more `variable_declarator` children with `name`.
-            "local_variable_declaration" | "field_declaration" => {
-                if let Some(type_node) = n.child_by_field_name("type") {
-                    let type_text = type_text_base(&s[type_node.byte_range()]);
-                    let mut cursor = n.walk();
-                    for child in n.children(&mut cursor) {
-                        if child.kind() == "variable_declarator" {
-                            if let Some(name_node) = child.child_by_field_name("name") {
-                                map.insert(
-                                    s[name_node.byte_range()].to_string(),
-                                    type_text.clone(),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            // formal parameters: `void m(ObjectInputStream ois)`
-            "formal_parameter" => {
-                if let (Some(type_node), Some(name_node)) =
-                    (n.child_by_field_name("type"), n.child_by_field_name("name"))
-                {
-                    map.insert(
-                        s[name_node.byte_range()].to_string(),
-                        type_text_base(&s[type_node.byte_range()]),
-                    );
-                }
-            }
-            _ => {}
-        }
-    });
-    map
 }
 
 /// Normalize a declared type to its simple base name, stripping generics and
@@ -199,11 +102,7 @@ fn invokes_named_method(node: tree_sitter::Node, method: &str, src: &str) -> boo
 ///   * a root identifier conventionally named `http` / `httpSecurity`,
 ///   * any receiver text mentioning `HttpSecurity` (e.g. a cast or a
 ///     fluent return like `httpSecurity.authorizeHttpRequests(...)`).
-fn chain_root_is_http_security(
-    node: tree_sitter::Node,
-    src: &str,
-    declared_types: &std::collections::HashMap<String, String>,
-) -> bool {
+fn chain_root_is_http_security(node: tree_sitter::Node, src: &str) -> bool {
     // Descend through `object` fields to the base receiver.
     let mut current = node;
     while let Some(obj) = current.child_by_field_name("object") {
@@ -215,10 +114,10 @@ fn chain_root_is_http_security(
     }
     // Bare identifier root: check declared type and conventional names.
     if current.kind() == "identifier" {
-        if let Some(ty) = declared_types.get(root_text) {
-            if ty == "HttpSecurity" {
-                return true;
-            }
+        if crate::rules::java_scope::declared_type_at(current, root_text, src)
+            .is_some_and(|ty| ty == "HttpSecurity")
+        {
+            return true;
         }
         if root_text == "http" || root_text == "httpSecurity" {
             return true;
@@ -286,19 +185,6 @@ fn value_is_single_wildcard(node: tree_sitter::Node, src: &str) -> bool {
     node.kind() == "string_literal" && src[node.byte_range()].trim() == "\"*\""
 }
 
-fn contains_kind(node: tree_sitter::Node, kind: &str) -> bool {
-    if node.kind() == kind {
-        return true;
-    }
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        if contains_kind(child, kind) {
-            return true;
-        }
-    }
-    false
-}
-
 /// Check if a node is a literal (string_literal, number, null, boolean, etc.).
 pub(crate) fn is_literal(node: tree_sitter::Node) -> bool {
     matches!(
@@ -334,26 +220,32 @@ impl_rule! {
         let sql_methods = java_sql_methods_re();
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
-            if node.kind() == "method_invocation" {
-                if let Some(name) = node.child_by_field_name("name") {
-                    let name_text = &src[name.byte_range()];
-                    if sql_methods.is_match(name_text)
-                        && (name_text != "execute" || java_taint::is_plausible_jdbc_execute(node, src))
-                    {
-                        if let Some(args) = node.child_by_field_name("arguments") {
-                            if has_string_concat(args, src) {
-                                findings.push(make_finding(
-                                    _self.id(),
-                                    _self.severity(),
-                                    _self.cwe(),
-                                    "SQL query built with string concatenation — use parameterized queries or prepared statements",
-                                    node,
-                                    src,
-                                ));
-                            }
-                        }
-                    }
-                }
+            if node.kind() != "method_invocation" {
+                return;
+            }
+            let Some(name) = node.child_by_field_name("name") else {
+                return;
+            };
+            let name_text = &src[name.byte_range()];
+            let jdbc_or_jpa = sql_methods.is_match(name_text)
+                && (name_text != "execute" || java_taint::is_plausible_jdbc_execute(node, src));
+            if !jdbc_or_jpa && !java_taint::is_jdbc_template_sql_call(node, src) {
+                return;
+            }
+            // Only the SQL text (the first argument) matters: later arguments are
+            // row mappers, result classes, flags or values bound to `?`.
+            let Some(sql) = crate::rules::java_primitives::args_of(node).into_iter().next() else {
+                return;
+            };
+            if java_sql_text::is_dynamic_sql(sql, src) {
+                findings.push(make_finding(
+                    _self.id(),
+                    _self.severity(),
+                    _self.cwe(),
+                    "SQL query built with string concatenation — use parameterized queries or prepared statements",
+                    node,
+                    src,
+                ));
             }
         });
         findings
@@ -549,7 +441,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
             // new URL(variable)
@@ -558,7 +449,7 @@ impl_rule! {
                     let type_text = &src[type_node.byte_range()];
                     if type_text == "URL" {
                         if let Some(args) = node.child_by_field_name("arguments") {
-                            if url_target_arg(args, src, &declared_types).is_some() {
+                            if url_target_arg(args, src).is_some() {
                                 findings.push(make_finding(
                                     _self.id(),
                                     _self.severity(),
@@ -593,10 +484,8 @@ impl_rule! {
                             // `myTemplate`) are not flagged.
                             let receiver_is_rest_template = obj_text.contains("RestTemplate")
                                 || obj_text == "restTemplate"
-                                || declared_types
-                                    .get(obj_text)
-                                    .map(|ty| ty == "RestTemplate")
-                                    .unwrap_or(false);
+                                || crate::rules::java_scope::declared_type_at(obj, obj_text, src)
+                                    .is_some_and(|ty| ty == "RestTemplate");
                             if receiver_is_rest_template {
                                 if let Some(args) = node.child_by_field_name("arguments") {
                                     if let Some(first_arg) = args.named_child(0) {
@@ -768,7 +657,7 @@ pub struct PqVulnerableCrypto;
 impl_rule! {
     PqVulnerableCrypto,
     id = "java/pq-vulnerable-crypto",
-    severity = Severity::High,
+    severity = Severity::Low,
     cwe = Some("CWE-327"),
     description = "Use of quantum-vulnerable cryptographic algorithm (RSA/EC/DSA/DH/Ed25519/X25519)",
     language = Language::Java,
@@ -1037,7 +926,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         // Flag `http.csrf().disable()` / `http.csrf(c -> c.disable())` only when
         // the builder chain is rooted in a verified Spring `HttpSecurity`
@@ -1064,7 +952,7 @@ impl_rule! {
                 return;
             }
             // Verify the chain root is an HttpSecurity instance.
-            if !chain_root_is_http_security(node, src, &declared_types) {
+            if !chain_root_is_http_security(node, src) {
                 return;
             }
             findings.push(make_finding(
@@ -1096,7 +984,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
             if node.kind() == "method_invocation" {
@@ -1120,7 +1007,6 @@ impl_rule! {
                                         obj,
                                         src,
                                         tree.root_node(),
-                                        &declared_types,
                                     ))
                             {
                                 if let Some(args) = node.child_by_field_name("arguments") {
@@ -1131,12 +1017,12 @@ impl_rule! {
                                     let dynamic_arg = if is_format {
                                         let mut cursor = args.walk();
                                         let found = args.named_children(&mut cursor).find(|a| {
-                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src, &declared_types)
+                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src)
                                         });
                                         found
                                     } else {
                                         args.named_child(0).filter(|a| {
-                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src, &declared_types)
+                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src)
                                         })
                                     };
                                     if let Some(_first_arg) = dynamic_arg {
@@ -1194,24 +1080,20 @@ const HTML_ENCODER_METHODS: &[&str] = &[
 
 /// True when every operand of `node` is a literal or a call to a known
 /// output encoder, so the written value cannot carry markup.
-fn is_encoded_or_constant_output(
-    node: tree_sitter::Node,
-    src: &str,
-    types: &std::collections::HashMap<String, String>,
-) -> bool {
+fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
     match node.kind() {
         "parenthesized_expression" => node
             .named_child(0)
-            .is_some_and(|inner| is_encoded_or_constant_output(inner, src, types)),
+            .is_some_and(|inner| is_encoded_or_constant_output(inner, src)),
         "binary_expression" => {
             node.child_by_field_name("operator")
                 .is_some_and(|op| &src[op.byte_range()] == "+")
                 && node
                     .child_by_field_name("left")
-                    .is_some_and(|n| is_encoded_or_constant_output(n, src, types))
+                    .is_some_and(|n| is_encoded_or_constant_output(n, src))
                 && node
                     .child_by_field_name("right")
-                    .is_some_and(|n| is_encoded_or_constant_output(n, src, types))
+                    .is_some_and(|n| is_encoded_or_constant_output(n, src))
         }
         "method_invocation" => {
             let name = node
@@ -1219,7 +1101,7 @@ fn is_encoded_or_constant_output(
                 .map(|n| &src[n.byte_range()])
                 .unwrap_or("");
             HTML_ENCODER_METHODS.contains(&name)
-                || crate::rules::java_sink_args::is_digits_only_call(node, src, types)
+                || crate::rules::java_sink_args::is_digits_only_call(node, src)
         }
         _ => is_literal(node),
     }
@@ -2019,6 +1901,26 @@ mod precision_tests {
         let findings = run(&NoSqlInjection, src);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].line, 4);
+    }
+
+    #[test]
+    fn sql_built_from_request_reads_is_left_to_taint() {
+        // Request input folded into a local in the same method is the taint
+        // rule's case (it sees constant replacement); a parameter is not.
+        let src = r#"class C {
+            void a(javax.servlet.http.HttpServletRequest request, java.sql.Statement s) throws Exception {
+                String bar = request.getParameter("x");
+                String sql = "SELECT * FROM t WHERE a = '" + bar + "'";
+                s.executeQuery(sql);
+            }
+            void b(String name, java.sql.Statement s) throws Exception {
+                String sql = "SELECT * FROM t WHERE a = '" + name + "'";
+                s.executeQuery(sql);
+            }
+        }"#;
+        let findings = run(&NoSqlInjection, src);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].line, 9);
     }
 
     #[test]
