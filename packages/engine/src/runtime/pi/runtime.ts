@@ -107,6 +107,8 @@ function thinkingLevel(value: string | undefined): ThinkingLevel | undefined {
   return PI_LEVELS.find((l) => l === v);
 }
 
+const ENTRA_WORKER_ENV = new Set(["AZURE_AUTHORITY_HOST", "AZURE_CLIENT_ID", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_TENANT_ID", "IDENTITY_ENDPOINT", "IDENTITY_HEADER"]);
+
 export class PiAiRuntime implements Runtime, NativeRuntime {
   readonly type = "api" as const;
 
@@ -438,8 +440,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
     const identity = this.connectionIdentity();
     if (!route || !identity) throw new Error("The selected runtime has no captured connection identity.");
     const entraSource = usesAzureEntra(route, this.env)
-      ? new Set(["AZURE_AUTHORITY_HOST", "AZURE_CLIENT_ID", "AZURE_FEDERATED_TOKEN_FILE", "AZURE_TENANT_ID", "IDENTITY_ENDPOINT", "IDENTITY_HEADER"])
-      : undefined;
+      ? ENTRA_WORKER_ENV : undefined;
     const env = Object.fromEntries(Object.entries(this.env).filter((entry): entry is [string, string] =>
       entry[1] !== undefined && (entraSource?.has(entry[0]) || /^(?:(?:OPENAI|OPENROUTER|ANTHROPIC|AZURE_OPENAI|DEEPSEEK|Z_AI|KIMI|QWEN|XAI|OPENCODE|CLINE|TOGETHER|GMI|COPILOT|GOOGLE|GEMINI|AWS|BEDROCK)_|ZERO_(?:CHATGPT_|GEMINI_|COPILOT_|LLM_|REASONING_|REGION_OVERRIDE$|ZAI_THINKING_BUDGET$|MODEL$|BEDROCK_MODEL$|SELECTED_PROVIDER$|FORCE_PROVIDER$|PROVIDER$|REQUIRE_|SUPPRESS_PROVIDER_STARTUP_LOG$|CODEX_AUTH_JSON_PATH$))/.test(entry[0]))));
     const config: RuntimeConfig = { type: "api", timeout: this.config.timeout, provider: route.zeroProvider as RuntimeConfig["provider"], model: route.model, ...(this.config.cyberAccessProgram !== undefined ? { cyberAccessProgram: this.config.cyberAccessProgram } : {}), ...this.modelSelection() };
@@ -486,7 +487,11 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   applyPrivateWorkerBinding(binding: PrivateWorkerRuntimeBinding, options?: { replaceSelection: true }): void {
     if (this.route?.auth?.kind === "plan" || this.route?.auth?.kind === "grant") throw new Error("This connection cannot accept a host worker checkpoint.");
     const candidate = PiAiRuntime.fromPrivateWorkerBinding(binding);
-    if (!options?.replaceSelection && (candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
+    const currentEntra = !!this.route && usesAzureEntra(this.route, this.env);
+    const candidateEntra = !!candidate.route && usesAzureEntra(candidate.route, candidate.env);
+    const entraChanged = currentEntra !== candidateEntra
+      || (currentEntra && [...ENTRA_WORKER_ENV].some(key => this.env[key] !== candidate.env[key]));
+    if (!options?.replaceSelection && (entraChanged || candidate.connectionIdentity() !== this.connectionIdentity() || candidate.resolvedProvider() !== this.resolvedProvider()
       || candidate.resolvedModel() !== this.resolvedModel() || candidate.config.cyberAccessProgram !== this.config.cyberAccessProgram || candidate.conversationId !== this.conversationId)) {
       throw new Error("Worker checkpoint does not match the current session connection and model.");
     }

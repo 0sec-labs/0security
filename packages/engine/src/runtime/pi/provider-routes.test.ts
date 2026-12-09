@@ -346,6 +346,10 @@ describe("azure entra", () => {
     const runtime = new PiAiRuntime(route.config({ apiKey: "entra-id" }, { AZURE_OPENAI_AUTH: "", AZURE_CLIENT_ID: "fixture-client" }));
     const binding = runtime.exportPrivateWorkerBinding();
     expect(binding.env.AZURE_CLIENT_ID).toBe("fixture-client");
+    expect(() => runtime.applyPrivateWorkerBinding({
+      ...binding, env: { ...binding.env, AZURE_CLIENT_ID: "different-client" },
+    })).toThrow("Worker checkpoint does not match");
+    expect(() => runtime.applyPrivateWorkerBinding(binding)).not.toThrow();
     const worker = PiAiRuntime.fromPrivateWorkerBinding(binding);
     expect(worker.getConfigurationDiagnostics()).toMatchObject({ valid: true, provider: "azure" });
     const result = await worker.executeNative("", [user("a")], []);
