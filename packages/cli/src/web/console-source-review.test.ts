@@ -515,24 +515,32 @@ describe("durable server-owned bounded source review", () => {
     });
   });
 
-  it("returns the retained report to the CLI when the start acknowledgement is lost", async () => {
+  it.each(["start only", "status responses", "cancel response"])("returns the retained report after a connection loss (%s)", async mode => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
-    const request = vi.fn(async (_method: string, path: string, body: unknown) => {
+    const cancellation = new AbortController();
+    const request = vi.fn(async (method: string, path: string, body: unknown) => {
       if (path.endsWith("/start")) {
         await startConsoleSourceReview(host, managed, body);
         throw new Error("Fixture dropped the acknowledgement");
       }
+      if (method === "GET" && path.endsWith("/source-review/status")) {
+        return { sourceReview: consoleSourceReviewStatus(host, managed, { version: 1 }) };
+      }
+      if (path.endsWith("/cancel") || mode === "status responses") throw new Error("Fixture dropped the response");
       if (!path.endsWith("/status")) throw new Error("Unexpected request");
       return { sourceReview: consoleSourceReviewStatus(host, managed, body) };
     });
     const result = await tryAttachedSourceReview({
-      request, supportsCapability: async id => id === "source-review-v1", dispose() {},
+      request, supportsCapability: async id => ["source-review-v1", "source-review-recovery-v1"].includes(id), dispose() {},
     }, managed.id, {
       deps: {
         now: () => new Date(),
-        sleep: async () => { await managed.turn; },
+        sleep: async () => {
+          await managed.turn;
+          if (mode === "cancel response") cancellation.abort();
+        },
         loadReport: async (_client, id) => {
           const report = retainedScanSnapshot(id, host.options.dbPath);
           if (!report) throw new Error("Report missing");
@@ -541,10 +549,13 @@ describe("durable server-owned bounded source review", () => {
       },
       // This covers local Git and database work as well as the mocked provider call.
       deadline: Date.now() + 60_000,
-    }, 1);
+    }, 1, { signal: cancellation.signal });
     expect(result).toMatchObject({ stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } },
-      done: { failed: false, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } } });
-    expect(request.mock.calls.map(([, path]) => path.split("/").at(-1))).toEqual(["start", "status"]);
+      interrupted: mode === "cancel response", done: { failed: false, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } } });
+    const traffic = request.mock.calls.map(([method, path]) => `${method} ${path.split("/").at(-1)}`);
+    expect(traffic).toEqual(mode === "start only" ? ["POST start", "POST status"]
+      : mode === "cancel response" ? ["POST start", "POST cancel", "GET status"]
+      : ["POST start", "POST status", "POST status", "GET status"]);
     expect(fetch).toHaveBeenCalledOnce();
   });
 

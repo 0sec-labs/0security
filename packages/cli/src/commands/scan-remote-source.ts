@@ -207,6 +207,15 @@ export async function tryAttachedSourceReview(
     state = await request("status");
     if (state?.state === "ineligible") break;
   }
+  if (!state) {
+    try {
+      if (await client.supportsCapability?.("source-review-recovery-v1")) {
+        const saved = envelope.parse(await client.request("GET",
+          `/api/console/saved/${encodeURIComponent(id)}/source-review/status`, undefined, AbortSignal.timeout(2000))).sourceReview;
+        if (saved.sessionId === id && saved.state === "complete") state = saved;
+      }
+    } catch { /* An unavailable receipt never authorizes a replacement request. */ }
+  }
   const operatorInterrupted = isInterrupted();
   const matchesSelection = !selection || (state?.head === selection.head && state.files === selection.paths.length
     && (state.base === undefined ? !selection.committedDiff : state.base === selection.base)
