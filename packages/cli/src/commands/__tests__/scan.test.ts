@@ -528,6 +528,49 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).toHaveBeenCalled();
   });
 
+  it.each([true, false])("follows up within a pinned local batch and retains coverage (metered=%s)", async metered => {
+    const { dir, head, dbPath } = committed(2);
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    f.deps.gitHead = async () => head;
+    let missed: string | undefined;
+    let followup: { files: string[]; budget: number; holds: number } | undefined;
+    const ledger = new CoverageLedger(dbPath);
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch, budget }) => {
+      expect(source.head).toBe(head);
+      expect(beforeDispatch?.(missed && !followup ? 0.005 : 0.05)).toBe(true);
+      const files = source.files.map(file => file.path);
+      if (missed && !followup) {
+        followup = { files, budget, holds: ledger.activeLeases(ledger.latestScan(dir)!.id).length };
+        if (!metered) return { findings: [], reviewed: [], costUnknown: true };
+      } else if (files.length > 1 && !missed) {
+        missed = files.at(-1);
+        return { findings: [], reviewed: files.slice(0, -1), coverageIncomplete: true, costUsd: 0.01,
+          error: "Pi did not attest to reviewing all supplied source files." };
+      }
+      return { findings: [], reviewed: files, costUsd: 0.01 };
+    });
+    const config = { dbPath, batches: "on", batchSize: "2", coverageRounds: "2", concurrency: "1", budget: "0.1", prepass: "off" };
+    try {
+      await runScan(dir, options(config), f.deps);
+      expect(followup).toMatchObject({ files: [missed], holds: 1 });
+      expect(followup!.budget).toBeLessThan(0.1);
+      expect(f.client.request).not.toHaveBeenCalled();
+      const scan = ledger.latestScan(dir)!;
+      const report = JSON.parse(String(f.out[0]));
+      if (metered) {
+        expect(report).toMatchObject({ status: "complete", costUsd: 0.03, coverage: { opened: 3, rounds: { allowed: 2, used: 1 } } });
+        await runScan(dir, options({ ...config, resume: scan.id }), f.deps);
+        expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0, coverage: { opened: 3, rounds: { allowed: 2, used: 1 } } });
+        expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(3);
+        expect(ledger.activeLeases(scan.id)).toHaveLength(0);
+      } else {
+        expect(report.costUsd).toBeNull();
+        expect(ledger.activeLeases(scan.id)).toHaveLength(1);
+      }
+    } finally { ledger.close(); }
+  });
+
   it.each([{ metered: true, retries: "1" }, { metered: true, retries: undefined }, { metered: false, retries: "1" }])(
     "retries a transient Pi batch only after its spend settles (%j)", async ({ metered, retries }) => {
     const { dir, head, dbPath } = committed(1);

@@ -57,7 +57,7 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings } from "./scan-pi-batch.js";
+import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { eligiblePinnedBatches, localPinnedBatchBase, pinnedBatchRunner, pinnedBatchSettings, savedPinnedCoverage } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
@@ -699,13 +699,20 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   // Findings of every thread of this scan, including the threads an earlier run started and partial batches.
   const threadIds = ledger.getScan(scan.id)?.threadIds ?? [...ran.keys()];
   let readThreads = 0;
+  const pinnedReports = new Map<string, ScanReport>();
   const { stored, merged } = await withHeartbeat(deps.err, () => `reading the findings of the scan's threads (${readThreads} read of ${threadIds.length})`, () => mergeScanFindings({ ledger, scan, known: ran, load: async id => {
     readThreads++;
     if (ctx.pinnedBatch) {
-      try { return retainedScanSnapshot(id, options.dbPath); } catch { /* Older scans may live in a connected engine. */ }
+      try {
+        const report = retainedScanSnapshot(id, options.dbPath);
+        pinnedReports.set(id, report);
+        return report;
+      } catch { /* Older scans may live in a connected engine. */ }
     }
     return deps.loadReport(await ctx.openClient(), id);
   }, roots: resolved.roots, dedupe: options.dedupe !== false, err: deps.err }));
+  const priorPinnedCoverage = setup.resumed && ctx.pinnedBatch
+    ? savedPinnedCoverage(pinnedReports, units, unitResults, coverageRounds(options)) : undefined;
   const changedError = await unexpectedChanges(deps, resolved.folder, before);
   if (changedError) deps.err(changedError);
 
@@ -729,7 +736,7 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
     ...(changedError ? { error: changedError } : failed && hardError ? { error: hardError } : {}), ...(failure ? { failure } : {}),
     // The thread's own summary can say it covered everything; the ledger's account comes first.
     summary: `Coverage: ${statement}.${hint ? ` ${hint.sentence}` : ""}${lead?.done.reply ? `\n\n${lead.done.reply}` : ""}`,
-    coverage: { ...coverage, ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.pinnedBatch ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
+    coverage: { ...coverage, ...priorPinnedCoverage, ...(scan.gitBase && scan.gitHead ? { pinnedDiff: { base: scan.gitBase, head: scan.gitHead } } : {}), ...batchPrepass(stored), ...batchPolicy(stored, ctx.pinnedBatch ? ctx.steering.policies : [], coverage) }, ...(children ? { children } : {}), ...(threadIds.length > 1 ? { threadIds } : {}),
     ...(customLeads.length ? { customLeads } : {}),
     ...ctx.extras,
   };
@@ -737,7 +744,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   await writeReport(outcome, merged, { ...base, findings: merged }, `0-scan-${threadIds[0] ?? scan.id}`, options, deps);
   noteKnown(outcome, merged, deps);
   if (failure && !failure.cause.startsWith("budget") && failure.cause !== "timeout" && failure.cause !== "batch_ceiling") deps.err(`scan ${failed ? "failed" : "stopped early"}: ${failure.message}`);
-  if (fileCoverage) deps.err(`opened ${fileCoverage.opened} of ${fileCoverage.inScope} source files${fileCoverage.rounds.used ? ` after ${fileCoverage.rounds.used} follow-up round${fileCoverage.rounds.used === 1 ? "" : "s"}` : ""}`);
+  const reportedCoverage = priorPinnedCoverage ?? fileCoverage;
+  if (reportedCoverage) deps.err(`opened ${reportedCoverage.opened} of ${reportedCoverage.inScope} source files${reportedCoverage.rounds.used ? ` after ${reportedCoverage.rounds.used} follow-up round${reportedCoverage.rounds.used === 1 ? "" : "s"}` : ""}`);
   deps.err(`${totalsLine(scanTotals(outcome, merged))}; ${statement}${hint ? `\n${hint.text}` : ""}\nUsage: ${count} batch${count === 1 ? "" : "es"} in this run, cost ${costKnown ? `$${cost.toFixed(4)}` : "unknown"}${childLine(children)}`);
   const code = scanExitCode(outcome, merged, options.failOn as typeof SEVERITIES[number] | undefined);
   if (code !== 0) process.exitCode = code;

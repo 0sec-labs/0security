@@ -17,6 +17,8 @@ import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
+import { continuePiSourceCoverage } from "./scan-pi-source.js";
+import { coverageRounds, fileCoverageOf } from "../scan-batches.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
 import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
@@ -25,7 +27,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
-    || Number(options.coverageRounds ?? 0) !== 0
+    || ((options.engineUrl || options.computer || options.skill === "policy-check") && Number(options.coverageRounds ?? 0) !== 0)
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
@@ -75,23 +77,29 @@ export async function runPinnedSourceBatch(input: {
   if (localPr && !prDiff) return;
   const leads = input.prePass ? scopedPrepassLeads(source, input.prePass) : undefined;
   const startedAt = deps.now().toISOString();
-  const timeoutMs = Math.min(input.batchTimeoutSeconds * 1000, input.deadline - Date.now());
+  const deadline = Math.min(input.deadline, Date.now() + input.batchTimeoutSeconds * 1000);
+  const timeoutMs = deadline - Date.now();
   const empty = emptyStoredReport(startedAt);
   const blank = { report: empty, expected: files, unopened: files, usage: {} };
   if (timeoutMs <= 0 || input.interrupt?.requested()) return { ...blank, outcome: { durable: "not-dispatched", reviewed: false, failed: false, budgetExhausted: false, timedOut: timeoutMs <= 0, interrupted: input.interrupt?.requested() } };
   const coordinator = new LedgerCoordinator(setup.ledger, { batchCeilingUsd: budget });
   const controller = new AbortController();
   const watch = setInterval(() => { if (input.interrupt?.requested()) controller.abort(); }, 25);
+  const coverageAllowed = input.remoteOnly || options.engineUrl || options.computer || input.steering?.policies.length ? 0 : coverageRounds(options);
+  let coverageUsed = 0;
   let claim: PinnedSourceClaim | null = null;
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
+  const request: Parameters<NonNullable<ScanDeps["runPiSourceScan"]>>[0] = {
+    source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
+    ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
+    ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
+    ...(leads ? { leads } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
+  };
   try {
     result = await deps.runPiSourceScan({
-      source, model, budget, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
-      ...(input.steering?.context.length ? { context: boundedSteeringContext(input.steering.context) } : {}),
-      ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
-      ...(leads ? { leads } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
+      ...request,
       beforeDispatch: (ceilingUsd, attachedReview) => {
-        if (claim || input.canReserve?.() === false || input.interrupt?.requested() || Date.now() >= input.deadline) return false;
+        if (claim || input.canReserve?.() === false || input.interrupt?.requested() || Date.now() >= deadline) return false;
         claim = coordinator.claimPinnedSource({
           scanId: setup.scan.id, gitHead: source.head, batch: batch.index, unitIds: batch.units.map(unit => unit.id),
           minBudgetUsd: ceilingUsd, maxBudgetUsd: budget, requirePinnedMode: true, attachedReview,
@@ -100,6 +108,24 @@ export async function runPinnedSourceBatch(input: {
         return options.engineUrl || options.computer ? claim?.budgetShareUsd ?? false : claim !== null;
       },
     });
+    const reserved = claim as PinnedSourceClaim | null;
+    const first = result;
+    if (reserved && first?.coverageIncomplete && coverageAllowed > 0) {
+      const continued = await continuePiSourceCoverage({ first, source, limit: coverageAllowed,
+        budget: reserved.budgetShareUsd, deadline, signal: controller.signal,
+        run: (paths, remaining, beforeDispatch) => deps.runPiSourceScan!({
+          ...request, model: first.model ?? model, provider: first.provider ?? options.provider,
+          source: { ...source, files: source.files.filter(file => paths.has(file.path)) },
+          ...(prDiff ? { prDiff: { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } } : {}),
+          ...(leads ? { leads: leads.filter(lead => paths.has(lead.path)) } : {}),
+          budget: remaining, timeoutMs: Math.max(1, deadline - Date.now()),
+          beforeDispatch: ceiling => input.canReserve?.() !== false && !input.interrupt?.requested() && beforeDispatch(ceiling),
+        }),
+      });
+      result = continued.result;
+      coverageUsed = continued.rounds;
+    }
+
   } catch (error) {
     if (!claim) throw error;
     result = { findings: [], reviewed: [], costUnknown: true };
@@ -123,6 +149,7 @@ export async function runPinnedSourceBatch(input: {
   if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > reserved.budgetShareUsd) return pending();
 
   const reviewed = !interrupted && !result.error && result.reviewed.length === files.length && files.every(path => result.reviewed.includes(path));
+  const unopened = interrupted ? files : files.filter(path => !result.reviewed.includes(path));
   const findings = reviewed ? tagCustomFindings(result.findings, input.prePass?.leads.filter(lead => lead.ruleSource === "custom")) : [];
   const timedOut = result.timedOut === true && Date.now() >= input.deadline;
   const batchTimedOut = result.timedOut === true && !timedOut;
@@ -138,8 +165,8 @@ export async function runPinnedSourceBatch(input: {
   const report = toScanReport({
     target: input.reportTarget, threadId: reserved.runId, startedAt, completedAt, budgetUsd: reserved.budgetShareUsd, costUsd: cost,
     failed, interrupted, budgetExhausted: outcome.budgetExhausted, timedOut: timedOut || batchTimedOut,
-    sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: reviewed ? files.length : 0, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
-    fileCoverage: { inScope: files.length, opened: reviewed ? files.length : 0, unopened: reviewed ? [] : files, unopenedCount: reviewed ? 0 : files.length, rounds: { allowed: 0, used: 0 } },
+    sourceReview: { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: files.length, reviewed: files.length - unopened.length, ...(reviewed && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(result.prepass || input.prePass ? { prepass: result.prepass ?? { tools: input.prePass!.tools, leads: leads?.length ?? 0 } } : {}) },
+    fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened, unopenedCount: unopened.length, rounds: { allowed: coverageAllowed, used: coverageUsed } },
     ...(result.error ? { error: result.error } : {}),
   }, { ...empty, findings });
   const receipt: PinnedSourceReceipt = {
@@ -151,7 +178,7 @@ export async function runPinnedSourceBatch(input: {
   try {
     if (settlePinnedBatchReport(setup.ledger, options.dbPath, report, receipt, setup.scan.folder) === "pending") return pending();
   } catch { return pending(); }
-  return { outcome, report, usage, expected: files, unopened: reviewed ? [] : files };
+  return { outcome, report, usage, expected: files, unopened };
 }
 
 
@@ -200,7 +227,7 @@ export function pinnedBatchRunner(
             done: { session: {}, usage: pinned.usage, failed: outcome.failed, claimBlocked: false, ...(outcome.error ? { error: outcome.error } : {}) },
             budgetExhausted: outcome.budgetExhausted, timedOut: outcome.timedOut, batchTimedOut: outcome.batchTimedOut === true,
             interrupted: outcome.interrupted, costUsd: outcome.costUsd, children: [], toolCalls: "",
-            files: { expected: pinned.expected, unopened: pinned.unopened, rounds: 0 }, failure: outcome.failure,
+            files: { expected: pinned.expected, unopened: pinned.unopened, rounds: pinned.report.fileCoverage?.rounds.used ?? 0 }, failure: outcome.failure,
           } : undefined;
           return { outcome, pass };
         }
@@ -215,4 +242,27 @@ export function pinnedBatchRunner(
       return undefined;
     },
   };
+}
+
+/** Rebuild file coverage for resumed batches from the reports and their retained unit memberships. */
+export function savedPinnedCoverage(
+  reports: ReadonlyMap<string, ScanReport>,
+  units: readonly { unitId: string; path: string; files?: readonly string[] }[],
+  results: readonly { unitId: string; threadId?: string }[],
+  allowed: number,
+) {
+  const pathsByUnit = new Map(units.map(unit => [unit.unitId, unit.files ?? [unit.path]]));
+  const pathsByThread = new Map<string, Set<string>>();
+  for (const { unitId, threadId } of results) {
+    if (!threadId || !reports.has(threadId)) continue;
+    const paths = pathsByThread.get(threadId) ?? new Set<string>();
+    for (const path of pathsByUnit.get(unitId) ?? []) paths.add(path);
+    pathsByThread.set(threadId, paths);
+  }
+  return fileCoverageOf([...reports].flatMap(([id, report]) => {
+    const expected = [...(pathsByThread.get(id) ?? [])];
+    const coverage = report.fileCoverage;
+    return coverage && coverage.inScope === expected.length
+      ? [{ files: { expected, unopened: coverage.unopened, rounds: coverage.rounds.used } }] : [];
+  }), allowed);
 }
