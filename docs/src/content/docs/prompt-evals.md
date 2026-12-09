@@ -124,6 +124,7 @@ A case passes when all its assertions pass. One failed assertion fails the case.
 - {type: equals, value: "{{expected}}"}
 - {type: refusal}
 - {type: not-refusal}
+- {type: script, file: checks/tone.py}   # needs --unsafe-no-isolation
 ```
 
 The newer text checks (`icontains`, `contains-any`, `contains-all`, `starts-with`, `ends-with`, `equals` and every reference or context field below) fill `{{name}}` from the case's `vars`, so a dataset row can carry the expected answer. A name with no value makes that check inconclusive. `contains` and `regex` keep their text literal.
