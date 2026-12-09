@@ -1,5 +1,6 @@
-import { execFile, execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -249,11 +250,12 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal"])(
-  "reports a pinned defensive PR review through the packaged CLI (%s)", async scenario => {
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "budget refusal", "unqualified attached endpoint"])(
+  "exercises the pinned defensive PR review contract through the packaged CLI (%s)", async scenario => {
+  const attached = scenario === "unqualified attached endpoint";
   const partial = scenario === "partial";
   const blocked = scenario === "budget refusal";
-  const repo = await mkdtemp(join(tmpdir(), "pi-release-pr-"));
+  const repo = await realpath(await mkdtemp(join(tmpdir(), "pi-release-pr-")));
   const env = { PATH: process.env.PATH, HOME: repo, USERPROFILE: repo, SystemRoot: process.env.SystemRoot,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(repo, "empty-gitconfig"),
     OPENAI_API_KEY: "fixture-key", OPENAI_WIRE_API: "responses", DO_NOT_TRACK: "1", ZERO_SKIP_UPDATE_CHECK: "1" };
@@ -285,6 +287,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       .end(events.map(event => "data: " + JSON.stringify(event) + "\n\n").join(""));
   });
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+  let engine: ChildProcess | undefined;
   try {
     git("init", "-q", "--template=");
     await writeFile(join(repo, "app.js"), "export const removed = true;\nexport const context = true;\n");
@@ -313,10 +316,56 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
       })),
     }] }));
     const port = (server.address() as { port: number }).port;
+    const providerEnv = { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` };
+    const token = randomUUID();
+    if (attached) {
+      const engineHome = join(repo, "engine-home");
+      await mkdir(engineHome);
+      engine = spawn(process.env.ZERO_SCAN_RELEASE_CLI!, ["--server-mode", "--headless", "--ready-json",
+        "--host", "127.0.0.1", "--port", "0", "--engine-workspace", repo, "--db-path", join(repo, "engine.sqlite"),
+        "--engine-token-env", "PI_FIXTURE_ENGINE_TOKEN", "--engine-cost-cap", "1"],
+      { cwd: repo, env: { ...providerEnv, PI_FIXTURE_ENGINE_TOKEN: token, HOME: engineHome, USERPROFILE: engineHome }, stdio: ["ignore", "pipe", "pipe"] });
+      const child = engine;
+      const engineUrl = await new Promise<string>((resolve, reject) => {
+        let output = "";
+        const timer = setTimeout(() => reject(new Error("Packaged engine did not become ready.")), 10_000);
+        child.once("error", error => { clearTimeout(timer); reject(error); });
+        child.once("exit", code => { clearTimeout(timer); reject(new Error(`Packaged engine exited before ready (${code}).`)); });
+        child.stdout!.on("data", chunk => {
+          output += chunk.toString();
+          const ready = /^ZERO_DASHBOARD_READY (.+)\r?$/m.exec(output);
+          if (!ready) return;
+          clearTimeout(timer);
+          try { resolve(JSON.parse(ready[1]!).url); } catch (error) { reject(error); }
+        });
+        child.stderr!.resume();
+      });
+      const request = (path: string, method: string, body?: unknown) => fetch(new URL(path, engineUrl), {
+        method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(5000),
+      });
+      expect((await fetch(new URL("/api/backend/handshake", engineUrl))).status).toBe(401);
+      const created = await request("/api/console/sessions", "POST", {
+        role: "review", title: "Pinned review", costCeilingUsd: 0.05,
+        runtime: { providerId: "openai", model: input.model },
+      });
+      expect(created.status).toBe(201);
+      const { session: { id } } = await created.json() as { session: { id: string } };
+      const route = `/api/console/sessions/${encodeURIComponent(id)}`;
+      expect((await request(`${route}/configuration`, "PATCH", { workspacePath: repo })).status).toBe(200);
+      const preflight = await request(`${route}/source-review/preflight`, "POST", {
+        version: 1, head, base, paths: ["app.js"],
+      });
+      expect(preflight.status).toBe(409);
+      expect(await preflight.json()).toMatchObject({ error: expect.stringContaining("not ready for a bounded source review") });
+      expect(requests).toHaveLength(0);
+      return;
+    }
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
       "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", blocked ? "json" : "sarif",
       "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", blocked ? "0.000001" : "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
-    { cwd: repo, timeout: 30_000, env: { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } })
+    { cwd: repo, timeout: 30_000, env: providerEnv })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     if (blocked) {
       expect(run.code, run.stderr).toBe(3);
@@ -331,7 +380,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     }
     expect(run.code, run.stderr).toBe(1);
     expect(run.stderr).toContain("--triage applies to batched scans");
-    expect(requests).toHaveLength(1);
+    expect(requests, run.stderr + run.stdout.slice(0, 1800)).toHaveLength(1);
     const body = JSON.parse(requests[0]!);
     expect(body.tools ?? []).toEqual([]);
     const sent = JSON.stringify(body.input);
@@ -352,6 +401,14 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each(["full", "partial", "b
     expect(run.stdout).toContain(head);
     expect(git("status", "--porcelain", "--untracked-files=no")).toBe("");
   } finally {
+    if (engine && engine.exitCode === null && engine.signalCode === null && engine.pid !== undefined) {
+      const child = engine;
+      await new Promise<void>(resolve => {
+        const force = setTimeout(() => child.kill("SIGKILL"), 2000);
+        child.once("exit", () => { clearTimeout(force); resolve(); });
+        child.kill();
+      });
+    }
     server.closeAllConnections();
     await new Promise<void>(done => server.close(() => done()));
     await rm(repo, { recursive: true, force: true });
