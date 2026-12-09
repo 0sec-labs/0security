@@ -8,6 +8,7 @@ import type { FixDeps, FindingToFix } from "./fix.js";
 import { isConnectionModelEnabled } from "../web/connection-meta.js";
 import { webRuntimeEnv } from "../web/operator-services.js";
 import { supportsBoundedPiOutputCap } from "./bounded-pi-text.js";
+import { isContainerOrProxyConfig, isJavaBuildFile } from "./review-config-paths.js";
 
 const MAX_SOURCE_BYTES = 24 * 1024;
 const MAX_PRIMARY_FILE_BYTES = 512 * 1024;
@@ -38,15 +39,10 @@ function refused(error: string): PiFixOutcome {
   return { failed: true, timedOut: false, budgetExhausted: false, error };
 }
 
-export function isJavaBuildFile(path: string): boolean {
-  return /(?:^|\/)(?:pom\.xml|build\.gradle(?:\.kts)?|libs\.versions\.toml)$/.test(path);
-}
-
 function supportsPath(path: string): boolean {
   const name = basename(path);
-  const containerBuild = /^(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?$/.test(name);
   return /^[\p{L}\p{M}\p{N}._/@+()\[\]',&; -]{1,300}$/u.test(path)
-    && (SOURCE_EXTENSIONS.has(extname(path)) || isInventorySourceFile(name) || isIaCYamlPath(path) || (name === "nginx.conf" || name === "Caddyfile") || isJavaBuildFile(path) || containerBuild)
+    && (SOURCE_EXTENSIONS.has(extname(path)) || isInventorySourceFile(name) || isIaCYamlPath(path) || isContainerOrProxyConfig(path) || isJavaBuildFile(path))
     && (isGitHubWorkflowPath(path) || path.split("/").every(part => part && !part.startsWith(".")));
 }
 

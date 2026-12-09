@@ -1,10 +1,11 @@
 import { execFile, execFileSync } from "node:child_process";
-import { basename, isAbsolute, relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { createNativeApiRuntime, isGitHubWorkflowPath, isIaCYamlPath, isReviewableGitHubWorkflow, isReviewableIaCYaml } from "@0/engine";
 import { blockJson, verifyPrompt, type VerifyPromptFinding } from "@0/engine/shared";
 import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
+import { isContainerOrProxyConfig, isJavaBuildFile } from "./review-config-paths.js";
 
 const exec = promisify(execFile);
 const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -29,7 +30,7 @@ function sourcePath(folder: string, value?: string, scope: "source" | "source-an
   if (scope !== "source" && isGitHubWorkflowPath(path)) return path;
   if (path.split("/").some(part => !part || part.startsWith(".") || EXCLUDED_SEGMENTS.has(part.toLowerCase()))) return undefined;
   if (SOURCE_EXTENSION.test(path) || (scope !== "source" && isIaCYamlPath(path))) return path;
-  if (scope === "cited" && /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|nginx\.conf|Caddyfile)$/.test(basename(path))) return path;
+  if (scope === "cited" && (isContainerOrProxyConfig(path) || isJavaBuildFile(path))) return path;
 }
 
 async function createSourceSnapshot(folder: string, claims: readonly VerifyPromptFinding[], signal: AbortSignal, apply: boolean) {

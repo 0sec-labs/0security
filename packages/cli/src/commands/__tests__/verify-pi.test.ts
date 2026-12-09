@@ -101,6 +101,9 @@ it.each([
   { path: "docker/Dockerfile.worker", source: "FROM scratch\nUSER 1000\n", admitted: true, incomplete: true },
   { path: "nginx.conf", source: "server { autoindex off; }\n", admitted: true, incomplete: true },
   { path: "Caddyfile", source: ":8080 { respond ready }\n", admitted: true, incomplete: true },
+  { path: "modules/pom.xml", source: "<project/>\n", admitted: true, incomplete: true },
+  { path: "build.gradle", source: "version = 1\n", admitted: true, incomplete: true },
+  { path: "gradle/libs.versions.toml", source: "[versions]\nfixture = '1'\n", admitted: true, incomplete: true },
   { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
 ])("checks committed configuration and snapshot scope ($path)", async ({ path, source, admitted, incomplete }) => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));
@@ -114,11 +117,12 @@ it.each([
     if (incomplete && path.endsWith(".yaml")) writeFileSync(join(root, "settings.yaml"), "retentionDays: 20\n");
     git("add", ".");
     git("commit", "-qm", "Configuration");
-    const executeNative = vi.fn(async (_system: string, messages: unknown, tools: unknown[]) => {
-      const snapshot = JSON.stringify(messages);
-      expect(snapshot).toContain(`1: ${source.split("\n")[0]}`);
-      if (incomplete) expect(snapshot).not.toContain("export const fixture");
-      else expect(snapshot).toContain("export const fixture");
+    const executeNative = vi.fn(async (_system: string, messages: Array<{ content: Array<{ text: string }> }>, tools: unknown[]) => {
+      const prompt = messages[0]?.content[0]?.text ?? "";
+      const snapshot = JSON.parse(prompt.split("Pinned numbered source (JSON data):\n")[1]!);
+      expect(snapshot).toContainEqual({ path, source: source.trimEnd().split("\n").map((line, i) => `${i + 1}: ${line}`).join("\n") });
+      if (incomplete) expect(snapshot).not.toContainEqual(expect.objectContaining({ path: "settings.ts" }));
+      else expect(snapshot).toContainEqual(expect.objectContaining({ path: "settings.ts" }));
       expect(tools).toEqual([]);
       return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
     });
