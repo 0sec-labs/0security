@@ -10,10 +10,9 @@ name: "0: Release"
 # Trigger: pushing a `v*` tag, or manually via workflow_dispatch with the tag.
 #
 # Pre-release gate: everything that is not a real release is a DRY RUN (build +
-# smoke every native binary, publish nothing). It runs automatically when a
-# branch push touches anything the standalone binary depends on (CLI version,
-# this workflow, bun-compile, the smoke scripts, the extension or command tree)
-# and nightly on main, so a broken binary shows up days before tag time.
+# smoke every native binary, publish nothing). Main pushes to the paths
+# below and the nightly schedule run this gate. Feature branches can use
+# workflow_dispatch with dry_run enabled.
 
 on:
   # Branch pushes used to start a four-binary dry run whenever a feature touched
@@ -36,6 +35,7 @@ on:
       - "scripts/smoke-web-setup.mjs"
       - "scripts/smoke-folder-access.mjs"
       - "scripts/smoke-scan-autostart.mjs"
+      - "scripts/smoke-provider-routes.mjs"
       - "scripts/check-host-console-worker-bun.ts"
       - "scripts/bundle-cli.mjs"
       - "scripts/ensure-rust.sh"
