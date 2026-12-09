@@ -32,7 +32,8 @@ export async function proposeFixOnAttachedPi(
     const saved = remotePiFixReceipt.parse(await connection.request("GET",
       `/api/console/saved/${REMOTE_PI_VERIFICATION_SESSION.parse(receipt)}/source-review/fix-status`, undefined, cancellation));
     if (saved.workspace !== workspace || saved.findingId !== finding.id || saved.head !== head || saved.payloadDigest !== payloadDigest) {
-      return { ...unspent, error: "The retained remediation receipt does not match this finding and pinned workspace." };
+      return { ...(dispatched ? { ...failure, costUnknown: true as const } : unspent),
+        error: "The retained remediation receipt does not match this finding and pinned workspace." };
     }
     return saved.proposal;
   };

@@ -16,13 +16,15 @@ const proposal = {
   sourceHead: head, proposal: { payloadDigest: digest, output: "{}" },
 };
 
-it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved"])("recovers an attached fix without replaying inference (%s)", async mode => {
+it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved", "wrong workspace", "wrong head", "wrong payload"])("recovers an attached fix without replaying inference (%s)", async mode => {
   const cancellation = new AbortController();
-  const dispatched = mode === "automatic" || mode === "cancelled";
+  const wrongReceipt = mode === "wrong workspace" || mode === "wrong head" || mode === "wrong payload";
+  const dispatched = mode === "automatic" || mode === "cancelled" || wrongReceipt;
   const request = vi.fn(async (method: string, path: string) => {
     if (method === "GET" && mode === "unresolved") return { state: "unresolved" };
-    if (method === "GET") return { state: "complete", workspace, findingId: mode === "mismatch" ? "f2" : "f1",
-      head, payloadDigest: digest, proposal };
+    if (method === "GET") return { state: "complete", workspace: mode === "wrong workspace" ? "/engine/other" : workspace,
+      findingId: mode === "mismatch" ? "f2" : "f1", head: mode === "wrong head" ? "c".repeat(40) : head,
+      payloadDigest: mode === "wrong payload" ? "c".repeat(64) : digest, proposal };
     if (path === "/api/console/sessions") return { session: { id: "receipt" } };
     if (path.endsWith("/fix-proposal")) {
       if (mode === "cancelled") cancellation.abort();
@@ -33,7 +35,11 @@ it.each(["automatic", "cancelled", "manual", "mismatch", "unresolved"])("recover
   const result = await proposeFixOnAttachedPi(async () => ({ request, dispose, supportsCapability: async () => true }),
     workspace, input, head, digest, cancellation.signal, dispatched ? undefined : "receipt");
   if (mode === "mismatch") expect(result).toMatchObject({ failed: true, costUsd: 0 });
-  else if (mode === "unresolved") expect(result).toMatchObject({ failed: true, costUnknown: true });
+  else if (wrongReceipt) {
+    expect(result).toMatchObject({ failed: true, costUnknown: true, error: expect.stringContaining("does not match") });
+    expect(result).not.toHaveProperty("costUsd");
+    expect(result).not.toHaveProperty("proposal");
+  } else if (mode === "unresolved") expect(result).toMatchObject({ failed: true, costUnknown: true });
   else expect(result).toEqual(proposal);
   expect(request.mock.calls.filter(([method]) => method === "GET")).toEqual([
     ["GET", "/api/console/saved/receipt/source-review/fix-status", undefined, expect.any(AbortSignal)],
