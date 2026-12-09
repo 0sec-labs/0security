@@ -66,13 +66,14 @@ type SourceStatus = z.infer<typeof sourceStatus>;
 export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, hasLeads: boolean): boolean {
   const { options } = ctx;
   const localScanner = Boolean(options.scanner?.length || options.rules?.length);
+  const customMatchers = Boolean(options.matchers || options.repoMatchers);
   return Boolean((options.engineUrl || options.computer || ctx.sourceHead) && ctx.total === 1 && !batch && (!hasLeads || localScanner || (!options.repoIgnores && options.prepassTimeout === undefined))
     && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
-    && (!(options.diff || options.onlyFiles) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
+    && (!(options.diff || options.onlyFiles || customMatchers) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
     && !options.resume && !options.rescan && !options.hotspotFollowUp
     && !options.force
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
-    && (!localScanner || ctx.sourceHead) && !options.matchers && !options.repoMatchers
+    && (!localScanner || ctx.sourceHead) && !(customMatchers && options.diff)
     && !options.centralGuard);
 }
 
@@ -91,8 +92,10 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
   const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
   if (ctx.options.retries !== undefined && retries > 0 && !retryOnce) return;
   const context = boundedSteeringContext(ctx.steering.context);
-  const known = ctx.known && knownIn(ctx.known, new Set(ctx.options.diff || ctx.options.onlyFiles
-    ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder)));
+  const customMatchers = Boolean(ctx.options.matchers || ctx.options.repoMatchers);
+  const selectionPaths = () => ctx.options.diff || ctx.options.onlyFiles || customMatchers
+    ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder);
+  const known = ctx.known && knownIn(ctx.known, new Set(selectionPaths()));
   const policies = ctx.steering.policies.length ? boundedPolicySchema.safeParse(ctx.steering.policies).data : undefined;
   if (ctx.steering.policies.length && !policies) return;
   const localScanner = Boolean(ctx.options.scanner?.length || ctx.options.rules?.length);
@@ -106,13 +109,13 @@ export async function startAttachedSourcePass(client: ConsoleClient, id: string,
     head, base, paths, ...(committedDiff ? { committedDiff: true } : {}),
   });
   const pinnedPrepass = Boolean(!localScanner && prepass?.leads.length);
-  if (localScanner) {
-    if (!prepass && ctx.options.prepass !== "off") return;
-    const paths = ctx.options.diff || ctx.options.onlyFiles ? ctx.scopeFiles : reviewScopeFiles(ctx.resolved.folder);
+  if (localScanner || customMatchers) {
+    if (localScanner && !prepass && ctx.options.prepass !== "off") return;
+    const paths = selectionPaths();
     const source = await pinSelection(paths);
     if (!source || source.head !== ctx.sourceHead || (pinnedDiff && !source.base)) return;
-    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(source.head, source.base, paths), context, policies, known,
-      ...(prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
+    return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, selection: selectionForDiff(source.head, source.base, paths), context, policies, known, pinnedPrepass,
+      ...(localScanner && prepass ? { scannerLeads: { tools: prepass.tools, leads: scopedPrepassLeads(source, prepass) } } : {}) });
   }
   if (!(ctx.options.diff || ctx.options.onlyFiles)) return tryAttachedSourceReview(client, id, ctx, budget, { retryOnce, coverageFollowups, context, policies, known, pinnedPrepass });
   const head = ctx.sourceHead;
