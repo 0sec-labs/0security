@@ -577,7 +577,7 @@ describe("bounded committed-source scan", () => {
     expect(report).not.toHaveProperty("sourceReview");
   });
 
-  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "known SARIF", "older engine known SARIF"] as const)(
+  it.each(["accepted", "lost response", "unresolved", "ineligible", "blocked", "pinned diff", "dirty committed diff", "wrong revision", "pinned PR", "dirty pinned PR", "wrong PR base", "local console", "custom scanner", "worker retry", "worker retry disabled", "worker triage flags", "worker fallback model", "declared scope", "known SARIF", "older engine known SARIF"] as const)(
     "keeps remote source execution on the selected engine after a %s start",
     async mode => {
       const { dir, base, head, dbPath } = committed();
@@ -594,6 +594,8 @@ describe("bounded committed-source scan", () => {
       const localPrepass = mode === "local console";
       const workerRetry = mode === "worker retry" || mode === "worker retry disabled";
       const customScanner = mode === "custom scanner";
+      const scope = mode === "declared scope" ? join(folder(), "scope.md") : undefined;
+      if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
       const known = mode === "known SARIF" || mode === "older engine known SARIF" ? join(folder(), "prior.sarif") : undefined;
       if (known) writeFileSync(known, JSON.stringify({ version: "2.1.0", runs: [{
         tool: { driver: { name: "Policy Scanner" } },
@@ -620,10 +622,19 @@ describe("bounded committed-source scan", () => {
           ...(committedDiff ? { base, pathsDigest: sourceReviewPathsDigest(["app.js"]) } : {}),
           ...(state === "complete" ? { usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } : {}) } } as never;
       });
-      f.deps.loadReport = vi.fn(async () => ({ ...storedReport([]), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
+      f.deps.loadReport = vi.fn(async () => ({ ...storedReport(scope ? [storedFinding] : []), sourceReview: { runner: "pi", head: returnedHead, ...(pr || committedDiff ? { base: mode === "wrong PR base" ? head : base } : {}), files: 1, reviewed: 1, ...((localPrepass || customScanner) ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}) },
         fileCoverage: { inScope: 1, opened: 1, unopened: [], unopenedCount: 0, rounds: { allowed: 0, used: 0 } },
       }) as never);
-      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
+      await runScan(dir, options({ ...(mode === "local console" ? {} : { computer: "attached" }), dbPath, ...(scope ? { scope, failOn: "high" } : {}), ...(mode === "worker triage flags" ? { triage: true, triageBudget: "0.01" } : {}), ...(mode === "worker fallback model" ? { fallbackModel: "openai:gpt-4o-mini" } : {}), ...(mode === "worker retry disabled" ? { retries: "0" } : {}), ...(known ? { known: [known] } : {}), ...(customScanner ? { scanner: ["foxguard"] } : localPrepass ? {} : { prepass: "off" }), ...(scoped ? { diff: base } : {}), ...(pr ? { skill: "pr-diff-review" } : {}) }), f.deps);
+      if (scope) {
+        expect(JSON.parse(String(f.out[0]))).toMatchObject({
+          sourceReview: { runner: "pi", head },
+          counts: { total: 0 },
+          outOfScopeCounts: { total: 1 },
+          findings: [{ scope: "out-of-scope", scopeReason: "excluded by the fixture policy" }],
+        });
+        expect(process.exitCode ?? 0).toBe(0);
+      }
       if (mode === "worker triage flags") expect(f.err).toContain("--triage applies to batched scans, so this scan has no triage stage.");
       expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start"))).toEqual(mode === "older engine known SARIF" ? [] : [
         ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, ...(mode === "worker retry" ? { retryOnce: true } : {}), ...(known ? { known: [expect.objectContaining({ path: "app.js", ruleId: "retention" })] } : {}), ...(localPrepass ? { remotePrepass: true } : {}), ...(customScanner ? { head, base: undefined, paths: ["app.js"], scannerLeads: { tools: ["foxguard"], leads: [{ path: "app.js", line: 1, rule: "fixture" }] } } : {}), ...(scoped ? { head, paths: ["app.js"], ...(pr || committedDiff ? { base } : {}), ...(committedDiff ? { committedDiff: true } : {}) } : {}) }],
