@@ -181,18 +181,23 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])("follows up only on missed attached source files (metered=%s)", async metered => {
+  it.each(["source", "unmetered", "policy"] as const)("runs attached coverage follow-ups for %s", async mode => {
+    const metered = mode !== "unmetered";
+    const policy = mode === "policy";
     const { managed, workspacePath, git, fetch } = fixture();
     writeFileSync(join(workspacePath, "storage.ts"), "export const storageDays = 60;\n");
     git("add", "storage.ts");
     git("commit", "-m", "include storage");
     const head = git("rev-parse", "HEAD");
-    const request = { version: 1, head, paths: ["review.ts", "storage.ts"], coverageFollowups: 2, remoteBatch: true };
+    const rule = { id: "retention", title: "Retention", source: "policy", file: "retention.md", severity: "low", appliesTo: ["*.ts"], rule: "Retention is bounded." };
+    const request = { version: 1, head, paths: ["review.ts", "storage.ts"], coverageFollowups: 2, remoteBatch: true, ...(policy ? { policies: [rule] } : {}) };
     const host = jobHost();
     host.options.sourceReviewWorkspace = workspacePath;
-    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })))
+    const reply = (reviewed: string[]) => JSON.stringify({ reviewed, findings: [],
+      ...(policy ? { policyVerdicts: [{ id: rule.id, verdict: "pass", evidence: "Retention is bounded." }] } : {}) });
+    fetch.mockResolvedValueOnce(reviewResponse(reply(["review.ts"])))
       .mockImplementationOnce(async () => metered
-        ? reviewResponse(JSON.stringify({ reviewed: ["storage.ts"], findings: [] }))
+        ? reviewResponse(reply(policy ? ["review.ts", "storage.ts"] : ["storage.ts"]))
         : new Response('data: {"type":"response.failed","response":{"status":"failed"}}\n\n', {
           headers: { "content-type": "text/event-stream" },
         }));
@@ -200,13 +205,16 @@ describe("durable server-owned bounded source review", () => {
     await managed.turn;
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(String(fetch.mock.calls[1]?.[1]?.body)).toContain("storageDays");
-    expect(String(fetch.mock.calls[1]?.[1]?.body)).not.toContain("retentionDays");
+    const followup = String(fetch.mock.calls[1]?.[1]?.body);
+    if (policy) expect(followup).toContain("retentionDays");
+    else expect(followup).not.toContain("retentionDays");
     const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
     const state = restarted.savedSourceReviewStatus(managed.id);
     if (metered && state?.state === "complete") {
       expect(state).toMatchObject({ head, opened: 2, usage: { inputTokens: 24, outputTokens: 10 } });
       expect(retainedScanSnapshot(state.reportId, host.options.dbPath)).toMatchObject({
         fileCoverage: { opened: 2, rounds: { allowed: 2, used: 1 } },
+        ...(policy ? { sourceReview: { policyVerdicts: [expect.objectContaining({ id: rule.id, verdict: "pass" })] } } : {}),
       });
     } else {
       expect(metered).toBe(false);

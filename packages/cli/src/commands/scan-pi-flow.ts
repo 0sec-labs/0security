@@ -45,7 +45,6 @@ export async function tryPiSourceReview(input: {
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
-    || (policies && Number(options.coverageRounds ?? 0) > 0)
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -67,13 +66,14 @@ export async function tryPiSourceReview(input: {
   let dispatched = false;
   let retried = false;
   let coverageUsed = 0;
-  const coverageAllowed = policies ? 0 : coverageRounds(options);
+  const coverageAllowed = coverageRounds(options);
   const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
   const unitIds = source.files.map(file => file.path);
   const folder = resolved.roots.at(-1) ?? resolved.folder;
   let interruptExitCode: number | undefined;
   const deadline = Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
   const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }, paths?: ReadonlySet<string>) => deps.runPiSourceScan!({
+    ...(paths ? { coverageFollowup: true } : {}),
     source: paths ? { ...source, files: source.files.filter(file => paths.has(file.path)) } : source,
     ...(options.reasoning ? { reasoning: options.reasoning } : {}),
     ...(prDiff ? { prDiff: paths ? { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } : prDiff } : {}),
@@ -116,7 +116,7 @@ export async function tryPiSourceReview(input: {
     }
     const initialCoverage = result;
     if (dispatched && initialCoverage?.coverageIncomplete && coverageAllowed > 0) {
-      const continued = await continuePiSourceCoverage({ first: initialCoverage, source, limit: coverageAllowed, deadline,
+      const continued = await continuePiSourceCoverage({ first: initialCoverage, source, limit: coverageAllowed, deadline, requireCompletePass: Boolean(policies?.length),
         signal: controller.signal, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
         run: (paths, remaining, beforeDispatch) => run(remaining, beforeDispatch,
           { model: initialCoverage.model ?? model, provider: initialCoverage.provider ?? options.provider }, paths),

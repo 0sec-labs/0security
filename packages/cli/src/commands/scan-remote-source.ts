@@ -70,15 +70,14 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
     && !options.force && !options.rerunRefused && !options.fallbackModel && !options.triage && options.triageBudget === undefined
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && (!localScanner || ctx.sourceHead) && !options.matchers && !options.repoMatchers
-    && !options.centralGuard && !ctx.known?.length
-    && (options.skill !== "policy-check" || Number(options.coverageRounds ?? 0) === 0));
+    && !options.centralGuard && !ctx.known?.length);
 }
 
 /** Zero omits the protocol field. Undefined means an explicit limit could not be honored. */
-export async function attachedCoverageFollowups(client: ConsoleClient, options: Pick<PassContext["options"], "skill" | "coverageRounds">): Promise<number | undefined> {
+export async function attachedCoverageFollowups(client: ConsoleClient, options: Pick<PassContext["options"], "coverageRounds">): Promise<number | undefined> {
   const limit = coverageRounds(options);
   if (limit === 0) return 0;
-  if (options.skill !== "policy-check" && await client.supportsCapability?.(SOURCE_REVIEW_COVERAGE_CAPABILITY)) return limit;
+  if (await client.supportsCapability?.(SOURCE_REVIEW_COVERAGE_CAPABILITY)) return limit;
   return options.coverageRounds === undefined ? 0 : undefined;
 }
 

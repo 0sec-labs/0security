@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runPiSourceScan } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, runPiSourceScan } from "./scan-pi-source.js";
 
 const source = { head: "a".repeat(40), files: [{ path: "app.js", content: "export const authRequired = false;\n" }] };
 const input = { source, budget: 1, timeoutMs: 1000, model: "gpt-6-luna" };
@@ -107,6 +107,31 @@ describe("committed policy verdicts", () => {
     { id: "access", verdict: "fail", evidence: "The authorization switch is disabled.", path: "app.js", line: 1,
       fixExplanation: "Require authentication before serving a protected request." },
   ] };
+
+  it.each([false, true])("requires one full-source policy verdict after a partial response (complete=%s)", async complete => {
+    const full = { ...source, files: [...source.files, { path: "storage.js", content: "export const retentionDays = 30;\n" }] };
+    const reply = (reviewed: string[]) => JSON.stringify({ reviewed, findings: [],
+      policyVerdicts: [{ id: org.id, verdict: "pass", evidence: "Policy checked." }] });
+    const first = await runPiSourceScan({ ...input, source: full, policies: [org] }, async () =>
+      ({ costUsd: 0.01, tokens: 20, reply: reply(["app.js"]) }));
+    expect(first).toMatchObject({ reviewed: ["app.js"], coverageIncomplete: true, findings: [] });
+    expect(first?.policyVerdicts).toBeUndefined();
+    const run = vi.fn(async (paths: ReadonlySet<string>, budget: number, admit: (ceiling: number) => boolean) => {
+      expect([...paths]).toEqual(["app.js", "storage.js"]);
+      return runPiSourceScan({ ...input, source: full, policies: [org], budget, coverageFollowup: true, beforeDispatch: admit }, async request => {
+        expect(request.system).toContain("The previous review was incomplete.");
+        expect(request.beforeDispatch?.(0.05)).toBe(true);
+        return { costUsd: 0.02, tokens: 30, reply: reply(complete ? ["app.js", "storage.js"] : ["storage.js"]) };
+      });
+    });
+    const { result, rounds } = await continuePiSourceCoverage({
+      first: first!, source: full, budget: 0.1, deadline: Date.now() + 5000, limit: 1, requireCompletePass: true, run,
+    });
+    expect(rounds).toBe(1);
+    expect(result).toMatchObject({ costUsd: 0.03, tokens: 50, reviewed: complete ? ["app.js", "storage.js"] : ["storage.js"] });
+    if (complete) expect(result.policyVerdicts).toEqual([expect.objectContaining({ id: org.id, verdict: "pass" })]);
+    else expect(result.policyVerdicts).toBeUndefined();
+  });
 
   it("orders verdicts by policy and makes exactly one severity-pinned finding for each failure", async () => {
     const run = vi.fn(async () => ({ costUsd: 0.02, reply: JSON.stringify(response) }));

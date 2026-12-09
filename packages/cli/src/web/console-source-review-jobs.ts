@@ -108,6 +108,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const timeoutMs = Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000);
     const deadline = Date.now() + timeoutMs;
     const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>) => runPiSourceScan({
+      ...(paths ? { coverageFollowup: true } : {}),
       source: paths ? { ...prepared.source, files: prepared.source.files.filter(file => paths.has(file.path)) } : prepared.source,
       ...(prepared.prDiff ? { prDiff: paths ? { ...prepared.prDiff, files: prepared.prDiff.files.filter(file => paths.has(file.path)) } : prepared.prDiff } : {}),
       model: prepared.receipt.model, provider: prepared.provider,
@@ -115,7 +116,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       context: prepared.context, policies: prepared.policies,
       budget, timeoutMs: time, signal,
       beforeDispatch: ceiling => !signal.aborted && Number.isFinite(ceiling) && ceiling >= 0
-        && ceiling <= prepared.receipt.maximumCostUsd && admit(ceiling),
+        && (paths !== undefined || ceiling <= prepared.receipt.maximumCostUsd) && admit(ceiling),
     }, prepared.run);
     const budget = claim.budgetShareUsd;
     const first = await run(budget, timeoutMs, ceiling => ceiling <= budget);
@@ -123,7 +124,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     const initial = continued ?? first;
     const limit = prepared.coverageFollowups ?? 0;
     const coverage = initial?.coverageIncomplete && limit > 0 ? await continuePiSourceCoverage({
-      first: initial, source: prepared.source, budget, deadline, limit, signal,
+      first: initial, source: prepared.source, budget, deadline, limit, signal, requireCompletePass: Boolean(prepared.policies?.length),
       run: (paths, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, paths),
     }) : undefined;
     const result = coverage?.result ?? initial;

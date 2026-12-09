@@ -27,7 +27,6 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
-    || (options.skill === "policy-check" && Number(options.coverageRounds ?? 0) !== 0)
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;
@@ -85,7 +84,7 @@ export async function runPinnedSourceBatch(input: {
   const coordinator = new LedgerCoordinator(setup.ledger, { batchCeilingUsd: budget });
   const controller = new AbortController();
   const watch = setInterval(() => { if (input.interrupt?.requested()) controller.abort(); }, 25);
-  const coverageAllowed = input.remoteOnly || options.engineUrl || options.computer || input.steering?.policies.length ? 0 : coverageRounds(options);
+  const coverageAllowed = input.remoteOnly || options.engineUrl || options.computer ? 0 : coverageRounds(options);
   let coverageUsed = 0;
   let claim: PinnedSourceClaim | null = null;
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
@@ -111,10 +110,10 @@ export async function runPinnedSourceBatch(input: {
     const reserved = claim as PinnedSourceClaim | null;
     const first = result;
     if (reserved && first?.coverageIncomplete && coverageAllowed > 0) {
-      const continued = await continuePiSourceCoverage({ first, source, limit: coverageAllowed,
+      const continued = await continuePiSourceCoverage({ first, source, limit: coverageAllowed, requireCompletePass: Boolean(input.steering?.policies.length),
         budget: reserved.budgetShareUsd, deadline, signal: controller.signal,
         run: (paths, remaining, beforeDispatch) => deps.runPiSourceScan!({
-          ...request, model: first.model ?? model, provider: first.provider ?? options.provider,
+          ...request, coverageFollowup: true, model: first.model ?? model, provider: first.provider ?? options.provider,
           source: { ...source, files: source.files.filter(file => paths.has(file.path)) },
           ...(prDiff ? { prDiff: { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } } : {}),
           ...(leads ? { leads: leads.filter(lead => paths.has(lead.path)) } : {}),

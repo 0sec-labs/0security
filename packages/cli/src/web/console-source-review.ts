@@ -59,7 +59,6 @@ const requestSchema = z.object({
 }).strict().refine(input => (input.head === undefined) === (input.paths === undefined), "Exact paths require a pinned head").refine(input => !input.base || input.head, "A base requires a pinned head")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
-  .refine(input => !input.coverageFollowups || !input.policies?.length, "Policy review requires a single complete verdict")
   .refine(input => !input.retryOnce || !input.remoteBatch, "A batch retry is managed by the caller")
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")

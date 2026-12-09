@@ -665,18 +665,25 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = async () => new Set();
     f.deps.gitHead = async () => head;
+    let incomplete = true;
     f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async input => {
       expect(input.context).toEqual([{ name: "operator.md", text: "These routes are internal.\n" }]);
       expect(input.policies?.map(entry => entry.id)).toEqual(["auth"]);
       expect(input.beforeDispatch?.(0.03)).toBe(true);
+      if (incomplete) {
+        incomplete = false;
+        return { findings: [], reviewed: [], costUsd: 0.01, coverageIncomplete: true,
+          error: "Pi did not attest to reviewing all supplied source files." };
+      }
       return { findings: [], reviewed: input.source.files.map(file => file.path), costUsd: 0.01,
         policyVerdicts: [{ id: "auth", title: "auth", source: "policy" as const, verdict: "pass" as const, evidence: "Reviewed authorization." }] };
     });
-    const config = { dbPath, policy: [policy], context: [context], batches: "on", batchSize: "1", prepass: "off" };
+    const config = { dbPath, policy: [policy], context: [context], batches: "on", batchSize: "1", coverageRounds: "2", prepass: "off" };
     await runScan(dir, options(config), f.deps);
     const first = JSON.parse(String(f.out[0]));
     expect(first.coverage.policyVerdicts).toEqual([expect.objectContaining({ id: "auth", verdict: "pass" })]);
     expect(first.coverage.batches.reviewed).toBeGreaterThan(1);
+    expect(first.coverage.rounds).toEqual({ allowed: 2, used: 1 });
     const calls = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
     await runScan(dir, options({ ...config, resume: first.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ costUsd: 0, coverage: { policyVerdicts: first.coverage.policyVerdicts } });

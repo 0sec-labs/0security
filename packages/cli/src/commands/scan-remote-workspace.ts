@@ -40,7 +40,7 @@ function assertSupported(options: ScanOptions): void {
       || options.repoIgnores || options.matchers || options.repoMatchers || options.proposeMatchers || options.codeowners || options.rules?.length
       || options.plan || options.coverage !== undefined || options.minCoverage !== undefined || options.known?.length || options.evaluationSheet
       || options.rescan || options.triage || options.triageBudget !== undefined
-      || (options.skill === "policy-check" && Number(options.coverageRounds ?? 0) !== 0) || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
+      || options.fallbackModel || options.pocImage || process.env.ZERO_POC_IMAGE?.trim()) {
     throw new UsageError("A remote-only checkout currently supports a single bounded source review. This request needs a checkout on the CLI machine to apply its scan settings.");
   }
 }
