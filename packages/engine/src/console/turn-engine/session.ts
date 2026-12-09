@@ -1,4 +1,4 @@
-import { isPiWorkspaceRead } from "../../agent/tools/workspace-read.js";
+import { isPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
 import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad } from "./pi-review-history.js";

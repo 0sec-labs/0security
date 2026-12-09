@@ -38,7 +38,9 @@ export function isListedWorkspaceEditPath(value: unknown): value is string {
     && path.split("/").every(segment => segment.length > 0 && !segment.startsWith(".") && !/[. ]$/.test(segment));
 }
 
-export function validPiWorkspaceRead(block: Extract<NativeContentBlock, { type: "tool_use" }>, definition: NativeToolDef): boolean {
+type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
+
+export function validPiWorkspaceRead(block: NativeCall, definition: NativeToolDef): boolean {
   if (!isPiWorkspaceRead({ name: block.name, arguments: block.input })) return false;
   const properties = definition.input_schema.properties;
   if (Object.keys(block.input).some(key => (key !== "command" && key !== "timeout") || !Object.hasOwn(properties, key))) return false;
@@ -46,4 +48,20 @@ export function validPiWorkspaceRead(block: Extract<NativeContentBlock, { type: 
   const command = properties.command;
   return !command || typeof command !== "object" || !("enum" in command)
     || (Array.isArray(command.enum) && command.enum.includes(block.input.command));
+}
+
+export function workspaceEditPaths(definition: NativeToolDef | undefined): readonly unknown[] | undefined {
+  const schema = definition?.input_schema.properties.path;
+  return schema && typeof schema === "object" && "enum" in schema && Array.isArray(schema.enum) ? schema.enum : undefined;
+}
+
+export function validPiWorkspaceEdit(block: NativeCall, definition: NativeToolDef, requireListedPath: boolean): boolean {
+  const { path, old_string, new_string, replace_all } = block.input;
+  const properties = definition.input_schema.properties;
+  const paths = workspaceEditPaths(definition);
+  return isListedWorkspaceEditPath(path) && (paths ? paths.includes(path) : !requireListedPath)
+    && typeof old_string === "string" && typeof new_string === "string"
+    && (replace_all === undefined || typeof replace_all === "boolean")
+    && Object.keys(block.input).every(key => Object.hasOwn(properties, key)
+      && ["path", "old_string", "new_string", "replace_all"].includes(key));
 }

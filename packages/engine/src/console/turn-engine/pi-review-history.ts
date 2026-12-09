@@ -4,7 +4,7 @@ import type { AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
-import { isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceRead } from "../../agent/tools/workspace-read.js";
+import { isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
 import { features } from "../../config/features.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
@@ -144,17 +144,7 @@ function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowD
       && typeof input.query === "string" && input.query.trim().length > 0;
   }
   if (block.name === "bash") return validPiWorkspaceRead(block, definition);
-  if (block.name === "str_replace") {
-    const { path, old_string, new_string, replace_all } = block.input;
-    const properties = definition.input_schema.properties;
-    const schema = properties.path;
-    return isListedWorkspaceEditPath(path) && !!schema && typeof schema === "object" && "enum" in schema
-      && Array.isArray(schema.enum) && schema.enum.includes(path)
-      && typeof old_string === "string" && typeof new_string === "string"
-      && (replace_all === undefined || typeof replace_all === "boolean")
-      && Object.keys(block.input).every(key => Object.hasOwn(properties, key)
-        && ["path", "old_string", "new_string", "replace_all"].includes(key));
-  }
+  if (block.name === "str_replace") return validPiWorkspaceEdit(block, definition, true);
   if (isPiReviewHistoryTool(block.name) || isPiWorkflowReadTool(block.name) || block.name === "console_list_workflows") {
     const input = block.input;
     const properties = definition.input_schema.properties ?? {};

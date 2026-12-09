@@ -1719,6 +1719,44 @@ it("schedules literal defensive workspace reads and preserves the offered comman
   }
 });
 
+it.each([false, true])("schedules literal defensive workspace edits through Pi (listed paths=%s)", async listedPaths => {
+  const { readFileSync } = await import("node:fs");
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-edit-")));
+  const listed = "retention.ts";
+  const unlisted = "archive.ts";
+  const before = "export const retentionDays = 30;\n";
+  const after = "export const retentionDays = 14;\n";
+  for (const path of [listed, unlisted]) writeFileSync(join(folder, path), before);
+  const edit = { old_string: before, new_string: after };
+  const runtime = createMockRuntime([
+    { content: [
+      ...(listedPaths ? [{ type: "tool_use" as const, id: "unlisted", name: "str_replace", input: { ...edit, path: unlisted } }] : []),
+      { type: "tool_use", id: "invalid", name: "str_replace", input: { ...edit, path: listed, replace_all: "true" } },
+      { type: "tool_use", id: "listed", name: "str_replace", input: { ...edit, path: listed } },
+    ], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Corrected the retention setting." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  try {
+    const tool = systemToolDefinitions.str_replace!;
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Correct the retention setting.", target: folder,
+        workspaceRoot: folder, scopePath: folder, scanId: "pi-workspace-edit", maxTurns: 2,
+        tools: [listedPaths ? { ...tool, parameters: { ...tool.parameters, path: { type: "string", enum: [listed] } } } : tool] },
+      runtime, db: null,
+    });
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      ...(listedPaths ? [expect.objectContaining({ tool_use_id: "unlisted", is_error: true, content: expect.stringContaining("Pi rejected") })] : []),
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "listed", is_error: false }),
+    ]);
+    expect(readFileSync(join(folder, unlisted), "utf8")).toBe(before);
+    expect(readFileSync(join(folder, listed), "utf8")).toBe(after);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it("records cancellation before dispatch in a defensive round with only host calls", async () => {
   const { systemToolDefinitions } = await import("./tools/system.js");
   const { ToolExecutor } = await import("./tools.js");

@@ -1,4 +1,4 @@
-import { isPiWorkspaceRead, validPiWorkspaceRead } from "../tools/workspace-read.js";
+import { isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, workspaceEditPaths } from "../tools/workspace-arguments.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
@@ -39,6 +39,7 @@ function isPiDefensiveWorkerTool(name: string): boolean {
 function workerToolLabel(name: string): string {
   if (name === "finding") return "finding";
   if (name === "bash") return "workspace read";
+  if (name === "str_replace") return "workspace edit";
   if (name === "load_skill") return "skill lookup";
   return "code index lookup";
 }
@@ -202,12 +203,16 @@ export function createTurnTools(host: TurnToolsHost) {
       });
     };
 
-    const scopedCatalog = offeredTools.every(tool => isPiDefensiveWorkerTool(tool.name));
+    const hasListedEdits = workspaceEditPaths(offeredTools.find(tool => tool.name === "str_replace")) !== undefined;
+    const supportsTool = (name: string) => isPiDefensiveWorkerTool(name) || (hasListedEdits && name === "str_replace");
+    const scopedCatalog = offeredTools.every(tool => supportsTool(tool.name));
     const piBlocks = scopedCatalog ? toolUseBlocks : toolUseBlocks.filter(block =>
-      isPiDefensiveWorkerTool(block.name) || isPiWorkspaceRead({ name: block.name, arguments: block.input }));
+      supportsTool(block.name)
+      || (block.name === "str_replace" && isListedWorkspaceEditPath(block.input.path))
+      || isPiWorkspaceRead({ name: block.name, arguments: block.input }));
     const scheduledBlocks = new Set(piBlocks);
-    const hasWorkspaceRead = piBlocks.some(block => block.name === "bash");
-    const piTools = offeredTools.filter(tool => isPiDefensiveWorkerTool(tool.name) || (hasWorkspaceRead && tool.name === "bash"));
+    const scheduledNames = new Set(piBlocks.map(block => block.name));
+    const piTools = offeredTools.filter(tool => supportsTool(tool.name) || scheduledNames.has(tool.name));
     const invalidIds = defensiveReview && (toolUseBlocks.some(block => !block.id)
       || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length);
     if (!defensiveReview || invalidIds || piBlocks.length === 0) {
@@ -236,7 +241,12 @@ export function createTurnTools(host: TurnToolsHost) {
       blocks: piBlocks,
       parameters: workerToolParameters,
       rejection: (block: (typeof toolUseBlocks)[number], definition: NativeToolDef) => {
-        const valid = block.name === "bash" ? validPiWorkspaceRead(block, definition) : acceptsWorkerInput(block);
+        let valid: boolean;
+        switch (block.name) {
+          case "bash": valid = validPiWorkspaceRead(block, definition); break;
+          case "str_replace": valid = validPiWorkspaceEdit(block, definition, false); break;
+          default: valid = acceptsWorkerInput(block);
+        }
         return !executionSignal.aborted && valid ? undefined : rejected(block);
       },
       async dispatch(block: (typeof toolUseBlocks)[number]) {
