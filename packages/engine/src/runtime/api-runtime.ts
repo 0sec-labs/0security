@@ -9,8 +9,6 @@
  * replaces the selection), so WeakMaps and instanceof-style checks keyed on the
  * runtime keep working.
  *
- * `ZERO_RUNTIME` is a deprecated no-op: pi-ai is always used. `legacy` warns once.
- *
  * No call site constructs a runtime directly; see runtime/native-api.ts and
  * `scripts/check-architecture.mjs`.
  */
@@ -25,17 +23,6 @@ import type { ApiProvider } from "./providers/provider-config.js";
 import type { PrivateWorkerRuntimeBinding } from "./providers/worker-binding.js";
 import { PiAiRuntime } from "./pi/runtime.js";
 
-let warnedLegacyRuntime = false;
-/** `ZERO_RUNTIME=legacy` no longer selects anything; say so once per process (config.env wins over process env). */
-export function warnIfLegacyRuntimeRequested(config: RuntimeConfig, processEnv: Readonly<Record<string, string | undefined>> = process.env): void {
-  if (warnedLegacyRuntime) return;
-  const value = (config.env?.["ZERO_RUNTIME"] ?? processEnv["ZERO_RUNTIME"])?.trim().toLowerCase();
-  if (value !== "legacy") return;
-  warnedLegacyRuntime = true;
-  process.stderr.write("[runtime] ZERO_RUNTIME=legacy is ignored: the legacy runtime was removed and pi-ai is always used.\n");
-}
-export function __resetLegacyRuntimeWarningForTests(): void { warnedLegacyRuntime = false; }
-
 export class ApiRuntime implements Runtime, NativeRuntime {
   readonly type = "api" as const;
   #impl: PiAiRuntime;
@@ -44,7 +31,6 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   constructor(config: RuntimeConfig);
   constructor(config: RuntimeConfig, wrapped: { impl: PiAiRuntime });
   constructor(config: RuntimeConfig, wrapped?: { impl: PiAiRuntime }) {
-    if (!wrapped) warnIfLegacyRuntimeRequested(config);
     this.#impl = wrapped?.impl ?? new PiAiRuntime(config);
     this.#config = config;
     // Opt-in trace (no secrets).

@@ -14,7 +14,7 @@ docker run --rm -e OPENAI_API_KEY=$KEY -v "$PWD:/work" -w /work \
 
 State lives in `/data` (`HOME=/data`); add `-v zero-data:/data` to keep findings after the container exits. The container runs as `ubuntu` (uid 1000).
 
-Tags: `latest`, `edge` (nightly, newest green main), `v0.48.0`, `0.48` (latest 0.48.x), `<sha>`. Pin a version, digest or SHA for repeatable runs.
+Tags: `latest`, `edge` (nightly, newest green main), `v0.49.0`, `0.49` (latest 0.49.x), `<sha>`. Pin a version, digest or SHA for repeatable runs.
 
 ## Image contents
 
@@ -49,7 +49,7 @@ ZERO_ALLOWED_HOSTS=0.example.com
 docker compose --profile proxy up -d
 ```
 
-Without Compose, run `docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.48.0`.
+Without Compose, run `docker run -d --name zero -p 127.0.0.1:48123:48123 -v zero-data:/data -e ZERO_ACCESS_TOKEN=... ghcr.io/0sec-labs/0security:v0.49.0`.
 
 Enter the access token at the address. If `ZERO_ACCESS_TOKEN` is empty, the first start prints a generated one once in `docker compose logs zero` and stores it in `/data/.0/access-token` (mode 0600). With [team accounts](#teams) (`ZERO_TEAM_CONFIG` names the file), people sign in with those instead.
 
@@ -86,7 +86,7 @@ To restore, stop the container, extract the archive into the volume and start it
 
 ### Upgrade
 
-Back up, set `ZERO_IMAGE_TAG=v0.48.0` in `.env` (or keep `latest`), then:
+Back up, set `ZERO_IMAGE_TAG=v0.49.0` in `.env` (or keep `latest`), then:
 
 ```bash
 docker compose pull && docker compose up -d
@@ -105,7 +105,7 @@ sudo chown 1000:1000 zero_ed25519 && chmod 600 zero_ed25519 # OpenSSH rejects lo
 docker run -d ... \
   -v "$PWD/zero_ed25519:/home/ubuntu/.ssh/id_ed25519:ro" \
   -v "$PWD/known_hosts:/home/ubuntu/.ssh/known_hosts:ro" \
-  ghcr.io/0sec-labs/0security:v0.48.0
+  ghcr.io/0sec-labs/0security:v0.49.0
 ```
 
 The remote needs Linux, Node.js, an SSH account that can run `bash`, and outbound access to your model provider. After a container restart, reconnect from Computers.

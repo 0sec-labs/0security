@@ -224,7 +224,7 @@ describe.each(routes)("$name", (route) => {
       expect(post.body).toEqual(expected.body);
       const headers = Object.fromEntries([...post.headers.entries()].filter(([k]) => wire.includes(k)));
       expect(headers).toEqual(Object.fromEntries(Object.entries(expected.headers).map(([k, v]) =>
-        [k, v === "@SESSION" ? expect.stringMatching(/^0-/) : v === "@JWT" ? expect.stringMatching(/^Bearer h\./) : v])));
+        [k, v === "@SESSION" ? expect.stringMatching(/^0-/) : v === "@JWT" ? expect.stringMatching(/^Bearer h\./) : k === "user-agent" && /^0\/\d+\.\d+\.\d+$/.test(v) ? expect.stringMatching(/^0\/\d+\.\d+\.\d+$/) : v])));
     }
   });
 });
@@ -538,9 +538,8 @@ describe("chatgpt-codex", () => {
     expect(worker.resolvedProvider()).toBe("chatgpt-codex");
   });
 
-  it("the factory serves Codex with pi-ai, and ZERO_RUNTIME=legacy is ignored", () => {
+  it("the factory serves Codex with pi-ai", () => {
     expect(new ApiRuntime(route.config()).resolvedProvider()).toBe("chatgpt-codex");
-    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).resolvedProvider()).toBe("chatgpt-codex");
     // A cyber access program is carried by pi (access-program.ts).
     expect(new ApiRuntime(route.config({ cyberAccessProgram: "standard" })).resolvedProvider()).toBe("chatgpt-codex");
     // No credential: pi constructs and reports it through its diagnostics.
@@ -627,8 +626,6 @@ describe("chatgpt-plan (SIWC)", () => {
 
   it("the factory serves the plan with pi-ai and reports an invalid plan", () => {
     expect(new ApiRuntime(route.config()).resolvedProvider()).toBe("chatgpt-plan");
-    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "legacy" })).resolvedProvider()).toBe("chatgpt-plan");
-    expect(new ApiRuntime(route.config({}, { ZERO_RUNTIME: "pi-ai" })).resolvedProvider()).toBe("chatgpt-plan");
     // An unusable plan configuration constructs (pi reports it) but cannot run.
     const invalid = new ApiRuntime({ type: "api", timeout: 1, provider: "chatgpt-plan", model: "gpt-5.5" });
     expect(invalid.getConfigurationDiagnostics()).toMatchObject({ valid: false });

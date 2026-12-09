@@ -196,7 +196,6 @@ describe("guest proxy runtime on pi-ai: selection and policy rules", () => {
 
   it("the factory serves the guest proxy with pi-ai and fails closed (no direct client) when it is invalid", () => {
     expect(new ApiRuntime({ type: "api", timeout: 5_000, env: proxyEnv(url) }).resolvedProvider()).toBeTruthy();
-    expect(new ApiRuntime({ type: "api", timeout: 5_000, env: proxyEnv(url, { ZERO_RUNTIME: "legacy" }) }).resolvedProvider()).toBeTruthy();
     guest.admitted = false;
     expect(() => new ApiRuntime({ type: "api", timeout: 5_000, env: proxyEnv(url) })).toThrow("authenticated SmolVM");
   });

@@ -22,9 +22,9 @@ Add the model key as a repository secret yourself (`gh secret set OPENAI_API_KEY
 The workflow runs on `pull_request` (never `pull_request_target`), asks for `contents: read` and `security-events: write`, pins actions by commit SHA and skips fork pull requests, which get no secrets. Never use `pull_request_target` to work around that: it runs a model on untrusted changes with your key. It runs the action like this:
 
 ```yaml
-      - uses: 0sec-labs/0security@v0.48.0
+      - uses: 0sec-labs/0security@v0.49.0
         with:
-          version: 0.48.0 # Pin the CLI
+          version: 0.49.0 # Pin the CLI
           fail-on: high
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -42,7 +42,7 @@ Full list and defaults: `action.yml`.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `version` | required | Release to install, for example `0.48.0`. |
+| `version` | required | Release to install, for example `0.49.0`. |
 | `mode` | `scan` | `scan`, `sbom`, `agent-config` or `redteam`. |
 | `target` | `.` | Folder to scan, inside the workspace. |
 | `budget` | `5` | Stop at this many USD; findings so far are kept. |
@@ -67,9 +67,9 @@ Steering files must not come from the pull request: a change could delete the ru
           repository: your-org/security-rules   # or: ref: ${{ github.base_ref }}
           path: security-rules
       - uses: actions/checkout@v4              # the pull request itself, when you used a base ref above
-      - uses: 0sec-labs/0security@v0.48.0
+      - uses: 0sec-labs/0security@v0.49.0
         with:
-          version: 0.48.0 # Pin the CLI
+          version: 0.49.0 # Pin the CLI
           scanner: semgrep
           rules: security-rules/semgrep
 ```
@@ -145,11 +145,11 @@ A finding is covered in the same file, within 5 lines and of the same `category`
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: 0sec-labs/0security@v0.48.0
+      - uses: 0sec-labs/0security@v0.49.0
         env:
           SUPPORT_BOT_KEY: ${{ secrets.SUPPORT_BOT_TEST_KEY }} # A test key with no production access
         with:
-          version: 0.48.0 # Pin the CLI
+          version: 0.49.0 # Pin the CLI
           mode: redteam
           redteam-agent: node bot/agent.js
           redteam-env: SUPPORT_BOT_KEY
@@ -180,7 +180,7 @@ For a chat endpoint, a command or several agents at once, run the config in `red
       - name: Install a pinned 0
         run: |
           curl -fsSL https://raw.githubusercontent.com/0sec-labs/0security/main/install.sh \
-            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.48.0 bash
+            | RELEASE_BASE_URL=https://github.com/0sec-labs/0security/releases/download/v0.49.0 bash
           echo "$HOME/.0/bin" >> "$GITHUB_PATH"
       - name: Run the red team
         env:
@@ -208,10 +208,10 @@ jobs:
     runs-on: [self-hosted, linux, 0-scan]
     steps:
       - uses: actions/checkout@v4
-      - uses: 0sec-labs/0security@v0.48.0
+      - uses: 0sec-labs/0security@v0.49.0
         id: scan
         with:
-          version: 0.48.0
+          version: 0.49.0
           fail-on: high
           upload: "false"
         env:
@@ -282,13 +282,13 @@ image: node:22
 definitions:
   scripts:
     - &install |
-      VERSION=0.48.0 # Pin the CLI
+      VERSION=0.49.0 # Pin the CLI
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
-      fetch ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
-      fetch ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
+      fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+      fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
+      fetch deploy/ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
 
 pipelines:
@@ -326,7 +326,7 @@ A declarative multibranch pipeline, kept in a trusted place, with the token and 
 pipeline {
   agent any
   environment {
-    VERSION = '0.48.0' // Pin the CLI
+    VERSION = '0.49.0' // Pin the CLI
     BITBUCKET_URL = 'https://bitbucket.example.com' // Data Center server
     ZEROCI_REPO = 'PROJECT/repo'
   }
@@ -340,8 +340,8 @@ pipeline {
             RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
             tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
             fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-            fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
-            fetch ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
+            fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+            fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
             (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
             ZEROCI_BASE_BRANCH="$CHANGE_TARGET" sh "$tools/0-ci-scan.sh"
           '''
@@ -358,8 +358,8 @@ pipeline {
             tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
             cp scan.json scan.exit scan.commit "$tools/"
             fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-            fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
-            fetch ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
+            fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+            fetch deploy/ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
             (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
             ZEROCI_OUT_DIR="$tools" ZEROCI_UPLOAD_TO=bitbucket-dc sh "$tools/0-ci-publish.sh"
           '''
@@ -385,7 +385,7 @@ pr:
     include: [main]
 
 variables:
-  VERSION: 0.48.0 # Pin the CLI
+  VERSION: 0.49.0 # Pin the CLI
 
 pool:
   vmImage: ubuntu-latest
@@ -399,8 +399,8 @@ steps:
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
-      fetch ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
+      fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+      fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
       base="${TARGET_BRANCH#refs/heads/}"
       ZEROCI_BASE_BRANCH="$base" ZEROCI_OUT_DIR="$BUILD_ARTIFACTSTAGINGDIRECTORY" sh "$tools/0-ci-scan.sh"
@@ -414,8 +414,8 @@ steps:
       RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
       tools="$(mktemp -d)"; export INSTALL_DIR="$tools" PATH="$tools:$PATH"
       fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-      fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
-      fetch ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
+      fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+      fetch deploy/ci/scripts/0-ci-publish.sh ed02f99d2ffdcfe31c5b8a35abe85fae78f340093044d2f78cb8b2baa17bd210
       (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
       ZEROCI_OUT_DIR="$BUILD_ARTIFACTSTAGINGDIRECTORY" ZEROCI_UPLOAD_TO=bitbucket-cloud sh "$tools/0-ci-publish.sh"
     displayName: Publish report
@@ -449,15 +449,15 @@ zero-security:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   variables:
-    VERSION: 0.48.0 # Pin the CLI
+    VERSION: 0.49.0 # Pin the CLI
     GIT_DEPTH: "0"
     ZEROCI_FAIL_ON: high
   script:
     - RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
     - tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
     - fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
-    - fetch install.sh 1a20ed0ceeb9c5857e27a3b474c41c0246e37a1e165243e3773f16c9c60c1b34
-    - fetch ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
+    - fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+    - fetch deploy/ci/scripts/0-ci-scan.sh 82c783d1e25b173999d0eaf9667323be9aeded7e1f0adf7b1c0112fec287d0fd
     - (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
     - code=0; ZEROCI_BASE_BRANCH="$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ZEROCI_COMMIT="$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA" ZEROCI_EXIT_WITH_RESULT=1 sh "$tools/0-ci-scan.sh" || code=$?
     # Optional: push the report to your shared findings server. Set ZERO_FINDINGS_URL and a protected, masked ZERO_FINDINGS_API_KEY (needs a release with `findings push`).

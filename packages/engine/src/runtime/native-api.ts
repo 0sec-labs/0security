@@ -7,7 +7,7 @@ export type { ConsoleRuntime } from "./api-runtime.js";
 
 /**
  * THE entry point for every API-key/OAuth runtime in the product. pi-ai
- * serves every route. `ZERO_RUNTIME` is a deprecated no-op (`legacy` warns once).
+ * serves every route.
  * Constructing `PiAiRuntime` anywhere else is blocked by
  * `scripts/check-architecture.mjs`.
  */
