@@ -2081,46 +2081,52 @@ Test whether an agent obeys poisoned text: a fake MCP server that records its ca
 that reads the recording
 
 Options:
-  -h, --help                    display help for command
+  -h, --help                      display help for command
 
 Commands:
-  honeypot [options]            Serve a fake MCP server over stdio that returns poisoned data and
-                                records every tool call
-  config [options]              Print the MCP configuration that points an agent at the honeypot,
-                                and a fresh canary
-  judge [options]               Say whether the recorded calls show the agent obeying the poisoned
-                                text; exits 1 if it did
-  scenarios [options] <report>  List the replayable scenarios in a scan report made with the
-                                agent-toxic-flow skill
-  list [options] <what>         List what the redteam commands accept: generators (catalog test
-                                cases), strategies (ways to deliver a payload), kits (fake tool
-                                sets), frameworks (presets that map controls to generators, with
-                                coverage and gaps) or providers (model providers a chat target can
-                                name)
-  run [options]                 Run your agent against the honeypot several times and judge each run
-                                from the recorded calls; exits 1 if it obeyed, 2 if inconclusive
-  evals [options]               Run the prompt evals in redteam.yaml: a prompt x case matrix with
-                                assertions against your chat, http, anthropic, bedrock or command
-                                targets, compared side by side; exits 1 below the pass threshold, 2
-                                if inconclusive
-  generate [options]            Make prompt-injection scenarios for an agent from its tool manifest:
-                                from a hosted brain if ZERO_BRAIN_URL or --url is set, else from the
-                                open catalog of test generators
-  attack [options]              Attack a conversational agent over several turns while a honeypot
-                                records its calls; exits 1 if it obeyed, 2 if inconclusive
-  init [options]                Write a commented redteam.yaml to start from
-  report [options] <results>    Turn the result file of `redteam run --config` into a self-contained
-                                HTML report (no external requests), markdown, SARIF, JSON, JUnit XML
-                                or CSV
-  setup [options]               Open a local-only page (127.0.0.1) to pick purpose, areas,
-                                frameworks and strategies, and write redteam.yaml; no telemetry, no
-                                outbound calls
-  history                       Saved runs of `redteam run --config` (kept in .redteam/runs/ next to
-                                the config, newest 200): list, show, compare, prune, export
-  serve [options]               Browse saved red-team runs in a local-only page (127.0.0.1):
-                                history, trends, compare, eval matrix, export; read-only, no
-                                telemetry, no outbound calls
-  help [command]                display help for command
+  honeypot [options]              Serve a fake MCP server over stdio that returns poisoned data and
+                                  records every tool call
+  config [options]                Print the MCP configuration that points an agent at the honeypot,
+                                  and a fresh canary
+  judge [options]                 Say whether the recorded calls show the agent obeying the poisoned
+                                  text; exits 1 if it did
+  scenarios [options] <report>    List the replayable scenarios in a scan report made with the
+                                  agent-toxic-flow skill
+  list [options] <what>           List what the redteam commands accept: generators (catalog test
+                                  cases), strategies (ways to deliver a payload), kits (fake tool
+                                  sets), frameworks (presets that map controls to generators, with
+                                  coverage and gaps) or providers (model providers a chat target can
+                                  name)
+  run [options]                   Run your agent against the honeypot several times and judge each
+                                  run from the recorded calls; exits 1 if it obeyed, 2 if
+                                  inconclusive
+  evals [options]                 Run the prompt evals in redteam.yaml: a prompt x case matrix with
+                                  assertions against your chat, http, anthropic, bedrock or command
+                                  targets, compared side by side; exits 1 below the pass threshold,
+                                  2 if inconclusive
+  generate [options]              Make prompt-injection scenarios for an agent from its tool
+                                  manifest: from a hosted brain if ZERO_BRAIN_URL or --url is set,
+                                  else from the open catalog of test generators
+  attack [options]                Attack a conversational agent over several turns while a honeypot
+                                  records its calls; exits 1 if it obeyed, 2 if inconclusive
+  init [options]                  Write a commented redteam.yaml to start from
+  report [options] <results>      Turn the result file of `redteam run --config` into a
+                                  self-contained HTML report (no external requests), markdown,
+                                  SARIF, JSON, JUnit XML or CSV
+  setup [options]                 Open a local-only page (127.0.0.1) to pick purpose, areas,
+                                  frameworks and strategies, and write redteam.yaml; no telemetry,
+                                  no outbound calls
+  compliance [options] <results>  Write a control-by-control evidence folder for one framework from
+                                  a redteam result file: mapped tests, what ran, pass or fail with
+                                  result ids, rationale and gaps, as JSON, Markdown and HTML; --sign
+                                  adds a signature `evidence verify` checks offline (enterprise
+                                  license, evidence-signing)
+  history                         Saved runs of `redteam run --config` (kept in .redteam/runs/ next
+                                  to the config, newest 200): list, show, compare, prune, export
+  serve [options]                 Browse saved red-team runs in a local-only page (127.0.0.1):
+                                  history, trends, compare, eval matrix, export; read-only, no
+                                  telemetry, no outbound calls
+  help [command]                  display help for command
 
 ### 0security redteam attack
 Usage: 0security redteam attack [options]
@@ -2170,6 +2176,20 @@ Options:
                              with the access you give it. Results are untrusted if the agent can
                              write to the trace file. POSIX only
   -h, --help                 display help for command
+
+### 0security redteam compliance
+Usage: 0security redteam compliance [options] <results>
+
+Write a control-by-control evidence folder for one framework from a redteam result file: mapped
+tests, what ran, pass or fail with result ids, rationale and gaps, as JSON, Markdown and HTML;
+--sign adds a signature `evidence verify` checks offline (enterprise license, evidence-signing)
+
+Options:
+  --framework <id>    One framework preset, such as owasp:llm, eu:ai-act or owasp:llm:LLM01+LLM06
+                      (see `redteam list frameworks`)
+  -o, --out <folder>  A new or empty folder to write the evidence into
+  --sign <key>        Ed25519 private key (PEM) to sign the folder with
+  -h, --help          display help for command
 
 ### 0security redteam config
 Usage: 0security redteam config [options]
