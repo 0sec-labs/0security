@@ -43,7 +43,7 @@ export async function tryPiSourceReview(input: {
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
-    || options.coverageRounds !== undefined || options.retries !== undefined
+    || Number(options.coverageRounds ?? 0) !== 0 || Number(options.retries ?? 0) !== 0
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};

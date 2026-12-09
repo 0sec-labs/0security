@@ -715,7 +715,8 @@ async function runBatchedScan(ctx: PassContext, setup: BatchExecutionSetup, befo
   const results = [...ran.values()];
   const cost = results.reduce((sum, result) => sum + (result.costUsd ?? 0), 0);
   const attemptsComplete = [...batchRuns.values()].every(stats => stats.attempts === stats.threadIds.length);
-  const costKnown = attemptsComplete && results.length > 0 && results.every(result => result.costUsd !== undefined);
+  const costKnown = attemptsComplete && (results.length > 0 || (ctx.pinnedBatch && count === 0))
+    && results.every(result => result.costUsd !== undefined);
   const failed = (results.length > 0 && results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut && !result.interrupted) || (result.done.claimBlocked && !result.interrupted))) || changedError !== undefined
     || (ctx.pinnedBatch === true && run.outcomes.length > 0 && run.outcomes.every(item => item.outcome.failed && !item.outcome.interrupted));
   const lead = results.reduce<PassResult | undefined>((best, result) => (!best || result.stored.findings.length > best.stored.findings.length ? result : best), undefined);

@@ -25,7 +25,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.rescan || options.force
-    || options.coverageRounds !== undefined || options.retries !== undefined
+    || Number(options.coverageRounds ?? 0) !== 0 || Number(options.retries ?? 0) !== 0
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length) return false;

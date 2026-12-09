@@ -93,7 +93,8 @@ describe("bounded committed-source scan", () => {
     return { dir, base, head, dbPath: join(folder(), "scans.db") };
   }
 
-  it.each([undefined, ["foxguard"]])("uses the bounded route for a clean committed diff with scanner %j", async scanner => {
+  it.each([{}, { scanner: ["foxguard"] }, { retries: "0", coverageRounds: "0" }])(
+    "uses the bounded route for a clean committed diff with %j", async settings => {
     const { dir, base, head, dbPath } = committed();
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
@@ -105,7 +106,7 @@ describe("bounded committed-source scan", () => {
       finally { ledger.close(); }
       return { findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 };
     });
-    await runScan(dir, options({ diff: base, dbPath, scanner }), f.deps);
+    await runScan(dir, options({ diff: base, dbPath, ...settings }), f.deps);
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
       source: { head, base, files: [{ path: "app.js", content: "export const authRequired = false;\n" }] },
@@ -453,7 +454,7 @@ describe("bounded committed-source scan", () => {
     mkdirSync(join(pack, "nested"));
     const rules = join(pack, "nested", "rules.yml");
     writeFileSync(rules, "rules: []\n");
-    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", scanner: ["semgrep"], rules: [kind === "files" ? pack : rules],
+    const config = { dbPath, reasoning: "low", batches: "on", batchSize: "1", retries: "0", coverageRounds: "0", scanner: ["semgrep"], rules: [kind === "files" ? pack : rules],
       ...(kind === "files" ? { onlyFiles: list } : { diff: base }), ...(kind === "pr" ? { skill: "pr-diff-review" } : {}) };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
@@ -462,6 +463,7 @@ describe("bounded committed-source scan", () => {
     expect(seen.size).toBe(kind === "files" ? 2 : 4);
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
     expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", costUsd: 0 });
+    expect(f.err).toContainEqual(expect.stringContaining("Usage: 0 batches in this run, cost $0.0000"));
     const inferenceCount = vi.mocked(f.deps.runPiSourceScan).mock.calls.length;
     writeFileSync(rules, "rules: [] # modified\n");
     await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
