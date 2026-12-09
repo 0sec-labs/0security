@@ -36,6 +36,7 @@ const hostValidatedWorkerTools = new Map([
   ["finding", "finding"],
   ["report_status", "worker status"],
   ["check_messages", "worker inbox"],
+  ["send_message", "worker message"],
 ]);
 
 function isPiDefensiveWorkerTool(name: string): boolean {
