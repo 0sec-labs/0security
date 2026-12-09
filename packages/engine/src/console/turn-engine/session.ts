@@ -1,6 +1,6 @@
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
-import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, isPiWorkspaceRead } from "./pi-review-history.js";
+import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, isPiWorkspaceRead } from "./pi-review-history.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, getWorkflowAuditExecutionPolicy, workflowPhasePrompt, snapshotWorkerPolicy, intersectWorkerPolicies, workerPolicySchema, type WorkerPolicy } from "../../workflow-execution-policy.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -1155,7 +1155,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         }
 
         callbacks?.onToolStart?.(call);
-        const supportedPiCall = call.name === "finding" || isPiWorkspaceRead(call)
+        const supportedPiCall = call.name === "finding" || isPiWorkspaceRead(call) || isPiCodeIndexRead(call.name)
           || ((call.name === "bash" || call.name === "str_replace") && isScopedReviewTool(call.name, config))
           || (call.name === "ask_operator" && config.askOperator)
           || call.name === skillReadTool?.name

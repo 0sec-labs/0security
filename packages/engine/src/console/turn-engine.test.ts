@@ -3799,6 +3799,58 @@ it.each(["tool result", "editor refresh"])("stops a scoped Pi turn when the skil
   } finally { await session.cleanup(); }
 });
 
+it("schedules scoped defensive code index lookups through Pi and retains their results", async () => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const { codeIndexToolDefinitions } = await import("../agent/tools/code-index.js");
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-code-index-")));
+  writeFileSync(join(directory, "retention.ts"), [
+    "export function getRetention() { return 30; }",
+    "export function configuredRetention() { return getRetention(); }",
+    'app.get("/retention", configuredRetention);',
+  ].join("\n"));
+  const runtime = new ScriptedRuntime([{
+    content: [
+      { type: "tool_use", id: "bad-depth", name: "callers_of", input: { symbol: "getRetention", depth: "2" } },
+      { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
+      { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
+    ], stopReason: "tool_use", durationMs: 1,
+  }, endTurn("Reviewed the retention configuration.")]);
+  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  const config = { runtime, role: "review" as const, workspaceRoot: directory, refineObjective: false,
+    tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] };
+  const session = createConsoleSession(config);
+  try {
+    expect(usesScopedPiReview(config)).toBe(true);
+    const outcome = await session.send("Find the callers and routes associated with retention settings.");
+    expect(scheduler).toHaveBeenCalledOnce();
+    expect(outcome.stopReason).toBe("end_turn");
+    expect(outcome.toolCalls.map(({ result }) => result.success)).toEqual([false, true, true]);
+    expect(outcome.toolCalls[0]?.result.error).toBe("Pi rejected the code index lookup arguments.");
+    expect(JSON.stringify(outcome.toolCalls[1]?.result.output)).toContain("configuredRetention");
+    expect(JSON.stringify(outcome.toolCalls[2]?.result.output)).toContain("/retention");
+    const checkpoint = session.exportCheckpoint();
+    expect(checkpoint.messages.flatMap(message => message.content)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "tool_result", tool_use_id: "callers", is_error: false }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "routes", is_error: false }),
+    ]));
+    const resumedRuntime = new ScriptedRuntime([endTurn("Summarized the saved lookup.")]);
+    const resumed = createConsoleSession({ ...config, runtime: resumedRuntime, initialCheckpoint: checkpoint });
+    try {
+      await withWorkflowAuditExecutionPolicy({ instructions: "Summarize saved evidence.", allowedAgentTools: ["callers_of"] },
+        () => resumed.send("Summarize the earlier review."));
+      expect(resumedRuntime.calls[0]?.tools.map(tool => tool.name)).toEqual(["callers_of"]);
+      expect(resumedRuntime.calls[0]?.messages.flatMap(message => message.content)).toContainEqual(
+        expect.objectContaining({ type: "tool_result", tool_use_id: "routes" }),
+      );
+      expect(scheduler).toHaveBeenCalledTimes(2);
+    } finally { await resumed.cleanup(); }
+  } finally {
+    scheduler.mockRestore();
+    await session.cleanup();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
 it("schedules an explicitly exposed tool catalog lookup through the Pi loop", async () => {
   const { listToolsDef } = await import("../agent/deferred-tools.js");
   const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");

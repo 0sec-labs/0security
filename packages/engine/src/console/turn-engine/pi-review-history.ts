@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentTool, AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage, ToolCall as PiToolCall } from "@earendil-works/pi-ai";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
+import { callersOfSchema, routesSchema } from "../../agent/tools/code-index.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
 import { features } from "../../config/features.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
@@ -11,6 +12,15 @@ import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import { getWorkflowLifecycleTool, LIST_CONVERSATIONS_NAME, READ_CONVERSATION_NAME, WORKFLOW_AUTHORING_TOOLS } from "./console-tools.js";
 
 type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
+
+const passiveCodeIndexSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
+  ["callers_of", callersOfSchema.strict()],
+  ["routes", routesSchema.strict()],
+]);
+
+export function isPiCodeIndexRead(name: string): boolean {
+  return passiveCodeIndexSchemas.has(name);
+}
 
 /** The existing host supplies the authorized saved conversation view. */
 export function isPiReviewHistoryTool(name: string): boolean {
@@ -101,7 +111,7 @@ export function isScopedReviewTool(name: string, config: ConsoleSessionConfig): 
     const paths = parameters?.path?.enum;
     return !!paths?.length && paths.every(isListedWorkspaceEditPath);
   }
-  return name === "finding" || name === LIST_TOOLS_NAME
+  return name === "finding" || name === LIST_TOOLS_NAME || isPiCodeIndexRead(name)
     || (name === "ask_operator" && !!config.askOperator)
     || (name === "read_skill" && !!config.skillEditor && !!config.skillAuthoring)
     || (name === "load_skill" && (isSkillDiscoveryOnly(config) || hasListedSkillSelection(config) || hasExplicitSkillAllowList(config)))
@@ -142,6 +152,7 @@ const REVIEW_TOOL_SUBJECTS = new Map([
 function reviewToolSubject(name: string): string | undefined {
   if (isPiWorkflowReadTool(name)) return "workflow lookup";
   if (isPiReviewHistoryTool(name)) return "review history";
+  if (isPiCodeIndexRead(name)) return "code index lookup";
   return REVIEW_TOOL_SUBJECTS.get(name);
 }
 
@@ -151,6 +162,8 @@ export function piReviewArgumentError(name: string): string {
 
 // The SDK can coerce input types. Check the original provider values before dispatch.
 function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowDraftTools: boolean): boolean {
+  const codeIndexSchema = passiveCodeIndexSchemas.get(block.name);
+  if (codeIndexSchema) return codeIndexSchema.safeParse(block.input).success;
   if (block.name === "finding") {
     const input = block.input;
     if (!input || typeof input !== "object" || Array.isArray(input)) return false;
