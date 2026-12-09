@@ -18,6 +18,8 @@ export interface TokenUsageForPricing {
   cachedInputTokens?: number;
   /** Cache-creation tokens included in inputTokens, not additional prompt tokens. */
   cacheWriteTokens?: number;
+  /** Host broker correlation for this measured workbench request. */
+  workbenchRequestId?: string;
 }
 /** Observed per-model usage from a runtime that performs several requests internally. */
 export interface ModelTokenUsage {

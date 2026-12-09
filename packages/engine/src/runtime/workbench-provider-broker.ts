@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -6,6 +7,13 @@ import { Readable } from "node:stream";
 import { VERSION } from "../shared/index.js";
 import { classifyAddress } from "../policy/scoped-target.js";
 import { CODEX_API_ENDPOINT, CODEX_PROTOCOL_HEADERS, type WireApi } from "./providers/provider-config.js";
+
+export const WORKBENCH_REQUEST_ID_HEADER = "x-0-workbench-request-id";
+
+export function parseWorkbenchRequestId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
+    ? value : undefined;
+}
 
 /**
  * Providers the host broker can serve. Guest processes never receive their
@@ -509,6 +517,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
       const signal = AbortSignal.any([controller.signal, lifetime.signal, ...(callerSignal ? [callerSignal] : [])]);
       const timeout = setTimeout(() => controller.abort(), grant.limits.timeoutMs);
       active.add(controller); requests++;
+      const requestId = randomUUID();
       let released = false;
       const release = () => {
         if (released) return;
@@ -526,7 +535,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
           method: "POST", redirect: "error", signal, body: request.body,
           headers: buildUpstreamHeaders(options.provider, credentials, request.model, wire),
         }), signal);
-        if (!upstream.body) { release(); return new Response(null, { status: upstream.status }); }
+        if (!upstream.body) { release(); return new Response(null, { status: upstream.status, headers: { [WORKBENCH_REQUEST_ID_HEADER]: requestId } }); }
         const reader = upstream.body.getReader(), decoder = new TextDecoder(), encoder = new TextEncoder();
         const redactor = new TokenRedactor([credentials.accessToken, ...(credentials.redact ?? []), credentials.accountId].filter((value): value is string => Boolean(value)));
         let bytes = 0;
@@ -572,7 +581,7 @@ export function createWorkbenchProviderBroker(options: WorkbenchProviderBrokerOp
         // The upstream chooses this header; run it through the same redactor as the body.
         const contentType = new TokenRedactor([credentials.accessToken, ...(credentials.redact ?? []), credentials.accountId].filter((value): value is string => Boolean(value)))
           .push(upstream.headers.get("content-type") ?? "text/event-stream", true);
-        return new Response(body, { status: upstream.status, headers: { "Content-Type": contentType } });
+        return new Response(body, { status: upstream.status, headers: { "Content-Type": contentType, [WORKBENCH_REQUEST_ID_HEADER]: requestId } });
       } catch {
         const wasAborted = signal.aborted;
         release(); controller.abort();

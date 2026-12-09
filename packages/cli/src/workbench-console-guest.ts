@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createConsoleRuntime, isAdmittedSmolvmWorkbench, withWorkflowAuditExecutionPolicy } from "@0/engine";
+import { createConsoleRuntime, isAdmittedSmolvmWorkbench, parseWorkbenchRequestId, withWorkflowAuditExecutionPolicy, WORKBENCH_REQUEST_ID_HEADER } from "@0/engine";
 import type { ConsoleSession, ConsoleSessionConfig, WorkflowAuditExecutionPolicy } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { findingFromRow } from "./state/findings-data.js";
@@ -96,7 +96,16 @@ async function runGuest(cli: boolean): Promise<number> {
     // Host releases the quiescent guest only after durable artifact ingestion.
     if (frame.type === "release" && closing) { process.stdin.destroy(); return; }
     if (frame.type === "decision-result") { const pending = decisions.get(frame.id!); decisions.delete(frame.id!); if (frame.error) pending?.reject(new Error(String(frame.error))); else pending?.resolve(frame.value); return; }
-    if (frame.type === "provider-headers") { const response = providers.get(frame.id!); if (!response || typeof frame.status !== "number" || frame.status < 100 || frame.status > 599) throw new Error("Invalid provider headers"); response.writeHead(frame.status, { "content-type": typeof frame.contentType === "string" ? frame.contentType : "text/event-stream" }); return; }
+    if (frame.type === "provider-headers") {
+      const response = providers.get(frame.id!);
+      if (!response || typeof frame.status !== "number" || frame.status < 100 || frame.status > 599) throw new Error("Invalid provider headers");
+      const requestId = parseWorkbenchRequestId(frame.requestId);
+      response.writeHead(frame.status, {
+        "content-type": typeof frame.contentType === "string" ? frame.contentType : "text/event-stream",
+        ...(requestId ? { [WORKBENCH_REQUEST_ID_HEADER]: requestId } : {}),
+      });
+      return;
+    }
     if (frame.type === "provider-chunk") { const response = providers.get(frame.id!); if (!response || typeof frame.data !== "string" || frame.data.length > 131072) throw new Error("Invalid provider chunk"); if (response.writableLength > 4 * 1024 * 1024) throw new Error("Provider consumer exceeded buffer limit"); response.write(Buffer.from(frame.data, "base64")); return; }
     if (frame.type === "provider-end" || frame.type === "provider-error") { const response = providers.get(frame.id!); providers.delete(frame.id!); if (frame.type === "provider-error") response?.destroy(new Error("Host provider unavailable")); else response?.end(); return; }
     if (frame.type === "cancel") { turn?.abort(); return; }

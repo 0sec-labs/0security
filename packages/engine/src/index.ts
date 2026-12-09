@@ -305,6 +305,8 @@ export {
   isWorkbenchBrokerProvider,
   WORKBENCH_BROKER_PROVIDERS,
   WORKBENCH_CREDENTIAL_PLACEHOLDER,
+  WORKBENCH_REQUEST_ID_HEADER,
+  parseWorkbenchRequestId,
 } from "./runtime/workbench-provider-broker.js";
 export type {
   WorkbenchProviderGrant,

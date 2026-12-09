@@ -617,6 +617,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         outputTokens: delta?.outputTokens ?? 0,
         ...(delta?.cachedInputTokens !== undefined ? { cachedInputTokens: delta.cachedInputTokens } : {}),
         ...(delta?.cacheWriteTokens !== undefined ? { cacheWriteTokens: delta.cacheWriteTokens } : {}),
+        ...(delta?.workbenchRequestId ? { workbenchRequestId: delta.workbenchRequestId } : {}),
         turnTokensUsed: turnBudgetTokens() + detachedUsageTokens,
         turnTokenBudget: maxTurnTokens,
         iterations,

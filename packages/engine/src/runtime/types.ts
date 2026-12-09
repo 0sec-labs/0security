@@ -221,6 +221,7 @@ export interface NativeRuntimeResult {
     cachedInputTokens?: number;
     /** Prompt tokens written to cache this request (~1.25x input price). */
     cacheWriteTokens?: number;
+    workbenchRequestId?: string;
   };
   usageByModel?: ModelTokenUsage[];
   durationMs: number;

@@ -62,7 +62,7 @@ import { createUsageObserver, USAGE_RECEIPT_APIS } from "./usage-receipt.js";
 import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRouteOf, observeAccessProgramFetch, withAccessProgramPayload } from "./access-program.js";
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
-import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
+import { WORKBENCH_CREDENTIAL_PLACEHOLDER, WORKBENCH_REQUEST_ID_HEADER, parseWorkbenchRequestId } from "../workbench-provider-broker.js";
 import { assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
@@ -835,7 +835,15 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       const cyber = this.config.cyberAccessProgram;
       const planFetch = keyPlan?.baseFetch ?? rawFetch;
       // A program's confirmation is read off the reply stream as it passes; the program itself rides the request body.
-      const baseFetch = cyber !== undefined ? observeAccessProgramFetch(planFetch ?? modelFetch, (response) => this.accessProgram.observe(response)) : planFetch;
+      const programFetch = cyber !== undefined ? observeAccessProgramFetch(planFetch ?? modelFetch, (response) => this.accessProgram.observe(response)) : planFetch;
+      let workbenchRequestId: string | undefined;
+      const baseFetch: typeof fetch | undefined = this.relay?.proxy && programFetch
+        ? async (input, init) => {
+          const response = await programFetch(input, init);
+          workbenchRequestId = parseWorkbenchRequestId(response.headers.get(WORKBENCH_REQUEST_ID_HEADER));
+          return response;
+        }
+        : programFetch;
       // pi coerces a missing or malformed usage into numbers; the receipt is validated off the raw stream instead.
       const receiptObserver = USAGE_RECEIPT_APIS.has(model.api) ? createUsageObserver(Boolean(target.compactionScope) && features.retainedReasoning) : undefined;
       const wireFetch = receiptObserver ? receiptObserver.wrap(baseFetch ?? modelFetch) : baseFetch;
@@ -941,14 +949,15 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
 
       const receipt = receiptObserver?.observed();
       // A receipt seen on the stream is authoritative (invalid means unknown); otherwise fall back to pi's own count.
-      const usage = receipt ? receipt.usage : mapPiUsage(final.usage);
+      const measuredUsage = receipt ? receipt.usage : mapPiUsage(final.usage);
+      const usage = measuredUsage && workbenchRequestId ? { ...measuredUsage, workbenchRequestId } : measuredUsage;
       const cost = receipt && !receipt.usage ? 0 : final.usage.cost?.total ?? 0;
       this.lastCostUsd = cost;
       this.totalCostUsd += cost;
       if (receipt ? receipt.usage !== undefined : usage!.inputTokens > 0 || usage!.outputTokens > 0) callbacks?.onUsage?.(usage!);
 
       if (final.stopReason === "aborted" || final.stopReason === "error") {
-        if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage);
+        if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage ? usage : undefined);
         if (state.failure) return this.failureResult(start, label, state.failure, redact, timeout.signal.aborted);
         // Some pi api modules (the Google SDK) drop the HTTP status from their message; keep it, as the default client did.
         const text = redact(final.errorMessage ?? "unknown error");
@@ -956,7 +965,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         return this.errorResult(start, label, `${status}${text}${retriedTimes ? ` (retried ${retriedTimes} times)` : ""}`, timeout.signal.aborted, usage);
       }
       // Operator pressed Esc after the provider finished but before we returned: honour it.
-      if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage);
+      if (call.operatorAborted()) return this.cancelledResult(start, label, receipt?.usage ? usage : undefined);
 
       const completedOutput = receipt?.completedOutput;
       const retained = target.compactionScope && completedOutput
