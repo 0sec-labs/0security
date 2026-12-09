@@ -50,7 +50,13 @@ export async function verifyOnAttachedPi(input: {
   client: ConsoleClient; folder: string; findings: readonly VerifyPromptFinding[]; policies?: readonly RemoteVerificationPolicy[];
   model?: string; provider?: string; reasoning?: string; budget: number; timeoutMs: number; signal?: AbortSignal;
 }): Promise<PiVerificationOutcome & { id?: string }> {
-  const { client, folder, findings, model, provider, reasoning, budget, signal } = input;
+  const { client, folder, findings, model, provider, reasoning, budget } = input;
+  const duration = Math.max(1, Math.min(2 ** 31 - 1, Math.floor(input.timeoutMs)));
+  const deadline = Date.now() + duration;
+  const timeout = AbortSignal.timeout(duration);
+  const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
+  const timedOut = () => !input.signal?.aborted && (timeout.aborted || Date.now() >= deadline);
+  const stopped = () => timedOut() ? { timedOut: true as const, error: "Verification reached its deadline." } : { error: "Verification cancelled." };
   const payload = remotePiVerificationInput.safeParse({ findings, policies: input.policies, timeoutMs: Math.min(25_000, Math.max(1, Math.floor(input.timeoutMs))) });
   if (!payload.success) return { tokens: 0, costUsd: 0, error: "Engine verification requires bounded findings with cited source paths." };
   let sessionId: string | undefined;
@@ -58,9 +64,9 @@ export async function verifyOnAttachedPi(input: {
   let dispatched = false;
   const settle = (verification: z.infer<typeof remotePiVerificationResult>): PiVerificationOutcome & { id?: string } => {
     const result = verifiedOutcome(verification, budget);
-    if (!signal?.aborted) return { ...result, id: sessionId };
+    if (!signal.aborted && !timedOut()) return { ...result, id: sessionId };
     const { costUsd, tokens, costUnknown } = result;
-    return { costUsd, tokens, costUnknown, id: sessionId, error: "Verification cancelled." };
+    return { costUsd, tokens, costUnknown, id: sessionId, ...stopped() };
   };
   try {
     const runtime = { model, providerId: provider, reasoningEffort: reasoning };
@@ -69,10 +75,11 @@ export async function verifyOnAttachedPi(input: {
     sessionId = id;
     route = `/api/console/sessions/${id}`;
     await client.request("PATCH", `${route}/configuration`, { workspacePath: folder }, signal);
-    if (signal?.aborted) return { tokens: 0, costUsd: 0, error: "Verification cancelled." };
+    const remaining = Math.floor(deadline - Date.now());
+    if (signal.aborted || remaining <= 0) return { tokens: 0, costUsd: 0, ...stopped() };
     dispatched = true;
     const { verification } = response.parse(await client.request(
-      "POST", `${route}/source-review/verify`, payload.data, signal,
+      "POST", `${route}/source-review/verify`, { ...payload.data, timeoutMs: Math.min(payload.data.timeoutMs, remaining) }, signal,
     ));
     return settle(verification);
   } catch (error) {
@@ -83,8 +90,8 @@ export async function verifyOnAttachedPi(input: {
       } catch { /* A missing or unsettled receipt never authorizes another inference request. */ }
     }
     return { ...(dispatched ? { costUnknown: true as const, id: sessionId } : { costUsd: 0, tokens: 0 }),
-      error: signal?.aborted ? "Verification cancelled." : dispatched && sessionId ? `Engine verification receipt unavailable for session ${sessionId}.`
-        : error instanceof Error ? error.message : String(error) };
+      ...(signal.aborted || timedOut() ? stopped() : { error: dispatched && sessionId ? `Engine verification receipt unavailable for session ${sessionId}.`
+        : error instanceof Error ? error.message : String(error) }) };
   } finally {
     if (route) await client.request("POST", `${route}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
   }

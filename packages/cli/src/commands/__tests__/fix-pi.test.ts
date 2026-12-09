@@ -800,13 +800,29 @@ it("validates an attached proposal against the client snapshot before applying i
 });
 
 
+it("charges source capture time against the remediation deadline", async () => {
+  const input = await fixture();
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  const requestProposal = vi.fn();
+  try {
+    const result = await proposePiFix({
+      ...input, timeoutMs: 5000, requestProposal,
+      async git(...args) { const output = await input.git(...args); now += 5000; return output; },
+    });
+    expect(result).toMatchObject({ failed: true, timedOut: true, costUsd: 0, tokens: 0 });
+    expect(requestProposal).not.toHaveBeenCalled();
+    expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
+  } finally { clock.mockRestore(); }
+});
+
 it.each(["operator cancellation", "deadline", "unresolved receipt"])("keeps attached usage without applying an interrupted proposal (%s)", async mode => {
   const input = await fixture();
   const { factory } = runtime();
   const preview = await proposePiFix({ ...input, preview: true }, factory);
   const cancellation = new AbortController();
   const result = await proposePiFix({
-    ...input, timeoutMs: mode === "deadline" ? 20 : input.timeoutMs, signal: cancellation.signal,
+    ...input, timeoutMs: mode === "deadline" ? 500 : input.timeoutMs, signal: cancellation.signal,
     requestProposal: async (_head, _digest, signal) => {
       if (mode === "deadline") {
         if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));

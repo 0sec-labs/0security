@@ -26,6 +26,7 @@ export function readConsoleSourceVerification(dbPath: string | undefined, sessio
 }
 
 export async function verifyConsoleSource(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal: AbortSignal) {
+  const started = Date.now();
   const request = remotePiVerificationInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid pinned verification request.", 400);
   const { workspacePath, executionEpoch, runtime, costCeilingUsd, session } = managed;
@@ -50,10 +51,12 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, PI_VERIFICATION_OUTPUT_LIMIT);
-  const { budget, timeoutMs } = await applyEngineSourcePolicy({
+  const { budget, timeoutMs: capMs } = await applyEngineSourcePolicy({
     workspacePath, runtime: bounded, skill: "verify", budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
   });
   if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
+  const deadline = started + capMs;
+  if (Date.now() >= deadline) return { tokens: 0, costUsd: 0, timedOut: true, error: "The verification deadline expired before admission." };
   const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();
@@ -74,12 +77,16 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     return verification;
   };
   try {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return finish({ tokens: 0, costUsd: 0, timedOut: true, error: "The verification deadline expired before inference." });
     const result = await verifyOnPi({
       folder: workspacePath, model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
-      findings: request.data.findings, policies: request.data.policies, budget, timeoutMs,
+      findings: request.data.findings, policies: request.data.policies, budget, timeoutMs: remaining,
       signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
-    if (!result) return finish({ costUsd: 0, tokens: 0, error: "The engine could not pin all cited source files." });
+    if (!result) return finish(Date.now() >= deadline
+      ? { costUsd: 0, tokens: 0, timedOut: true, error: "The verification deadline expired during source preparation." }
+      : { costUsd: 0, tokens: 0, error: "The engine could not pin all cited source files." });
     if (!current() || cancellation.signal.aborted) {
       return finish({ costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown, error: "Pinned verification was interrupted or the session changed." });
     }

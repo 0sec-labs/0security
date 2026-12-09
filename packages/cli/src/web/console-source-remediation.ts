@@ -28,6 +28,7 @@ export function readConsoleSourceFix(dbPath: string | undefined, sessionId: stri
 }
 
 export async function proposeConsoleSourceFix(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal: AbortSignal) {
+  const started = Date.now();
   const request = remotePiFixInput.safeParse(input);
   if (!request.success) throw new ConsoleGatewayError("Invalid pinned remediation proposal request.", 400);
   const { workspacePath, executionEpoch, runtime, costCeilingUsd, session } = managed;
@@ -51,7 +52,7 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
     throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options);
-  const { budget, timeoutMs, fixPolicy } = await applyEngineSourcePolicy({
+  const { budget, timeoutMs: capMs, fixPolicy } = await applyEngineSourcePolicy({
     workspacePath, runtime: bounded, command: "fix", skill: "fix", budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
   });
   if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
@@ -59,6 +60,8 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   if (fixPolicy && !isDeepStrictEqual(policy, fixPolicy) && !isDeepStrictEqual(mergeFixPolicy(policy, fixPolicy).policy, policy)) {
     throw new ConsoleGatewayError("The pinned remediation request must include the engine's central fix guidance.", 403);
   }
+  const deadline = started + capMs;
+  if (Date.now() >= deadline) return { failed: true, budgetExhausted: false, tokens: 0, costUsd: 0, timedOut: true, error: "The remediation deadline expired before admission." };
   const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();
@@ -71,12 +74,14 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   managed.sourceReviewAbort = cancellation;
   try {
     const { finding, head, payloadDigest, includeFile } = request.data;
-    const result = await proposePiFix({
+    const remaining = deadline - Date.now();
+    const result = remaining > 0 ? await proposePiFix({
       folder: workspacePath, finding: { ...finding, fingerprint: finding.id }, includeFile, policy,
       expectedHead: head, expectedPayloadDigest: payloadDigest, preview: true, git: defaultFixDeps.git,
       model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
-      budget, timeoutMs, signal: AbortSignal.any([signal, cancellation.signal]),
-    }, () => bounded);
+      budget, timeoutMs: remaining, signal: AbortSignal.any([signal, cancellation.signal]),
+    }, () => bounded) : { failed: true, budgetExhausted: false, timedOut: true, costUsd: 0, tokens: 0,
+      error: "The remediation deadline expired before inference." };
     const proposal = remotePiFixResult.parse(current() && !cancellation.signal.aborted ? result : {
       failed: true, timedOut: result.timedOut, budgetExhausted: result.budgetExhausted,
       costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown,

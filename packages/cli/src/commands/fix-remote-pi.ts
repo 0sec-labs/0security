@@ -11,6 +11,7 @@ export async function proposeFixOnAttachedPi(
   open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput,
   head: string, payloadDigest: string, signal: AbortSignal, receiptId?: string,
 ): Promise<PiFixOutcome> {
+  const deadline = Date.now() + input.timeoutMs;
   const failure = { failed: true, timedOut: false, budgetExhausted: false };
   const { finding, model, provider, reasoning, budget } = input;
   const payload = remotePiFixInput.safeParse({
@@ -54,8 +55,12 @@ export async function proposeFixOnAttachedPi(
     route = `/api/console/sessions/${id}`;
     await client.request("PATCH", `${route}/configuration`, { workspacePath: workspace }, signal);
     if (signal.aborted) return { ...unspent, error: "Remediation cancelled." };
+    const remaining = Math.floor(deadline - Date.now());
+    if (remaining <= 0) return { ...unspent, timedOut: true, error: "The remediation deadline expired before dispatch." };
     dispatched = true;
-    return response.parse(await client.request("POST", `${route}/source-review/fix-proposal`, payload.data, signal)).proposal;
+    return response.parse(await client.request("POST", `${route}/source-review/fix-proposal`, {
+      ...payload.data, timeoutMs: Math.min(payload.data.timeoutMs, remaining),
+    }, signal)).proposal;
   } catch (error) {
     if (dispatched && id && client) {
       try { return await recover(client, id, AbortSignal.timeout(2000)); }

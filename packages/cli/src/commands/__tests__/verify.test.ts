@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { applyRefusal, firstSentence, groupFindings, renderVerifyReport, runVerify, verifyMetric, type VerifyCandidate, type VerifyDeps, type VerifyOptions } from "../verify.js";
 import { verificationClaimsDigest, verificationPolicyDigest } from "../../remote-pi-verification.js";
-import { recoverAttachedVerification } from "../verify-remote-pi.js";
+import { recoverAttachedVerification, verifyOnAttachedPi } from "../verify-remote-pi.js";
 import { verificationJudgment } from "../../finding-verification.js";
 import type { FindingModelVerification } from "@0/engine/storage";
 
@@ -57,6 +57,24 @@ function harness(candidates: VerifyCandidate[], answer: (message: string, thread
 const idIn = (message: string) => /"id": "([^"]+)"/.exec(message)![1]!;
 
 describe("bounded Pi verification", () => {
+  it("does not dispatch verification when engine setup consumes the deadline", async () => {
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const request = vi.fn(async (_method: string, path: string) => {
+      if (path === "/api/console/sessions") return { session: { id: "fixture" } };
+      if (path.endsWith("/configuration")) now += 5000;
+      return {};
+    });
+    try {
+      const outcome = await verifyOnAttachedPi({
+        client: { request, dispose() {} }, folder: "/engine/source", findings: [receiptClaim(cand("a"))],
+        budget: 0.1, timeoutMs: 5000,
+      });
+      expect(outcome).toMatchObject({ timedOut: true, tokens: 0, costUsd: 0 });
+      expect(request.mock.calls.some(([, path]) => path.endsWith("/source-review/verify"))).toBe(false);
+    } finally { clock.mockRestore(); }
+  });
+
   it("records an advisory verdict from engine-only source without opening a local console", async () => {
     const h = harness([cand("a")], () => undefined);
     h.deps.exists = () => false;

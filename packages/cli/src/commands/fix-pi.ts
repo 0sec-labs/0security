@@ -141,6 +141,12 @@ export interface PiFixInput {
 }
 
 export async function proposePiFix(input: PiFixInput, createRuntime = createNativeApiRuntime): Promise<PiFixOutcome> {
+  const timeLimitMs = Math.max(1, Math.floor(Math.min(input.timeoutMs, 2 ** 31 - 1)));
+  const deadline = Date.now() + timeLimitMs;
+  const timeLimit = AbortSignal.timeout(timeLimitMs);
+  const signal = input.signal ? AbortSignal.any([input.signal, timeLimit]) : timeLimit;
+  const timeout = () => ({ ...refused("The Pi proposal reached its time limit."), timedOut: true });
+  const interrupted = () => input.signal?.aborted ? refused("The Pi proposal was cancelled.") : timeout();
   const { folder, finding, git, includeFile = [] } = input;
   if (!supportsPiSourceFix(finding)) return refused("Pi needs a finding pinned to a supported source file.");
   const path = finding.path!;
@@ -203,16 +209,14 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
     ? SYSTEM + " No line was cited. Identify the location from the finding and limit the edit to 12 original lines."
     : SYSTEM;
   const system = isJavaBuildFile(path) ? baseSystem + " " + JAVA_DEPENDENCY_GUIDANCE : baseSystem;
-  const timeLimit = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(input.timeoutMs, 2 ** 31 - 1))));
-  const signal = input.signal ? AbortSignal.any([input.signal, timeLimit]) : timeLimit;
-  const timeout = () => ({ ...refused("The Pi proposal reached its time limit."), timedOut: true });
-  const interrupted = () => input.signal?.aborted ? refused("The Pi proposal was cancelled.") : timeout();
   const payloadDigest = createHash("sha256").update(JSON.stringify([system, payload])).digest("hex");
   if (input.expectedPayloadDigest && input.expectedPayloadDigest !== payloadDigest) {
     return refused("The engine source or approved edit request differs from the client snapshot.");
   }
+  const timeoutMs = deadline - Date.now();
+  if (signal.aborted || timeoutMs <= 0) return { ...interrupted(), costUsd: 0, tokens: 0 };
   const request: PiFixInferenceRequest = { system, payload, expandedContext,
-    budget: input.budget, timeoutMs: input.timeoutMs, model: input.model, provider: input.provider, reasoning: input.reasoning };
+    budget: input.budget, timeoutMs, model: input.model, provider: input.provider, reasoning: input.reasoning };
   const inference = input.requestProposal
     ? await input.requestProposal(head, payloadDigest, signal, request)
     : await inferPiFix(request, signal, interrupted, createRuntime);
@@ -285,6 +289,7 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
     if ((await git(root, ["rev-parse", "--verify", "HEAD"])).trim() !== head) {
       return { ...refused("The worktree Git base changed while Pi was reviewing it."), ...measured };
     }
+    if (signal.aborted || Date.now() >= deadline) return { ...interrupted(), ...measured };
     if (!input.preview) await applyEdits(patches, signal);
   }
   catch {

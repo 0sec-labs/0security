@@ -621,8 +621,8 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         includeFile: options.includeFile, expectedHead: inferredSource?.head,
       };
       if (workbenchFix?.kind === "proposal") piInput.requestProposal = workbenchFix.requestProposal;
-      if (attached) piInput.requestProposal = (head, digest, signal) => proposeFixOnAttachedPi(
-        () => deps.open(options), options.engineWorkspace ?? repo, piInput, head, digest, signal, options.engineReceipt,
+      if (attached) piInput.requestProposal = (head, digest, signal, request) => proposeFixOnAttachedPi(
+        () => deps.open(options), options.engineWorkspace ?? repo, { ...piInput, timeoutMs: request.timeoutMs }, head, digest, signal, options.engineReceipt,
       );
       proposal = await (deps.proposePiFix ?? proposePiFix)(piInput);
       thread = proposal;
