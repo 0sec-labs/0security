@@ -1098,7 +1098,7 @@ describe("bounded committed-source scan", () => {
     }
   });
 
-  it.each([true, false])("splits oversized worktree groups and resumes (entry points=%s)", async entryPoints => {
+  it.each([true, false])("automatically splits oversized worktree groups and resumes (entry points=%s)", async entryPoints => {
     const { dir, head, dbPath } = committed(2);
     const largeComment = "// " + "x".repeat(36_000) + "\n";
     for (const file of ["route-0.js", "route-1.js"]) {
@@ -1119,7 +1119,7 @@ describe("bounded committed-source scan", () => {
       }
       return { findings: [], reviewed, costUsd: 0.01 };
     });
-    const config = { dbPath, batches: "on", batchSize: "8", prepass: "off", retries: "0", coverageRounds: "0" };
+    const config = { dbPath, batches: "auto", batchSize: "8", prepass: "off", retries: "0", coverageRounds: "0" };
     await runScan(dir, options(config), f.deps);
     const report = JSON.parse(String(f.out[0]));
     const total = entryPoints ? 3 : 2;

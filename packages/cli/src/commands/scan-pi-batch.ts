@@ -18,7 +18,7 @@ import type { Interrupt } from "../scan-interrupt.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
+import { fitsPinnedInferenceSource, pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
 import { continuePiSourceCoverage } from "./scan-pi-source.js";
@@ -41,9 +41,11 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
 async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
   if (options.diff || options.engineUrl || options.computer || options.batches === "off") return;
   const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
-  if (options.batches !== "on" && options.resume === undefined && options.rescan === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
   const files = scope ?? [...new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]))];
-  return pinWorktreeSource(folder, files, "batch");
+  const source = await pinWorktreeSource(folder, files, "batch");
+  if (!source) return;
+  if (options.batches === "on" || options.resume !== undefined || options.rescan !== undefined
+    || shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE)) || !fitsPinnedInferenceSource(source.files)) return source;
 }
 
 export async function assertWorktreeBatchUnchanged(folder: string, source: PinnedScanSource, stage = "batch planning"): Promise<void> {

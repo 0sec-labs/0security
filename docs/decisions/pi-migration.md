@@ -91,3 +91,5 @@ A live macOS SmolVM run scored both 36 KiB fixture files with GPT-6 Luna in one 
 The macOS workbench host resolves a scan's separate triage model from the CLI flag, environment, or operator setting. It adds the selected priced model to that launch's existing provider grant after applying the disabled-model policy. The guest receives the exact host-approved list and rejects other models before dispatch. The host broker still controls the connection and independently checks the model on every request.
 
 A live macOS SmolVM run verified the model sequence at the host broker: one GPT-6 Luna triage call followed by two GPT-6 Sol review calls. Both batches completed for $0.0299120 in review spend and the VM cleaned up successfully.
+
+Local dirty-worktree scans in auto mode now use captured Pi batches when the selected files exceed the per-request file or byte limit, even below the usual inventory thresholds. In a packaged Linux ARM64 run, GPT-6 Luna reviewed two modified 36 KiB files in two batches for $0.0011704. Resume matched the captured worktree digest, retained both receipts, and cost zero. The snapshot capture limits still apply.
