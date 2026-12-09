@@ -1742,7 +1742,9 @@ describe("operator-approved workspace configuration", () => {
       ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 50, outputTokens: 12 } },
       endTurn("Done."),
     ]);
-    const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+    const piReview = await import("./turn-engine/pi-review-history.js");
+    const scheduler = vi.spyOn(piReview, "runPiReviewLoop");
+    const dispatch = vi.spyOn(piReview, "dispatchPiReviewTool");
     const approveTool = vi.fn(async () => approved);
     const session = createConsoleSession({ runtime, role: "review", workspaceRoot: directory, approvals: "ask",
       refineObjective: false, approveTool, tools: [{
@@ -1754,6 +1756,9 @@ describe("operator-approved workspace configuration", () => {
     try {
       const outcome = await session.send("Read the retention configuration.");
       expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
+      expect(dispatch.mock.calls.map(([call]) => call.id)).toEqual(mixed
+        ? ["allowed-read", "excluded-read", ...(search ? ["coerced-timeout", "unadvertised-argument"] : []), "compound-read"]
+        : []);
       expect(approveTool).toHaveBeenCalledOnce();
       expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 12 },
         toolCalls: [{ result: { success: approved } }, { result: { success: false } },
@@ -1774,6 +1779,7 @@ describe("operator-approved workspace configuration", () => {
       if (stagedDiff) expect(JSON.stringify(receipt)).not.toContain("retentionDays = 999");
     } finally {
       scheduler.mockRestore();
+      dispatch.mockRestore();
       await session.cleanup();
       rmSync(directory, { recursive: true, force: true });
     }

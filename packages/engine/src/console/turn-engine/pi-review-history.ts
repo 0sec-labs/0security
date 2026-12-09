@@ -4,7 +4,7 @@ import type { AgentTurnDecision } from "@earendil-works/pi-agent-core";
 import { runPiHostLoop } from "../../runtime/pi/host-loop.js";
 import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
-import { isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
+import { hasListedPiWorkspaceEdits, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
 import { features } from "../../config/features.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
@@ -63,14 +63,8 @@ function hasListedSkillSelection(config: ConsoleSessionConfig): boolean {
 
 export function isScopedReviewTool(name: string, config: ConsoleSessionConfig): boolean {
   const parameters = config.tools?.find(tool => tool.name === name)?.parameters;
-  if (name === "bash") {
-    const commands = parameters?.command?.enum;
-    return !!commands?.length && commands.every(command => isPiWorkspaceRead({ name, arguments: { command } }));
-  }
-  if (name === "str_replace") {
-    const paths = parameters?.path?.enum;
-    return !!paths?.length && paths.every(isListedWorkspaceEditPath);
-  }
+  if (name === "bash") return hasListedPiWorkspaceReads(parameters?.command);
+  if (name === "str_replace") return hasListedPiWorkspaceEdits(parameters?.path);
   return name === "finding" || name === LIST_TOOLS_NAME || isPiCodeIndexRead(name)
     || (name === "ask_operator" && !!config.askOperator)
     || (name === "read_skill" && !!config.skillEditor && !!config.skillAuthoring)

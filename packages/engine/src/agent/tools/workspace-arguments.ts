@@ -40,10 +40,24 @@ export function isListedWorkspaceEditPath(value: unknown): value is string {
 
 type NativeCall = Extract<NativeContentBlock, { type: "tool_use" }>;
 
-export function hasListedPiWorkspaceReads(definition: NativeToolDef | undefined): boolean {
-  const schema = definition?.input_schema.properties.command;
-  if (!schema || typeof schema !== "object" || !("enum" in schema) || !Array.isArray(schema.enum)) return false;
-  return schema.enum.length > 0 && schema.enum.every(command => isPiWorkspaceRead({ name: "bash", arguments: { command } }));
+function listedValues(schema: unknown): readonly unknown[] | undefined {
+  return schema && typeof schema === "object" && "enum" in schema && Array.isArray(schema.enum) ? schema.enum : undefined;
+}
+
+export function hasListedPiWorkspaceReads(schema: unknown): boolean {
+  const commands = listedValues(schema);
+  return !!commands?.length && commands.every(command => isPiWorkspaceRead({ name: "bash", arguments: { command } }));
+}
+
+export function hasListedPiWorkspaceEdits(schema: unknown): boolean {
+  const paths = listedValues(schema);
+  return !!paths?.length && paths.every(isListedWorkspaceEditPath);
+}
+
+export function isPiConsoleWorkspaceCall(call: ToolCall, definition: NativeToolDef | undefined): boolean {
+  const properties = definition?.input_schema.properties;
+  if (call.name === "bash") return hasListedPiWorkspaceReads(properties?.command) || isPiWorkspaceRead(call);
+  return call.name === "str_replace" && hasListedPiWorkspaceEdits(properties?.path);
 }
 
 export function validPiWorkspaceRead(block: NativeCall, definition: NativeToolDef): boolean {
@@ -57,8 +71,7 @@ export function validPiWorkspaceRead(block: NativeCall, definition: NativeToolDe
 }
 
 export function workspaceEditPaths(definition: NativeToolDef | undefined): readonly unknown[] | undefined {
-  const schema = definition?.input_schema.properties.path;
-  return schema && typeof schema === "object" && "enum" in schema && Array.isArray(schema.enum) ? schema.enum : undefined;
+  return listedValues(definition?.input_schema.properties.path);
 }
 
 export function validPiWorkspaceEdit(block: NativeCall, definition: NativeToolDef, requireListedPath: boolean): boolean {

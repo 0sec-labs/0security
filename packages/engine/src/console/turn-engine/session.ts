@@ -1,4 +1,4 @@
-import { isPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
+import { isPiConsoleWorkspaceCall } from "../../agent/tools/workspace-arguments.js";
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
 import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad } from "./pi-review-history.js";
@@ -1164,8 +1164,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         }
 
         callbacks?.onToolStart?.(call);
-        const supportedPiCall = call.name === "finding" || isPiWorkspaceRead(call) || isPiCodeIndexRead(call.name)
-          || ((call.name === "bash" || call.name === "str_replace") && isScopedReviewTool(call.name, config))
+        const advertisedTool = advertisedTools.find(tool => tool.name === call.name);
+        const supportedPiCall = call.name === "finding" || isPiConsoleWorkspaceCall(call, advertisedTool) || isPiCodeIndexRead(call.name)
           || (call.name === "ask_operator" && config.askOperator)
           || call.name === skillReadTool?.name
           || (call.name === "load_skill" && (Object.keys(call.arguments).length === 0 || isScopedReviewTool(call.name, config)))
@@ -1178,7 +1178,6 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
         const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal);
         let toolResult: ToolResult;
         const deferred = toolCatalog.deferredDefinitions.some(tool => tool.name === call.name);
-        const advertisedTool = advertisedTools.find(tool => tool.name === call.name);
         // The default core catalog retains its existing skill loader for activating packs.
         const coreSkill = call.name === "load_skill" ? toolCatalog.coreSkill : undefined;
         const piDefinition = canUsePiReviewTools && supportedPiCall

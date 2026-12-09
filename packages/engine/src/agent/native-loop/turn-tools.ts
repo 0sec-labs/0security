@@ -212,7 +212,7 @@ export function createTurnTools(host: TurnToolsHost) {
     };
 
     const hasListedEdits = workspaceEditPaths(offeredTools.find(tool => tool.name === "str_replace")) !== undefined;
-    const hasListedReads = hasListedPiWorkspaceReads(offeredTools.find(tool => tool.name === "bash"));
+    const hasListedReads = hasListedPiWorkspaceReads(offeredTools.find(tool => tool.name === "bash")?.input_schema.properties.command);
     const supportsTool = (name: string) => isPiDefensiveWorkerTool(name)
       || (hasListedEdits && name === "str_replace") || (hasListedReads && name === "bash");
     const scopedCatalog = offeredTools.every(tool => supportsTool(tool.name));
