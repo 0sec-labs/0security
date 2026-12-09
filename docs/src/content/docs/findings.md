@@ -98,7 +98,7 @@ Each finding has one category: the kind of flaw. It is the SARIF rule id and the
 
 ## Triage a finding
 
-Status is what automation established (`discovered` is a candidate, `verified` and `confirmed` passed a check, `false-positive` was rejected). Triage is your decision: `new`, `accepted` or `suppressed` (shown as **Dismissed**). Accepting does not verify; suppressing does not make a finding false.
+Status is what automation established: `discovered` is a candidate, `confirmed` means the scanning Agent judged it real (a model's judgment, not a check), `verified` is reserved for a check 0 ran itself (see [Verified and Not verified](#verified-and-not-verified)), and `false-positive` was rejected. Triage is your decision: `new`, `accepted` or `suppressed` (shown as **Dismissed**). Accepting does not verify; suppressing does not make a finding false.
 
 A finding a model rejected is kept, not deleted: the scan marks it `false-positive` (with its reason when it gave one), and `findings verify --apply` suppresses it and stores the verdict. `0security findings list --rejected` lists them with the reasoning, and `findings show` prints it. Reports, exports, SARIF and the exit code do not count them. A wrongly rejected one comes back with `findings reopen`.
 
