@@ -19,7 +19,7 @@ type Terminal = z.infer<typeof terminalSchema>;
 
 export type SourceReviewJob =
   | { version: 1; state: "ineligible"; sessionId: string }
-  | { version: 1; state: "empty"; sessionId: string; head: string; base: string }
+  | { version: 1; state: "empty"; sessionId: string; head: string; base: string; partialPr?: true }
   | { version: 1; state: "blocked"; sessionId: string; error: string }
   | ({ version: 1; state: "running" | "unresolved"; sessionId: string; head: string; base?: string; files: number; pathsDigest?: string; opened: number }
     & { cancelled?: boolean; timedOut?: boolean; authenticationRejected?: true })
@@ -196,7 +196,7 @@ export async function startConsoleSourceReview(host: GatewayHost, managed: Manag
   catch (error) {
     const raced = jobStatus(managed, host.options.dbPath, request);
     if (raced) return raced;
-    if (error instanceof EmptyRemoteSourceDiff) return { version: 1, state: "empty", sessionId: managed.id, head: error.head, base: error.base };
+    if (error instanceof EmptyRemoteSourceDiff) return { version: 1, state: "empty", sessionId: managed.id, head: error.head, base: error.base, ...(error.partialPr ? { partialPr: true } : {}) };
     if (error instanceof ConsoleGatewayError && error.statusCode === 403) return { version: 1, state: "blocked", sessionId: managed.id, error: error.message };
     if (error instanceof ConsoleGatewayError && error.statusCode === 409) return { version: 1, state: "ineligible", sessionId: managed.id };
     throw error;

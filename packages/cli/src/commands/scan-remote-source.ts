@@ -47,6 +47,7 @@ const sourceStatus = z.object({
   base: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/).optional(),
   files: z.number().int().min(1).max(40).optional(),
   reportId: z.uuid().optional(),
+  partialPr: z.literal(true).optional(),
   pathsDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   failure: providerRetryFailure.optional().catch(undefined),
   opened: z.number().int().min(0).max(40).optional(),
@@ -194,11 +195,12 @@ export async function tryAttachedSourceReview(
   }
   if (state?.state === "ineligible") { onDefinitiveIneligible?.(); return; }
   if (state?.state === "empty" && remoteWorkspace?.diff && state.head && state.base) {
+    const partialPr = remoteWorkspace.diff.pr && state.partialPr;
     return {
       threadId: "none",
-      stored: { ...emptyStoredReport(startedAt), sourceReview: { runner: "pi", head: state.head, base: state.base, files: 0, reviewed: 0 } },
+      stored: { ...emptyStoredReport(startedAt), sourceReview: { runner: "pi", head: state.head, base: state.base, files: 0, reviewed: 0, ...(partialPr ? { partialPr: true } : {}) } },
       done: { session: {}, failed: false, claimBlocked: false, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 },
-        reply: "No committed source files changed on the engine." },
+        reply: partialPr ? "No head-side files were selected on the engine, so nothing was scanned." : "No committed source files changed on the engine." },
       costUsd: 0, budgetExhausted: false, timedOut: false, batchTimedOut: false, toolCalls: "",
       files: { expected: [], unopened: [], rounds: 0 }, children: [],
     };

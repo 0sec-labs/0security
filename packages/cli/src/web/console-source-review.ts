@@ -112,7 +112,7 @@ export interface SourceReviewPreflight {
 }
 
 export class EmptyRemoteSourceDiff extends ConsoleGatewayError {
-  constructor(readonly head: string, readonly base: string) {
+  constructor(readonly head: string, readonly base: string, readonly partialPr?: true) {
     super("No committed source additions or modifications were found in this remote diff.", 409);
   }
 }
@@ -241,7 +241,11 @@ export async function prepareConsoleSourceReview(
   const diff = remoteDiff ? await resolvePinnedSourceDiff(workspacePath, remoteDiff.ref, { allowUnrelatedChanges: true }) : undefined;
   if (remoteDiff && !diff) throw new ConsoleGatewayError("The engine could not resolve a committed diff with unchanged selected files.", 403);
   if (!ready() || options.signal?.aborted) throw notReady();
-  if (diff && !diff.paths.length) throw new EmptyRemoteSourceDiff(diff.head, diff.base);
+  if (diff && !diff.paths.length) {
+    const full = remoteDiff?.pr ? await resolvePinnedSourceDiff(workspacePath, diff.base, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
+    if (remoteDiff?.pr && (!full || full.head !== diff.head || full.base !== diff.base || !ready() || options.signal?.aborted)) throw notReady();
+    throw new EmptyRemoteSourceDiff(diff.head, diff.base, full?.paths.length ? true : undefined);
+  }
   const remoteScope = diff?.paths ?? remoteFiles;
   if (remoteScope && shouldBatch(buildInventory(workspacePath, { only: new Set(remoteScope) }), DEFAULT_BATCH_SIZE)) {
     throw new ConsoleGatewayError("This remote-only selection requires batched review.", 403);

@@ -936,6 +936,19 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("reports zero coverage when all committed PR changes are deletions", async () => {
+    const { managed, head: base, fetch, workspacePath, git } = fixture();
+    git("rm", "review.ts");
+    git("commit", "-m", "remove fixture");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    host.options.sourceReviewWorkspace = workspacePath;
+    expect(await startConsoleSourceReview(host, managed, {
+      version: 1, remoteWorkspace: true, remoteDiff: { ref: base, pr: true },
+    })).toMatchObject({ state: "empty", head, base, partialPr: true });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("retains the server timeout and prevents replay when timed-out inference has unknown usage", async () => {
     const { managed, fetch } = fixture();
     const host = jobHost();

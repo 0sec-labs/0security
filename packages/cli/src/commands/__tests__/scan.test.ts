@@ -679,10 +679,11 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "deletion-only diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
-    const diff = mode === "diff" || mode === "empty diff";
+    const emptyDiff = mode === "empty diff" || mode === "deletion-only diff";
+    const diff = mode === "diff" || emptyDiff;
     const onlyFiles = mode === "file list" ? join(folder(), "selection.txt") : undefined;
     if (onlyFiles) writeFileSync(onlyFiles, "# Files to review\n./app.js\napp.js\n");
     const scope = mode === "declared finding scope" ? join(folder(), "scope.md") : undefined;
@@ -713,7 +714,7 @@ describe("bounded committed-source scan", () => {
     f.client.request.mockImplementation(async (method, path, body) => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
-      if (mode === "empty diff") return { sourceReview: { version: 1, state: "empty", sessionId: "t1", head, base } } as never;
+      if (emptyDiff) return { sourceReview: { version: 1, state: "empty", sessionId: "t1", head, base, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } } as never;
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
@@ -745,8 +746,8 @@ describe("bounded committed-source scan", () => {
       ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
       ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(knownPath ? { known: [expect.objectContaining({ ruleId: "broken-access-control", path: "app.js", startLine: 1 })] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(explicitScanner ? { remoteScanners: ["foxguard"] } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
     ]);
-    expect(JSON.parse(String(f.out[0]))).toMatchObject(mode === "empty diff"
-      ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0 } }
+    expect(JSON.parse(String(f.out[0]))).toMatchObject(emptyDiff
+      ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } }
       : { status: "complete", threadId: reportId, tokens: 15, ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
   });
 
