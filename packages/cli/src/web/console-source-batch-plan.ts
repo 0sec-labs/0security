@@ -1,3 +1,4 @@
+import { centralPolicyRequested } from "../central-policy/config.js";
 import { realpathSync } from "node:fs";
 import { buildInventory, inventorySummaryText, planBatches } from "@0/engine";
 import { DEFAULT_SCANNERS, hasKnownPricing, modelProvider } from "@0/engine/shared";
@@ -24,7 +25,11 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
   if (!workspacePath || !ready() || consoleExecutionProfile(options.homeDir) !== "local") {
     throw new ConsoleGatewayError("The engine workspace is not ready for a remote batch plan.", 409);
   }
-  assertRemoteReviewPolicy(workspacePath, options);
+  const standalonePolicy = centralPolicyRequested(process.env);
+  if (standalonePolicy && parsed.data.mode !== "auto") {
+    throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
+  }
+  assertRemoteReviewPolicy(workspacePath, options, standalonePolicy);
   if (realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine workspace changed.", 409);
   const requestDiff = parsed.data.diff;
   const resolveDiff = () => requestDiff ? resolvePinnedSourceDiff(workspacePath, requestDiff.ref, {
@@ -55,6 +60,9 @@ export async function planConsoleSourceBatches(managed: ManagedSession, input: u
     throw new ConsoleGatewayError("The engine checkout changed during batch planning.", 409);
   }
   if (parsed.data.mode === "auto" && fits(inventory.units) && !shouldBatch(inventory, batchSize)) return { mode: "single" as const };
+  if (standalonePolicy) {
+    throw new ConsoleGatewayError("The selection requires batching, and the engine's central policy requires a standalone review budget.", 403);
+  }
   let fitted: ReturnType<typeof fitPinnedInventory>;
   let batches: ReturnType<typeof planBatches>;
   try {

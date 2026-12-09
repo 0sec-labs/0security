@@ -67,7 +67,7 @@ describe("server-owned bounded source review preflight", () => {
   });
 
   it.each(["allowed", "stored key", "different model", "batch"] as const)("enforces signed central policy before attached reservation (%s)", async mode => {
-    const { managed, request, workspacePath, fetch } = fixture();
+    const { managed, request, workspacePath, fetch, git } = fixture();
     const host = jobHost();
     const homeDir = dirname(host.options.dbPath!);
     host.options.homeDir = homeDir;
@@ -87,7 +87,22 @@ describe("server-owned bounded source review preflight", () => {
     vi.stubEnv("ZERO_POLICY_FILE", file);
     vi.stubEnv("ZERO_POLICY_KEY", publicKey.export({ type: "spki", format: "pem" }).toString());
     vi.stubEnv("OPENAI_API_KEY", mode === "stored key" ? "different-fixture-key" : "fixture-account-key");
-    const input = mode === "batch" ? { ...request, remoteBatch: true } : request;
+    const input = mode === "batch" ? { ...request, remoteBatch: true }
+      : { version: 1, remoteWorkspace: true, remoteFiles: ["review.ts"] };
+    const plan = { version: 1, mode: "auto", batchSize: 8, files: ["review.ts"] };
+    await expect(planConsoleSourceBatches(managed, plan, host.options)).resolves.toEqual({ mode: "single" });
+    await expect(planConsoleSourceBatches(managed, { ...plan, mode: "on" }, host.options))
+      .rejects.toMatchObject({ statusCode: 403 });
+    if (mode === "batch") {
+      for (const name of ["large-a.ts", "large-b.ts"]) {
+        writeFileSync(join(workspacePath, name), 'export const value = "' + "a".repeat(40 * 1024) + '";\n');
+      }
+      git("add", "large-a.ts", "large-b.ts");
+      git("commit", "-m", "add oversized review selection");
+      await expect(planConsoleSourceBatches(managed, { ...plan, files: ["large-a.ts", "large-b.ts"] }, host.options))
+        .rejects.toMatchObject({ statusCode: 403, message: expect.stringContaining("requires batching") });
+    }
+    expect(fetch).not.toHaveBeenCalled();
     const ledger = new CoverageLedger(host.options.dbPath);
     try {
       if (mode === "allowed") {
