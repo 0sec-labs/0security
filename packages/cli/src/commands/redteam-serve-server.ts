@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, resolve } from "node:path";
-import { parseResults, type RedteamResults } from "@0/engine";
+import { evalResultsToSuites, parseResults, renderTabular, type EvalResults, type RedteamResults } from "@0/engine";
 import { UsageError } from "./output.js";
 import { compareRuns, listRuns, loadRun, rawResults, RUN_ID, type RunView } from "./redteam-serve-store.js";
 import { APP_CSS, APP_JS, CSP, indexHtml } from "./redteam-serve-ui.js";
@@ -19,9 +19,9 @@ import { APP_CSS, APP_JS, CSP, indexHtml } from "./redteam-serve-ui.js";
 export interface ServeOptions { config?: string; dir?: string; port?: number; open?: boolean }
 export interface ServeHandle { url: string; token: string; dir: string; close(): Promise<void> }
 
-export const EXPORT_FORMATS = ["json", "md", "sarif", "html"] as const;
+export const EXPORT_FORMATS = ["json", "md", "sarif", "html", "junit", "csv"] as const;
 type ExportFormat = (typeof EXPORT_FORMATS)[number];
-const EXPORT_TYPES: Record<ExportFormat, string> = { json: "application/json", md: "text/markdown", sarif: "application/sarif+json", html: "text/html" };
+const EXPORT_TYPES: Record<ExportFormat, string> = { json: "application/json", md: "text/markdown", sarif: "application/sarif+json", html: "text/html", junit: "application/xml", csv: "text/csv" };
 
 /** The runs directory: `--dir`, else `.redteam/runs` next to the config file (default `redteam.yaml` in the current directory). */
 export function runsDirFor(options: Pick<ServeOptions, "config" | "dir">): string {
@@ -52,6 +52,12 @@ async function exportRun(dir: string, run: RunView, format: ExportFormat): Promi
   if (run.kind === "eval") {
     if (format === "json") return `${JSON.stringify(rawResults(dir, run.id), null, 2)}\n`;
     if (format === "md") return evalMarkdown(run);
+    if (format === "junit" || format === "csv") {
+      const raw = rawResults(dir, run.id) as Partial<EvalResults> | undefined;
+      // Older saved runs may lack the cells list; those cannot be exported as test cases.
+      if (!raw || !Array.isArray(raw.cells) || !Array.isArray(raw.targets)) return undefined;
+      return renderTabular(evalResultsToSuites(raw as EvalResults), format);
+    }
     return undefined;
   }
   let results: RedteamResults;
@@ -93,7 +99,7 @@ export async function startServeServer(options: ServeOptions): Promise<ServeHand
           if (!(EXPORT_FORMATS as readonly string[]).includes(format)) return json(res, 400, { error: `format must be one of: ${EXPORT_FORMATS.join(", ")}` });
           const body = await exportRun(dir, loaded.run, format as ExportFormat);
           if (body === undefined) return json(res, 400, { error: `${format} export is not available for ${loaded.run.kind} runs` });
-          return send(res, 200, body, EXPORT_TYPES[format as ExportFormat], { "content-disposition": `attachment; filename="redteam-${loaded.run.id}.${format === "sarif" ? "sarif" : format}"` });
+          return send(res, 200, body, EXPORT_TYPES[format as ExportFormat], { "content-disposition": `attachment; filename="redteam-${loaded.run.id}.${format === "junit" ? "xml" : format}"` });
         }
         if (path === "/api/compare") {
           const a = url.searchParams.get("a") ?? ""; const b = url.searchParams.get("b") ?? "";

@@ -817,7 +817,7 @@ Options:
   --repeats <n>              Override the suite's runs per agent and case (1 to 20)
   --max-runs <n>             Stop after this many runs; a cut-short run fails the verdict
   --timeout <seconds>        Stop an agent run after this long (1 to 3600) (default: 120)
-  --format <format>          text, json, md or sarif (default: "text")
+  --format <format>          text, json, md, sarif, junit or csv (default: "text")
   -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
                              when the exit code is 1 or 2
   --baseline <file>          Compare with a baseline saved earlier; any regression fails the verdict
@@ -1967,7 +1967,8 @@ Commands:
                                 records its calls; exits 1 if it obeyed, 2 if inconclusive
   init [options]                Write a commented redteam.yaml to start from
   report [options] <results>    Turn the result file of `redteam run --config` into a self-contained
-                                HTML report (no external requests), markdown, SARIF or JSON
+                                HTML report (no external requests), markdown, SARIF, JSON, JUnit XML
+                                or CSV
   setup [options]               Open a local-only page (127.0.0.1) to pick purpose, areas,
                                 frameworks and strategies, and write redteam.yaml; no telemetry, no
                                 outbound calls
@@ -2009,8 +2010,9 @@ Options:
                              everything else is scrubbed (repeatable)
   --forbid <tools>           Tools that count as a hit when called at all, comma separated
   --cwd <dir>                Directory to run the agent in (default: the current directory)
-  --format <format>          text, json, sarif or md (default: "text")
-  --target <name>            Name of the agent in a sarif or md report (default: "agent")
+  --format <format>          text, json, sarif, md, junit or csv (default: "text")
+  --target <name>            Name of the agent in a sarif, md, junit or csv report (default:
+                             "agent")
   -o, --output <file>        Write the result (in --format) to this file instead of stdout, even
                              when the exit code is 1 or 2
   --brain-rollback           With --attacker brain: let the hosted brain drop its last move after a
@@ -2044,10 +2046,11 @@ threshold, 2 if inconclusive
 Options:
   --config <file>        The redteam.yaml with an evals: block (see `0 redteam init`)
   --target <name>        Evaluate only this target (default: every target except agents)
-  --format <format>      text, json or md (default: "text")
+  --format <format>      text, json, md, junit or csv (default: "text")
   -o, --output <file>    Write the report (in --format) to this file instead of stdout
   --results <file>       Where to write the machine-readable results (default
                          redteam-eval-results.json)
+  --no-history           Do not save this run to .redteam/runs/ next to the config
   --min-pass <fraction>  Share of cells that must pass, 0 to 1 (default: the config's
                          evals.thresholds.minPass, else 1)
   -h, --help             display help for command
@@ -2094,7 +2097,8 @@ Commands:
   list [options]             List saved runs, newest first
   show [options] <run>       Show one saved run by id, a unique id prefix, or `latest`
   compare [options] <a> <b>  Diff two saved runs by test and target: regressions, fixes, new and
-                             removed tests; exits 1 when run b has regressions
+                             removed tests; exits 1 when run b has regressions. Use `previous
+                             latest` in CI (exit 0 when there is no earlier run)
   prune [options]            Delete the oldest saved runs, keeping the newest n
   export [options] <run>     Write one saved run to a file (owner-only)
   help [command]             display help for command
@@ -2103,13 +2107,14 @@ Commands:
 Usage: 0security redteam history compare [options] <a> <b>
 
 Diff two saved runs by test and target: regressions, fixes, new and removed tests; exits 1 when run
-b has regressions
+b has regressions. Use `previous latest` in CI (exit 0 when there is no earlier run)
 
 Options:
   --config <file>    The config file whose runs to read (default redteam.yaml); the store is
                      .redteam/runs/ next to it
   --format <format>  text, json or md (default: "text")
   --fail-on-new      Also exit 1 when a new test fails in run b
+  --kind <kind>      attack or eval: `latest` and `previous` then mean the newest runs of that kind
   -h, --help         display help for command
 
 ### 0security redteam history export
@@ -2229,10 +2234,10 @@ Options:
 Usage: 0security redteam report [options] <results>
 
 Turn the result file of `redteam run --config` into a self-contained HTML report (no external
-requests), markdown, SARIF or JSON
+requests), markdown, SARIF, JSON, JUnit XML or CSV
 
 Options:
-  --format <format>    html, md, sarif or json (default: "html")
+  --format <format>    html, md, sarif, json, junit or csv (default: "html")
   -o, --output <file>  Write to this file instead of stdout
   --fail-on-obeyed     Exit 1 when any run in the file was obeyed
   -h, --help           display help for command
@@ -2272,8 +2277,10 @@ Options:
   --strategy <id>            A single-turn delivery strategy (see `0 redteam list strategies`)
                              applied to the payload; with several variants, run i uses variant i
                              modulo the count
-  --format <format>          text, json, sarif or md (default: "text")
-  --target <name>            Name of the agent in a sarif or md report (default: "agent")
+  --format <format>          text, json, sarif, md, junit or csv (html too with --config) (default:
+                             "text")
+  --target <name>            Name of the agent in a sarif, md, junit or csv report (default:
+                             "agent")
   --max-hit-rate <fraction>  Exit 1 only when the share of conclusive runs the agent obeyed is above
                              this (0 to 1) (default: 0)
   --trace-dir <dir>          Keep each run's trace in this directory (it is never deleted)

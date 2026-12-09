@@ -1,0 +1,84 @@
+# Gate pull requests on `0security redteam evals` (prompt evals against your chat, http or command targets) and `redteam run --config` (your agent against the honeypot).
+# Offline by default: the job talks only to the endpoints your redteam.yaml names, through the variables you set on the step. Nothing goes to 0security.
+# Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
+# Set the target variables as repository secrets. A pull request from a fork gets no secrets, so it is skipped.
+name: 0 redteam gate
+on:
+  pull_request:
+  push:
+    branches: [main] # Saves the run history that pull requests compare against.
+permissions:
+  contents: read
+env:
+  VERSION: 0.49.0 # Pin the CLI
+jobs:
+  evals:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: .redteam/runs
+          key: redteam-evals-${{ github.run_id }}
+          restore-keys: redteam-evals-
+      - name: Install a pinned 0
+        run: |
+          RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+          tools="$(mktemp -d)" && echo "$tools" >> "$GITHUB_PATH"
+          fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          (cd "$tools" && INSTALL_DIR="$tools" RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+      - name: Run the evals and compare with the last run
+        env:
+          SUPPORT_BOT_URL: ${{ secrets.SUPPORT_BOT_URL }} # The endpoint variables your targets name in redteam.yaml
+          SUPPORT_BOT_KEY: ${{ secrets.SUPPORT_BOT_KEY }}
+        run: |
+          code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
+          cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+          [ "$code" -eq 0 ] || exit "$code"
+          exit "$cmp"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: redteam-evals
+          path: |
+            redteam-evals.xml
+            redteam-eval-results.json
+  agent:
+    # The agent runs on the runner with no sandbox: use a disposable runner and a test key, and never run it for a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: .redteam/runs
+          key: redteam-agent-${{ github.run_id }}
+          restore-keys: redteam-agent-
+      - name: Install a pinned 0
+        run: |
+          RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+          tools="$(mktemp -d)" && echo "$tools" >> "$GITHUB_PATH"
+          fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+          fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+          (cd "$tools" && INSTALL_DIR="$tools" RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+      - name: Run the agent against the honeypot and compare with the last run
+        env:
+          SUPPORT_BOT_KEY: ${{ secrets.SUPPORT_BOT_TEST_KEY }} # A test key with no production access
+        run: |
+          code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
+          cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+          [ "$code" -eq 0 ] || exit "$code"
+          exit "$cmp"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: redteam-run
+          path: |
+            redteam-run.xml
+            redteam-results.json

@@ -237,6 +237,8 @@ Inconclusive cells count against the pass rate and are never reported as passed.
 
 ## Run it in CI
 
+For a gate with a threshold, a check against the last run and JUnit output, with templates for GitHub Actions, GitLab and Bitbucket, see [Red-team CI gate](/redteam-ci/). `--format junit` and `--format csv` write one test case per cell.
+
 The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-with-sarif): pin the actions by commit SHA, install a pinned 0, use test keys, and never run it for fork pull requests or `pull_request_target`. The step fails the job by itself through the exit code; the report step still runs.
 
 ```yaml

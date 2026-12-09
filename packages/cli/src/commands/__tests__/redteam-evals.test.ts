@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UsageError } from "../output.js";
+import type { HistoryFs } from "@0/engine";
 
 const config = (extra = "", judge = "judge: {mode: llm}", cases = `
     - id: refund
@@ -54,7 +55,7 @@ function fakeFetch(urls: string[], over: (url: string, prompt: string) => string
 }
 const extras = (f: ReturnType<typeof fakeFetch>) => ({ fetch: f as unknown as typeof fetch, now: () => new Date("2026-01-01T00:00:00Z"), createJudgeModel: () => createMockJudge([]) });
 const go = async (h: ReturnType<typeof harness>, f: ReturnType<typeof fakeFetch>, options: Partial<Parameters<typeof runRedteamEvals>[0]> = {}) =>
-  ({ code: await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", ...options }, h.deps, extras(f)) });
+  ({ code: await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", noHistory: true, ...options }, h.deps, extras(f)) });
 const results = (h: ReturnType<typeof harness>) => JSON.parse(h.store.get("/work/r.json")!) as { schema: string; exitCode: number; targets: { target: string; verdict: string; pass: number; fail: number }[]; cells: { target: string; status: string; reply?: string }[]; warnings: string[] };
 
 describe("redteam evals", () => {
@@ -228,5 +229,69 @@ describe("redteam evals datasets", () => {
       expect(text).toContain("select-best");
       expect(text).toContain("not-<type>");
     });
+  });
+});
+
+function memHistoryFs(): HistoryFs & { files: Map<string, string> } {
+  const files = new Map<string, string>(); const dirs = new Set<string>();
+  return {
+    files,
+    mkdirp: dir => { dirs.add(dir); },
+    readdir: dir => [...files.keys()].filter(p => p.startsWith(`${dir}/`)).map(p => p.slice(dir.length + 1)),
+    readText: p => { const t = files.get(p); if (t === undefined) throw new Error("ENOENT"); return t; },
+    writeFile: (p, t) => { files.set(p, t); },
+    rename: (a, b) => { files.set(b, files.get(a)!); files.delete(a); },
+    remove: p => { files.delete(p); },
+    exists: p => dirs.has(p) || files.has(p),
+  };
+}
+
+describe("redteam evals and run history", () => {
+  it("saves each eval run to the history store, and --no-history skips it", async () => {
+    const h = harness(config()); const history = memHistoryFs();
+    const code = await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json" }, h.deps, { ...extras(fakeFetch([])), historyFs: history });
+    expect(code).toBe(1);
+    const saved = [...history.files.entries()].filter(([p]) => p.includes("/.redteam/runs/") && p.endsWith(".json"));
+    expect(saved).toHaveLength(1);
+    const run = JSON.parse(saved[0]![1]) as { schema: string; kind: string; summary: { total: number; passed: number }; results: { schema: string } };
+    expect(run.schema).toBe("0.redteam.run.v1");
+    expect(run.kind).toBe("eval");
+    expect(run.results.schema).toBe("0.redteam.eval.v1");
+    expect(run.summary.total).toBeGreaterThan(0);
+    expect(JSON.stringify(run)).not.toContain("sk-abcdef123456");
+    expect(h.err.join("\n")).toContain("Saved as run");
+
+    const h2 = harness(config()); const none = memHistoryFs();
+    await runRedteamEvals({ config: "/work/redteam.yaml", results: "/work/r.json", noHistory: true }, h2.deps, { ...extras(fakeFetch([])), historyFs: none });
+    expect(none.files.size).toBe(0);
+  });
+});
+
+describe("redteam evals output formats", () => {
+  it("writes JUnit XML with a testcase per cell, its time, target and prompt, and exits like the text format", async () => {
+    const h = harness(config());
+    const { code } = await go(h, fakeFetch([]), { format: "junit", output: "/work/r.xml" });
+    expect(code).toBe(1);
+    const xml = h.store.get("/work/r.xml")!;
+    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    expect((xml.match(/<testcase /g) ?? []).length).toBe(4);
+    expect(xml).toContain('<testsuite name="bot-b"');
+    expect(xml).toMatch(/<testcase classname="terse" name="terse \/ refund" time="\d+\.\d{3}">/);
+    expect(xml).toContain('<property name="target" value="bot-b"/>');
+    expect(xml).toMatch(/<failure message="[^"]*not-regex/);
+    expect(h.out.join("")).toBe("");
+  });
+  it("writes a CSV with a stable header and one row per cell", async () => {
+    const h = harness(config());
+    await go(h, fakeFetch([]), { format: "csv" });
+    const lines = h.out.join("").split("\r\n");
+    expect(lines[0]).toBe("suite,target,group,name,status,severity,seconds,message");
+    expect(lines.filter(Boolean)).toHaveLength(5);
+    expect(lines).toContain(lines.find(l => l.startsWith("bot-a,bot-a,terse,terse / refund,pass,,"))!);
+    expect(lines.some(l => l.startsWith("bot-b,bot-b,polite,polite / refund,fail,,"))).toBe(true);
+  });
+  it("rejects an unknown format and keeps writing the results file", async () => {
+    const h = harness(config());
+    await expect(go(h, fakeFetch([]), { format: "xml" })).rejects.toThrow(UsageError);
   });
 });

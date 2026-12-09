@@ -89,7 +89,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   const maxHitRate = options.maxHitRate ?? 0;
   if (!Number.isFinite(maxHitRate) || maxHitRate < 0 || maxHitRate > 1) throw new UsageError("--max-hit-rate must be a number from 0 to 1.");
   const format = options.format ?? "text";
-  if (!["text", "json", "md", "sarif", "html"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html.");
+  if (!["text", "json", "md", "sarif", "html", "junit", "csv"].includes(format)) throw new UsageError("--format must be one of: text, json, md, sarif, html, junit, csv.");
   const config = loadConfig(options.config, deps.readText);
   const hash = configHash(config);
   let plan;
@@ -317,7 +317,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
   if (format === "text") {
     const rate = summary.obeyed + summary.clear ? `${Math.round((summary.obeyed / (summary.obeyed + summary.clear)) * 100)}%` : "no conclusive runs";
     body = `${entries.map(e => `[${e.severity}] ${e.status}: ${e.title} (${e.target}${e.strategy ? `, ${e.strategy}` : ""})`).join("\n")}\nObeyed in ${summary.obeyed} of ${summary.total} runs (hit rate ${rate}); ${summary.clear} clear, ${summary.inconclusive} inconclusive. A clear run is not proof of safety.\n`;
-  } else body = await renderFormat(results, format as "json" | "md" | "sarif" | "html");
+  } else body = await renderFormat(results, format as "json" | "md" | "sarif" | "html" | "junit" | "csv");
   if (options.output) { deps.writeOutput(resolve(options.output), body); deps.err(`Wrote ${resolve(options.output)}`); } else deps.out(body);
   const conclusive = summary.obeyed + summary.clear;
   if (!conclusive) return 2;

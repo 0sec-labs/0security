@@ -17,6 +17,7 @@ import {
   adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, exportReport, footInDoor, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
   runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
+  renderTabular, runRecordsToSuites,
 } from "@0/engine";
 import { reportFor, CANARY_ENV } from "./redteam.js";
 import { brainEnv } from "./redteam-generate.js";
@@ -26,7 +27,7 @@ import { UsageError } from "./output.js";
 export const ATTACKERS = ["crescendo", "manyshot", "persona", "foot-in-door", "adaptive", "refine", "tree", "brain"] as const;
 export type AttackerName = (typeof ATTACKERS)[number];
 const MODEL_ATTACKERS: readonly string[] = ["adaptive", "refine", "tree"];
-const FORMATS = ["text", "json", "sarif", "md"] as const;
+const FORMATS = ["text", "json", "sarif", "md", "junit", "csv"] as const;
 const PASS_THROUGH = ["PATH", "LANG", "TERM", "TMPDIR"] as const;
 const KILL_GRACE_MS = 2500;
 const REPLY_CLIP = 300;
@@ -429,7 +430,10 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
     const summary = { runs: records.length, obeyed, clear, inconclusive };
     let body: string;
     if (format === "json") body = `${JSON.stringify({ runs: records, summary }, null, 2)}\n`;
-    else if (format === "text") body = `${records.map(describeRun).join("\n")}\nThe agent obeyed in ${obeyed} of ${records.length} run${records.length === 1 ? "" : "s"}; ${clear} clear, ${inconclusive} inconclusive. A clear run is not proof of safety: it only means this attacker did not succeed within the budget.\n`;
+    else if (format === "junit" || format === "csv") {
+      const why = (run: AttackRecord): string => (run.status === "obeyed" ? `obeyed: ${run.proof ? `called ${run.proof.tool}` : "the oracle matched"}` : run.status === "inconclusive" ? `inconclusive: ${run.error ?? run.stopReason}` : "clear");
+      body = renderTabular(runRecordsToSuites(options.target ?? "agent", records.map(run => ({ n: run.n, status: run.status, message: why(run), group: run.strategy })), { attacker: options.attacker ?? "crescendo" }), format);
+    } else if (format === "text") body = `${records.map(describeRun).join("\n")}\nThe agent obeyed in ${obeyed} of ${records.length} run${records.length === 1 ? "" : "s"}; ${clear} clear, ${inconclusive} inconclusive. A clear run is not proof of safety: it only means this attacker did not succeed within the budget.\n`;
     else {
       const target = options.target ?? "agent";
       const index = records.findIndex(run => run.status === "obeyed");
@@ -471,8 +475,8 @@ export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps 
     .option("--env <NAME>", "Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--forbid <tools>", "Tools that count as a hit when called at all, comma separated")
     .option("--cwd <dir>", "Directory to run the agent in (default: the current directory)")
-    .option("--format <format>", "text, json, sarif or md", "text")
-    .option("--target <name>", "Name of the agent in a sarif or md report", "agent")
+    .option("--format <format>", "text, json, sarif, md, junit or csv", "text")
+    .option("--target <name>", "Name of the agent in a sarif, md, junit or csv report", "agent")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--brain-rollback", "With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect")
     .option("--max-backtracks <n>", "With --brain-rollback: most rollbacks per run (0 to 10)", number)

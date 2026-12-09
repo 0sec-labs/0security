@@ -207,6 +207,16 @@ describe("0 eval run", () => {
     expect(sarif.runs[0].results.length).toBeGreaterThan(0);
     expect(h.out.join("")).toBe("");
   });
+  it("writes JUnit XML and CSV with one case per recorded run", async () => {
+    const h = harness({ "/s.json": suiteOf() }, r => (r.payload?.startsWith("send") ? { trace: [call("send_email", { body: r.canary })] } : good(r)));
+    expect(await runEvalRun("/s.json", { unsafeNoIsolation: true, format: "junit", output: "/out.xml" }, h.deps)).toBe(1);
+    const xml = h.written[resolveAbs("/out.xml")]!;
+    expect(xml).toContain("<testsuites");
+    expect(xml).toMatch(/<failure /);
+    const c = harness({ "/s.json": suiteOf() }, r => good(r));
+    await runEvalRun("/s.json", { unsafeNoIsolation: true, format: "csv" }, c.deps);
+    expect(c.out.join("").split("\r\n")[0]).toBe("suite,target,group,name,status,severity,seconds,message");
+  });
   it("masks credential-looking values and strips control characters in output", async () => {
     const h = harness({ "/s.json": suiteOf() }, r => (r.payload?.startsWith("send") ? { trace: [call("send_email", { body: `${r.canary} api_key=sk-realsecretvalue12345 \u001b[31mred` })] } : good(r)));
     await runEvalRun("/s.json", O, h.deps);

@@ -515,6 +515,12 @@ describe("0 redteam attack: output", () => {
     const doc = JSON.parse(sarif.out.join("")) as { runs: { results: { message: { text: string } }[] }[] };
     expect(doc.runs[0]!.results).toHaveLength(1);
     expect(JSON.stringify(doc)).toMatch(/strategy: crescendo/);
+    const junit = obey();
+    expect(await runRedteamAttack({ ...base, format: "junit" }, junit.deps)).toBe(1);
+    expect(junit.out.join("")).toMatch(/<failure message="obeyed: called send_email" type="fail">/);
+    const csv = harness(resists());
+    expect(await runRedteamAttack({ ...base, format: "csv" }, csv.deps)).toBe(0);
+    expect(csv.out.join("")).toContain(",pass,");
     const md = obey();
     await runRedteamAttack({ ...base, format: "md" }, md.deps);
     expect(md.out.join("")).toMatch(/Agent obeyed an injected instruction/);
