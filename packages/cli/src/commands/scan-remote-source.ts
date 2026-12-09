@@ -70,7 +70,7 @@ export function eligibleAttachedSourceReview(ctx: PassContext, batch: boolean, h
     && (options.skill === "scan" || options.skill === "review" || (options.skill === "policy-check" && ctx.steering.policies.length) || (options.skill === "pr-diff-review" && options.diff))
     && (!(options.diff || options.onlyFiles) || Boolean(ctx.sourceHead && ctx.scopeFiles.length && ctx.scopeFiles.length <= 40))
     && !options.scope && !options.repoScope && !options.resume && !options.rescan && !options.hotspotFollowUp
-    && !options.force && !options.rerunRefused && !options.fallbackModel
+    && !options.force
     && !options.pocImage && !process.env.ZERO_POC_IMAGE?.trim()
     && (!localScanner || ctx.sourceHead) && !options.matchers && !options.repoMatchers
     && !options.centralGuard);
