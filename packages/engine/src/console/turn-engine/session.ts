@@ -1163,6 +1163,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           continue;
         }
 
+        const localMetadata = canUsePiReviewTools && isLocalMcpMetadata(call.name);
         callbacks?.onToolStart?.(call);
         const advertisedTool = advertisedTools.find(tool => tool.name === call.name);
         const supportedPiCall = call.name === "finding" || isPiConsoleWorkspaceCall(call, advertisedTool) || isPiCodeIndexRead(call.name)
@@ -1174,8 +1175,11 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
           || isPiWorkflowToolLoad(call, !!config.workflowLifecycle, !!config.workflowAuthoring)
           || call.name === LIST_TOOLS_NAME
           || (call.name === "web_search" && webSearchEnabled)
-          || (isPiReviewHistoryTool(call.name) && config.conversationHistory);
-        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal);
+          || (isPiReviewHistoryTool(call.name) && config.conversationHistory)
+          || localMetadata;
+        const dispatch = (authorizedCall: ToolCall) => dispatchAuthorized(authorizedCall, callbacks?.onNotice, signal, localMetadata ? () => {
+          if (!isLocalMcpMetadata(call.name)) throw new Error("MCP metadata access changed.");
+        } : undefined);
         let toolResult: ToolResult;
         const deferred = toolCatalog.deferredDefinitions.some(tool => tool.name === call.name);
         // The default core catalog retains its existing skill loader for activating packs.

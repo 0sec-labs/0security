@@ -103,7 +103,10 @@ const REVIEW_TOOL_SUBJECTS = new Map([
   [LOAD_TOOL_NAME, "workflow tool loading"],
 ]);
 
+const LOCAL_MCP_METADATA = new Set(["mcp__zeroverse__get_capabilities", "mcp__zeroverse__list_bug_classes"]);
+
 function reviewToolSubject(name: string): string | undefined {
+  if (LOCAL_MCP_METADATA.has(name)) return "local metadata lookup";
   if (isPiWorkflowReadTool(name)) return "workflow lookup";
   if (isPiReviewHistoryTool(name)) return "review history";
   if (isPiCodeIndexRead(name)) return "code index lookup";
@@ -258,7 +261,7 @@ export function createPiReviewCatalog(options: {
   const limitsWorkflowLoads = allowsWorkflowDraftRead || allowsWorkflowReads;
   const workflowLoadCatalog = () => filterWorkflowAgentTools(options.deferredDefinitions());
   const isLocalMcpMetadata = (name: string): boolean => {
-    if (name !== "mcp__zeroverse__get_capabilities" && name !== "mcp__zeroverse__list_bug_classes") return false;
+    if (!LOCAL_MCP_METADATA.has(name)) return false;
     const flags = config.mcpHost?.toolGateFlags?.(name);
     return flags?.readOnly === true && flags.networkCapable === false;
   };

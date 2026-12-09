@@ -3673,8 +3673,11 @@ it.each([false, true])("selects the defensive scheduler from advertised capabili
 
 it.each([
   { trusted: true, revoke: false }, { trusted: false, revoke: false }, { trusted: true, revoke: true },
-])("routes registered local MCP metadata (trusted=$trusted, revoked before dispatch=$revoke)", async ({ trusted, revoke }) => {
-  const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
+  { trusted: true, revoke: false, mixed: true }, { trusted: true, revoke: true, mixed: true },
+])("routes registered local MCP metadata (trusted=$trusted, revoked before dispatch=$revoke, mixed=$mixed)", async ({ trusted, revoke, mixed }) => {
+  const piReview = await import("./turn-engine/pi-review-history.js");
+  const scheduler = vi.spyOn(piReview, "runPiReviewLoop");
+  const dispatch = vi.spyOn(piReview, "dispatchPiReviewTool");
   const name = "mcp__zeroverse__get_capabilities";
   const callTool = vi.fn(async () => ({ success: true, output: { version: "fixture" } }));
   let readOnly = trusted;
@@ -3688,7 +3691,7 @@ it.each([
     { content: [{ type: "tool_use", id: "read-metadata", name, input: {} }], stopReason: "tool_use", durationMs: 1 },
     endTurn("Metadata read."),
   ]);
-  const session = createConsoleSession({ runtime, role: "review", tools: [], mcpHost, refineObjective: false,
+  const session = createConsoleSession({ runtime, role: "review", tools: mixed ? [{ name: "bash", description: "Run a command.", parameters: {} }] : [], mcpHost, refineObjective: false,
     approveTool: async () => true });
   try {
     const outcome = await session.send("Read local server metadata.", {
@@ -3696,7 +3699,8 @@ it.each([
       onToolResult: () => { readOnly = trusted; },
     });
     expect(outcome).toMatchObject({ stopReason: "end_turn", toolCalls: [{ result: { success: !revoke } }] });
-    expect(scheduler).toHaveBeenCalledTimes(trusted ? 1 : 0);
+    expect(scheduler).toHaveBeenCalledTimes(trusted && !mixed ? 1 : 0);
+    expect(dispatch).toHaveBeenCalledTimes(mixed ? 1 : 0);
     if (revoke) expect(callTool).not.toHaveBeenCalled();
     else expect(callTool).toHaveBeenCalledExactlyOnceWith(name, {}, undefined);
     expect(session.exportCheckpoint().messages.flatMap(message => message.content)).toContainEqual(
@@ -3704,6 +3708,7 @@ it.each([
         content: revoke ? "Review tool dispatch failed." : '{"version":"fixture"}' }),
     );
   } finally {
+    dispatch.mockRestore();
     scheduler.mockRestore();
     await session.cleanup();
   }
