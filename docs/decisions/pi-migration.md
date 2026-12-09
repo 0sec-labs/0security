@@ -83,3 +83,7 @@ Local and mirrored scans of committed files use the same pinned source sizing as
 The macOS workbench host now captures committed source in groups bounded by both file count and bytes. It includes verified sizes with the source hashes so the guest can apply the same planning limits. The guest validates the recorded size and hash before inference and accepts older manifests that contain hashes alone. The per-file and PR patch limits still apply.
 
 A native macOS SmolVM rehearsal reviewed two 36 KiB committed source files in two GPT-6 Luna batches. Exactly two authorized requests passed through the host broker, the guest report recorded complete coverage and $0.0015583 in review spend, and the VM cleaned up successfully.
+
+Workbench triage reads samples from the guest files verified against the host manifest. It checks the revision, relative paths, file digests, and aggregate scoring read limit before giving excerpts to the model. A failed verification leaves the units queued for full review. The model request still uses the host's broker grant, with triage spend separate from review spend.
+
+A live macOS SmolVM run scored both 36 KiB fixture files with GPT-6 Luna in one broker call, then completed two Pi review calls. The guest recorded $0.0016400 in review spend, separate from triage, and the VM cleaned up successfully.

@@ -108,22 +108,56 @@ export function readWorkbenchPrDiff(folder: string, source: PinnedScanSource, re
   return { head: manifest.head, base: manifest.diff.base, files: manifest.diff.prFiles.filter(file => paths.has(file.path)) };
 }
 
+function manifestEntries(manifest: WorkbenchSourceManifest) {
+  const entries = new Map(manifest.files.map(file => [file.path, file]));
+  return entries.size === manifest.files.length ? entries : undefined;
+}
+
+function readManifestFile(folder: string, entry: WorkbenchSourceManifest["files"][number]): string | undefined {
+  const { path } = entry;
+  if (path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..")) return;
+  const content = readFolderFile(folder, path, { maxBytes: MAX_PINNED_SOURCE_BYTES });
+  if (content === undefined || digest(content) !== entry.digest
+    || (entry.bytes !== undefined && Buffer.byteLength(content) !== entry.bytes)) return;
+  return content;
+}
+
 export function readWorkbenchSource(folder: string, paths: readonly string[], ref?: string, allowSubset = false): PinnedScanSource | undefined {
   const manifest = readManifest(folder, ref);
   if (!manifest) return;
   try {
-    const entries = new Map(manifest.files.map(file => [file.path, file]));
-    if (paths.length > MAX_PINNED_SOURCE_FILES || (!allowSubset && paths.length !== entries.size) || entries.size !== manifest.files.length) return;
+    const entries = manifestEntries(manifest);
+    if (!entries || paths.length > MAX_PINNED_SOURCE_FILES || (!allowSubset && paths.length !== entries.size)) return;
     const files = [];
     for (const path of paths) {
       const entry = entries.get(path);
-      if (!entry || path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..")) return;
-      const content = readFolderFile(folder, path, { maxBytes: MAX_PINNED_SOURCE_BYTES });
-      if (content === undefined || digest(content) !== entry.digest
-        || (entry.bytes !== undefined && Buffer.byteLength(content) !== entry.bytes)) return;
+      const content = entry && readManifestFile(folder, entry);
+      if (content === undefined) return;
       files.push({ path, content });
     }
     if (!fitsPinnedInferenceSource(files)) return;
     return { head: manifest.head, ...(manifest.diff ? { base: manifest.diff.base } : {}), files };
   } catch { return; }
+}
+
+/** Triage samples small excerpts across review batches, so apply its own aggregate read limit. */
+export function readWorkbenchTriageSource(
+  folder: string, revision: { head: string; base?: string }, paths: readonly string[], maxTotalBytes: number, ref?: string,
+): ReadonlyMap<string, string> {
+  const manifest = readManifest(folder, ref);
+  const entries = manifest && manifestEntries(manifest);
+  if (!entries || manifest.head !== revision.head || manifest.diff?.base !== revision.base) {
+    throw new Error("The workbench source manifest changed before triage.");
+  }
+  const files = new Map<string, string>();
+  let bytes = 0;
+  for (const path of new Set(paths)) {
+    const entry = entries.get(path);
+    const content = entry && readManifestFile(folder, entry);
+    if (content === undefined) throw new Error("The workbench could not verify a source file for triage.");
+    bytes += Buffer.byteLength(content);
+    if (bytes > maxTotalBytes) throw new Error("The workbench source exceeds the triage read limit.");
+    files.set(path, content);
+  }
+  return files;
 }
