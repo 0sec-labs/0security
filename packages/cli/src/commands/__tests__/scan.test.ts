@@ -681,26 +681,33 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it("runs local PR passes against the same snapshot without opening a console", async () => {
+  it.each([2, 5])("runs %s local PR passes against the same snapshot without opening a console", async passes => {
     const { dir, head, base, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     f.deps.gitHead = async () => head;
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => ["app.js"];
+    f.deps.prePass = vi.fn(async () => undefined);
+    let active = 0;
+    let peak = 0;
     f.deps.runPiSourceScan = vi.fn(async input => {
       expect(input.beforeDispatch?.(0.03)).toBe(true);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, 15));
+      active--;
       return { findings: [storedFinding as never], reviewed: ["app.js"], costUsd: 0.02, tokens: 15, inputTokens: 12, outputTokens: 3 };
     });
-    await runScan(dir, options({ dbPath, prepass: "off", batches: "off", skill: "pr-diff-review", diff: base,
-      passes: "2", budget: "0.1" }), f.deps);
+    await runScan(dir, options({ dbPath, prepass: "auto", batches: "off", skill: "pr-diff-review", diff: base,
+      passes: String(passes), budget: String(passes * 0.05) }), f.deps);
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     expect(f.client.request).not.toHaveBeenCalled();
     const calls = vi.mocked(f.deps.runPiSourceScan).mock.calls;
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.[0].source).toBe(calls[1]?.[0].source);
-    expect(calls.map(([input]) => input.budget)).toEqual([0.05, 0.05]);
-    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: 0.04, tokens: 30,
-      sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: 2, failed: 0 }, counts: { total: 1 } });
+    expect(calls).toHaveLength(passes);
+    expect(calls.every(([input]) => input.source === calls[0]?.[0].source && input.budget === 0.05)).toBe(true);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(peak).toBe(Math.min(3, passes));
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: passes * 0.02, tokens: passes * 15,
+      sourceReview: { runner: "pi", head, base }, passes: { requested: passes, completed: passes, failed: 0 }, counts: { total: 1 } });
   });
 
   it("runs multiple attached PR passes on the same pin with separate budgets", async () => {

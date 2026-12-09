@@ -22,6 +22,8 @@ import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
 import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
 import { continuePiSourceCoverage, retryPiSourceScan } from "./scan-pi-source.js";
+import { inPool, MAX_PARALLEL_PASSES } from "../scan-pool.js";
+import { scrubFailureText } from "../scan-failure.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
 
@@ -94,24 +96,23 @@ export async function tryPiSourceReview(input: {
   const interrupt = trapInterrupts(undefined, () => controller.abort());
   const passes = Number(options.passes ?? "1");
   const timeoutMs = scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
-  const multiPassDeadline = passes > 1 ? Date.now() + timeoutMs : undefined;
+  const deadlineForAllPasses = Date.now() + timeoutMs;
+  const multiPassDeadline = passes > 1 ? deadlineForAllPasses : undefined;
+  let prepared: ReturnType<typeof preparePrepass> | undefined;
   try {
     if (passes === 1) return await runPass(scanBudget);
-    const reviews: NonNullable<PiSourceReview["review"]>[] = [];
-    let prePass: PiSourceReview["prePass"];
-    let passError: string | undefined;
-    for (let index = 0; index < passes && !controller.signal.aborted; index++) {
-      if (index > 0 && Date.now() >= multiPassDeadline!) break;
-      const pass = await runPass(scanBudget / passes).catch((error): PiSourceReview => {
-        if (!reviews.length) throw error;
-        passError = error instanceof Error ? error.message : String(error);
-        return {};
-      });
-      prePass ??= pass.prePass;
-      if (pass.review) reviews.push(pass.review);
-      if (!pass.review && reviews.length === 0) return { prePass };
+    const attempts = await inPool<PiSourceReview & { passError?: unknown }>(passes, MAX_PARALLEL_PASSES, async (index) => {
+      if (index > 0 && (controller.signal.aborted || Date.now() >= deadlineForAllPasses)) return {};
+      try { return await runPass(scanBudget / passes); }
+      catch (error) { return { passError: error }; }
+    });
+    const reviews = attempts.flatMap(attempt => attempt.review ? [attempt.review] : []);
+    const prePass = attempts.find(attempt => attempt.prePass)?.prePass;
+    const passError = attempts.find(attempt => attempt.passError !== undefined)?.passError;
+    if (!reviews.length) {
+      if (passError !== undefined) throw passError;
+      return { prePass };
     }
-    if (!reviews.length) return { prePass };
     const first = reviews[0]!;
     const outcomes = reviews.map(review => review.outcome);
     const measured = outcomes.reduce((totals, outcome) => {
@@ -134,14 +135,30 @@ export async function tryPiSourceReview(input: {
       sourceReview: covered.outcome.sourceReview, fileCoverage: covered.outcome.fileCoverage,
       failed: completed === 0 && outcomes.every(pass => pass.failed), budgetExhausted: outcomes.some(pass => pass.budgetExhausted),
       interrupted: controller.signal.aborted, timedOut: outcomes.some(pass => pass.timedOut)
-        || (completed < passes && Date.now() >= multiPassDeadline!),
-      error: outcomes.find(pass => pass.error)?.error ?? passError,
+        || (completed < passes && Date.now() >= deadlineForAllPasses),
+      error: outcomes.find(pass => pass.error)?.error ?? (passError === undefined ? undefined : scrubFailureText(passError instanceof Error ? passError.message : String(passError))),
       summary: `Completed ${completed} of ${passes} pinned Pi review passes.`,
     };
     return { review: { outcome, merged, report: toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged }) },
       prePass, interruptExitCode: interrupt.exitCode() };
   } finally {
     interrupt.dispose();
+  }
+
+  async function preparePrepass() {
+    const scan = (folder: string) => input.runPrePass(folder, controller.signal);
+    const snapshotPrepass = allowUnrelatedChanges && !repoPrepass;
+    const prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
+    if (!snapshotPrepass && !controller.signal.aborted && (committed || liveWorktreePrepass)) {
+      const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
+      const current = committed ? await pinCommitted(selected) : await pinWorktreeSource(resolved.folder, selected);
+      if (current?.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
+        || current.files.length !== source.files.length || current.files.some((file, i) => file.path !== source.files[i]?.path)) {
+        return { prePass, error: repoPrepass ? "Selected source changed during the repository-configured prepass. Pi review did not start."
+          : "Selected source changed during the prepass. Pi review did not start." };
+      }
+    }
+    return { prePass };
   }
 
   async function runPass(budget: number): Promise<PiSourceReview> {
@@ -170,19 +187,9 @@ export async function tryPiSourceReview(input: {
     });
     try {
       if (options.prepass !== "off") {
-        const scan = (folder: string) => input.runPrePass(folder, controller.signal);
-        const snapshotPrepass = allowUnrelatedChanges && !repoPrepass;
-        prePass = { result: snapshotPrepass ? await withPinnedPrepassSource(source, scan) : await scan(resolved.folder) };
-        if (!snapshotPrepass && !controller.signal.aborted && (committed || liveWorktreePrepass)) {
-          const selected = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
-          const current = committed ? await pinCommitted(selected) : await pinWorktreeSource(resolved.folder, selected);
-          if (current?.head !== source.head || current.base !== source.base || current.worktreeDigest !== source.worktreeDigest
-            || current.files.length !== source.files.length || current.files.some((file, i) => file.path !== source.files[i]?.path)) {
-            result = { findings: [], reviewed: [], costUsd: 0, tokens: 0,
-              error: repoPrepass ? "Selected source changed during the repository-configured prepass. Pi review did not start."
-                : "Selected source changed during the prepass. Pi review did not start." };
-          }
-        }
+        const evidence = await (prepared ??= preparePrepass());
+        prePass = evidence.prePass;
+        if (evidence.error) result = { findings: [], reviewed: [], costUsd: 0, tokens: 0, error: evidence.error };
         if (!result && prePass.result) leads = scopedPrepassLeads(source, prePass.result);
         deadline = multiPassDeadline ?? Date.now() + timeoutMs;
       }

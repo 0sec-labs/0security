@@ -29,7 +29,7 @@ import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
 import { scanFailure } from "../scan-failure.js";
-import { inPool } from "../scan-pool.js";
+import { inPool, MAX_PARALLEL_PASSES } from "../scan-pool.js";
 import { mergeRerun, neverOpenedCount, rerunUnopenedUnits, type UnopenedRerunSummary } from "../scan-unopened-rerun.js";
 import { batchOutcomeFromPass, detectOutputRefusalFailure, mergeRefusedRerunOutcomes, refusalStatementTail, refusalFallbackProblem, rerunRefusedBatches, resolveRefusalFallback, type RefusedRerunSummary } from "../scan-refusal-fallback.js";
 import { causeOf, classifyFailure, type FailureCause, type ScanFailure } from "../scan-failure.js";
@@ -82,8 +82,6 @@ const DEFAULT_BUDGET_USD = 5;
 export const DEFAULT_BATCH_TIMEOUT_SECONDS = 900;
 const MAX_RETRIES = 5;
 export { coverageRounds, DEFAULT_COVERAGE_ROUNDS } from "../scan-batches.js";
-/** Passes (`--passes`) that run at the same time: each pass reads all of the code, so more only repeats the load. Batches have their own limit, see `maxBatchConcurrency`. */
-const MAX_PARALLEL_PASSES = 3;
 const MAX_PASSES = 5;
 /** What `--policy` and `--org-policy` run. */
 const POLICY_SKILL = "policy-check";

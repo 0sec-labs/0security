@@ -1,3 +1,5 @@
+export const MAX_PARALLEL_PASSES = 3;
+
 /** Run `count` tasks, at most `limit` at a time, in order of index. */
 export async function inPool<T>(count: number, limit: number, task: (index: number) => Promise<T>): Promise<T[]> {
   const results: T[] = new Array(count);
