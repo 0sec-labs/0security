@@ -267,7 +267,7 @@ None of this adds a network destination: the requests are the same ones the targ
 
 ## Run it in CI
 
-For a gate with a threshold, a check against the last run and JUnit output, with templates for GitHub Actions, GitLab and Bitbucket, see [Red-team CI gate](/redteam-ci/). `--format junit` and `--format csv` write one test case per cell.
+For a gate with a threshold, a check against the last run and JUnit output, with templates for GitHub Actions, GitLab and Bitbucket, see [Red-team CI gate](/redteam-ci/). `--format junit` and `--format csv` write one test case per cell. `--format html -o report.html` writes one self-contained page (inline CSS, no script, a content-security-policy that forbids loading anything, so opening it makes no request) with the pass matrix, scores, latency, retries, cache hits and every cell that did not pass with its reason; all target and judge text is escaped.
 
 The same pattern as the [red team job in CI](/ci/#red-team-from-a-config-file-with-sarif): pin the actions by commit SHA, install a pinned 0, use test keys, and never run it for fork pull requests or `pull_request_target`. The step fails the job by itself through the exit code; the report step still runs.
 

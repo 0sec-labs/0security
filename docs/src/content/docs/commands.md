@@ -1839,7 +1839,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | --- | --- | --- |
 | `--config <file>` **required** | — | The redteam.yaml with an evals: block (see `0 redteam init`) |
 | `--target <name>` | — | Evaluate only this target (default: every target except agents) |
-| `--format <format>` | `text` | text, json, md, junit or csv |
+| `--format <format>` | `text` | text, json, md, junit, csv or html (one self-contained file, no external requests) |
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
 | `--filter-tag <tag>` | — | Run only dataset rows with this tag (repeatable) |

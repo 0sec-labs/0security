@@ -12,7 +12,7 @@
  * `similar` with `mode: embedding` only, one request to the operator's own embeddings endpoint (the variables `evals.embeddings` names) (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
+import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalHtml, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
@@ -25,7 +25,7 @@ import { expandForCli, validationProblems, type EvalsDatasetOptions } from "./re
 import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./redteam-chat-target.js";
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
-const EVAL_FORMATS = ["text", "json", "md", "junit", "csv"];
+const EVAL_FORMATS = ["text", "json", "md", "junit", "csv", "html"];
 export interface EvalsCliOptions extends EvalExecCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions;
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs">;
@@ -159,7 +159,7 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
   deps.err(`Wrote ${resultsPath}`);
   if (!options.noHistory && options.history !== false) { const id = recordRun({ kind: "eval", results, config: options.config, configHash: configHash(config) }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs }); if (id) deps.err(`Saved as run ${id}. See: 0security redteam history list --config ${options.config}`); }
-  const body = format === "junit" || format === "csv" ? renderTabular(evalResultsToSuites(results), format) : renderEvalReport(results, format as EvalFormat);
+  const body = format === "html" ? renderEvalHtml(results) : format === "junit" || format === "csv" ? renderTabular(evalResultsToSuites(results), format) : renderEvalReport(results, format as EvalFormat);
   if (options.output) { deps.writeOutput(resolve(options.output), body); deps.err(`Wrote ${resolve(options.output)}`); } else deps.out(body);
   return results.exitCode;
 }
@@ -169,7 +169,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .description("Run the prompt evals in redteam.yaml: a prompt x case matrix with assertions against your chat, http, anthropic, bedrock or command targets, compared side by side; exits 1 below the pass threshold, 2 if inconclusive")
     .requiredOption("--config <file>", "The redteam.yaml with an evals: block (see `0 redteam init`)")
     .option("--target <name>", "Evaluate only this target (default: every target except agents)")
-    .option("--format <format>", "text, json, md, junit or csv", "text")
+    .option("--format <format>", "text, json, md, junit, csv or html (one self-contained file, no external requests)", "text")
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")
     .option("--results <file>", `Where to write the machine-readable results (default ${DEFAULT_EVAL_RESULTS_FILE})`)
     .option("--filter-tag <tag>", "Run only dataset rows with this tag (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
