@@ -341,6 +341,16 @@ describe("azure entra", () => {
     }
   });
 
+  it("uses the captured Entra marker without an inherited authentication switch", async () => {
+    installFetch([textReply("captured")(route)]);
+    const runtime = new PiAiRuntime(route.config({ apiKey: "entra-id" }, { AZURE_OPENAI_AUTH: "" }));
+    const result = await runtime.executeNative("", [user("a")], []);
+    expect(result.content).toEqual([{ type: "text", text: "captured" }]);
+    expect(inference()).toHaveLength(1);
+    expect(inference()[0]?.headers.get("authorization")).toBe("Bearer entra-token-1");
+    expect(inference()[0]?.headers.has("api-key")).toBe(false);
+  });
+
   it("caches a token that is not near expiry", async () => {
     installFetch([textReply("a")(route), textReply("b")(route)]);
     const rt = new PiAiRuntime(route.config());

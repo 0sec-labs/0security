@@ -70,7 +70,7 @@ export async function legacyAuthHeaders(
     if (route.auth?.kind !== "plan") throw new Error("ChatGPT plan connection is unavailable");
     return siwcHeaders(route.auth.connection, signal);
   }
-  if (route.zeroProvider === "azure" && azureEntraEnabled(env)) {
+  if (usesAzureEntra(route, env)) {
     assertAzureEntraEndpoint(route.rawBaseUrl);
     delete base["api-key"];
     base["Authorization"] = `Bearer ${await entraTokens().getToken(signal)}`;
@@ -87,7 +87,7 @@ export async function legacyAuthHeaders(
   return base;
 }
 
-/** True for an Entra-authenticated Azure route (the legacy rule: the env switch decides, whatever key is present). */
+/** Recognize explicit Entra configuration and the marker carried by a captured connection. */
 export function usesAzureEntra(route: Pick<PiRoute, "zeroProvider" | "apiKey">, env: Readonly<NodeJS.ProcessEnv>): boolean {
   return route.zeroProvider === "azure" && (azureEntraEnabled(env) || route.apiKey === AZURE_ENTRA_PLACEHOLDER);
 }
