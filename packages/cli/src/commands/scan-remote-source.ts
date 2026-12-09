@@ -1,6 +1,6 @@
 import type { KnownItem, PolicyEntry, PrePassLeads, SteeringFile } from "@0/engine/shared";
 import { z } from "zod";
-import type { ConsoleClient } from "../console-client.js";
+import { ConsoleRequestError, type ConsoleClient } from "../console-client.js";
 import { ATTACHED_BATCH_CAP_CAPABILITY, ENGINE_RULES_CAPABILITY, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY } from "../remote-batch-plan.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { SOURCE_KNOWN_CAPABILITY, boundedKnownHints, knownIn } from "../scan-known.js";
@@ -220,8 +220,11 @@ export async function tryAttachedSourceReview(
   const matchesSelection = !selection || (state?.head === selection.head && state.files === selection.paths.length
     && (state.base === undefined ? !selection.committedDiff : state.base === selection.base)
     && (state.pathsDigest === undefined ? !selection.committedDiff : state.pathsDigest === sourceReviewPathsDigest(selection.paths)));
-  const report = matchesSelection && state?.state === "complete" && state.reportId
-    ? await ctx.deps.loadReport(client, state.reportId, AbortSignal.timeout(5_000)).catch(() => undefined) : undefined;
+  const reportId = matchesSelection && state?.state === "complete" ? state.reportId : undefined;
+  const report = reportId ? await ctx.deps.loadReport(client, reportId, AbortSignal.timeout(5_000)).catch(error => {
+    if (error instanceof ConsoleRequestError && error.status < 500 && error.status !== 408 && error.status !== 429) return undefined;
+    return ctx.deps.loadReport(client, reportId, AbortSignal.timeout(2000)).catch(() => undefined);
+  }) : undefined;
   const timedOut = Boolean(state?.timedOut || report?.scanStatus === "timed_out" || (cancelled && !operatorInterrupted));
   const interrupted = operatorInterrupted || (state?.cancelled === true && !timedOut);
   const budgetExhausted = state?.budgetExhausted === true || report?.scanStatus === "budget_exhausted";

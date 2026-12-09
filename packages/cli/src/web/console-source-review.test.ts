@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { createNativeApiRuntime } from "@0/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageLedger, LedgerCoordinator, attachedPinnedSourceScanId } from "@0/engine/storage";
+import { ConsoleRequestError } from "../console-client.js";
 import { tryAttachedSourceReview } from "../commands/scan-remote-source.js";
 import { readPinnedRepoContext } from "../scan-pinned-context.js";
 import * as prepass from "../prepass.js";
@@ -515,7 +516,7 @@ describe("durable server-owned bounded source review", () => {
     });
   });
 
-  it.each(["start only", "status responses", "cancel response"])("returns the retained report after a connection loss (%s)", async mode => {
+  it.each(["start only", "status responses", "cancel response", "report export", "denied export"])("returns the retained report after a connection loss (%s)", async mode => {
     const { managed, head, fetch } = fixture();
     const host = jobHost();
     fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
@@ -532,6 +533,13 @@ describe("durable server-owned bounded source review", () => {
       if (!path.endsWith("/status")) throw new Error("Unexpected request");
       return { sourceReview: consoleSourceReviewStatus(host, managed, body) };
     });
+    const loadReport = vi.fn(async (_client: unknown, id: string) => {
+      const report = retainedScanSnapshot(id, host.options.dbPath);
+      if (!report) throw new Error("Report missing");
+      return report;
+    });
+    if (mode === "report export") loadReport.mockRejectedValueOnce(new Error("Fixture dropped the report export"));
+    if (mode === "denied export") loadReport.mockRejectedValueOnce(new ConsoleRequestError("Fixture denied report export", 403));
     const result = await tryAttachedSourceReview({
       request, supportsCapability: async id => ["source-review-v1", "source-review-recovery-v1"].includes(id), dispose() {},
     }, managed.id, {
@@ -541,21 +549,22 @@ describe("durable server-owned bounded source review", () => {
           await managed.turn;
           if (mode === "cancel response") cancellation.abort();
         },
-        loadReport: async (_client, id) => {
-          const report = retainedScanSnapshot(id, host.options.dbPath);
-          if (!report) throw new Error("Report missing");
-          return report;
-        },
+        loadReport,
       },
       // This covers local Git and database work as well as the mocked provider call.
       deadline: Date.now() + 60_000,
     }, 1, { signal: cancellation.signal });
-    expect(result).toMatchObject({ stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } },
-      interrupted: mode === "cancel response", done: { failed: false, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } } });
+    expect(result).toMatchObject({
+      ...(mode === "denied export" ? {} : { stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } } }),
+      interrupted: mode === "cancel response", done: { failed: mode === "denied export",
+        usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } },
+    });
+    if (mode === "denied export") expect(result?.stored.sourceReview).toBeUndefined();
     const traffic = request.mock.calls.map(([method, path]) => `${method} ${path.split("/").at(-1)}`);
-    expect(traffic).toEqual(mode === "start only" ? ["POST start", "POST status"]
+    expect(traffic).toEqual(mode === "start only" || mode.endsWith("export") ? ["POST start", "POST status"]
       : mode === "cancel response" ? ["POST start", "POST cancel", "GET status"]
       : ["POST start", "POST status", "POST status", "GET status"]);
+    expect(loadReport).toHaveBeenCalledTimes(mode === "report export" ? 2 : 1);
     expect(fetch).toHaveBeenCalledOnce();
   });
 
