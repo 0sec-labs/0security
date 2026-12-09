@@ -2272,6 +2272,7 @@ it.each([
   try {
     const outcome = await session.send("Load the approved web server configuration review.");
     expect(outcome.toolCalls.map(entry => entry.result.success)).toEqual([false, true]);
+    expect(runtime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toHaveLength(1);
     expect(outcome.toolCalls[0]?.result.error).toContain("skill allow-list");
     const checkpoint = session.exportCheckpoint();
     expect(checkpoint.sessionData.loadedSkills).toEqual(["web-server-config"]);
@@ -2291,7 +2292,7 @@ it.each([
       expect(scheduler).toHaveBeenCalledTimes(scoped ? 2 : 0);
       expect(dispatch).toHaveBeenCalledTimes(scoped ? 0 : 3);
       expect(resumed.exportCheckpoint().sessionData.loadedSkills).toEqual(["web-server-config"]);
-      expect(resumedRuntime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toHaveLength(scoped ? 1 : 0);
+      expect(resumedRuntime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toHaveLength(1);
     } finally { await resumed.cleanup(); }
   } finally { scheduler.mockRestore(); dispatch.mockRestore(); await session.cleanup(); }
 });
@@ -4354,4 +4355,26 @@ it("uses native tools without a shell bridge in a restored defensive console", a
         .toMatchObject({ description: expect.not.stringContaining("0 finding add") });
     } finally { await restored.cleanup(); }
   } finally { attach.mockRestore(); await session.cleanup(); }
+});
+
+it("rejects an advertised core skill when the host withdraws its scope before dispatch", async () => {
+  const skill = "web-server-config";
+  let allowedSkillIds: string[] | undefined = [skill];
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", name: "load_skill", id: "skill", input: { skill_id: skill } }],
+      stopReason: "tool_use", durationMs: 1 },
+    endTurn("Continued without loading the skill."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "review", refineObjective: false,
+    skillDiscoveryOptions: () => ({ homeDir: null, allowedSkillIds }) });
+  try {
+    const result = await session.send("Load the approved skill.", {
+      onToolStart: () => { allowedSkillIds = undefined; },
+    });
+    expect(result.stopReason).toBe("end_turn");
+    expect(runtime.calls[0]?.tools.some(tool => tool.name === "load_skill")).toBe(true);
+    expect(runtime.calls[1]?.tools.some(tool => tool.name === "load_skill")).toBe(false);
+    expect(result.toolCalls[0]?.result).toMatchObject({ success: false, error: "The scoped skill allow-list is unavailable." });
+    expect(session.exportCheckpoint().sessionData.loadedSkills).not.toContain(skill);
+  } finally { await session.cleanup(); }
 });

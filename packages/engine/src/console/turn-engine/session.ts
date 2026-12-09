@@ -494,7 +494,7 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
     const requestTools = () => {
       const tools = toolCatalog.nativeTools;
       const coreSkill = toolCatalog.coreSkill;
-      const scopedSkill = defensiveReview && workflowLimitsTurnTools && coreSkill && isScopedReviewTool(coreSkill.name, config)
+      const scopedSkill = defensiveReview && coreSkill && isScopedReviewTool(coreSkill.name, config)
         && !tools.some(tool => tool.name === coreSkill.name) ? [toNativeToolDef(coreSkill)] : [];
       const title = titleMetadataEnabled() && !conversationTitle ? [titleTool] : [];
       return filterWorkflowAgentTools([...tools, ...scopedSkill, ...title]);
@@ -1183,7 +1183,9 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
             ?? (!deferred && config.workflowAuthoring && config.workflowLifecycle && isPiWorkflowReadTool(call.name)
               ? getWorkflowDraftLifecycleAlias(call.name) : undefined)
           : undefined);
-        if (piDefinition) {
+        if (canUsePiReviewTools && coreSkill && advertisedTool && !isScopedReviewTool(call.name, config)) {
+          toolResult = { success: false, output: null, error: "The scoped skill allow-list is unavailable." };
+        } else if (piDefinition) {
           toolResult = await runDefensiveTool(() => dispatchPiReviewTool(block, piDefinition, dispatch, signal, metadataLoad !== undefined));
         } else if (canUsePiReviewTools && !advertisedTool && !coreSkill) {
           toolResult = { success: false, output: null, error: `Tool "${call.name}" is unavailable in this round.` };
