@@ -1637,9 +1637,10 @@ describe("toolFailureText", () => {
   });
 });
 
-it("records findings through the Pi worker loop with host evidence validation", async () => {
+it.each([false, true])("records validated findings through Pi (broader catalog=%s)", async broaderCatalog => {
   const { findingsToolDefinitions } = await import("./tools/findings.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const { systemToolDefinitions } = await import("./tools/system.js");
   const { osecDB } = await import("../storage/index.js");
   const folder = mkdtempSync(join(tmpdir(), "pi-native-finding-"));
   const db = new osecDB(join(folder, "review.db"));
@@ -1661,7 +1662,7 @@ it("records findings through the Pi worker loop with host evidence validation", 
     db.createScan({ target, depth: "default", format: "json" }, scanId);
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the fixture.", target, workspaceRoot: folder,
-        scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!] },
+        scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!, ...(broaderCatalog ? [systemToolDefinitions.bash!] : [])] },
       runtime, db, onFindingSaved,
     });
     expect(hostLoop).toHaveBeenCalledOnce();

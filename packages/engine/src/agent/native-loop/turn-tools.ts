@@ -210,7 +210,7 @@ export function createTurnTools(host: TurnToolsHost) {
 
     const piTools = offeredTools.filter(tool => isPiDefensiveWorkerTool(tool.name));
     const defensiveRound = defensiveReview && toolUseBlocks.length > 0
-      && (piTools.length === offeredTools.length || toolUseBlocks.every(block => piCodeIndexReadSchemas.has(block.name)));
+      && (piTools.length === offeredTools.length || toolUseBlocks.every(block => isPiDefensiveWorkerTool(block.name)));
     const invalidIds = toolUseBlocks.some(block => !block.id) || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length;
     const ordinary = async () => {
       if (defensiveRound && invalidIds) {
