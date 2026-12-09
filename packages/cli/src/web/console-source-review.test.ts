@@ -425,6 +425,52 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(["canonical", "cancelled", "custom host", "unqualified model"] as const)("admits bounded OpenAI Chat Completions only for the qualified route (%s)", async mode => {
+    const model = mode === "unqualified model" ? "gpt-4o" : "gpt-4o-mini";
+    const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model, timeout: 5000,
+      env: { OPENAI_API_KEY: "fixture-openai-key", OPENAI_BASE_URL: mode === "custom host" ? "https://fixture.example/v1" : "https://api.openai.com/v1",
+        OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } });
+    const { managed, request, fetch } = fixture({ runtime });
+    const result = preflightConsoleSourceReview(managed, request);
+    const qualified = mode === "canonical" || mode === "cancelled";
+    if (qualified) await expect(result).resolves.toMatchObject({ model, maximumCostUsd: expect.any(Number) });
+    else await expect(result).rejects.toMatchObject({ statusCode: 409 });
+    expect(fetch).not.toHaveBeenCalled();
+    if (!qualified) return;
+    const host = jobHost();
+    if (mode === "cancelled") {
+      const stream = new ReadableStream<Uint8Array>({});
+      fetch.mockResolvedValueOnce(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
+      expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+      await vi.waitFor(() => expect(stream.locked).toBe(true));
+      expect(consoleSourceReviewStatus(host, managed, { version: 1 }, true)).toMatchObject({ cancelled: true });
+      await managed.turn;
+      expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "unresolved", cancelled: true });
+      expect(fetch).toHaveBeenCalledOnce();
+      return;
+    }
+
+    const header = { id: "chatcmpl-fixture", object: "chat.completion.chunk", created: 1700000000, model };
+    const events = [
+      { ...header, choices: [{ index: 0, delta: { role: "assistant", content: '{"reviewed":["review.ts"],"findings":[]}' }, finish_reason: null }] },
+      { ...header, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+      { ...header, choices: [], usage: { prompt_tokens: 31, completion_tokens: 18, total_tokens: 49 } },
+    ];
+    fetch.mockResolvedValueOnce(new Response(events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    }));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    const receipt = consoleSourceReviewStatus(host, managed, { version: 1 });
+    expect(receipt).toMatchObject({ state: "complete", opened: 1, usage: { inputTokens: 31, outputTokens: 18 } });
+    expect(await startConsoleSourceReview(host, managed, request)).toEqual(receipt);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("https://api.openai.com/v1/chat/completions");
+    const body = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+    expect(body).toMatchObject({ max_completion_tokens: 4096, stream_options: { include_usage: true } });
+    expect(body).not.toHaveProperty("max_tokens");
+  });
+
   it("rejects caller overrides, Git drift, unsafe paths, an incompatible route, or insufficient budget", async () => {
     const { managed, request, fetch, workspacePath } = fixture();
     await expect(preflightConsoleSourceReview(managed, { ...request, workspacePath })).rejects.toMatchObject({ statusCode: 400 });
@@ -1544,4 +1590,25 @@ it.skipIf(process.env.ZERO_TEST_LIVE_SIGNED_PI !== "1")("compares live GPT-6 Lun
   const signature = JSON.parse(attachedPolicyEnvelope).signature;
   for (const [, requestInit] of network.mock.calls) expect(String(requestInit?.body)).not.toContain(signature);
   process.stdout.write(JSON.stringify({ model: "gpt-6-luna", signed, forwarded, baseline, replayDispatches: 0 }) + "\n");
+});
+
+it.skipIf(process.env.ZERO_TEST_LIVE_OPENAI_CHAT_PI !== "1")("qualifies live bounded OpenAI Chat Completions", async () => {
+  const key = process.env.OPENAI_API_KEY;
+  expect(key).toBeTruthy();
+  const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-4o-mini", timeout: 20_000,
+    env: { OPENAI_API_KEY: key, OPENAI_BASE_URL: "https://api.openai.com/v1", OPENAI_WIRE_API: "chat_completions", ZERO_LLM_FALLBACK: "" } });
+  const { managed, request, fetch } = fixture({ runtime, costCeilingUsd: 0.1 });
+  const host = jobHost();
+  fetch.mockRestore();
+  const network = vi.spyOn(globalThis, "fetch");
+  expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+  await managed.turn;
+  const receipt = consoleSourceReviewStatus(host, managed, { version: 1 });
+  expect(receipt).toMatchObject({ state: "complete", opened: 1, head: request.head });
+  expect(await startConsoleSourceReview(host, managed, request)).toEqual(receipt);
+  expect(network).toHaveBeenCalledOnce();
+  expect(String(network.mock.calls[0]?.[0])).toBe("https://api.openai.com/v1/chat/completions");
+  const body = JSON.parse(String(network.mock.calls[0]?.[1]?.body));
+  expect(body).toMatchObject({ max_completion_tokens: 4096, stream_options: { include_usage: true } });
+  if (receipt.state === "complete") process.stdout.write(JSON.stringify({ model: "gpt-4o-mini", usage: receipt.usage, replayDispatches: 0 }) + "\n");
 });

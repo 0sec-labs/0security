@@ -916,6 +916,17 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         };
       }
 
+      if (this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" && model.api === "openai-completions"
+        && this.route?.zeroProvider === "openai" && /^https:\/\/api\.openai\.com\/v1\/?$/.test(rawBase)) {
+        const adapt = options.onPayload;
+        options.onPayload = async (body, selected) => {
+          const payload = (await adapt?.(body, selected)) ?? body;
+          if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid bounded Chat Completions request.");
+          const { max_tokens: _legacyCap, ...fields } = payload as Record<string, unknown>;
+          return { ...fields, max_completion_tokens: maxTokens, stream_options: { include_usage: true } };
+        };
+      }
+
       const maxAttempts = this.route?.auth?.kind === "grant" || this.env["ZERO_REQUIRE_RETRY_SAFE_RECEIPT"] === "1" ? 1 : llmStreamMaxAttempts();
       let final: AssistantMessage | undefined;
       let retriedTimes = 0;

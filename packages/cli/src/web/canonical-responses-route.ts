@@ -18,3 +18,11 @@ export function isQualifiedAzureChatRoute(route: {
     && route.model.toLowerCase() === "deepseek-v4-pro" && isCanonicalAzureV1(route.baseUrl)
     && !!route.apiKey && route.apiKey !== "entra-id" && route.env.AZURE_OPENAI_AUTH?.trim().toLowerCase() !== "entra";
 }
+
+/** The direct OpenAI Chat Completions model qualified for bounded source inference. */
+export function isQualifiedOpenAiChatRoute(route: {
+  provider: string; wireApi: string | undefined; baseUrl: string; model: string; apiKey: string;
+}): boolean {
+  return route.provider === "openai" && route.wireApi === "chat_completions"
+    && route.model === "gpt-4o-mini" && route.baseUrl.replace(/\/$/, "") === "https://api.openai.com/v1" && !!route.apiKey;
+}
