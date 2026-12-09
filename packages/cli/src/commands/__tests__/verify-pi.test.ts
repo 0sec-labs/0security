@@ -98,12 +98,12 @@ it.each([
   { path: "infra/service.yaml", source: "apiVersion: v1\nkind: Service\nmetadata: {name: fixture}\n", admitted: true },
   { path: ".github/workflows/check.yml", source: "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n", admitted: true },
   { path: "infra/pod.yaml", source: "apiVersion: v1\nkind: Pod\nmetadata: {name: fixture}\n", admitted: true, incomplete: true },
-  { path: "docker/Dockerfile.worker", source: "FROM scratch\nUSER 1000\n", admitted: true, incomplete: true },
-  { path: "nginx.conf", source: "server { autoindex off; }\n", admitted: true, incomplete: true },
-  { path: "Caddyfile", source: ":8080 { respond ready }\n", admitted: true, incomplete: true },
-  { path: "modules/pom.xml", source: "<project/>\n", admitted: true, incomplete: true },
-  { path: "build.gradle", source: "version = 1\n", admitted: true, incomplete: true },
-  { path: "gradle/libs.versions.toml", source: "[versions]\nfixture = '1'\n", admitted: true, incomplete: true },
+  { path: "docker/Dockerfile.worker", source: "FROM scratch\nUSER 1000\n", admitted: true },
+  { path: "nginx.conf", source: "server { autoindex off; }\n", admitted: true },
+  { path: "Caddyfile", source: ":8080 { respond ready }\n", admitted: true },
+  { path: "modules/pom.xml", source: "<project/>\n", admitted: true },
+  { path: "build.gradle", source: "version = 1\n", admitted: true },
+  { path: "gradle/libs.versions.toml", source: "[versions]\nfixture = '1'\n", admitted: true },
   { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
 ])("checks committed configuration and snapshot scope ($path)", async ({ path, source, admitted, incomplete }) => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));
@@ -114,6 +114,7 @@ it.each([
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), source);
     writeFileSync(join(root, "settings.ts"), "export const fixture = true;\n");
+    if (path === "docker/Dockerfile.worker") writeFileSync(join(root, "Caddyfile"), ":8080 { respond ready }\n");
     if (incomplete && path.endsWith(".yaml")) writeFileSync(join(root, "settings.yaml"), "retentionDays: 20\n");
     git("add", ".");
     git("commit", "-qm", "Configuration");
@@ -121,6 +122,7 @@ it.each([
       const prompt = messages[0]?.content[0]?.text ?? "";
       const snapshot = JSON.parse(prompt.split("Pinned numbered source (JSON data):\n")[1]!);
       expect(snapshot).toContainEqual({ path, source: source.trimEnd().split("\n").map((line, i) => `${i + 1}: ${line}`).join("\n") });
+      if (path === "docker/Dockerfile.worker") expect(snapshot).toContainEqual(expect.objectContaining({ path: "Caddyfile" }));
       if (incomplete) expect(snapshot).not.toContainEqual(expect.objectContaining({ path: "settings.ts" }));
       else expect(snapshot).toContainEqual(expect.objectContaining({ path: "settings.ts" }));
       expect(tools).toEqual([]);
