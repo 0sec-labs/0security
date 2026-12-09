@@ -797,12 +797,12 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])("handles oversized worktree groups (splittable=%s)", async splittable => {
+  it.each([true, false])("splits oversized worktree groups and resumes (entry points=%s)", async entryPoints => {
     const { dir, head, dbPath } = committed(2);
     const largeComment = "// " + "x".repeat(36_000) + "\n";
     for (const file of ["route-0.js", "route-1.js"]) {
       const path = join(dir, file);
-      writeFileSync(path, (splittable ? readFileSync(path, "utf8") : "export const value = 1;\n") + largeComment);
+      writeFileSync(path, (entryPoints ? readFileSync(path, "utf8") : "export const value = 1;\n") + largeComment);
     }
     const f = fakes(finishedSnapshot(), []);
     f.deps.changedFiles = async () => new Set(["route-0.js", "route-1.js"]);
@@ -820,19 +820,17 @@ describe("bounded committed-source scan", () => {
     });
     const config = { dbPath, batches: "on", batchSize: "8", prepass: "off", retries: "0", coverageRounds: "0" };
     await runScan(dir, options(config), f.deps);
-    if (splittable) {
-      const report = JSON.parse(String(f.out[0]));
-      expect(report.coverage.batches).toEqual({ total: 3, reviewed: 2, pending: 1 });
-      expect(batches).toEqual(expect.arrayContaining([["route-0.js"], ["route-1.js"], ["app.js"]]));
-      interruptCoverage = false;
-      batches.length = 0;
-      await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
-      expect(batches).toEqual([["route-1.js"]]);
-      expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", coverage: { batches: { reviewed: 3 } } });
-    } else {
-      expect(f.err).toContainEqual(expect.stringContaining("A worktree review unit exceeds the Pi request limits"));
-      expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
-    }
+    const report = JSON.parse(String(f.out[0]));
+    const total = entryPoints ? 3 : 2;
+    expect(report.coverage.batches).toEqual({ total, reviewed: total - 1, pending: 1 });
+    expect(batches).toEqual(expect.arrayContaining(entryPoints
+      ? [["route-0.js"], ["route-1.js"], ["app.js"]]
+      : [["app.js", "route-0.js"], ["route-1.js"]]));
+    interruptCoverage = false;
+    batches.length = 0;
+    await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+    expect(batches).toEqual([["route-1.js"]]);
+    expect(JSON.parse(String(f.out[1]))).toMatchObject({ status: "complete", coverage: { batches: { reviewed: total } } });
     expect(f.client.request).not.toHaveBeenCalled();
   });
 

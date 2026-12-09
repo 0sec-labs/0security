@@ -5,6 +5,7 @@
 import { buildInventory, inventorySummaryText, javaModuleResolver, planBatches, type Batch, type Inventory, type InventoryUnit } from "@0/engine";
 import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
 import { coverageSentence, LedgerCoordinator, summarizeCoverage, type CoverageLedger, type LedgerScan, type LedgerUnit, type RescanLink, type UnitResult } from "@0/engine/storage";
+import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { codeownersResolver } from "./commands/fix-codeowners.js";
 import { UsageError } from "./commands/output.js";
@@ -111,22 +112,46 @@ function worktreeBatchFits(source: PinnedScanSource): (units: readonly Inventory
   };
 }
 
+function partitionWorktreeItems<T>(items: readonly T[], fits: (items: readonly T[]) => boolean): T[][] {
+  const partitions: T[][] = [];
+  let group: T[] = [];
+  for (const item of items) {
+    if (!fits([...group, item])) {
+      if (!fits([item])) throw new UsageError("A worktree review unit exceeds the Pi request limits. Use a narrower --only-files selection.");
+      partitions.push(group);
+      group = [];
+    }
+    group.push(item);
+  }
+  if (group.length) partitions.push(group);
+  return partitions;
+}
+
+/** Keep entry points intact and partition oversized ordinary-file groups before assigning owners or modules. */
+function fitWorktreeInventory(inventory: Inventory, source: PinnedScanSource): Inventory {
+  const fits = worktreeBatchFits(source);
+  const units = inventory.units.flatMap(unit => {
+    if (unit.kind !== "other" || !unit.files?.length || fits([unit])) return [unit];
+    return partitionWorktreeItems(unit.files, files => fits([{ ...unit, files: [...files] }])).map((files, index) => ({
+      ...unit, files,
+      id: createHash("sha256").update(JSON.stringify([unit.id, files])).digest("hex").slice(0, 16),
+      name: `${files.length} file${files.length === 1 ? "" : "s"} (snapshot part ${index + 1})`,
+    }));
+  });
+  const otherUnits = units.length - inventory.summary.entryPoints;
+  return { units, summary: { ...inventory.summary, otherUnits,
+    byKind: { ...inventory.summary.byKind, ...(otherUnits ? { other: otherUnits } : {}) } } };
+}
+
 /** Split at review-unit boundaries while retaining the plan's priority, module and owner ordering. */
 function splitWorktreeBatches(batches: Batch[], source: PinnedScanSource | undefined): Batch[] {
   if (!source) return batches;
   const fits = worktreeBatchFits(source);
   const result: Batch[] = [];
   for (const batch of batches) {
-    let units: InventoryUnit[] = [];
-    for (const unit of batch.units) {
-      if (!fits([...units, unit])) {
-        if (!fits([unit])) throw new UsageError("A worktree review unit exceeds the Pi request limits. Use a narrower --only-files selection.");
-        result.push({ ...batch, index: result.length, units });
-        units = [];
-      }
-      units.push(unit);
+    for (const units of partitionWorktreeItems(batch.units, fits)) {
+      result.push({ ...batch, index: result.length, units });
     }
-    result.push({ ...batch, index: result.length, units });
   }
   return result;
 }
@@ -139,14 +164,15 @@ export async function planBatchedScan(input: PlanInput): Promise<BatchedSetup | 
   const resuming = input.resume !== undefined;
   if (input.rescan !== undefined) return planRescan(input, ownersOf);
   if (!resuming && (input.mode === "off" || (input.mode === "auto" && (input.passes > 1 || input.singleThread)))) return undefined;
-  const inventory = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
+  const discovered = buildInventory(input.folder, inventoryOptions(input.scope, input.matchers));
   if (input.pinnedSource && input.pinnedManifestPaths) {
-    const planned = new Set(inventory.units.flatMap(unit => unit.files ?? [unit.path]));
+    const planned = new Set(discovered.units.flatMap(unit => unit.files ?? [unit.path]));
     const expected = input.scope ?? input.pinnedManifestPaths;
     if (planned.size !== expected.length || expected.some(path => !planned.has(path) || !input.pinnedManifestPaths!.includes(path))) {
       throw new UsageError("The selected batches do not match the pinned source snapshot.");
     }
   }
+  const inventory = input.worktreeSource ? fitWorktreeInventory(discovered, input.worktreeSource) : discovered;
   const summaryText = inventorySummaryText(inventory.summary);
   const head = await input.gitHead(input.folder);
 
