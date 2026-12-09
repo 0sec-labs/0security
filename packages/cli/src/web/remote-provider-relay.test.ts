@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createConsoleSession } from "@0/engine";
+import { createConsoleSession, createWorkbenchProviderBroker } from "@0/engine";
 import { osecDB } from "@0/engine/storage";
 import { RemoteProviderRelayBroker } from "./remote-provider-relay.js";
+import { supportsBoundedPiOutputCap } from "../commands/bounded-pi-text.js";
 import { loadSession } from "../state/session-store.js";
 import { ConsoleGateway } from "./console-gateway.js";
 const brokers: RemoteProviderRelayBroker[] = [];
@@ -72,6 +73,42 @@ describe("remote execution / local provider relay", () => {
     await expect(runtime.forkForSubagent(1000, { model: "not-granted" })).rejects.toThrow();
     expect(() => runtime.reconfigure({ provider: "anthropic" })).toThrow(/grant/);
   });
+  it("settles bounded Azure Chat JSON through the credential-owning broker", async () => {
+    const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" });
+    brokers.push(broker);
+    const model = "DeepSeek-V4-Pro";
+    const approval = { epoch: "epoch-1", provider: "azure", wireApi: "chat_completions", model, models: [model] } as const;
+    expect(() => broker.create({ ...approval, models: [model, "other"] })).toThrow(/qualified Azure/);
+    const grant = broker.create(approval);
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({
+      id: "chat-1", model, choices: [{ index: 0, message: { role: "assistant", content: "Retention summary" }, finish_reason: "length" }],
+      usage: { prompt_tokens: 19, completion_tokens: 24 },
+    }));
+    const host = createWorkbenchProviderBroker({
+      provider: "azure", models: [model], wireApi: "chat_completions", azureChatJson: true,
+      baseUrl: "https://fixture.openai.azure.com/openai/v1", resolveCredentials: async () => ({ accessToken: "fixture-key" }), fetchImpl,
+    });
+    try {
+      const sessionId = "azure-review";
+      const runtime = broker.boundedRuntime(grant.id, sessionId, broker.runtime(grant.id, sessionId), 24);
+      expect(supportsBoundedPiOutputCap("azure", runtime.resolvedWireApi(), runtime)).toBe(true);
+      const result = runtime.executeNative("", [{ role: "user", content: [{ type: "text", text: "Summarize retention." }] }], []);
+      let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+      await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
+      expect(JSON.parse(request!.body)).toMatchObject({ model, max_tokens: 24, messages: expect.any(Array) });
+      expect(request!.body).not.toContain("fixture-key");
+      const response = await host.request({ provider: "azure", model, body: request!.body });
+      expect(fetchImpl).toHaveBeenCalledExactlyOnceWith("https://fixture.openai.azure.com/openai/v1/chat/completions",
+        expect.objectContaining({ headers: expect.objectContaining({ "api-key": "fixture-key", Accept: "application/json" }) }));
+      broker.events(grant.id, request!.requestId, { epoch: "epoch-1", sessionId, events: [
+        { kind: "headers", status: response.status, contentType: response.headers.get("content-type") },
+        { kind: "chunk", data: Buffer.from(await response.arrayBuffer()).toString("base64") },
+        { kind: "end" },
+      ] });
+      expect(await result).toMatchObject({ stopReason: "max_tokens", usage: { inputTokens: 19, outputTokens: 24 } });
+    } finally { host.close(); }
+  });
+
   it("keeps operator cancellation terminal through the model runtime", async () => {
     const { broker, grant } = fixture(); const abort = new AbortController();
     const runtime = broker.runtime(grant.id, "session-1");

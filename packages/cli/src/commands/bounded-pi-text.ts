@@ -28,10 +28,12 @@ const uncappedSubscription = (provider: string | undefined) => provider === "cha
 /** Only these tested wire combinations are eligible for metered bounded requests. */
 export function supportsBoundedPiOutputCap(
   provider: string | undefined, wire: string | undefined,
-  runtime?: Pick<ReturnType<typeof createNativeApiRuntime>, "exportPrivateWorkerBinding">,
+  runtime?: Pick<ReturnType<typeof createNativeApiRuntime>, "exportPrivateWorkerBinding">
+    & Partial<Pick<ReturnType<typeof createNativeApiRuntime>, "hasBoundedProviderTransport" | "resolvedModel">>,
 ): boolean {
   if (provider === "azure" && wire !== "responses") {
     if (wire !== "chat_completions") return false;
+    if (runtime?.hasBoundedProviderTransport?.() && runtime.resolvedModel?.()?.toLowerCase() === "deepseek-v4-pro") return true;
     try {
       const binding = runtime?.exportPrivateWorkerBinding();
       return !!binding && binding.wireApi === wire && isQualifiedAzureChatRoute(binding);

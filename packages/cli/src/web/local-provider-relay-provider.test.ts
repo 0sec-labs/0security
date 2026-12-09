@@ -52,3 +52,25 @@ it.each([
   expect(fixture.createBroker).toHaveBeenCalledOnce();
   expect(fixture.credentials).not.toHaveBeenCalled();
 });
+
+it("grants the qualified Azure Chat wire for one key-authenticated deployment", async () => {
+  const captured = await fixture.createRuntime();
+  const model = "DeepSeek-V4-Pro";
+  const route = { baseUrl: "https://fixture.services.ai.azure.com/openai/v1", wireApi: "chat_completions" };
+  const binding = { ...route, provider: "azure", model, apiKey: "local-private-token", env: {} };
+  captured.runtime.resolvedProvider = () => "azure";
+  captured.runtime.resolvedModel = () => model;
+  captured.runtime.modelSelection = () => ({ agentModels: {} });
+  captured.runtime.workbenchBrokerRoute = () => route;
+  captured.runtime.exportPrivateWorkerBinding = () => binding;
+  captured.info.model = model;
+  const selection = { providerId: "azure", model };
+  const relay = await createLocalRelayProvider(selection);
+  expect(relay).toMatchObject({ wireApi: "chat_completions", grant: { provider: "azure", models: [model] } });
+  expect(fixture.createBroker).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...route, azureChatJson: true }));
+  expect(JSON.stringify(relay)).not.toContain(binding.apiKey);
+  await expect(createLocalRelayProvider(selection, undefined, "other")).rejects.toThrow(/qualified Azure/);
+  binding.apiKey = "entra-id";
+  await expect(createLocalRelayProvider(selection)).rejects.toThrow(/qualified Azure/);
+  expect(fixture.createBroker).toHaveBeenCalledOnce();
+});

@@ -18,6 +18,7 @@ import { createPreferredConsoleRuntime, saveAppliedAccessProgram, saveAppliedMod
 import { bedrockPriceLabel, buildFullModelCatalog } from "../state/model-catalog.js";
 import { discoverConnectionModels } from "../state/available-models.js";
 import { bedrockCredentialSources, classifyBedrockFailure } from "../state/bedrock-connection.js";
+import { isQualifiedAzureChatRoute } from "./canonical-responses-route.js";
 import { supportsLocalRelayRoute } from "./local-provider-relay.js";
 import { ConnectionHealthMonitor, HEALTH_TIMEOUT_MS, connectionFingerprint, probeProviderKey, type ConnectionHealth, type HealthState } from "./connection-health.js";
 
@@ -605,7 +606,8 @@ export class WebOperatorServices {
       if (row.provider !== "openai" && row.provider !== "azure") return row;
       try {
         const runtime = connectionProbeRuntime(row.provider, env, row.id);
-        if (runtime.getConfigurationDiagnostics().valid && supportsLocalRelayRoute(row.provider, runtime.workbenchBrokerRoute())) {
+        if (runtime.getConfigurationDiagnostics().valid && (supportsLocalRelayRoute(row.provider, runtime.workbenchBrokerRoute())
+          || (row.provider === "azure" && isQualifiedAzureChatRoute(runtime.exportPrivateWorkerBinding())))) {
           return { ...row, localRelayEligible: true };
         }
       } catch { /* Invalid and unsupported routes remain available only for direct model selection. */ }

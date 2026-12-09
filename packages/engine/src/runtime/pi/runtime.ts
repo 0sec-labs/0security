@@ -401,6 +401,13 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
   }
   resolvedWireApi() { return this.route ? wireOfRoute(this.route) : undefined; }
 
+  /** A bounded host grant keeps provider credentials outside this runtime. */
+  hasBoundedProviderTransport(): boolean {
+    const transport = this.config.providerTransport;
+    return this.route?.auth?.kind === "grant" && this.route.auth.transport === transport
+      && transport?.boundedOutputTokens !== undefined && transport.boundedOutputTokens === this.outputTokenLimit;
+  }
+
   workbenchBrokerRoute(): { baseUrl: string; wireApi: "responses" | "chat_completions" | "anthropic_messages" | "google_generate_content" } {
     const route = this.route;
     if (route?.auth?.kind === "grant" && route.auth.proxy) throw new Error("Host workbench credential broker requires a captured provider credential");

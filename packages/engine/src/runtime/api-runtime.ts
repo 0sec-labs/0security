@@ -83,6 +83,7 @@ export class ApiRuntime implements Runtime, NativeRuntime {
   getConfigurationDiagnostics(): ApiRuntimeDiagnostics { return this.#impl.getConfigurationDiagnostics(); }
   workbenchCredentialResolver(): (signal?: AbortSignal) => Promise<{ accessToken: string; accountId?: string }> { return this.#impl.workbenchCredentialResolver(); }
   resolvedWireApi() { return this.#impl.resolvedWireApi(); }
+  hasBoundedProviderTransport() { return this.#impl.hasBoundedProviderTransport(); }
   workbenchBrokerRoute(): { baseUrl: string; wireApi: import("./providers/provider-config.js").WireApi } { return this.#impl.workbenchBrokerRoute(); }
   useGrantedProviderTransport(transport: NonNullable<RuntimeConfig["providerTransport"]>, selection: { model?: string; agentModels?: Record<string, string>; singleModel?: boolean; autoRoute?: boolean } = {}): void {
     // The selection is validated against the grant before changing the live runtime.
