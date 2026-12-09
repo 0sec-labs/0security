@@ -1,3 +1,4 @@
+import { applyEngineSourcePolicy } from "./console-source-central-policy.js";
 import { createHash } from "node:crypto";
 import { osecDB } from "@0/engine/storage";
 import { realpathSync } from "node:fs";
@@ -34,7 +35,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || costCeilingUsd > (options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Pinned verification requires an authorized workspace and model budget.", 403);
   }
-  assertRemoteReviewPolicy(workspacePath, options);
+  assertRemoteReviewPolicy(workspacePath, options, true);
   const current = () => managed.status === "ready" && managed.runtime === runtime
     && runtime.connectionIdentity() === identity && runtime.reasoningConfiguration()?.effort === reasoning
     && managed.workspacePath === workspacePath && managed.execution.workspacePath === workspacePath
@@ -49,6 +50,10 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
     throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options, PI_VERIFICATION_OUTPUT_LIMIT);
+  const { budget, timeoutMs } = await applyEngineSourcePolicy({
+    workspacePath, runtime: bounded, skill: "verify", budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
+  });
+  if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned verification.", 409);
   const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();
@@ -71,7 +76,7 @@ export async function verifyConsoleSource(managed: ManagedSession, input: unknow
   try {
     const result = await verifyOnPi({
       folder: workspacePath, model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
-      findings: request.data.findings, policies: request.data.policies, budget: costCeilingUsd, timeoutMs: request.data.timeoutMs,
+      findings: request.data.findings, policies: request.data.policies, budget, timeoutMs,
       signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
     if (!result) return finish({ costUsd: 0, tokens: 0, error: "The engine could not pin all cited source files." });

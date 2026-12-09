@@ -1,3 +1,6 @@
+import { applyEngineSourcePolicy } from "./console-source-central-policy.js";
+import { mergeFixPolicy } from "../central-policy/fix-policy.js";
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { osecDB } from "@0/engine/storage";
@@ -34,7 +37,7 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || costCeilingUsd > (options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
     throw new ConsoleGatewayError("Pinned remediation requires an authorized workspace and model budget.", 403);
   }
-  assertRemoteReviewPolicy(workspacePath, options);
+  assertRemoteReviewPolicy(workspacePath, options, true);
   const current = () => managed.status === "ready" && managed.runtime === runtime
     && runtime.connectionIdentity() === identity && runtime.reasoningConfiguration()?.effort === reasoning
     && managed.workspacePath === workspacePath && managed.execution.workspacePath === workspacePath
@@ -48,6 +51,14 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
     throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
   }
   const bounded = boundedAttachedSourceRuntime(managed, runtime, options);
+  const { budget, timeoutMs, fixPolicy } = await applyEngineSourcePolicy({
+    workspacePath, runtime: bounded, command: "fix", skill: "fix", budget: costCeilingUsd, timeoutMs: request.data.timeoutMs, options,
+  });
+  if (!current() || managed.sourceReviewAbort || realpathSync.native(workspacePath) !== workspacePath) throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
+  const policy = request.data.policy as FixPolicy | undefined;
+  if (fixPolicy && !isDeepStrictEqual(policy, fixPolicy) && !isDeepStrictEqual(mergeFixPolicy(policy, fixPolicy).policy, policy)) {
+    throw new ConsoleGatewayError("The pinned remediation request must include the engine's central fix guidance.", 403);
+  }
   const id = receiptId(managed.savedId ?? managed.id);
   const db = new osecDB(options.dbPath);
   const cancellation = new AbortController();
@@ -59,12 +70,12 @@ export async function proposeConsoleSourceFix(managed: ManagedSession, input: un
   } catch (error) { db.close(); throw error; }
   managed.sourceReviewAbort = cancellation;
   try {
-    const { finding, head, payloadDigest, includeFile, policy, timeoutMs } = request.data;
+    const { finding, head, payloadDigest, includeFile } = request.data;
     const result = await proposePiFix({
-      folder: workspacePath, finding: { ...finding, fingerprint: finding.id }, includeFile, policy: policy as FixPolicy | undefined,
+      folder: workspacePath, finding: { ...finding, fingerprint: finding.id }, includeFile, policy,
       expectedHead: head, expectedPayloadDigest: payloadDigest, preview: true, git: defaultFixDeps.git,
       model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
-      budget: costCeilingUsd, timeoutMs, signal: AbortSignal.any([signal, cancellation.signal]),
+      budget, timeoutMs, signal: AbortSignal.any([signal, cancellation.signal]),
     }, () => bounded);
     const proposal = remotePiFixResult.parse(current() && !cancellation.signal.aborted ? result : {
       failed: true, timedOut: result.timedOut, budgetExhausted: result.budgetExhausted,

@@ -1,0 +1,45 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { UNTRUSTED_GIT_BASE_CONFIG, type ConsoleRuntime } from "@0/engine";
+import { enforceCentralPolicy, type Enforced } from "../central-policy/enforce.js";
+import { centralPolicyRequested } from "../central-policy/config.js";
+import { repoIdentifier } from "../scan-tiers.js";
+import { usesEnvironmentApiKey } from "../commands/bounded-pi-text.js";
+import { ConsoleGatewayError } from "./console-gateway-types.js";
+
+export async function applyEngineSourcePolicy(input: {
+  workspacePath: string; runtime: Pick<ConsoleRuntime, "resolvedModel" | "resolvedProvider" | "exportPrivateWorkerBinding">;
+  command?: "scan" | "fix"; skill: string;
+  budget: number; timeoutMs: number; options: { dbPath?: string; homeDir?: string };
+}): Promise<{ budget: number; timeoutMs: number; fixPolicy?: Enforced["fixPolicy"] }> {
+  const { workspacePath, runtime, command = "scan", skill, budget, timeoutMs, options } = input;
+  if (!centralPolicyRequested(process.env)) return { budget, timeoutMs };
+  try {
+    const model = runtime.resolvedModel();
+    const provider = runtime.resolvedProvider();
+    const enforced = await enforceCentralPolicy({
+      command, scanRoots: [workspacePath], dbPath: options.dbPath,
+      detectRepo: async () => repoIdentifier((await promisify(execFile)("git",
+        ["-C", workspacePath, ...UNTRUSTED_GIT_BASE_CONFIG, "remote", "get-url", "origin"], { timeout: 5000 })).stdout),
+      request: () => ({
+        command, model, modelTyped: true, provider, skill,
+        providerKeyInEnv: usesEnvironmentApiKey(runtime, process.env),
+        budgetUsd: budget, budgetTyped: true, timeoutSeconds: timeoutMs / 1000, timeoutTyped: true,
+        exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false,
+      }),
+      err: () => {},
+    }, process.env, { home: options.homeDir });
+    const effective = enforced?.outcome.effective;
+    if (effective?.model !== undefined && effective.model !== model) {
+      throw new Error("The engine's selected model differs from the central policy model.");
+    }
+    if (effective?.failOn !== undefined || enforced?.scoped.rules.suppression?.allowScopeSuppress === false) {
+      throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
+    }
+    return { fixPolicy: enforced?.fixPolicy, budget: Math.min(budget, effective?.budgetUsd ?? budget),
+      timeoutMs: Math.min(timeoutMs, (effective?.timeoutSeconds ?? timeoutMs / 1000) * 1000) };
+  } catch {
+    throw new ConsoleGatewayError("The engine's central policy did not admit this bounded source review.", 403);
+  }
+}
+

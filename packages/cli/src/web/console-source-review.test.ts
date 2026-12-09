@@ -72,20 +72,11 @@ describe("server-owned bounded source review preflight", () => {
     const homeDir = dirname(host.options.dbPath!);
     host.options.homeDir = homeDir;
     host.options.sourceReviewWorkspace = workspacePath;
-    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-    const issuedAt = new Date(Date.now() - 60_000).toISOString();
-    const expiresAt = new Date(Date.now() + 60_000).toISOString();
-    const policy = Buffer.from(JSON.stringify({ schemaVersion: 1, defaults: {
+    stubSignedPolicy(homeDir, {
       budgets: { maxScanUsd: 0.1, maxTimeoutSeconds: 60 },
       keySources: { providers: ["openai"], storedCredentials: false },
       models: { allowed: [mode === "different model" ? "gpt-4o-mini" : "gpt-6-luna"] },
-    } }));
-    const file = join(homeDir, "policy.json");
-    writeFileSync(file, JSON.stringify({ format: CENTRAL_BUNDLE_FORMAT, version: 1, issuedAt, expiresAt,
-      policy: policy.toString("base64"), signature: sign(null, centralSignedBytes(1, issuedAt, expiresAt, policy), privateKey).toString("base64"),
-    }));
-    vi.stubEnv("ZERO_POLICY_FILE", file);
-    vi.stubEnv("ZERO_POLICY_KEY", publicKey.export({ type: "spki", format: "pem" }).toString());
+    });
     vi.stubEnv("OPENAI_API_KEY", mode === "stored key" ? "different-fixture-key" : "fixture-account-key");
     const input = mode === "batch" ? { ...request, remoteBatch: true }
       : { version: 1, remoteWorkspace: true, remoteFiles: ["review.ts"] };
@@ -156,6 +147,24 @@ describe("server-owned bounded source review preflight", () => {
     });
     await expect(verifyConsoleSource(managed, input, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the signed engine policy before accepting attached verification", async () => {
+    const { managed, workspacePath, fetch, head } = fixture();
+    const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath };
+    settings.homeDir = dirname(settings.dbPath!);
+    stubSignedPolicy(settings.homeDir, { keySources: { storedCredentials: false }, budgets: { maxScanUsd: 0.1 } });
+    vi.stubEnv("OPENAI_API_KEY", "other-fixture-key");
+    const input = { timeoutMs: 5000, findings: [{ id: "f1", title: "Retention", description: "Check the committed setting.",
+      category: "privacy", path: "review.ts", startLine: 1 }] };
+    const signal = new AbortController().signal;
+    await expect(verifyConsoleSource(managed, input, settings, signal)).rejects.toMatchObject({ statusCode: 403 });
+    expect(() => readConsoleSourceVerification(settings.dbPath, managed.id)).toThrow(/No pinned verification/);
+    expect(fetch).not.toHaveBeenCalled();
+    vi.stubEnv("OPENAI_API_KEY", "fixture-account-key");
+    fetch.mockResolvedValueOnce(reviewResponse("A setting is present at review.ts:1."));
+    await expect(verifyConsoleSource(managed, input, settings, signal)).resolves.toMatchObject({ tokens: 17, evidence: { head } });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -326,6 +335,19 @@ function jobHost() {
   roots.push(path);
   return { options: { dbPath: join(path, "engine.sqlite") }, now: () => new Date(),
     emitSession: vi.fn(), save: vi.fn() } as unknown as GatewayHost;
+}
+
+function stubSignedPolicy(homeDir: string, defaults: object) {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const issuedAt = new Date(Date.now() - 60_000).toISOString();
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const policy = Buffer.from(JSON.stringify({ schemaVersion: 1, defaults }));
+  const file = join(homeDir, "policy.json");
+  writeFileSync(file, JSON.stringify({ format: CENTRAL_BUNDLE_FORMAT, version: 1, issuedAt, expiresAt,
+    policy: policy.toString("base64"), signature: sign(null, centralSignedBytes(1, issuedAt, expiresAt, policy), privateKey).toString("base64"),
+  }));
+  vi.stubEnv("ZERO_POLICY_FILE", file);
+  vi.stubEnv("ZERO_POLICY_KEY", publicKey.export({ type: "spki", format: "pem" }).toString());
 }
 
 function reviewResponse(text: string): Response {
@@ -1236,7 +1258,7 @@ describe("durable server-owned bounded source review", () => {
   });
 });
 
-it.each(["direct", "openai", "azure", "chatgpt-codex"] as const)(
+it.each(["direct", "openai", "azure", "chatgpt-codex", "signed policy"] as const)(
   "proposes a pinned remediation once without modifying the engine checkout (%s)", async provider => {
   const { managed, workspacePath, head, fetch } = fixture();
   const { defaultFixDeps } = await import("../commands/fix.js");
@@ -1244,11 +1266,12 @@ it.each(["direct", "openai", "azure", "chatgpt-codex"] as const)(
   const { proposeConsoleSourceFix, readConsoleSourceFix } = await import("./console-source-remediation.js");
   const finding = { id: "f1", title: "Retention", description: "Use 14 days.", severity: "high",
     category: "privacy", path: "review.ts", startLine: 1 };
+  const policy = provider === "signed policy" ? { rules: ["Keep retention configurable."] } : undefined;
   const budget = 1;
   const timeoutMs = 5000;
   let payloadDigest = "";
   await proposePiFix({
-    folder: workspacePath, finding: { ...finding, fingerprint: "f1" }, budget, timeoutMs,
+    folder: workspacePath, finding: { ...finding, fingerprint: "f1" }, budget, timeoutMs, policy,
     git: defaultFixDeps.git,
     requestProposal: async (_head, digest) => {
       payloadDigest = digest;
@@ -1256,14 +1279,22 @@ it.each(["direct", "openai", "azure", "chatgpt-codex"] as const)(
     },
   });
   const settings = { ...jobHost().options, sourceReviewWorkspace: workspacePath };
-  const request = { head, payloadDigest, finding, includeFile: [], timeoutMs };
+  const request = { head, payloadDigest, finding, includeFile: [], timeoutMs, ...(policy ? { policy } : {}) };
   const signal = new AbortController().signal;
   await expect(proposeConsoleSourceFix(managed, request, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
   const reply = () => reviewResponse(JSON.stringify({
     startLine: 1, endLine: 1, replacement: "export const retentionDays = 14;", summary: "Reduced retention.",
   }));
+  if (policy) {
+    Object.assign(settings, { homeDir: dirname(settings.dbPath!) });
+    stubSignedPolicy(dirname(settings.dbPath!), { budgets: { maxFixUsd: 0.1 }, fixPolicy: policy });
+    await expect(proposeConsoleSourceFix(managed, { ...request, policy: undefined }, settings, signal)).rejects.toMatchObject({ statusCode: 403 });
+    expect(() => readConsoleSourceFix(settings.dbPath, managed.id)).toThrow(/No pinned remediation/);
+    expect(fetch).not.toHaveBeenCalled();
+  }
+  const direct = provider === "direct" || provider === "signed policy";
   let result;
-  if (provider === "direct") {
+  if (direct) {
     fetch.mockImplementationOnce(async () => {
       expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
       return reply();
@@ -1306,6 +1337,6 @@ it.each(["direct", "openai", "azure", "chatgpt-codex"] as const)(
     state: "complete", workspace: workspacePath, findingId: finding.id, head, payloadDigest, proposal: result,
   });
   expect(readFileSync(join(workspacePath, "review.ts"), "utf8")).toBe("export const retentionDays = 30;\n");
-  if (provider === "direct") await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
-  expect(fetch).toHaveBeenCalledTimes(provider === "direct" ? 1 : 0);
+  if (direct) await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
+  expect(fetch).toHaveBeenCalledTimes(direct ? 1 : 0);
 });

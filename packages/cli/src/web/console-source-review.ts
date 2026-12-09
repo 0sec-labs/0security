@@ -1,25 +1,23 @@
+import { applyEngineSourcePolicy } from "./console-source-central-policy.js";
 import { isCanonicalResponsesRoute, isQualifiedAzureChatRoute } from "./canonical-responses-route.js";
 import { boundedKnownSchema, knownIn } from "../scan-known.js";
 import { MAX_COVERAGE_ROUNDS } from "../scan-batches.js";
 import { engineRulesDigest } from "../remote-batch-plan.js";
 import { checkRulesScanners, rulePackDigests } from "../scan-rules.js";
 import { DEFAULT_SCANNERS, SCANNERS } from "@0/engine/shared";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, sep } from "node:path";
-import { buildInventory, runtimeFromPrivateWorkerBinding, UNTRUSTED_GIT_BASE_CONFIG } from "@0/engine";
+import { buildInventory, runtimeFromPrivateWorkerBinding } from "@0/engine";
 import { homeStateDir } from "@0/engine/shared";
-import { enforceCentralPolicy } from "../central-policy/enforce.js";
 import { centralPolicyRequested } from "../central-policy/config.js";
 import { DEFAULT_BATCH_SIZE, shouldBatch } from "../scan-batched.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { boundedContextSchema, boundedSteeringContext } from "../scan-bounded-context.js";
-import { loadTierMap, repoIdentifier } from "../scan-tiers.js";
+import { loadTierMap } from "../scan-tiers.js";
 import { loadSettings } from "../state/settings.js";
 import { z } from "zod";
-import { runBoundedPiText, usesEnvironmentApiKey } from "../commands/bounded-pi-text.js";
+import { runBoundedPiText } from "../commands/bounded-pi-text.js";
 import { runPiSourceScan } from "../commands/scan-pi-source.js";
 import { consoleExecutionProfile } from "../console-execution.js";
 import { MAX_PINNED_SOURCE_FILES, pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
@@ -202,41 +200,6 @@ export function boundedAttachedSourceRuntime(
     if (bounded) return bounded;
   } catch { throw notReady(); }
   throw notReady();
-}
-
-async function applyEngineSourcePolicy(input: {
-  workspacePath: string; runtime: NonNullable<ManagedSession["runtime"]>; skill: string;
-  budget: number; timeoutMs: number; options: ReviewAdmission;
-}): Promise<{ budget: number; timeoutMs: number }> {
-  const { workspacePath, runtime, skill, budget, timeoutMs, options } = input;
-  if (!centralPolicyRequested(process.env)) return { budget, timeoutMs };
-  try {
-    const model = runtime.resolvedModel();
-    const provider = runtime.resolvedProvider();
-    const enforced = await enforceCentralPolicy({
-      command: "scan", scanRoots: [workspacePath], dbPath: options.dbPath,
-      detectRepo: async () => repoIdentifier((await promisify(execFile)("git",
-        ["-C", workspacePath, ...UNTRUSTED_GIT_BASE_CONFIG, "remote", "get-url", "origin"], { timeout: 5000 })).stdout),
-      request: () => ({
-        command: "scan", model, modelTyped: true, provider, skill,
-        providerKeyInEnv: usesEnvironmentApiKey(runtime, process.env),
-        budgetUsd: budget, budgetTyped: true, timeoutSeconds: timeoutMs / 1000, timeoutTyped: true,
-        exploit: [], sandboxNetwork: false, repoIgnores: false, scopeSuppress: false,
-      }),
-      err: () => {},
-    }, process.env, { home: options.homeDir });
-    const effective = enforced?.outcome.effective;
-    if (effective?.model !== undefined && effective.model !== model) {
-      throw new Error("The engine's selected model differs from the central policy model.");
-    }
-    if (effective?.failOn !== undefined || enforced?.scoped.rules.suppression?.allowScopeSuppress === false) {
-      throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
-    }
-    return { budget: Math.min(budget, effective?.budgetUsd ?? budget),
-      timeoutMs: Math.min(timeoutMs, (effective?.timeoutSeconds ?? timeoutMs / 1000) * 1000) };
-  } catch {
-    throw new ConsoleGatewayError("The engine's central policy did not admit this bounded source review.", 403);
-  }
 }
 
 export async function prepareConsoleSourceReview(
