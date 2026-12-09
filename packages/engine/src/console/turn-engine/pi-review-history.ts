@@ -218,7 +218,7 @@ export async function dispatchPiReviewTool(
   }
   return runPiHostTool(block, toolDefinition, piReviewToolParameters(toolDefinition),
     () => dispatchAuthorized({ name: block.name, arguments: block.input }),
-    { rejected: piReviewArgumentError(block.name), failed: "Review tool dispatch failed." }, signal);
+    { rejected: piReviewArgumentError(block.name), failed: "Review tool dispatch failed.", preserveArguments: block.name.startsWith("mcp__") }, signal);
 }
 
 interface PiReviewLoopHooks {

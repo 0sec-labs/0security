@@ -3681,7 +3681,8 @@ it.each([false, true])("selects the defensive scheduler from advertised capabili
 it.each([
   { trusted: true, revoke: false }, { trusted: false, revoke: false }, { trusted: true, revoke: true },
   { trusted: true, revoke: false, mixed: true }, { trusted: true, revoke: true, mixed: true },
-])("routes registered local MCP metadata (trusted=$trusted, revoked before dispatch=$revoke, mixed=$mixed)", async ({ trusted, revoke, mixed }) => {
+  { trusted: true, revoke: false, mixed: true, malformed: true },
+])("routes registered local MCP metadata (trusted=$trusted, revoked before dispatch=$revoke, mixed=$mixed, malformed=$malformed)", async ({ trusted, revoke, mixed, malformed }) => {
   const piReview = await import("./turn-engine/pi-review-history.js");
   const scheduler = vi.spyOn(piReview, "runPiReviewLoop");
   const dispatch = vi.spyOn(piReview, "dispatchPiReviewTool");
@@ -3691,11 +3692,11 @@ it.each([
   const mcpHost = {
     closeAll: async () => {},
     callTool,
-    registeredTools: () => [{ name, description: "Read server metadata.", parameters: {} }],
+    registeredTools: () => [{ name, description: "Read server metadata.", parameters: { limit: { type: "integer", description: "Result limit" } } }],
     toolGateFlags: () => ({ networkCapable: !readOnly, readOnly }),
   } as unknown as ExtensionMcpHost;
   const runtime = new ScriptedRuntime([
-    { content: [{ type: "tool_use", id: "read-metadata", name, input: {} }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "read-metadata", name, input: malformed ? { limit: "1" } : {} }], stopReason: "tool_use", durationMs: 1 },
     endTurn("Metadata read."),
   ]);
   const session = createConsoleSession({ runtime, role: "review", tools: mixed ? [{ name: "bash", description: "Run a command.", parameters: {} }] : [], mcpHost, refineObjective: false,
@@ -3705,14 +3706,15 @@ it.each([
       onToolStart: () => { if (revoke) readOnly = false; },
       onToolResult: () => { readOnly = trusted; },
     });
-    expect(outcome).toMatchObject({ stopReason: "end_turn", toolCalls: [{ result: { success: !revoke } }] });
+    const rejected = revoke || malformed === true;
+    expect(outcome).toMatchObject({ stopReason: "end_turn", toolCalls: [{ result: { success: !rejected } }] });
     expect(scheduler).toHaveBeenCalledTimes(trusted && !mixed ? 1 : 0);
     expect(dispatch).toHaveBeenCalledTimes(mixed ? 1 : 0);
-    if (revoke) expect(callTool).not.toHaveBeenCalled();
+    if (rejected) expect(callTool).not.toHaveBeenCalled();
     else expect(callTool).toHaveBeenCalledExactlyOnceWith(name, {}, undefined);
     expect(session.exportCheckpoint().messages.flatMap(message => message.content)).toContainEqual(
-      expect.objectContaining({ type: "tool_result", tool_use_id: "read-metadata", is_error: revoke,
-        content: revoke ? "Review tool dispatch failed." : '{"version":"fixture"}' }),
+      expect.objectContaining({ type: "tool_result", tool_use_id: "read-metadata", is_error: rejected,
+        content: malformed ? "Pi rejected the local metadata lookup arguments." : revoke ? "Review tool dispatch failed." : '{"version":"fixture"}' }),
     );
   } finally {
     dispatch.mockRestore();
