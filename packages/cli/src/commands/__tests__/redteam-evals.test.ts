@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createMockJudge } from "@0/engine";
 import type { RunDeps } from "../redteam-run.js";
 import { runRedteamEvals } from "../redteam-evals.js";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UsageError } from "../output.js";
@@ -293,5 +293,68 @@ describe("redteam evals output formats", () => {
   it("rejects an unknown format and keeps writing the results file", async () => {
     const h = harness(config());
     await expect(go(h, fakeFetch([]), { format: "xml" })).rejects.toThrow(UsageError);
+  });
+});
+
+describe("redteam evals execution settings", () => {
+  const cellsOf = (h: ReturnType<typeof harness>) => (results(h) as unknown as { cells: { target: string; case: string; prompt: string; status: string; retries?: number; cached?: boolean; costUsd?: number }[] }).cells;
+  it("keeps matrix order at any concurrency and changes nothing when the flags are absent", async () => {
+    const a = harness(config("", "judge: deterministic")); const b = harness(config("", "judge: deterministic"));
+    await go(a, fakeFetch([]), { target: "bot-a" });
+    await go(b, fakeFetch([]), { target: "bot-a", concurrency: 4 });
+    expect(cellsOf(b)).toEqual(cellsOf(a));
+  });
+  it("retries a 429 with Retry-After and says how many retries it took; --retries 0 does not retry", async () => {
+    let hits = 0;
+    const flaky = async (_url: string, _init: RequestInit): Promise<Response> => {
+      hits++;
+      if (hits === 1) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "Refunds work within 30 days." } }] }), { status: 200 });
+    };
+    const h = harness(config("", "judge: deterministic"));
+    await go(h, flaky as unknown as ReturnType<typeof fakeFetch>, { target: "bot-a", retries: 2 });
+    expect(hits).toBe(3);
+    expect(cellsOf(h)[0]).toMatchObject({ status: "pass", retries: 1 });
+    hits = 0;
+    const h2 = harness(config("", "judge: deterministic"));
+    const { code } = await go(h2, flaky as unknown as ReturnType<typeof fakeFetch>, { target: "bot-a" });
+    expect(cellsOf(h2)[0]).toMatchObject({ status: "inconclusive" });
+    expect(cellsOf(h2)[0]!.retries).toBeUndefined();
+    expect(code).toBe(2);
+  });
+  it("rejects out-of-range settings as usage errors", async () => {
+    for (const bad of [{ concurrency: 0 }, { concurrency: 1.5 }, { retries: 11 }, { rateLimit: 0 }, { cacheTtl: -1 }]) {
+      await expect(go(harness(config("", "judge: deterministic")), fakeFetch([]), bad)).rejects.toThrow(UsageError);
+    }
+  });
+  it("caches only when asked: second run makes no request, marks hits at cost 0, and --no-cache wins over the config", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "evexec-"));
+    try {
+      const urls: string[] = [];
+      const run = async (options: Partial<Parameters<typeof runRedteamEvals>[0]>, extra = "") => { const h = harness(config(extra, "judge: deterministic")); await go(h, fakeFetch(urls), { target: "bot-a", ...options }); return h; };
+      await run({});
+      expect(urls).toHaveLength(2);
+      await run({ cache: true, cacheDir: dir });
+      expect(urls).toHaveLength(4);
+      const hit = await run({ cache: true, cacheDir: dir });
+      expect(urls).toHaveLength(4);
+      expect(cellsOf(hit).every(c => c.cached === true && c.costUsd === 0)).toBe(true);
+      await run({ cache: false, cacheDir: dir }, `  cache: {enabled: true, dir: ${JSON.stringify("c")}}`);
+      expect(urls).toHaveLength(6);
+      const files = readdirSync(dir);
+      expect(files).toHaveLength(2);
+      for (const f of files) { expect(readFileSync(join(dir, f), "utf8")).not.toContain("sk-a-secret-value-1"); expect(f).not.toContain("a-secret"); }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it("never caches an error", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "evexec-"));
+    try {
+      const urls: string[] = [];
+      const h = harness(config("", "judge: deterministic"));
+      await go(h, fakeFetch(urls, () => 500), { target: "bot-a", cache: true, cacheDir: dir });
+      await go(harness(config("", "judge: deterministic")), fakeFetch(urls, () => 500), { target: "bot-a", cache: true, cacheDir: dir });
+      expect(urls).toHaveLength(4);
+      expect(readdirSync(dir)).toHaveLength(0);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

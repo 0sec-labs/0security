@@ -1851,6 +1851,15 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
 | `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
+| `--concurrency <n>` | — | Cells in flight at once (default 1; results keep matrix order) |
+| `--rate-limit <rps>` | — | Most requests per second to each target (default: unlimited) |
+| `--max-in-flight <n>` | — | Most requests in flight to each target (default: unlimited) |
+| `--retries <n>` | — | Retries per cell on HTTP 429, 5xx or a network error, with backoff and Retry-After (default 0) |
+| `--retry-max-wait <seconds>` | — | Most time one cell waits between retries (default 60) |
+| `--cache` | — | Reuse replies from an on-disk cache (default off; errors are never cached) |
+| `--no-cache` | — | Ignore the cache even if the config turns it on |
+| `--cache-dir <dir>` | — | Cache folder (default .0security/eval-cache) |
+| `--cache-ttl <hours>` | — | How long a cached reply stays valid (default 24) |
 
 #### redteam generate
 

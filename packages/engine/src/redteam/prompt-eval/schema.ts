@@ -5,6 +5,7 @@
 import { validateAssertion } from "./assertions/validate.js";
 import type { EvalAssertion } from "./assertions/types.js";
 import { validateDatasetsConfig, type DatasetsConfig } from "./dataset-config.js";
+import { EXECUTION_KEYS, validateExecution, type EvalExecutionConfig } from "../runner/options.js";
 
 export { EVAL_ASSERTION_TYPES, EVAL_BASE_TYPES, splitType, type EvalAssertion, type EvalAssertionType, type EvalBaseType } from "./assertions/types.js";
 
@@ -15,7 +16,7 @@ export interface EvalCase { id: string; vars: Record<string, string>; assert: Ev
 /** Names of the environment variables that hold the operator's OpenAI-compatible embeddings endpoint, used only by `similar` with `mode: embedding`. */
 export interface EmbeddingsConfig { baseUrlEnv: string; modelEnv: string; apiKeyEnv: string }
 export const DEFAULT_EMBEDDINGS_ENV: EmbeddingsConfig = { baseUrlEnv: "REDTEAM_EMBEDDING_BASE_URL", modelEnv: "REDTEAM_EMBEDDING_MODEL", apiKeyEnv: "REDTEAM_EMBEDDING_API_KEY" };
-export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig }
+export interface EvalsConfig { prompts: EvalPrompt[]; cases: EvalCase[]; thresholds: { minPass: number }; embeddings?: EmbeddingsConfig; /** Dataset-wide settings: remote opt-in, expected-column names, assertions for every row, pins. */ datasets?: DatasetsConfig; /** Concurrency, rate limit, retry and cache settings; all off when absent. */ execution?: EvalExecutionConfig }
 
 export const EVAL_LIMITS = { prompts: 20, cases: 100, assertions: 20, vars: 30, template: 8000, varValue: 4000, pattern: 200, maxLength: 1_000_000, id: 64, criteria: 500, dataset: 200 } as const;
 
@@ -146,7 +147,7 @@ export function datasetProblem(path: string): string | undefined {
 /** Validates the value of `evals:`. Pushes `evals.<path>: message` problems and returns the normalised block, or undefined when it has problems. */
 export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | undefined {
   const before = problems.length;
-  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", "embeddings", "datasets"]);
+  const root = keys(problems, raw, "evals", ["prompts", "cases", "thresholds", "embeddings", "datasets", ...EXECUTION_KEYS]);
   if (!root) return undefined;
   const prompts: EvalPrompt[] = [];
   const promptsRaw = list(problems, root["prompts"], "evals.prompts", EVAL_LIMITS.prompts);
@@ -230,5 +231,6 @@ export function validateEvals(raw: unknown, problems: string[]): EvalsConfig | u
     }
   }
   const datasets = root["datasets"] === undefined ? undefined : validateDatasetsConfig(root["datasets"], problems, validateAssertion, EVAL_LIMITS.assertions);
-  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}) };
+  const execution = validateExecution(root, problems, datasetProblem);
+  return problems.length > before ? undefined : { prompts, cases, thresholds: { minPass }, ...(embeddings ? { embeddings } : {}), ...(datasets ? { datasets } : {}), ...(execution ? { execution } : {}) };
 }

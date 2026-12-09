@@ -14,3 +14,7 @@ export { ASSERT_COLUMN_BUILDERS, DATASET_EXTENSIONS, loadDatasetRows, parseDatas
 export { selectRows, seededRandom, type DatasetSelectOptions } from "./dataset-select.js";
 export { fetchRemoteDataset, huggingFaceUrl, isPrivateAddress, isRemoteDataset, REMOTE_LIMITS, validateRemoteUrl, type RemoteDataset, type RemoteFetch, type RemoteOptions } from "./dataset-remote.js";
 export { fetchRemoteDatasets, type ExpandOptions } from "./datasets.js";
+export { Limiter, LimiterStopped, type LimiterDeps, type LimiterOptions } from "../runner/limiter.js";
+export { RETRY_DEFAULTS, RETRY_LIMITS, RETRY_OFF, backoffDelayMs, isTransientStatus, parseRetryAfter, sleepUnless, withRetry, type RetryDeps, type RetryOutcome, type RetryPolicy, type RetryVerdict } from "../runner/retry.js";
+export { CACHE_DEFAULTS, CACHE_LIMITS, DiskEvalCache, cacheKey, identityHash, type CachedReply, type EvalCacheOptions, type EvalResponseCache } from "../runner/cache.js";
+export { CONCURRENCY_MAX, type EvalExecutionConfig } from "../runner/options.js";
