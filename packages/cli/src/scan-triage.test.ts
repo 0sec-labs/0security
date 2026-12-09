@@ -29,6 +29,49 @@ const fake = (scoreOf: (text: string, n: number) => number, cost = 0.001): Triag
 };
 const base = (units: InventoryUnit[], model: TriageModel, extra = {}) => ({ units, folder, leads: [], model, modelName: "small", min: 1, budgetUsd: 1, skipHighRisk: false, ...extra });
 
+it("scores captured bytes and never skips a unit missing from the capture", async () => {
+  const captured = unit("captured");
+  const missing = unit("missing");
+  writeFileSync(join(folder, captured.path), "export const mutableWorktree = true;\n");
+  const model = fake(() => 0);
+  const result = await triageUnits(base([captured, missing], model, {
+    readSource: async () => new Map([[captured.path, "export const pinnedSnapshot = true;\n"]]),
+  }));
+  expect(model.prompts[0]).toContain("pinnedSnapshot");
+  expect(model.prompts[0]).not.toContain("mutableWorktree");
+  expect(model.prompts[0]).not.toContain("export const missing");
+  expect(result).toMatchObject({ ok: true, decisions: [
+    { unitId: captured.id, skipped: true },
+    { unitId: missing.id, skipped: false, kept: "path not readable" },
+  ] });
+});
+
+it("retains measured triage spend when a later pinned read fails", async () => {
+  const model = fake(() => 0);
+  let captures = 0;
+  const result = await triageUnits(base([unit("first"), unit("second")], model, {
+    batchUnits: 1,
+    readSource: async (paths: readonly string[]) => {
+      if (++captures > 1) throw new Error("unavailable source");
+      return new Map([[paths[0]!, "export const fixture = 1;"]]);
+    },
+  }));
+  expect(result).toEqual({ ok: false, reason: "the pinned source could not be captured", spentUsd: 0.001, calls: 1 });
+});
+
+it("uses the non-reasoning mode when available for bounded scoring", async () => {
+  const selected: string[] = [];
+  const model = directTriageModel({ model: "gpt-6-luna" }, "gpt-6-luna", undefined, async () => ({
+    executeNative: async () => ({ content: [{ type: "text", text: "[]" }], stopReason: "end_turn" }),
+    reasoningConfiguration: () => ({ options: ["none", "low"] }),
+    setReasoningEffort: value => { selected.push(value); },
+    outputTokenLimit: 1024,
+  }));
+  await model.worstCaseUsd?.("fixture", 64);
+  await model("fixture", 0.01, 64);
+  expect(selected).toEqual(["none"]);
+});
+
 describe("parseTriageScores", () => {
   it("accepts one object per unit in any order, and one surrounding fence", () => {
     expect(parseTriageScores('[{"id":"u2","score":0},{"id":"u1","score":3}]', 2)).toEqual({ ok: true, scores: [3, 0] });

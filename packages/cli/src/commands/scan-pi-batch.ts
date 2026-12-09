@@ -32,7 +32,8 @@ function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligibl
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.force
     || (options.rules?.length && !rulePackDigests(options.rules))
-    || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
+    || options.rerunRefused || options.fallbackModel
+    || (options.triage !== undefined && (options.engineUrl || options.computer))
     || options.centralGuard) return false;
   if (!(options.engineUrl || options.computer) && consoleExecutionProfile() !== "local") return false;
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }

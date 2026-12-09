@@ -6,7 +6,7 @@ import type { PrePassLeads } from "@0/engine/shared";
 import { estimateCost, withCompletionCap } from "@0/engine";
 import { getRates, hasKnownPricing } from "@0/engine/shared";
 import type { BatchedSetup } from "./scan-batched.js";
-import { orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageModel, type TriageOptions } from "./scan-triage.js";
+import { orderBatches, recordSkips, triageBudget, triageMin, triageSummary, triageUnits, type TriageInput, type TriageModel, type TriageOptions } from "./scan-triage.js";
 import { loadGlobalSettings } from "./state/settings.js";
 import { resolveTriageModel, triageProviderNotice } from "./triage-model.js";
 
@@ -47,6 +47,8 @@ export interface TriageRuntime {
   /** The provider-enforced output limit of one response; undefined when the route cannot bound it (ChatGPT plan). */
   readonly outputTokenLimit?: number | undefined;
   resolvedModel?(): string;
+  reasoningConfiguration?(): { options: readonly string[] } | null;
+  setReasoningEffort?(effort: string): void;
 }
 export type TriageRuntimeFactory = (selection: { model?: string; providerId?: string }) => Promise<TriageRuntime>;
 /** Runs `fn` with every request it makes capped at this many output tokens. Replaced in tests. */
@@ -65,7 +67,11 @@ const WORST_CASE_BYTES_PER_TOKEN = 1;
  */
 export function directTriageModel(selection: { model?: string; providerId?: string }, label: string, deadline: number | undefined = undefined, createRuntime: TriageRuntimeFactory = defaultRuntime, capRunner: CapRunner = (cap, fn) => withCompletionCap(cap, fn)): TriageModel {
   let runtime: Promise<TriageRuntime> | undefined;
-  const get = (): Promise<TriageRuntime> => (runtime ??= createRuntime(selection));
+  const get = (): Promise<TriageRuntime> => (runtime ??= createRuntime(selection).then(active => {
+    // A small structured score should not compete with reasoning for its capped output tokens.
+    if (active.reasoningConfiguration?.()?.options.includes("none")) active.setReasoningEffort?.("none");
+    return active;
+  }));
   const model: TriageModel = async (prompt, _ceilingUsd, maxOutputTokens) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(CALL_TIMEOUT_MS, deadline === undefined ? CALL_TIMEOUT_MS : deadline - Date.now())));
@@ -75,6 +81,7 @@ export function directTriageModel(selection: { model?: string; providerId?: stri
       const costUsd = result.usage ? estimateCost(result.usage, active.resolvedModel?.() || label) : undefined;
       if (result.refusal) return { text: "", costUsd, refused: true };
       if (result.cancelled || controller.signal.aborted) return { text: "", costUsd, error: "the triage call timed out" };
+      if (result.stopReason === "max_tokens") return { text: "", costUsd, error: "the triage call reached its output-token limit" };
       if (result.stopReason === "error") return { text: "", costUsd, error: result.error ?? "the triage call failed" };
       return { text: result.content.filter(block => block.type === "text").map(block => block.text ?? "").join("\n"), costUsd };
     } catch (error) {
@@ -101,6 +108,7 @@ export interface StageInput {
   setup: BatchedSetup | undefined;
   folder: string;
   prePass: PrePassLeads | undefined;
+  readSource?: TriageInput["readSource"];
   deps: StageDeps;
   /** The runtime and label the scan itself would use, for a bare `--triage`. */
   scanModel: { model?: string };
@@ -133,7 +141,7 @@ export async function runTriageStage(input: StageInput): Promise<void> {
   const units = setup.batches.flatMap(batch => batch.units);
   let result;
   try {
-    result = await triageUnits({ units, folder: input.folder, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
+    result = await triageUnits({ units, folder: input.folder, readSource: input.readSource, leads: input.prePass?.leads ?? [], model, modelName: choice.label, min, budgetUsd, skipHighRisk: options.triageSkipHighRisk === true, ...(input.deadline !== undefined ? { deadline: input.deadline } : {}) });
   } catch (error) { result = { ok: false as const, reason: error instanceof Error ? error.message : String(error), spentUsd: 0, calls: 0 }; }
   if (!result.ok) {
     deps.err(`triage failed (${result.reason}; $${result.spentUsd.toFixed(4)} spent): scanning every unit, nothing is skipped`);

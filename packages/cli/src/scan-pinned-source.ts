@@ -84,7 +84,7 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string, optio
 
 /** Read optional text from the supplied commit, never using the worktree or following Git symlinks. */
 export async function readPinnedCommitText(
-  folder: string, commit: string, paths: readonly string[],
+  folder: string, commit: string, paths: readonly string[], maxTotalBytes = Infinity,
 ): Promise<ReadonlyMap<string, string>> {
   if (!SHA.test(commit)) throw new Error("Expected a pinned commit.");
   if (!paths.length) return new Map();
@@ -92,6 +92,7 @@ export async function readPinnedCommitText(
   const wanted = new Set(paths);
   const entries = decode(await run("ls-tree", "-r", "-l", "-z", commit, "--", ...paths)).split("\0").filter(Boolean);
   const result = new Map<string, string>();
+  let totalBytes = 0;
   for (const entry of entries) {
     const delimiter = entry.indexOf("\t");
     const path = entry.slice(delimiter + 1);
@@ -100,6 +101,8 @@ export async function readPinnedCommitText(
     if (!object || !SHA.test(object) || !size || !/^\d+$/.test(size) || Number(size) > 1024 * 1024) {
       throw new Error("Committed review context is outside the text size limit.");
     }
+    totalBytes += Number(size);
+    if (totalBytes > maxTotalBytes) throw new Error("Committed review text exceeds the capture limit.");
     const blob = await run("cat-file", "blob", object);
     if (blob.length !== Number(size) || blob.includes(0)) throw new Error("Committed review context is not valid text.");
     result.set(path, decode(blob));
