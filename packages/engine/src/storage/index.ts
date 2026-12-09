@@ -100,6 +100,7 @@ export {
   type ClaimRequest,
   type ClaimResponse,
   type ExpiredSummary,
+  type BudgetPool,
   type LedgerCoordinatorOptions,
   type RenewRequest,
   type ResultRequest,

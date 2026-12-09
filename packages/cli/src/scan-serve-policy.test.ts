@@ -169,6 +169,153 @@ describe("serve mode pooled budget", () => {
   });
 });
 
+function manyBatches(count: number) {
+  return Array.from({ length: count }, (_, i) => ({ id: `u${i}`, kind: "exec", path: `f${i}.js`, startLine: 1, batch: i }));
+}
+
+function setupMany(budgetUsd: number, count: number) {
+  const dir = mkdtempSync(join(tmpdir(), "serve-budget-"));
+  dirs.push(dir);
+  const ledger = new CoverageLedger(join(dir, "db.sqlite"));
+  const raw = manyBatches(count);
+  const scan = ledger.createScan({ folder: "/repo", label: "/repo", gitHead: "abc", batchSize: 1, budgetUsd }, raw);
+  const batches = raw.map(unit => ({ index: unit.batch, units: [{ id: unit.id, kind: "exec" as const, path: unit.path, startLine: 1 }] }));
+  return { ledger, scan, batches };
+}
+
+const tick = () => new Promise<void>(resolve => setTimeout(resolve, 1));
+
+describe("serve mode: one budget shared by concurrent workers", () => {
+  it.each([1, 2, 4, 8])("%i workers that spend their whole share never spend more than the budget", async workers => {
+    const budget = 1;
+    const { ledger, scan, batches } = setupMany(budget, 40);
+    const result = await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: budget, workers: parseWorkerCount(String(workers)),
+      run: async (_batch, share) => { await tick(); return ok(share); },
+    });
+    expect(ledger.getScan(scan.id)!.spentUsd).toBeLessThanOrEqual(budget + 1e-9);
+    expect(result.spentUsd).toBeLessThanOrEqual(budget + 1e-9);
+    // The pool really was used, and what it could not pay for stays pending for --resume.
+    expect(result.spentUsd).toBeGreaterThan(0.5 * budget);
+    expect(ledger.units(scan.id, "reviewed").length + ledger.units(scan.id, "pending").length).toBe(40);
+    ledger.close();
+  });
+
+  it("no worker starts a batch unless the money already spent plus every share still running fits the budget", async () => {
+    const budget = 0.5;
+    const { ledger, scan, batches } = setupMany(budget, 30);
+    let runningShares = 0;
+    let worst = 0;
+    await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: budget, workers: parseWorkerCount("6"),
+      run: async (_batch, share) => {
+        runningShares += share;
+        worst = Math.max(worst, ledger.getScan(scan.id)!.spentUsd + runningShares);
+        await tick();
+        runningShares -= share;
+        return ok(share / 2);
+      },
+    });
+    expect(worst).toBeLessThanOrEqual(budget + 1e-9);
+    ledger.close();
+  });
+
+  it("when every batch costs 1.5 times its share, the total passes the budget by that overshoot and by no more", async () => {
+    const budget = 1;
+    const { ledger, scan, batches } = setupMany(budget, 6);
+    const result = await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: budget, workers: parseWorkerCount("4"),
+      run: async (_batch, share) => { await tick(); return ok(share * 1.5); },
+    });
+    expect(result.spentUsd).toBeLessThanOrEqual(budget * 1.5 + 1e-9);
+    expect(result.spentUsd).toBeGreaterThan(budget);
+    ledger.close();
+  });
+
+  it("a budget that runs out mid-scan leaves the rest pending, reports the stop, and a resume with its own budget finishes them", async () => {
+    const { ledger, scan, batches } = setupMany(0.2, 12);
+    // Each thread overruns its share by 1.9 (a ceiling is checked on receipts), so the pool runs dry before the last batch.
+    const first = await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: 0.2, workers: parseWorkerCount("3"),
+      run: async (_batch, share) => { await tick(); return ok(share * 1.9); },
+    });
+    expect(first.spentUsd).toBeLessThanOrEqual(0.2 * 1.9 + 1e-9);
+    expect(first.budgetHit).toBe(true);
+    const reviewedFirst = ledger.units(scan.id, "reviewed").length;
+    expect(reviewedFirst).toBeGreaterThan(0);
+    expect(reviewedFirst).toBeLessThan(12);
+
+    // --resume: the same ledger, a new command with a new $5. Earlier spend must not eat into it.
+    ledger.releaseClaims(scan.id);
+    const pending = ledger.units(scan.id, "pending");
+    const rest = batches.filter(batch => pending.some(unit => unit.unitId === batch.units[0]!.id));
+    const second = await runServedBatches({
+      ...base(ledger, scan.id, rest), budgetUsd: 5, workers: parseWorkerCount("3"),
+      run: async (_batch, share) => { await tick(); return ok(Math.min(share, 0.01)); },
+    });
+    expect(second.budgetHit).toBe(false);
+    expect(ledger.units(scan.id, "reviewed")).toHaveLength(12);
+    ledger.close();
+  });
+
+  it("a resumed run is held to its own budget, not to the larger budget the scan started with", async () => {
+    const { ledger, scan, batches } = setupMany(100, 20);
+    const result = await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: 0.05, workers: parseWorkerCount("2"),
+      run: async (_batch, share) => { await tick(); return ok(share); },
+    });
+    expect(result.spentUsd).toBeLessThanOrEqual(0.05 + 1e-9);
+    expect(ledger.getScan(scan.id)!.spentUsd).toBeLessThanOrEqual(0.05 + 1e-9);
+    ledger.close();
+  });
+});
+
+describe("serve mode: a batch that ended without being reviewed is not run again in the same run", () => {
+  it("a thread that hit its cost ceiling is run once, not once per attempt, and stays pending", async () => {
+    const { ledger, scan, batches } = setupMany(5, 3);
+    const calls = new Map<number, number>();
+    const result = await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: 5, workers: parseWorkerCount("2"),
+      run: async (batch, share) => {
+        calls.set(batch.index, (calls.get(batch.index) ?? 0) + 1);
+        return { reviewed: false, budgetExhausted: true, timedOut: false, failed: false, costUsd: share, threadId: "t-ceiling" };
+      },
+    });
+    expect([...calls.values()]).toEqual([1, 1, 1]);
+    expect(ledger.units(scan.id, "pending")).toHaveLength(3);
+    expect(result.spentUsd).toBeLessThanOrEqual(5 + 1e-9);
+    ledger.close();
+  });
+
+  it("a timed-out batch and a batch with unopened units are each run once", async () => {
+    const { ledger, scan, batches } = setupMany(5, 2);
+    const calls = new Map<number, number>();
+    await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: 5,
+      run: async batch => {
+        calls.set(batch.index, (calls.get(batch.index) ?? 0) + 1);
+        if (batch.index === 0) return { reviewed: false, budgetExhausted: false, timedOut: false, batchTimedOut: true, failed: false, costUsd: 0.01, threadId: "t-slow" };
+        return { ...ok(0.01), notOpenedUnitIds: ["u1"] };
+      },
+    });
+    expect([...calls.values()]).toEqual([1, 1]);
+    expect(ledger.units(scan.id, "pending")).toHaveLength(2);
+    ledger.close();
+  });
+
+  it("a transient failure is still retried", async () => {
+    const { ledger, scan, batches } = setupMany(5, 1);
+    let calls = 0;
+    await runServedBatches({
+      ...base(ledger, scan.id, batches), budgetUsd: 5, retries: 2,
+      run: async () => { calls++; return calls === 1 ? fail("provider_connection", true, "reset") : ok(0.01); },
+    });
+    expect(calls).toBe(2);
+    expect(ledger.units(scan.id, "reviewed")).toHaveLength(1);
+    ledger.close();
+  });
+});
+
 describe("serve mode and --resume", () => {
   it("released claims are run again and a stale lease result never reverts a reviewed unit", async () => {
     const { ledger, scan, batches } = setup(10, 3);
