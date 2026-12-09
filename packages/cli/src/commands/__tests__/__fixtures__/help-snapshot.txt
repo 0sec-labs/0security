@@ -2649,6 +2649,12 @@ Options:
   --coverage-rounds <n>        After a thread ends, send it a follow-up that names the source files
                                it never opened, up to this many times (0 to 5; 0 turns it off). Each
                                round counts against --budget (default: "1")
+  --hotspot-follow-up          Opt in: when every source file was opened but only skimmed in bulk,
+                               send the thread one more targeted follow-up naming the risky
+                               functions it never read closely, and add (hotspots: fn:line) hints to
+                               the open-the-files follow-up. Costs one extra model message and its
+                               latency; counts against --budget. Needs --coverage-rounds above 0,
+                               which alone does not enable it
   --batch-ceiling <usd>        The most one batch may spend. Batches draw from the shared --budget
                                as they need it, so this only guards against one runaway batch
                                (default: half of --budget, less with higher --concurrency)

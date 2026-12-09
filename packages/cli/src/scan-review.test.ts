@@ -201,6 +201,44 @@ describe("hotspotFollowUpText", () => {
   });
 });
 
+describe("glob handling in tool calls", () => {
+  const files = ["routes/[id].ts", "routes/a.ts", "routes/b.ts", "src/app.ts", "src/lib/util.ts"];
+  const unopened = (command: string) => unopenedFiles(files, `bash\t${JSON.stringify({ command })}`);
+
+  it("treats bracket classes as literal text, so a bracketed file name opens only itself", () => {
+    expect(unopened("cat 'routes/[id].ts'")).toEqual(["routes/a.ts", "routes/b.ts", "src/app.ts", "src/lib/util.ts"]);
+  });
+
+  it("does not read a bracket class as a character set", () => {
+    expect(unopened("cat 'routes/[ab].ts'")).toEqual([...files].sort());
+  });
+
+  it("still expands * and ? and leaves the rest unopened", () => {
+    expect(unopened("cat src/*.ts")).toEqual(["routes/[id].ts", "routes/a.ts", "routes/b.ts", "src/lib/util.ts"]);
+    expect(unopened("cat routes/?.ts")).toEqual(["routes/[id].ts", "src/app.ts", "src/lib/util.ts"]);
+  });
+
+  it("opens nothing for a glob longer than 512 characters", () => {
+    expect(unopened(`cat 'src/${"a".repeat(600)}*.ts'`)).toEqual([...files].sort());
+  });
+
+  it("honors a glob with 12 wildcards and opens nothing for one with 13", () => {
+    const long = ["aaaaaaaaaaaaaaaa.ts", "b.ts"];
+    const open = (command: string) => unopenedFiles(long, `bash\t${JSON.stringify({ command })}`);
+    expect(open(`cat '${"?".repeat(12)}aaaa.ts'`)).toEqual(["b.ts"]);
+    expect(open(`cat '${"?".repeat(13)}aaa.ts'`)).toEqual([...long].sort());
+  });
+
+  it("collapses repeated ** segments instead of counting them as wildcards", () => {
+    expect(unopened(`cat '${"**/".repeat(30)}app.ts'`)).toEqual(["routes/[id].ts", "routes/a.ts", "routes/b.ts", "src/lib/util.ts"]);
+  });
+
+  it("keeps only the files no call opened, sorted, and none when every file was opened", () => {
+    expect(unopened("cat src/app.ts routes/a.ts")).toEqual(["routes/[id].ts", "routes/b.ts", "src/lib/util.ts"]);
+    expect(unopened("cat **/*.ts")).toEqual([]);
+  });
+});
+
 describe("shell loops", () => {
   const files = ["src/a/x/A.java", "src/a/x/B.java", "src/a/y/C.java", "src/a/z/D.java"];
   const unopened = (command: string, folder?: string) => unopenedFiles(files, JSON.stringify({ command }), folder);

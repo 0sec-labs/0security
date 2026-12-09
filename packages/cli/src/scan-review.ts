@@ -373,7 +373,15 @@ export function hotspotFollowUpText(folder: string, expected: readonly string[],
   try { return formatHotspotFollowUp(evaluateFunctionCoverage(folder, expected, calls, assistantText)); } catch { return undefined; }
 }
 
+/** A follow-up round starts only with this much of the thread's budget left (a share of it, and never less than the floor). */
+export const ROUND_BUDGET_SHARE = 0.15;
+export const ROUND_BUDGET_FLOOR_USD = 0.03;
+/** ...and with this much time left before the thread's limit. */
+export const ROUND_MIN_SECONDS = 20;
+
 export interface HotspotFollowUpOptions<TWaited extends { snapshot: Json; timedOut: boolean; interrupted?: boolean }> {
+  /** Off unless `--hotspot-follow-up` is given. */
+  enabled: boolean;
   threadId: string;
   folder: string;
   expected: readonly string[];
@@ -381,8 +389,6 @@ export interface HotspotFollowUpOptions<TWaited extends { snapshot: Json; timedO
   rounds: number;
   allowed: number;
   budget: number;
-  minBudget: number;
-  minSeconds: number;
   limit: number;
   calls: string;
   waited: TWaited;
@@ -397,13 +403,14 @@ export interface HotspotFollowUpOptions<TWaited extends { snapshot: Json; timedO
 export async function runHotspotFollowUp<TWaited extends { snapshot: Json; timedOut: boolean; interrupted?: boolean }>(
   opts: HotspotFollowUpOptions<TWaited>,
 ): Promise<{ waited: TWaited; rounds: number; calls: string }> {
-  if (opts.unopenedCount > 0 || opts.rounds !== 0 || opts.allowed <= 0 || opts.waited.timedOut || opts.waited.interrupted) {
+  if (!opts.enabled || opts.unopenedCount > 0 || opts.rounds !== 0 || opts.allowed <= 0 || opts.waited.timedOut || opts.waited.interrupted) {
     return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
   }
   const before = opts.finished(opts.waited.snapshot);
   const spent = typeof before.usage.costUsd === "number" ? before.usage.costUsd : undefined;
-  const hasBudget = (spent === undefined ? opts.budget : opts.budget - spent) >= opts.minBudget;
-  const prompt = !before.failed && !before.claimBlocked && hasBudget && Date.now() + opts.minSeconds * 1000 <= opts.limit
+  const minBudget = Math.max(ROUND_BUDGET_FLOOR_USD, opts.budget * ROUND_BUDGET_SHARE);
+  const hasBudget = (spent === undefined ? opts.budget : opts.budget - spent) >= minBudget;
+  const prompt = !before.failed && !before.claimBlocked && hasBudget && Date.now() + ROUND_MIN_SECONDS * 1000 <= opts.limit
     ? hotspotFollowUpText(opts.folder, opts.expected, opts.calls, before.reply)
     : undefined;
   if (!prompt) return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
