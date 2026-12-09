@@ -134,6 +134,21 @@ it.each([
   expect(readFileSync(join(input.repo, path), "utf8")).toBe(source);
 });
 
+it.each([
+  ["scripts/retention.bash", "#!/usr/bin/env bash", "retention_days=30", "retention_days=14"],
+  ["scripts/retention.ps1", "# Retention policy", "$RetentionDays = 30", "$RetentionDays = 14"],
+  ["scripts/Retention.PSM1", "# Retention module", "$RetentionDays = 30", "$RetentionDays = 14"],
+])("applies a bounded retention fix to %s", async (path, header, originalSetting, replacement) => {
+  const source = `${header}\n${originalSetting}\n`;
+  const input = await fixture(path, false, false, source);
+  input.finding = { ...input.finding, title: "Retention exceeds policy", description: "Use the approved 14-day value." };
+  const { factory, executeNative } = runtime({ ...proposal, replacement, summary: "Reduced retention to 14 days." });
+  expect(await proposePiFix(input, factory)).toMatchObject({ failed: false, tokens: 240 });
+  expect(executeNative).toHaveBeenCalledWith(expect.any(String), expect.any(Array), [], undefined, expect.any(AbortSignal));
+  expect(readFileSync(join(input.repo, path), "utf8")).toBe(source);
+  expect(readFileSync(join(input.folder, path), "utf8")).toBe(`${header}\n${replacement}\n`);
+});
+
 it.each(["Containerfile", "Containerfile.release", "Dockerfile.production"])("proposes a bounded fix to %s", async path => {
   const source = "FROM alpine:3.20\nUSER root\n";
   const input = await fixture(path, false, false, source);
