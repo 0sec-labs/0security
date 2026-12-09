@@ -214,6 +214,7 @@ describe("budget", () => {
     expect(model.prompts).toHaveLength(2);
     expect(result.budgetStopped).toBe(true);
     expect(result.decisions.map(item => [item.skipped, item.kept])).toEqual([[true, undefined], [true, undefined], [true, undefined], [true, undefined], [false, "not scored"], [false, "not scored"]]);
+    expect(triageSummary(result, 1, 1, "small")).toContain("4 of 6 units scored");
   });
   it("never starts a call whose estimate does not fit the triage budget, and sizes the call to what is left", async () => {
     const units = Array.from({ length: 10 }, (_, index) => unit(`u${index}`));

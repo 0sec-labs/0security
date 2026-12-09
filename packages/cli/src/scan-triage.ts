@@ -345,10 +345,11 @@ export function triageSummary(result: Extract<TriageResult, { ok: true }>, min: 
   const skipped = decisions.filter(item => item.skipped);
   const kept = decisions.filter(item => item.kept);
   const keptBy = (why: KeptReason): number => kept.filter(item => item.kept === why).length;
+  const scored = decisions.length - keptBy("not scored");
   const where = (item: TriageDecision): string => `${item.path}${item.startLine ? `:${item.startLine}` : ""}`;
   return [
-    `triage (model ${modelName}): ${decisions.length} unit${decisions.length === 1 ? "" : "s"} scored in ${result.calls} call${result.calls === 1 ? "" : "s"}, $${result.spentUsd.toFixed(4)} of the $${Number(budgetUsd.toFixed(4))} triage budget; scores ${tally}`,
-    `triage: ${min === 0 ? "ordered by score, none skipped (no --triage-min)" : `${skipped.length} skipped (score below ${min})`}; kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored (triage budget spent)` : ""}. The rest are scanned highest score first.`,
+    `triage (model ${modelName}): ${scored} of ${decisions.length} units scored in ${result.calls} call${result.calls === 1 ? "" : "s"}, $${result.spentUsd.toFixed(4)} of the $${Number(budgetUsd.toFixed(4))} triage budget; scores ${tally}`,
+    `triage: ${min === 0 ? "ordered by score, none skipped (no --triage-min)" : `${skipped.length} skipped (score below ${min})`}; kept although low: ${keptBy("high-risk kind")} high-risk kind, ${keptBy("pre-pass lead")} with a pre-pass lead${keptBy("path not readable") ? `, ${keptBy("path not readable")} with a path not readable` : ""}${keptBy("not scored") ? `; ${keptBy("not scored")} not scored before the triage budget or deadline limit` : ""}. The rest are scanned highest score first.`,
     ...skipped.slice(0, 25).map(item => `  skipped ${item.kind} ${where(item)} (score ${item.score})`),
     ...(skipped.length > 25 ? [`  ... and ${skipped.length - 25} more; \`--coverage\` lists them all`] : []),
     `triage is not benchmarked: its effect on recall is unmeasured. To skip nothing, leave out --triage-min (or run without --triage).`,
