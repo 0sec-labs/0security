@@ -96,10 +96,11 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     return relayRoute(detected.provider, wire, model, detected.baseUrl, guestProxyTransport(proxy), proxy);
   }
   const requestedProvider = config.provider ?? (envString(env, "ZERO_SELECTED_PROVIDER") as ApiProvider | "google" | undefined);
-  const googleKey = config.apiKey ?? envString(env, "GEMINI_API_KEY") ?? envString(env, "GOOGLE_API_KEY");
+  const googleKey = (config.provider === "google" ? config.apiKey : undefined)
+    ?? envString(env, "GEMINI_API_KEY") ?? envString(env, "GOOGLE_API_KEY");
   // A SAVED selection (ZERO_SELECTED_PROVIDER=google from the removed Gemini Code Assist sign-in) with no Google key falls
-  // through to the configured provider, as the removed client did; an explicit `provider: "google"` still demands a key.
-  if (requestedProvider === "google" && (config.provider === "google" || googleKey)) {
+  // through to the configured provider. An unscoped apiKey follows normal provider detection.
+  if (requestedProvider === "google" && (config.provider === "google" || (!config.apiKey && googleKey))) {
     const forcedProvider = envString(env, "ZERO_FORCE_PROVIDER");
     if (forcedProvider && forcedProvider !== "google") {
       throw new PiRouteError(`${config.provider ? "RuntimeConfig.provider" : "ZERO_SELECTED_PROVIDER"} conflicts with ZERO_FORCE_PROVIDER`);

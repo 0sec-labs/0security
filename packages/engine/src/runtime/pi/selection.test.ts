@@ -22,7 +22,7 @@ const CLEARED = [
   "KIMI_API_KEY", "KIMI_BASE_URL", "QWEN_API_KEY", "QWEN_BASE_URL", "Z_AI_API_KEY", "Z_AI_BASE_URL", "XAI_API_KEY", "XAI_BASE_URL",
   "OPENCODE_API_KEY", "OPENCODE_BASE_URL", "TOGETHER_API_KEY", "TOGETHER_BASE_URL", "GMI_API_KEY", "GMI_BASE_URL", "ZERO_MODEL",
   "ZERO_SELECTED_PROVIDER", "ZERO_FORCE_PROVIDER", "ZERO_REGION_OVERRIDE", "ZERO_CHATGPT_ACCESS_TOKEN", "ZERO_CHATGPT_OAUTH_REFRESH_TOKEN",
-  "ZERO_CHATGPT_ACCOUNT_ID", "ZERO_DEV_SOURCE_ROOT", "ZERO_LLM_FALLBACK",
+  "GEMINI_API_KEY", "GOOGLE_API_KEY", "ZERO_CHATGPT_ACCOUNT_ID", "ZERO_DEV_SOURCE_ROOT", "ZERO_LLM_FALLBACK",
 ];
 
 beforeEach(() => {
@@ -104,6 +104,14 @@ describe("provider selection (PiAiRuntime)", () => {
     delete process.env["GEMINI_API_KEY"];
     // An explicit provider has no fall-through: it demands its own key.
     expect(make({ provider: "google" }).getConfigurationDiagnostics().valid).toBe(false);
+  });
+
+  it("does not let a saved Gemini selection claim an unscoped runtime API key", () => {
+    process.env.ZERO_SELECTED_PROVIDER = "google";
+    process.env.GEMINI_API_KEY = "gemini-fixture";
+    expect(make({ apiKey: "sk-ant-fixture" }).resolvedProvider()).toBe("anthropic");
+    expect(make().resolvedProvider()).toBe("google");
+    expect(make({ provider: "google", apiKey: "explicit-fixture" }).resolvedProvider()).toBe("google");
   });
 
   it("rejects an explicit provider conflicting with FORCE even with a supplied API key", async () => {
