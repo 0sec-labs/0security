@@ -1,5 +1,6 @@
 import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
 import { proposeFixOnAttachedPi } from "./fix-remote-pi.js";
+import { selectedWorkbenchFix } from "../workbench-fix-protocol.js";
 import { proposePiFix, solePiFixSource, supportsPiSourceFix } from "./fix-pi.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
 import { metricPullRequest } from "../metric-pr.js";
@@ -432,6 +433,10 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
   let committedFix: FixOutcome | undefined;
   let pendingPublication: FixOutcome | undefined;
   try {
+    const workbenchFix = selectedWorkbenchFix();
+    if (workbenchFix && (options.pr || options.retryPublication || options.test?.length || options.sandbox || options.sandboxProfile)) {
+      throw new UsageError("Workbench Pi remediation requires --no-pr and supports the bounded proposal without test commands.");
+    }
     try { options = applySandboxProfile(options); } catch (error) { throw new UsageError((error as Error).message); }
     const budget = Number(options.budget);
     if (!Number.isFinite(budget) || budget <= 0) throw new UsageError("--budget must be a positive number of USD.");
@@ -453,7 +458,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     if (options.engineReceipt !== undefined && (!attached || !REMOTE_PI_VERIFICATION_SESSION.safeParse(options.engineReceipt).success)) {
       throw new UsageError("--engine-receipt requires an attached engine and a valid saved session ID.");
     }
-    const requirePi = attached || options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
+    const requirePi = attached || Boolean(workbenchFix) || options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
     const storedFinding = deps.loadFinding(id, options.dbPath);
     if (options.sourceFile && storedFinding.path) throw new UsageError("--source-file is for findings without a recorded source path.");
     let finding = options.sourceFile ? { ...storedFinding, path: options.sourceFile } : storedFinding;
@@ -462,6 +467,9 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     };
     try { repo = (await deps.git(resolve(options.repo ?? process.cwd()), ["rev-parse", "--show-toplevel"])).trim(); }
     catch { throw new UsageError("Run this inside the git repository the finding is in, or pass --repo."); }
+    if (workbenchFix && realpathSync(repo) !== workbenchFix.workspace) {
+      throw new UsageError("Workbench remediation must use the granted repository.");
+    }
     if (finding.path && isAbsolute(finding.path)) {
       const path = relative(repo, finding.path);
       if (!isAbsolute(path) && !path.split(sep).includes("..") && path) finding = { ...finding, path: path.split(sep).join("/") };
@@ -594,7 +602,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const outcomeBase = { finding: finding.id, branch };
     // A Maven or Gradle dependency finding with a fixed version is a version edit: make it directly, with no model call, and
     // leave the cases it cannot decide (a parent or BOM outside the repository, a variable, a range) to the model.
-    const direct = options.engineReceipt || inferredSource || usedScanFile || options.sourceFile || options.includeFile?.length
+    const direct = workbenchFix || options.engineReceipt || inferredSource || usedScanFile || options.sourceFile || options.includeFile?.length
       ? { applied: false as const, reason: undefined } : directJavaBump(tree, finding);
     let thread: ThreadOutcome;
     if (direct.applied) {
@@ -607,6 +615,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
         timeoutMs: Number(options.timeout) * 1000, git: deps.git, signal: options.signal, policy,
         includeFile: options.includeFile, expectedHead: inferredSource?.head,
       };
+      if (workbenchFix) piInput.requestProposal = workbenchFix.requestProposal;
       if (attached) piInput.requestProposal = (head, digest, signal) => proposeFixOnAttachedPi(
         () => deps.open(options), options.engineWorkspace ?? repo, piInput, head, digest, signal, options.engineReceipt,
       );

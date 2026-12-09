@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createConsoleRuntime, isAdmittedSmolvmWorkbench, parseWorkbenchRequestId, withWorkflowAuditExecutionPolicy, WORKBENCH_REQUEST_ID_HEADER } from "@0/engine";
@@ -7,6 +7,7 @@ import type { ConsoleSession, ConsoleSessionConfig, WorkflowAuditExecutionPolicy
 import { osecDB } from "@0/engine/storage";
 import { findingFromRow } from "./state/findings-data.js";
 import { validateWorkbenchSource, WORKBENCH_SOURCE_MANIFEST } from "./workbench-pinned-source.js";
+import { workbenchFixRequest } from "./workbench-fix-protocol.js";
 import { normalizeSettings } from "./state/settings.js";
 import { parseApprovals } from "@0/engine/shared";
 import { createLocalConsoleSession } from "./console-session.js";
@@ -129,6 +130,24 @@ async function runGuest(cli: boolean): Promise<number> {
               throw new Error("Invalid workbench provider model grant");
             }
             process.env.ZERO_WORKBENCH_PROVIDER_MODELS = JSON.stringify(selection.models);
+          }
+          if (cli && frame.fixInference !== undefined) {
+            const request = workbenchFixRequest.parse(frame.fixInference);
+            if (request.model !== selection.model || request.provider !== selection.provider) throw new Error("Fix inference does not match the workbench grant");
+            const payloadDigest = createHash("sha256").update(JSON.stringify([request.system, request.payload])).digest("hex");
+            if (payloadDigest !== request.payloadDigest) throw new Error("Workbench fix payload digest mismatch");
+            const { inferPiFix } = await import("./commands/fix-pi.js");
+            turn = new AbortController();
+            const deadline = AbortSignal.timeout(request.timeoutMs);
+            const signal = AbortSignal.any([turn.signal, deadline]);
+            emit({ type: "ready", platform: process.platform, workspace: process.cwd() });
+            const stopped = () => ({ failed: true, timedOut: deadline.aborted, budgetExhausted: false,
+              error: "Workbench fix inference stopped." });
+            try {
+              const result = await inferPiFix(request, signal, stopped).catch(() => ({ ...stopped(), costUnknown: true as const }));
+              emit({ type: "fix-inference", value: { ...result, sourceHead: request.head, payloadDigest } });
+            } finally { await finish(); }
+            return;
           }
           if (cli) {
             if (!Array.isArray(frame.args) || frame.args.length > 512 || frame.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid CLI argv");

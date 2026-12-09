@@ -2,13 +2,15 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync
 import { randomUUID } from "node:crypto";
 import { resolveInvocation } from "./command-grammar.js";
 import { homedir } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { hasKnownPricing, homeStateDir, modelProvider } from "@0/engine/shared";
 import { ANALYTICS_LEVEL_ENV, getSmolvmWorkbenchStatus, isAdmittedSmolvmWorkbench, isWorkbenchBrokerProvider, levelAtLeast, resolveAnalyticsLevel, createConsoleRuntime, createWorkbenchProviderBroker } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage, SmolvmWorkbenchResult } from "@0/engine";
 import { currentWorkbenchAssets } from "./workbench-assets.js";
 import { mapWorkbenchCliArguments } from "./workbench-console-protocol.js";
-import { runWorkbenchCli } from "./workbench-console-session.js";
+import { configureWorkbenchFix } from "./workbench-fix-protocol.js";
+import { runWorkbenchCli, runWorkbenchFixInference } from "./workbench-console-session.js";
 import { remoteBackendClientId } from "./backend-client-mode.js";
 import { PROVIDERS } from "./state/provider-status.js";
 import { loadGlobalSettings, normalizeSettings, saveSettings } from "./state/settings.js";
@@ -273,6 +275,31 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
     resolveCredentials: runtime.workbenchCredentialResolver(),
     baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: config.allowLocalUpstream === true,
   });
+  if (workflow === "fix") {
+    configureWorkbenchFix({ workspace: workspaceRoot, async requestProposal(head, payloadDigest, signal, request) {
+      let emptyWorkspace: string | undefined;
+      try {
+        emptyWorkspace = await mkdtemp("/tmp/0-workbench-fix-");
+        const result = await runWorkbenchFixInference({
+          workbench: { ...config, workspaceRoot: emptyWorkspace },
+          selection: { provider: providerId, model },
+          provider: { ...broker.grant, request: broker.request, close: broker.close },
+          assets: currentWorkbenchAssets(), network: false,
+          guestSettings: resolveWorkbenchGuestSettings(hostSettings),
+        }, { ...request, head, payloadDigest, provider: providerId, model }, signal);
+        const { output, payloadDigest: returnedDigest, ...receipt } = result;
+        return { ...receipt, ...(output ? { proposal: { payloadDigest: returnedDigest, output } } : {}) };
+      } catch (error) {
+        const detail = error instanceof Error ? error.message.slice(0, 300) : "Unknown workbench error";
+        return { failed: true, timedOut: signal.reason?.name === "TimeoutError", budgetExhausted: false, costUnknown: true,
+          error: `The isolated Pi proposal did not return a complete receipt: ${detail}` };
+      } finally {
+        await broker.close();
+        if (emptyWorkspace) await rm(emptyWorkspace, { recursive: true, force: true });
+      }
+    } });
+    return undefined;
+  }
   const network = workbenchNetworkEnabled();
   const controller = new AbortController();
   let signalCode: number | undefined;

@@ -137,7 +137,7 @@ export interface PiFixInput {
   git: FixDeps["git"]; includeFile?: readonly string[]; provider?: string; reasoning?: string; signal?: AbortSignal; expectedHead?: string;
   preview?: boolean;
   expectedPayloadDigest?: string;
-  requestProposal?: (head: string, payloadDigest: string, signal: AbortSignal) => Promise<PiFixOutcome>;
+  requestProposal?: (head: string, payloadDigest: string, signal: AbortSignal, request: PiFixInferenceRequest) => Promise<PiFixOutcome>;
 }
 
 export async function proposePiFix(input: PiFixInput, createRuntime = createNativeApiRuntime): Promise<PiFixOutcome> {
@@ -211,9 +211,11 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
   if (input.expectedPayloadDigest && input.expectedPayloadDigest !== payloadDigest) {
     return refused("The engine source or approved edit request differs from the client snapshot.");
   }
+  const request: PiFixInferenceRequest = { system, payload, expandedContext,
+    budget: input.budget, timeoutMs: input.timeoutMs, model: input.model, provider: input.provider, reasoning: input.reasoning };
   const inference = input.requestProposal
-    ? await input.requestProposal(head, payloadDigest, signal)
-    : await inferPiFix(input, system, payload, expandedContext, signal, interrupted, createRuntime);
+    ? await input.requestProposal(head, payloadDigest, signal, request)
+    : await inferPiFix(request, signal, interrupted, createRuntime);
   const { costUsd, tokens } = inference;
   const measured = { costUsd, tokens };
   if (input.requestProposal && signal.aborted) {
@@ -292,10 +294,17 @@ export async function proposePiFix(input: PiFixInput, createRuntime = createNati
     ...(input.preview ? { proposal: { payloadDigest, output } } : {}) };
 }
 
-async function inferPiFix(
-  input: PiFixInput, system: string, payload: string, expandedContext: boolean, signal: AbortSignal,
-  interrupted: () => PiFixOutcome, createRuntime: typeof createNativeApiRuntime,
+export interface PiFixInferenceRequest extends Pick<PiFixInput, "budget" | "timeoutMs" | "model" | "provider" | "reasoning"> {
+  system: string;
+  payload: string;
+  expandedContext: boolean;
+}
+
+export async function inferPiFix(
+  input: PiFixInferenceRequest, signal: AbortSignal,
+  interrupted: () => PiFixOutcome, createRuntime = createNativeApiRuntime,
 ): Promise<PiFixOutcome & { output?: string }> {
+  const { system, payload, expandedContext } = input;
   const env = { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
     ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: String(MAX_OUTPUT_TOKENS), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" };
   const runtime = createRuntime({ type: "api", ...(input.model ? { model: input.model } : {}), ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),

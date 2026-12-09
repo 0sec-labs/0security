@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { osecDB } from "@0/engine/storage";
@@ -785,9 +786,12 @@ it("validates an attached proposal against the client snapshot before applying i
   expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
 
   const result = await proposePiFix({
-    ...input, requestProposal: async (head, digest) => {
+    ...input, requestProposal: async (head, digest, requestSignal, request) => {
       expect(head).toBe(preview.sourceHead);
       expect(digest).toBe(preview.proposal?.payloadDigest);
+      expect(createHash("sha256").update(JSON.stringify([request.system, request.payload])).digest("hex")).toBe(digest);
+      expect(request.budget).toBe(input.budget);
+      expect(requestSignal.aborted).toBe(false);
       return preview;
     },
   });

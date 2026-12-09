@@ -3,6 +3,7 @@ import { z } from "zod";
 import { realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { workbenchFixRequest, workbenchFixResult } from "./workbench-fix-protocol.js";
 import { sealConsoleWorkflowLifecycle } from "./console-workflow-lifecycle.js";
 import { DEFAULT_MAX_TOOL_ITERATIONS, getWorkflowAuditExecutionPolicy, parseWorkbenchRequestId, runSmolvmWorkbench, WORKBENCH_REQUEST_ID_HEADER } from "@0/engine";
 import type { ConsoleSession, ConsoleSessionConfig, ConsoleSessionCheckpoint, ConsoleRenderCallbacks, ConsoleTurnOutcome, SmolvmWorkbenchResult, SmolvmWorkbenchOptions } from "@0/engine";
@@ -388,4 +389,29 @@ export async function runWorkbenchCli(options: WorkbenchControllerOptions & { ar
   const cancel = () => controller.abort.abort(); options.signal?.addEventListener("abort", cancel, { once: true });
   try { if (options.signal?.aborted) cancel(); await controller.start(); controller.status("running"); const result = await controller.done!; return { ...result, exitCode: exitCode ?? result.exitCode }; }
   finally { options.signal?.removeEventListener("abort", cancel); }
+}
+
+/** Run one bounded text-only proposal in an empty guest workspace. */
+export async function runWorkbenchFixInference(options: WorkbenchControllerOptions, input: unknown, signal: AbortSignal) {
+  const controller = new Controller(options, { fixInference: workbenchFixRequest.parse(input) }, true);
+  let inference: ReturnType<typeof workbenchFixResult.parse> | undefined;
+  controller.receive = frame => {
+    if (frame.type !== "fix-inference" || inference) throw new Error("Invalid fix inference event");
+    inference = workbenchFixResult.parse(frame.value);
+  };
+  const cancel = () => controller.abort.abort();
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    signal.throwIfAborted();
+    await controller.start();
+    const result = await controller.done!;
+    if (result.cleanupFailed || result.exitCode !== 0 || !inference) throw new Error(result.error ?? "Workbench fix inference did not finish cleanly");
+    return inference;
+  } catch (error) {
+    await controller.done?.catch(() => undefined);
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    await options.provider.close?.();
+  }
 }
