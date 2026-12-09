@@ -84,6 +84,48 @@ it.each(["success", "disabled model", "provider model alias", "dirty", "unrelate
   },
 );
 
+it.each([
+  { path: "infra/service.yaml", source: "apiVersion: v1\nkind: Service\nmetadata: {name: fixture}\n", admitted: true },
+  { path: ".github/workflows/check.yml", source: "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n", admitted: true },
+  { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
+])("advises from committed configuration when supported ($path)", async ({ path, source, admitted }) => {
+  const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));
+  try {
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "core.hooksPath=/dev/null",
+      "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { encoding: "utf8" }).trim();
+    git("init", "-q");
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), source);
+    git("add", ".");
+    git("commit", "-qm", "Configuration");
+    const executeNative = vi.fn(async (_system: string, messages: unknown, tools: unknown[]) => {
+      expect(JSON.stringify(messages)).toContain(`1: ${source.split("\n")[0]}`);
+      expect(tools).toEqual([]);
+      return { content: [{ type: "text", text: "verdict" }], stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 10 } };
+    });
+    modelEnabled.mockReturnValue(true);
+    const createRuntime = vi.fn(() => ({
+      resolvedModel: () => "gpt-4o-mini", resolvedPricingModel: () => "gpt-4o-mini",
+      resolvedProvider: () => "openai", connectionIdentity: () => "test", outputTokenLimit: 2048,
+      isAvailable: async () => true, executeNative,
+    }));
+    const result = await verifyOnPi({ folder: root, model: "gpt-4o-mini", budget: 0.3, timeoutMs: 10_000, apply: true,
+      findings: [{ id: "one", path, title: "Review config", description: "Inspect the committed configuration.", category: "privacy", startLine: 1 }],
+    }, createRuntime as never);
+    if (admitted) {
+      expect(executeNative).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({ reply: "verdict", evidence: { head: git("rev-parse", "HEAD") } });
+      expect(result?.evidence?.lines.has(path)).toBe(true);
+      expect(result?.evidence?.applyCurrent).toBeUndefined();
+    } else {
+      expect(result).toBeUndefined();
+      expect(createRuntime).not.toHaveBeenCalled();
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it.runIf(Boolean(process.env.ZERO_VERIFY_RELEASE_CLI))("persists a source-pinned verdict through the packaged CLI", async () => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-release-"));
   const repo = join(root, "repo");

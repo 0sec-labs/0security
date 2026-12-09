@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { isAbsolute, relative, sep } from "node:path";
 import { promisify } from "node:util";
-import { createNativeApiRuntime } from "@0/engine";
+import { createNativeApiRuntime, isGitHubWorkflowPath, isIaCYamlPath, isReviewableGitHubWorkflow, isReviewableIaCYaml } from "@0/engine";
 import { blockJson, verifyPrompt, type VerifyPromptFinding } from "@0/engine/shared";
 import { runBoundedPiText, type BoundedPiTextOutcome } from "./bounded-pi-text.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
@@ -19,12 +19,13 @@ export interface PiVerificationOutcome extends BoundedPiTextOutcome {
   evidence?: { head: string; lines: ReadonlyMap<string, number>; applyCurrent?: () => boolean };
 }
 
-function sourcePath(folder: string, value?: string): string | undefined {
+function sourcePath(folder: string, value?: string, allowConfiguration = false): string | undefined {
   if (!value) return undefined;
   const path = (isAbsolute(value) ? relative(folder, value) : value).split(sep).join("/");
-  if (!SOURCE_EXTENSION.test(path) || isAbsolute(path) || /[\\\u0000-\u001f\u007f]/u.test(path)
-      || path.split("/").some(part => !part || part.startsWith(".") || EXCLUDED_SEGMENTS.has(part.toLowerCase()))) return undefined;
-  return path;
+  if (isAbsolute(path) || /[\\\u0000-\u001f\u007f]/u.test(path)) return undefined;
+  if (allowConfiguration && isGitHubWorkflowPath(path)) return path;
+  if (path.split("/").some(part => !part || part.startsWith(".") || EXCLUDED_SEGMENTS.has(part.toLowerCase()))) return undefined;
+  if (SOURCE_EXTENSION.test(path) || (allowConfiguration && isIaCYamlPath(path))) return path;
 }
 
 async function createSourceSnapshot(folder: string, claims: readonly VerifyPromptFinding[], signal: AbortSignal, apply: boolean) {
@@ -77,6 +78,10 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
     const bytes = await git(["cat-file", "blob", blob.oid]);
     if (bytes.length !== blob.bytes || bytes.includes(0)) return undefined;
     const text = new TextDecoder("utf8", { fatal: true }).decode(bytes);
+    if (isIaCYamlPath(path)) {
+      const reviewable = isGitHubWorkflowPath(path) ? isReviewableGitHubWorkflow(text) : isReviewableIaCYaml(text);
+      if (!reviewable) return undefined;
+    }
     const file = text ? text.replace(/\n$/u, "").split("\n") : [];
     lines.set(path, file.length);
     source.push({ path, source: file.map((line, index) => `${index + 1}: ${line}`).join("\n") });
@@ -100,7 +105,7 @@ export async function verifyOnPi(input: {
 }, createRuntime = createNativeApiRuntime): Promise<PiVerificationOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
-  const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path) }));
+  const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, true) }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
   const fullSnapshot = input.apply ? await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined) : undefined;
   const snapshot = fullSnapshot ?? (signal.aborted ? undefined :
