@@ -1,8 +1,12 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { isAdmittedSmolvmWorkbench } from "@0/engine";
 import { readFolderFile } from "./folder-files.js";
-import { readWorkbenchPrDiff, readWorkbenchSource, workbenchDiffPaths } from "./workbench-pinned-source.js";
+import { captureWorkbenchSource, readWorkbenchPrDiff, readWorkbenchSource, workbenchDiffPaths, workbenchSourceRevision } from "./workbench-pinned-source.js";
 
 vi.mock("@0/engine", async importOriginal => ({
   ...await importOriginal<typeof import("@0/engine")>(),
@@ -44,4 +48,27 @@ it("uses only the pinned host diff for the requested ref, including its added-li
   const source = readWorkbenchSource("/workspace", ["app.ts"], "HEAD~1");
   expect(source).toEqual({ head, base, files: [{ path: "app.ts", content }] });
   expect(readWorkbenchPrDiff("/workspace", source!, "HEAD~1")).toEqual({ base, head, files: prFiles });
+});
+
+it("captures committed files in byte-bounded groups and publishes their verified sizes", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "workbench-source-size-"));
+  try {
+    const a = `export const a = "${"a".repeat(36 * 1024)}";\n`;
+    const b = `export const b = "${"b".repeat(36 * 1024)}";\n`;
+    const sources = new Map([["a.ts", a], ["b.ts", b]]);
+    for (const [path, content] of sources) writeFileSync(join(folder, path), content);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+      "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    git("init");
+    git("add", ".");
+    git("commit", "-m", "fixture");
+    const manifest = await captureWorkbenchSource(folder);
+    expect(manifest?.head).toBe(git("rev-parse", "HEAD"));
+    expect(manifest?.files.map(file => [file.path, file.bytes])).toEqual([["a.ts", Buffer.byteLength(a)], ["b.ts", Buffer.byteLength(b)]]);
+    vi.mocked(isAdmittedSmolvmWorkbench).mockReturnValue(true);
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => sources.get(path) ?? JSON.stringify(manifest));
+    expect(workbenchSourceRevision("/workspace")?.sizes).toEqual(new Map([["a.ts", Buffer.byteLength(a)], ["b.ts", Buffer.byteLength(b)]]));
+    expect(readWorkbenchSource("/workspace", ["a.ts", "b.ts"])).toBeUndefined();
+    expect(readWorkbenchSource("/workspace", ["a.ts"], undefined, true)?.files).toEqual([{ path: "a.ts", content: a }]);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
 });

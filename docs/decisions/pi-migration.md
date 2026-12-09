@@ -79,3 +79,7 @@ A second live engine-only rehearsal used Foxguard and GPT-6 Luna with a triage t
 A live engine-only rehearsal selected GPT-6 Luna for triage and GPT-6 Sol for review. Luna scored two units in one call under the separate $0.03 cap. Both review receipts recorded Sol and the CLI reported $0.006234 in review spend.
 
 Local and mirrored scans of committed files use the same pinned source sizing as engine-only planning. Auto mode sends individually bounded files through multiple Pi requests when the selection exceeds one request. A packaged Linux ARM64 run reviewed two 36 KiB files in two GPT-6 Luna batches. Resume retained both reviews and recorded zero additional spend.
+
+The macOS workbench host now captures committed source in groups bounded by both file count and bytes. It includes verified sizes with the source hashes so the guest can apply the same planning limits. The guest validates the recorded size and hash before inference and accepts older manifests that contain hashes alone. The per-file and PR patch limits still apply.
+
+A native macOS SmolVM rehearsal reviewed two 36 KiB committed source files in two GPT-6 Luna batches. Exactly two authorized requests passed through the host broker, the guest report recorded complete coverage and $0.0015583 in review spend, and the VM cleaned up successfully.

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { isAdmittedSmolvmWorkbench } from "@0/engine";
 import { z } from "zod";
 import { readFolderFile } from "./folder-files.js";
-import { MAX_PINNED_SOURCE_FILES, pinScanSource, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
+import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 import { pinPrDiff, type PinnedPrDiff } from "./scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "./scan-review.js";
 
@@ -17,7 +17,7 @@ const manifestSchema = z.object({
     prFiles: z.array(z.object({ path: z.string().max(1024), patch: z.string().max(65536),
       addedLines: z.array(z.tuple([z.number().int().positive(), z.number().int().positive()])).min(1) }).strict()).max(MAX_MANIFEST_FILES).optional(),
   }).strict().optional(),
-  files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/) }).strict()).max(MAX_MANIFEST_FILES),
+  files: z.array(z.object({ path: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().nonnegative().max(MAX_PINNED_SOURCE_BYTES).optional() }).strict()).max(MAX_MANIFEST_FILES),
 }).strict().refine(manifest => manifest.files.length > 0 || manifest.diff !== undefined);
 export const validateWorkbenchSource = (value: unknown) => manifestSchema.parse(value);
 export type WorkbenchSourceManifest = z.infer<typeof manifestSchema>;
@@ -41,15 +41,32 @@ export async function captureWorkbenchSource(folder: string, args: readonly stri
   const paths = reviewScopeFiles(folder, diff?.paths);
   if (diff && paths.length !== diff.paths.length) return;
   if (!paths.length || paths.length > MAX_MANIFEST_FILES) return;
-  let head = diff?.head;
+  const head = diff?.head ?? await cleanPinnedHead(folder);
+  if (!head) return;
+  const sizes = await pinnedCommitFileSizes(folder, head, new Set(paths)).catch(() => undefined);
+  if (sizes?.size !== paths.length) return;
+  const groups: string[][] = [];
+  let group: string[] = [];
+  let bytes = 0;
+  for (const path of paths) {
+    const size = sizes.get(path)!;
+    if (size > MAX_PINNED_SOURCE_BYTES) return;
+    if (group.length === MAX_PINNED_SOURCE_FILES || bytes + size > MAX_PINNED_SOURCE_BYTES) {
+      groups.push(group);
+      group = [];
+      bytes = 0;
+    }
+    group.push(path);
+    bytes += size;
+  }
+  if (group.length) groups.push(group);
   const files: WorkbenchSourceManifest["files"] = [];
   const prFiles: PinnedPrDiff["files"][number][] = [];
   let patchBytes = 0;
-  for (let offset = 0; offset < paths.length; offset += MAX_PINNED_SOURCE_FILES) {
-    const source = await pinScanSource(folder, paths.slice(offset, offset + MAX_PINNED_SOURCE_FILES), diff?.base, { changedPaths: diff?.paths });
-    if (!source || (head && source.head !== head) || source.base !== diff?.base) return;
-    head = source.head;
-    files.push(...source.files.map(file => ({ path: file.path, digest: digest(file.content) })));
+  for (const group of groups) {
+    const source = await pinScanSource(folder, group, diff?.base, { changedPaths: diff?.paths });
+    if (!source || source.head !== head || source.base !== diff?.base) return;
+    files.push(...source.files.map(file => ({ path: file.path, digest: digest(file.content), bytes: Buffer.byteLength(file.content) })));
     if (pr) {
       const patch = await pinPrDiff(folder, source, { allowSubset: true });
       if (!patch) return;
@@ -74,7 +91,10 @@ function readManifest(folder: string, ref?: string): WorkbenchSourceManifest | u
 
 export function workbenchSourceRevision(folder: string, ref?: string) {
   const manifest = readManifest(folder, ref);
-  return manifest?.files.length ? { head: manifest.head, base: manifest.diff?.base, paths: manifest.files.map(file => file.path) } : undefined;
+  if (!manifest?.files.length) return;
+  const sizes = new Map(manifest.files.flatMap(file => file.bytes === undefined ? [] : [[file.path, file.bytes] as const]));
+  return { head: manifest.head, base: manifest.diff?.base, paths: manifest.files.map(file => file.path),
+    ...(sizes.size === manifest.files.length ? { sizes } : {}) };
 }
 
 export function workbenchDiffPaths(folder: string, ref: string): string[] | undefined {
@@ -92,15 +112,18 @@ export function readWorkbenchSource(folder: string, paths: readonly string[], re
   const manifest = readManifest(folder, ref);
   if (!manifest) return;
   try {
-    const entries = new Map(manifest.files.map(file => [file.path, file.digest]));
+    const entries = new Map(manifest.files.map(file => [file.path, file]));
     if (paths.length > MAX_PINNED_SOURCE_FILES || (!allowSubset && paths.length !== entries.size) || entries.size !== manifest.files.length) return;
     const files = [];
     for (const path of paths) {
-      if (!entries.has(path) || path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..")) return;
-      const content = readFolderFile(folder, path, { maxBytes: 64 * 1024 });
-      if (content === undefined || digest(content) !== entries.get(path)) return;
+      const entry = entries.get(path);
+      if (!entry || path.includes("\\") || path.split("/").some(part => !part || part === "." || part === "..")) return;
+      const content = readFolderFile(folder, path, { maxBytes: MAX_PINNED_SOURCE_BYTES });
+      if (content === undefined || digest(content) !== entry.digest
+        || (entry.bytes !== undefined && Buffer.byteLength(content) !== entry.bytes)) return;
       files.push({ path, content });
     }
+    if (!fitsPinnedInferenceSource(files)) return;
     return { head: manifest.head, ...(manifest.diff ? { base: manifest.diff.base } : {}), files };
   } catch { return; }
 }

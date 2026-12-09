@@ -69,6 +69,7 @@ export interface PlanInput {
   pinnedSource?: boolean;
   pinnedBase?: string;
   pinnedManifestPaths?: readonly string[];
+  pinnedManifestSizes?: ReadonlyMap<string, number>;
   worktreeSource?: PinnedScanSource;
   pinnedSettingsKey?: string;
   scope?: readonly string[];
@@ -122,6 +123,7 @@ export function committedBatchFits(sizes: ReadonlyMap<string, number>): (units: 
 
 async function batchFits(input: PlanInput, head: string | undefined, units: readonly InventoryUnit[]) {
   if (input.worktreeSource) return worktreeBatchFits(input.worktreeSource);
+  if (input.pinnedManifestSizes) return committedBatchFits(input.pinnedManifestSizes);
   if (!input.pinnedSource || input.pinnedManifestPaths || !head) return;
   const paths = new Set(units.flatMap(unit => unit.files ?? [unit.path]));
   if (!paths.size) return;
