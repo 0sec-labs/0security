@@ -1,6 +1,6 @@
 export {
   DEFAULT_MAX_TOOL_ITERATIONS,
-  createConsoleSession, usesScopedPiReview, isWorkflowReadTool,
+  createConsoleSession, isWorkflowReadTool,
   createConsoleRuntime,
   buildConsoleSystemPrompt,
   isDangerousLocalRoot,

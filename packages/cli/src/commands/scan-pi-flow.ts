@@ -10,10 +10,10 @@ import { trapInterrupts } from "../scan-interrupt.js";
 import { boundedPolicySchema } from "../scan-bounded-policy.js";
 import { knownIn } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
-import { readWorkbenchPrDiff, readWorkbenchSource } from "../workbench-pinned-source.js";
+import { readWorkbenchPrDiff, readWorkbenchSource, workbenchEmptyPrRevision } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource, pinWorktreeSource } from "../scan-pinned-source.js";
+import { pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
@@ -24,6 +24,29 @@ import { coverageRounds, DEFAULT_RETRIES } from "../scan-batches.js";
 import { continuePiSourceCoverage, retryPiSourceScan } from "./scan-pi-source.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
+
+/** Preserve pinned PR coverage when Git's head-side selection is empty. */
+export async function emptyDiffScanOutcome(
+  resolved: ResolvedTarget, diff: string, skill: ScanOptions["skill"], startedAt: string, budgetUsd: number,
+  err: ScanDeps["err"],
+): Promise<ScanOutcome> {
+  const pr = skill === "pr-diff-review";
+  const workbench = pr && resolved.folder === "/workspace" ? workbenchEmptyPrRevision(resolved.folder, diff) : undefined;
+  const local = pr && !workbench
+    ? await resolvePinnedSourceDiff(resolved.folder, diff, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
+  const revision = workbench ?? (local && { head: local.head, base: local.base, partialPr: local.paths.length > 0 });
+  const missingHeadSelection = pr && (!revision || revision.partialPr);
+  const summary = missingHeadSelection
+    ? `No head-side files were selected from ${diff}, so nothing was scanned.`
+    : `No files differ from ${diff}, so nothing was scanned.`;
+  err(missingHeadSelection ? summary : `no files differ from ${diff}; nothing to scan`);
+  return {
+    target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
+    budgetUsd, budgetExhausted: false, failed: false, summary,
+    ...(revision ? { costUsd: 0, sourceReview: { runner: "pi", head: revision.head, base: revision.base,
+      files: 0, reviewed: 0, ...(revision.partialPr ? { partialPr: true } : {}) } } : {}),
+  };
+}
 
 interface PiSourceReview {
   review?: { outcome: ScanOutcome; merged: ReturnType<typeof mergePasses>; report: ScanReport };

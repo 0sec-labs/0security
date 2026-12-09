@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { buildConsoleSystemPrompt, createConsoleSession, describeCaughtError, usesScopedPiReview } from "./turn-engine.js";
+import { buildConsoleSystemPrompt, createConsoleSession, describeCaughtError } from "./turn-engine.js";
 import { MAX_PLANNER_RECONNECTS } from "./turn-engine/session.js";
 import type { ConsoleUsageReport } from "./turn-engine.js";
 import type {
@@ -2358,8 +2358,6 @@ it("keeps the defensive Pi scheduler when the operator enables and disables web 
     tools: [reconToolDefinitions.web_search!], approvals: "ask" as const, approveTool };
   const session = createConsoleSession(config);
   try {
-    expect(usesScopedPiReview(config)).toBe(true);
-    expect(usesScopedPiReview({ ...config, webSearchEnabled: true })).toBe(false);
     expect(await session.send("Summarize the supplied context.")).toMatchObject({ stopReason: "end_turn" });
     session.setWebSearchEnabled(true);
     const searched = await session.send("Find JSON Schema documentation.");
@@ -2469,7 +2467,6 @@ it("keeps restored finding-impact reviews tool free even when a generic report h
   ]);
   const config = { runtime, initialCheckpoint: checkpoint, webSearchEnabled: true,
     conversationHistory: { read, list: async () => [] }, workflowLifecycle: { invoke } };
-  expect(usesScopedPiReview(config)).toBe(true);
   const restored = createConsoleSession(config);
   try {
     expect(() => restored.setWebSearchEnabled?.(true)).toThrow(/unavailable/);
@@ -2610,7 +2607,6 @@ describe("caller-owned workflow lifecycle tools", () => {
       : mode === "with search" ? [reconToolDefinitions.web_search!] : [];
     const config = { runtime, role: "report" as const, tools, webSearchEnabled: mode === "with search",
       refineObjective: false, workflowLifecycle: { readOnly: true as const, invoke } };
-    if (mode === "with search") expect(usesScopedPiReview(config)).toBe(false);
     const session = createConsoleSession(config);
     try {
       const outcome = await session.send("Review the saved results.");
@@ -3894,7 +3890,6 @@ it("schedules scoped defensive code index lookups through Pi and retains their r
     tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] };
   const session = createConsoleSession(config);
   try {
-    expect(usesScopedPiReview(config)).toBe(true);
     const outcome = await session.send("Find the callers and routes associated with retention settings.");
     expect(scheduler).toHaveBeenCalledOnce();
     expect(outcome.stopReason).toBe("end_turn");

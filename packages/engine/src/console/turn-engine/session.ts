@@ -40,7 +40,6 @@ import { executionPolicy, legacyAskedFirst, type ApprovalsChoice } from "../../s
 /** Maximum consecutive transport reconnect attempts per failure streak (mirrors native-loop MAX_TRANSIENT_RETRIES). */
 export const MAX_PLANNER_RECONNECTS = 6;
 
-export { usesScopedPiReview } from "./pi-review-history.js";
 
 export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSession {
   const cp = requested.initialCheckpoint === undefined

@@ -57,12 +57,12 @@ import { applyWorkflowDefaults } from "../workflow-defaults.js";
 import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
-import { resolvePinnedSourceDiff, type PinnedScanSource } from "../scan-pinned-source.js";
+import type { PinnedScanSource } from "../scan-pinned-source.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
 import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage, selectPinnedBatchSource } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
-import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
+import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { emptyDiffScanOutcome, resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
 import { waitForThread } from "./scan-wait.js";
 import { scanTimeout, DEFAULT_TIMEOUT_SECONDS } from "../scan-timeout.js";
 import { concurrencyText } from "../scan-eta.js";
@@ -964,30 +964,10 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const startedAt = deps.now().toISOString();
     const before = await deps.changedFiles(resolved.folder);
     const scope = await scanScope(resolved.folder, resolved.label, options, deps.diffFiles);
-    if (options.diff && scope) {
-      if (!scope.length && options.resume === undefined) {
-        // Preserve the empty report even when Git's head-side filter omitted a deletion.
-        const pr = options.skill === "pr-diff-review";
-        const pinned = pr && resolved.folder === "/workspace"
-          ? (await import("../workbench-pinned-source.js")).workbenchEmptyPrRevision(resolved.folder, options.diff)
-          : undefined;
-        const local = pr && !pinned ? await resolvePinnedSourceDiff(resolved.folder, options.diff, { allChanges: true, allowUnrelatedChanges: true }) : undefined;
-        const revision = pinned ?? (local && { head: local.head, base: local.base, partialPr: local.paths.length > 0 });
-        const missingHeadSelection = pr && (!revision || revision.partialPr);
-        const summary = missingHeadSelection
-          ? `No head-side files were selected from ${options.diff}, so nothing was scanned.`
-          : `No files differ from ${options.diff}, so nothing was scanned.`;
-        deps.err(missingHeadSelection ? summary : `no files differ from ${options.diff}; nothing to scan`);
-        const empty = emptyStoredReport(startedAt);
-        const outcome: ScanOutcome = {
-          target: resolved.reportTarget, roots: resolved.roots, threadId: "none", startedAt, completedAt: startedAt,
-          budgetUsd: budget, budgetExhausted: false, failed: false, summary,
-          ...(revision ? { costUsd: 0, sourceReview: { runner: "pi", head: revision.head, base: revision.base,
-            files: 0, reviewed: 0, ...(revision.partialPr ? { partialPr: true } : {}) } } : {}),
-        };
-        await writeReport(outcome, [], empty, "0-scan-empty", options, deps);
-        return;
-      }
+    if (options.diff && scope?.length === 0 && options.resume === undefined) {
+      const outcome = await emptyDiffScanOutcome(resolved, options.diff, options.skill, startedAt, budget, deps.err);
+      await writeReport(outcome, [], emptyStoredReport(startedAt), "0-scan-empty", options, deps);
+      return;
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err, matcherFlags(options))) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.

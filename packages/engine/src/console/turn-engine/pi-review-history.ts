@@ -6,7 +6,6 @@ import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
 import { hasListedPiWorkspaceEdits, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
-import { features } from "../../config/features.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
 import type { ConsoleSessionConfig } from "./types.js";
 import type { AgentRole, ToolDefinition, ToolCall, ToolResult } from "../../agent/types.js";
@@ -80,13 +79,6 @@ export function hasScopedReviewTools(config: ConsoleSessionConfig, role: AgentRo
       (tool.name === "web_search" && !webSearchEnabled) || isScopedReviewTool(tool.name, config))
     && !config.workflowAuthoring && (!config.workflowLifecycle || config.workflowLifecycle.readOnly === true)
     && (!config.skillEditor || !!config.skillAuthoring) && !config.mcpHost;
-}
-
-/** Scoped defensive sessions have no ambient extension tools. */
-export function usesScopedPiReview(config: ConsoleSessionConfig): boolean {
-  return config.runtime.type === "api" && (config.analysisOnly === true || config.initialCheckpoint?.analysisOnly === true
-    || hasScopedReviewTools(config, config.initialCheckpoint?.role ?? config.role ?? "audit",
-      config.webSearchEnabled ?? config.initialCheckpoint?.webSearchEnabled ?? features.webSearch));
 }
 
 const REVIEW_TOOL_SUBJECTS = new Map([
