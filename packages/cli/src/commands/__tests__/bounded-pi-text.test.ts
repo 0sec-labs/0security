@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { runBoundedPiText } from "../bounded-pi-text.js";
+import { runBoundedPiText, supportsBoundedPiOutputCap } from "../bounded-pi-text.js";
 
 vi.mock("../../web/operator-services.js", () => ({ webRuntimeEnv: () => ({}) }));
 vi.mock("../../web/connection-meta.js", () => ({ isConnectionModelEnabled: () => true }));
@@ -58,4 +58,17 @@ it("rejects an oversized prompt before reserving if the selected model cannot fi
   expect(result).toEqual({ costUsd: 0, tokens: 0, contextExceeded: true, error: "Fixture review exceeds the verified context window for gpt-4o-mini." });
   expect(beforeDispatch).not.toHaveBeenCalled();
   expect(executeNative).not.toHaveBeenCalled();
+});
+
+
+it.each(["chatgpt-codex", "chatgpt-plan"])("does not admit bounded inference on %s", async provider => {
+  const createRuntime = vi.fn();
+  const beforeDispatch = vi.fn();
+  expect(supportsBoundedPiOutputCap(provider, "responses")).toBe(false);
+  await expect(runBoundedPiText({
+    provider, system: "Review the supplied source.", prompt: "Retention is 14 days.",
+    label: "Fixture review", budget: 1, timeoutMs: 5000, maxOutputTokens: 512, beforeDispatch,
+  }, createRuntime)).resolves.toBeUndefined();
+  expect(createRuntime).not.toHaveBeenCalled();
+  expect(beforeDispatch).not.toHaveBeenCalled();
 });

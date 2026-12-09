@@ -21,9 +21,12 @@ export interface BoundedPiTextOutcome {
   provider?: string;
 }
 
+// The subscription Responses endpoints reject max_output_tokens.
+const uncappedSubscription = (provider: string | undefined) => provider === "chatgpt-codex" || provider === "chatgpt-plan";
+
 /** Only these tested wire combinations are eligible for metered bounded requests. */
 export function supportsBoundedPiOutputCap(provider: string | undefined, wire: string | undefined): boolean {
-  return !(provider === "azure" && wire !== "responses")
+  return !uncappedSubscription(provider) && !(provider === "azure" && wire !== "responses")
     && !(provider === "xai" && wire === "responses")
     && !(provider === "deepseek" && wire === "anthropic_messages");
 }
@@ -46,6 +49,7 @@ export async function runBoundedPiText(input: {
     error: `${input.label} cancelled before dispatch.`,
   });
   if (signal.aborted) return cancelledBeforeDispatch();
+  if (uncappedSubscription(input.provider)) return undefined;
   const runtime = createRuntime({
     type: "api", ...(input.model ? { model: input.model } : {}), timeout: input.timeoutMs, singleModel: true, autoRoute: false,
     ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),

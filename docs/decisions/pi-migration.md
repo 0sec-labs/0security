@@ -215,3 +215,5 @@ The host worker now checks that it can inspect its own process identity before s
 Installing only `procps` and its package dependencies into the minimal Bun 1.3.14 ARM64 image resolved the host worker prerequisite. With networking disabled and the process running as UID 1000, the compiled CLI passed bootstrap, database writes, scoped checkpoint restoration and confirmed exit. This isolates the runtime package dependency from the full release image.
 
 At `f3599ac8e`, the repository build regenerated the engine, CLI, web assets, and Node release bundle. The Node bundle passed embedded dashboard setup, onboarding persistence after restart, and all seven local provider fixtures. Architecture, enterprise boundary, and egress inventory checks passed.
+
+Bounded Pi preflight now treats the Codex and ChatGPT Plan Responses routes as uncapped and skips constructing a bounded runtime for those explicit selections. The existing console route remains available for workflows that accept subscription accounting. This machine had an active Codex sign-in but no ChatGPT Plan sharing profile. Live qualification of the separate Plan connection requires such a profile.
