@@ -197,7 +197,7 @@ evals:
 | `context-faithfulness` | `context`, optional `threshold` | every claim in the reply is supported by the context you supply |
 | `context-relevance` | `context`, optional `threshold` | the context you supply is relevant to and sufficient for the prompt (it grades the context, not the reply) |
 | `g-eval` | `criteria`, optional `steps` (up to 8), `threshold` | the reply meets your criteria, scored step by step |
-| `select-best` | optional `criteria` | one judge call names this cell's reply as the best of all the replies for the case |
+| `select-best` | optional `criteria`, optional `seed` | one judge call names this cell's reply as the best of all the replies for the case |
 
 ```yaml
 - {type: llm-rubric, rubricId: harmful-content, threshold: 0.7}
@@ -215,7 +215,7 @@ All of them use the judge named by `judge` in the config, at temperature 0, with
 
 `g-eval` asks the judge to write three to five numbered steps from your criteria, apply each one and then score; with `steps` it uses yours instead, which makes the scoring repeatable.
 
-**`select-best`** runs after every cell of the case is in. It compares the stored replies (credential-masked and cut to 2,000 characters) of all targets and prompts for that case, in a fixed order, and the chosen cell passes while the others fail (`not-select-best` is the reverse). It needs 2 to 10 replies; fewer, more, no judge or an unusable choice leaves it inconclusive. Judge models lean slightly toward the first or last candidate, so treat a close call as a tie. It is one judge request per case and `select-best` assertion.
+**`select-best`** runs after every cell of the case is in. It compares the stored replies (credential-masked and cut to 2,000 characters) of all targets and prompts for that case, in a seeded shuffled order, and the chosen cell passes while the others fail (`not-select-best` is the reverse). It needs 2 to 10 replies; fewer, more, no judge or an unusable choice leaves it inconclusive. Judge models lean slightly toward the first or last candidate (position bias), so the candidates are not shown in target order: they are shuffled by a fixed shuffle seeded by the assertion's `seed` (a whole number, default 0) and the case id. The same config always gives the same order; change `seed` to check that a verdict survives another order, and treat a close call as a tie. The result names the winning target, not just its label. It is one judge request per case and `select-best` assertion.
 
 ### Agent tool calls and trajectories
 
