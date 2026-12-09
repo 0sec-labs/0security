@@ -229,13 +229,11 @@ export function createTurnTools(host: TurnToolsHost) {
     const scheduledBlocks = new Set(piBlocks);
     const scheduledNames = new Set(piBlocks.map(block => block.name));
     const piTools = offeredTools.filter(tool => supportsTool(tool.name) || scheduledNames.has(tool.name));
-    const invalidIds = defensiveReview && (toolUseBlocks.some(block => !block.id)
-      || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length);
-    if (!defensiveReview || invalidIds || piBlocks.length === 0) {
+    if (!defensiveReview || piBlocks.length === 0) {
       return {
         async execute() {
           for (const block of toolUseBlocks) {
-            await executeBlock(block, invalidIds ? "The model supplied an invalid or duplicate tool call ID." : undefined);
+            await executeBlock(block);
           }
         },
       };

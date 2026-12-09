@@ -1637,10 +1637,11 @@ describe("toolFailureText", () => {
   });
 });
 
-it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed round"])("records validated findings through Pi (%s)", async mode => {
+it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed round", "empty ID in mixed round"])("records validated findings through Pi (%s)", async mode => {
   const duplicate = mode === "duplicate in mixed round";
-  const mixedRound = mode === "mixed round" || duplicate;
-  const mixedCallId = duplicate ? "complete" : "unoffered";
+  const malformed = duplicate || mode === "empty ID in mixed round";
+  const mixedRound = mode === "mixed round" || malformed;
+  const mixedCallId = duplicate ? "complete" : malformed ? "" : "unoffered";
   const { findingsToolDefinitions } = await import("./tools/findings.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
   const { systemToolDefinitions } = await import("./tools/system.js");
@@ -1670,17 +1671,20 @@ it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed
       runtime, db, onFindingSaved,
     });
     expect(hostLoop).toHaveBeenCalledOnce();
-    expect(onFindingSaved).toHaveBeenCalledTimes(duplicate ? 0 : 1);
-    expect(state.findings).toEqual(duplicate ? [] : [expect.objectContaining({ title: claim.title })]);
-    if (!duplicate) expect(db.getFinding(state.findings[0]!.id)).toMatchObject({ title: claim.title });
+    expect(onFindingSaved).toHaveBeenCalledTimes(malformed ? 0 : 1);
+    expect(state.findings).toEqual(malformed ? [] : [expect.objectContaining({ title: claim.title })]);
+    if (!malformed) expect(db.getFinding(state.findings[0]!.id)).toMatchObject({ title: claim.title });
     const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
-    expect(results).toEqual([
+    expect(results).toEqual(malformed ? [] : [
       expect.objectContaining({ tool_use_id: "incomplete", is_error: true }),
       ...(mixedRound ? [expect.objectContaining({ tool_use_id: mixedCallId, is_error: true })] : []),
-      expect.objectContaining({ tool_use_id: "complete", is_error: duplicate }),
+      expect.objectContaining({ tool_use_id: "complete", is_error: false }),
     ]);
-    if (duplicate) expect(results.every(result => result.content.includes("duplicate tool call ID"))).toBe(true);
-    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+    if (malformed) {
+      expect(state.errorExit).toMatchObject({ error: expect.stringContaining("empty or duplicate tool call ID"), source: "provider" });
+      expect(state.messages.flatMap(message => message.content).some(block => block.type === "tool_use")).toBe(false);
+    }
+    expect(state.totalUsage).toMatchObject({ inputTokens: malformed ? 10 : 25, outputTokens: malformed ? 5 : 7 });
   } finally {
     hostLoop.mockRestore();
     db.close();
@@ -1962,17 +1966,16 @@ it.each([false, true])("keeps native worker lookup rounds within the offered too
     expect(hostLoop).toHaveBeenCalledOnce();
     expect(singleTool).not.toHaveBeenCalled();
     expect(dispatch.mock.calls.map(([call]) => call.name)).toEqual(duplicate ? [] : ["callers_of"]);
-    expect(state.summary).toBe("Reviewed the retention setting.");
-    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+    expect(state.summary).toContain(duplicate ? "empty or duplicate tool call ID" : "Reviewed the retention setting.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: duplicate ? 10 : 25, outputTokens: duplicate ? 5 : 7 });
     const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
-    expect(results).toEqual([
+    expect(results).toEqual(duplicate ? [] : [
       expect.objectContaining({ tool_use_id: "bad", is_error: true }),
       expect.objectContaining({ tool_use_id: "blocked", is_error: true }),
       expect.objectContaining({ tool_use_id: "unknown", is_error: true }),
       expect.objectContaining({ tool_use_id: "unoffered-bash", is_error: true,
-        content: expect.stringContaining(duplicate ? "duplicate tool call ID" : "unavailable in this round") }),
-      expect.objectContaining(duplicate ? { tool_use_id: "bad", is_error: true, content: expect.stringContaining("duplicate tool call ID") }
-        : { tool_use_id: "lookup", is_error: false, content: expect.stringContaining("configuredRetention") }),
+        content: expect.stringContaining("unavailable in this round") }),
+      expect.objectContaining({ tool_use_id: "lookup", is_error: false, content: expect.stringContaining("configuredRetention") }),
     ]);
   } finally {
     hostLoop.mockRestore();

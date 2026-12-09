@@ -684,9 +684,12 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
     // A repeated call ID cannot be joined unambiguously to the retained tool
     // result. Stop before adding the turn to history or scheduling any calls.
     if (defensiveReview) {
-      const callIds = result.content.flatMap(block => block.type === "tool_use" && block.id ? [block.id] : []);
-      if (callIds.some(id => priorDefensiveCallIds.has(id))) {
-        const error = "The provider reused a tool call ID from an earlier worker turn.";
+      const callIds = result.content.flatMap(block => block.type === "tool_use" ? [block.id] : []);
+      const invalidIds = callIds.some(id => !id) || new Set(callIds).size !== callIds.length;
+      const reusedId = callIds.some(id => priorDefensiveCallIds.has(id));
+      if (invalidIds || reusedId) {
+        const error = invalidIds ? "The provider returned an empty or duplicate tool call ID."
+          : "The provider reused a tool call ID from an earlier worker turn.";
         state.done = false;
         state.summary = `Error: ${error}`;
         state.errorExit = { error, turn: state.turnCount, source: "provider" };
