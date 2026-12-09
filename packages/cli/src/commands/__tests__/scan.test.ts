@@ -710,7 +710,31 @@ describe("bounded committed-source scan", () => {
       sourceReview: { runner: "pi", head, base }, passes: { requested: passes, completed: passes, failed: 0 }, counts: { total: 1 } });
   });
 
-  it("runs multiple attached PR passes on the same pin with separate budgets", async () => {
+  it.each([false, true])("reports partial local Pi passes with unresolved spend (allowed=%s)", async allowPartial => {
+    const { dir, head, base, dbPath } = committed();
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.gitHead = async () => head;
+    f.deps.changedFiles = async () => new Set();
+    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>()
+      .mockImplementationOnce(async input => {
+        expect(input.beforeDispatch?.(0.03)).toBe(true);
+        return { findings: [storedFinding as never], reviewed: ["app.js"], costUsd: 0.02, tokens: 15, inputTokens: 12, outputTokens: 3 };
+      })
+      .mockImplementationOnce(async input => {
+        expect(input.beforeDispatch?.(0.03)).toBe(true);
+        return { findings: [], reviewed: [], costUnknown: true, error: "Provider usage receipt unavailable." };
+      });
+    await runScan(dir, options({ dbPath, prepass: "off", batches: "off", skill: "pr-diff-review", diff: base,
+      passes: "2", budget: "0.1", allowPartial }), f.deps);
+    expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(2);
+    expect(f.client.request).not.toHaveBeenCalled();
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "partial", costUsd: null, costLowerBoundUsd: 0.02,
+      sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: 1, failed: 1 }, counts: { total: 1 } });
+    expect(process.exitCode ?? 0).toBe(allowPartial ? 0 : 3);
+  });
+
+  it.each([false, true])("runs attached PR passes with separate budgets (unresolved second pass=%s)", async unresolved => {
     const { dir, head, base, dbPath } = committed();
     const f = fakes(finishedSnapshot(), []);
     const reportIds = ["0548c530-383d-4c4d-9875-2bf576cfa62e", "0548c530-383d-4c4d-9875-2bf576cfa62f"];
@@ -725,6 +749,9 @@ describe("bounded committed-source scan", () => {
       const sessionId = path.split("/")[4]!;
       if (path.endsWith("/configuration")) return {} as never;
       if (!path.endsWith("/source-review/start")) throw new Error(`Unexpected request ${path}`);
+      if (unresolved && sessionId === "pass-2") return { sourceReview: {
+        version: 1, state: "unresolved", sessionId, head, base, files: 1, opened: 0,
+      } } as never;
       return { sourceReview: { version: 1, state: "complete", sessionId, head, base, files: 1, opened: 1,
         pathsDigest: sourceReviewPathsDigest(["app.js"]), reportId: reportIds[Number(sessionId.split("-")[1]) - 1],
         usage: { inputTokens: 12, outputTokens: 3, costUsd: 0.02 } } } as never;
@@ -739,8 +766,12 @@ describe("bounded committed-source scan", () => {
     expect(f.requests.filter(([, path]) => path.endsWith("/source-review/start")).map(([, , body]) => body))
       .toEqual([expect.objectContaining({ head, base, paths: ["app.js"] }), expect.objectContaining({ head, base, paths: ["app.js"] })]);
     expect(f.requests.some(([, path]) => path.endsWith("/messages"))).toBe(false);
-    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", costUsd: 0.04, tokens: 30,
-      sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: 2, failed: 0 }, counts: { total: 1 } });
+    expect(JSON.parse(String(f.out[0]))).toMatchObject({
+      ...(unresolved ? { status: "partial", costUsd: null, costLowerBoundUsd: 0.02 } : { status: "complete", costUsd: 0.04, tokens: 30 }),
+      sourceReview: { runner: "pi", head, base }, passes: { requested: 2, completed: unresolved ? 1 : 2, failed: unresolved ? 1 : 0 },
+      counts: { total: 1 },
+    });
+    expect(process.exitCode ?? 0).toBe(unresolved ? 3 : 0);
   });
 
   it.each(["full", "diff", "empty diff", "deletion-only diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {

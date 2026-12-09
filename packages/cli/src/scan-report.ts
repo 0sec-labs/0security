@@ -326,7 +326,9 @@ export function toScanReport(outcome: ScanOutcome, stored: ScanReport): ScanRepo
 
 /** Whether the scan stopped before it reviewed everything: the budget, the time limit or units not reached. */
 export function isPartial(outcome: ScanOutcome): boolean {
-  return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true || (outcome.coverage !== undefined && !outcome.coverage.complete);
+  return outcome.budgetExhausted || outcome.timedOut === true || outcome.interrupted === true
+    || (outcome.coverage !== undefined && !outcome.coverage.complete)
+    || (outcome.sourceReview?.runner === "pi" && (outcome.passes?.failed ?? 0) > 0);
 }
 
 /** The `status` of the JSON report. With --allow-partial every early stop is "partial"; the reason stays in `coverage` and the summary. */
@@ -336,7 +338,7 @@ export function scanStatus(outcome: ScanOutcome): string {
   if (outcome.tier?.skipped) return "skipped";
   if (outcome.tier?.prepassOnly) return "prepass_only";
   if (outcome.allowPartial && isPartial(outcome)) return "partial";
-  return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage?.stopStatus === "ceiling_stop" ? "ceiling_stop" : outcome.coverage && !outcome.coverage.complete ? "partial" : "complete";
+  return outcome.budgetExhausted ? "budget_exhausted" : outcome.timedOut ? "timed_out" : outcome.coverage?.stopStatus === "ceiling_stop" ? "ceiling_stop" : isPartial(outcome) ? "partial" : "complete";
 }
 
 /** The cost members of the scan JSON, the same for batched and unbatched scans: documented in docs/src/content/docs/data-flow.md. */

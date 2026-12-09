@@ -1057,7 +1057,9 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (!results.length) throw new Error(`No scan pass finished. ${passErrors.join(" ")}`);
     for (const message of passErrors) deps.err(message);
 
-    const failedPasses = total - results.length;
+    const pinnedPasses = total > 1 ? results.filter(result => result.stored.sourceReview?.runner === "pi") : [];
+    const completedPasses = pinnedPasses.length ? pinnedPasses.filter(result => !result.done.failed && !result.interrupted && !result.timedOut && !result.budgetExhausted && result.stored.sourceReview?.reviewed === result.stored.sourceReview?.files).length : results.length;
+    const failedPasses = total - completedPasses;
     const merged = mergePasses(results.map(result => result.stored.findings), resolved.roots, { dedupe: options.dedupe !== false });
     // The thread has the same tools as any thread, so it could edit the code it reads. Say so if it did.
     const changedError = await unexpectedChanges(deps, resolved.folder, before);
@@ -1067,8 +1069,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     const timedOut = results.some(result => result.timedOut);
     const cost = results.reduce((sum, result) => sum + (result.costUsd ?? 0), 0);
     const costKnown = results.length > 0 && results.every(result => result.costUsd !== undefined);
-    // The summary of the pass that found the most is the best account of what was covered.
-    const lead = results.reduce((best, result) => (result.stored.findings.length > best.stored.findings.length ? result : best), results[0]!);
+    const reportPasses = pinnedPasses.length ? pinnedPasses : results;
+    const lead = reportPasses.reduce((best, result) => (result.stored.findings.length > best.stored.findings.length ? result : best), reportPasses[0]!);
     const failed = results.every(result => (result.done.failed && !result.budgetExhausted && !result.timedOut) || result.done.claimBlocked) || changedError !== undefined;
     const firstError = results.map(result => (!result.budgetExhausted && !result.timedOut ? result.done.error : undefined)).find(Boolean);
     const partialFailure = results.map(result => result.failure).find(Boolean);
@@ -1090,7 +1092,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ...(fileCoverage ? { fileCoverage } : {}),
       ...(children ? { children } : {}),
       ...(unbatched ? { unbatched } : {}),
-      ...(total > 1 ? { passes: { requested: total, completed: results.length, failed: failedPasses }, threadIds: results.map(result => result.threadId) } : {}),
+      ...(total > 1 ? { passes: { requested: total, completed: completedPasses, failed: failedPasses }, threadIds: results.map(result => result.threadId) } : {}),
       ...ctx.extras,
     };
 
