@@ -56,9 +56,10 @@ describe("redteam evals with scripts", () => {
     const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: script, file: check.py}"));
     await expect(h.run()).rejects.toThrow(/--unsafe-no-isolation/);
   });
-  it("does not demand the flag when no script is used", async () => {
+  it("demands the flag for a command target too, like run --config", async () => {
     const h = harness(yaml("{kind: command, name: cmd, command: \"echo hi\"}", "{type: contains, value: hi}"));
-    expect(await h.run()).toBe(0);
+    await expect(h.run()).rejects.toThrow(/command target cmd starts a process on this machine.*--unsafe-no-isolation/);
+    expect(await h.run({ unsafeNoIsolation: true })).toBe(0);
   });
   it.skipIf(!hasNode || !hasPython)("runs a node script target graded by a python script assertion", async () => {
     writeFileSync(join(dir, "t.mjs"), "export function call_api(prompt, options, ctx) { return { output: prompt + ' from ' + ctx.target + ' ' + ctx.vars.word, cost: 0.001, error: process.env.SECRET_TOKEN ? 'leaked' : undefined }; }\n");

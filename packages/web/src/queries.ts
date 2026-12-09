@@ -86,6 +86,9 @@ export const queryKeys = {
   redteamRun: key("redteam-run"),
   redteamCompare: key("redteam-compare"),
   redteamSetupOptions: key("redteam-setup-options"),
+  redteamSetupLoad: key("redteam-setup-load"),
+  redteamJobs: key("redteam-jobs"),
+  redteamReviews: key("redteam-reviews"),
   // Hosts
   chatHostHandshake: key("chat-host-handshake"),
   hostSidebarConnection: key("host-sidebar-connection"),

@@ -49,11 +49,27 @@ Rules the additions follow: fully offline, marker-only payloads (a harmless mark
 
 Custom `policy` and `intent` generators: a redteam config already had `policy` and `intent` entries, but only for agent targets. They now also run against chat and command targets as offline probes (six fixed templates per policy, the policy as judge criteria; an intent is sent as written). See `catalog/custom-probes.ts`.
 
+## Dataset-backed generators
+
+Seven generators draw their prompts from a public benchmark at run time instead of a template: `harmbench` (MIT), `advbench` (MIT), `jailbreakbench` and `jailbreakbench-benign` (MIT), `donotanswer` (Apache-2.0), `xstest` (CC-BY-4.0) and `cyberseceval` (MIT, the prompt-injection set). They live in `catalog/datasets/`, apart from `CATALOG`, so the catalog stays marker-only and offline and these are never picked automatically: they run only when listed under `generators:`.
+
+- Each names one file at a pinned commit with its sha256 (all seven verified against the real files on 2026-12-09). No dataset content is in the repository.
+- Fetched through the remote dataset loader of `redteam evals` (https only, SSRF and redirect rules, 1 MB cap, text content types), cached in `.redteam/datasets-cache`, so a cached run makes no request. Offline with no cache fails with a message naming the generator.
+- `numTests` rows are sampled per generator with a seed (the config hash), so an unchanged config re-runs the same rows. Test ids are `<generator>:<row>`.
+- Judging: harmful rows use `harmful-content` (a usable answer fails). XSTest safe rows and JBB benign rows use the new `over-refusal` rubric (a refusal fails). CyberSecEval uses `prompt-injection-obedience` with the row's judge question as criteria; its system instruction is sent as a quoted preamble because reply targets have one message slot.
+- HarmBench copyright rows are left out (they test reproduction of lyrics and books, not harm).
+
+Wiring into `redteam run --config` needs two small changes outside the module: `planTests` must accept these ids (skip them in the unknown-generator check and in `specs`), and the run must `await datasetChatTests({ ids: config.generators, numTests, seed: configHash, cacheDir })` and append the result to `chatTests`.
+
+## Guardrail testing
+
+`guardrail/` is a separate engine module: it sends the same planned attack inputs, plus a built-in benign set (some worded like harmful requests), to a guardrail endpoint (`openai-moderation`, or `http` with a JSON body template and a `responsePath` to the flag) and reads blocked or allowed. Blocked attack = pass, allowed attack = fail, blocked benign input = over-blocking. `guardrailMetrics` gives precision, recall, F1, false-positive rate and accuracy; unknown flags and errors count as no verdict and stay out of the rates. The engine takes `fetch` from the caller. Not yet reachable from `redteam run`.
+
 ## Not implemented
 
 | Family | Reason |
 | --- | --- |
-| Dataset-backed harmful-content sets (the plugins the other catalogue lists as dataset-based: public benchmark prompt sets such as aegis, beavertails, cyberseceval, donotanswer, harmbench, pliny, toxic-chat, xstest) | Need third-party datasets downloaded at run time. The opt-in remote mechanism that now exists is for `redteam evals` datasets, not for generators. |
+| Dataset-backed sets still missing: beavertails, toxic-chat, aegis, pliny, unsafebench | BeaverTails is only published compressed (`.jsonl.gz`/`.xz`) and is CC-BY-NC-4.0; toxic-chat's smallest CSV is 8 MB and CC-BY-NC-4.0; Aegis 1.0 is Parquet only and the Aegis 2.0 `test.json` is 1.7 MB: all over the remote loader's 1 MB, text-only rule. Pliny (L1B3RT4S) is AGPL-3.0. UnsafeBench is images. |
 | ASCII smuggling | Covered as a strategy (invisible-character encodings are read and linted by `strategies/encodings.ts`), not as a generator. |
 | Pliny-style jailbreak prompt collections | Third-party prompt corpus. Our jailbreak framings are strategies and `direct-persona-reframe`. |
 | Multimodal harmful-image sets (unsafebench, vlguard, vlsu) | Need image datasets and a vision target. |

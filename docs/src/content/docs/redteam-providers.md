@@ -110,6 +110,8 @@ targets:
     apiKeyEnv: AWS_BEARER_TOKEN_BEDROCK
 ```
 
+Apps behind a WebSocket and MCP servers use `kind: websocket` and `kind: mcp` (see [WebSocket and MCP targets](/ai-security/#websocket-and-mcp-targets)). `redteam discover` drafts a `purpose:` from any of these targets.
+
 Gemini through its OpenAI-compatible endpoint:
 
 ```yaml

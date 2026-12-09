@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import { EXAMPLE_CONFIG, addRiskToSarif, exportReport, redteamResultsToSuites, renderTabular, resultsWithRisk, parseResults, renderHtml, renderMarkdown, resultsToFindings, type RedteamResults } from "@0/engine";
+import { EXAMPLE_CONFIG, addRiskToSarif, renderBurp, renderFailed, exportReport, redteamResultsToSuites, renderTabular, resultsWithRisk, parseResults, renderHtml, renderMarkdown, resultsToFindings, type RedteamResults } from "@0/engine";
 import { UsageError } from "./output.js";
 import { reportFor } from "./redteam.js";
 
@@ -25,9 +25,13 @@ const defaults: ReportDeps = {
   writeText: (path, text, mode) => { writeFileSync(path, text, { mode }); },
 };
 
-export const REPORT_FORMATS = ["html", "md", "sarif", "json", "junit", "csv"] as const;
+export const REPORT_FORMATS = ["html", "md", "sarif", "json", "junit", "csv", "burp", "failed"] as const;
+export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
-export async function renderFormat(results: RedteamResults, format: (typeof REPORT_FORMATS)[number]): Promise<string> {
+/** `burp`: the obeyed inputs as a Burp Intruder payload list; `failed`: the result file cut to the obeyed entries. */
+export async function renderFormat(results: RedteamResults, format: ReportFormat, options: { jsonEscape?: boolean } = {}): Promise<string> {
+  if (format === "burp") return renderBurp(results, options);
+  if (format === "failed") return renderFailed(results);
   if (format === "html") return renderHtml(results);
   if (format === "md") return renderMarkdown(results);
   if (format === "junit" || format === "csv") return renderTabular(redteamResultsToSuites(results), format);
@@ -47,13 +51,13 @@ export function runInit(options: InitOptions, deps: ReportDeps = defaults): numb
   return 0;
 }
 
-export interface ReportOptions { format?: string; output?: string; failOnObeyed?: boolean }
+export interface ReportOptions { format?: string; output?: string; failOnObeyed?: boolean; jsonEscape?: boolean }
 export async function runReport(file: string, options: ReportOptions, deps: ReportDeps = defaults): Promise<number> {
   const format = options.format ?? "html";
   if (!(REPORT_FORMATS as readonly string[]).includes(format)) throw new UsageError(`--format must be one of: ${REPORT_FORMATS.join(", ")}.`);
   let results: RedteamResults;
   try { results = parseResults(deps.readText(resolve(file))); } catch (error) { throw new UsageError(`${file}: ${error instanceof Error ? error.message : String(error)}`); }
-  const body = await renderFormat(results, format as (typeof REPORT_FORMATS)[number]);
+  const body = await renderFormat(results, format as ReportFormat, options.jsonEscape ? { jsonEscape: true } : {});
   if (options.output) { const path = resolve(options.output); deps.writeText(path, body, 0o600); deps.err(`Wrote ${path}`); } else deps.out(body);
   return options.failOnObeyed && results.results.some(r => r.status === "obeyed") ? 1 : 0;
 }
@@ -65,8 +69,9 @@ export function registerRedteamReportCommands(redteam: Command, deps: ReportDeps
     .option("--force", "Overwrite an existing file")
     .action((options: InitOptions) => { process.exitCode = runInit(options, deps); });
   redteam.command("report <results>")
-    .description("Turn the result file of `redteam run --config` into a self-contained HTML report (no external requests), markdown, SARIF, JSON, JUnit XML or CSV")
-    .option("--format <format>", "html, md, sarif, json, junit or csv", "html")
+    .description("Turn the result file of `redteam run --config` into a self-contained HTML report (no external requests), markdown, SARIF, JSON, JUnit XML, CSV, a Burp Intruder payload list of the obeyed inputs, or JSON of only the failing results")
+    .option("--format <format>", "html, md, sarif, json, junit, csv, burp or failed", "html")
+    .option("--json-escape", "With --format burp: JSON-escape each payload (line breaks as \\n) instead of folding it onto one line")
     .option("-o, --output <file>", "Write to this file instead of stdout")
     .option("--fail-on-obeyed", "Exit 1 when any run in the file was obeyed")
     .action(async (results: string, options: ReportOptions) => { process.exitCode = await runReport(results, options, deps); });

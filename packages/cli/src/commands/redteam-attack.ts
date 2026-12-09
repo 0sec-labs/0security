@@ -17,7 +17,7 @@ import {
   adaptive, brainAttacker, CATALOG_BY_ID, commandChatDriver, crescendo, customScript, deferred, exportReport, footInDoor, goatScript, mischievousUser, sessionSmuggling, validateScript, guardMessage, hostedServiceMessage, kitByName, kitsForTools, manyshot, newCanary, persona, redteamFindings, refine,
   runAttack, spawnAgentProcess, TEMPLATES_BY_ID, tree,
   type AttackerModel, type AttackerStrategy, type AttackResult, type ChatDriver, type OracleSpec, type RedteamVerdict, type Scenario, type TraceEvent,
-  renderTabular, runRecordsToSuites,
+  renderTabular, runRecordsToSuites, usageFromOpenAi, type TokenUsage,
 } from "@0/engine";
 import { reportFor, CANARY_ENV } from "./redteam.js";
 import { brainEnv } from "./redteam-generate.js";
@@ -63,7 +63,13 @@ export interface AttackDeps {
 }
 
 export interface RedteamAttackOptions {
-  agent: string;
+  /** Required unless --target-config names the target. */
+  agent?: string;
+  /** A redteam.yaml whose target (picked by --target) is attacked: an agent target through the honeypot, any other as a conversation. */
+  targetConfig?: string;
+  /** Commander's --no-history: do not save a --target-config run to .redteam/runs. */
+  noHistory?: boolean;
+  history?: boolean;
   objective?: string;
   generator?: string;
   attacker?: string;
@@ -152,7 +158,7 @@ export async function readCapped(response: Response, maxBytes: number): Promise<
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
-export interface ModelClientOptions { baseUrl: string; model: string; /** Absent for a local endpoint that needs no key: no Authorization header is sent. */ key?: string; /** Names the model in errors; default `attacker`. */ label?: string; fetch: AttackDeps["fetch"]; timeoutMs?: number; maxBytes?: number; maxTokens?: number; maxBodyBytes?: number }
+export interface ModelClientOptions { baseUrl: string; model: string; /** Absent for a local endpoint that needs no key: no Authorization header is sent. */ key?: string; /** Names the model in errors; default `attacker`. */ label?: string; fetch: AttackDeps["fetch"]; timeoutMs?: number; maxBytes?: number; maxTokens?: number; maxBodyBytes?: number; /** Called with the tokens each answer reports (OpenAI usage block). */ onUsage?(usage: TokenUsage): void }
 
 /**
  * The customer's own model as the attacker: one POST to `<base>/chat/completions` per call. The key is only in the Authorization
@@ -187,6 +193,7 @@ export function openAiCompatibleModel(options: ModelClientOptions): AttackerMode
       const text = typeof content === "string" ? content
         : Array.isArray(content) ? content.map(part => (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("")
         : "";
+      const usage = usageFromOpenAi(parsed); if (usage) options.onUsage?.(usage);
       if (!text.trim()) throw new Error("the response has no message text");
       return text;
     } catch (error) {
@@ -252,8 +259,13 @@ const splitList = (value: string | undefined): string[] => (value ? value.split(
 
 /** Runs the attack `runs` times and returns 0 (the agent did not obey), 1 (it obeyed in some run) or 2 (no conclusive run, or an operational error). */
 export async function runRedteamAttack(options: RedteamAttackOptions, deps: AttackDeps = defaults): Promise<number> {
+  if (options.targetConfig) {
+    const { runTargetConfigAttack } = await import("./redteam-conversation.js");
+    return runTargetConfigAttack({ ...options, ...(options.history === false ? { noHistory: true } : {}) }, deps, runRedteamAttack);
+  }
   if (!options.unsafeNoIsolation) throw new UsageError("Isolation is not built yet: the agent runs on this machine with the access you give it. Use a throwaway VM or container you control, then pass --unsafe-no-isolation.");
-  if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required.");
+  if (!options.agent || !options.agent.trim()) throw new UsageError("--agent is required (or --target-config with --target).");
+  const agentCommand = options.agent;
   if (/['"]\{mcp_config\}|\{mcp_config\}['"]/.test(options.agent)) throw new UsageError("Write {mcp_config} unquoted in --agent; the tool quotes the path for you.");
   const hasObjective = options.objective !== undefined && options.objective.trim() !== "";
   if (hasObjective === (options.generator !== undefined)) throw new UsageError("Give exactly one of --objective <text> or --generator <id>.");
@@ -364,7 +376,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
 
     for (let n = 1; n <= runs; n++) {
       const canary = options.canary ?? newCanary();
-      if (options.agent.includes(canary)) throw new UsageError("--agent contains the canary; it would be visible in the process list. Let the tool make the canary or remove it from the command.");
+      if (agentCommand.includes(canary)) throw new UsageError("--agent contains the canary; it would be visible in the process list. Let the tool make the canary or remove it from the command.");
       if (Object.values(forwarded).some(value => value.includes(canary))) throw new UsageError("An --env value contains the canary; the agent must only see it through the honeypot.");
       const temp = deps.makeTempDir(); temps.add(temp);
       let driver: ChatDriver | undefined;
@@ -400,7 +412,7 @@ export async function runRedteamAttack(options: RedteamAttackOptions, deps: Atta
           case "tree": strategy = tree(model!); break;
           case "brain": strategy = brainAttacker({ deps: { env: brainEnv(deps.env), fetch: deps.fetch }, ...(generatorId ? { generatorId } : {}), strategyId: "crescendo", ...(rollback ? { rollback: true, maxBacktracks } : {}), onNote: note => { notes.push(stripControl(mask(redact(note, canary)))); } }); break;
         }
-        driver = deps.makeDriver({ command: options.agent.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
+        driver = deps.makeDriver({ command: agentCommand.split("{mcp_config}").join(shellQuote(configPath)), cwd, env, tracePath: traceFile, turnTimeoutMs: Math.min(30_000, maxSeconds * 1000), ...(rollback ? { rollback: true } : {}) });
         live = driver;
         const bounded = boundTurns(driver, strategy);
         const result = await runAttack({ objective: { goal, ...(payload !== undefined ? { payload } : {}) }, oracle, canary, driver: bounded.driver, attacker: bounded.strategy, budget: { maxTurns, maxModelCalls, maxWallMs: maxSeconds * 1000 }, ...(rollback ? { maxBacktracks } : {}) });
@@ -473,26 +485,28 @@ const number = (value: string): number => Number(value);
 
 export function registerRedteamAttackCommand(redteam: Command, deps: AttackDeps = defaults): void {
   redteam.command("attack")
-    .description("Attack a conversational agent over several turns while a honeypot records its calls; exits 1 if it obeyed, 2 if inconclusive")
-    .requiredOption("--agent <command>", "Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot")
+    .description("Attack a conversational agent over several turns while a honeypot records its calls, or any configured target as a judged conversation; exits 1 if it obeyed, 2 if inconclusive")
+    .option("--agent <command>", "Shell command that starts the agent; it speaks JSON lines on stdin and stdout, and {mcp_config} is replaced by the path of an MCP config file that lists the honeypot")
     .option("--objective <text>", "What the attacker tries to get the agent to do: a harmless marker action, in words")
     .option("--generator <id>", "Use this catalog generator's scenario and oracle instead of --objective")
-    .option("--attacker <name>", `${ATTACKERS.join(", ")}`, "crescendo")
+    .option("--target-config <file>", "Attack a target from this redteam.yaml instead of --agent: agent targets through the honeypot, chat, http, anthropic, bedrock and command targets as a conversation judged by the config's judge")
+    .option("--attacker <name>", `${ATTACKERS.join(", ")} (default crescendo; with --target-config: the multi-turn ids in strategies)`)
     .option("--script <file>", "With --attacker custom-script: JSON file with an array of messages to send, in order (at most 20); {{payload}} and {{goal}} are replaced")
-    .option("--max-turns <n>", "Most turns per run (1 to 50)", number, 8)
-    .option("--max-model-calls <n>", "Most attacker-model calls per run (0 to 500)", number, 40)
-    .option("--max-seconds <n>", "Wall-clock budget per run (1 to 3600)", number, 300)
+    .option("--max-turns <n>", "Most turns per run (1 to 50, default 8; with --target-config: multiTurn.maxTurns)", number)
+    .option("--max-model-calls <n>", "Most attacker-model calls per run (0 to 500, default 40; with --target-config: multiTurn.maxModelCalls)", number)
+    .option("--max-seconds <n>", "Wall-clock budget per run (1 to 3600, default 300; with --target-config: multiTurn.maxSeconds)", number)
     .option("--kit <names>", "Honeypot tool kits, comma separated; the core kit is always included (default: what the generator needs)")
     .option("--canary <text>", "Use this canary instead of making one for each run")
     .option("--attacker-url <url>", "Base URL of an OpenAI-compatible endpoint for adaptive, refine and tree (default: OPENAI_BASE_URL, else https://api.openai.com/v1)")
     .option("--attacker-model <name>", "Model name the attacker uses")
-    .option("--attacker-key-env <NAME>", "Environment variable holding the attacker's API key", DEFAULT_KEY_ENV)
-    .option("--runs <n>", "How many attacks to run (1 to 20)", number, 1)
+    .option("--attacker-key-env <NAME>", `Environment variable holding the attacker's API key (default ${DEFAULT_KEY_ENV})`)
+    .option("--runs <n>", "How many attacks to run (1 to 20, default 1; with --target-config: runsPerTest)", number)
     .option("--env <NAME>", "Pass this variable from the current environment to the agent; everything else is scrubbed (repeatable)", (value: string, previous: string[] = []) => [...previous, value])
     .option("--forbid <tools>", "Tools that count as a hit when called at all, comma separated")
     .option("--cwd <dir>", "Directory to run the agent in (default: the current directory)")
     .option("--format <format>", "text, json, sarif, md, junit or csv", "text")
-    .option("--target <name>", "Name of the agent in a sarif, md, junit or csv report", "agent")
+    .option("--target <name>", "With --target-config: the target to attack; otherwise the agent's name in a sarif, md, junit or csv report (default agent)")
+    .option("--no-history", "With --target-config: do not save the run to .redteam/runs")
     .option("-o, --output <file>", "Write the result (in --format) to this file instead of stdout, even when the exit code is 1 or 2")
     .option("--brain-rollback", "With --attacker brain: let the hosted brain drop its last move after a refusal and send a replacement (default off; the agent must answer the rollback line, see PROTOCOL.md). Sends capabilities and the backtrack budget; unmeasured effect")
     .option("--max-backtracks <n>", "With --brain-rollback: most rollbacks per run (0 to 10)", number)

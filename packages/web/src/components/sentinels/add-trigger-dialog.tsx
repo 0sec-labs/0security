@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { useCreateAutomation } from "@/components/automations/use-automations";
 import { useSentinelMutations, useSentinelPresets } from "@/sentinels/api";
 import { blankTriggerDraft, triggerRequestFromDraft, type Sentinel, type SentinelAutomation, type TriggerDraft } from "@/sentinels/model";
+import { blankWatchDraft, useRedteamWatchMutations, watchRequestFromDraft, type WatchDraft } from "@/sentinels/redteam";
+import { RedteamWatchFields } from "./redteam-watches";
 
 /** Adds a trigger. With no automation yet it makes one that wakes the Sentinel to do its job. New triggers are created off; turning one on needs the approval dialog. */
 export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: { sentinel: Sentinel; automations: SentinelAutomation[]; open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -23,7 +25,18 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
   const set = <K extends keyof TriggerDraft>(key: K, value: TriggerDraft[K]) => setDraft(current => ({ ...current, [key]: value }));
   const current = automations.some(item => item.id === draft.automationId) ? draft.automationId : automations[0]?.id ?? "";
   const [creating, setCreating] = useState(false);
+  // "Red team" is a scheduled `redteam run|evals` with regression alerts, kept apart from the thread's triggers.
+  const [redteam, setRedteam] = useState(false);
+  const [watchDraft, setWatchDraft] = useState<WatchDraft>(blankWatchDraft);
+  const watches = useRedteamWatchMutations(sentinel.id);
+  const submitRedteam = async () => {
+    const parsed = watchRequestFromDraft(watchDraft);
+    if (!parsed.ok) { setError(parsed.error); return; }
+    setError("");
+    try { await watches.create.mutateAsync(parsed.request); onOpenChange(false); setWatchDraft(blankWatchDraft()); } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to add the red team watch."); }
+  };
   const submit = async () => {
+    if (redteam) { await submitRedteam(); return; }
     const parsed = triggerRequestFromDraft({ ...draft, automationId: current || "pending" });
     if (!parsed.ok) { setError(parsed.error); return; }
     const budget = runBudget.trim() ? Number(runBudget) : undefined;
@@ -44,14 +57,14 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to add the trigger."); }
     finally { setCreating(false); }
   };
-  const kinds = [{ value: "schedule", label: "Schedule" }, { value: "github-pr", label: "GitHub pull request" }];
+  const kinds = [{ value: "schedule", label: "Schedule" }, { value: "github-pr", label: "GitHub pull request" }, { value: "redteam", label: "Red team" }];
   return <Dialog open={open} onOpenChange={next => { onOpenChange(next); if (!next) setError(""); }}>
     <DialogContent className="sm:max-w-md">
       <DialogHeader><DialogTitle>Add trigger</DialogTitle></DialogHeader>
       <div className="space-y-3">
-        {automations.length > 1 && <Row label="Automation"><Select aria-label="Automation" value={current} onValueChange={value => set("automationId", value)} options={automations.map(item => ({ value: item.id, label: item.name }))} /></Row>}
-        <Row label="Type"><Select aria-label="Trigger type" value={draft.kind} onValueChange={value => set("kind", value as TriggerDraft["kind"])} options={kinds} /></Row>
-        {draft.kind === "schedule" ? <>
+        {automations.length > 1 && !redteam && <Row label="Automation"><Select aria-label="Automation" value={current} onValueChange={value => set("automationId", value)} options={automations.map(item => ({ value: item.id, label: item.name }))} /></Row>}
+        <Row label="Type"><Select aria-label="Trigger type" value={redteam ? "redteam" : draft.kind} onValueChange={value => { setRedteam(value === "redteam"); if (value !== "redteam") set("kind", value as TriggerDraft["kind"]); }} options={kinds} /></Row>
+        {redteam ? <RedteamWatchFields draft={watchDraft} setDraft={setWatchDraft} /> : draft.kind === "schedule" ? <>
           <ScheduleFields draft={draft} set={set} />
         </> : <>
           <Row label="Repository" htmlFor="trigger-repo"><Input id="trigger-repo" placeholder="owner/name" value={draft.repo} onChange={event => set("repo", event.target.value)} /></Row>
@@ -69,12 +82,14 @@ export function AddTriggerDialog({ sentinel, automations, open, onOpenChange }: 
             <Switch aria-labelledby="trigger-sarif-label" checked={draft.uploadSarif} onCheckedChange={value => set("uploadSarif", value)} />
           </div>
         </>}
+        {!redteam && <>
         <Row label="Budget per run (USD)"><Input aria-label="Trigger run budget in USD" type="number" min="0.01" max="100" step="0.01" placeholder="Use Sentinel cap" value={runBudget} onChange={event => setRunBudget(event.target.value)} /></Row>
         <ModelRow enabled={open} value={runModel} onChange={setRunModel} />
         <p className="text-xs text-muted-foreground-1">The lower of the Sentinel and trigger caps applies. A model override runs in a separate mission. New triggers stay off until reviewed.</p>
+        </>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </div>
-      <DialogFooter><Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="secondary" disabled={creating} onClick={() => void submit()}>{creating ? "Adding" : "Add trigger"}</Button></DialogFooter>
+      <DialogFooter><Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button><Button type="button" variant="secondary" disabled={creating || watches.create.isPending} onClick={() => void submit()}>{creating ? "Adding" : "Add trigger"}</Button></DialogFooter>
     </DialogContent>
   </Dialog>;
 }

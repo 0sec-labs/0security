@@ -566,8 +566,10 @@ describe("0 redteam attack: output", () => {
     const attack = redteam.commands.find(command => command.name() === "attack")!;
     const flags = attack.options.map(option => option.long);
     for (const flag of ["--agent", "--objective", "--generator", "--attacker", "--max-turns", "--max-model-calls", "--max-seconds", "--kit", "--canary", "--attacker-url", "--attacker-model", "--attacker-key-env", "--runs", "--env", "--forbid", "--format", "--target", "--output", "--unsafe-no-isolation"]) expect(flags).toContain(flag);
-    expect(attack.options.find(option => option.long === "--attacker")!.defaultValue).toBe("crescendo");
-    expect(attack.options.find(option => option.long === "--attacker-key-env")!.defaultValue).toBe("OPENAI_API_KEY");
+    expect(flags).toContain("--target-config");
+    // Defaults are applied in code so --target-config can fall back to the config's values.
+    expect(attack.options.find(option => option.long === "--attacker")!.description).toMatch(/default crescendo/);
+    expect(attack.options.find(option => option.long === "--attacker-key-env")!.description).toMatch(/default OPENAI_API_KEY/);
   });
 });
 

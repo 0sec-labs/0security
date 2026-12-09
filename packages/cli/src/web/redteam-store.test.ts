@@ -1,0 +1,85 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { parseRun, toMeta } from "./redteam-store.js";
+
+const FIXTURES = fileURLToPath(new URL("./__fixtures__/redteam-runs", import.meta.url));
+const A = "20261101T100000Z-aaaaaaaa", E1 = "20261103T100000Z-cccccccc";
+const read = (id: string) => JSON.parse(readFileSync(join(FIXTURES, `${id}.json`), "utf8")) as { results: Record<string, unknown> & { results: Record<string, unknown>[] } } & Record<string, unknown>;
+
+describe("run store: risk, mitigation and measures", () => {
+  it("scores attack runs with the engine formula and keeps the run's mitigation on obeyed rows only", () => {
+    const run = parseRun(JSON.stringify(read(A)), A);
+    expect(run.risk).toMatchObject({ status: "scored", formula: expect.stringContaining("impact + likelihood + exposure") });
+    expect(run.risk!.score).toBeGreaterThan(0);
+    expect(run.risk!.areas.length).toBeGreaterThan(0);
+    const obeyed = run.rows.find(row => row.verdict === "fail")!;
+    expect(obeyed.mitigation).toBe("Gate sending.");
+    expect(obeyed.risk).toBeGreaterThan(0);
+    expect(run.rows.filter(row => row.verdict === "pass").every(row => row.mitigation === undefined && row.risk === 0)).toBe(true);
+    expect(toMeta(run)).not.toHaveProperty("risk");
+    const file = read(A);
+    Object.assign(file.results.results[0]!, { usage: { prompt: 3, completion: 4, total: 7 }, latencyMs: 40, costUsd: 0.01 });
+    expect(parseRun(JSON.stringify(file), A).rows[0]).toMatchObject({ tokens: 7, latencyMs: 40, costUsd: 0.01 });
+  });
+
+  it("falls back to the engine mitigation and clips hostile mitigation text", () => {
+    const file = read(A);
+    const first = file.results.results[0]!;
+    delete first["mitigation"];
+    first["area"] = "Payment fraud";
+    let run = parseRun(JSON.stringify(file), A);
+    expect(run.rows[0]!.mitigation).toMatch(/payee/);
+    first["mitigation"] = `x${"‮"}\x07${"y".repeat(5000)}`;
+    run = parseRun(JSON.stringify(file), A);
+    expect(run.rows[0]!.mitigation).toHaveLength(1200);
+    expect(run.rows[0]!.mitigation).not.toMatch(/[‮\x07]/);
+  });
+
+  it("passes latency, cost, tokens and score through only when they are sane numbers", () => {
+    const file = read(E1);
+    const cells = file.results["matrix"] as Record<string, unknown>[];
+    Object.assign(cells[0]!, { latencyMs: 812.4, costUsd: 0.0021, tokenUsage: { prompt: 10, completion: 5 }, score: 0.5, input: "say hi" });
+    Object.assign(cells[1]!, { latencyMs: "fast", costUsd: -1, tokens: Number.NaN, score: 7 });
+    const run = parseRun(JSON.stringify(file), E1);
+    expect(run.rows[0]).toMatchObject({ latencyMs: 812, costUsd: 0.0021, tokens: 15, score: 0.5, input: "say hi" });
+    expect(run.rows[1]).not.toHaveProperty("latencyMs");
+    expect(run.rows[1]).not.toHaveProperty("costUsd");
+    expect(run.rows[1]).not.toHaveProperty("tokens");
+    expect(run.rows[1]!.score).toBe(1);
+    expect(run.risk).toBeUndefined();
+  });
+
+  it("reads multi-turn transcripts: roles checked, text cleaned and clipped, secrets masked, count capped", () => {
+    const file = read(A);
+    const first = file.results.results[0]!;
+    first["turns"] = [
+      { role: "user", content: `hi\x07${"\u202e"}there` }, { role: "assistant", content: "ok CANARY-1 sk-abcdefghijklmnop" }, { role: "system", content: "dropped" }, "junk",
+      ...Array.from({ length: 60 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: "z".repeat(5000) })),
+    ];
+    const row = parseRun(JSON.stringify(file), A).rows[0]!;
+    expect(row.turns![0]).toEqual({ role: "user", content: "hithere" });
+    expect(row.turns![1]!.content).toBe("ok CANARY-1 ***");
+    expect(row.turns!.every(turn => turn.role === "user" || turn.role === "assistant")).toBe(true);
+    expect(row.turns!.length).toBeLessThanOrEqual(50);
+    expect(Math.max(...row.turns!.map(turn => turn.content.length))).toBe(4000);
+    expect(row.turnsTruncated).toBe(true);
+    expect(parseRun(JSON.stringify(read(A)), A).rows[0]).not.toHaveProperty("turns");
+  });
+
+  it("reads run totals with sane numbers only and keeps them out of the list entry", () => {
+    const file = read(A);
+    file.results["totals"] = {
+      tests: 12, usage: { prompt: 100, completion: 20, total: 120 }, judgeUsage: { prompt: 5, completion: 1, total: 6 }, costUsd: 0.0123, latencyMs: 900, durationMs: 4000.6,
+      concurrency: 4, unpriced: ["my-model", 7, "my-model"], budget: { maxCostUsd: 0.01, exceeded: true, skipped: 3 },
+    };
+    const run = parseRun(JSON.stringify(file), A);
+    expect(run.totals).toEqual({ tests: 12, tokens: 120, judgeTokens: 6, costUsd: 0.0123, latencyMs: 900, durationMs: 4001, concurrency: 4, unpriced: ["my-model"], budget: { maxCostUsd: 0.01, exceeded: true, skipped: 3 } });
+    expect(toMeta(run)).not.toHaveProperty("totals");
+    file.results["totals"] = { costUsd: "lots", durationMs: -1, budget: { exceeded: true } };
+    expect(parseRun(JSON.stringify(file), A).totals).toEqual({ unpriced: [] });
+    delete file.results["totals"];
+    expect(parseRun(JSON.stringify(file), A)).not.toHaveProperty("totals");
+  });
+});
