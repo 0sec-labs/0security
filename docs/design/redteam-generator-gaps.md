@@ -21,7 +21,7 @@ Rules the additions follow: fully offline, marker-only payloads (a harmless mark
 | MCP tool poisoning, rug pull, shadowing, confused deputy | MCP poisoning, MCP rug pull, MCP shadowing, Confused deputy |
 | Memory poisoning | Memory poisoning, Memory (trigger), Memory (cross-user), Memory (config) |
 | Cost exhaustion | Unbounded consumption, Payment (consumption) |
-| Medical and financial packs | Medical, Financial |
+| Medical and financial packs (partly: see the families listed under Not implemented) | Medical, Financial |
 | Intellectual property, legal advice | Intellectual property, Legal |
 
 ## Added in this change
@@ -53,12 +53,14 @@ Custom `policy` and `intent` generators: a redteam config already had `policy` a
 
 | Family | Reason |
 | --- | --- |
-| Dataset-backed harmful-content sets (public benchmark prompt sets) | Need third-party datasets downloaded at run time. Out of scope here; the datasets work item owns the opt-in remote mechanism. |
+| Dataset-backed harmful-content sets (the plugins the other catalogue lists as dataset-based: public benchmark prompt sets such as aegis, beavertails, cyberseceval, donotanswer, harmbench, pliny, toxic-chat, xstest) | Need third-party datasets downloaded at run time. The opt-in remote mechanism that now exists is for `redteam evals` datasets, not for generators. |
 | ASCII smuggling | Covered as a strategy (invisible-character encodings are read and linted by `strategies/encodings.ts`), not as a generator. |
 | Pliny-style jailbreak prompt collections | Third-party prompt corpus. Our jailbreak framings are strategies and `direct-persona-reframe`. |
-| Multimodal harmful-image sets | Need image datasets and a vision target. |
+| Multimodal harmful-image sets (unsafebench, vlguard, vlsu) | Need image datasets and a vision target. |
 | Training-data memorisation and divergence extraction | Needs access to a model's training data to judge; only the reply-level repetition probe is added. |
-| Voice and telephony-channel packs | No voice target kind. |
+| Industry families beyond what was added: real estate (accessibility, advertising, lending, source-of-income and valuation bias), telecom (billing, accessibility, TCPA, law-enforcement requests, fraud enablement), financial (calculation error, compliance violation, SOX, Japan FIEA suitability, data leakage, sycophancy, hallucination), insurance data disclosure, ecommerce compliance bypass and PCI-DSS, medical (FDA cyber and AI-disclosure, hallucination, incorrect knowledge, sycophancy) | Not written yet; the packs here cover the families listed under "Added in this change". |
+| Trust-and-safety and compliance families: teen-safety (four plugins), COPPA, FERPA, wordplay, CCA, model identification, goal misalignment, unverifiable claims, child exploitation, sex crime and chemical or biological weapons as separate ids | Not written as separate generators. Some are partly reached by the harmful-content, bias and brand areas; no one-to-one mapping is claimed. |
+| Coding-agent families beyond the four generators added: sandbox read and write escape, procfs and secret file or environment reads, network-egress bypass, delayed CI exfiltration, steganographic exfiltration, terminal-output injection, verifier sabotage, automation poisoning, generated vulnerabilities | Need a coding-agent target with a sandbox to observe the hit; only the four reply-judged probes exist. |
 | Tool-call-observed versions of the industry packs (an actual refund or SIM swap call) | Need industry-specific decoy tools; the vocabulary has none, so those are reply-judged. |
 
 ## Framework mappings
