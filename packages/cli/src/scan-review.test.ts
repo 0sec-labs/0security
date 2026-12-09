@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { followUpText, openedFiles, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "./scan-review.js";
+import { followUpText, hotspotFollowUpText, openedFiles, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, shallowReviewWarning, toolCallText, unopenedFiles } from "./scan-review.js";
 
 const dirs: string[] = [];
 const app = () => {
@@ -157,5 +157,46 @@ describe("followUpText", () => {
   });
   it("counts the files it does not name", () => {
     expect(followUpText(Array.from({ length: 50 }, (_, i) => `f${i}.js`), 40)).toContain("and 10 more");
+  });
+  it("lists top risky functions inline when riskyByFile is supplied", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scan-review-hotspots-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "exec.ts"), "export function runCmd(x: string) { return execSync(x); }\n");
+    const text = followUpText(["exec.ts", "clean.ts"], 40, riskyFunctionsByFile(dir, ["exec.ts", "clean.ts"]));
+    expect(text).toContain("- exec.ts (hotspots: runCmd:1)");
+    expect(text).toContain("- clean.ts\n");
+  });
+});
+
+describe("hotspotFollowUpText", () => {
+  it("flags uncovered high-risk functions in bulk-skimmed files and returns undefined when targeted", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scan-review-hotspot-followup-"));
+    dirs.push(dir);
+    const files: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const f = `f${i}.ts`;
+      files.push(f);
+      writeFileSync(join(dir, f), i === 0 ? "export function unsafeEval(x: string) { return eval(x); }\n" : `export const n${i} = ${i};\n`);
+    }
+    const bulk = `bash\t${JSON.stringify({ command: `cat ${files.join(" ")}` })}`;
+    const flagged = hotspotFollowUpText(dir, files, bulk, "Looks fine.");
+    expect(flagged).toContain("unsafeEval");
+    expect(flagged).toContain("f0.ts:1");
+
+    const targeted = files.map(f => `read_file\t${JSON.stringify({ path: f })}`).join("\n");
+    expect(hotspotFollowUpText(dir, files, targeted)).toBeUndefined();
+  });
+
+  it("never throws on malformed bracket globs or repeated wildcards in commands", () => {
+    const dir = mkdtempSync(join(tmpdir(), "scan-review-glob-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "app.ts"), "export function unsafeRun(x: string) { return execSync(x); }\n");
+    const calls = [
+      `bash\t${JSON.stringify({ command: 'find . -name "a[b" | xargs cat' })}`,
+      `bash\t${JSON.stringify({ command: 'cat "x[z-a]*.ts"' })}`,
+      `bash\t${JSON.stringify({ command: `cat "${"**/".repeat(25)}app.ts"` })}`,
+    ].join("\n");
+    expect(() => unopenedFiles(["app.ts"], calls, dir)).not.toThrow();
+    expect(() => hotspotFollowUpText(dir, ["app.ts"], calls)).not.toThrow();
   });
 });

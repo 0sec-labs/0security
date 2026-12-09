@@ -8,6 +8,7 @@
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { buildInventory } from "@0/engine";
+import { evaluateFunctionCoverage, extractRiskyFunctions, formatHotspotFollowUp, type RiskyFunction } from "@0/engine/shared";
 import { inventoryOptions, type MatcherFlags } from "./inventory-options.js";
 
 export interface ReviewDepth {
@@ -85,11 +86,16 @@ function expandBraces(word: string): string[] {
   return match[1]!.split(",").flatMap(option => expandBraces(word.slice(0, match.index) + option + word.slice(match.index + match[0].length)));
 }
 
-const hasGlob = (word: string): boolean => /[*?]|\[[^\]]+\]/.test(word);
+const MAX_GLOB_WILDCARDS = 12;
+const NEVER_MATCH_RE = /(?!)/;
+const hasGlob = (word: string): boolean => /[*?]/.test(word);
 
 function globRegExp(glob: string, lenient: boolean): RegExp {
-  const source = glob.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*\*\//g, "\u0000").replace(/\*\*/g, "\u0001").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, "(?:.*/)?").replace(/\u0001/g, ".*");
-  return new RegExp(`^${lenient ? "(?:.*/)?" : ""}${source}$`);
+  if (!glob || glob.length > 512) return NEVER_MATCH_RE;
+  const normalized = glob.replace(/\*{3,}/g, "**").replace(/(?:\*\*\/)+/g, "**/").replace(/(?:\/\*\*)+/g, "/**");
+  if ((normalized.match(/\*\*|\*|\?/g) ?? []).length > MAX_GLOB_WILDCARDS) return NEVER_MATCH_RE;
+  const source = normalized.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "\u0000").replace(/\*\*/g, "\u0001").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0000/g, "(?:.*/)?").replace(/\u0001/g, ".*");
+  try { return new RegExp(`^${lenient ? "(?:.*/)?" : ""}${source}$`); } catch { return NEVER_MATCH_RE; }
 }
 
 /** Which scope files an operand names, as a path or a glob, relative to the current directory of the command. */
@@ -306,10 +312,72 @@ export function reviewDepth(folder: string, calls: string, scope?: readonly stri
   return { sourceFiles: files.length, opened: files.length - notOpened.length, notOpened: notOpened.slice(0, 25) };
 }
 
+/** Index extracted risky functions by relative file path for inline follow-up prompts. */
+export function riskyFunctionsByFile(folder: string, files: readonly string[]): Map<string, RiskyFunction[]> {
+  const map = new Map<string, RiskyFunction[]>();
+  for (const fn of extractRiskyFunctions(folder, files)) map.set(fn.file, [...(map.get(fn.file) ?? []), fn]);
+  return map;
+}
+
 /** The follow-up message that names the files a thread did not open. At most `limit` are named; the rest are counted. */
-export function followUpText(unopened: readonly string[], limit = 40): string {
+export function followUpText(unopened: readonly string[], limit = 40, riskyByFile?: ReadonlyMap<string, readonly Pick<RiskyFunction, "name" | "line">[]>): string {
   const shown = unopened.slice(0, limit);
-  return `You did not open these files:\n${shown.map(file => `- ${file}`).join("\n")}${unopened.length > shown.length ? `\n- and ${unopened.length - shown.length} more` : ""}\nOpen and review each one now, then add any findings and update your summary.`;
+  const formatLine = (file: string): string => {
+    const fns = riskyByFile?.get(file);
+    return fns?.length ? `- ${file} (hotspots: ${fns.slice(0, 3).map(fn => `${fn.name}:${fn.line}`).join(", ")})` : `- ${file}`;
+  };
+  return `You did not open these files:\n${shown.map(formatLine).join("\n")}${unopened.length > shown.length ? `\n- and ${unopened.length - shown.length} more` : ""}\nOpen and review each one now, then add any findings and update your summary.`;
+}
+
+/** Targeted hotspot follow-up prompt when risky functions were uncovered or bulk-skimmed, or undefined when covered. */
+export function hotspotFollowUpText(folder: string, expected: readonly string[], calls: string, assistantText?: string): string | undefined {
+  if (!expected.length) return undefined;
+  try { return formatHotspotFollowUp(evaluateFunctionCoverage(folder, expected, calls, assistantText)); } catch { return undefined; }
+}
+
+export interface HotspotFollowUpOptions<TWaited extends { snapshot: Json; timedOut: boolean; interrupted?: boolean }> {
+  threadId: string;
+  folder: string;
+  expected: readonly string[];
+  unopenedCount: number;
+  rounds: number;
+  allowed: number;
+  budget: number;
+  minBudget: number;
+  minSeconds: number;
+  limit: number;
+  calls: string;
+  waited: TWaited;
+  finished: (snapshot: Json) => { failed: boolean; claimBlocked: boolean; usage: Json; reply?: string };
+  send: (text: string) => Promise<unknown>;
+  wait: () => Promise<TWaited>;
+  transcript: (snapshot: Json) => Promise<string>;
+  err: (text: string) => void;
+}
+
+/** Run one targeted hotspot follow-up round when all files were bulk-skimmed with uncovered risky functions. */
+export async function runHotspotFollowUp<TWaited extends { snapshot: Json; timedOut: boolean; interrupted?: boolean }>(
+  opts: HotspotFollowUpOptions<TWaited>,
+): Promise<{ waited: TWaited; rounds: number; calls: string }> {
+  if (opts.unopenedCount > 0 || opts.rounds !== 0 || opts.allowed <= 0 || opts.waited.timedOut || opts.waited.interrupted) {
+    return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
+  }
+  const before = opts.finished(opts.waited.snapshot);
+  const spent = typeof before.usage.costUsd === "number" ? before.usage.costUsd : undefined;
+  const hasBudget = (spent === undefined ? opts.budget : opts.budget - spent) >= opts.minBudget;
+  const prompt = !before.failed && !before.claimBlocked && hasBudget && Date.now() + opts.minSeconds * 1000 <= opts.limit
+    ? hotspotFollowUpText(opts.folder, opts.expected, opts.calls, before.reply)
+    : undefined;
+  if (!prompt) return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
+  opts.err(`thread ${opts.threadId}: asking for targeted hotspot inspection (follow-up round 1 of ${opts.allowed})`);
+  try {
+    await opts.send(prompt);
+    const waited = await opts.wait();
+    return { waited, rounds: opts.rounds + 1, calls: await opts.transcript(waited.snapshot) };
+  } catch (error) {
+    opts.err(`could not send hotspot follow-up to thread ${opts.threadId}: ${error instanceof Error ? error.message : String(error)}`);
+    return { waited: opts.waited, rounds: opts.rounds, calls: opts.calls };
+  }
 }
 
 /** The warning for a scan that found nothing and did not open every source file, or undefined when it did. */

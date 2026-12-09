@@ -22,7 +22,7 @@ import { buildSheet, checkSheetFolder, commandLineOf, sheetRunOf, writeSheet } f
 import { runNucleiTarget, type NucleiTargetRun } from "../nuclei-target.js";
 import { checkRulesScanners, resolveRulePaths } from "../scan-rules.js";
 import { applyScope, markKnown, mergePasses, scanExitCode, scanJson, scanTotals, toScanReport, totalsLine, type ScanOutcome } from "../scan-report.js"; import { batchTally, usageOf } from "../scan-usage.js"; import { sarifOptions } from "../sarif-options.js";
-import { followUpText, reviewDepth, reviewScopeFiles, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
+import { followUpText, reviewDepth, reviewScopeFiles, riskyFunctionsByFile, runHotspotFollowUp, shallowReviewWarning, toolCallText, unopenedFiles } from "../scan-review.js";
 import { AUTO_BATCH_CONCURRENCY, AUTO_CONCURRENCY_MIN_BATCHES, BATCH_CONCURRENCY_CEILING, batchConcurrency, coverageReport, DEFAULT_MAX_BATCH_CONCURRENCY, DEFAULT_RETRIES, fileCoverageOf, maxBatchConcurrency, MIN_BATCH_BUDGET_USD, runBatches, summarizeBatchRuns, type BatchOutcome } from "../scan-batches.js";
 import { resolveScanWorkerMode, runBatchesOrServe, serveFlagWarnings, validateServeLedgerOptions } from "../scan-serve-ledger.js";
 import { headlessConsoleArgs, saveBusinessContextLabels, saveScopeLabels, startHeadlessConsole, type ScopeLabelRow } from "../scan-local-deps.js";
@@ -131,7 +131,6 @@ const POLICY_SKILL = "policy-check";
 const BATCH_MODES = ["auto", "on", "off"];
 const MAX_BATCH_SIZE = 50;
 const GIT_TARGET =/^(git@|git:\/\/|ssh:\/\/git@)|\.git$|^https:\/\/(github|gitlab)\.com\//;
-
 
 export { headlessConsoleArgs, withoutCredentials, type ScopeLabelRow };
 
@@ -473,7 +472,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     if (left < Math.max(ROUND_BUDGET_FLOOR_USD, budget * ROUND_BUDGET_SHARE, lastRoundCost * 1.5)) { deps.err(`thread ${id}: ${unopened.length} source file${unopened.length === 1 ? "" : "s"} not opened; no follow-up round, too little of the $${Number(budget.toFixed(4))} budget is left`); break; }
     if (Date.now() + ROUND_MIN_SECONDS * 1000 > limit) { deps.err(`thread ${id}: ${unopened.length} source file${unopened.length === 1 ? "" : "s"} not opened; no follow-up round, too little time is left`); break; }
     deps.err(`thread ${id}: opened ${expected.length - unopened.length} of ${expected.length} source files; asking it to open the other ${unopened.length} (follow-up round ${rounds + 1} of ${allowed})`);
-    try { await client.request("POST", `${path}/messages`, { text: followUpText(unopened) }); }
+    try { await client.request("POST", `${path}/messages`, { text: followUpText(unopened, 40, riskyFunctionsByFile(resolved.folder, unopened.slice(0, 40))) }); }
     catch (error) { deps.err(`could not send the follow-up to thread ${id}: ${error instanceof Error ? error.message : String(error)}`); break; }
     waited = await waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true);
     rounds++;
@@ -490,6 +489,7 @@ async function runPass(ctx: PassContext, index: number, extra: PassExtra = {}): 
     // A model that opens nothing twice in a row is not going to; stop asking.
     if (stalled >= 2) break;
   }
+  ({ waited, rounds, calls } = await runHotspotFollowUp({ threadId: id, folder: resolved.folder, expected, unopenedCount: unopened.length, rounds, allowed, budget, minBudget: Math.max(ROUND_BUDGET_FLOOR_USD, budget * ROUND_BUDGET_SHARE), minSeconds: ROUND_MIN_SECONDS, limit, calls, waited, finished: finishedThread, send: text => client.request("POST", `${path}/messages`, { text }), wait: () => waitForThread(client, deps, id, limit, true, () => ctx.interrupt?.requested() === true), transcript, err: deps.err }));
   const { snapshot, timedOut } = waited;
   const done = finishedThread(snapshot);
   const stored = await deps.loadReport(client, id);
