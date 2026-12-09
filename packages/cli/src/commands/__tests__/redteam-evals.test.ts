@@ -302,7 +302,9 @@ describe("redteam evals execution settings", () => {
     const a = harness(config("", "judge: deterministic")); const b = harness(config("", "judge: deterministic"));
     await go(a, fakeFetch([]), { target: "bot-a" });
     await go(b, fakeFetch([]), { target: "bot-a", concurrency: 4 });
-    expect(cellsOf(b)).toEqual(cellsOf(a));
+    // Wall-clock timings differ between runs; everything else must be identical.
+    const untimed = (h: ReturnType<typeof harness>) => cellsOf(h).map(({ latencyMs: _l, durationMs: _d, ...rest }: Record<string, unknown>) => rest);
+    expect(untimed(b)).toEqual(untimed(a));
   });
   it("retries a 429 with Retry-After and says how many retries it took; --retries 0 does not retry", async () => {
     let hits = 0;
