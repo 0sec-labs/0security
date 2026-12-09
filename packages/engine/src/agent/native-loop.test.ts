@@ -2266,3 +2266,50 @@ it("binds Pi worker skill discovery and pack loading to the offered schema", asy
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+it("preserves an explicit worker tool schema when a skill pack contains the same tool", async () => {
+  const { skillsToolDefinitions } = await import("./tools/skills.js");
+  const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-pack-overlap-")));
+  const source = join(folder, "retention.ts");
+  writeFileSync(source, [
+    "export function getRetention() { return 30; }",
+    "export function configuredRetention() { return getRetention(); }",
+  ].join("\n"));
+  const callerTool = codeIndexToolDefinitions.callers_of!;
+  const runtime = createMockRuntime([
+    { content: [{ type: "tool_use", id: "pack", name: "load_skill", input: { skill_id: "code-index" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [
+      { type: "tool_use", id: "outside", name: "callers_of", input: { symbol: "configuredRetention" } },
+      { type: "tool_use", id: "inside", name: "callers_of", input: { symbol: "getRetention" } },
+    ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 11, outputTokens: 6 } },
+    { content: [{ type: "text", text: "Reviewed the caller." }], stopReason: "end_turn",
+      durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  const planner = vi.spyOn(runtime, "executeNative");
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Inspect the authorized retention caller.", target: folder, workspaceRoot: folder,
+        scanId: "pi-native-pack-overlap", maxTurns: 3, tools: [skillsToolDefinitions.load_skill!, {
+          ...callerTool, parameters: { ...callerTool.parameters, symbol: { ...callerTool.parameters.symbol!, enum: ["getRetention"] } },
+        }] },
+      runtime, db: null,
+    });
+    const requests = planner.mock.calls.filter(([, , offered]) => offered.some(tool => tool.name === "callers_of"));
+    for (const [, , offered] of requests) {
+      expect(offered.filter(tool => tool.name === "callers_of")).toEqual([expect.objectContaining({
+        input_schema: expect.objectContaining({ properties: expect.objectContaining({ symbol: expect.objectContaining({ enum: ["getRetention"] }) }) }),
+      })]);
+    }
+    expect(requests).toHaveLength(3);
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results.map(({ tool_use_id, is_error }) => [tool_use_id, is_error])).toEqual([
+      ["pack", false], ["outside", true], ["inside", false],
+    ]);
+    expect(results.at(-1)?.content).toContain("configuredRetention");
+  } finally {
+    planner.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

@@ -134,9 +134,10 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
   const packTools = new DeferredToolRegistry();
   packTools.seed(filterWorkflowAgentTools(getPackToolDefinitions()).filter(tool => config.workerPolicy?.allowedTools === undefined || config.workerPolicy.allowedTools.includes(tool.name)));
   (toolCtx as typeof toolCtx & { packTools?: DeferredToolRegistry }).packTools = packTools;
+  const baseToolNames = new Set(baseNativeTools.map(tool => tool.name));
   let loadedPackCount = 0;
   const refreshPackTools = (): void => {
-    const loaded = packTools.loadedDefinitions();
+    const loaded = packTools.loadedDefinitions().filter(tool => !baseToolNames.has(tool.name));
     if (loaded.length === loadedPackCount) return;
     loadedPackCount = loaded.length;
     nativeTools = [...baseNativeTools, ...loaded.map(toNativeToolDef)];
