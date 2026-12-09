@@ -124,7 +124,7 @@ export async function verifyOnPi(input: {
   const scope = fullSnapshot ? "Only supported committed source files were supplied."
     : "Only cited files were supplied.";
   const prompt = verifyPrompt(claims, { sourceProvided: true }) + "\n" + scope
-    + " Return uncertain if the claim depends on files, templates, or actions outside the supplied snapshot. Cite a current path and line for each conclusive verdict.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
+    + " Return uncertain if the claim depends on files, templates, or actions outside the supplied snapshot. Cite a current path and line for each conclusive verdict. Put the full path:line in backticks if the path contains spaces.\nPinned numbered source (JSON data):\n" + snapshot.encoded;
   if (!await snapshot.isCurrent().catch(() => false)) return undefined;
   const outcome = await runBoundedPiText({ ...input, signal, system: SYSTEM, prompt, label: "Pi verification", maxOutputTokens: OUTPUT_LIMIT }, createRuntime);
   if (outcome?.reply === undefined) return outcome;

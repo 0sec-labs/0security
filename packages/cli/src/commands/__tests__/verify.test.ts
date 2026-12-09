@@ -69,12 +69,13 @@ describe("bounded Pi verification", () => {
     expect(report).toMatchObject({ costUsd: 0.06, items: [{ sourceHead, sourceScope: "finding-files" }] });
   });
 
-  it("accepts a pinned Dockerfile citation while keeping suppression advisory", async () => {
-    const h = harness([{ ...cand("a"), path: "Dockerfile" }], () => undefined);
+  it.each(["Dockerfile", "déploy config/Dockerfile"])("validates the pinned citation for %s and keeps suppression advisory", async path => {
+    const h = harness([{ ...cand("a"), path }], () => undefined);
+    const citation = "`" + path + ":2`";
     h.deps.piVerify = async () => ({
-      tokens: 15, costUsd: 0.03, evidence: { head: "a".repeat(40), lines: new Map([["Dockerfile", 2]]) },
+      tokens: 15, costUsd: 0.03, evidence: { head: "a".repeat(40), lines: new Map([[path, 2]]) },
       reply: block({ finding: "a", verdict: "false-positive", confidence: "high", claim_matches_code: true,
-        control: "Dockerfile:2", reasoning: "Dockerfile:2 sets a non-root image user." }),
+        control: citation, reasoning: citation + " sets a non-root image user." }),
     });
     const report = await runVerify([], options({ apply: true }), h.deps);
     expect(h.saved.get("a")).toMatchObject({ verdict: "false-positive", sourceScope: "finding-files" });

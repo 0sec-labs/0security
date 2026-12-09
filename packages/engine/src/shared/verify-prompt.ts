@@ -120,10 +120,17 @@ export function parseVerdicts(reply: string | undefined, ids: readonly string[])
   return out;
 }
 
+const QUOTED_CITATION = /`([^`:\x00-\x1f\x7f\\]+):(\d+)`/u;
 const CITATION = /(?:^|[\s("'`])((?:[\w@.+-]+\/)*(?:[\w@.+-]+\.[A-Za-z0-9]{1,8}|(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|Caddyfile)):(\d+)(?!\d)/;
 
 /** The first `path:line` in a text, or undefined. */
 export function firstCitation(text: string | undefined): { path: string; line: number } | undefined {
-  const match = text ? CITATION.exec(text) : null;
-  return match ? { path: match[1]!, line: Number(match[2]) } : undefined;
+  if (!text) return undefined;
+  const plain = CITATION.exec(text);
+  const quoted = QUOTED_CITATION.exec(text);
+  const match = quoted && (!plain || quoted.index <= plain.index) ? quoted : plain;
+  if (!match) return undefined;
+  const path = match[1]!;
+  if (match === quoted && path.split("/").some(part => !part.trim() || part === "." || part === "..")) return undefined;
+  return { path, line: Number(match[2]) };
 }

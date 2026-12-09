@@ -58,6 +58,9 @@ describe("firstCitation", () => {
     expect(firstCitation("see (Dockerfile:7) here")).toEqual({ path: "Dockerfile", line: 7 });
     expect(firstCitation("deploy/Containerfile.production-build:2")).toEqual({ path: "deploy/Containerfile.production-build", line: 2 });
     expect(firstCitation("Caddyfile:4")).toEqual({ path: "Caddyfile", line: 4 });
+    expect(firstCitation("see `déploy config/Dockerfile:2` and app.ts:3")).toEqual({ path: "déploy config/Dockerfile", line: 2 });
+    expect(firstCitation("start at app.ts:3 and `deploy config/Dockerfile:2`")).toEqual({ path: "app.ts", line: 3 });
+    expect(firstCitation("`../deploy config/Dockerfile:2`")).toBeUndefined();
     expect(firstCitation("no citation")).toBeUndefined();
     expect(firstCitation(undefined)).toBeUndefined();
   });
