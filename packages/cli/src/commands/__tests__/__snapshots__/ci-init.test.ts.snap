@@ -28,9 +28,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Scans only the files this pull request changes and the code they connect to.
-      - uses: 0sec-labs/0security@a2ae7085be3096abd3848c80ee4d3b1ccf38b897 # v0.48.1
+      - uses: 0sec-labs/0security@65d2b43abe91e3864f73e75d0bf384ad70241bb1 # v0.49.0
         with:
-          version: 0.48.1 # the CLI release; keep it equal to the action release above
+          version: 0.49.0 # the CLI release; keep it equal to the action release above
           fail-on: high
           budget: "5"
         env:
