@@ -166,40 +166,50 @@ describe("rescan options", () => {
   });
 });
 
-it.each([true, false])("checks persisted Pi batches only within one pinned snapshot (matching: %s)", async matches => {
+it.each([
+  { linked: false, match: "same" }, { linked: false, match: "different digest" },
+  { linked: true, match: "same" }, { linked: true, match: "different digest" },
+  { linked: true, match: "different commit" },
+])("checks saved Pi citations within a pinned snapshot (linked=$linked, snapshot=$match)", async ({ linked, match }) => {
   const ledger = open();
   const path = ledgerPaths.get(ledger)!;
   const head = "a".repeat(40);
   const scan = ledger.createScan({ folder: "/fixture", label: "fixture", gitHead: head,
     executionMode: "pinned-source", batchSize: 8, budgetUsd: 5 }, []);
+  const matches = match === "same";
+  const otherHead = match === "different commit" ? "d".repeat(40) : head;
+  const rescan = linked ? ledger.createScan({ folder: scan.folder, label: "fixture", gitHead: otherHead,
+    executionMode: "pinned-source", batchSize: 8, budgetUsd: 5 }, []) : scan;
+  if (linked) ledger.linkRescan({ scanId: rescan.id, previousScanId: scan.id, model: "fixture", settingsHash: "fixture" });
   const db = new osecDB(path);
   try {
-    for (const [id, file, locationAnchor, worktreeDigest] of [
-      ["left", "a.js", "ungrounded", "b".repeat(64)],
-      ["right", "b.js", "grounded", (matches ? "b" : "c").repeat(64)],
+    for (const [id, file, locationAnchor, worktreeDigest, owner] of [
+      ["left", "a.js", "ungrounded", "b".repeat(64), scan],
+      ["right", "b.js", "grounded", (match === "different digest" ? "c" : "b").repeat(64), rescan],
     ] as const) {
       db.createScan({ target: "fixture", depth: "default", format: "json" }, id);
       const item = finding(id, file, 1, "Access control check");
       db.saveFinding(id, { ...item, description: "Review `persistSettings`.",
         reviewAnnotation: { path: file, startLine: 1, locationAnchor } });
       db.completeScan(id, { source: "pi-committed-batch", originalReport: {
-        ...emptyFindingSnapshot(), sourceReview: { runner: "pi", head, worktreeDigest, files: 1, reviewed: 1 },
+        ...emptyFindingSnapshot(), sourceReview: { runner: "pi", head: owner.gitHead!, worktreeDigest, files: 1, reviewed: 1 },
       } });
-      ledger.addThread(scan.id, id);
+      ledger.addThread(owner.id, id);
     }
     const retained = retainedScanSnapshot("left", path).findings[0];
     expect(retained?.reviewAnnotation?.locationAnchor).toBe("ungrounded");
     expect(retained?.reviewAnnotation?.locationMismatch).toBeUndefined();
-    const loaded = ledger.getScan(scan.id)!;
+    const loaded = ledger.getScan(rescan.id)!;
     const live = await mergeScanFindings({ ledger, scan: loaded, known: new Map(),
       load: async id => retainedScanSnapshot(id, path), roots: ["/fixture"], dedupe: true, err() {} });
-    const exported = loadScanSnapshot(scan.id, { dbPath: path }).report;
+    const exported = loadScanSnapshot(rescan.id, { dbPath: path }).report;
     for (const rows of [live.merged, exported.findings]) {
       const left = rows.find(row => row.id === "left");
       expect(left?.reviewAnnotation?.locationMismatch).toBe(matches ? true : undefined);
       expect(left?.publishability).toBe(matches ? "needs_verify" : undefined);
       expect(rows.find(row => row.id === "right")?.reviewAnnotation?.locationMismatch).toBeUndefined();
     }
+    expect(retainedScanSnapshot("left", path).findings[0]?.reviewAnnotation?.locationMismatch).toBeUndefined();
   } finally { db.close(); ledger.close(); }
 });
 

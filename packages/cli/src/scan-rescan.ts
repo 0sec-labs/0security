@@ -6,7 +6,7 @@ import type { Finding, ScanReport } from "@0/engine/shared";
 import type { LedgerScan, LedgerUnit } from "@0/engine/storage";
 import { UsageError } from "./commands/output.js";
 import { mergePasses, type MergedFinding } from "./scan-report.js";
-import { checkSavedBatchFindingLocations } from "./scan-finding-locations.js";
+import { checkSavedScanFindingLocations } from "./scan-finding-locations.js";
 import { unitRecord } from "./scan-unit-results.js";
 
 /** A finding of a merged rescan: the scans that found it, out of all the scans in the chain. */
@@ -89,7 +89,7 @@ export async function mergeScanFindings(input: {
   const chain = input.ledger.scanChain(input.scan.id);
   const scans = chain.length ? chain : [input.scan];
   const current = scans[scans.length - 1]!;
-  const reports = new Map<string, ScanReport[]>();
+  const inputs: Array<{ scan: LedgerScan; reports: ScanReport[] }> = [];
   for (const scan of scans) {
     const loaded: ScanReport[] = [];
     for (const id of scan.threadIds) {
@@ -99,14 +99,15 @@ export async function mergeScanFindings(input: {
       try { loaded.push(await input.load(id)); }
       catch (error) { if (held) { loaded.push(held.stored); continue; } input.err(`could not read the findings of thread ${id} from ${scan.id === current.id ? "an earlier run" : `scan ${scan.id}`}: ${error instanceof Error ? error.message : String(error)}`); }
     }
-    reports.set(scan.id, checkSavedBatchFindingLocations(loaded, scan));
+    inputs.push({ scan, reports: loaded });
   }
-  const stored = reports.get(current.id) ?? [];
+  const reports = checkSavedScanFindingLocations(inputs);
+  const stored = reports.at(-1) ?? [];
   // A scan that is not a rescan keeps one pass per thread. Flattening those threads would stop same-titled findings with no location from merging.
   if (scans.length <= 1) {
     return { stored, merged: mergePasses(stored.map(report => report.findings), input.roots, { dedupe: input.dedupe }).map(({ foundInPasses: _ignored, ...finding }) => finding) };
   }
-  const perScan = scans.map(scan => (reports.get(scan.id) ?? []).flatMap(report => report.findings));
+  const perScan = reports.map(group => group.flatMap(report => report.findings));
   return { stored, merged: markRescanOrigins(scans, perScan, input.roots, input.dedupe) };
 }
 

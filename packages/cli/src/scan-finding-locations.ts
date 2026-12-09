@@ -50,27 +50,31 @@ export function checkFindingLocations(findings: Finding[], files: ReadonlyMap<st
   }));
 }
 
-export function checkSavedBatchFindingLocations(reports: ScanReport[], scan: Pick<LedgerScan, "executionMode" | "gitHead" | "gitBase">): ScanReport[] {
-  if (scan.executionMode !== "pinned-source" || !scan.gitHead) return reports;
-  const groups = new Map<string, ScanReport[]>();
-  for (const report of reports) {
-    const source = report.sourceReview;
-    if (source?.runner !== "pi" || source.head !== scan.gitHead || source.base !== scan.gitBase) continue;
-    const key = JSON.stringify([source.head, source.base, source.worktreeDigest]);
-    const group = groups.get(key) ?? [];
-    group.push(report);
-    groups.set(key, group);
-  }
-  const replacements = new Map<ScanReport, ScanReport>();
+export function checkSavedScanFindingLocations(
+  scans: readonly { scan: LedgerScan; reports: ScanReport[] }[],
+): ScanReport[][] {
+  const groups = new Map<string, Array<{ scanIndex: number; reportIndex: number; report: ScanReport }>>();
+  const checked = scans.map(({ reports }) => [...reports]);
+  scans.forEach(({ scan, reports }, scanIndex) => {
+    if (scan.executionMode !== "pinned-source" || !scan.gitHead) return;
+    reports.forEach((report, reportIndex) => {
+      const source = report.sourceReview;
+      if (source?.runner !== "pi" || source.head !== scan.gitHead || source.base !== scan.gitBase) return;
+      const key = JSON.stringify([scan.folder, source.head, source.base, source.worktreeDigest]);
+      const group = groups.get(key) ?? [];
+      group.push({ scanIndex, reportIndex, report });
+      groups.set(key, group);
+    });
+  });
   for (const group of groups.values()) {
     if (group.length < 2) continue;
-    const findings = checkCrossFileLocations(group.flatMap(report => report.findings));
+    const findings = checkCrossFileLocations(group.flatMap(({ report }) => report.findings));
     let start = 0;
-    for (const report of group) {
+    for (const { scanIndex, reportIndex, report } of group) {
       const end = start + report.findings.length;
-      replacements.set(report, { ...report, findings: findings.slice(start, end) });
+      checked[scanIndex]![reportIndex] = { ...report, findings: findings.slice(start, end) };
       start = end;
     }
   }
-  return reports.map(report => replacements.get(report) ?? report);
+  return checked;
 }
