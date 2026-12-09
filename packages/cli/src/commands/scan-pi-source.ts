@@ -54,8 +54,10 @@ export async function runPiSourceScan(input: {
   if (!result) return undefined;
   const empty = { ...result, findings: [], reviewed: [] };
   if (result.error || !result.reply) return empty;
+  let invalid = "JSON output";
   try {
     const parsed = JSON.parse(result.reply.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g, ""));
+    invalid = "file coverage receipt";
     const files = new Map(source.files.map(file => [file.path, file.content.split("\n")]));
     if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.reviewed) || !Array.isArray(parsed.findings) || parsed.findings.length > 50
       || new Set(parsed.reviewed).size !== parsed.reviewed.length || !parsed.reviewed.every((path: unknown) => typeof path === "string" && files.has(path))) {
@@ -63,12 +65,14 @@ export async function runPiSourceScan(input: {
     }
     const reviewed = new Set<string>(parsed.reviewed);
     if (policies?.length) {
+      invalid = "policy verdict receipt";
       if (parsed.findings.length) throw new Error("Unexpected policy findings");
       if (reviewed.size !== files.size) return {
         ...empty, reply: undefined, reviewed: [...reviewed], coverageIncomplete: true, error: INCOMPLETE_COVERAGE,
       };
       return { ...result, reply: undefined, reviewed: [...reviewed], ...evaluatePolicyReceipt(policies, parsed.policyVerdicts, files) };
     }
+    invalid = prDiff ? "PR finding or added-line evidence" : "source finding";
     const findings = parsed.findings.map((item: Record<string, unknown>): Finding => {
       const { path, line, title, description, category, severity, fixExplanation, confidence } = item;
       if (typeof path !== "string" || !reviewed.has(path) || typeof line !== "number" || !Number.isSafeInteger(line)
@@ -92,7 +96,7 @@ export async function runPiSourceScan(input: {
     return { ...result, reply: undefined, reviewed: [...reviewed], findings: checkFindingLocations(findings, files),
       ...(reviewed.size !== files.size ? { coverageIncomplete: true as const, error: INCOMPLETE_COVERAGE } : {}) };
   } catch {
-    return { ...empty, reply: undefined, error: "Pi returned an invalid committed-source finding or coverage receipt." };
+    return { ...empty, reply: undefined, error: `Pi returned invalid ${invalid} for this source review.` };
   }
 }
 

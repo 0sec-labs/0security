@@ -12,6 +12,16 @@ const input = { source, budget: 1, timeoutMs: 1000, model: "gpt-6-luna" };
 const finding = { path: "app.js", line: 1, title: "Authentication disabled", description: "Require authentication for protected requests.", category: "broken-access-control", severity: "medium" };
 
 describe("bounded source receipt", () => {
+  it.each([
+    { reply: "not a JSON receipt", reason: "JSON output" },
+    { reply: JSON.stringify({ reviewed: ["outside.js"], findings: [] }), reason: "file coverage receipt" },
+    { reply: JSON.stringify({ reviewed: ["app.js"], findings: [{ ...finding, line: 999 }] }), reason: "source finding" },
+  ])("reports invalid $reason without returning model output", async ({ reply, reason }) => {
+    const result = await runPiSourceScan(input, async () => ({ reply, costUsd: 0.001, tokens: 20 }));
+    expect(result).toMatchObject({ reviewed: [], findings: [], costUsd: 0.001, tokens: 20,
+      reply: undefined, error: `Pi returned invalid ${reason} for this source review.` });
+  });
+
   it("retains measured spend and records only defensive discoveries at valid source lines", async () => {
     const inference = vi.fn(async () => ({ costUsd: 0.001, tokens: 20, reply: JSON.stringify({ reviewed: ["app.js"], findings: [finding] }) }));
     const result = await runPiSourceScan(input, inference);
@@ -228,7 +238,7 @@ describe("committed policy verdicts", () => {
     const bad = { ...response, policyVerdicts: [response.policyVerdicts[0], { ...response.policyVerdicts[1], line }] };
     const run = vi.fn(async () => ({ costUsd: 0.02, reply: JSON.stringify(bad) }));
     expect(await runPiSourceScan({ ...input, policies: [org, other] }, run)).toMatchObject({
-      reviewed: [], findings: [], costUsd: 0.02, error: expect.stringContaining("invalid"),
+      reviewed: [], findings: [], costUsd: 0.02, error: expect.stringContaining("invalid policy verdict receipt"),
     });
   });
 });
