@@ -670,7 +670,7 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
     const diff = mode === "diff" || mode === "empty diff";
@@ -709,7 +709,13 @@ describe("bounded committed-source scan", () => {
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
     f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
-    await runScan(target, options({ computer: "attached", dbPath, ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    if (mode === "active hotspot follow-up") {
+      await runScan(target, options({ computer: "attached", dbPath, hotspotFollowUp: true, coverageRounds: "1" }), f.deps);
+      expect(f.err).toContain("--hotspot-follow-up requires a local checkout.");
+      expect(f.client.request).not.toHaveBeenCalled();
+      return;
+    }
+    await runScan(target, options({ computer: "attached", dbPath, ...(mode === "disabled hotspot follow-up" ? { hotspotFollowUp: true, coverageRounds: "0" } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
     if (scope) {
       expect(JSON.parse(String(f.out[0]))).toMatchObject({
         sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
