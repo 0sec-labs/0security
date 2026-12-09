@@ -447,7 +447,7 @@ Run that command, or read the ledger with `--coverage`:
 
 Every time a batch finishes, the ledger appends one row per unit to an append-only result log (`unit_results`): the scan id, unit id, attempt number, the model, a hash of the settings, the ids of the findings, the unit's share of the cost and tokens, the start and finish times and the outcome. A row is never changed afterwards. A resume adds a new attempt and leaves the earlier row as it was.
 
-`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path or `path:line` equals or globs one of the comma-separated names. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`.
+`--rescan <scan>` queues the units of an earlier scan of this folder again as a new scan linked to it, using the `--model` and settings you give now. `--rescan-units <ids|glob>` narrows it to units whose id, path, `path:line`, or grouped file path matches one of the comma-separated names or globs. Selecting a file from a group queues the whole unit. The earlier scan is not changed, and a rescan never changes how `--resume` works. It refuses when the git HEAD changed unless you pass `--force`.
 
 ```bash
 0security scan ~/code/app --rescan latest --model <newer-model>

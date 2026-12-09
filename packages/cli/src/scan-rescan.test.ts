@@ -164,6 +164,14 @@ describe("rescan options", () => {
     expect(selectRescanUnits(rows, "a.js:1").map(unit => unit.unitId)).toEqual(["u1"]);
     expect(selectRescanUnits(rows, "**/*.js,u2").map(unit => unit.unitId)).toEqual(["u1", "u2", "u3"]);
   });
+
+  it("selects a grouped unit by a saved file path", () => {
+    const group = { unitId: "group", kind: "other", path: ".", files: ["settings.ts", "lib/policy.ts"],
+      batch: 0, status: "reviewed" as const, updatedAt: "" };
+    expect(selectRescanUnits([group], "settings.ts,lib/*.ts")).toEqual([group]);
+    expect(selectRescanUnits([group], "group")).toEqual([group]);
+    expect(() => selectRescanUnits([group], "missing.ts")).toThrow(/matches no unit/);
+  });
 });
 
 it.each([

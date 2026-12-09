@@ -29,7 +29,7 @@ export function validateRescan(options: RescanOptions, target: string | undefine
 const globToRegExp = (glob: string): RegExp => new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "\u0001").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]").replace(/\u0001/g, "(?:.*/)?").replace(/\u0000/g, ".*")}$`);
 
 /**
- * The units a rescan queues: all of them, or those whose id, path or `path:line` equals or globs one of the comma-separated
+ * The units a rescan queues: all of them, or those whose id, path, `path:line`, or grouped file equals or globs one of the comma-separated
  * entries of `--rescan-units`. Throws when an entry matches nothing, so a typo does not silently rescan less.
  */
 export function selectRescanUnits(units: readonly LedgerUnit[], spec: string | undefined): LedgerUnit[] {
@@ -39,7 +39,12 @@ export function selectRescanUnits(units: readonly LedgerUnit[], spec: string | u
   const chosen = new Set<string>();
   for (const entry of entries) {
     const matches = globToRegExp(entry);
-    const hits = units.filter(unit => [unit.unitId, unit.path, unit.startLine ? `${unit.path}:${unit.startLine}` : unit.path].some(name => name === entry || matches.test(name)));
+    const hits = units.filter(unit => {
+      const names = [unit.unitId, unit.path];
+      if (unit.startLine) names.push(`${unit.path}:${unit.startLine}`);
+      if (unit.kind === "other" && unit.files) names.push(...unit.files);
+      return names.some(name => name === entry || matches.test(name));
+    });
     if (!hits.length) throw new UsageError(`--rescan-units ${entry} matches no unit of the earlier scan. List its units with \`0security scan <folder> --coverage <scan>\`.`);
     for (const hit of hits) chosen.add(hit.unitId);
   }
