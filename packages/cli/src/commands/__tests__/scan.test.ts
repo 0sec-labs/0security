@@ -298,12 +298,13 @@ describe("bounded committed-source scan", () => {
     expect(readFileSync(join(dir, "app.js"), "utf8")).toBe(updated);
   });
 
-  it("keeps an explicit pinned PR hotspot follow-up on Pi and settles both requests", async () => {
+  it.each(["off", "on"])("keeps pinned PR hotspot follow-up on Pi (batches=%s)", async batches => {
     const { dir, base, dbPath, commit } = committed();
     const content = "export function compareDigests(x, y) { return timingSafeEqual(x, y); }\n";
     writeFileSync(join(dir, "app.js"), content);
     const head = commit();
     const f = fakes(finishedSnapshot());
+    f.deps.gitHead = async () => head;
     f.deps.changedFiles = async () => new Set();
     f.deps.diffFiles = async () => ["app.js"];
     const inference = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>()
@@ -316,16 +317,26 @@ describe("bounded committed-source scan", () => {
         expect(source).toMatchObject({ head, base, files: [{ path: "app.js", content }] });
         expect(prDiff).toMatchObject({ head, base, files: [{ path: "app.js" }] });
         expect(hotspots).toEqual([expect.objectContaining({ file: "app.js", line: 1, name: "compareDigests" })]);
-        expect(beforeDispatch?.(0.05)).toBe(true);
+        expect(beforeDispatch?.(0.025)).toBe(true);
         return { findings: [], reviewed: ["app.js"], costUsd: 0.01 };
       });
     f.deps.runPiSourceScan = inference;
-    await runScan(dir, options({ dbPath, budget: "0.1", timeout: "60", batches: "off", prepass: "off",
-      skill: "pr-diff-review", diff: base, coverageRounds: "1", hotspotFollowUp: true }), f.deps);
+    const config = { dbPath, budget: "0.1", timeout: "60", batches, batchSize: "1", prepass: "off",
+      skill: "pr-diff-review", diff: base, coverageRounds: "1", hotspotFollowUp: true };
+    await runScan(dir, options(config), f.deps);
     expect(inference).toHaveBeenCalledTimes(2);
     expect(f.client.request).not.toHaveBeenCalled();
-    expect(JSON.parse(String(f.out[0]))).toMatchObject({ costUsd: 0.03, status: "complete",
-      sourceReview: { head, base, reviewed: 1 }, fileCoverage: { rounds: { allowed: 1, used: 1 } } });
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ costUsd: 0.03, status: "complete" });
+    if (batches === "on") {
+      expect(report.coverage).toMatchObject({ pinnedDiff: { head, base }, rounds: { allowed: 1, used: 1 } });
+      await runScan(dir, options({ ...config, resume: report.coverage.scanId }), f.deps);
+      expect(JSON.parse(String(f.out[1]))).toMatchObject({ costUsd: 0, status: "complete",
+        coverage: { rounds: { allowed: 1, used: 1 } } });
+      expect(inference).toHaveBeenCalledTimes(2);
+    } else {
+      expect(report).toMatchObject({ sourceReview: { head, base, reviewed: 1 }, fileCoverage: { rounds: { allowed: 1, used: 1 } } });
+    }
   });
 
   it.each(["recovered", "unmetered", "disabled"])("runs pinned PR coverage follow-ups only for the missed files (%s)", async mode => {

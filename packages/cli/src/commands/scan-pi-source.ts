@@ -1,3 +1,4 @@
+import { ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS } from "../scan-review.js";
 import type { RiskyFunction } from "@0/engine/shared";
 import { setTimeout as wait } from "node:timers/promises";
 import { retryAfterMs } from "../scan-batches.js";
@@ -151,12 +152,18 @@ export async function continuePiSourceCoverage(input: {
 
 /** Run one targeted follow-up within the reserved review budget. */
 export async function followUpPiHotspots(input: {
-  first: PiSourceScanResult & { costUsd: number }; remaining: number; deadline: number; signal?: AbortSignal;
-  run: (beforeDispatch: (ceiling: number) => boolean) => Promise<PiSourceScanResult | undefined>;
+  first: PiSourceScanResult | undefined; budget: number; deadline: number; signal?: AbortSignal;
+  run: (first: PiSourceScanResult, remaining: number, beforeDispatch: (ceiling: number) => boolean) => Promise<PiSourceScanResult | undefined>;
 }): Promise<PiSourceScanResult | undefined> {
-  const { first, remaining, deadline, signal, run } = input;
+  const { first, budget, deadline, signal, run } = input;
+  const cost = first?.costUsd;
+  if (!first || first.error || first.costUnknown || first.coverageIncomplete || first.timedOut || first.budgetExhausted
+    || cost === undefined || !Number.isFinite(cost) || cost < 0
+    || signal?.aborted || Date.now() + ROUND_MIN_SECONDS * 1000 > deadline) return;
+  const remaining = budget - cost;
+  if (remaining < Math.max(ROUND_BUDGET_FLOOR_USD, budget * ROUND_BUDGET_SHARE)) return;
   let dispatched = false;
-  const next = await run(ceiling => {
+  const next = await run(first, remaining, ceiling => {
     if (dispatched || signal?.aborted || Date.now() >= deadline || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > remaining) return false;
     dispatched = true;
     return true;
@@ -165,7 +172,7 @@ export async function followUpPiHotspots(input: {
   if (!next || next.costUnknown || next.costUsd === undefined || !Number.isFinite(next.costUsd) || next.costUsd < 0 || next.costUsd > remaining) {
     return { ...first, costUnknown: true, tokens: undefined, inputTokens: undefined, outputTokens: undefined, timedOut: next?.timedOut, error: "Pi hotspot follow-up did not return a valid usage receipt." };
   }
-  return { ...first, ...combineUsage(first, next, first.costUsd + next.costUsd), findings: [...first.findings, ...next.findings],
+  return { ...first, ...combineUsage(first, next, cost + next.costUsd), findings: [...first.findings, ...next.findings],
     ...(next.error ? { error: next.error } : {}), ...(next.timedOut ? { timedOut: true } : {}),
     ...(next.budgetExhausted ? { budgetExhausted: true } : {}) };
 }

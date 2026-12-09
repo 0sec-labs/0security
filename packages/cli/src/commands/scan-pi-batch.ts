@@ -1,5 +1,5 @@
 import { UsageError } from "./output.js";
-import { parseScannerList } from "@0/engine/shared";
+import { parseScannerList, riskyFunctionsInSource, type RiskyFunction } from "@0/engine/shared";
 import { createHash } from "node:crypto";
 import { knownIn, knownReviewSettings, type KnownSet } from "../scan-known.js";
 import { boundedSteeringContext } from "../scan-bounded-context.js";
@@ -21,7 +21,7 @@ import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { fitsPinnedInferenceSource, pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff, worktreeSnapshotMatches, type PinnedScanSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, toScanReport } from "../scan-report.js";
 import type { Steering } from "../scan-steering.js";
-import { continuePiSourceCoverage } from "./scan-pi-source.js";
+import { continuePiSourceCoverage, followUpPiHotspots, type PiSourceScanResult } from "./scan-pi-source.js";
 import { coverageRounds, fileCoverageOf } from "../scan-batches.js";
 import { unitEvidence, unitRecord, unitResultRows } from "../scan-unit-results.js";
 import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
@@ -30,7 +30,7 @@ import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
 function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
-    || (options.hotspotFollowUp && coverageRounds(options) > 0)
+    || (options.hotspotFollowUp && coverageRounds(options) > 0 && Boolean(options.computer || options.engineUrl || options.skill === "policy-check"))
     || (options.rules?.length && !rulePackDigests(options.rules))
     || options.rerunRefused || options.fallbackModel
     || options.centralGuard) return false;
@@ -104,9 +104,11 @@ export function pinnedBatchSettings(steering: Steering, options: ScanOptions, sc
     scanners: parseScannerList(options.scanner), rules: options.rules?.length ? rulePackDigests(options.rules) : undefined, prepass: options.prepass !== "off",
     timeout: options.prepassTimeout, repoIgnores: Boolean(options.repoIgnores),
   } : undefined;
-  if (!steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest && !known) return;
+  const hotspotRounds = options.hotspotFollowUp ? coverageRounds(options) : 0;
+  if (!hotspotRounds && !steering.context.length && !steering.policies.length && !scope && !options.reasoning && !scannerSettings && !bindRuntime && !worktreeDigest && !known) return;
   const settings = [
     boundedSteeringContext(steering.context), steering.policies,
+    ...(hotspotRounds ? [{ hotspotRounds }] : []),
     ...(scope ? [options.skill, [...scope].sort()] : worktreeDigest ? [options.skill] : []),
     ...(options.reasoning ? [{ reasoning: options.reasoning }] : []),
     ...(scannerSettings ? [scannerSettings] : []),
@@ -158,6 +160,8 @@ export async function runPinnedSourceBatch(input: {
   const controller = new AbortController();
   const watch = setInterval(() => { if (input.interrupt?.requested()) controller.abort(); }, 25);
   const coverageAllowed = input.remoteOnly || options.engineUrl || options.computer ? 0 : coverageRounds(options);
+  const hotspots = options.hotspotFollowUp && coverageAllowed > 0 && !input.steering?.policies.length
+    ? source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
   let coverageUsed = 0;
   let claim: PinnedSourceClaim | null = null;
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
@@ -167,6 +171,17 @@ export async function runPinnedSourceBatch(input: {
     ...(input.steering?.policies.length ? { policies: input.steering.policies } : {}),
     ...(leads ? { leads } : {}), ...(prior ? { known: prior } : {}), timeoutMs, ...(options.provider ? { provider: options.provider } : {}), signal: controller.signal,
   };
+  const runFollowUp = (first: PiSourceScanResult, paths: ReadonlySet<string>, remaining: number,
+    beforeDispatch: (ceiling: number) => boolean, focus: readonly RiskyFunction[], coverageFollowup: boolean) => deps.runPiSourceScan!({
+    ...request, coverageFollowup, model: first.model ?? model, provider: first.provider ?? options.provider,
+    source: { ...source, files: source.files.filter(file => paths.has(file.path)) },
+    ...(prDiff ? { prDiff: { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } } : {}),
+    ...(leads ? { leads: leads.filter(lead => paths.has(lead.path)) } : {}),
+    ...(prior ? { known: knownIn(prior, paths) } : {}),
+    ...(focus.length ? { hotspots: focus } : {}),
+    budget: remaining, timeoutMs: Math.max(1, deadline - Date.now()),
+    beforeDispatch: ceiling => input.canReserve?.() !== false && !input.interrupt?.requested() && beforeDispatch(ceiling),
+  });
   try {
     result = await deps.runPiSourceScan({
       ...request,
@@ -185,18 +200,18 @@ export async function runPinnedSourceBatch(input: {
     if (reserved && first?.coverageIncomplete && coverageAllowed > 0) {
       const continued = await continuePiSourceCoverage({ first, source, limit: coverageAllowed, requireCompletePass: Boolean(input.steering?.policies.length),
         budget: reserved.budgetShareUsd, deadline, signal: controller.signal,
-        run: (paths, remaining, beforeDispatch) => deps.runPiSourceScan!({
-          ...request, coverageFollowup: true, model: first.model ?? model, provider: first.provider ?? options.provider,
-          source: { ...source, files: source.files.filter(file => paths.has(file.path)) },
-          ...(prDiff ? { prDiff: { ...prDiff, files: prDiff.files.filter(file => paths.has(file.path)) } } : {}),
-          ...(leads ? { leads: leads.filter(lead => paths.has(lead.path)) } : {}),
-          ...(prior ? { known: knownIn(prior, paths) } : {}),
-          budget: remaining, timeoutMs: Math.max(1, deadline - Date.now()),
-          beforeDispatch: ceiling => input.canReserve?.() !== false && !input.interrupt?.requested() && beforeDispatch(ceiling),
-        }),
+        run: (paths, remaining, beforeDispatch) => runFollowUp(first, paths, remaining, beforeDispatch,
+          hotspots.filter(hotspot => paths.has(hotspot.file)), true),
       });
       result = continued.result;
       coverageUsed = continued.rounds;
+    }
+    if (reserved && coverageUsed === 0 && hotspots.length) {
+      const paths = new Set(hotspots.map(hotspot => hotspot.file));
+      const followUp = await followUpPiHotspots({ first: result, budget: reserved.budgetShareUsd, deadline, signal: controller.signal,
+        run: (review, remaining, beforeDispatch) => runFollowUp(review, paths, remaining, beforeDispatch, hotspots, false),
+      });
+      if (followUp) { result = followUp; coverageUsed++; }
     }
 
   } catch (error) {

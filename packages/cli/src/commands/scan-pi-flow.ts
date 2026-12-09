@@ -15,7 +15,7 @@ import { scopedPrepassLeads, withPinnedPrepassSource } from "../scan-pinned-prep
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
 import { pinScanSource, pinWorktreeSource, resolvePinnedSourceDiff } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
-import { reviewScopeFiles, ROUND_BUDGET_FLOOR_USD, ROUND_BUDGET_SHARE, ROUND_MIN_SECONDS } from "../scan-review.js";
+import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
@@ -243,18 +243,13 @@ export async function tryPiSourceReview(input: {
         result = continued.result;
         coverageUsed = continued.rounds;
       }
-      if (dispatched && result && !result.error && !result.costUnknown && result.costUsd !== undefined
-        && coverageUsed === 0 && hotspots.length && Date.now() + ROUND_MIN_SECONDS * 1000 <= deadline) {
-        const reserved = attempt.reservation?.claim.budgetShareUsd ?? budget;
-        const remaining = reserved - result.costUsd;
-        if (remaining >= Math.max(ROUND_BUDGET_FLOOR_USD, reserved * ROUND_BUDGET_SHARE)) {
-          const paths = new Set(hotspots.map(hotspot => hotspot.file));
-          const selection = { model: result.model ?? model, provider: result.provider ?? options.provider };
-          const followUp = await followUpPiHotspots({ first: { ...result, costUsd: result.costUsd }, remaining, deadline, signal: controller.signal,
-            run: beforeDispatch => run(remaining, beforeDispatch, selection, paths, hotspots, true),
-          });
-          if (followUp) { result = followUp; coverageUsed++; }
-        }
+      if (dispatched && coverageUsed === 0 && hotspots.length) {
+        const paths = new Set(hotspots.map(hotspot => hotspot.file));
+        const followUp = await followUpPiHotspots({ first: result, budget: attempt.reservation?.claim.budgetShareUsd ?? budget,
+          deadline, signal: controller.signal, run: (first, remaining, beforeDispatch) => run(remaining, beforeDispatch,
+            { model: first.model ?? model, provider: first.provider ?? options.provider }, paths, hotspots, true),
+        });
+        if (followUp) { result = followUp; coverageUsed++; }
       }
     } catch (error) {
       if (!dispatched && !controller.signal.aborted) throw error;

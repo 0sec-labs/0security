@@ -63,7 +63,7 @@ export function shellQuote(value: string): string {
 }
 
 export function attachedResumeArgs(options: {
-  reasoning?: string; onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
+  reasoning?: string; coverageRounds?: string; hotspotFollowUp?: boolean; onlyFiles?: string; diff?: string; skill?: string; model?: string; provider?: string; batchCeiling?: string; workers?: string; serveLedger?: boolean;
   computer?: string; computersConfig?: string; engineUrl?: string; engineTokenEnv?: string; dbPath?: string; prepass?: string; scanner?: string[]; useEngineRules?: boolean; rules?: string[]; prepassTimeout?: string; repoIgnores?: boolean; context?: string[]; policy?: string[]; orgPolicy?: string[]; repoContext?: boolean; overview?: boolean; known?: string[]; onlyNew?: boolean;
 }, pinned = false): string {
   if (!pinned && !options.computer && !options.engineUrl) return "";
@@ -71,12 +71,14 @@ export function attachedResumeArgs(options: {
     ["--computer", options.computer], ["--computers-config", options.computersConfig],
     ["--engine-url", options.engineUrl], ["--engine-token-env", options.engineTokenEnv], ["--db-path", options.dbPath],
     ["--diff", options.diff], ["--skill", options.diff && options.skill === "pr-diff-review" ? options.skill : undefined], ["--only-files", options.onlyFiles], ["--reasoning", options.reasoning], ["--model", options.model], ["--provider", options.provider], ["--batch-ceiling", options.batchCeiling], ["--workers", options.workers],
+    ["--coverage-rounds", options.hotspotFollowUp ? options.coverageRounds : undefined],
     ["--prepass", options.prepass === "off" ? "off" : undefined], ["--prepass-timeout", options.prepassTimeout],
   ];
   const files = [["--scanner", options.scanner], ["--rules", options.rules], ["--context", options.context], ["--policy", options.policy], ["--org-policy", options.orgPolicy], ["--known", options.known]] as const;
   for (const [flag, paths] of files) for (const path of paths ?? []) entries.push([flag, path]);
   return entries.flatMap(([flag, value]) => value ? [` ${flag} ${shellQuote(value)}`] : []).join("")
     + (options.serveLedger && !options.workers ? " --serve-ledger" : "")
+    + (options.hotspotFollowUp ? " --hotspot-follow-up" : "")
     + (options.onlyNew ? " --only-new" : "")
     + (options.useEngineRules ? " --use-engine-rules" : "")
     + (options.repoIgnores ? " --repo-ignores" : "")
