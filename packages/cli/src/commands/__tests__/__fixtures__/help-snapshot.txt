@@ -2097,7 +2097,8 @@ Commands:
   list [options]             List saved runs, newest first
   show [options] <run>       Show one saved run by id, a unique id prefix, or `latest`
   compare [options] <a> <b>  Diff two saved runs by test and target: regressions, fixes, new and
-                             removed tests; exits 1 when run b has regressions
+                             removed tests; exits 1 when run b has regressions. Use `previous
+                             latest` in CI (exit 0 when there is no earlier run)
   prune [options]            Delete the oldest saved runs, keeping the newest n
   export [options] <run>     Write one saved run to a file (owner-only)
   help [command]             display help for command
@@ -2106,13 +2107,14 @@ Commands:
 Usage: 0security redteam history compare [options] <a> <b>
 
 Diff two saved runs by test and target: regressions, fixes, new and removed tests; exits 1 when run
-b has regressions
+b has regressions. Use `previous latest` in CI (exit 0 when there is no earlier run)
 
 Options:
   --config <file>    The config file whose runs to read (default redteam.yaml); the store is
                      .redteam/runs/ next to it
   --format <format>  text, json or md (default: "text")
   --fail-on-new      Also exit 1 when a new test fails in run b
+  --kind <kind>      attack or eval: `latest` and `previous` then mean the newest runs of that kind
   -h, --help         display help for command
 
 ### 0security redteam history export

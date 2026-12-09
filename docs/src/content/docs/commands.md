@@ -1714,6 +1714,7 @@ Diffs two runs by test and target: regressions, fixes, new and removed tests. Ex
 | `--config <file>` | — | The config file whose runs to read (default redteam.yaml); the store is .redteam/runs/ next to it |
 | `--format <format>` | `text` | text, json or md |
 | `--fail-on-new` | — | Also exit 1 when a new test fails in run b |
+| `--kind <kind>` | — | attack or eval: `latest` and `previous` then mean the newest runs of that kind |
 
 #### redteam history prune
 

@@ -51,6 +51,26 @@ describe("redteam history", () => {
     expect(runHistoryCompare(b, a, { ...opt, format: "json" }, h.deps)).toBe(1);
   });
 
+  it("compare resolves previous and latest within a kind, and treats a first run as the baseline", () => {
+    const h = harness();
+    const dir = historyDir("/work/redteam.yaml");
+    const addEval = (second: number, status: "pass" | "fail"): string => saveRun("eval", { schema: "0.redteam.eval.v1", targets: [{ target: "bot" }], cells: [{ prompt: "p", case: "c", target: "bot", status, assertions: [] }] }, { dir, configFile: "redteam.yaml", configHash: "h", fs: h.deps.fs, now: new Date(Date.UTC(2026, 0, 1, 0, 0, second)), hex: "abcdef01" }).id;
+    // No run of the kind at all, and then only one: both are a baseline, never a failure.
+    expect(runHistoryCompare("previous", "latest", { ...opt, kind: "eval" }, h.deps)).toBe(0);
+    addEval(1, "pass");
+    expect(runHistoryCompare("previous", "latest", { ...opt, kind: "eval", failOnNew: true }, h.deps)).toBe(0);
+    expect(h.err.join("")).toContain("this run is the baseline");
+    // An attack run in between does not confuse the eval comparison.
+    h.add(2, [["a", "clear"]]);
+    addEval(3, "fail");
+    h.out.length = 0;
+    expect(runHistoryCompare("previous", "latest", { ...opt, kind: "eval", format: "json" }, h.deps)).toBe(1);
+    expect((JSON.parse(h.out.join("")) as { regressions: { id: string }[] }).regressions.map(r => r.id)).toEqual(["p/c"]);
+    expect(() => runHistoryCompare("previous", "latest", { ...opt, kind: "other" }, h.deps)).toThrow(/--kind/);
+    // `previous` without --kind still names a real older run; a missing id stays an error.
+    expect(() => runHistoryCompare("nonexistent1", "latest", opt, h.deps)).toThrow(/no run/);
+  });
+
   it("prune and export", () => {
     const h = harness(); h.add(1, [["a", "clear"]]); h.add(2, [["a", "clear"]]); const id = h.add(3, [["a", "clear"]]);
     expect(runHistoryPrune({ ...opt, keep: 1 }, h.deps)).toBe(0);
