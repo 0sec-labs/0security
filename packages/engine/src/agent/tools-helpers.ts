@@ -5,6 +5,7 @@
 // drafts. Keeping the helpers here lets future call sites (e.g. disclose
 // bundle dedup at `bundle.ts:218 assembleBundleIndex`) reuse the same
 // normalization + edit-distance functions without pulling in a dep.
+import { isSemanticRootCauseDuplicate } from "./finding-location-verifier.js";
 
 /**
  * Normalize a finding title for similarity comparison.
@@ -97,10 +98,14 @@ export interface FindingSimilarityCandidate {
   id: string;
   category?: string | null;
   title?: string | null;
+  description?: string | null;
   evidenceRequest?: string | null;
-  evidence?: { request?: string | null } | null;
+  evidenceResponse?: string | null;
+  evidenceAnalysis?: string | null;
+  evidence?: { request?: string | null; response?: string | null; analysis?: string | null } | null;
   /** The cited source location: an object in memory, a JSON string in a stored row. */
   reviewAnnotation?: unknown;
+  locationMismatch?: boolean;
 }
 
 /** Cited lines that overlap, or lie within this many lines of each other, are one root cause. */
@@ -176,11 +181,11 @@ export function findMatchingFindingCandidate<T extends FindingSimilarityCandidat
     if (options.byLocation && sameLocation(existing, incoming, existing.category === incomingCategory ? SAME_LOCATION_LINE_GAP : 0)) return true;
     if (!existing.category || existing.category !== incomingCategory) return false;
     const existingPrefix = evidenceRequestPrefix(getFindingCandidateEvidenceRequest(existing));
-    if (existingPrefix !== incomingPrefix) return false;
     const existingNormTitle = normalizeFindingTitle(existing.title ?? "");
-    if (!existingNormTitle) return false;
-    if (existingNormTitle === incomingNormTitle) return true;
-    if (!existingPrefix) return false;
-    return levenshtein(existingNormTitle, incomingNormTitle) <= FUZZY_TITLE_DISTANCE_THRESHOLD;
+    if (existingPrefix === incomingPrefix && existingNormTitle) {
+      if (existingNormTitle === incomingNormTitle) return true;
+      if (existingPrefix && levenshtein(existingNormTitle, incomingNormTitle) <= FUZZY_TITLE_DISTANCE_THRESHOLD) return true;
+    }
+    return isSemanticRootCauseDuplicate(existing, incoming, { allowLineProximity: options.byLocation === true });
   });
 }
