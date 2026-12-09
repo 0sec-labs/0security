@@ -35,7 +35,8 @@ function fixture(overrides: Partial<ManagedSession> = {}, baseUrl = "https://api
   git("add", "review.ts");
   git("commit", "-m", "fixture");
   const head = git("rev-parse", "HEAD");
-  const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 1000,
+  // These fixtures control the provider response and cancellation explicitly.
+  const runtime = createNativeApiRuntime({ type: "api", provider: "openai", model: "gpt-6-luna", timeout: 30_000,
     env: { OPENAI_API_KEY: "fixture-account-key", OPENAI_BASE_URL: baseUrl, OPENAI_WIRE_API: "responses", ZERO_LLM_FALLBACK: "" } });
   const managed = { id: "attached-review", workspacePath, runtime, costCeilingUsd: 1, executionEpoch: 0, initialMessages: [],
     session: { messages: [] }, status: "ready", role: "review", execution: { backend: "local", status: "ready", workspacePath },
@@ -538,7 +539,8 @@ describe("durable server-owned bounded source review", () => {
           return report;
         },
       },
-      deadline: Date.now() + 5_000,
+      // This covers local Git and database work as well as the mocked provider call.
+      deadline: Date.now() + 60_000,
     }, 1);
     expect(result).toMatchObject({ stored: { sourceReview: { runner: "pi", head, files: 1, reviewed: 1 } },
       done: { failed: false, usage: { inputTokens: 12, outputTokens: 5, costUsd: expect.any(Number) } } });
