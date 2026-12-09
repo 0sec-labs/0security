@@ -809,6 +809,31 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it("stops local diff batches when selected source changes during the prepass", async () => {
+    const { dir, base, head, dbPath } = committed(2);
+    writeFileSync(join(dir, "draft.js"), "export const draftDays = 60;\n");
+    const f = fakes(finishedSnapshot(), []);
+    f.deps.changedFiles = async () => new Set(["?? draft.js"]);
+    f.deps.gitHead = async () => head;
+    f.deps.diffFiles = async () => ["app.js", "route-0.js", "route-1.js"];
+    f.deps.prePass = vi.fn(async () => {
+      writeFileSync(join(dir, "app.js"), "export const retentionDays = 60;\n");
+      return undefined;
+    });
+    f.deps.runPiSourceScan = vi.fn(async () => undefined);
+    await runScan(dir, options({ diff: base, dbPath, batches: "on", batchSize: "1", prepass: "auto" }), f.deps);
+    expect(f.deps.prePass).toHaveBeenCalledOnce();
+    expect(f.err.at(-1)).toContain("The selected diff changed during the prepass");
+    expect(f.deps.runPiSourceScan).not.toHaveBeenCalled();
+    expect(f.client.request).not.toHaveBeenCalled();
+    const ledger = new CoverageLedger(dbPath);
+    try {
+      const scan = ledger.latestScan(dir)!;
+      expect(scan).toMatchObject({ executionMode: "pinned-source", spentUsd: 0 });
+      expect(ledger.activeLeases(scan.id)).toEqual([]);
+    } finally { ledger.close(); }
+  });
+
   it.each(["scoped", "automatic", "large automatic"])("pins %s worktree batches and requires the same captured bytes on resume", async mode => {
     const { dir, head, dbPath } = committed(mode === "large automatic" ? 42 : 3);
     const list = join(folder(), "selected.txt");

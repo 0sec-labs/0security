@@ -61,10 +61,11 @@ export async function runWorktreeBatchPrepass(
   return result;
 }
 
-export async function localPinnedBatchBase(folder: string, options: ScanOptions, scope: readonly string[] | undefined, allowUnrelatedChanges = false): Promise<string | undefined> {
-  if (!options.diff) return;
+export async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope: readonly string[] | undefined, allowUnrelatedChanges = false) {
+  if (!options.diff || !scope) return;
   const diff = await resolvePinnedSourceDiff(folder, options.diff, { allChanges: options.skill === "pr-diff-review", allowUnrelatedChanges });
-  if (diff && scope && new Set(scope).size === diff.paths.length && diff.paths.every(path => scope.includes(path))) return diff.base;
+  const selected = new Set(scope);
+  if (diff && selected.size === diff.paths.length && diff.paths.every(path => selected.has(path))) return diff;
 }
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string): string | undefined {
