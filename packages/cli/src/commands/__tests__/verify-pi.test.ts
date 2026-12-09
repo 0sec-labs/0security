@@ -88,6 +88,9 @@ it.each([
   { path: "infra/service.yaml", source: "apiVersion: v1\nkind: Service\nmetadata: {name: fixture}\n", admitted: true },
   { path: ".github/workflows/check.yml", source: "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n", admitted: true },
   { path: "infra/pod.yaml", source: "apiVersion: v1\nkind: Pod\nmetadata: {name: fixture}\n", admitted: true, incomplete: true },
+  { path: "docker/Dockerfile.worker", source: "FROM scratch\nUSER 1000\n", admitted: true, incomplete: true },
+  { path: "nginx.conf", source: "server { autoindex off; }\n", admitted: true, incomplete: true },
+  { path: "Caddyfile", source: ":8080 { respond ready }\n", admitted: true, incomplete: true },
   { path: "settings.yaml", source: "retentionDays: 20\n", admitted: false },
 ])("checks committed configuration and snapshot scope ($path)", async ({ path, source, admitted, incomplete }) => {
   const root = mkdtempSync(join(tmpdir(), "verify-pi-config-"));
@@ -98,7 +101,7 @@ it.each([
     mkdirSync(join(root, path, ".."), { recursive: true });
     writeFileSync(join(root, path), source);
     writeFileSync(join(root, "settings.ts"), "export const fixture = true;\n");
-    if (incomplete) writeFileSync(join(root, "settings.yaml"), "retentionDays: 20\n");
+    if (incomplete && path.endsWith(".yaml")) writeFileSync(join(root, "settings.yaml"), "retentionDays: 20\n");
     git("add", ".");
     git("commit", "-qm", "Configuration");
     const executeNative = vi.fn(async (_system: string, messages: unknown, tools: unknown[]) => {

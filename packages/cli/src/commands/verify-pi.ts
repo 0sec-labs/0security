@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { isAbsolute, relative, sep } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { createNativeApiRuntime, isGitHubWorkflowPath, isIaCYamlPath, isReviewableGitHubWorkflow, isReviewableIaCYaml } from "@0/engine";
 import { blockJson, verifyPrompt, type VerifyPromptFinding } from "@0/engine/shared";
@@ -19,13 +19,14 @@ export interface PiVerificationOutcome extends BoundedPiTextOutcome {
   evidence?: { head: string; lines: ReadonlyMap<string, number>; applyCurrent?: () => boolean };
 }
 
-function sourcePath(folder: string, value?: string, allowConfiguration = false): string | undefined {
+function sourcePath(folder: string, value?: string, scope: "source" | "source-and-yaml" | "cited" = "source"): string | undefined {
   if (!value) return undefined;
   const path = (isAbsolute(value) ? relative(folder, value) : value).split(sep).join("/");
   if (isAbsolute(path) || /[\\\u0000-\u001f\u007f]/u.test(path)) return undefined;
-  if (allowConfiguration && isGitHubWorkflowPath(path)) return path;
+  if (scope !== "source" && isGitHubWorkflowPath(path)) return path;
   if (path.split("/").some(part => !part || part.startsWith(".") || EXCLUDED_SEGMENTS.has(part.toLowerCase()))) return undefined;
-  if (SOURCE_EXTENSION.test(path) || (allowConfiguration && isIaCYamlPath(path))) return path;
+  if (SOURCE_EXTENSION.test(path) || (scope !== "source" && isIaCYamlPath(path))) return path;
+  if (scope === "cited" && /^(?:(?:Dockerfile|Containerfile)(?:\.[A-Za-z0-9_-]+)?|nginx\.conf|Caddyfile)$/.test(basename(path))) return path;
 }
 
 async function createSourceSnapshot(folder: string, claims: readonly VerifyPromptFinding[], signal: AbortSignal, apply: boolean) {
@@ -63,7 +64,7 @@ async function createSourceSnapshot(folder: string, claims: readonly VerifyPromp
   let total = 0;
   for (const row of tree.split("\0").filter(Boolean)) {
     const pathStart = row.indexOf("\t");
-    if (apply && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1), includeConfiguration))) continue;
+    if (apply && (pathStart < 0 || !sourcePath(folder, row.slice(pathStart + 1), includeConfiguration ? "source-and-yaml" : "source"))) continue;
     const match = /^100(?:644|755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/u.exec(row);
     if (!match) return undefined;
     const [, oid, size, path] = match;
@@ -106,7 +107,7 @@ export async function verifyOnPi(input: {
 }, createRuntime = createNativeApiRuntime): Promise<PiVerificationOutcome | undefined> {
   const timeout = AbortSignal.timeout(Math.ceil(Math.min(input.timeoutMs, 2 ** 31 - 1)));
   const signal = input.signal ? AbortSignal.any([input.signal, timeout]) : timeout;
-  const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, true) }));
+  const findings = input.findings.map(finding => ({ ...finding, path: sourcePath(input.folder, finding.path, "cited") }));
   if (!findings.length || findings.some(finding => !finding.path)) return undefined;
   const fullSnapshot = input.apply ? await createSourceSnapshot(input.folder, findings, signal, true).catch(() => undefined) : undefined;
   const snapshot = fullSnapshot ?? (signal.aborted ? undefined :
