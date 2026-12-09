@@ -27,7 +27,7 @@ import { settlePinnedBatchReport } from "./scan-pi-batch-receipt.js";
 import { attachedBatchInference } from "./scan-pi-attached-batch.js";
 import type { PassContext, PassResult, ScanDeps, ScanOptions } from "./scan.js";
 
-export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
+function eligiblePinnedBatches(options: ScanOptions, steering: Steering, eligible: boolean): boolean {
   if (!eligible || (!["scan", "review", ...(options.diff ? ["pr-diff-review"] : [])].includes(options.skill) && !(options.skill === "policy-check" && boundedPolicySchema.safeParse(steering.policies).success))
     || options.force
     || (options.rules?.length && !rulePackDigests(options.rules))
@@ -37,7 +37,7 @@ export function eligiblePinnedBatches(options: ScanOptions, steering: Steering, 
   try { assertLocalEngineAvailable(options.dbPath); return true; } catch { return false; }
 }
 
-export async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
+async function captureWorktreeBatch(folder: string, scope: readonly string[] | undefined, options: ScanOptions): Promise<PinnedScanSource | undefined> {
   if (options.diff || options.engineUrl || options.computer || options.batches === "off") return;
   const inventory = buildInventory(folder, inventoryOptions(scope, matcherFlags(options)));
   if (options.batches !== "on" && options.resume === undefined && options.rescan === undefined && !shouldBatch(inventory, Number(options.batchSize ?? DEFAULT_BATCH_SIZE))) return;
@@ -61,11 +61,39 @@ export async function runWorktreeBatchPrepass(
   return result;
 }
 
-export async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope: readonly string[] | undefined, allowUnrelatedChanges = false) {
+async function localPinnedBatchDiff(folder: string, options: ScanOptions, scope: readonly string[] | undefined, allowUnrelatedChanges = false) {
   if (!options.diff || !scope) return;
   const diff = await resolvePinnedSourceDiff(folder, options.diff, { allChanges: options.skill === "pr-diff-review", allowUnrelatedChanges });
   const selected = new Set(scope);
   if (diff && selected.size === diff.paths.length && diff.paths.every(path => selected.has(path))) return diff;
+}
+
+export async function selectPinnedBatchSource(
+  folder: string, options: ScanOptions, scope: readonly string[] | undefined, changedCount: number | undefined,
+  steering: Steering, deps: Pick<ScanDeps, "gitHead" | "runPiSourceScan">, eligible: boolean,
+) {
+  const workbenchSource = workbenchSourceRevision(folder, options.diff);
+  const allowUnrelatedDiffChanges = Boolean(changedCount && options.diff);
+  const localDiff = !workbenchSource && (changedCount === 0 || allowUnrelatedDiffChanges)
+    ? await localPinnedBatchDiff(folder, options, scope, allowUnrelatedDiffChanges) : undefined;
+  const pinnedBase = workbenchSource?.base ?? localDiff?.base;
+  const sourceHead = changedCount === 0 ? await deps.gitHead?.(folder)
+    : options.skill === "pr-diff-review" && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
+  const pinnedBatchEligible = eligiblePinnedBatches(options, steering, eligible && Boolean((!options.diff || pinnedBase)
+    && (deps.runPiSourceScan || options.engineUrl || options.computer)));
+  const worktreeBatch = pinnedBatchEligible && changedCount && !options.diff ? await captureWorktreeBatch(folder, scope, options) : undefined;
+  const preferPinnedBatches = pinnedBatchEligible
+    && Boolean(changedCount === 0 || workbenchSource || worktreeBatch || (allowUnrelatedDiffChanges && pinnedBase));
+  return { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches };
+}
+
+export async function assertPinnedBatchDiffUnchanged(
+  folder: string, options: ScanOptions, scope: readonly string[] | undefined, scan: Pick<BatchExecutionSetup["scan"], "gitHead" | "gitBase">,
+): Promise<void> {
+  const current = await localPinnedBatchDiff(folder, options, scope, true);
+  if (current?.head !== scan.gitHead || current?.base !== scan.gitBase) {
+    throw new UsageError("The selected diff changed during the prepass. Retry the scan.");
+  }
 }
 
 export function pinnedBatchSettings(steering: Steering, options: ScanOptions, scope?: readonly string[], bindRuntime = false, worktreeDigest?: string): string | undefined {

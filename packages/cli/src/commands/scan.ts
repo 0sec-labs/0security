@@ -58,7 +58,8 @@ import { importSarif } from "../report-import.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { runPiSourceScan } from "./scan-pi-source.js";
 import type { PinnedScanSource } from "../scan-pinned-source.js";
-import { workbenchSourceRevision } from "../workbench-pinned-source.js"; import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js"; import { assertWorktreeBatchUnchanged, captureWorktreeBatch, eligiblePinnedBatches, localPinnedBatchDiff, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage } from "./scan-pi-batch.js";
+import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
+import { assertPinnedBatchDiffUnchanged, assertWorktreeBatchUnchanged, pinnedBatchRunner, pinnedBatchSettings, runWorktreeBatchPrepass, savedPinnedCoverage, selectPinnedBatchSource } from "./scan-pi-batch.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { eligibleAttachedSourceReview, startAttachedSourcePass } from "./scan-remote-source.js";
 import type { BatchExecutionSetup } from "./scan-remote-batch-run.js"; import { remoteWorkspacePath, scanRemoteWorkspace } from "./scan-remote-workspace.js"; import { resumeStandalonePiReview, tryPiSourceReview } from "./scan-pi-flow.js";
@@ -983,17 +984,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
     if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
-    const workbenchSource = workbenchSourceRevision(resolved.folder, options.diff);
-    const allowUnrelatedDiffChanges = Boolean(before?.size && options.diff);
-    const localDiff = !workbenchSource && (before?.size === 0 || allowUnrelatedDiffChanges)
-      ? await localPinnedBatchDiff(resolved.folder, options, scope, allowUnrelatedDiffChanges) : undefined;
-    const pinnedBase = workbenchSource?.base ?? localDiff?.base;
-    const sourceHead = before?.size === 0 ? await deps.gitHead?.(resolved.folder)
-      : options.skill === "pr-diff-review" && (options.computer || options.engineUrl) ? localDiff?.head : undefined;
-    const pinnedBatchEligible = eligiblePinnedBatches(options, steering, Boolean((!options.diff || pinnedBase)
-      && (deps.runPiSourceScan || options.engineUrl || options.computer) && total === 1 && !pocImage));
-    const worktreeBatch = pinnedBatchEligible && before?.size && !options.diff ? await captureWorktreeBatch(resolved.folder, scope, options) : undefined;
-    const preferPinnedBatches = pinnedBatchEligible && Boolean(before?.size === 0 || workbenchSource || worktreeBatch || (allowUnrelatedDiffChanges && pinnedBase));
+    const { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches } =
+      await selectPinnedBatchSource(resolved.folder, options, scope, before?.size, steering, deps, total === 1 && !pocImage);
     const batchSettingsKey = () => pinnedBatchSettings(steering, options, scope, Boolean(workbenchSource), worktreeBatch?.worktreeDigest);
     let connecting: Promise<ConsoleClient> | undefined;
     const openClient = () => connecting ??= connect(options, deps).then(result => { client = result.client; stopConsole = result.stop; return client; });
@@ -1034,11 +1026,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     if (worktreeSource) await assertWorktreeBatchUnchanged(resolved.folder, worktreeSource);
     let prePass = bounded.prePass ? bounded.prePass.result : options.prepass === "off" ? undefined : worktreeSource
       ? await runWorktreeBatchPrepass(resolved.folder, worktreeSource, Boolean(options.repoIgnores), folder => runPrePassFor(deps, folder, options)) : await runPrePassFor(deps, resolved.folder, options);
-    if (pinnedBatch && localDiff && options.prepass !== "off" && !interrupt?.requested()) {
-      const current = await localPinnedBatchDiff(resolved.folder, options, scope, true);
-      if (current?.head !== batched?.scan.gitHead || current?.base !== batched?.scan.gitBase) {
-        throw new UsageError("The selected diff changed during the prepass. Retry the scan.");
-      }
+    if (batched && pinnedBatch && localDiff && options.prepass !== "off" && !interrupt?.requested()) {
+      await assertPinnedBatchDiffUnchanged(resolved.folder, options, scope, batched.scan);
     }
     if (pinnedBatch && options.rules?.length
       && batched?.scan.attachedSelectionKey !== batchSettingsKey()) {
