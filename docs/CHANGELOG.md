@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- Red-team config strategies accept a layer as a YAML list (`- layer: [base64, authority]`), checked with the same errors as `layer:base64:authority`.
 - Prompt eval assertion catalogue: `icontains`, `contains-any`, `contains-all`, `starts-with`, `ends-with`, `equals`, `word-count`, `is-xml`, `is-sql` (shape check, no database), `contains-json`, `is-json` with an optional JSON Schema subset, `levenshtein`, `rouge-n`, `bleu`, `similar` (offline tf-idf by default), `latency` and `refusal`, plus `not-` for every type, `weight` on any assertion, `threshold` on scored ones and a per-case `threshold`. All offline and deterministic.
 - Model-graded prompt eval presets: `factuality`, `answer-relevance`, `context-faithfulness`, `context-relevance`, `g-eval` (your criteria, stepwise) and `select-best` (compares the replies of all targets and prompts for a case). Versioned public rubrics, temperature 0, inconclusive when the judge cannot answer.
 - `similar` with `mode: embedding` is opt-in: it calls your own OpenAI-compatible `/embeddings` endpoint, named by `evals.embeddings` (default variables `REDTEAM_EMBEDDING_BASE_URL`, `REDTEAM_EMBEDDING_MODEL`, `REDTEAM_EMBEDDING_API_KEY`). Nothing is sent otherwise; listed in the egress inventory and data-flow.

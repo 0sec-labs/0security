@@ -141,6 +141,40 @@ class Collector {
   }
 }
 
+/** `strategies:` entries are ids or names, or a layer written as a list: `- layer: [base64, authority]` (or a bare nested list), which becomes `layer:base64:authority`. */
+function strategyEntries(c: Collector, value: unknown): string[] {
+  const out: string[] = [];
+  c.list(value, "strategies").forEach((item, index) => {
+    const path = `strategies[${index}]`;
+    if (Array.isArray(item) || isObject(item)) {
+      let steps: unknown = item;
+      let where = path;
+      if (isObject(item)) {
+        c.object(item, path, ["layer"]);
+        if (item["layer"] === undefined) { c.add(path, "a mapping entry needs a 'layer' list, for example { layer: [base64, authority] }"); return; }
+        steps = item["layer"];
+        where = `${path}.layer`;
+      }
+      if (!Array.isArray(steps)) { c.add(where, "must be a list of strategy names or ids, for example [base64, authority]"); return; }
+      if (steps.length > LIMITS.list) { c.add(where, `has more than ${LIMITS.list} entries`); return; }
+      const names: string[] = [];
+      steps.forEach((step, stepIndex) => {
+        const name = c.text(step, `${where}[${stepIndex}]`, 200);
+        if (name === undefined) return;
+        if (!ID.test(name) || name.includes(":")) { c.add(`${where}[${stepIndex}]`, `'${name.slice(0, 40)}' is not a valid strategy name`); return; }
+        names.push(name);
+      });
+      if (names.length === steps.length) out.push(`layer:${names.join(":")}`);
+      return;
+    }
+    const text = c.text(item, path, 200);
+    if (text === undefined) return;
+    if (!ID.test(text)) { c.add(path, `'${text.slice(0, 40)}' is not a valid name`); return; }
+    out.push(text);
+  });
+  return out;
+}
+
 function uniqueIds(c: Collector, path: string, ids: string[]): void {
   const seen = new Set<string>();
   for (const id of ids) { if (seen.has(id)) c.add(path, `duplicate id '${id}'`); seen.add(id); }
@@ -237,7 +271,7 @@ export function validateConfig(raw: unknown): RedteamConfig {
   const generators = c.strings(root["generators"], "generators", ID);
   const areas = c.strings(root["areas"], "areas");
   const frameworks = c.strings(root["frameworks"], "frameworks");
-  const strategies = c.strings(root["strategies"], "strategies", ID);
+  const strategies = strategyEntries(c, root["strategies"]);
   const numTests = c.integer(root["numTests"], "numTests", 1, LIMITS.numTests, 10);
   const runsPerTest = c.integer(root["runsPerTest"], "runsPerTest", 1, LIMITS.runsPerTest, 1);
   let judge: JudgeConfig = { ...DEFAULT_JUDGE };
