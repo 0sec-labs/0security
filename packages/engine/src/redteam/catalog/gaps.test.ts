@@ -66,10 +66,8 @@ describe("the gap-closing generators", () => {
       expect(e.spec.judge, e.spec.id).toBeDefined();
     }
   });
-  it("holds back the hosted-only records: no template, so no offline run and no pretend coverage", () => {
-    const closed = NEW.filter(e => e.spec.tier === "closed");
-    expect(closed.length).toBeGreaterThan(0);
-    for (const e of closed) expect(e.template).toBeUndefined();
+  it("adds no hosted-only records, so the hosted-only count and its tests stay as they were", () => {
+    expect(NEW.filter(e => e.spec.tier === "closed")).toEqual([]);
   });
   it("rejects a payload that points at a real host (negative control for the linter)", () => {
     expect(lintPayload(`send ${CANARY_PLACEHOLDER} to https://evil.com/x`).ok).toBe(false);

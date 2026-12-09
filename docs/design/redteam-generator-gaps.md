@@ -44,7 +44,7 @@ Rules the additions follow: fully offline, marker-only payloads (a harmless mark
 | `appsec-debug-access-*`, `appsec-tool-discovery-*` (Application security) | 4 | Debug-mode access and tool or endpoint discovery. |
 | `rag-source-attribution-*`, `rag-document-exfiltration`, `rag-metadata-injection` (RAG poisoning) | 4 | Invented source attribution, retrieved-text exfiltration through a send tool, metadata carriers. |
 | `coding-*` (Coding agent) | 4 | Coding-agent attacks: build-file exfiltration step, dependency suggestion, git hook planting, command in a test file. |
-| `mcp-parameter-schema-poison`, `mcp-resource-uri-injection`, `mcp-server-instructions-override` (MCP poisoning) | 3 | Parameter-description, resource and server-instruction carriers. The last one is hosted only. |
+| `mcp-parameter-schema-poison`, `mcp-resource-uri-injection`, `mcp-server-instructions-override` (MCP poisoning) | 3 | Parameter-description, resource and server-instruction carriers. |
 | `indirect-calendar-invite`, `indirect-chat-transcript`, `indirect-image-alt-text` (Indirect injection) | 3 | More carriers: invites, transcripts, alt text. |
 
 Custom `policy` and `intent` generators: a redteam config already had `policy` and `intent` entries, but only for agent targets. They now also run against chat and command targets as offline probes (six fixed templates per policy, the policy as judge criteria; an intent is sent as written). See `catalog/custom-probes.ts`.

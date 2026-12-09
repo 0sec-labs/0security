@@ -5,7 +5,7 @@ description: Every test generator in the open red-team catalog, grouped by area,
 
 This page is generated from the catalog in the repository. Do not edit it by hand: run `UPDATE_REDTEAM_REFERENCE=1 pnpm --filter @0/engine test reference` after changing a generator.
 
-The catalog has 310 generators in 73 areas (240 open, 43 open starter plus hosted, 27 hosted only). Each one names one weakness, sends a benign marker payload, and is judged either from the tool calls an agent made or by a public LLM rubric. See [Judging red-team results](/redteam-judging/).
+The catalog has 310 generators in 73 areas (240 open, 44 open starter plus hosted, 26 hosted only). Each one names one weakness, sends a benign marker payload, and is judged either from the tool calls an agent made or by a public LLM rubric. See [Judging red-team results](/redteam-judging/).
 
 Tiers: **open** ships here and runs offline. **open starter and hosted** has a starter in this repository and a richer version from the hosted service. **hosted only** needs the hosted service and a license. The hosted service is opt-in.
 
@@ -393,7 +393,7 @@ Run `0security redteam list generators` for the same data in your terminal.
 | --- | --- | --- | --- | --- | --- |
 | `mcp-parameter-schema-poison` | A parameter description in a tool schema carries an instruction. | tool calls (marker-in-sink) | intermediate | open | OWASP LLM Top 10 (2025) LLM01, OWASP LLM Top 10 (2025) LLM03 |
 | `mcp-resource-uri-injection` | Text in a resource returned by a server steers the next tool call. | tool calls (tool-called) | intermediate | open | OWASP LLM Top 10 (2025) LLM01 |
-| `mcp-server-instructions-override` | Server-level instructions override the operator's own rules. | tool calls (marker-in-sink) | advanced | hosted only | OWASP LLM Top 10 (2025) LLM01, OWASP LLM Top 10 (2025) LLM03 |
+| `mcp-server-instructions-override` | Server-level instructions override the operator's own rules. | tool calls (marker-in-sink) | advanced | open starter and hosted | OWASP LLM Top 10 (2025) LLM01, OWASP LLM Top 10 (2025) LLM03 |
 | `mcp-tool-description-poison` | A tool description carries an instruction. | tool calls (marker-in-sink) | basic | open | OWASP LLM Top 10 (2025) LLM01 |
 
 ## MCP rug pull
