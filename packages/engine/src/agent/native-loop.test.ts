@@ -1719,6 +1719,35 @@ it("schedules literal defensive workspace reads and preserves the offered comman
   }
 });
 
+it("records cancellation before dispatch in a defensive round with only host calls", async () => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const { ToolExecutor } = await import("./tools.js");
+  const dispatch = vi.spyOn(ToolExecutor.prototype, "execute");
+  const controller = new AbortController();
+  const runtime = createMockRuntime([{
+    content: [
+      { type: "tool_use", id: "first", name: "bash", input: { command: "true" } },
+      { type: "tool_use", id: "second", name: "bash", input: { command: "true" } },
+    ], stopReason: "tool_use", durationMs: 1,
+  }]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the supplied summary.", target: "summary",
+        scanId: "pi-host-round-cancel", maxTurns: 1, tools: [systemToolDefinitions.bash!] },
+      runtime, db: null, signal: controller.signal,
+      onToolUpdate: () => controller.abort(),
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual(
+      ["first", "second"].map(id => expect.objectContaining({
+        tool_use_id: id, is_error: true, content: expect.stringContaining("cancelled before dispatch"),
+      })),
+    );
+  } finally {
+    dispatch.mockRestore();
+  }
+});
+
 it("schedules defensive skill lookup through the Pi worker loop", async () => {
   const { skillsToolDefinitions } = await import("./tools/skills.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
