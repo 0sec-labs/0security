@@ -13,6 +13,8 @@ export interface GrantedProviderTransport {
   readonly provider: import("./workbench-provider-broker.js").WorkbenchBrokerProvider;
   readonly models: readonly string[];
   readonly identity: string;
+  /** Wire selected by the host for this grant. Omit to use the provider default. */
+  readonly wireApi?: import("./providers/provider-config.js").WireApi;
   request(envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response>;
 }
 export type CyberAccessProgram = "standard" | "daybreak_blue" | "daybreak_red";

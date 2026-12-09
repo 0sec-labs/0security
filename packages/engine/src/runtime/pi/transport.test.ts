@@ -4,6 +4,7 @@
  * below, and failures, cancellation and refusals must map the same way.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createWorkbenchProviderBroker } from "../workbench-provider-broker.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { PiAiRuntime } from "./runtime.js";
 import type { GrantedProviderTransport, NativeMessage, NativeRuntime, NativeToolDef, RuntimeConfig } from "../types.js";
@@ -129,6 +130,37 @@ it("never reissues an acknowledged relay stream with no terminal frame", async (
   expect(result.usage).toBeUndefined();
   expect(t.request).toHaveBeenCalledOnce();
   expect(network).not.toHaveBeenCalled();
+});
+
+it.each([
+  { provider: "azure", baseUrl: "https://example.openai.azure.com/openai/v1" },
+  { provider: "openai", baseUrl: "https://api.openai.com/v1" },
+] as const)("preserves a capped Responses grant through the $provider broker", async ({ provider, baseUrl }) => {
+  const model = "fixture-model";
+  const upstream = vi.fn<typeof fetch>().mockImplementation(async () => responsesReply("bounded reply"));
+  const broker = createWorkbenchProviderBroker({
+    provider, models: [model], baseUrl, wireApi: "responses",
+    resolveCredentials: async () => ({ accessToken: "host-only-fixture-key" }), fetchImpl: upstream,
+  });
+  const granted: GrantedProviderTransport = {
+    provider, models: [model], identity: "responses-grant", wireApi: "responses", request: broker.request,
+  };
+  const runtime = new PiAiRuntime({ type: "api", timeout: 5_000, provider, model, providerTransport: granted }, {
+    requestOptions: { maxTokens: 72 },
+  });
+  try {
+    const result = await runtime.executeNative("SYS", [user("review the fixture")], []);
+    expect(result.content).toEqual([{ type: "text", text: "bounded reply" }]);
+    expect(result.usage).toMatchObject({ inputTokens: 12, outputTokens: 5 });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(upstream.mock.calls[0]?.[0]).toBe(baseUrl + "/responses");
+    expect(JSON.parse(String(upstream.mock.calls[0]?.[1]?.body))).toMatchObject({
+      max_output_tokens: 72, store: false, stream: true,
+    });
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    await broker.close();
+  }
 });
 
 /**

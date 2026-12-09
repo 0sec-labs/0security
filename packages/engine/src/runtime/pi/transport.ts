@@ -8,7 +8,7 @@
  * the relay fetch below hands that body to the transport instead of the network. Nothing here makes a direct
  * provider call, and a non-POST is refused outright.
  *
- * The wire follows the legacy rule for a grant (Codex and DeepSeek on Responses, Anthropic/z-ai/kimi on Messages,
+ * The default wire follows the legacy rule for a grant (Codex and DeepSeek on Responses, Anthropic/z-ai/kimi on Messages,
  * everything else chat completions); the guest proxy keeps the wire the provider detection reports.
  */
 import { createHash } from "node:crypto";
@@ -56,7 +56,12 @@ export function grantedPiRoute(config: RuntimeConfig): PiRoute {
   const model = config.model;
   if ((config.provider && config.provider !== grant.provider) || !model || !grant.models.includes(model)) throw new Error("Model is outside the explicit provider transport grant");
   for (const id of Object.values(config.agentModels ?? {})) if (id !== "auto" && !grant.models.includes(id)) throw new Error("Worker model is outside the explicit provider transport grant");
-  return relayRoute(grant.provider, grantWire(grant.provider), model, TRANSPORT_RELAY_ORIGIN, grant);
+  const defaultWire = grantWire(grant.provider);
+  const wire = grant.wireApi ?? defaultWire;
+  if (wire !== defaultWire && !(wire === "responses" && (grant.provider === "openai" || grant.provider === "azure"))) {
+    throw new Error("Wire API is outside the supported provider transport grant");
+  }
+  return relayRoute(grant.provider, wire, model, TRANSPORT_RELAY_ORIGIN, grant);
 }
 
 /** Recompute a grant route for another model of the same grant (fork, reconfigure). Fails closed outside the grant. */
@@ -139,7 +144,7 @@ export function planGrantRoute(route: PiRoute, ctx: AuthRouteContext): KeyRouteP
   if (route.api !== "openai-responses") return planJsonWire(route, { ...ctx, baseFetch: relay, admit: async () => {} });
   const options: Partial<SimpleStreamOptions> = {
     cacheRetention: "none",
-    onPayload: async (body, model) => formatProviderResponsesBody(route.zeroProvider, (await ctx.innerOnPayload?.(body, model)) ?? body, route, ctx, Boolean(auth.proxy)),
+    onPayload: async (body, model) => formatProviderResponsesBody(route.zeroProvider, (await ctx.innerOnPayload?.(body, model)) ?? body, route, ctx, Boolean(auth.proxy || auth.transport.wireApi === "responses")),
   };
   return {
     // The relay ignores URL and headers (the host injects the credential); the wire fetch only has to be well formed.
