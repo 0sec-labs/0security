@@ -2541,11 +2541,13 @@ describe("caller-owned workflow lifecycle tools", () => {
     } finally { scheduler.mockRestore(); dispatch.mockRestore(); await session.cleanup(); }
   });
 
-  it.each([true, false])("rejects coerced finding lines before approval (scoped=%s)", async scoped => {
+  it.each([true, false])("rejects malformed finding identities and lines before approval (scoped=%s)", async scoped => {
     const runtime = new ScriptedRuntime([
       { content: [{ type: "tool_use", id: "invalid-location", name: "finding", input: {
         title: "Retention policy requires review", severity: "medium", category: "misconfiguration",
         source_path: "policy.ts", source_start_line: "2", source_end_line: 2,
+      } }, { type: "tool_use", id: "invalid-finding-id", name: "finding", input: {
+        id: 123, status: "false-positive", title: "This was meant to be an update", severity: "medium", category: "misconfiguration",
       } }], stopReason: "tool_use", durationMs: 1 },
       endTurn("Review complete."),
     ]);
@@ -2556,9 +2558,10 @@ describe("caller-owned workflow lifecycle tools", () => {
     try {
       const outcome = await session.send("Review the retention policy.");
       expect(approveTool).not.toHaveBeenCalled();
-      expect(outcome.toolCalls[0]?.result).toMatchObject({
-        success: false, error: "Pi rejected the finding save arguments.",
-      });
+      expect(outcome.toolCalls.map(call => call.result)).toMatchObject([
+        { success: false, error: "Pi rejected the finding save arguments." },
+        { success: false, error: "Pi rejected the finding save arguments." },
+      ]);
       expect(session.exportCheckpoint().sessionData.findings).toHaveLength(0);
     } finally { await session.cleanup(); }
   });

@@ -174,3 +174,14 @@ export const findingsToolDefinitions: Record<string, ToolDefinition> = {
 export const findingsDispatch: Record<string, string> = {
   finding: "findingTool",
 };
+
+
+/** Validate the raw identity and citation arguments before Pi can coerce input. */
+export function validPiFindingInput(input: unknown): boolean {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const { id, status, source_start_line, source_end_line } = input as Record<string, unknown>;
+  if (id !== undefined && (typeof id !== "string" || !id.trim())) return false;
+  if (status !== undefined && (typeof status !== "string" || !status.trim())) return false;
+  return [source_start_line, source_end_line].every(line =>
+    line === undefined || (typeof line === "number" && Number.isSafeInteger(line) && line > 0));
+}

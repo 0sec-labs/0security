@@ -1,4 +1,5 @@
 import { hasListedPiWorkspaceReads, hasPiWorkspaceEditSchema, isListedWorkspaceEditPath, isPiWorkspaceRead, validPiWorkspaceEdit, validPiWorkspaceRead, violatesWorkspaceToolSelection, workspaceEditPaths } from "../tools/workspace-arguments.js";
+import { validPiFindingInput } from "../tools/findings.js";
 import { validPiWebSearch } from "../tools/recon.js";
 import { validPiSkillLoad } from "../tools/skills.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
@@ -56,6 +57,7 @@ function workerToolLabel(name: string): string {
 }
 
 function acceptsWorkerInput(block: Extract<NativeContentBlock, { type: "tool_use" }>, definition: NativeToolDef): boolean {
+  if (block.name === "finding") return validPiFindingInput(block.input);
   if (hostValidatedWorkerTools.has(block.name)) return true;
   if (block.name === "load_skill") return validPiSkillLoad(block.input, definition);
   if (block.name === "web_search") return validPiWebSearch(block.input);

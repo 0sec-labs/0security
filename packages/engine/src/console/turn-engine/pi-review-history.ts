@@ -6,6 +6,7 @@ import { LIST_TOOLS_NAME, LOAD_TOOL_NAME } from "../../agent/deferred-tools.js";
 import { explicitSkillAllowList, scopePiSkillTools, validPiSkillLoad } from "../../agent/tools/skills.js";
 import { piCodeIndexReadSchemas } from "../../agent/tools/code-index.js";
 import { hasPiWorkspaceEditSchema, hasListedPiWorkspaceReads, validPiWorkspaceEdit, validPiWorkspaceRead } from "../../agent/tools/workspace-arguments.js";
+import { validPiFindingInput } from "../../agent/tools/findings.js";
 import { validPiWebSearch } from "../../agent/tools/recon.js";
 import { buildOperatorQuestionRequest } from "../../agent/tools/agent-args.js";
 import { filterWorkflowAgentTools } from "../../workflow-execution-policy.js";
@@ -115,13 +116,7 @@ export function piReviewArgumentError(name: string): string {
 function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowDraftTools: boolean, scoped = false): boolean {
   const codeIndexSchema = piCodeIndexReadSchemas.get(block.name);
   if (codeIndexSchema) return codeIndexSchema.safeParse(block.input).success;
-  if (block.name === "finding") {
-    const input = block.input;
-    if (!input || typeof input !== "object" || Array.isArray(input)) return false;
-    const { source_start_line, source_end_line } = input;
-    return [source_start_line, source_end_line].every(line =>
-      line === undefined || (typeof line === "number" && Number.isSafeInteger(line) && line > 0));
-  }
+  if (block.name === "finding") return validPiFindingInput(block.input);
   if (block.name === "ask_operator") {
     const input = block.input;
     return !!input && typeof input === "object" && !Array.isArray(input)

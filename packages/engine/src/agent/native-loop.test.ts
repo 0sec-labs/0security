@@ -1658,6 +1658,8 @@ it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed
     { content: [
       { type: "tool_use", id: "incomplete", name: "finding", input: { title: claim.title, severity: claim.severity } },
       ...(mixedRound ? [{ type: "tool_use" as const, id: mixedCallId, name: "unoffered_lookup", input: {} }] : []),
+      { type: "tool_use", id: "invalid-finding-id", name: "finding", input: { ...claim, id: 123, status: "confirmed" } },
+      { type: "tool_use", id: "invalid-finding-line", name: "finding", input: { ...claim, source_start_line: "1" } },
       { type: "tool_use", id: "complete", name: "finding", input: claim },
     ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
     { content: [{ type: "text", text: "Reviewed the retention policy." }], stopReason: "end_turn",
@@ -1678,6 +1680,8 @@ it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed
     expect(results).toEqual(malformed ? [] : [
       expect.objectContaining({ tool_use_id: "incomplete", is_error: true }),
       ...(mixedRound ? [expect.objectContaining({ tool_use_id: mixedCallId, is_error: true })] : []),
+      expect.objectContaining({ tool_use_id: "invalid-finding-id", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "invalid-finding-line", is_error: true, content: expect.stringContaining("Pi rejected") }),
       expect.objectContaining({ tool_use_id: "complete", is_error: false }),
     ]);
     if (malformed) {
