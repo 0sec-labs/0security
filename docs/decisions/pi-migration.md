@@ -271,3 +271,5 @@ At `ffd2b3e75`, the packaged macOS ARM64 CLI completed the local matcher-filtere
 The shared findings publisher uses `partial-pr` coverage when a Pi source receipt marks a matcher-filtered review. This applies to scan JSON and SARIF, including empty reports and CI jobs that pass `--scan-scope diff`. The published findings retain their original evidence.
 
 Pinned PR reviews accept files containing both added lines and deletion-only hunks. Pi receives the entire bounded patch as context and can cite only added head lines. A file with no added lines still requires the existing review route when it is in scope. The packaged macOS ARM64 full and matcher-filtered PR fixtures both passed with mixed hunks.
+
+At `b4e65194e`, a live macOS SmolVM CLI run completed the mixed-hunk PR review with GPT-6 Luna through the OpenAI Responses broker. The host CLI bundle included a host-only `node_modules` directory. The guest used its own dependencies, returned a Pi receipt with the exact base and head and one of one files reviewed, and recorded $0.0001264 of spend. The checkout stayed clean and the VM released admission.
