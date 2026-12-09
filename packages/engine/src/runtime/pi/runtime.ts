@@ -821,7 +821,7 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
         ...(this.requestOptions.onPayload ? { innerOnPayload: this.requestOptions.onPayload } : {}),
       } : undefined;
       const authContext = routeContext ? {
-        ...routeContext, tools, completionLimit: completionTokenLimit(this.env), responsesEffort: this.responsesEffort(this.route!.model),
+        ...routeContext, tools, responsesEffort: this.responsesEffort(this.route!.model),
         explicitEffort: this.reasoningEffort ?? this.route!.configuredEffort,
         compactionTokens: this.config.serverCompactionTokens === undefined ? undefined : Math.max(1000, this.config.serverCompactionTokens),
         entraTokens: () => this.entraTokens(), onFailure: (error: Error) => { state.failure ??= error; },

@@ -294,6 +294,16 @@ describe("azure specifics", () => {
     }
   });
 
+  it.each([routes[0]!, routes[2]!])("honors the lower request cap on $name", async route => {
+    installFetch([textReply("capped")(route)]);
+    const runtime = new PiAiRuntime(route.config({}, { ZERO_MAX_COMPLETION_TOKENS: "777" }), {
+      requestOptions: { maxTokens: 72 },
+    });
+    const result = await runtime.executeNative("S", [user("a")], []);
+    expect(result.content).toEqual([{ type: "text", text: "capped" }]);
+    expect(inference()[0]?.body?.max_output_tokens).toBe(72);
+  });
+
   it("diagnostics and identity match the captured values for a key and for Entra", () => {
     const captured: Array<[RuntimeConfig, string]> = [
       [key.config(), "53d9c8022961ffd2d5424e0d81f78de4d7c9d2e7bc75562b339dca138c99018d"],
@@ -676,9 +686,9 @@ describe("formatProviderResponsesBody", () => {
       { type: "reasoning", id: "rs_1", encrypted_content: "e", summary: [] },
       { type: "function_call", id: "fc_1", call_id: "c1", name: "echo", arguments: "{}", status: "completed" },
     ];
-    const body = formatProviderResponsesBody("chatgpt-plan", { input }, { model: "m" }, { system: "SYS", tools: [], completionLimit: 1, responsesEffort: "low", compactionTokens: undefined });
+    const body = formatProviderResponsesBody("chatgpt-plan", { input }, { model: "m" }, { system: "SYS", tools: [], maxTokens: 1, responsesEffort: "low", compactionTokens: undefined });
     expect(body.input).toEqual([input[1], { ...input[2], namespace: "zero" }]);
     expect(body.reasoning).toEqual({ effort: "low", summary: "auto" });
-    expect(() => formatProviderResponsesBody("azure", { input: "x" }, { model: "m" }, { system: "", tools: [], completionLimit: 1, responsesEffort: undefined, compactionTokens: undefined })).toThrow(/Invalid Responses request/);
+    expect(() => formatProviderResponsesBody("azure", { input: "x" }, { model: "m" }, { system: "", tools: [], maxTokens: 1, responsesEffort: undefined, compactionTokens: undefined })).toThrow(/Invalid Responses request/);
   });
 });
