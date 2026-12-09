@@ -2272,7 +2272,11 @@ it.each([
   try {
     const outcome = await session.send("Load the approved web server configuration review.");
     expect(outcome.toolCalls.map(entry => entry.result.success)).toEqual([false, true]);
-    expect(runtime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toHaveLength(1);
+    expect(runtime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toEqual([
+      expect.objectContaining({ input_schema: expect.objectContaining({
+        properties: { skill_id: expect.objectContaining({ enum: ["web-server-config"] }) },
+      }) }),
+    ]);
     expect(outcome.toolCalls[0]?.result.error).toContain("skill allow-list");
     const checkpoint = session.exportCheckpoint();
     expect(checkpoint.sessionData.loadedSkills).toEqual(["web-server-config"]);
@@ -2292,7 +2296,9 @@ it.each([
       expect(scheduler).toHaveBeenCalledTimes(scoped ? 2 : 0);
       expect(dispatch).toHaveBeenCalledTimes(scoped ? 0 : 3);
       expect(resumed.exportCheckpoint().sessionData.loadedSkills).toEqual(["web-server-config"]);
-      expect(resumedRuntime.calls[0]?.tools.filter(tool => tool.name === "load_skill")).toHaveLength(1);
+      const resumeTool = resumedRuntime.calls[0]?.tools.find(tool => tool.name === "load_skill");
+      expect(resumeTool?.input_schema.properties).toEqual(listSource === "host callback"
+        ? {} : { skill_id: expect.objectContaining({ enum: ["web-server-config"] }) });
     } finally { await resumed.cleanup(); }
   } finally { scheduler.mockRestore(); dispatch.mockRestore(); await session.cleanup(); }
 });
@@ -2312,11 +2318,14 @@ it.each([false, true])("schedules an explicit skill selection without widening i
   const session = createConsoleSession({ runtime, role: "review", refineObjective: false,
     tools: [tool, ...(mixed ? [{ name: "bash", description: "Workspace shell",
       parameters: { command: { type: "string" as const, description: "Command" } } }] : [])],
-    skillDiscoveryOptions: { homeDir: null },
+    skillDiscoveryOptions: { homeDir: null, allowedSkillIds: [skill, "mcp-server-review"] },
   });
   try {
     const outcome = await session.send("Load the configured review reference.");
     expect(outcome.stopReason).toBe("end_turn");
+    expect(runtime.calls[0]?.tools.find(item => item.name === "load_skill")?.input_schema).toMatchObject({
+      required: ["skill_id"], properties: { skill_id: { enum: [skill] } },
+    });
     expect(Object.fromEntries(outcome.toolCalls.map(({ call, result }) =>
       [call.arguments.skill_id ?? "omitted", result.success]))).toEqual({
       omitted: false, "mcp-server-review": false, [skill]: true,

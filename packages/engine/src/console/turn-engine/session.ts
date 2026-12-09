@@ -2,7 +2,7 @@ import { trackPiHostCallIds } from "../../runtime/pi/host-loop.js";
 import { isPiConsoleWorkspaceCall, violatesWorkspaceToolSelection } from "../../agent/tools/workspace-arguments.js";
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
-import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad } from "./pi-review-history.js";
+import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, scopePiReviewSkillTools } from "./pi-review-history.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, getWorkflowAuditExecutionPolicy, workflowPhasePrompt, snapshotWorkerPolicy, intersectWorkerPolicies, workerPolicySchema, type WorkerPolicy } from "../../workflow-execution-policy.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
@@ -497,7 +497,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
       const scopedSkill = defensiveReview && coreSkill && isScopedReviewTool(coreSkill.name, config)
         && !tools.some(tool => tool.name === coreSkill.name) ? [toNativeToolDef(coreSkill)] : [];
       const title = titleMetadataEnabled() && !conversationTitle ? [titleTool] : [];
-      return filterWorkflowAgentTools([...tools, ...scopedSkill, ...title]);
+      const offered = filterWorkflowAgentTools([...tools, ...scopedSkill, ...title]);
+      return defensiveReview ? scopePiReviewSkillTools(offered, config) : offered;
     };
 
     // Checkpoint — already aborted before any work. Return immediately with the

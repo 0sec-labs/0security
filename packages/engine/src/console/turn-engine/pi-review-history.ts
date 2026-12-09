@@ -40,9 +40,26 @@ export function isPiWorkflowToolLoad(call: ToolCall, lifecycle: boolean, authori
       && ((lifecycle && isPiWorkflowReadTool(name)) || (authoring && name === "console_list_workflows")));
 }
 
-function hasExplicitSkillAllowList(config: ConsoleSessionConfig): boolean {
+function explicitSkillAllowList(config: ConsoleSessionConfig): string[] | undefined {
   const options = config.skillDiscoveryOptions;
-  return Array.isArray((typeof options === "function" ? options() : options)?.allowedSkillIds);
+  const ids = (typeof options === "function" ? options() : options)?.allowedSkillIds;
+  return Array.isArray(ids) ? ids : undefined;
+}
+
+export function scopePiReviewSkillTools(tools: NativeToolDef[], config: ConsoleSessionConfig): NativeToolDef[] {
+  return tools.flatMap(tool => {
+    if (tool.name !== "load_skill") return [tool];
+    const { input_schema } = tool;
+    const { skill_id: skillId, ...otherProperties } = input_schema.properties;
+    if (!skillId || typeof skillId !== "object") return [tool];
+    const allowed = explicitSkillAllowList(config);
+    if (allowed === undefined) return [tool];
+    const offered = "enum" in skillId && Array.isArray(skillId.enum) ? skillId.enum : undefined;
+    const ids = [...new Set(allowed)].filter(id => !offered || offered.includes(id));
+    if (!ids.length && input_schema.required?.includes("skill_id")) return [];
+    const properties = ids.length ? { ...otherProperties, skill_id: { ...skillId, enum: ids } } : otherProperties;
+    return [{ ...tool, input_schema: { ...input_schema, properties } }];
+  });
 }
 
 export function isDefensiveConsoleRole(role: AgentRole): boolean {
@@ -68,7 +85,7 @@ export function isScopedReviewTool(name: string, config: ConsoleSessionConfig): 
   return name === "finding" || name === LIST_TOOLS_NAME || isPiCodeIndexRead(name)
     || (name === "ask_operator" && !!config.askOperator)
     || (name === "read_skill" && !!config.skillEditor && !!config.skillAuthoring)
-    || (name === "load_skill" && (isSkillDiscoveryOnly(config) || hasListedSkillSelection(config) || hasExplicitSkillAllowList(config)))
+    || (name === "load_skill" && (isSkillDiscoveryOnly(config) || hasListedSkillSelection(config) || explicitSkillAllowList(config) !== undefined))
     || (!!config.conversationHistory && isPiReviewHistoryTool(name))
     || (config.workflowLifecycle?.readOnly === true && (isPiWorkflowReadTool(name) || name === LOAD_TOOL_NAME));
 }
@@ -107,6 +124,7 @@ function reviewToolSubject(name: string): string | undefined {
 }
 
 export function piReviewArgumentError(name: string): string {
+  if (name === "load_skill") return "Pi rejected the skill loading arguments for the offered skill allow-list or schema.";
   return `Pi rejected the ${reviewToolSubject(name) ?? "review tool"} arguments.`;
 }
 
