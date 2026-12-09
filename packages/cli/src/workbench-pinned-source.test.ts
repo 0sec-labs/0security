@@ -117,3 +117,28 @@ it("carries mixed PR hunks across the workbench manifest with only added head li
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+it("pins named proxy and build configuration for advisory verification", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "workbench-verification-config-"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+    "-c", "core.hooksPath=/dev/null", ...args], { cwd: folder, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    git("init");
+    const apache = "Options -Indexes\n";
+    writeFileSync(join(folder, "httpd.conf"), apache);
+    writeFileSync(join(folder, "pom.xml"), "<project/>\n");
+    writeFileSync(join(folder, "unrelated.conf"), "sample = true\n");
+    git("add", ".");
+    git("commit", "-qm", "configuration");
+    expect(await captureWorkbenchSource(folder)).toBeUndefined();
+    const manifest = await captureWorkbenchSource(folder, [], { sourceVerification: true });
+    expect(manifest?.files.map(file => file.path)).toEqual(["httpd.conf", "pom.xml"]);
+    vi.mocked(isAdmittedSmolvmWorkbench).mockReturnValue(true);
+    vi.mocked(readFolderFile).mockImplementation((_folder, path) => path === "httpd.conf" ? apache : JSON.stringify(manifest));
+    const revision = { head: git("rev-parse", "HEAD") };
+    expect(readWorkbenchCommittedText("/workspace", revision, ["httpd.conf"], 1024)).toEqual(new Map([["httpd.conf", apache]]));
+    expect(() => readWorkbenchCommittedText("/workspace", revision, ["unrelated.conf"], 1024)).toThrow();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

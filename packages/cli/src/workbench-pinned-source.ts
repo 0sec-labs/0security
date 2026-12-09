@@ -5,6 +5,7 @@ import { readFolderFile } from "./folder-files.js";
 import { cleanPinnedHead, fitsPinnedInferenceSource, MAX_PINNED_SINGLE_FILE_BYTES, MAX_PINNED_SOURCE_BYTES, MAX_PINNED_SOURCE_FILES, pinScanSource, pinnedCommitFileSizes, resolvePinnedSourceDiff, type PinnedScanSource } from "./scan-pinned-source.js";
 import { pinPrDiff, type PinnedPrDiff } from "./scan-pinned-pr-diff.js";
 import { reviewScopeFiles } from "./scan-review.js";
+import { isContainerOrProxyConfig, isJavaBuildFile } from "./commands/review-source-paths.js";
 
 const MAX_MANIFEST_BYTES = 512 * 1024;
 const MAX_MANIFEST_FILES = 2000;
@@ -27,7 +28,9 @@ export type WorkbenchSourceManifest = z.infer<typeof manifestSchema>;
 const digest = (content: string) => createHash("sha256").update(content).digest("hex");
 
 /** Capture only the pinned selection and optional PR patch from the clean host checkout. */
-export async function captureWorkbenchSource(folder: string, args: readonly string[] = []): Promise<WorkbenchSourceManifest | undefined> {
+export async function captureWorkbenchSource(
+  folder: string, args: readonly string[] = [], options: { sourceVerification?: boolean } = {},
+): Promise<WorkbenchSourceManifest | undefined> {
   const flags = args.slice(0, args.indexOf("--") < 0 ? args.length : args.indexOf("--"));
   const option = (name: string) => {
     const index = flags.findLastIndex(arg => arg === name || arg.startsWith(name + "="));
@@ -50,9 +53,18 @@ export async function captureWorkbenchSource(folder: string, args: readonly stri
     }
     return;
   }
-  if (!paths.length || paths.length > MAX_MANIFEST_FILES) return;
   const head = diff?.head ?? await cleanPinnedHead(folder);
   if (!head) return;
+  if (options.sourceVerification) {
+    const candidates = await pinnedCommitFileSizes(folder, head).catch(() => undefined);
+    const selected = new Set(paths);
+    for (const [path, size] of candidates ?? []) {
+      if (size <= MAX_PINNED_SINGLE_FILE_BYTES && (isContainerOrProxyConfig(path) || isJavaBuildFile(path)) && !selected.has(path)) {
+        paths.push(path);
+      }
+    }
+  }
+  if (!paths.length || paths.length > MAX_MANIFEST_FILES) return;
   const sizes = await pinnedCommitFileSizes(folder, head, new Set(paths)).catch(() => undefined);
   if (sizes?.size !== paths.length) return;
   const groups: string[][] = [];

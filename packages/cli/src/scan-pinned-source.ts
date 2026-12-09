@@ -89,19 +89,19 @@ export async function resolvePinnedSourceDiff(folder: string, ref: string, optio
   } catch { return undefined; }
 }
 
-/** Read sizes, without returning file contents, for the selected regular blobs at a pinned commit. */
-export async function pinnedCommitFileSizes(folder: string, commit: string, paths: ReadonlySet<string>): Promise<ReadonlyMap<string, number>> {
+/** Read sizes, without returning file contents, for regular blobs at a pinned commit. */
+export async function pinnedCommitFileSizes(folder: string, commit: string, paths?: ReadonlySet<string>): Promise<ReadonlyMap<string, number>> {
   if (!SHA.test(commit)) throw new Error("Expected a pinned commit.");
   const { run } = pinnedGit(folder);
   const result = new Map<string, number>();
-  const selected = [...paths];
+  const selected = paths ? [...paths] : [];
   const groupSize = 100;
-  for (let offset = 0; offset < selected.length; offset += groupSize) {
+  for (let offset = 0; offset < (paths ? selected.length : 1); offset += groupSize) {
     for (const entry of decode(await run("ls-tree", "-r", "-l", "-z", commit, "--", ...selected.slice(offset, offset + groupSize))).split("\0")) {
       const delimiter = entry.indexOf("\t");
       if (delimiter === -1) continue;
       const path = entry.slice(delimiter + 1);
-      if (!paths.has(path)) continue;
+      if (paths && !paths.has(path)) continue;
       const [mode, type, , size] = entry.slice(0, delimiter).trim().split(/ +/);
       if ((mode === "100644" || mode === "100755") && type === "blob" && size && /^\d+$/.test(size)) {
         result.set(path, Number(size));

@@ -232,7 +232,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
       assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(triageModel ? { ...hostSettings, triageModel } : hostSettings),
       network, args: mapWorkbenchCliArguments(args, workspaceRoot), signal: controller.signal,
       sourceManifest: command[0] === "scan" || sourceVerification
-        ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args) : undefined,
+        ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args, { sourceVerification }) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),
     });
   } finally {
