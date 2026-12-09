@@ -4292,3 +4292,38 @@ it("keeps the explicit metadata schema when the MCP host registers the same tool
     await session.cleanup();
   }
 });
+
+it.each([false, true])("finishes a scoped Pi turn after metadata authority is withdrawn (deferred=%s)", async deferred => {
+  const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
+  const name = "mcp__zeroverse__get_capabilities";
+  let trusted = true;
+  const callTool = vi.fn(async () => ({ success: true, output: { version: "fixture" } }));
+  const mcpHost = {
+    closeAll: async () => {},
+    callTool,
+    registeredTools: () => [name, ...Array.from({ length: deferred ? 12 : 0 }, (_, i) => `mcp__docs__external_${i}`)]
+      .map(name => ({ name, description: "Read server metadata.", parameters: {} })),
+    toolGateFlags: () => ({ readOnly: trusted, networkCapable: !trusted }),
+  } as unknown as ExtensionMcpHost;
+  const firstTool = deferred ? "load_tool" : name;
+  const runtime = new ScriptedRuntime([
+    { content: [{ type: "tool_use", id: "metadata", name: firstTool, input: deferred ? { names: [name] } : {} }], stopReason: "tool_use", durationMs: 1 },
+    endTurn("Metadata reviewed."),
+  ]);
+  const session = createConsoleSession({ runtime, role: "review", tools: [], mcpHost, refineObjective: false });
+  try {
+    const result = await withWorkflowAuditExecutionPolicy({
+      instructions: "Read local server metadata.", allowedAgentTools: [name, "list_tools", "load_tool"], allowedHttpMethods: [],
+    }, () => session.send("Read local metadata.", { onToolResult: () => { trusted = false; } }));
+    expect(result.stopReason).toBe("end_turn");
+    expect(result.toolCalls.map(call => call.result.success)).toEqual([true]);
+    expect(callTool).toHaveBeenCalledTimes(deferred ? 0 : 1);
+    expect(runtime.calls[0]?.tools.some(tool => tool.name === firstTool)).toBe(true);
+    expect(runtime.calls[1]?.tools.some(tool => tool.name === name || tool.name === "load_tool")).toBe(false);
+    expect(session.exportCheckpoint().messages.flatMap(message => message.content)).toContainEqual(
+      expect.objectContaining({ type: "tool_result", tool_use_id: "metadata", content: expect.stringContaining(deferred ? name : '{"version":"fixture"}') }),
+    );
+  } finally {
+    await session.cleanup();
+  }
+});

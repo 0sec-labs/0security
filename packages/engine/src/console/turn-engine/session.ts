@@ -921,7 +921,8 @@ export function createConsoleSession(requested: ConsoleSessionConfig): ConsoleSe
     if (canUsePiReviewTools && isPiReviewCatalog(requestTools())) {
       const outcome = await runScopedReviewTurn({
         signal, cancelledToolMessage, toolCallContractError, allowDraftTools: allowsWorkflowDraftRead,
-        isTitleMetadata, recordTitle, isPiReviewCatalog, recoverDefensivePlanner, keepOutputCap, validToolCallIds, resultBlock,
+        isTitleMetadata, recordTitle, isPiReviewCatalog: tools => isPiReviewCatalog(tools, true),
+        recoverDefensivePlanner, keepOutputCap, validToolCallIds, resultBlock,
         toolsForRound() {
           if (injectableToolsPresent) refreshInjectedTools();
           return piToolsForRound();

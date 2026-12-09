@@ -263,9 +263,11 @@ export function createPiReviewCatalog(options: {
     return flags?.readOnly === true && flags.networkCapable === false;
   };
   const isPassiveLookup = (name: string) => isPolicyWorkflowRead(name) || isLocalMcpMetadata(name);
-  const isPiReviewCatalog = (definitions: readonly NativeToolDef[]) => definitions.every(tool => {
+  const metadataAuthorityRevoked = (name: string) => LOCAL_MCP_METADATA.has(name) && !isLocalMcpMetadata(name);
+  const scopedLookupCatalog = () => deferredLookupCatalog().filter(tool => !metadataAuthorityRevoked(tool.name));
+  const isPiReviewCatalog = (definitions: readonly NativeToolDef[], scopedTurn = false) => definitions.every(tool => {
     if (tool.name === LOAD_TOOL_NAME) {
-      const catalog = deferredLookupCatalog();
+      const catalog = scopedTurn ? scopedLookupCatalog() : deferredLookupCatalog();
       return (allowsWorkflowDraftRead || allowsWorkflowReads || catalog.length > 0)
         && catalog.every(candidate => isPassiveLookup(candidate.name));
     }
@@ -273,9 +275,11 @@ export function createPiReviewCatalog(options: {
       || (tool.name === "web_search" && options.webSearchEnabled) || isLocalMcpMetadata(tool.name);
   });
   const piToolsForRound = () => {
-    const tools = options.requestTools();
-    if (!isPiReviewCatalog(tools)) return tools;
-    const passiveNames = deferredLookupCatalog().filter(tool => isPassiveLookup(tool.name)).map(tool => tool.name);
+    // The scoped turn can still finish using retained results after a metadata grant is withdrawn.
+    const tools = options.requestTools().filter(tool => !metadataAuthorityRevoked(tool.name));
+    const catalog = scopedLookupCatalog();
+    if (catalog.some(tool => !isPassiveLookup(tool.name))) return tools;
+    const passiveNames = catalog.map(tool => tool.name);
     return tools.flatMap(tool => tool.name !== LOAD_TOOL_NAME ? [tool]
       : passiveNames.length ? [restrictLookupLoad(tool, passiveNames)] : []);
   };
