@@ -38,7 +38,7 @@ export class WorkbenchGuestRequestQueue {
 async function runGuest(cli: boolean): Promise<number> {
   if (!isAdmittedSmolvmWorkbench()) throw new Error("Workbench controller requires admitted Linux VM execution");
   const scrub = (value: unknown) => JSON.parse(JSON.stringify(value));
-  const emit = (frame: WorkbenchFrame) => { if (!process.stdout.write(encodeWorkbenchFrame(scrub(frame)))) process.stdin.pause(); };
+  const emit = (frame: WorkbenchFrame) => { if (!process.stdout.write(encodeWorkbenchFrame(frame))) process.stdin.pause(); };
   process.stdout.on("drain", () => process.stdin.resume());
   let session: ConsoleSession | undefined;
   let initialized = false;

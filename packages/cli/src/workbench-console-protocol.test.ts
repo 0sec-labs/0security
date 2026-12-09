@@ -24,6 +24,22 @@ describe("workbench controller boundary", () => {
     expect(() => reader.push('{"type":"request","id":"../../host"}\n', () => {})).toThrow("request id");
     expect(() => encodeWorkbenchFrame({ type: "state", data: "x".repeat(8 * 1024 * 1024) })).toThrow("byte limit");
   });
+  it("round-trips explicit unbounded budgets through setup, usage, and results", () => {
+    const config = serializeWorkbenchConfig({ maxTurnTokens: Infinity, maxToolIterations: Infinity }, "/operator/repo");
+    const frames = [
+      { type: "init", config },
+      { type: "init", config: serializeWorkbenchConfig({}, "/operator/repo") },
+      { type: "event", name: "onUsage", args: [{ inputTokens: 10, turnTokenBudget: Infinity, maxToolIterations: 17 }] },
+      { type: "result", id: "turn", value: { assistantText: "unbounded", budget: { tokenBudget: 500, maxToolIterations: Infinity } } },
+      { type: "event", name: "onAssistantDelta", args: ["unbounded"] },
+    ];
+    expect(config).toMatchObject({ maxTurnTokens: Infinity, maxToolIterations: Infinity });
+    const encoded = frames.map(encodeWorkbenchFrame).join("");
+    expect(encoded).toContain('"maxTurnTokens":"unbounded"');
+    const decoded: unknown[] = [];
+    new WorkbenchFrameReader().push(encoded, frame => decoded.push(frame));
+    expect(decoded).toEqual(frames);
+  });
   it("maps only granted structured source paths and preserves prose", () => {
     expect(guestWorkspacePath("/operator/repo/a.txt", "/operator/repo")).toBe("/workspace/a.txt");
     expect(hostWorkspacePath("/workspace/a.txt", "/operator/repo")).toBe("/operator/repo/a.txt");

@@ -51,8 +51,33 @@ export function validateWorkbenchSourceContext(value: unknown, workspace: string
   });
   return { sourceLinks };
 }
+// JSON turns Infinity into null. Keep the representation local to typed budget fields.
+const UNBOUNDED_BUDGET = "unbounded";
+function mapBudgetFields(value: unknown, fields: string[], map: (value: unknown) => unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const result = { ...value } as Record<string, unknown>;
+  for (const field of fields) {
+    if (Object.hasOwn(result, field)) result[field] = map(result[field]);
+  }
+  return result;
+}
+
+function mapFrameBudgets(frame: WorkbenchFrame, map: (value: unknown) => unknown): WorkbenchFrame {
+  if (frame.type === "init" && frame.config) {
+    return { ...frame, config: mapBudgetFields(frame.config, ["maxTurnTokens", "maxToolIterations"], map) };
+  }
+  if (frame.type === "event" && frame.name === "onUsage" && Array.isArray(frame.args) && frame.args.length > 0) {
+    const [report, ...rest] = frame.args;
+    return { ...frame, args: [mapBudgetFields(report, ["turnTokenBudget", "maxToolIterations"], map), ...rest] };
+  }
+  if (frame.type === "result" && frame.value && typeof frame.value === "object" && "budget" in frame.value) {
+    return { ...frame, value: mapBudgetFields(frame.value, ["budget"],
+      budget => mapBudgetFields(budget, ["tokenBudget", "maxToolIterations"], map)) };
+  }
+  return frame;
+}
 export function encodeWorkbenchFrame(frame: WorkbenchFrame): string {
-  const encoded = JSON.stringify(frame);
+  const encoded = JSON.stringify(mapFrameBudgets(frame, value => value === Infinity ? UNBOUNDED_BUDGET : value));
   if (Buffer.byteLength(encoded) > WORKBENCH_FRAME_BYTES) throw new Error("Workbench protocol frame exceeds its byte limit");
   return encoded + "\n";
 }
@@ -68,7 +93,7 @@ export class WorkbenchFrameReader {
       if (!frame || typeof frame !== "object" || Array.isArray(frame) || typeof (frame as WorkbenchFrame).type !== "string") throw new Error("Invalid workbench protocol frame");
       const parsed = frame as WorkbenchFrame;
       if (parsed.id !== undefined && (typeof parsed.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(parsed.id))) throw new Error("Invalid workbench protocol request id");
-      receive(parsed);
+      receive(mapFrameBudgets(parsed, value => value === UNBOUNDED_BUDGET ? Infinity : value));
     }
     if (Buffer.byteLength(this.#pending) > WORKBENCH_FRAME_BYTES) throw new Error("Workbench protocol input exceeds its byte limit");
   }
@@ -127,7 +152,7 @@ export function serializeWorkbenchConfig(config: Omit<ConsoleSessionConfig, "run
     };
   }
   if (config.workflowLifecycle?.readOnly === true) result.workflowLifecycleReadOnly = true;
-  if (config.maxTurnTokens !== undefined && Number.isFinite(config.maxTurnTokens)) result.maxTurnTokens = config.maxTurnTokens;
+  if (config.maxTurnTokens === Infinity || Number.isFinite(config.maxTurnTokens)) result.maxTurnTokens = config.maxTurnTokens;
   if (config.initialCheckpoint) result.initialCheckpoint = mapWorkbenchCheckpoint(config.initialCheckpoint, workspace, false);
   if (config.agentMessaging && typeof config.agentMessaging === "object") {
     const messaging = config.agentMessaging as Record<string, unknown>;
