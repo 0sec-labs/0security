@@ -1,6 +1,7 @@
+import { isPiWorkspaceRead } from "../../agent/tools/workspace-read.js";
 import { runScopedReviewTurn } from "./scoped-review-turn.js";
 import { createSessionToolCatalog } from "./session-tool-catalog.js";
-import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad, isPiWorkspaceRead } from "./pi-review-history.js";
+import { createPiReviewCatalog, dispatchPiReviewTool, isDefensiveConsoleRole, isPiCodeIndexRead, isScopedReviewTool, isPiReviewHistoryTool, isPiWorkflowReadTool, isPiWorkflowToolLoad } from "./pi-review-history.js";
 import { filterWorkflowAgentTools, isWorkflowAgentToolAllowed, getWorkflowAuditExecutionPolicy, workflowPhasePrompt, snapshotWorkerPolicy, intersectWorkerPolicies, workerPolicySchema, type WorkerPolicy } from "../../workflow-execution-policy.js";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";

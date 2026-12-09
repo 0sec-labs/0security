@@ -950,7 +950,7 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
         toolsForRound: () => active?.tools ?? [],
         parameters: tool => active?.parameters(tool) ?? tool.input_schema,
         request: async () => active?.blocks ?? [],
-        rejection: block => active?.rejection(block),
+        rejection: (block, definition) => active?.rejection(block, definition),
         dispatch: async block => active ? active.dispatch(block) : { success: false },
         async finishRound() {
           if (!active) return { action: "end" };

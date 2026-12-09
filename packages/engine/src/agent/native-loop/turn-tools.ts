@@ -1,3 +1,4 @@
+import { isPiWorkspaceRead, validPiWorkspaceRead } from "../tools/workspace-read.js";
 import { piCodeIndexReadSchemas } from "../tools/code-index.js";
 import type { NativeContentBlock, NativeToolDef } from "../../runtime/types.js";
 import type { ToolCall, ToolResult } from "../types.js";
@@ -37,6 +38,7 @@ function isPiDefensiveWorkerTool(name: string): boolean {
 
 function workerToolLabel(name: string): string {
   if (name === "finding") return "finding";
+  if (name === "bash") return "workspace read";
   if (name === "load_skill") return "skill lookup";
   return "code index lookup";
 }
@@ -221,9 +223,12 @@ export function createTurnTools(host: TurnToolsHost) {
       if (batchFailure) throw batchFailure.error;
     };
 
-    const piTools = offeredTools.filter(tool => isPiDefensiveWorkerTool(tool.name));
-    const scopedCatalog = piTools.length === offeredTools.length;
-    const piBlocks = scopedCatalog ? toolUseBlocks : toolUseBlocks.filter(block => isPiDefensiveWorkerTool(block.name));
+    const scopedCatalog = offeredTools.every(tool => isPiDefensiveWorkerTool(tool.name));
+    const piBlocks = scopedCatalog ? toolUseBlocks : toolUseBlocks.filter(block =>
+      isPiDefensiveWorkerTool(block.name) || isPiWorkspaceRead({ name: block.name, arguments: block.input }));
+    const scheduledBlocks = new Set(piBlocks);
+    const hasWorkspaceRead = piBlocks.some(block => block.name === "bash");
+    const piTools = offeredTools.filter(tool => isPiDefensiveWorkerTool(tool.name) || (hasWorkspaceRead && tool.name === "bash"));
     const invalidIds = defensiveReview && (toolUseBlocks.some(block => !block.id)
       || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length);
     if (!defensiveReview || invalidIds || piBlocks.length === 0) {
@@ -242,7 +247,7 @@ export function createTurnTools(host: TurnToolsHost) {
       return `Pi rejected the ${workerToolLabel(block.name)} arguments.`;
     };
     const executePendingBlock = (block: (typeof toolUseBlocks)[number]) => {
-      if (scopedCatalog || isPiDefensiveWorkerTool(block.name)) return executeBlock(block, true, rejected(block));
+      if (scheduledBlocks.has(block)) return executeBlock(block, true, rejected(block));
       return executeBlock(block, true);
     };
     let next = 0;
@@ -251,8 +256,10 @@ export function createTurnTools(host: TurnToolsHost) {
       tools: piTools,
       blocks: piBlocks,
       parameters: workerToolParameters,
-      rejection: (block: (typeof toolUseBlocks)[number]) => !executionSignal.aborted
-        && acceptsWorkerInput(block) ? undefined : rejected(block),
+      rejection: (block: (typeof toolUseBlocks)[number], definition: NativeToolDef) => {
+        const valid = block.name === "bash" ? validPiWorkspaceRead(block, definition) : acceptsWorkerInput(block);
+        return !executionSignal.aborted && valid ? undefined : rejected(block);
+      },
       async dispatch(block: (typeof toolUseBlocks)[number]) {
         if (failure) return { success: false };
         try {

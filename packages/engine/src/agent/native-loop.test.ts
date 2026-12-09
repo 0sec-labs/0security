@@ -1688,6 +1688,37 @@ it.each(["scoped catalog", "broader catalog", "mixed round", "duplicate in mixed
   }
 });
 
+it("schedules literal defensive workspace reads and preserves the offered command list", async () => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-workspace-read-")));
+  const command = "cat -- retention.ts";
+  writeFileSync(join(folder, "retention.ts"), "export const retentionDays = 14;\n");
+  const runtime = createMockRuntime([
+    { content: [
+      { type: "tool_use", id: "unlisted", name: "bash", input: { command: "pwd" } },
+      { type: "tool_use", id: "invalid", name: "bash", input: { command, timeout: "10" } },
+      { type: "tool_use", id: "read", name: "bash", input: { command } },
+    ], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "text", text: "Verified the retention setting." }], stopReason: "end_turn", durationMs: 1 },
+  ]);
+  try {
+    const bash = systemToolDefinitions.bash!;
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Check the configured retention.", target: folder,
+        workspaceRoot: folder, scanId: "pi-workspace-read", maxTurns: 2,
+        tools: [{ ...bash, parameters: { ...bash.parameters, command: { type: "string", enum: [command] } } }] },
+      runtime, db: null,
+    });
+    expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
+      expect.objectContaining({ tool_use_id: "unlisted", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "invalid", is_error: true, content: expect.stringContaining("Pi rejected") }),
+      expect.objectContaining({ tool_use_id: "read", is_error: false, content: expect.stringContaining("retentionDays = 14") }),
+    ]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it("schedules defensive skill lookup through the Pi worker loop", async () => {
   const { skillsToolDefinitions } = await import("./tools/skills.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");

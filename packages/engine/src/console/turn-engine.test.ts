@@ -1612,7 +1612,7 @@ describe("createConsoleSession — context compaction", () => {
 
 describe("operator-approved workspace configuration", () => {
   it("keeps nonliteral shell forms outside the Pi workspace-read route", async () => {
-    const { isPiWorkspaceRead } = await import("./turn-engine/pi-review-history.js");
+    const { isPiWorkspaceRead } = await import("../agent/tools/workspace-read.js");
     for (const command of ["cat ../retention.ts", "cat /workspace/retention.ts", "cat .env",
       "cat *.ts", "cat retention.ts | head", "cat retention.ts > output", "pwd && pwd",
       "head -n 1 ../retention.ts", "head -c -8 retention.ts", "tail -c +10 retention.ts",
