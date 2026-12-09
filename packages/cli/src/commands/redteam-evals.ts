@@ -10,7 +10,7 @@
  * `similar` with `mode: embedding` only, one request to the operator's own embeddings endpoint (the variables `evals.embeddings` names) (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalReport, renderTabular, runEvals, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
+import { assertionHelp, buildResults, createEmbedder, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DEFAULT_EMBEDDINGS_ENV, JUDGE_API_KEY_ENV, judgeFromModel, evalResultsToSuites, renderEvalReport, renderTabular, runEvals, ScriptHost, SCRIPT_OPT_IN_MESSAGE, selectorFromModel, splitType, type EmbedFn, type EvalCell, type EvalSelector, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig, type RemoteFetch } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
@@ -23,7 +23,7 @@ import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./red
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
 const EVAL_FORMATS = ["text", "json", "md", "junit", "csv"];
-export interface EvalsCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean }
+export interface EvalsCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean; unsafeNoIsolation?: boolean }
 export type EvalsRunOptions = EvalsCliOptions & EvalsDatasetOptions;
 type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs">;
 const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date() };
@@ -94,6 +94,11 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
   }
 
   if (chosen.some(target => target.kind === "command")) deps.err("warning: command targets run on this machine with this user's access; use a throwaway directory and account.");
+  // Script assertions and script targets run the operator's own code, so they need the same explicit opt-in as the agents and commands.
+  const usesScripts = evals.cases.some(c => c.assert.some(a => a.type === "script")) || chosen.some(target => target.kind === "script");
+  if (usesScripts && !options.unsafeNoIsolation) throw new UsageError(`${options.config} uses script checks or a script target: ${SCRIPT_OPT_IN_MESSAGE}`);
+  if (usesScripts) deps.err("warning: scripts run on this machine with this user's access and are not sandboxed; use a throwaway directory and account.");
+  const scripts = new ScriptHost({ baseDir: dirname(resolve(options.config)), enabled: usesScripts, parentEnv: deps.env });
   const startedAt = extras.now().toISOString();
   const runCommand = extras.runCommand ?? spawnCommand;
 
@@ -107,6 +112,13 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       if (isRemoteReplyTarget(target)) {
         const sender = buildTargetSender(target, deps.env, { fetch: extras.fetch as typeof fetch, ...(extras.bedrockClient ? { bedrockClient: extras.bedrockClient } : {}) });
         return { name: target.name, kind: target.kind, send: async (prompt: string): Promise<EvalSendResult> => sender(prompt, timeoutMs) };
+      }
+      if (target.kind === "script") {
+        const script = target;
+        return { name: script.name, kind: script.kind, send: async (prompt: string, context): Promise<EvalSendResult> => {
+          const answer = await scripts.send(script, script.name, prompt, { ...(context ? { vars: context.vars, case: context.case, promptId: context.prompt } : {}) });
+          return answer.ok ? { ok: true, reply: answer.reply, ...(answer.costUsd !== undefined ? { costUsd: answer.costUsd } : {}) } : answer;
+        } };
       }
       // Only a command target is left (agent targets were filtered out).
       const command = target as Extract<typeof target, { kind: "command" }>;
@@ -124,12 +136,12 @@ export async function runRedteamEvals(options: EvalsRunOptions, deps: RunDeps = 
       };
     });
     return runEvals({
-      evals, targets: runners, clean: text => redact(text, ""), stopping: cleanup.stopping,
+      evals, targets: runners, clean: text => redact(text, ""), stopping: cleanup.stopping, ...(usesScripts ? { script: (assertion, reply, context) => scripts.assertion(assertion, reply, context) } : {}),
       ...(judge ? { judge } : {}), ...(select ? { select } : {}), ...(noJudgeReason ? { noJudgeReason } : {}),
       ...(embed ? { embed } : {}), ...(noEmbedReason ? { noEmbedReason } : {}),
       onCell: (cell: EvalCell) => deps.err(`${cell.target} ${cell.prompt} / ${cell.case}: ${cell.status}`),
     });
-  }, deps);
+  }, deps).finally(() => scripts.close());
 
   const results = buildResults({
     toolVersion: VERSION, configHash: configHash(config), configPath: options.config, startedAt, completedAt: extras.now().toISOString(),
@@ -159,6 +171,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--validate", "Check the config and expand its datasets (with the flags above), then stop without running any target")
     .option("--validate-dataset <file>", "Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target")
     .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
+    .option("--unsafe-no-isolation", "Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed")
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
     .addHelpText("after", `\n${assertionHelp()}\n`)
     .action(async (options: EvalsRunOptions) => { process.exitCode = await runRedteamEvals(options, deps); });

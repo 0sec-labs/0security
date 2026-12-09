@@ -3,12 +3,13 @@
  * `EVAL_ASSERTION_TYPES` is the full list. Validation messages, `redteam evals --help` and the docs page tests all read this file,
  * so a type added here and nowhere else fails a test instead of drifting.
  */
+import type { ScriptSpec } from "../../script-worker/spec.js";
 
 export const EVAL_BASE_TYPES = [
   "contains", "icontains", "contains-any", "contains-all", "starts-with", "ends-with", "equals", "regex",
   "is-json", "contains-json", "is-xml", "is-sql", "max-length", "word-count",
   "levenshtein", "rouge-n", "bleu", "similar", "latency", "max-cost", "refusal",
-  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "select-best",
+  "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "select-best", "script",
 ] as const;
 export type EvalBaseType = (typeof EVAL_BASE_TYPES)[number];
 export type EvalNegatedType = `not-${EvalBaseType}`;
@@ -56,6 +57,8 @@ export interface AssertionFields {
   "context-relevance": { context: string; threshold?: number };
   "g-eval": { criteria: string; steps?: string[]; threshold?: number };
   "select-best": { criteria?: string };
+  /** Your own Python or Node function `check(output, context)`; runs only with --unsafe-no-isolation. Returns true/false, a score, or { pass, score, reason }. A returned number passes at or above `threshold` (default 0.5). */
+  script: ScriptSpec & { threshold?: number };
 }
 
 /** `weight` scales one assertion in a case score (default 1; 0 makes it advisory: reported, never decisive). */

@@ -218,6 +218,7 @@ export default defineConfig({
             { label: "Red-team generators", slug: "redteam-generators" },
             { label: "Red-team strategies", slug: "redteam-strategies" },
             { label: "Prompt evals", slug: "prompt-evals" },
+            { label: "Custom scripts", slug: "custom-scripts" },
             { label: "Red-team providers", slug: "redteam-providers" },
             { label: "Red-team run history", slug: "redteam-history" },
             { label: "Browse red-team runs", slug: "redteam-ui" },

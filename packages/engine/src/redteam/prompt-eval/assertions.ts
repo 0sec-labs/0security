@@ -36,6 +36,10 @@ export interface AssertionContext {
   embed?: EmbedFn;
   /** Why there is no embedder, shown as the reason an embedding comparison is inconclusive. */
   noEmbedReason?: string;
+  /** Runs `script` assertions; absent when scripts are not enabled, and the assertion is then inconclusive. */
+  script?: (assertion: Extract<EvalAssertion, { type: "script" }>, reply: string, context: { prompt: string; vars: Record<string, string>; target: string; case: string }) => Promise<AssertionResult>;
+  caseId?: string;
+  targetName?: string;
   /** Why there is no judge, shown as the reason a rubric check is inconclusive. */
   noJudgeReason?: string;
 }
@@ -84,6 +88,11 @@ async function evaluateOriginal(assertion: EvalAssertion, reply: string, context
     case "max-cost": {
       if (context.costUsd === undefined || !Number.isFinite(context.costUsd)) return result("max-cost", "inconclusive", "the target reported no cost, so the limit could not be checked");
       return result("max-cost", context.costUsd <= assertion.value ? "pass" : "fail", `cost $${context.costUsd}, limit $${assertion.value}`);
+    }
+    case "script": {
+      if (!context.script) return result("script", "inconclusive", "scripts are not enabled for this run (pass --unsafe-no-isolation)");
+      try { return await context.script(assertion as Extract<EvalAssertion, { type: "script" }>, reply, { prompt: context.prompt, vars: { ...(context.vars ?? {}) }, target: context.targetName ?? "", case: context.caseId ?? "" }); }
+      catch (error) { return result("script", "inconclusive", `the script check failed: ${oneLine(error instanceof Error ? error.message : String(error), 160)}`); }
     }
     case "select-best":
       return result(assertion.type, "inconclusive", "decided across all the replies of the case once they are in");

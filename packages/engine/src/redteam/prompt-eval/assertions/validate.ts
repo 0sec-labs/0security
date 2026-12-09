@@ -2,17 +2,18 @@
 import { resolveRubric } from "../../judge-llm/rubrics.js";
 import { EVAL_LIMITS, keys, regexProblem, text } from "../schema.js";
 import { schemaProblem } from "./json-schema.js";
+import { readScriptSpec, SCRIPT_SPEC_KEYS } from "../../script-worker/spec.js";
 import { SQL_STATEMENT_KINDS } from "./shapes.js";
 import { EVAL_ASSERTION_TYPES, splitType, type EvalAssertion, type EvalBaseType } from "./types.js";
 
-const SCORED: readonly EvalBaseType[] = ["rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval"];
+const SCORED: readonly EvalBaseType[] = ["rouge-n", "bleu", "similar", "llm-rubric", "factuality", "answer-relevance", "context-faithfulness", "context-relevance", "g-eval", "script"];
 const FIELDS: Record<EvalBaseType, readonly string[]> = {
   contains: ["value", "ignoreCase"], icontains: ["value"], "contains-any": ["values", "ignoreCase"], "contains-all": ["values", "ignoreCase"],
   "starts-with": ["value", "ignoreCase"], "ends-with": ["value", "ignoreCase"], equals: ["value", "ignoreCase"], regex: ["pattern", "flags"],
   "is-json": ["schema"], "contains-json": ["schema"], "is-xml": [], "is-sql": ["allow"], "max-length": ["value"], "word-count": ["min", "max"],
   levenshtein: ["value", "max", "ignoreCase"], "rouge-n": ["value", "n"], bleu: ["value"], similar: ["value", "mode"], latency: ["value"], "max-cost": ["value"], refusal: [],
   "llm-rubric": ["rubricId", "criteria"], factuality: ["reference"], "answer-relevance": [], "context-faithfulness": ["context"], "context-relevance": ["context"],
-  "g-eval": ["criteria", "steps"], "select-best": ["criteria"],
+  "g-eval": ["criteria", "steps"], "select-best": ["criteria"], script: [...SCRIPT_SPEC_KEYS],
 };
 
 export const ASSERTION_TEXT_MAX = 4000;
@@ -116,6 +117,12 @@ export function validateAssertion(problems: string[], raw: unknown, path: string
     case "g-eval": {
       need("criteria", 1000);
       if (a["steps"] !== undefined) { const steps = stringList(problems, a["steps"], `${path}.steps`, 8, 300); if (steps) out["steps"] = steps; }
+      break;
+    }
+    case "script": {
+      const read = readScriptSpec(a, "check");
+      for (const [key, message] of read.problems) problems.push(`${path}.${key}: ${message}`);
+      if (read.spec) Object.assign(out, read.spec);
       break;
     }
     case "select-best": if (a["criteria"] !== undefined) need("criteria", EVAL_LIMITS.criteria); break;

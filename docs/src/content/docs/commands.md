@@ -1849,6 +1849,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `--validate` | — | Check the config and expand its datasets (with the flags above), then stop without running any target |
 | `--validate-dataset <file>` | — | Check one dataset file (path relative to the config's folder, or an opted-in https:// or hf:// source) and print its row count; runs no target |
 | `--no-history` | — | Do not save this run to .redteam/runs/ next to the config |
+| `--unsafe-no-isolation` | — | Required for script assertions and script targets: they run your own Python or Node code on this machine, not sandboxed |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
 
 #### redteam generate

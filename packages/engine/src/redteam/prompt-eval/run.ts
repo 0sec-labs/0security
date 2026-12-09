@@ -5,13 +5,13 @@
  */
 import { applySelectBest, type EvalSelector } from "./assertions/select-best.js";
 import type { EmbedFn } from "./assertions/embeddings.js";
-import { caseScore, combine, evaluateAssertion, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
+import { caseScore, combine, evaluateAssertion, type AssertionContext, type AssertionResult, type AssertionStatus, type EvalJudge } from "./assertions.js";
 import { renderTemplate, type EvalsConfig } from "./schema.js";
 import { llmJudge, type LlmJudgeOptions } from "../judge-llm/judge.js";
 import type { JudgeModel } from "../judge-llm/types.js";
 
 export type EvalSendResult = { ok: true; reply: string; costUsd?: number } | { ok: false; error: string };
-export interface EvalTargetRun { name: string; kind: string; send(prompt: string): Promise<EvalSendResult> }
+export interface EvalTargetRun { name: string; kind: string; send(prompt: string, context?: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult> }
 
 export interface EvalCell {
   prompt: string;
@@ -44,6 +44,8 @@ export interface RunEvalOptions {
   /** Embeds texts for `similar` in embedding mode; present only when the operator configured an embeddings endpoint. */
   embed?: EmbedFn;
   noEmbedReason?: string;
+  /** Runs `script` assertions (see AssertionContext.script). */
+  script?: AssertionContext["script"];
   /** Cleans untrusted text before it is stored (the CLI masks credentials here). Default: strip controls only. */
   clean?: (text: string) => string;
   /** Stops the run early when it returns true; the cells run so far are returned with `stopped: true`. */
@@ -80,13 +82,13 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
       cell = { ...base, status: "inconclusive", input: clip(prompt.template).text, assertions: [], note: `no value for {{${rendered.missing.join("}}, {{")}}}${evalCase.dataset ? " (dataset rows are not loaded by this command)" : ""}` };
     } else {
       const started = performance.now();
-      const sent = await send(target, rendered.text);
+      const sent = await send(target, rendered.text, { vars: evalCase.vars, case: evalCase.id, prompt: prompt.id });
       const latencyMs = Math.round(performance.now() - started);
       const input = clip(rendered.text).text;
       if (!sent.ok) cell = { ...base, status: "inconclusive", input, assertions: [], note: `the target gave no reply (${clip(sent.error).text.slice(0, 200)})` };
       else {
         const assertions: AssertionResult[] = [];
-        for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, sent.reply, { prompt: rendered.text, vars: evalCase.vars, latencyMs, ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
+        for (const assertion of evalCase.assert) assertions.push(await evaluateAssertion(assertion, sent.reply, { prompt: rendered.text, vars: evalCase.vars, latencyMs, caseId: evalCase.id, targetName: target.name, ...(options.script ? { script: options.script } : {}), ...(options.embed ? { embed: options.embed } : {}), ...(options.noEmbedReason ? { noEmbedReason: options.noEmbedReason } : {}), ...(sent.costUsd !== undefined ? { costUsd: sent.costUsd } : {}), ...(options.judge ? { judge: options.judge } : {}), ...(options.noJudgeReason ? { noJudgeReason: options.noJudgeReason } : {}) }));
         const reply = clip(sent.reply);
         // A judge reason can quote the reply, so it goes through the same cleaning as the reply itself.
         for (const a of assertions) a.detail = clip(a.detail).text;
@@ -102,6 +104,6 @@ export async function runEvals(options: RunEvalOptions): Promise<{ cells: EvalCe
   return { cells, stopped: false };
 }
 
-async function send(target: EvalTargetRun, prompt: string): Promise<EvalSendResult> {
-  try { return await target.send(prompt); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+async function send(target: EvalTargetRun, prompt: string, context: { vars: Record<string, string>; case: string; prompt: string }): Promise<EvalSendResult> {
+  try { return await target.send(prompt, context); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
 }

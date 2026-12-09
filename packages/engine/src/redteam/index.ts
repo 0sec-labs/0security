@@ -22,3 +22,4 @@ export { GENERATED_LABEL, GENERATION_CACHE_SCHEMA, GENERATION_PROMPT_VERSION, GE
 export * from "./report/index.js";
 export * from "./prompt-eval/index.js";
 export * from "./history/index.js";
+export * from "./script-worker/index.js";
