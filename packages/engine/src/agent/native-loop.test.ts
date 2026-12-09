@@ -1757,6 +1757,7 @@ it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rou
     { type: "tool_use", id: "callers", name: "callers_of", input: { symbol: "getRetention" } },
     { type: "tool_use", id: "routes", name: "routes", input: { path_contains: "/retention" } },
     { type: "tool_use", id: "callees", name: "callees_of", input: { symbol: "configuredRetention" } },
+    { type: "tool_use", id: "trace", name: "trace_to_sink", input: { from: "configuredRetention" } },
   ] as const;
   const runtime = createMockRuntime([
     ...(separateRounds ? calls.map(call => [call]) : [[...calls]]).map(content => ({
@@ -1768,7 +1769,8 @@ it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rou
   try {
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the fixture.", target: folder, workspaceRoot: folder,
-        scanId: "pi-native-round", maxTurns: 4, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!, codeIndexToolDefinitions.callees_of!] },
+        scanId: "pi-native-round", maxTurns: 5, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!,
+          codeIndexToolDefinitions.callees_of!, codeIndexToolDefinitions.trace_to_sink!] },
       runtime, db: null, signal: controller.signal,
       onToolUpdate: (_turn, calls, results) => {
         if (cancelledBeforeDispatch && calls.length === 1 && results.length === 0) controller.abort();
@@ -1785,8 +1787,10 @@ it.each(["single round", "cancelled", "cancelled before dispatch", "multiple rou
         content: expect.stringContaining(cancelled ? "cancelled" : "/retention") }),
       expect.objectContaining({ tool_use_id: "callees", is_error: cancelled,
         content: expect.stringContaining(cancelled ? "cancelled" : "getRetention") }),
+      expect.objectContaining({ tool_use_id: "trace", is_error: cancelled,
+        content: expect.stringContaining(cancelled ? "cancelled" : "configuredRetention") }),
     ]);
-    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : separateRounds ? 45 : 25, outputTokens: cancelled ? 5 : separateRounds ? 17 : 7 });
+    expect(state.totalUsage).toMatchObject({ inputTokens: cancelled ? 10 : separateRounds ? 55 : 25, outputTokens: cancelled ? 5 : separateRounds ? 22 : 7 });
   } finally {
     hostLoop.mockRestore();
     singleTool.mockRestore();

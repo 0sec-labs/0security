@@ -3818,7 +3818,7 @@ it.each(["tool result", "editor refresh"])("stops a scoped Pi turn when the skil
   } finally { await session.cleanup(); }
 });
 
-it("refreshes a policy-limited skill pack within the same Pi turn", async () => {
+it.each(["callers_of", "trace_to_sink"])("refreshes a policy-limited skill pack for %s within the same Pi turn", async lookup => {
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-skill-pack-")));
   writeFileSync(join(directory, "retention.ts"), [
@@ -3827,7 +3827,7 @@ it("refreshes a policy-limited skill pack within the same Pi turn", async () => 
   ].join("\n"));
   const runtime = new ScriptedRuntime([
     { content: [{ type: "tool_use", id: "load", name: "load_skill", input: { skill_id: "code-index" } }], stopReason: "tool_use", durationMs: 1 },
-    { content: [{ type: "tool_use", id: "lookup", name: "callers_of", input: { symbol: "getRetention" } }], stopReason: "tool_use", durationMs: 1 },
+    { content: [{ type: "tool_use", id: "lookup", name: lookup, input: lookup === "callers_of" ? { symbol: "getRetention" } : { from: "configuredRetention" } }], stopReason: "tool_use", durationMs: 1 },
     endTurn("Reviewed the retention setting."),
   ]);
   const scheduler = vi.spyOn(await import("./turn-engine/pi-review-history.js"), "runPiReviewLoop");
@@ -3835,14 +3835,14 @@ it("refreshes a policy-limited skill pack within the same Pi turn", async () => 
     refineObjective: false, skillDiscoveryOptions: { homeDir: null, allowedSkillIds: ["code-index"] } });
   try {
     const outcome = await withWorkflowAuditExecutionPolicy({
-      instructions: "Inspect callers of the retention setting.", allowedAgentTools: ["load_skill", "callers_of"],
+      instructions: "Inspect callers of the retention setting.", allowedAgentTools: ["load_skill", lookup],
     }, () => session.send("Load the index skill and inspect callers of getRetention."));
     expect(outcome.stopReason).toBe("end_turn");
     expect(scheduler).toHaveBeenCalledOnce();
     expect(runtime.calls[0]?.tools.map(tool => tool.name)).toEqual(["load_skill"]);
-    expect(runtime.calls[1]?.tools.map(tool => tool.name).sort()).toEqual(["callers_of", "load_skill"]);
+    expect(runtime.calls[1]?.tools.map(tool => tool.name).sort()).toEqual([lookup, "load_skill"].sort());
     expect(outcome.toolCalls[0]?.result.output).toMatchObject({
-      tools_available_next_turn: ["callers_of"], unavailable: expect.arrayContaining(["routes", "trace_to_sink"]),
+      tools_available_next_turn: [lookup], unavailable: expect.arrayContaining(["routes", lookup === "callers_of" ? "trace_to_sink" : "callers_of"]),
     });
     expect(outcome.toolCalls[1]?.result.success).toBe(true);
     expect(JSON.stringify(outcome.toolCalls[1]?.result.output)).toContain("configuredRetention");

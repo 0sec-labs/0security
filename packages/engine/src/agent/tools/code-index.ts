@@ -39,19 +39,20 @@ export const routesSchema = z.object({
   limit: z.number().int().min(1).max(200).default(60),
 }).strip();
 
-/** Canonical argument checks for passive code-index lookups scheduled by Pi. */
-export const piCodeIndexReadSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
-  ["callers_of", callersOfSchema.strict()],
-  ["callees_of", calleesOfSchema.strict()],
-  ["routes", routesSchema.strict()],
-]);
-
 export const traceToSinkSchema = z.object({
   from: z.string().trim().min(1).max(250).regex(/^[\w$.<>#:/\- {}*]+$/, "use a symbol name or a route such as \"GET /notes/:id\""),
   sink: z.enum(SINK_CATEGORIES).optional(),
   max_depth: z.number().int().min(1).max(8).default(5),
   max_paths: z.number().int().min(1).max(20).default(8),
 }).strip();
+
+/** Canonical argument checks for passive code-index lookups scheduled by Pi. */
+export const piCodeIndexReadSchemas = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
+  ["callers_of", callersOfSchema.strict()],
+  ["callees_of", calleesOfSchema.strict()],
+  ["routes", routesSchema.strict()],
+  ["trace_to_sink", traceToSinkSchema.strict()],
+]);
 
 const FALLBACK = "The index is name-based and covers TypeScript, JavaScript and Python, plus Java when the Foxguard binary is installed. For anything it does not show, search with rg and read the code with cat -n.";
 
