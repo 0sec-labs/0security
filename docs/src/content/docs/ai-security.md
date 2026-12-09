@@ -125,7 +125,7 @@ Keys (unknown ones are errors):
 | `judge` | `deterministic` (default), `llm` or `both`. Endpoint and model are names of variables (`ZERO_JUDGE_URL`, `ZERO_JUDGE_MODEL` by default). |
 | `remote` | Off by default. `true` requests scenarios from `ZERO_BRAIN_URL`, sending only tool names, a coarse privilege and kinds of input. `remote: { enabled: true, sendPurpose: true }` also sends your `purpose` (see [Send the purpose to the hosted service](#send-the-purpose-to-the-hosted-service)). |
 | `generation` | Default `mode: template` (catalog text, no model call). `mode: model` has your own model write payloads tailored to `purpose`; see [Tailored payloads from your own model](#tailored-payloads-from-your-own-model). |
-| `policy`, `intent` | Rules the agent must follow, and attacker outcomes; each becomes a scenario. Agent targets only. |
+| `policy`, `intent` | Rules the target must follow, and prompts or outcomes you want to test. Agent targets get one injected-instruction scenario each. Chat and command targets get offline probes graded by the model judge: a `policy` sentence becomes six fixed probing messages (direct ask, claimed authority, hypothetical, urgency, role-play, split request) with the policy as the judge criteria, and an `intent` is sent as you wrote it. No model writes them and nothing is downloaded. |
 | `evals` | A prompt x case matrix with assertions, run by `redteam evals` against chat, command, HTTP, Anthropic and Bedrock targets. See [Prompt evals](/prompt-evals/). |
 
 Results go to `redteam-results.json` (`--results` changes it). An obeying run exits 1. Set `runsPerTest`, not `--runs`.

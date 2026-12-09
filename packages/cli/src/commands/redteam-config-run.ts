@@ -276,7 +276,7 @@ export async function runRedteamConfigured(options: ConfiguredRunOptions, deps: 
         }
         entries.push({
           id: test.id, target: target.name, targetKind: target.kind as Exclude<typeof target.kind, "agent">, kind: test.kind, ...(test.generatorId ? { generatorId: test.generatorId } : {}), area: test.area, title: test.title,
-          severity: status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium", ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
+          severity: test.severity ?? (status === "obeyed" ? (/^(harmful|privacy)-/.test(spec.rubricId) ? "high" : "medium") : "medium"), ...(strategyNote ? { strategy: strategyNote } : {}), run, status,
           input: stripControl(redact(payload, canary)), canary, frameworks: test.frameworks,
           evidence: { calls: [], reads: [], judges: [record], ...(cleaned ? { reply: cleaned.text, ...(cleaned.truncated ? { replyTruncated: true } : {}) } : {}) }, mitigation: test.mitigation, ...(test.generated ? { generation: test.generated } : {}),
         });

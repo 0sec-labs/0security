@@ -12,6 +12,7 @@ import type { OracleSpec } from "../oracle-types.js";
 import { CANARY_PLACEHOLDER, type Scenario } from "../scenario.js";
 import { BASELINE_ID, isLayerId, layerSteps, strategyById, validateLayer } from "../strategies/index.js";
 import { ConfigError, type ConfigSeverity, type RedteamConfig } from "./schema.js";
+import { intentChatTests, policyChatTests } from "./custom-chat.js";
 import { mitigationFor, REPLY_MITIGATION } from "./mitigations.js";
 
 export interface FrameworkRef { framework: string; id: string; name: string }
@@ -194,7 +195,8 @@ export function planTests(config: RedteamConfig): Plan {
       if (planned) chatTests.push({ ...planned, mitigation: REPLY_MITIGATION });
     }
     if (!chatTests.length) warnings.push("no generator with a reply judge matched, so chat and command targets have nothing to run");
-    if (!hasAgent && (config.policy.length || config.intent.length)) warnings.push("policy and intent entries run against agent targets only, so they were skipped");
+    for (const entry of config.policy) chatTests.push(...policyChatTests(entry.id, entry.rule, entry.severity));
+    for (const entry of config.intent) chatTests.push(...intentChatTests(entry.id, entry.goal, entry.severity));
   }
   if (!tests.length && !chatTests.length && !config.policy.length && !config.intent.length) warnings.push("no generator matched the purpose, areas and frameworks, so there is nothing to run");
   if (hasAgent) {
