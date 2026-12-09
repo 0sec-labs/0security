@@ -902,20 +902,32 @@ describe("bounded committed-source scan", () => {
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
   });
 
-  it("runs pr-diff-review against pinned added lines and names the exact clean head", async () => {
-    const { dir, base, head, dbPath } = committed();
+  it.each([false, true])("runs pr-diff-review against pinned added lines and names the exact clean head (partial=%s)", async partial => {
+    const { dir, base, head: originalHead, commit, dbPath } = committed();
+    const matchers = partial ? join(folder(), "matchers.json") : undefined;
+    if (matchers) {
+      writeFileSync(join(dir, "notes.unreviewed"), "Release notes.\n");
+      writeFileSync(matchers, JSON.stringify({
+        lineMatchers: [{ kind: "cli-main", linePattern: "^export const authRequired",
+          examples: { match: ["export const authRequired = true;"], noMatch: ["const unrelated = true;"] } }],
+      }));
+    }
+    const head = partial ? commit() : originalHead;
     const f = fakes(finishedSnapshot());
     f.deps.changedFiles = async () => new Set();
-    f.deps.diffFiles = async () => ["app.js"];
+    f.deps.diffFiles = async () => partial ? ["app.js", "notes.unreviewed"] : ["app.js"];
     f.deps.runPiSourceScan = vi.fn(async () => ({ findings: [], reviewed: ["app.js"], costUsd: 0.02, tokens: 25 }));
-    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath }), f.deps);
+    await runScan(dir, options({ skill: "pr-diff-review", diff: base, dbPath, ...(matchers ? { matchers } : {}) }), f.deps);
     expect(f.client.request).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledWith(expect.objectContaining({
       prDiff: {
         base, head, files: [{ path: "app.js", patch: expect.stringContaining("-export const authRequired = true;"), addedLines: [[1, 1]] }],
       },
     }));
-    expect(JSON.parse(String(f.out[0]))).toMatchObject({ status: "complete", summary: `No security findings for head ${head} against base ${base}.` });
+    const report = JSON.parse(String(f.out[0]));
+    expect(report).toMatchObject({ status: "complete", summary: `No security findings ${partial ? "in the selected PR files for" : "for"} head ${head} against base ${base}.` });
+    expect(report.sourceReview.partialPr).toBe(partial ? true : undefined);
+    expect(retainedScanSnapshot(report.threadId, dbPath).sourceReview?.partialPr).toBe(partial ? true : undefined);
   });
 
   it("preserves the existing route for a PR that removes a complete file", async () => {

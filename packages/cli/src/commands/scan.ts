@@ -1083,6 +1083,7 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ? shallowReviewWarning(reviewDepth(resolved.folder, results.map(result => result.toolCalls).join("\n"), scope))
       : undefined;
     const fileCoverage = lead.stored.sourceReview ? lead.stored.fileCoverage : fileCoverageOf(results, coverageRounds(options));
+    if (lead.stored.sourceReview?.partialPr) deps.err("This PR review covers only the selected changed files.");
     const children = summarizeChildren(results.map(result => result.children));
     const outcome: ScanOutcome = {
       target: resolved.reportTarget, roots: resolved.roots, threadId: results[0]!.threadId, startedAt, completedAt: deps.now().toISOString(), budgetUsd: budget,
