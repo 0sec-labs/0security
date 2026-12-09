@@ -9,18 +9,19 @@
  * one judge request to the endpoint the config's judge names (the `redteam-evals` entry in scripts/egress-inventory.json).
  */
 import { resolve, dirname } from "node:path";
-import { buildResults, createOpenAiCompatibleJudge, configHash, DatasetError, expandDatasets, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
+import { buildResults, createOpenAiCompatibleJudge, nodeHistoryFs, configHash, DatasetError, expandDatasets, JUDGE_API_KEY_ENV, judgeFromModel, renderEvalReport, runEvals, type EvalCell, type EvalFormat, type EvalSendResult, type EvalTargetRun, type RedteamConfig } from "@0/engine";
 import { VERSION } from "@0/engine/shared";
 import type { Command } from "commander";
 import { UsageError } from "./output.js";
 import { defaultRunDeps, redact, withRunCleanup, type RunDeps } from "./redteam-run.js";
 import { loadConfig, type ConfiguredExtras } from "./redteam-config-run.js";
+import { recordRun } from "./redteam-history.js";
 import { buildTargetSender, isRemoteReplyTarget } from "./redteam-targets.js";
 import { commandReply, resolveChatEndpoint, sendChat, spawnCommand } from "./redteam-chat-target.js";
 
 export const DEFAULT_EVAL_RESULTS_FILE = "redteam-eval-results.json";
-export interface EvalsCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number }
-type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel">;
+export interface EvalsCliOptions { config: string; target?: string; format?: string; output?: string; results?: string; minPass?: number; noHistory?: boolean; history?: boolean }
+type EvalExtras = Pick<ConfiguredExtras, "fetch" | "now" | "runCommand" | "bedrockClient" | "createJudgeModel" | "historyFs">;
 const extrasDefault: EvalExtras = { fetch: (url, init) => fetch(url, init), now: () => new Date() };
 // eslint-disable-next-line no-control-regex
 const stripControl = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "");
@@ -110,6 +111,7 @@ export async function runRedteamEvals(options: EvalsCliOptions, deps: RunDeps = 
   const resultsPath = resolve(options.results ?? DEFAULT_EVAL_RESULTS_FILE);
   try { deps.writeOutput(resultsPath, `${JSON.stringify(results, null, 2)}\n`); } catch (error) { throw new UsageError(`Cannot write results ${resultsPath}: ${error instanceof Error ? error.message : String(error)}`); }
   deps.err(`Wrote ${resultsPath}`);
+  if (!options.noHistory && options.history !== false) { const id = recordRun({ kind: "eval", results, config: options.config, configHash: configHash(config) }, { err: deps.err, fs: extras.historyFs ?? nodeHistoryFs }); if (id) deps.err(`Saved as run ${id}. See: 0security redteam history list --config ${options.config}`); }
   const body = renderEvalReport(results, format as EvalFormat);
   if (options.output) { deps.writeOutput(resolve(options.output), body); deps.err(`Wrote ${resolve(options.output)}`); } else deps.out(body);
   return results.exitCode;
@@ -123,6 +125,7 @@ export function registerRedteamEvalsCommand(redteam: Command, deps: RunDeps = de
     .option("--format <format>", "text, json or md", "text")
     .option("-o, --output <file>", "Write the report (in --format) to this file instead of stdout")
     .option("--results <file>", `Where to write the machine-readable results (default ${DEFAULT_EVAL_RESULTS_FILE})`)
+    .option("--no-history", "Do not save this run to .redteam/runs/ next to the config")
     .option("--min-pass <fraction>", "Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1)", (value: string) => Number(value))
     .action(async (options: EvalsCliOptions) => { process.exitCode = await runRedteamEvals(options, deps); });
 }

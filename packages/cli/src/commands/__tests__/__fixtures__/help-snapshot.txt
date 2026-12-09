@@ -2048,6 +2048,7 @@ Options:
   -o, --output <file>    Write the report (in --format) to this file instead of stdout
   --results <file>       Where to write the machine-readable results (default
                          redteam-eval-results.json)
+  --no-history           Do not save this run to .redteam/runs/ next to the config
   --min-pass <fraction>  Share of cells that must pass, 0 to 1 (default: the config's
                          evals.thresholds.minPass, else 1)
   -h, --help             display help for command

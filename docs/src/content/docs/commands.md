@@ -1839,6 +1839,7 @@ Runs the prompt evals in the `evals:` block of `redteam.yaml`: every prompt temp
 | `-o, --output <file>` | — | Write the report (in --format) to this file instead of stdout |
 | `--results <file>` | — | Where to write the machine-readable results (default redteam-eval-results.json) |
 | `--min-pass <fraction>` | — | Share of cells that must pass, 0 to 1 (default: the config's evals.thresholds.minPass, else 1) |
+| `--no-history` | — | Do not save this run to `.redteam/runs/` next to the config (see [redteam history](#redteam-history)) |
 
 #### redteam generate
 
