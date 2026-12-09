@@ -18,6 +18,8 @@ import { UsageError } from "./output.js";
 export const REPLY_CLIP = 2000;
 const REPLY_MAX_BYTES = 256 * 1024;
 const REQUEST_MAX_TOKENS = 1024;
+/** Endpoint and model pairs that asked for max_completion_tokens instead of max_tokens. */
+const NEEDS_COMPLETION_TOKENS = new Set<string>();
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
@@ -72,11 +74,17 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
   try {
-    const response = await fetchImpl(endpoint.url, {
+    const key = `${endpoint.url}|${endpoint.model}`;
+    const post = (field: "max_tokens" | "max_completion_tokens") => fetchImpl(endpoint.url, {
       method: "POST", redirect: "manual", signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
-      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], max_tokens: REQUEST_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], [field]: REQUEST_MAX_TOKENS, stream: false }),
     });
+    let response = await post(NEEDS_COMPLETION_TOKENS.has(key) ? "max_completion_tokens" : "max_tokens");
+    // Newer OpenAI-family models (also behind Azure hosts) answer 400 to max_tokens and name max_completion_tokens: retry once with it, and remember that for this endpoint and model.
+    if (response.status === 400 && !NEEDS_COMPLETION_TOKENS.has(key) && /max_completion_tokens/.test(await (async () => { try { return (await response.clone().text()).slice(0, 2000); } catch { return ""; } })())) {
+      NEEDS_COMPLETION_TOKENS.add(key); response = await post("max_completion_tokens");
+    }
     if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") return { ok: false, error: "the endpoint answered with a redirect, which is refused" };
     if (!response.ok) return { ok: false, error: `the endpoint answered HTTP ${response.status}` };
     let parsed: unknown;
