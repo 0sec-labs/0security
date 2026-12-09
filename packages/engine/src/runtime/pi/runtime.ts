@@ -63,7 +63,7 @@ import { AccessProgramState, assertAccessProgramConfig, assertAccessProgramRoute
 import { AUTH_ROUTE_PROVIDERS, legacyAuthHeaders, planAuthRoute, usesAzureEntra } from "./provider-routes.js";
 import { refreshChatGptCodexAuthState, resolveChatGptCodexAuthState, type ChatGptCodexAuthState } from "../providers/codex-auth.js";
 import { WORKBENCH_CREDENTIAL_PLACEHOLDER } from "../workbench-provider-broker.js";
-import { AZURE_ENTRA_PLACEHOLDER, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
+import { assertAzureEntraEndpoint, azureEntraEnabled, createAzureEntraTokenProvider, type AzureEntraTokenProvider } from "../providers/azure-entra.js";
 import { getConfigurationDiagnostics as legacyConfigurationDiagnostics } from "../providers/diagnostics.js";
 import { CODEX_API_ENDPOINT } from "../providers/provider-config.js";
 import { listSiwcModels } from "../siwc-connection.js";
@@ -379,9 +379,9 @@ export class PiAiRuntime implements Runtime, NativeRuntime {
       ? "Host workbench credential broker requires a captured chatgpt-codex account" : `Host workbench credential broker requires a captured ${route!.zeroProvider} credential`);
     if (auth?.kind === "codex") return () => refreshChatGptCodexAuthState(auth.state);
     if (auth?.kind === "plan") throw new Error("Host workbench credential broker does not support chatgpt-plan SIWC credentials");
-    if (route?.zeroProvider === "azure" && route.apiKey === AZURE_ENTRA_PLACEHOLDER) {
-      const tokens = this.entra?.tokens;
-      if (!tokens) throw new Error("Host workbench credential broker requires a captured Azure Entra token source");
+    if (route && usesAzureEntra(route, this.env)) {
+      assertAzureEntraEndpoint(route.rawBaseUrl);
+      const tokens = this.entraTokens();
       return async () => ({ accessToken: await tokens.getToken(), accountId: "entra" });
     }
     if (route?.zeroProvider === "bedrock") throw new Error("Host workbench credential broker does not support bedrock; AWS credentials stay on the host SDK path");

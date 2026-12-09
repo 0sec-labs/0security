@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetChatGptCodexAuthStateForTests } from "../providers/codex-auth.js";
 import { PiAiRuntime } from "./runtime.js";
+import { createWorkbenchProviderBroker } from "../workbench-provider-broker.js";
 import { ApiRuntime } from "../api-runtime.js";
 import { resolvePiRoute } from "./route.js";
 import { formatProviderResponsesBody } from "./provider-routes.js";
@@ -360,12 +361,37 @@ describe("azure entra", () => {
     expect(calls.filter(isCredentialCall)).toHaveLength(1);
   });
 
-  it("serves the workbench broker with the live token source once a request created it", async () => {
-    installFetch([textReply("a")(route)]);
-    const rt = new PiAiRuntime(route.config());
-    expect(() => rt.workbenchCredentialResolver()).toThrow(/Entra token source/);
-    await rt.executeNative("", [user("a")], []);
-    await expect(rt.workbenchCredentialResolver()()).resolves.toEqual({ accessToken: "entra-token-1", accountId: "entra" });
+  it.each([{}, { AZURE_OPENAI_API_KEY: "unused-key" }])("uses Entra credentials for a cold workbench broker (%j)", async env => {
+    installFetch([textReply("broker reply")(route), textReply("direct reply")(route)]);
+    const rt = new PiAiRuntime(route.config({}, env));
+    const broker = createWorkbenchProviderBroker({
+      ...rt.workbenchBrokerRoute(), provider: "azure", models: ["dep-1"],
+      resolveCredentials: rt.workbenchCredentialResolver(), fetchImpl: fetch,
+    });
+    try {
+      expect(calls).toHaveLength(0);
+      const response = await broker.request({
+        provider: "azure", model: "dep-1", body: JSON.stringify({ model: "dep-1", instructions: "hello", input: [], store: false, stream: true }),
+      });
+      expect(await response.text()).toContain("broker reply");
+      const direct = await rt.executeNative("", [user("a")], []);
+      expect(direct.content).toEqual([{ type: "text", text: "direct reply" }]);
+      expect(calls.filter(isCredentialCall)).toHaveLength(1);
+      expect(inference()).toHaveLength(2);
+      for (const request of inference()) {
+        expect(request.headers.get("authorization")).toBe("Bearer entra-token-1");
+        expect(request.headers.has("api-key")).toBe(false);
+      }
+    } finally {
+      await broker.close();
+    }
+  });
+
+  it("rejects a non-Azure workbench destination before acquiring credentials", () => {
+    installFetch([]);
+    const rt = new PiAiRuntime(route.config({}, { AZURE_OPENAI_BASE_URL: "https://api.openai.com/v1" }));
+    expect(() => rt.workbenchCredentialResolver()).toThrow(/only to an Azure OpenAI endpoint/);
+    expect(calls).toHaveLength(0);
   });
 });
 
