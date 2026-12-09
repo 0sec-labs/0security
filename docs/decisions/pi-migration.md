@@ -1,6 +1,6 @@
 # Pi migration status
 
-Pi supplies the shared native API transport. The runtime facade, provider-specific wire behavior, and persisted conversation format remain compatibility contracts for existing clients. The scoped defensive console scheduler uses Pi Agent Core. General tool-driven sessions and native worker scheduling still have separate execution paths. Defensive native workers use the shared Pi dispatcher for authorized code-index lookups. Pi also schedules full rounds of authorized lookup calls in model order.
+Pi supplies the shared native API transport. The runtime facade, provider-specific wire behavior, and persisted conversation format remain compatibility contracts for existing clients. The scoped defensive console scheduler uses Pi Agent Core. General tool-driven sessions and native worker scheduling still have separate execution paths. Defensive native workers use the shared Pi dispatcher for authorized code-index lookups. Pi also schedules defensive lookup rounds in model order, with rejected results for malformed and unoffered calls.
 
 | Surface | Pi coverage | Remaining compatibility work |
 | --- | --- | --- |

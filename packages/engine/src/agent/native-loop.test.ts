@@ -1679,10 +1679,11 @@ it.each([false, true])("schedules ordered defensive worker calls as one Pi round
   }
 });
 
-it("dispatches native defensive worker lookups through Pi without widening the offered tools", async () => {
+it.each([false, true])("keeps native worker lookup rounds within the offered tools (duplicate=%s)", async duplicate => {
   const { codeIndexToolDefinitions } = await import("./tools/code-index.js");
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
-  const dispatch = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
+  const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const singleTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
   const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-native-index-")));
   writeFileSync(join(folder, "retention.ts"),
     "export function getRetention() { return 30; }\nexport function configuredRetention() { return getRetention(); }\n");
@@ -1690,7 +1691,8 @@ it("dispatches native defensive worker lookups through Pi without widening the o
     { content: [
       { type: "tool_use", id: "bad", name: "callers_of", input: { symbol: "getRetention", depth: "2" } },
       { type: "tool_use", id: "blocked", name: "routes", input: {} },
-      { type: "tool_use", id: "lookup", name: "callers_of", input: { symbol: "getRetention" } },
+      { type: "tool_use", id: "unknown", name: "unoffered_lookup", input: {} },
+      { type: "tool_use", id: duplicate ? "bad" : "lookup", name: "callers_of", input: { symbol: "getRetention" } },
     ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
     { content: [{ type: "text", text: "Reviewed the retention setting." }], stopReason: "end_turn",
       durationMs: 1, usage: { inputTokens: 15, outputTokens: 2 } },
@@ -1703,17 +1705,21 @@ it("dispatches native defensive worker lookups through Pi without widening the o
         scanId: "pi-native-index", maxTurns: 2, tools: [codeIndexToolDefinitions.callers_of!, codeIndexToolDefinitions.routes!] },
       runtime, db: null,
     }));
-    expect(dispatch).toHaveBeenCalledOnce();
+    expect(hostLoop).toHaveBeenCalledTimes(duplicate ? 0 : 1);
+    expect(singleTool).not.toHaveBeenCalled();
     expect(state.summary).toBe("Reviewed the retention setting.");
     expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
-    expect(state.messages.flatMap(message => message.content)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ type: "tool_result", tool_use_id: "bad", is_error: true }),
-      expect.objectContaining({ type: "tool_result", tool_use_id: "blocked", is_error: true }),
-      expect.objectContaining({ type: "tool_result", tool_use_id: "lookup", is_error: false,
-        content: expect.stringContaining("configuredRetention") }),
-    ]));
+    const results = state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({ tool_use_id: "bad", is_error: true }),
+      expect.objectContaining({ tool_use_id: "blocked", is_error: true }),
+      expect.objectContaining({ tool_use_id: "unknown", is_error: true }),
+      expect.objectContaining(duplicate ? { tool_use_id: "bad", is_error: true, content: expect.stringContaining("duplicate tool call ID") }
+        : { tool_use_id: "lookup", is_error: false, content: expect.stringContaining("configuredRetention") }),
+    ]);
   } finally {
-    dispatch.mockRestore();
+    hostLoop.mockRestore();
+    singleTool.mockRestore();
     rmSync(folder, { recursive: true, force: true });
   }
 });

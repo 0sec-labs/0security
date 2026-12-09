@@ -206,29 +206,38 @@ export function createTurnTools(host: TurnToolsHost) {
     };
 
     const piTools = offeredTools.filter(tool => piCodeIndexReadSchemas.has(tool.name));
-    const validRound = defensiveReview && toolUseBlocks.length > 1 && new Set(toolUseBlocks.map(block => block.id)).size === toolUseBlocks.length
-      && toolUseBlocks.every(block => piTools.some(tool => tool.name === block.name)
-        && piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success);
-    if (!validRound) {
+    const passiveRound = defensiveReview && toolUseBlocks.length > 0
+      && (piTools.length === offeredTools.length || toolUseBlocks.every(block => piCodeIndexReadSchemas.has(block.name)));
+    if (!passiveRound) {
       for (const block of toolUseBlocks) await executeBlock(block);
       return;
     }
 
+    if (toolUseBlocks.some(block => !block.id) || new Set(toolUseBlocks.map(block => block.id)).size !== toolUseBlocks.length) {
+      for (const block of toolUseBlocks) await executeBlock(block, true, "The model supplied an invalid or duplicate tool call ID.");
+      return;
+    }
+    const rejected = (block: (typeof toolUseBlocks)[number]) => {
+      if (executionSignal.aborted) return "Tool call cancelled before dispatch.";
+      if (!piTools.some(tool => tool.name === block.name)) return "The tool is unavailable in this round.";
+      return "Pi rejected the code index lookup arguments.";
+    };
     let next = 0;
     let failure: { error: unknown } | undefined;
-    const rejected = () => executionSignal.aborted ? "Tool call cancelled before dispatch." : "Pi rejected the code index lookup arguments.";
     await runPiHostLoop({
       prepareRound: async () => !executionSignal.aborted,
       toolsForRound: () => piTools,
       request: async () => toolUseBlocks,
       finishRound: () => ({ action: "end" }),
       signal: executionSignal,
+      rejection: block => piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success ? undefined : rejected(block),
       async dispatch(block) {
         if (failure) return { success: false };
         try {
           // If Pi skipped a call, record its failed result before the next call.
           while (toolUseBlocks[next] && toolUseBlocks[next]?.id !== block.id) {
-            await executeBlock(toolUseBlocks[next++]!, true, rejected());
+            const skipped = toolUseBlocks[next++]!;
+            await executeBlock(skipped, true, rejected(skipped));
           }
           if (!toolUseBlocks[next]) throw new Error("Pi dispatched an unexpected worker call.");
           next++;
@@ -241,7 +250,7 @@ export function createTurnTools(host: TurnToolsHost) {
       },
     });
     if (failure) throw failure.error;
-    for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected());
+    for (const block of toolUseBlocks.slice(next)) await executeBlock(block, true, rejected(block));
   }
 
   return { executeToolCalls };
