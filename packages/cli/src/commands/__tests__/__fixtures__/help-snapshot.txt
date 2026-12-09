@@ -1127,6 +1127,8 @@ Options:
                                     (or BITBUCKET_URL)
   --repo <dir>                      Git repository the finding is in (default: the current
                                     directory)
+  --local-model                     Use a local Responses connection for bounded attached
+                                    remediation (OpenAI by default)
   --engine-receipt <id>             Recover a pinned remediation proposal from an attached engine
                                     without requesting inference
   --engine-workspace <path>         Absolute path to the pinned checkout on the attached engine
@@ -1644,6 +1646,8 @@ Options:
   --limit <n>                     Check at most this many findings in this run; the next run
                                   continues with the rest
   --force                         Check findings again that already have a verdict
+  --local-model                   Use a local Responses connection for bounded attached verification
+                                  (OpenAI by default)
   --engine-receipt <session>      Recover an attached verification for the original findings without
                                   a new model request
   --apply                         Suppress findings called false-positive with high confidence, a

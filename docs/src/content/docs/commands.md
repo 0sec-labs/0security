@@ -182,6 +182,7 @@ Add `--allow-partial` when a partial scan should not fail the job. The exit code
 
 | Option | Registered default | Description |
 | --- | --- | --- |
+| `--local-model` | — | Use a local Responses connection for bounded attached review (OpenAI by default) |
 | `--budget <usd>` | `5` | Stop when the estimated spend reaches this many USD; partial findings are kept. The budget is for this command only: a --resume command gets its own |
 | `--format <format>` | `md` | Report format: json, md, sarif, html, pdf |
 | `-o, --output <file>` | — | Write the report to a file instead of stdout |

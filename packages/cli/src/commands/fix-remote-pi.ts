@@ -64,6 +64,6 @@ export async function proposeFixOnAttachedPi(
     return { ...unspent, error: error instanceof Error ? error.message : String(error) };
   } finally {
     if (route) await client?.request("POST", `${route}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
-    client?.dispose();
+    await client?.dispose();
   }
 }

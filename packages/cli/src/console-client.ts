@@ -92,7 +92,7 @@ export async function openConsole(raw: ConsoleTransportOptions, deps: OpenConsol
       requestSignal.throwIfAborted();
       if (localModels && method === "POST" && path === "/api/console/sessions") {
         const input = body as { runtime?: { providerId?: string } };
-        const result = await localModels.create(backendId, { ...input, runtime: { providerId: "openai", ...input.runtime } });
+        const result = await localModels.create(backendId, { ...input, runtime: { ...input.runtime, providerId: input.runtime?.providerId ?? "openai" } });
         if (requestSignal.aborted) {
           await localModels.release(backendId, result.session.id);
           requestSignal.throwIfAborted();

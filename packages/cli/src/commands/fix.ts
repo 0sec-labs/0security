@@ -446,6 +446,7 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     // Fail closed before any model spend: a missing KVM or a wrong image digest never falls back to the host.
     if (sandbox?.backend === "smolvm") await assertSmolvmLinuxReady(smolvmLinuxConfigFromEnv());
     const attached = Boolean(options.computer || options.engineUrl);
+    if (options.localModel && !attached) throw new UsageError("--local-model requires --computer or --engine-url.");
     if (options.engineWorkspace && (!attached || !isAbsolute(options.engineWorkspace))) {
       throw new UsageError("--engine-workspace requires an attached engine and an absolute path on that engine.");
     }
@@ -935,6 +936,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--host <host>", "Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin)")
     .option("--bitbucket-url <url>", "Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL)")
     .option("--repo <dir>", "Git repository the finding is in (default: the current directory)")
+    .option("--local-model", "Use a local Responses connection for bounded attached remediation (OpenAI by default)")
     .option("--engine-receipt <id>", "Recover a pinned remediation proposal from an attached engine without requesting inference")
     .option("--engine-workspace <path>", "Absolute path to the pinned checkout on the attached engine")
     .option("--base <branch>", "Branch to start from and open the pull request against (default: the remote's default branch)")
