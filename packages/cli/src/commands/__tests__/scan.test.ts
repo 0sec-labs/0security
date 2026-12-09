@@ -146,6 +146,55 @@ describe("bounded committed-source scan", () => {
     expect(f.client.request).not.toHaveBeenCalled();
   });
 
+  it.each(["recovered", "unmetered retry", "retries disabled"])("keeps standalone Pi retry accounting in one reservation (%s)", async mode => {
+    const { dir, head, dbPath } = committed();
+    const f = fakes(finishedSnapshot());
+    f.deps.changedFiles = async () => new Set();
+    const ledger = new CoverageLedger(dbPath);
+    const inference = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>()
+      .mockImplementationOnce(async ({ beforeDispatch }) => {
+        expect(beforeDispatch?.(0.05)).toBe(true);
+        return { findings: [], reviewed: [], costUsd: 0.02, tokens: 15, inputTokens: 10, outputTokens: 5,
+          model: "gpt-6-luna", provider: "openai", error: "Service unavailable.",
+          failure: { cause: "provider_server", transient: true, message: "Service unavailable." } };
+      })
+      .mockImplementationOnce(async ({ beforeDispatch, source, budget, provider, model }) => {
+        expect(source.head).toBe(head);
+        expect(provider).toBe("openai");
+        expect(model).toBe("gpt-6-luna");
+        expect(budget).toBeCloseTo(0.08);
+        expect(beforeDispatch?.(0.09)).toBe(false);
+        expect(beforeDispatch?.(0.05)).toBe(true);
+        expect(ledger.activeLeases(ledger.latestScan(dir)!.id)).toHaveLength(1);
+        return mode === "unmetered retry"
+          ? { findings: [], reviewed: [], costUnknown: true }
+          : { findings: [], reviewed: ["app.js"], costUsd: 0.01, tokens: 12, inputTokens: 10, outputTokens: 2 };
+      });
+    f.deps.runPiSourceScan = inference;
+    const config = { dbPath, budget: "0.1", batches: "off", prepass: "off", retries: mode === "retries disabled" ? "0" : "2" };
+    try {
+      await runScan(dir, options(config), f.deps);
+      expect(f.client.request).not.toHaveBeenCalled();
+      const report = JSON.parse(String(f.out[0]));
+      const scan = ledger.latestScan(dir)!;
+      expect(inference).toHaveBeenCalledTimes(mode === "retries disabled" ? 1 : 2);
+      if (mode === "recovered") {
+        expect(report).toMatchObject({ costUsd: 0.03, status: "complete", tokens: 27, sourceReview: { head, reviewed: 1 } });
+        expect(scan.spentUsd).toBeCloseTo(0.03);
+        expect(ledger.activeLeases(scan.id)).toHaveLength(0);
+        await runScan(dir, options({ ...config, batches: "auto", resume: scan.id }), f.deps);
+        expect(JSON.parse(String(f.out[1]))).toMatchObject({ costUsd: 0, spentUsd: 0.03 });
+        expect(inference).toHaveBeenCalledTimes(2);
+      } else if (mode === "unmetered retry") {
+        expect(report).toMatchObject({ costUsd: null, status: "failed" });
+        expect(ledger.activeLeases(scan.id)).toHaveLength(1);
+      } else {
+        expect(report).toMatchObject({ costUsd: 0.02, status: "failed" });
+        expect(ledger.activeLeases(scan.id)).toHaveLength(0);
+      }
+    } finally { ledger.close(); }
+  });
+
   it("retains an unknown-cost single Pi scan if inference fails after dispatch", async () => {
     const { dir, dbPath } = committed();
     const f = fakes(finishedSnapshot());

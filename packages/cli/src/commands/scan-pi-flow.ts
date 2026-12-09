@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { setTimeout as wait } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 import type { PrePassLeads, ScanReport } from "@0/engine/shared";
 import { CoverageLedger, LedgerCoordinator, osecDB, resolveOsecDbPath, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
@@ -19,6 +20,7 @@ import type { Steering } from "../scan-steering.js";
 import { UsageError } from "./output.js";
 import { retainedScanSnapshot } from "../web/report-artifacts.js";
 import { STANDALONE_PI_REVIEW_KEY } from "../scan-batched.js";
+import { DEFAULT_RETRIES, retryAfterMs } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { ResolvedTarget, ScanDeps, ScanOptions } from "./scan.js";
 
@@ -43,7 +45,7 @@ export async function tryPiSourceReview(input: {
     || options.resume || options.rescan || options.force || options.serveLedger
     || options.rerunRefused || options.fallbackModel || options.triage || options.triageBudget !== undefined
     || options.centralGuard || options.known?.length || (steering.policies.length && !policies)
-    || Number(options.coverageRounds ?? 0) !== 0 || Number(options.retries ?? 0) !== 0
+    || Number(options.coverageRounds ?? 0) !== 0
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
@@ -63,37 +65,66 @@ export async function tryPiSourceReview(input: {
   const interrupt = trapInterrupts(undefined, () => controller.abort());
   let result: Awaited<ReturnType<NonNullable<ScanDeps["runPiSourceScan"]>>>;
   let dispatched = false;
+  let retried = false;
   const attempt: { reservation?: { scanId: string; claim: PinnedSourceClaim } } = {};
   const unitIds = source.files.map(file => file.path);
   const folder = resolved.roots.at(-1) ?? resolved.folder;
   let interruptExitCode: number | undefined;
+  const deadline = Date.now() + scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000;
+  const run = (remaining: number, beforeDispatch: (ceiling: number) => boolean, selection = { model, provider: options.provider }) => deps.runPiSourceScan!({
+    source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}),
+    ...(context.length ? { context } : {}), policies, ...(leads ? { leads } : {}), ...selection, budget: remaining, beforeDispatch,
+    signal: controller.signal, timeoutMs: Math.max(1, deadline - Date.now()),
+  });
   try {
-    result = await deps.runPiSourceScan({
-      source, ...(options.reasoning ? { reasoning: options.reasoning } : {}), ...(prDiff ? { prDiff } : {}), ...(context.length ? { context } : {}), policies, ...(leads ? { leads } : {}), model, budget, ...(options.provider ? { provider: options.provider } : {}),
-      beforeDispatch: ceiling => {
-        if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
-        if (resolveOsecDbPath(options.dbPath) !== ":memory:") {
-          assertLocalEngineAvailable(options.dbPath);
-          const ledger = new CoverageLedger(options.dbPath);
-          try {
-            attempt.reservation = ledger.transaction(() => {
-              const scan = ledger.createScan({ folder: resolved.folder, label: resolved.label, gitHead: source.head, gitBase: source.base,
-                batchSize: unitIds.length, budgetUsd: budget, executionMode: "pinned-source", attachedSelectionKey: STANDALONE_PI_REVIEW_KEY },
+    result = await run(budget, ceiling => {
+      if (controller.signal.aborted || dispatched || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > budget) return false;
+      if (resolveOsecDbPath(options.dbPath) !== ":memory:") {
+        assertLocalEngineAvailable(options.dbPath);
+        const ledger = new CoverageLedger(options.dbPath);
+        try {
+          attempt.reservation = ledger.transaction(() => {
+            const scan = ledger.createScan({ folder: resolved.folder, label: resolved.label, gitHead: source.head, gitBase: source.base,
+              batchSize: unitIds.length, budgetUsd: budget, executionMode: "pinned-source", attachedSelectionKey: STANDALONE_PI_REVIEW_KEY },
               unitIds.map(path => ({ id: path, path, kind: "other", batch: 0 })));
-              const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget, minBatchBudgetUsd: 0 }).claimPinnedSource({
-                scanId: scan.id, gitHead: source.head, batch: 0, unitIds, minBudgetUsd: ceiling, maxBudgetUsd: budget, requirePinnedMode: true,
-              });
-              if (!claim) throw new Error("The standalone Pi scan could not reserve its budget.");
-              ledger.addThread(scan.id, claim.runId);
-              return { scanId: scan.id, claim };
+            const claim = new LedgerCoordinator(ledger, { batchCeilingUsd: budget, minBatchBudgetUsd: 0 }).claimPinnedSource({
+              scanId: scan.id, gitHead: source.head, batch: 0, unitIds, minBudgetUsd: ceiling, maxBudgetUsd: budget, requirePinnedMode: true,
             });
-          } finally { ledger.close(); }
-        }
-        dispatched = true;
-        return true;
-      },
-      signal: controller.signal, timeoutMs: scanTimeout({ timeout: options.timeout, batches: 1 }).seconds * 1000,
+            if (!claim) throw new Error("The standalone Pi scan could not reserve its budget.");
+            ledger.addThread(scan.id, claim.runId);
+            return { scanId: scan.id, claim };
+          });
+        } finally { ledger.close(); }
+      }
+      dispatched = true;
+      return true;
     });
+    const first = result;
+    // Like the console's continuation, a standalone review can continue once.
+    // Both attempts draw from the same reservation and settle as one saved review.
+    if (dispatched && first?.failure?.transient && !first.costUnknown && !first.budgetExhausted && !first.timedOut
+        && first.costUsd !== undefined && Number.isFinite(first.costUsd) && first.costUsd >= 0
+        && Number(options.retries ?? DEFAULT_RETRIES) > 0) {
+      const remaining = (attempt.reservation?.claim.budgetShareUsd ?? budget) - first.costUsd;
+      const delay = Math.max(2000, retryAfterMs(first.failure.message) ?? 0);
+      if (remaining > 0 && Date.now() + delay < deadline && !controller.signal.aborted) {
+        await wait(delay, undefined, { signal: controller.signal }).catch(() => undefined);
+        if (!controller.signal.aborted && Date.now() < deadline) {
+          const next = await run(remaining, ceiling => {
+            if (retried || controller.signal.aborted || Date.now() >= deadline || !Number.isFinite(ceiling) || ceiling < 0 || ceiling > remaining) return false;
+            retried = true;
+            return true;
+          }, { model: first.model ?? model, provider: first.provider ?? options.provider }).catch(() => undefined);
+          if (retried) {
+            const add = (a?: number, b?: number) => a !== undefined && b !== undefined ? a + b : undefined;
+            result = next && !next.costUnknown && next.costUsd !== undefined && Number.isFinite(next.costUsd) && next.costUsd >= 0 && next.costUsd <= remaining
+              ? { ...next, costUsd: first.costUsd + next.costUsd, tokens: add(first.tokens, next.tokens),
+                inputTokens: add(first.inputTokens, next.inputTokens), outputTokens: add(first.outputTokens, next.outputTokens) }
+              : { findings: [], reviewed: [], costUnknown: true, timedOut: next?.timedOut, error: "Pi source review retry did not return a valid usage receipt." };
+          }
+        }
+      }
+    }
   } catch (error) {
     if (!dispatched) throw error;
   } finally {
@@ -122,6 +153,9 @@ export async function tryPiSourceReview(input: {
     ...(!complete ? { failureCause: stopped ? "cancelled" : result.timedOut ? "timeout" : result.budgetExhausted ? "budget" : "incomplete" } : {}),
   } : undefined;
   if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
+  const summary = prDiff && !result.error && !stopped
+    ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
+    : `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`;
   const outcome: ScanOutcome = {
     ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
     ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),
@@ -136,9 +170,7 @@ export async function tryPiSourceReview(input: {
     },
     ...(result.tokens !== undefined ? { tokens: result.tokens } : {}), ...(stopped ? { interrupted: true } : {}),
     ...(result.timedOut ? { timedOut: true } : {}), ...(options.allowPartial ? { allowPartial: true } : {}),
-    summary: prDiff && !result.error && !stopped
-      ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
-      : `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`,
+    summary: retried ? `${summary} Retried once after a metered provider failure.` : summary,
     fileCoverage: { inScope: source.files.length, opened: reviewed.length, unopened, unopenedCount: unopened.length, rounds: { allowed: 0, used: 0 } },
   };
   const report = toScanReport(outcome, { ...emptyStoredReport(startedAt), findings: merged });

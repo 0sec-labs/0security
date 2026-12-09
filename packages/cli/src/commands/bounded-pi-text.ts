@@ -84,15 +84,14 @@ export async function runBoundedPiText(input: {
   const costUsd = cost.cost_in + cost.cost_out + (cost.cost_cache_read ?? 0);
   const tokens = usage.inputTokens + usage.outputTokens;
   if (!Number.isFinite(costUsd) || costUsd < 0) return { costUnknown: true, error: `${input.label} spend could not be measured.` };
-  const measured = { costUsd, tokens, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model };
+  const measured = { costUsd, tokens, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, model, ...(provider ? { provider } : {}) };
   if (costUsd > input.budget) return { ...measured, budgetExhausted: true, error: `${input.label} exceeded its budget.` };
   if (!response || response.stopReason !== "end_turn" || response.error || response.cancelled || signal.aborted
       || response.content.some(block => block.type !== "text")) {
     const failure = response?.error && !response.cancelled && !signal.aborted ? classifyFailure(response.error) : undefined;
     return { ...measured, timedOut, ...(failure ? { failure } : {}), error: `${input.label} did not complete.` };
   }
-  return { ...measured, ...(provider ? { provider } : {}),
-    reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };
+  return { ...measured, reply: response.content.map(block => block.type === "text" ? block.text : "").join("\n") };
 }
 
 export function encodeNumberedSources(sources: ReadonlyArray<{ path: string; lines: string[] }>) {
