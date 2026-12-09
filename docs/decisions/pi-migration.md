@@ -263,3 +263,5 @@ A live GPT-6 Luna comparison at `d21501682` held the Pi runtime, pinned file, po
 At `972715f96`, the combined regression passed 1,120 engine tests across 35 suites and 326 CLI tests across six suites. The lone CLI skip was the compiled PR fixture, which passed separately against a freshly compiled macOS ARM64 binary from the same revision.
 
 At `7c07ca2e2`, 73 bounded inference, source review, and verification tests passed with a fresh macOS ARM64 build. This included all three packaged cases, covering the pinned PR SARIF result, persisted verifier verdicts, and interrupted verification.
+
+At `31047cf34`, a live GPT-6 Luna partial PR review ran over authenticated loopback against the freshly packaged macOS engine. The client had no OpenAI key. The custom matcher kept one source file from the two-file diff. SARIF marked the receipt as a partial PR review, preserved both pinned revisions, and reported one reviewed file. The single low finding cited the added line at `settings.ts:1`. Engine usage was 563 input and 492 output tokens, and the checkout stayed clean.
