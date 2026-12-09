@@ -228,6 +228,14 @@ export function createTurnTools(host: TurnToolsHost) {
       });
     };
 
+    if (!defensiveReview) {
+      return {
+        async execute() {
+          for (const block of toolUseBlocks) await executeBlock(block);
+        },
+      };
+    }
+
     const editTool = offeredTools.find(tool => tool.name === "str_replace");
     const hasWorkspaceEdits = workspaceEditPaths(editTool) !== undefined
       || hasPiWorkspaceEditSchema(editTool?.input_schema.properties.path);
@@ -242,16 +250,6 @@ export function createTurnTools(host: TurnToolsHost) {
     const scheduledBlocks = new Set(piBlocks);
     const scheduledNames = new Set(piBlocks.map(block => block.name));
     const piTools = offeredTools.filter(tool => supportsTool(tool.name) || scheduledNames.has(tool.name));
-    if (!defensiveReview || piBlocks.length === 0) {
-      return {
-        async execute() {
-          for (const block of toolUseBlocks) {
-            await executeBlock(block);
-          }
-        },
-      };
-    }
-
     const rejected = (block: (typeof toolUseBlocks)[number]) => {
       if (executionSignal.aborted) return "Tool call cancelled before dispatch.";
       if (!piTools.some(tool => tool.name === block.name)) return "The tool is unavailable in this round.";

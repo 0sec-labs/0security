@@ -978,16 +978,11 @@ async function runNativeAgentLoopInternal(opts: NativeAgentLoopOptions): Promise
       // The worker owns cancellation so it can persist results for skipped calls.
       await runPiHostLoop({
         async prepareRound() {
-          active = undefined;
-          for (;;) {
-            const round = await rounds.next();
-            if (round.done) return false;
-            if (round.value.piRound) {
-              active = round.value.piRound;
-              return true;
-            }
-            await round.value.execute?.();
-          }
+          const round = await rounds.next();
+          if (round.done) return false;
+          active = round.value.piRound;
+          if (!active) throw new Error("A defensive worker round requires Pi scheduling.");
+          return true;
         },
         toolsForRound: () => active?.tools ?? [],
         parameters: tool => active?.parameters(tool) ?? tool.input_schema,

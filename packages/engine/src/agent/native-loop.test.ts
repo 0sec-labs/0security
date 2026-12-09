@@ -1865,6 +1865,44 @@ it("schedules defensive skill lookup through the Pi worker loop", async () => {
   }
 });
 
+it("keeps defensive rounds containing only host calls inside the Pi loop", async () => {
+  const { systemToolDefinitions } = await import("./tools/system.js");
+  const pi = await import("../runtime/pi/host-loop.js");
+  const originalLoop = pi.runPiHostLoop;
+  let finishedRounds = 0;
+  const hostLoop = vi.spyOn(pi, "runPiHostLoop").mockImplementation(hooks => originalLoop({
+    ...hooks,
+    async finishRound() {
+      const decision = await hooks.finishRound();
+      if (decision?.action === "continue") finishedRounds++;
+      return decision;
+    },
+  }));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "pi-defensive-host-round-")));
+  const runtime = createMockRuntime([
+    { content: [{ type: "tool_use", id: "host", name: "bash", input: { command: "printf fixture" } }],
+      stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
+    { content: [{ type: "text", text: "Reviewed the fixture." }], stopReason: "end_turn", durationMs: 1,
+      usage: { inputTokens: 15, outputTokens: 2 } },
+  ]);
+  try {
+    const state = await runNativeAgentLoop({
+      config: { role: "review", systemPrompt: "Review the fixture.", target: folder,
+        workspaceRoot: folder, scanId: "pi-defensive-host-round", maxTurns: 2, tools: [systemToolDefinitions.bash!] },
+      runtime, db: null,
+    });
+    expect(finishedRounds).toBe(1);
+    expect(state.messages.flatMap(message => message.content)).toContainEqual(
+      expect.objectContaining({ type: "tool_result", tool_use_id: "host", content: expect.stringContaining("fixture"), is_error: false }),
+    );
+    expect(state.summary).toBe("Reviewed the fixture.");
+    expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
+  } finally {
+    hostLoop.mockRestore();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 it("uses the Pi worker loop when phase policy excludes all tools", async () => {
   const { withWorkflowAuditExecutionPolicy } = await import("../workflow-execution-policy.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
