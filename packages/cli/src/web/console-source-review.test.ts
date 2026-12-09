@@ -1086,7 +1086,8 @@ describe("durable server-owned bounded source review", () => {
   });
 });
 
-it("proposes a pinned remediation once without modifying the engine checkout", async () => {
+it.each(["direct", "openai", "azure", "chatgpt-codex"] as const)(
+  "proposes a pinned remediation once without modifying the engine checkout (%s)", async provider => {
   const { managed, workspacePath, head, fetch } = fixture();
   const { defaultFixDeps } = await import("../commands/fix.js");
   const { proposePiFix } = await import("../commands/fix-pi.js");
@@ -1108,18 +1109,53 @@ it("proposes a pinned remediation once without modifying the engine checkout", a
   const request = { head, payloadDigest, finding, includeFile: [], timeoutMs };
   const signal = new AbortController().signal;
   await expect(proposeConsoleSourceFix(managed, request, {}, signal)).rejects.toMatchObject({ statusCode: 403 });
-  fetch.mockImplementationOnce(async () => {
-    expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
-    return reviewResponse(JSON.stringify({
-      startLine: 1, endLine: 1, replacement: "export const retentionDays = 14;", summary: "Reduced retention.",
-    }));
-  });
-  const result = await proposeConsoleSourceFix(managed, request, settings, signal);
+  const reply = () => reviewResponse(JSON.stringify({
+    startLine: 1, endLine: 1, replacement: "export const retentionDays = 14;", summary: "Reduced retention.",
+  }));
+  let result;
+  if (provider === "direct") {
+    fetch.mockImplementationOnce(async () => {
+      expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
+      return reply();
+    });
+    result = await proposeConsoleSourceFix(managed, request, settings, signal);
+  } else {
+    const broker = new RemoteProviderRelayBroker({ epoch: "fixture" });
+    const grant = broker.create({ epoch: "fixture", provider, models: ["gpt-6-luna"], model: "gpt-6-luna" });
+    managed.modelRelayId = grant.id;
+    managed.requiresModelRelay = true;
+    managed.runtime = broker.runtime(grant.id, managed.id);
+    settings.remoteProviderRelays = broker;
+    try {
+      const pending = proposeConsoleSourceFix(managed, request, settings, signal);
+      if (provider === "chatgpt-codex") {
+        await expect(pending).rejects.toMatchObject({ statusCode: 409 });
+        expect(broker.poll(grant.id).requests).toEqual([]);
+        return;
+      }
+      let relay: ReturnType<typeof broker.poll>["requests"][number] | undefined;
+      await vi.waitFor(() => { relay = broker.poll(grant.id).requests[0]; expect(relay).toBeDefined(); });
+      const body = JSON.parse(relay!.body);
+      expect(body).toMatchObject({ max_output_tokens: 4096, stream: true, store: false });
+      expect(body.tools ?? []).toEqual([]);
+      expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({ state: "unresolved" });
+      broker.events(grant.id, relay!.requestId, { epoch: "fixture", sessionId: managed.id, events: [
+        { kind: "headers", status: 200, contentType: "text/event-stream" },
+        { kind: "chunk", data: Buffer.from(await reply().text()).toString("base64") },
+        { kind: "end" },
+      ] });
+      result = await pending;
+      await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
+      expect(broker.poll(grant.id).requests).toEqual([]);
+    } finally {
+      broker.close(grant.id);
+    }
+  }
   expect(result).toMatchObject({ failed: false, sourceHead: head, tokens: 17, proposal: { payloadDigest } });
   expect(readConsoleSourceFix(settings.dbPath, managed.id)).toEqual({
     state: "complete", workspace: workspacePath, findingId: finding.id, head, payloadDigest, proposal: result,
   });
   expect(readFileSync(join(workspacePath, "review.ts"), "utf8")).toBe("export const retentionDays = 30;\n");
-  await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
-  expect(fetch).toHaveBeenCalledTimes(1);
+  if (provider === "direct") await expect(proposeConsoleSourceFix(managed, request, settings, signal)).rejects.toMatchObject({ statusCode: 409 });
+  expect(fetch).toHaveBeenCalledTimes(provider === "direct" ? 1 : 0);
 });
