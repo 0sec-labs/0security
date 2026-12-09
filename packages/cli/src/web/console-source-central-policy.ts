@@ -38,7 +38,9 @@ export async function applyEngineSourcePolicy(input: {
     if (effective?.model !== undefined && effective.model !== model) {
       throw new Error("The engine's selected model differs from the central policy model.");
     }
-    if (effective?.failOn !== undefined || enforced?.scoped.rules.suppression?.allowScopeSuppress === false) {
+    // The matched CLI applies the verified threshold to its final report after aggregation and scope filtering.
+    // Engine responses retain raw findings and never mark out-of-scope results suppressed.
+    if (effective?.failOn !== undefined && !expectedPolicyDigest) {
       throw new Error("This central policy requires CLI enforcement of report or exit behavior.");
     }
     return { fixPolicy: enforced?.fixPolicy, scanCapUsd: enforced?.scoped.rules.budgets?.maxScanUsd, budget: Math.min(budget, effective?.budgetUsd ?? budget),

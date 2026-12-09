@@ -122,7 +122,9 @@ describe("server-owned bounded source review preflight", () => {
     const host = jobHost();
     const home = dirname(host.options.dbPath!);
     host.options.homeDir = home;
-    stubSignedPolicy(home, { budgets: { maxScanUsd: 0.1 } });
+    stubSignedPolicy(home, {
+      budgets: { maxScanUsd: 0.1 }, severity: { failOn: "high" }, suppression: { allowScopeSuppress: false },
+    });
     const policy = await enforceCentralPolicy({
       command: "scan", scanRoots: [workspacePath], dbPath: host.options.dbPath,
       detectRepo: async () => undefined, err: () => {},
@@ -136,10 +138,18 @@ describe("server-owned bounded source review preflight", () => {
     expect(await startConsoleSourceReview(host, managed, { ...request, centralPolicyDigest: "f".repeat(64) }))
       .toMatchObject({ state: "blocked" });
     expect(fetch).not.toHaveBeenCalled();
+    await expect(preflightConsoleSourceReview(managed, request, host.options)).rejects.toMatchObject({ statusCode: 403 });
+    const policyPath = process.env.ZERO_POLICY_FILE;
     vi.stubEnv("ZERO_POLICY_FILE", undefined);
     await expect(preflightConsoleSourceReview(managed, { ...request, centralPolicyDigest: digest }, host.options))
       .rejects.toMatchObject({ statusCode: 403 });
     expect(fetch).not.toHaveBeenCalled();
+    vi.stubEnv("ZERO_POLICY_FILE", policyPath);
+    fetch.mockResolvedValueOnce(reviewResponse(JSON.stringify({ reviewed: ["review.ts"], findings: [] })));
+    expect(await startConsoleSourceReview(host, managed, { ...request, centralPolicyDigest: digest }))
+      .toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(consoleSourceReviewStatus(host, managed, { version: 1 })).toMatchObject({ state: "complete" });
   });
 
   it("shares one signed policy cap across sessions and releases only metered reservations", async () => {

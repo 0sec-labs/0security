@@ -839,7 +839,9 @@ describe("bounded committed-source scan", () => {
     expect(process.exitCode ?? 0).toBe(unresolved ? 3 : 0);
   });
 
-  it.each(["full", "diff", "empty diff", "deletion-only diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "deletion-only diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope", "signed severity", "operator suppressions", "disabled hotspot follow-up", "active hotspot follow-up", "older engine hotspot follow-up"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+    const signed = mode === "signed severity";
+    const centralPolicyDigest = "e".repeat(64);
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
     const emptyDiff = mode === "empty diff" || mode === "deletion-only diff";
@@ -871,7 +873,7 @@ describe("bounded committed-source scan", () => {
     const reportId = "0548c530-383d-4c4d-9875-2bf576cfa62e";
     const reply = f.client.request.getMockImplementation()!;
     f.deps.changedFiles = vi.fn(async () => { throw new Error("The client cannot read the remote checkout"); });
-    Object.assign(f.client, { supportsCapability: async (id: string) => id === (diff ? "source-review-remote-diff-v1" : onlyFiles ? "source-review-remote-files-v1" : "source-review-remote-workspace-v1") || (hotspots && ["source-review-hotspot-v1", "source-review-coverage-v1"].includes(id)) || (prepass && id === "source-review-remote-prepass-v1") || (explicitScanner && id === "source-review-remote-scanners-v1") || (Boolean(contextPath) && id === "source-review-context-v1") || (repositoryContext && id === "source-review-repo-context-v1") || (Boolean(knownPath) && id === "source-review-known-v1") });
+    Object.assign(f.client, { supportsCapability: async (id: string) => (signed && id === "source-review-central-policy-match-v1") || id === (diff ? "source-review-remote-diff-v1" : onlyFiles ? "source-review-remote-files-v1" : "source-review-remote-workspace-v1") || (hotspots && ["source-review-hotspot-v1", "source-review-coverage-v1"].includes(id)) || (prepass && id === "source-review-remote-prepass-v1") || (explicitScanner && id === "source-review-remote-scanners-v1") || (Boolean(contextPath) && id === "source-review-context-v1") || (repositoryContext && id === "source-review-repo-context-v1") || (Boolean(knownPath) && id === "source-review-known-v1") });
     f.client.request.mockImplementation(async (method, path, body) => {
       if (!path.endsWith("/source-review/start")) return reply(method, path, body);
       f.requests.push([method, path, body]);
@@ -879,14 +881,15 @@ describe("bounded committed-source scan", () => {
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(scope ? { model: "engine-resolved-model" } : {}), ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope || suppressions || signed ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(scope ? { model: "engine-resolved-model" } : {}), ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
     if (mode === "older engine hotspot follow-up") {
       await runScan(target, options({ computer: "attached", dbPath, prepass: "off", hotspotFollowUp: true, coverageRounds: "1" }), f.deps);
       expect(f.err).toContain("The selected engine or review method does not support Pi hotspot follow-ups.");
       expect(f.client.request).not.toHaveBeenCalled();
       return;
     }
-    await runScan(target, options({ computer: "attached", dbPath, ...(hotspots ? { hotspotFollowUp: true, coverageRounds: "1" } : {}), ...(mode === "disabled hotspot follow-up" ? { hotspotFollowUp: true, coverageRounds: "0" } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    await runScan(target, options({ computer: "attached", dbPath, ...(signed ? { centralPolicyDigest, centralGuard: (next: ScanOptions) => next, failOn: "high" } : {}), ...(hotspots ? { hotspotFollowUp: true, coverageRounds: "1" } : {}), ...(mode === "disabled hotspot follow-up" ? { hotspotFollowUp: true, coverageRounds: "0" } : {}), ...(scope ? { scope, failOn: "high" } : {}), ...(suppressions ? { suppressions, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    if (signed) expect(process.exitCode).toBe(1);
     if (scope) {
       expect(JSON.parse(String(f.out[0]))).toMatchObject({
         model: "engine-resolved-model", sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
@@ -905,7 +908,7 @@ describe("bounded committed-source scan", () => {
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     expect(f.requests.slice(1)).toEqual([
       ["PATCH", "/api/console/sessions/t1/configuration", { workspacePath: target }],
-      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(hotspots ? { hotspotFollowUp: true, coverageFollowups: 1 } : {}), ...(knownPath ? { known: [expect.objectContaining({ ruleId: "broken-access-control", path: "app.js", startLine: 1 })] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(explicitScanner ? { remoteScanners: ["foxguard"] } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
+      ["POST", "/api/console/sessions/t1/source-review/start", { version: 1, remoteWorkspace: true, ...(signed ? { centralPolicyDigest } : {}), ...(hotspots ? { hotspotFollowUp: true, coverageFollowups: 1 } : {}), ...(knownPath ? { known: [expect.objectContaining({ ruleId: "broken-access-control", path: "app.js", startLine: 1 })] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model" } : {}), ...(contextPath ? { context: [{ name: "roles.md", text: "Only workspace owners can update retention.\n" }] } : {}), ...(onlyFiles ? { remoteFiles: ["app.js"] } : {}), ...(prepass ? { remotePrepass: true } : {}), ...(explicitScanner ? { remoteScanners: ["foxguard"] } : {}), ...(diff ? { remoteDiff: { ref: "HEAD^", pr: true } } : {}) }],
     ]);
     expect(JSON.parse(String(f.out[0]))).toMatchObject(emptyDiff
       ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0, ...(mode === "deletion-only diff" ? { partialPr: true } : {}) } }

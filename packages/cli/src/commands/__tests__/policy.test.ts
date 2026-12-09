@@ -99,6 +99,14 @@ describe("0security policy", () => {
       expect(admit(applied, "azure", "gpt-6-luna")).toBe(false);
     });
 
+    it("scan: retains the signed report settings for an attached Pi review", async () => {
+      writeFileSync(file, bundle({ schemaVersion: 1, defaults: {
+        severity: { failOn: "medium" }, suppression: { allowScopeSuppress: false },
+      } }));
+      const applied = await applyCentralPolicyToScan(".", scanOptions({ failOn: "high", scopeSarif: "suppress" }), apply, env());
+      expect(applied).toMatchObject({ failOn: "medium", scopeSarif: "label", centralPolicyDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    });
+
     it("scan: requires an environment credential for local Pi admission", async () => {
       writeFileSync(file, bundle({ schemaVersion: 1, defaults: { keySources: { storedCredentials: false } } }));
       const applied = await applyCentralPolicyToScan(".", scanOptions({ provider: "openai", model: "gpt-6-luna" }),
