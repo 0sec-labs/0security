@@ -1789,7 +1789,8 @@ describe("operator-approved workspace configuration", () => {
   it.each([
     { approved: true, mixed: false }, { approved: false, mixed: false },
     { approved: true, mixed: true }, { approved: false, mixed: true },
-  ])("checks listed defensive edits through Pi (approved=$approved, mixed catalog=$mixed)", async ({ approved, mixed }) => {
+    { approved: true, mixed: true, unlisted: true }, { approved: false, mixed: true, unlisted: true },
+  ])("checks defensive edits through Pi (approved=$approved, mixed catalog=$mixed, unlisted=$unlisted)", async ({ approved, mixed, unlisted }) => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "zero-pi-scoped-edit-")));
     const listedPath = "rétention [EU] (draft).ts";
     const allowedPath = join(directory, listedPath);
@@ -1804,7 +1805,7 @@ describe("operator-approved workspace configuration", () => {
     const bulkEdit = edit("unadvertised-bulk-edit", listedPath);
     const runtime = new ScriptedRuntime([
       { content: [{ ...bulkEdit, input: { ...bulkEdit.input, replace_all: true } },
-        edit("allowed-edit", listedPath), edit("excluded-edit", "other.ts")],
+        edit("allowed-edit", listedPath), ...(unlisted ? [] : [edit("excluded-edit", "other.ts")])],
         stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 50, outputTokens: 12 } },
       endTurn("Done."),
     ]);
@@ -1815,7 +1816,7 @@ describe("operator-approved workspace configuration", () => {
       refineObjective: false, approveTool, tools: [{
         name: "str_replace", description: "Edit the configured retention policy.",
         parameters: {
-          path: { type: "string", description: "Approved file", enum: [listedPath] },
+          path: { type: "string", description: "Workspace file", ...(unlisted ? {} : { enum: [listedPath] }) },
           old_string: { type: "string", description: "Original text" },
           new_string: { type: "string", description: "Replacement text" },
         }, required: ["path", "old_string", "new_string"],
@@ -1824,20 +1825,20 @@ describe("operator-approved workspace configuration", () => {
     try {
       const outcome = await session.send("Reduce the configured retention period.");
       expect(scheduler).toHaveBeenCalledTimes(mixed ? 0 : 1);
-      expect(dispatch).toHaveBeenCalledTimes(mixed ? 3 : 0);
+      expect(dispatch).toHaveBeenCalledTimes(mixed ? (unlisted ? 2 : 3) : 0);
       expect(approveTool).toHaveBeenCalledOnce();
       expect(outcome).toMatchObject({ stopReason: "end_turn", usage: { inputTokens: 50, outputTokens: 12 } });
       expect(outcome.toolCalls).toMatchObject([
         { call: { arguments: { path: listedPath, replace_all: true } }, result: { success: false } },
         { call: { arguments: { path: listedPath } }, result: { success: approved } },
-        { call: { arguments: { path: "other.ts" } }, result: { success: false } },
+        ...(unlisted ? [] : [{ call: { arguments: { path: "other.ts" } }, result: { success: false } }]),
       ]);
       expect(readFileSync(allowedPath, "utf8")).toBe(approved ? newText : oldText);
       expect(readFileSync(excludedPath, "utf8")).toBe(oldText);
       expect(session.exportCheckpoint().messages.at(-2)?.content).toMatchObject([
         { type: "tool_result", tool_use_id: "unadvertised-bulk-edit", is_error: true },
         { type: "tool_result", tool_use_id: "allowed-edit" },
-        { type: "tool_result", tool_use_id: "excluded-edit", is_error: true },
+        ...(unlisted ? [] : [{ type: "tool_result", tool_use_id: "excluded-edit", is_error: true }]),
       ]);
     } finally {
       scheduler.mockRestore();

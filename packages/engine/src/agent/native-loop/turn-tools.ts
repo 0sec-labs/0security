@@ -259,7 +259,7 @@ export function createTurnTools(host: TurnToolsHost) {
         let valid: boolean;
         switch (block.name) {
           case "bash": valid = validPiWorkspaceRead(block, definition); break;
-          case "str_replace": valid = validPiWorkspaceEdit(block, definition, false); break;
+          case "str_replace": valid = validPiWorkspaceEdit(block, definition); break;
           default: valid = acceptsWorkerInput(block, definition);
         }
         return !executionSignal.aborted && valid ? undefined : rejected(block);

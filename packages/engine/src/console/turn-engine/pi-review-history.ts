@@ -134,7 +134,7 @@ function validPiReviewInput(block: NativeCall, definition: NativeToolDef, allowD
       && typeof input.query === "string" && input.query.trim().length > 0;
   }
   if (block.name === "bash") return validPiWorkspaceRead(block, definition);
-  if (block.name === "str_replace") return validPiWorkspaceEdit(block, definition, true);
+  if (block.name === "str_replace") return validPiWorkspaceEdit(block, definition);
   if (isPiReviewHistoryTool(block.name) || isPiWorkflowReadTool(block.name) || block.name === "console_list_workflows") {
     const input = block.input;
     const properties = definition.input_schema.properties ?? {};
