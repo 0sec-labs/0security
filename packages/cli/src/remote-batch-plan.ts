@@ -4,6 +4,7 @@ import { z } from "zod";
 
 export const ENGINE_RULES_CAPABILITY = "source-review-engine-rules-v1";
 export const engineRulesDigest = z.string().regex(/^[a-f0-9]{64}$/);
+export const ATTACHED_BATCH_MEMBER_CAPABILITY = "source-review-batch-member-v1";
 export const ATTACHED_BATCH_CAP_CAPABILITY = "source-review-batch-cap-v1";
 export const REMOTE_BATCH_DIFF_CAPABILITY = "source-review-remote-batch-diff-v1";
 export const REMOTE_BATCH_FILES_CAPABILITY = "source-review-remote-batch-files-v1";

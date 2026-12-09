@@ -66,7 +66,7 @@ describe("server-owned bounded source review preflight", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it.each(["allowed", "stored key", "different model", "batch"] as const)("enforces signed central policy before attached reservation (%s)", async mode => {
+  it.each(["allowed", "stored key", "different model", "batch", "mirrored batch"] as const)("enforces signed central policy before attached reservation (%s)", async mode => {
     const { managed, request, workspacePath, fetch, git } = fixture();
     const host = jobHost();
     const homeDir = dirname(host.options.dbPath!);
@@ -79,6 +79,7 @@ describe("server-owned bounded source review preflight", () => {
     });
     vi.stubEnv("OPENAI_API_KEY", mode === "stored key" ? "different-fixture-key" : "fixture-account-key");
     const input = mode === "batch" ? { ...request, remoteBatch: true }
+      : mode === "mirrored batch" ? { ...request, attachedBatchMember: true }
       : { version: 1, remoteWorkspace: true, remoteFiles: ["review.ts"] };
     const plan = { version: 1, mode: "auto", batchSize: 8, files: ["review.ts"] };
     await expect(planConsoleSourceBatches(managed, plan, host.options)).resolves.toEqual({ mode: "single" });

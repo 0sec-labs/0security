@@ -38,6 +38,7 @@ const requestSchema = z.object({
   partialPr: z.literal(true).optional(),
   remoteWorkspace: z.literal(true).optional(),
   remoteBatch: z.literal(true).optional(),
+  attachedBatchMember: z.literal(true).optional(),
   remoteBatchPr: z.literal(true).optional(),
   remotePrepass: z.literal(true).optional(),
   engineRules: z.union([z.literal(true), engineRulesDigest]).optional(),
@@ -69,7 +70,8 @@ const requestSchema = z.object({
   .refine(input => !input.partialPr || (input.base && !input.committedDiff && !input.remoteBatch && !input.remoteWorkspace), "A partial PR needs an explicit standalone PR selection")
   .refine(input => !(input.remoteWorkspace && input.head), "Remote workspace selection is engine-owned")
   .refine(input => !input.remoteBatch || (input.head && !input.remoteWorkspace), "Remote batch requires an exact source selection")
-  .refine(input => !input.retryOnce || !input.remoteBatch, "A batch retry is managed by the caller")
+  .refine(input => !input.attachedBatchMember || (input.head && !input.remoteWorkspace), "Attached batch member requires an exact source selection")
+  .refine(input => !input.retryOnce || !(input.remoteBatch || input.attachedBatchMember), "A batch retry is managed by the caller")
   .refine(input => !input.remoteBatchPr || (input.remoteBatch && input.base), "A batched PR needs pinned commits")
   .refine(input => !(input.remoteDiff || input.remoteFiles) || input.remoteWorkspace, "Remote selection requires an engine-owned workspace")
   .refine(input => !input.repositoryContext || input.remoteWorkspace || input.remoteBatch, "Repository context requires a remote workspace or batch")
@@ -94,6 +96,7 @@ export function attachedSelectionKey(request: ReturnType<typeof validateSourceRe
     const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
+  if (request.attachedBatchMember) return createHash("sha256").update(JSON.stringify({ attachedBatchMember: true, head: request.head, base: request.base, paths: [...request.paths!].sort() })).digest("hex");
   if (request.committedDiff) return "committed-diff-v1";
   if (request.partialPr) return "partial-pr-v1";
   if (request.remoteBatch) return createHash("sha256").update(JSON.stringify({ head: request.head, ...(request.base ? { base: request.base, pr: Boolean(request.remoteBatchPr) } : {}), paths: [...request.paths!].sort(), ...(request.remotePrepass ? { prepass: true } : {}) })).digest("hex");
@@ -261,7 +264,7 @@ export async function prepareConsoleSourceReview(
   if (!workspacePath || !runtime || !identity || !costCeilingUsd || !ready() || options.signal?.aborted) throw notReady();
 
   const requestedBudget = Math.min(costCeilingUsd, request.inferenceCapUsd ?? costCeilingUsd);
-  if (request.remoteBatch && centralPolicyRequested(process.env)) {
+  if ((request.remoteBatch || request.attachedBatchMember) && centralPolicyRequested(process.env)) {
     throw new ConsoleGatewayError("The engine's central policy requires a standalone review budget.", 403);
   }
   if (remoteWorkspace || request.remoteBatch) assertRemoteReviewPolicy(workspacePath, options, !request.remoteBatch);
