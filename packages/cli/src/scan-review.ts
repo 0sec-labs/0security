@@ -137,6 +137,9 @@ class Matcher {
 
   /** The files under a directory, or in it only, that a `find` or `ls` listing would name. */
   under(root: string, cwd: string, recursive: boolean, name?: RegExp[]): string[] {
+    // A root with a glob (from an unknown loop variable) is taken as the directory in front of the first glob character.
+    const globAt = root.search(/[*?[]/);
+    if (globAt >= 0) root = root.slice(0, root.slice(0, globAt).lastIndexOf("/") + 1) || ".";
     const dir = root === "." || root === "" ? cwd : this.normalize(root, cwd);
     const prefix = dir && dir !== "." ? `${dir}/` : "";
     return this.files.filter(file => (prefix === "" || file.startsWith(prefix)) && (recursive || !file.slice(prefix.length).includes("/")) && (!name?.length || name.some(pattern => pattern.test(file.slice(file.lastIndexOf("/") + 1)))));
@@ -198,6 +201,25 @@ function operands(name: string, args: string[]): string[] {
   return out;
 }
 
+const VARIABLE = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+const MAX_COMBINATIONS = 200;
+
+/**
+ * The versions of a command's words with the loop variables replaced by what their `for` lists held (the cross product when
+ * several variables are in it). A variable the check does not know becomes `*` inside a longer word, so the path turns into a
+ * lenient glob; a word that is only the variable stays as it is.
+ */
+function substituted(words: string[], vars: ReadonlyMap<string, string[]>): string[][] {
+  const used = new Set<string>();
+  for (const word of words) for (const match of word.matchAll(VARIABLE)) { const name = match[1] ?? match[2]!; if (vars.has(name)) used.add(name); }
+  let combos: Map<string, string>[] = [new Map()];
+  for (const name of used) combos = combos.flatMap(combo => vars.get(name)!.map(value => new Map(combo).set(name, value))).slice(0, MAX_COMBINATIONS);
+  return combos.map(combo => words.map(word => word.replace(VARIABLE, (whole, braced: string | undefined, plain: string | undefined) => {
+    const name = braced ?? plain!;
+    return combo.get(name) ?? (word === whole ? whole : "*");
+  })));
+}
+
 /** The source files that one shell command reads. */
 function openedByCommand(rawCommand: string, matcher: Matcher, into: Set<string>): void {
   // A shell line continuation (backslash, newline) joins lines and is not an escaped character; strip it for every heuristic below (words, segments, bulkFeeds).
@@ -206,28 +228,44 @@ function openedByCommand(rawCommand: string, matcher: Matcher, into: Set<string>
   let cwd = "";
   const readerWords = (part: string[]): boolean => part.some(word => READERS.has(posix.basename(word)));
   const bulkFeeds = /(?:\bxargs\b|-exec(?:dir)?\b|\bwhile\s+read\b|\$\(|`)/.test(command) && parts.some(readerWords);
-  for (const part of parts) {
-    let index = 0;
-    while (index < part.length && /^(?:[A-Za-z_][A-Za-z0-9_]*=.*|sudo|env|command|time|nice|exec|builtin)$/.test(part[index]!)) index++;
-    const head = part.slice(index);
-    const name = posix.basename(head[0] ?? "");
-    if (name === "cd") { const target = head[1]; if (target && !target.startsWith("-")) { const to = matcher.normalize(target, cwd); cwd = to === "." ? "" : to; } continue; }
-    if (name === "for") {
-      // for f in routes/*.js app.js; do cat "$f"; done: the list is what the loop reads.
-      const at = head.indexOf("in");
-      if (at > 0 && parts.some(readerWords)) for (const word of head.slice(at + 1)) if (word !== "do") matcher.named(word, cwd, into);
-      continue;
+  const vars = new Map<string, string[]>();
+  for (const rawPart of parts) {
+    // `do`, `then` and `else` open a segment after a `;` and are not the command.
+    let skip = 0;
+    while (skip < rawPart.length && /^(?:do|then|else)$/.test(rawPart[skip]!)) skip++;
+    const stripped = rawPart.slice(skip);
+    if (!stripped.length) continue;
+    const loopAt = /^for$/.test(posix.basename(stripped[0]!)) ? stripped.indexOf("in") : -1;
+    const loopVar = loopAt > 1 ? stripped[1]! : "";
+    const loopValues: string[] = [];
+    for (const part of substituted(stripped, vars)) {
+      let index = 0;
+      while (index < part.length && /^(?:[A-Za-z_][A-Za-z0-9_]*=.*|sudo|env|command|time|nice|exec|builtin)$/.test(part[index]!)) index++;
+      const head = part.slice(index);
+      const name = posix.basename(head[0] ?? "");
+      if (name === "cd") { const target = head[1]; if (target && !target.startsWith("-")) { const to = matcher.normalize(target, cwd); cwd = to === "." ? "" : to; } continue; }
+      if (name === "for") {
+        // for f in routes/*.js app.js; do cat "$f"; done: the list is what the loop reads, and $f stands for each item.
+        const at = head.indexOf("in");
+        if (at > 0) for (const word of head.slice(at + 1)) if (word !== "do") for (const item of expandBraces(word)) {
+          loopValues.push(item);
+          if (parts.some(readerWords)) matcher.named(item, cwd, into);
+        }
+        continue;
+      }
+      if (READERS.has(name)) {
+        // A recursive search over a directory is a search, not a read: only named files and globs count.
+        for (const word of operands(name, head.slice(1))) matcher.named(word, cwd, into);
+        if (SEARCHERS.has(name)) continue;
+      } else if (name === "xargs" || name === "git" || INTERPRETERS.test(name)) {
+        // `xargs cat file-list`, `git show REV:path`: the paths it names are read.
+        if (name === "xargs" && head.slice(1).some(word => READERS.has(posix.basename(word)))) for (const word of head.slice(1)) matcher.named(word, cwd, into);
+        if (name === "git") for (const word of head.slice(1)) { const at = word.indexOf(":"); if (at > 0 && /^(show|cat-file)$/.test(head[1] ?? "")) matcher.named(word.slice(at + 1), cwd, into); }
+      }
+      if (bulkFeeds) for (const file of listedFiles(head, matcher, cwd)) into.add(file);
     }
-    if (READERS.has(name)) {
-      // A recursive search over a directory is a search, not a read: only named files and globs count.
-      for (const word of operands(name, head.slice(1))) matcher.named(word, cwd, into);
-      if (SEARCHERS.has(name)) continue;
-    } else if (name === "xargs" || name === "git" || INTERPRETERS.test(name)) {
-      // `xargs cat file-list`, `git show REV:path`: the paths it names are read.
-      if (name === "xargs" && head.slice(1).some(word => READERS.has(posix.basename(word)))) for (const word of head.slice(1)) matcher.named(word, cwd, into);
-      if (name === "git") for (const word of head.slice(1)) { const at = word.indexOf(":"); if (at > 0 && /^(show|cat-file)$/.test(head[1] ?? "")) matcher.named(word.slice(at + 1), cwd, into); }
-    }
-    if (bulkFeeds) for (const file of listedFiles(head, matcher, cwd)) into.add(file);
+    // A list from a command substitution (`$(find ...)`) is not known: the variable then stays unexpanded.
+    if (loopVar) { if (loopValues.length && !loopValues.some(value => value.includes("$"))) vars.set(loopVar, loopValues.slice(0, MAX_COMBINATIONS)); else vars.delete(loopVar); }
   }
   // An interpreter that opens files: every quoted path it names was opened, and a walk with a read opens the tree.
   if (parts.some(part => INTERPRETERS.test(posix.basename(part[0] ?? ""))) && READ_CALL.test(command)) {

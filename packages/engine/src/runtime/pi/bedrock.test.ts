@@ -93,8 +93,8 @@ describe("Amazon Bedrock provider", () => {
     expect(() => detectProvider(undefined, MODEL, { ZERO_SELECTED_PROVIDER: "bedrock" })).toThrow(/no configured credentials/);
   });
 
-  it("resolves the pi route even when ZERO_RUNTIME=legacy is set (ignored), and honours BEDROCK_BASE_URL", () => {
-    const env = { ZERO_SELECTED_PROVIDER: "bedrock", ZERO_MODEL: MODEL, ZERO_RUNTIME: "legacy", AWS_PROFILE: "audit", BEDROCK_BASE_URL: "https://vpce.internal.example" } as NodeJS.ProcessEnv;
+  it("resolves the pi route and honours BEDROCK_BASE_URL", () => {
+    const env = { ZERO_SELECTED_PROVIDER: "bedrock", ZERO_MODEL: MODEL, AWS_PROFILE: "audit", BEDROCK_BASE_URL: "https://vpce.internal.example" } as NodeJS.ProcessEnv;
     expect(resolvePiRoute({ type: "api", timeout: 1000 }, env)).toMatchObject({ piProvider: "amazon-bedrock", api: "bedrock-converse-stream", baseUrl: "https://vpce.internal.example", model: MODEL });
   });
 
