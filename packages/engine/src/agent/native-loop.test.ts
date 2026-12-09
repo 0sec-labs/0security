@@ -1637,9 +1637,11 @@ describe("toolFailureText", () => {
   });
 });
 
-it.each([false, true])("records validated findings through Pi (broader catalog=%s)", async broaderCatalog => {
+it.each(["scoped catalog", "broader catalog", "mixed round"])("records validated findings through Pi (%s)", async mode => {
+  const mixedRound = mode === "mixed round";
   const { findingsToolDefinitions } = await import("./tools/findings.js");
   const hostLoop = vi.spyOn(await import("../runtime/pi/host-loop.js"), "runPiHostLoop");
+  const hostTool = vi.spyOn(await import("../runtime/pi/host-tool.js"), "runPiHostTool");
   const { systemToolDefinitions } = await import("./tools/system.js");
   const { osecDB } = await import("../storage/index.js");
   const folder = mkdtempSync(join(tmpdir(), "pi-native-finding-"));
@@ -1653,6 +1655,7 @@ it.each([false, true])("records validated findings through Pi (broader catalog=%
   const runtime = createMockRuntime([
     { content: [
       { type: "tool_use", id: "incomplete", name: "finding", input: { title: claim.title, severity: claim.severity } },
+      ...(mixedRound ? [{ type: "tool_use" as const, id: "unoffered", name: "unoffered_lookup", input: {} }] : []),
       { type: "tool_use", id: "complete", name: "finding", input: claim },
     ], stopReason: "tool_use", durationMs: 1, usage: { inputTokens: 10, outputTokens: 5 } },
     { content: [{ type: "text", text: "Reviewed the retention policy." }], stopReason: "end_turn",
@@ -1662,20 +1665,23 @@ it.each([false, true])("records validated findings through Pi (broader catalog=%
     db.createScan({ target, depth: "default", format: "json" }, scanId);
     const state = await runNativeAgentLoop({
       config: { role: "review", systemPrompt: "Review the fixture.", target, workspaceRoot: folder,
-        scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!, ...(broaderCatalog ? [systemToolDefinitions.bash!] : [])] },
+        scanId, maxTurns: 2, tools: [findingsToolDefinitions.finding!, ...(mode !== "scoped catalog" ? [systemToolDefinitions.bash!] : [])] },
       runtime, db, onFindingSaved,
     });
-    expect(hostLoop).toHaveBeenCalledOnce();
+    expect(hostLoop).toHaveBeenCalledTimes(mixedRound ? 0 : 1);
+    expect(hostTool).toHaveBeenCalledTimes(mixedRound ? 2 : 0);
     expect(onFindingSaved).toHaveBeenCalledOnce();
     expect(state.findings).toEqual([expect.objectContaining({ title: claim.title })]);
     expect(db.getFinding(state.findings[0]!.id)).toMatchObject({ title: claim.title });
     expect(state.messages.flatMap(message => message.content).filter(block => block.type === "tool_result")).toEqual([
       expect.objectContaining({ tool_use_id: "incomplete", is_error: true }),
+      ...(mixedRound ? [expect.objectContaining({ tool_use_id: "unoffered", is_error: true })] : []),
       expect.objectContaining({ tool_use_id: "complete", is_error: false }),
     ]);
     expect(state.totalUsage).toMatchObject({ inputTokens: 25, outputTokens: 7 });
   } finally {
     hostLoop.mockRestore();
+    hostTool.mockRestore();
     db.close();
     rmSync(folder, { recursive: true, force: true });
   }

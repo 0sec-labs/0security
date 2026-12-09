@@ -37,6 +37,13 @@ export function isPiDefensiveWorkerTool(name: string): boolean {
   return name === "finding" || piCodeIndexReadSchemas.has(name);
 }
 
+// The host validates and persists findings from the original provider input.
+function workerToolParameters(tool: NativeToolDef) {
+  return tool.name === "finding"
+    ? { type: "object" as const, properties: {}, additionalProperties: true }
+    : tool.input_schema;
+}
+
 export function createTurnTools(host: TurnToolsHost) {
   const {
     state, defensiveReview, onToolUpdate, executor, executionSignal, shadowJournal, loot, trustGraph,
@@ -99,13 +106,17 @@ export function createTurnTools(host: TurnToolsHost) {
             if (executionSignal.aborted) return { success: false, output: null, error: "Tool call cancelled before dispatch." };
             return dispatch();
           }
-          const schema = defensiveReview ? piCodeIndexReadSchemas.get(block.name) : undefined;
-          if (!schema) return dispatch();
+          if (!defensiveReview || !isPiDefensiveWorkerTool(block.name)) return dispatch();
+          const finding = block.name === "finding";
+          const toolLabel = finding ? "finding" : "code index lookup";
           const offered = offeredTools.find(tool => tool.name === block.name);
-          if (!offered) return { success: false, output: null, error: "The code index tool is unavailable in this round." };
-          const rejected = "Pi rejected the code index lookup arguments.";
-          if (!schema.safeParse(block.input).success) return { success: false, output: null, error: rejected };
-          return runPiHostTool(block, offered, offered.input_schema, dispatch, { rejected, failed: "Code index lookup dispatch failed." }, executionSignal);
+          if (!offered) return { success: false, output: null, error: `The ${toolLabel} tool is unavailable in this round.` };
+          const rejected = `Pi rejected the ${toolLabel} arguments.`;
+          if (!finding && !piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success) {
+            return { success: false, output: null, error: rejected };
+          }
+          return runPiHostTool(block, offered, workerToolParameters(offered), dispatch,
+            { rejected, failed: `The ${toolLabel} dispatch failed.` }, executionSignal);
         };
         const execution = execute().then(toolResult => ({ toolResult, toolEndedAt: Date.now() }));
         return { block, call, correlationId, toolStartedAt, execution };
@@ -234,10 +245,7 @@ export function createTurnTools(host: TurnToolsHost) {
     const piRound = {
       tools: piTools,
       blocks: toolUseBlocks,
-      // The host validates and persists findings from the original provider input.
-      parameters: (tool: NativeToolDef) => tool.name === "finding"
-        ? { type: "object" as const, properties: {}, additionalProperties: true }
-        : tool.input_schema,
+      parameters: workerToolParameters,
       rejection: (block: (typeof toolUseBlocks)[number]) => !executionSignal.aborted
         && (block.name === "finding" || piCodeIndexReadSchemas.get(block.name)?.safeParse(block.input).success) ? undefined : rejected(block),
       async dispatch(block: (typeof toolUseBlocks)[number]) {
