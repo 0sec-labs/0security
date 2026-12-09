@@ -21,6 +21,7 @@ import { describeWebConsoleRuntime } from "./operator-services.js";
 import { applyPendingConfiguration, configure, reloadConnection } from "./console-gateway-configuration.js";
 import { approveModeDecisions, canApproveModeDecision, decisionCallbacks, denyDecisions, requestDecision, resolveDecision } from "./console-gateway-decisions.js";
 import { exportWorker, nativeSavedMessages, privateTranscript, resume, save, search } from "./console-gateway-saved.js";
+import { proposeConsoleSourceFix } from "./console-source-remediation.js";
 import { readConsoleSourceVerification, verifyConsoleSource } from "./console-source-verification.js";
 import { planConsoleSourceBatches, scoreConsoleSourceBatches } from "./console-source-batch-plan.js";
 import { preflightConsoleSourceReview, type SourceReviewPreflight } from "./console-source-review.js";
@@ -372,6 +373,11 @@ export class ConsoleGateway {
   async scoreSourceReviewBatches(id: string, input: unknown, signal: AbortSignal) {
     const managed = await this.#sourceReviewReadySession(id);
     return scoreConsoleSourceBatches(managed, input, this.#options, signal);
+  }
+
+  async proposeSourceFix(id: string, input: unknown, signal: AbortSignal) {
+    const managed = await this.#sourceReviewReadySession(id);
+    return proposeConsoleSourceFix(managed, input, this.#options, signal);
   }
 
   async verifySourceReview(id: string, input: unknown, signal: AbortSignal) {

@@ -1,6 +1,6 @@
 /** Bounded defensive source-fix proposal. The model has no tools and can edit only operator-approved files. */
 import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { createNativeApiRuntime, isIaCYamlPath, isGitHubWorkflowPath, isReviewableGitHubWorkflow, isInventorySourceFile, isRecoverableOutputCap, isReviewableIaCYaml, MAX_IAC_YAML_BYTES, type NativeRuntimeResult } from "@0/engine";
 import { getRates, hasKnownPricing, splitCost, type FixPolicy } from "@0/engine/shared";
@@ -24,7 +24,7 @@ const SYSTEM = "Propose one minimal defensive source edit that remedies the revi
 
 const JAVA_DEPENDENCY_GUIDANCE = "For a Java dependency finding, use only the fixed version specified in the finding. Return null if no fixed version is given, if the version is dynamic or a range, or if its authoritative definition is outside the committed files shown. Do not override an external parent POM or BOM. Change the existing version definition when visible. A transitive dependency with no existing version definition may be pinned in an existing dependency management or constraints block. Do not edit lockfiles or unrelated dependencies.";
 
-interface PiFixOutcome {
+export interface PiFixOutcome {
   failed: boolean;
   timedOut: boolean;
   budgetExhausted: boolean;
@@ -34,6 +34,7 @@ interface PiFixOutcome {
   costUsd?: number;
   costUnknown?: true;
   sourceHead?: string;
+  proposal?: { payloadDigest: string; output: string };
 }
 
 function refused(error: string): PiFixOutcome {
@@ -136,10 +137,15 @@ async function applyEdits(patches: Array<{ source: SourceFile; text: string }>, 
   }
 }
 
-export async function proposePiFix(input: {
+export interface PiFixInput {
   folder: string; finding: FindingToFix; model?: string; budget: number; timeoutMs: number; policy?: FixPolicy;
   git: FixDeps["git"]; includeFile?: readonly string[]; provider?: string; reasoning?: string; signal?: AbortSignal; expectedHead?: string;
-}, createRuntime = createNativeApiRuntime): Promise<PiFixOutcome> {
+  preview?: boolean;
+  expectedPayloadDigest?: string;
+  requestProposal?: (head: string, payloadDigest: string, signal: AbortSignal) => Promise<PiFixOutcome>;
+}
+
+export async function proposePiFix(input: PiFixInput, createRuntime = createNativeApiRuntime): Promise<PiFixOutcome> {
   const { folder, finding, git, includeFile = [] } = input;
   if (!supportsPiSourceFix(finding)) return refused("Pi needs a finding pinned to a supported source file.");
   const path = finding.path!;
@@ -198,6 +204,98 @@ export async function proposePiFix(input: {
       ? { sources: context }
       : { source: numberedSource }),
   });
+  const baseSystem = includeFile.length ? MULTI_SYSTEM : start === undefined
+    ? SYSTEM + " No line was cited. Identify the location from the finding and limit the edit to 12 original lines."
+    : SYSTEM;
+  const system = isJavaBuildFile(path) ? baseSystem + " " + JAVA_DEPENDENCY_GUIDANCE : baseSystem;
+  const timeLimit = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(input.timeoutMs, 2 ** 31 - 1))));
+  const signal = input.signal ? AbortSignal.any([input.signal, timeLimit]) : timeLimit;
+  const timeout = () => ({ ...refused("The Pi proposal reached its time limit."), timedOut: true });
+  const interrupted = () => input.signal?.aborted ? refused("The Pi proposal was cancelled.") : timeout();
+  const payloadDigest = createHash("sha256").update(JSON.stringify([system, payload])).digest("hex");
+  if (input.expectedPayloadDigest && input.expectedPayloadDigest !== payloadDigest) {
+    return refused("The engine source or approved edit request differs from the client snapshot.");
+  }
+  const inference = input.requestProposal
+    ? await input.requestProposal(head, payloadDigest, signal)
+    : await inferPiFix(input, system, payload, expandedContext, signal, interrupted, createRuntime);
+  const { costUsd, tokens } = inference;
+  const measured = { costUsd, tokens };
+  if (inference.failed) return inference;
+  if (signal.aborted) return { ...interrupted(), ...measured };
+  if (inference.costUnknown || typeof costUsd !== "number" || !Number.isFinite(costUsd) || costUsd < 0 || costUsd > input.budget
+    || !Number.isSafeInteger(tokens) || tokens! < 0) {
+    return { ...refused("The Pi proposal did not include valid usage."), costUnknown: true };
+  }
+  let output: string | undefined;
+  if (input.requestProposal) {
+    if (inference.sourceHead !== head || inference.proposal?.payloadDigest !== payloadDigest) {
+      return { ...refused("The engine proposal does not match the pinned source and edit request."), ...measured };
+    }
+    output = inference.proposal.output;
+  } else if ("output" in inference && typeof inference.output === "string") {
+    output = inference.output;
+  }
+  if (!output) return { ...refused("Pi returned no proposal."), ...measured };
+  let response: unknown;
+  try { response = JSON.parse(output); } catch { return { ...refused("Pi returned invalid proposal JSON."), ...measured }; }
+  const validKeys = (value: unknown, keys: string): value is Record<string, unknown> =>
+    Boolean(value && typeof value === "object" && Object.keys(value).sort().join(",") === keys);
+  const malformed = () => ({ ...refused("Pi did not supply a valid, bounded edit at the finding."), ...measured });
+  if (!validKeys(response, includeFile.length ? "edits,summary" : "endLine,replacement,startLine,summary")
+      || typeof response.summary !== "string" || response.summary.length > 400) return malformed();
+  const { summary } = response;
+  const edits = includeFile.length ? response.edits : [{ ...response, path }];
+  if (!Array.isArray(edits) || !edits.length || edits.length > sources.size) return malformed();
+  const pathsEdited = new Set<string>();
+  const patches: Array<{ source: SourceFile; text: string }> = [];
+  for (const value of edits) {
+    if ((includeFile.length && !validKeys(value, "endLine,path,replacement,startLine")) || !value || typeof value !== "object") return malformed();
+    const edit = value as Edit;
+    const source = sources.get(edit.path);
+    if (!source || pathsEdited.has(edit.path)
+        || !Number.isSafeInteger(edit.startLine) || !Number.isSafeInteger(edit.endLine)
+        || edit.startLine < 1 || edit.endLine > source.lines.length || edit.endLine < edit.startLine
+        || (edit.path === path && start !== undefined && end !== undefined
+          ? edit.startLine < earliest || edit.endLine > latest || edit.startLine > end || edit.endLine < start
+          : edit.endLine - edit.startLine + 1 > 12)
+        || typeof edit.replacement !== "string" || Buffer.byteLength(edit.replacement) > 8192
+        || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(edit.replacement)) return malformed();
+    pathsEdited.add(edit.path);
+    const replacement = edit.replacement === "" ? [] : edit.replacement.split(/\r?\n/);
+    const text = [...source.lines.slice(0, edit.startLine - 1), ...replacement, ...source.lines.slice(edit.endLine)].join(source.lineEnding);
+    if (!text || text === source.source) return { ...refused("Pi did not produce a source change."), ...measured };
+    if (source.infrastructureYaml && !isReviewableIaCYaml(text)) {
+      return { ...refused("The Pi edit would leave the approved infrastructure manifest format."), ...measured };
+    }
+    if (source.workflowYaml && !isReviewableGitHubWorkflow(text)) {
+      return { ...refused("The Pi edit would leave the approved GitHub Actions workflow format."), ...measured };
+    }
+    patches.push({ source, text });
+  }
+  if (!pathsEdited.has(path)) return malformed();
+  try {
+    for (const source of sources.values()) {
+      if (await realpath(source.file) !== source.file || !(await readFile(source.file)).equals(source.sourceBytes)) {
+        return { ...refused("The worktree source changed while Pi was reviewing it."), ...measured };
+      }
+    }
+    if ((await git(root, ["rev-parse", "--verify", "HEAD"])).trim() !== head) {
+      return { ...refused("The worktree Git base changed while Pi was reviewing it."), ...measured };
+    }
+    if (!input.preview) await applyEdits(patches, signal);
+  }
+  catch {
+    return { ...(signal.aborted ? interrupted() : refused("The Pi edit could not be applied safely.")), ...measured };
+  }
+  return { failed: false, timedOut: false, budgetExhausted: false, ...measured, reply: summary, sourceHead: head,
+    ...(input.preview ? { proposal: { payloadDigest, output } } : {}) };
+}
+
+async function inferPiFix(
+  input: PiFixInput, system: string, payload: string, expandedContext: boolean, signal: AbortSignal,
+  interrupted: () => PiFixOutcome, createRuntime: typeof createNativeApiRuntime,
+): Promise<PiFixOutcome & { output?: string }> {
   const env = { ...webRuntimeEnv(), ZERO_LLM_FALLBACK: "", ZERO_LLM_MAX_RETRIES: "0", ZERO_LLM_429_MAX_RETRIES: "0",
     ZERO_LLM_STREAM_MAX_ATTEMPTS: "1", ZERO_REQUIRE_RETRY_SAFE_RECEIPT: "1", ZERO_MAX_COMPLETION_TOKENS: String(MAX_OUTPUT_TOKENS), ZERO_SUPPRESS_PROVIDER_STARTUP_LOG: "1" };
   const runtime = createRuntime({ type: "api", ...(input.model ? { model: input.model } : {}), ...(input.provider ? { provider: input.provider as Parameters<typeof createNativeApiRuntime>[0]["provider"] } : {}),
@@ -227,14 +325,6 @@ export async function proposePiFix(input: {
     return refused("Pi needs the selected provider with known pricing and an enforced output limit.");
   }
   const rates = getRates(model);
-  const baseSystem = includeFile.length ? MULTI_SYSTEM : start === undefined
-    ? SYSTEM + " No line was cited. Identify the location from the finding and limit the edit to 12 original lines."
-    : SYSTEM;
-  const system = isJavaBuildFile(path) ? baseSystem + " " + JAVA_DEPENDENCY_GUIDANCE : baseSystem;
-  const timeLimit = AbortSignal.timeout(Math.max(1, Math.floor(Math.min(input.timeoutMs, 2 ** 31 - 1))));
-  const signal = input.signal ? AbortSignal.any([input.signal, timeLimit]) : timeLimit;
-  const timeout = () => ({ ...refused("The Pi proposal reached its time limit."), timedOut: true });
-  const interrupted = () => input.signal?.aborted ? refused("The Pi proposal was cancelled.") : timeout();
   const maximumInputRate = Math.max(rates.input, rates.cacheWrite ?? rates.input * 1.25, rates.cachedInput ?? rates.input);
   const measured = { costUsd: 0, tokens: 0 };
   let continuation = false;
@@ -284,57 +374,6 @@ export async function proposePiFix(input: {
   if (result.stopReason !== "end_turn" || result.error || result.cancelled || result.content.some(block => block.type !== "text")) {
     return { ...refused("Pi did not complete a text-only proposal."), ...measured };
   }
-  const output = result.content.map(block => block.type === "text" ? block.text : "").join("").trim();
-  let response: unknown;
-  try { response = JSON.parse(output); } catch { return { ...refused("Pi returned invalid proposal JSON."), ...measured }; }
-  const validKeys = (value: unknown, keys: string): value is Record<string, unknown> =>
-    Boolean(value && typeof value === "object" && Object.keys(value).sort().join(",") === keys);
-  const malformed = () => ({ ...refused("Pi did not supply a valid, bounded edit at the finding."), ...measured });
-  if (!validKeys(response, includeFile.length ? "edits,summary" : "endLine,replacement,startLine,summary")
-      || typeof response.summary !== "string" || response.summary.length > 400) return malformed();
-  const { summary } = response;
-  const edits = includeFile.length ? response.edits : [{ ...response, path }];
-  if (!Array.isArray(edits) || !edits.length || edits.length > sources.size) return malformed();
-  const pathsEdited = new Set<string>();
-  const patches: Array<{ source: SourceFile; text: string }> = [];
-  for (const value of edits) {
-    if ((includeFile.length && !validKeys(value, "endLine,path,replacement,startLine")) || !value || typeof value !== "object") return malformed();
-    const edit = value as Edit;
-    const source = sources.get(edit.path);
-    if (!source || pathsEdited.has(edit.path)
-        || !Number.isSafeInteger(edit.startLine) || !Number.isSafeInteger(edit.endLine)
-        || edit.startLine < 1 || edit.endLine > source.lines.length || edit.endLine < edit.startLine
-        || (edit.path === path && start !== undefined && end !== undefined
-          ? edit.startLine < earliest || edit.endLine > latest || edit.startLine > end || edit.endLine < start
-          : edit.endLine - edit.startLine + 1 > 12)
-        || typeof edit.replacement !== "string" || Buffer.byteLength(edit.replacement) > 8192
-        || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(edit.replacement)) return malformed();
-    pathsEdited.add(edit.path);
-    const replacement = edit.replacement === "" ? [] : edit.replacement.split(/\r?\n/);
-    const text = [...source.lines.slice(0, edit.startLine - 1), ...replacement, ...source.lines.slice(edit.endLine)].join(source.lineEnding);
-    if (!text || text === source.source) return { ...refused("Pi did not produce a source change."), ...measured };
-    if (source.infrastructureYaml && !isReviewableIaCYaml(text)) {
-      return { ...refused("The Pi edit would leave the approved infrastructure manifest format."), ...measured };
-    }
-    if (source.workflowYaml && !isReviewableGitHubWorkflow(text)) {
-      return { ...refused("The Pi edit would leave the approved GitHub Actions workflow format."), ...measured };
-    }
-    patches.push({ source, text });
-  }
-  if (!pathsEdited.has(path)) return malformed();
-  try {
-    for (const source of sources.values()) {
-      if (await realpath(source.file) !== source.file || !(await readFile(source.file)).equals(source.sourceBytes)) {
-        return { ...refused("The worktree source changed while Pi was reviewing it."), ...measured };
-      }
-    }
-    if ((await git(root, ["rev-parse", "--verify", "HEAD"])).trim() !== head) {
-      return { ...refused("The worktree Git base changed while Pi was reviewing it."), ...measured };
-    }
-    await applyEdits(patches, signal);
-  }
-  catch {
-    return { ...(signal.aborted ? interrupted() : refused("The Pi edit could not be applied safely.")), ...measured };
-  }
-  return { failed: false, timedOut: false, budgetExhausted: false, ...measured, reply: summary, sourceHead: head };
+  return { failed: false, timedOut: false, budgetExhausted: false, ...measured,
+    output: result.content.map(block => block.type === "text" ? block.text : "").join("").trim() };
 }

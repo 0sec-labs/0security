@@ -251,6 +251,14 @@ export async function handleWebConsoleApiRequest(
         const triage = await gateway.scoreSourceReviewBatches(id, input, abort.signal);
         if (!res.destroyed) json(res, 200, { triage });
       } finally { res.removeListener("close", onClose); }
+    } else if (action === "source-review" && parts[3] === "fix-proposal" && parts.length === 4 && method === "POST") {
+      const abort = new AbortController();
+      const onClose = () => abort.abort();
+      res.once("close", onClose);
+      try {
+        const proposal = await gateway.proposeSourceFix(id, input, abort.signal);
+        if (!res.destroyed) json(res, 200, { proposal });
+      } finally { res.removeListener("close", onClose); }
     } else if (action === "source-review" && parts[3] === "verify" && parts.length === 4 && method === "POST") {
       const abort = new AbortController();
       const onClose = () => abort.abort();

@@ -1,3 +1,4 @@
+import { proposeFixOnAttachedPi } from "./fix-remote-pi.js";
 import { proposePiFix, solePiFixSource, supportsPiSourceFix } from "./fix-pi.js";
 import { workspaceGitEnv } from "../workspace-git-env.js";
 import { metricPullRequest } from "../metric-pr.js";
@@ -313,7 +314,7 @@ export function pullRequestBody(finding: FindingToFix, summary: string | undefin
 
 export interface FixOptions extends ConsoleTransportOptions {
   host?: string; bitbucketUrl?: string;
-  retryPublication?: boolean; pi?: boolean; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
+  retryPublication?: boolean; pi?: boolean; engineWorkspace?: string; provider?: string; reasoning?: string; sourceFile?: string; includeFile?: string[]; signal?: AbortSignal;
   repo?: string; base?: string; test?: string[]; ready?: boolean; budget: string; model?: string; timeout: string; pr: boolean; format?: string; policy?: string; policyBundle?: string; policyBundleKey?: string[]; policyBundleKeyFile?: string[]; repoPolicy?: boolean; centralFixPolicy?: (local: FixPolicy | undefined) => FixPolicy; sandbox?: string; sandboxImage?: string; sandboxNetwork?: boolean; variants?: boolean; variantBudget?: string; sandboxSetup?: string[]; sandboxProfile?: string; sandboxMavenSettings?: string; ticket?: string;
 }
 
@@ -443,8 +444,11 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
     const sandbox = sandboxSpec({ ...options, sandboxProfile: undefined });
     // Fail closed before any model spend: a missing KVM or a wrong image digest never falls back to the host.
     if (sandbox?.backend === "smolvm") await assertSmolvmLinuxReady(smolvmLinuxConfigFromEnv());
-    if (options.computer || options.engineUrl) throw new UsageError("0security fix edits files on this machine; run it against the local console.");
-    const requirePi = options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
+    const attached = Boolean(options.computer || options.engineUrl);
+    if (options.engineWorkspace && (!attached || !isAbsolute(options.engineWorkspace))) {
+      throw new UsageError("--engine-workspace requires an attached engine and an absolute path on that engine.");
+    }
+    const requirePi = attached || options.pi || Boolean(options.provider || options.reasoning || options.sourceFile || options.includeFile?.length);
     const storedFinding = deps.loadFinding(id, options.dbPath);
     if (options.sourceFile && storedFinding.path) throw new UsageError("--source-file is for findings without a recorded source path.");
     let finding = options.sourceFile ? { ...storedFinding, path: options.sourceFile } : storedFinding;
@@ -593,11 +597,15 @@ async function runFixFlow(id: string, options: FixOptions, deps: FixDeps): Promi
       thread = { costUsd: 0, tokens: 0, reply: direct.summary, failed: false, timedOut: false, budgetExhausted: false };
     } else if (requirePi || (deps.proposePiFix && supportsPiSourceFix(finding))) {
       deps.err("requesting a bounded Pi source edit");
-      proposal = await (deps.proposePiFix ?? proposePiFix)({
+      const piInput: Parameters<typeof proposePiFix>[0] = {
         folder: tree, finding, ...scanModelField(options), provider: options.provider, reasoning: options.reasoning, budget,
         timeoutMs: Number(options.timeout) * 1000, git: deps.git, signal: options.signal, policy,
         includeFile: options.includeFile, expectedHead: inferredSource?.head,
-      });
+      };
+      if (attached) piInput.requestProposal = (head, digest, signal) => proposeFixOnAttachedPi(
+        () => deps.open(options), options.engineWorkspace ?? repo, piInput, head, digest, signal,
+      );
+      proposal = await (deps.proposePiFix ?? proposePiFix)(piInput);
       thread = proposal;
     } else {
       if (direct.reason) deps.err(`not changed directly (${direct.reason}); asking the model`);
@@ -923,6 +931,7 @@ export function registerFixCommand(program: Command, deps: FixDeps = defaults): 
     .option("--host <host>", "Code host: github, bitbucket-cloud or bitbucket-dc (inferred from origin)")
     .option("--bitbucket-url <url>", "Bitbucket Data Center HTTPS base URL, including any context path (or BITBUCKET_URL)")
     .option("--repo <dir>", "Git repository the finding is in (default: the current directory)")
+    .option("--engine-workspace <path>", "Absolute path to the pinned checkout on the attached engine")
     .option("--base <branch>", "Branch to start from and open the pull request against (default: the remote's default branch)")
     .option("--test <command>", "Check to run after the change; repeat for several. A failing check makes the pull request a draft", collect)
     .option("--ready", "Open the pull request ready for review even when no --test ran. Without it, a pull request with no checks is a draft")

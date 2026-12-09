@@ -1,0 +1,52 @@
+import { z } from "zod";
+import type { ConsoleClient } from "../console-client.js";
+import { REMOTE_PI_FIX_CAPABILITY, remotePiFixInput, remotePiFixResult } from "../remote-pi-fix.js";
+import { REMOTE_PI_VERIFICATION_SESSION } from "../remote-pi-verification.js";
+import type { PiFixInput, PiFixOutcome } from "./fix-pi.js";
+
+const session = z.object({ session: z.object({ id: REMOTE_PI_VERIFICATION_SESSION }) });
+const response = z.object({ proposal: remotePiFixResult });
+
+export async function proposeFixOnAttachedPi(
+  open: () => Promise<ConsoleClient>, workspace: string, input: PiFixInput,
+  head: string, payloadDigest: string, signal: AbortSignal,
+): Promise<PiFixOutcome> {
+  const failure = { failed: true, timedOut: false, budgetExhausted: false };
+  const { finding, model, provider, reasoning, budget } = input;
+  const payload = remotePiFixInput.safeParse({
+    head, payloadDigest, timeoutMs: Math.max(1, Math.min(25_000, Math.floor(input.timeoutMs))),
+    finding: {
+      id: finding.id, title: finding.title.slice(0, 300), description: finding.description.slice(0, 2500),
+      severity: finding.severity, category: finding.category, path: finding.path,
+      startLine: finding.startLine, endLine: finding.endLine, fixExplanation: finding.fixExplanation?.slice(0, 600),
+    },
+    includeFile: input.includeFile ?? [], policy: input.policy,
+  });
+  const unspent = { ...failure, costUsd: 0, tokens: 0 };
+  if (!payload.success) return { ...unspent, error: "The engine requires a bounded remediation request with a tracked source path." };
+  let client: ConsoleClient | undefined;
+  let id: string | undefined;
+  let route: string | undefined;
+  let dispatched = false;
+  try {
+    client = await open();
+    if (!await client.supportsCapability?.(REMOTE_PI_FIX_CAPABILITY)) {
+      return { ...unspent, error: "The selected engine lacks pinned source remediation support." };
+    }
+    const created = await client.request("POST", "/api/console/sessions", {
+      title: "Pinned source remediation", runtime: { model, providerId: provider, reasoningEffort: reasoning }, costCeilingUsd: budget,
+    }, signal);
+    id = session.parse(created).session.id;
+    route = `/api/console/sessions/${id}`;
+    await client.request("PATCH", `${route}/configuration`, { workspacePath: workspace }, signal);
+    if (signal.aborted) return { ...unspent, error: "Remediation cancelled." };
+    dispatched = true;
+    return response.parse(await client.request("POST", `${route}/source-review/fix-proposal`, payload.data, signal)).proposal;
+  } catch (error) {
+    if (dispatched) return { ...failure, costUnknown: true, error: `Engine remediation response unavailable for session ${id}.` };
+    return { ...unspent, error: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (route) await client?.request("POST", `${route}/delete`, {}, AbortSignal.timeout(2000)).catch(() => undefined);
+    client?.dispose();
+  }
+}

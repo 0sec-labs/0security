@@ -239,7 +239,7 @@ describe("bounded committed-source scan", () => {
       if (changesDuringPrepass) writeFileSync(join(dir, "app.js"), "export const retentionDays = 90;\n");
       return { tools: ["semgrep"], leads: [], total: 0 };
     });
-    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
       expect(source).toMatchObject({ head, worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
         files: [{ path: "app.js", content: "export const retentionDays = 60;\n" }] });
       expect(beforeDispatch?.(0.02)).toBe(true);
@@ -472,7 +472,7 @@ describe("bounded committed-source scan", () => {
     const f = fakes(finishedSnapshot());
     const seen = new Set<string>();
     f.deps.changedFiles = async () => new Set();
-    f.deps.runPiSourceScan = vi.fn(async ({ source, known, beforeDispatch }) => {
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, known, beforeDispatch }) => {
       expect(beforeDispatch?.(0.02)).toBe(true);
       const files = source.files.map(file => file.path);
       for (const path of known?.map(item => item.path) ?? []) {
@@ -1143,7 +1143,7 @@ describe("bounded committed-source scan", () => {
     f.deps.changedFiles = async () => new Set(paths);
     f.deps.gitHead = async () => head;
     const reviewed = new Set<string>();
-    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
       expect(beforeDispatch?.(0.03)).toBe(true);
       expect(source.files.length).toBeLessThanOrEqual(40);
       const files = source.files.map(file => file.path);
@@ -1215,7 +1215,7 @@ describe("bounded committed-source scan", () => {
     f.deps.changedFiles = async () => new Set();
     f.deps.gitHead = async () => head;
     const calls: string[][] = [];
-    f.deps.runPiSourceScan = vi.fn(async ({ source, beforeDispatch }) => {
+    f.deps.runPiSourceScan = vi.fn<NonNullable<ScanDeps["runPiSourceScan"]>>(async ({ source, beforeDispatch }) => {
       expect(beforeDispatch?.(0.03)).toBe(true);
       const reviewed = source.files.map(file => file.path);
       calls.push(reviewed);

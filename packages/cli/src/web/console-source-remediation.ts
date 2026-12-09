@@ -1,0 +1,63 @@
+import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { osecDB } from "@0/engine/storage";
+import type { FixPolicy } from "@0/engine/shared";
+import { proposePiFix } from "../commands/fix-pi.js";
+import { defaultFixDeps } from "../commands/fix.js";
+import { consoleExecutionProfile } from "../console-execution.js";
+import { remotePiFixInput, remotePiFixResult } from "../remote-pi-fix.js";
+import { assertRemoteReviewPolicy, boundedConsoleSourceRuntime } from "./console-source-review.js";
+import { ConsoleGatewayError, type ConsoleGatewayOptions, type ManagedSession } from "./console-gateway-types.js";
+
+export async function proposeConsoleSourceFix(managed: ManagedSession, input: unknown, options: ConsoleGatewayOptions, signal: AbortSignal) {
+  const request = remotePiFixInput.safeParse(input);
+  if (!request.success) throw new ConsoleGatewayError("Invalid pinned remediation proposal request.", 400);
+  const { workspacePath, executionEpoch, runtime, costCeilingUsd, session } = managed;
+  const identity = runtime?.connectionIdentity();
+  const reasoning = runtime?.reasoningConfiguration()?.effort;
+  if (!workspacePath || !runtime || !identity || !costCeilingUsd || costCeilingUsd > (options.sourceReviewCostCapUsd ?? costCeilingUsd)) {
+    throw new ConsoleGatewayError("Pinned remediation requires an authorized workspace and model budget.", 403);
+  }
+  assertRemoteReviewPolicy(workspacePath, options);
+  const current = () => managed.status === "ready" && managed.runtime === runtime
+    && runtime.connectionIdentity() === identity && runtime.reasoningConfiguration()?.effort === reasoning
+    && managed.workspacePath === workspacePath && managed.execution.workspacePath === workspacePath
+    && managed.executionEpoch === executionEpoch && managed.costCeilingUsd === costCeilingUsd && managed.session === session
+    && !managed.turn && !managed.configuration && !managed.pendingConfiguration && !signal.aborted;
+  if (!current() || realpathSync.native(workspacePath) !== workspacePath || managed.execution.backend !== "local"
+    || managed.execution.status !== "ready" || consoleExecutionProfile(options.homeDir) !== "local"
+    || !["review", "audit", "report"].includes(managed.role) || managed.requiresModelRelay || managed.modelRelayId
+    || managed.usage.inputTokens || managed.usage.outputTokens || session?.messages.length !== 0 || managed.sourceReviewAbort) {
+    throw new ConsoleGatewayError("The engine session is unavailable for pinned remediation.", 409);
+  }
+  const bounded = boundedConsoleSourceRuntime(runtime);
+  const id = "pi-remediation-" + createHash("sha256").update(managed.savedId ?? managed.id).digest("hex");
+  const db = new osecDB(options.dbPath);
+  const cancellation = new AbortController();
+  try {
+    db.transaction(() => {
+      if (db.getScan(id)) throw new ConsoleGatewayError("The engine session already accepted pinned remediation.", 409);
+      db.createScan({ target: `source:${workspacePath}`, depth: "default", format: "json", runtime: "api" }, id);
+    });
+  } catch (error) { db.close(); throw error; }
+  managed.sourceReviewAbort = cancellation;
+  try {
+    const { finding, head, payloadDigest, includeFile, policy, timeoutMs } = request.data;
+    const result = await proposePiFix({
+      folder: workspacePath, finding: { ...finding, fingerprint: finding.id }, includeFile, policy: policy as FixPolicy | undefined,
+      expectedHead: head, expectedPayloadDigest: payloadDigest, preview: true, git: defaultFixDeps.git,
+      model: bounded.resolvedModel(), provider: bounded.resolvedProvider(), reasoning,
+      budget: costCeilingUsd, timeoutMs, signal: AbortSignal.any([signal, cancellation.signal]),
+    }, () => bounded);
+    const proposal = remotePiFixResult.parse(current() && !cancellation.signal.aborted ? result : {
+      failed: true, timedOut: result.timedOut, budgetExhausted: result.budgetExhausted,
+      costUsd: result.costUsd, tokens: result.tokens, costUnknown: result.costUnknown,
+      error: "Pinned remediation was interrupted or the session changed.",
+    });
+    db.completeScan(id, { source: "pi-pinned-remediation", proposal });
+    return proposal;
+  } finally {
+    db.close();
+    if (managed.sourceReviewAbort === cancellation) managed.sourceReviewAbort = undefined;
+  }
+}

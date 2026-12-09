@@ -242,12 +242,11 @@ describe("0 findings fix", () => {
     expect((await runFix("f-1", options(), harness({ status: "", error: "OpenAI API error 503: overloaded" }).deps))?.refusal).toBeUndefined();
   });
 
-  it("commits but does not push with --no-pr, and refuses a remote engine", async () => {
+  it("commits but does not push with --no-pr", async () => {
     const h = harness();
     const outcome = await runFix("f-1", options({ pr: false }), h.deps);
     expect(outcome).toMatchObject({ committed: true });
     expect(h.calls.some(call => call.startsWith("git push"))).toBe(false);
-    await expect(runFix("f-1", options({ computer: "box" }), harness().deps)).rejects.toThrow("local console");
   });
 
   it("names a --base that does not exist before any work starts", async () => {

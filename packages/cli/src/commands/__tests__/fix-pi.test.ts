@@ -448,7 +448,7 @@ it("refuses expanded remediation context when the connection has no verified win
   const unlisted = (() => ({
     ...factory({ type: "api", timeout: 5000 }),
     resolvedModel: () => "fixture-no-verified-context",
-  })) as typeof createNativeApiRuntime;
+  })) as unknown as typeof createNativeApiRuntime;
   expect(await proposePiFix({ ...input, includeFile: ["additional.js"] }, unlisted)).toMatchObject({
     failed: true, error: expect.stringContaining("verified context window"),
   });
@@ -749,3 +749,29 @@ it.runIf(Boolean(process.env.ZERO_FIX_REHEARSAL_CLI)).each(verificationProfiles)
     await new Promise<void>(done => server.close(() => done()));
   }
 }, 60_000);
+
+it("validates an attached proposal against the client snapshot before applying it", async () => {
+  const input = await fixture();
+  const { factory } = runtime();
+  const preview = await proposePiFix({ ...input, preview: true }, factory);
+  expect(preview).toMatchObject({ failed: false, proposal: { output: JSON.stringify(proposal) } });
+  expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
+
+  const mismatch = await proposePiFix({
+    ...input, requestProposal: async () => ({
+      ...preview, proposal: { ...preview.proposal!, payloadDigest: "0".repeat(64) },
+    }),
+  });
+  expect(mismatch).toMatchObject({ failed: true, tokens: 240 });
+  expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original);
+
+  const result = await proposePiFix({
+    ...input, requestProposal: async (head, digest) => {
+      expect(head).toBe(preview.sourceHead);
+      expect(digest).toBe(preview.proposal?.payloadDigest);
+      return preview;
+    },
+  });
+  expect(result).toMatchObject({ failed: false, tokens: 240 });
+  expect(readFileSync(join(input.folder, "example.js"), "utf8")).toBe(original.replace("console.log(info.apiToken);", proposal.replacement));
+});
