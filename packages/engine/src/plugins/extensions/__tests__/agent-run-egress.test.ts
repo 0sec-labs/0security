@@ -5,7 +5,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { diag } from "../../../diagnostics/channel.js";
 import { planSandbox, type SandboxStatus } from "../../../sandbox/backend.js";
 import {
   endpointFromGatewayUrl,
@@ -147,5 +148,54 @@ describe("blocked egress attempt log", () => {
       { dest: "198.51.100.7:443" },
     ]);
     expect(parseBlockedEgressLog(text, "missing:")).toEqual([]);
+  });
+
+  it("planSandbox cleanup logs blocked netns attempts to diag and onBlockedEgress before teardown", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-egr-log-"));
+    const warnSpy = vi.spyOn(diag, "warn");
+    try {
+      const ext = path.join(tmp, "ext");
+      fs.mkdirSync(ext);
+      fs.writeFileSync(path.join(ext, "run.js"), "console.log('ok');\n");
+      let logPrefix = "";
+      const observed: Array<{ dest: string }> = [];
+      const plan = planSandbox(
+        { decl: { readPaths: [], writePaths: [], programs: [], network: true }, extensionDir: ext, workspace: null, argv: [process.execPath, path.join(ext, "run.js")], interpreters: [], env: { PATH: path.dirname(process.execPath) }, cwd: ext, label: "script run.js of ext" },
+        {
+          status: linuxOk,
+          env: { OPENAI_BASE_URL: "https://api.openai.com/v1" },
+          agentRun: { gatewayUrl: "https://api.openai.com/v1" },
+          onBlockedEgress: (b) => observed.push(...b),
+          netnsDeps: {
+            probe: { ok: true, runner: "ip", detail: "ok" },
+            bins: { ip: "/sbin/ip", iptables: "/sbin/iptables", ip6tables: "/sbin/ip6tables", sysctl: "/sbin/sysctl", sudo: "/usr/bin/sudo", setpriv: "/usr/bin/setpriv" },
+            ids: { uid: 1000, gid: 1000 },
+            sweep: false,
+            resolve: () => ["203.0.113.5"],
+            exec: (_file, args) => {
+              const idx = args.indexOf("--log-prefix");
+              if (idx >= 0 && args[idx + 1]) logPrefix = args[idx + 1]!;
+              return { ok: true, status: 0, stdout: args.includes("-n") ? "0" : "", stderr: "" };
+            },
+            kernelLog: () => `[  12.0] ${logPrefix}IN= OUT=0epabcd SRC=10.76.0.2 DST=198.51.100.42 LEN=60 PROTO=TCP SPT=40000 DPT=443\n`,
+          },
+        },
+      );
+      if (plan.kind === "refused") throw new Error(plan.error);
+      expect(plan).toMatchObject({ kind: "sandboxed" });
+      if (plan.kind === "sandboxed") {
+        expect(plan.readBlockedAttempts?.()).toEqual([{ dest: "198.51.100.42:443" }]);
+        plan.cleanup();
+      }
+      expect(observed).toEqual([{ dest: "198.51.100.42:443" }]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "egress_blocked",
+        expect.stringContaining("198.51.100.42:443"),
+        expect.objectContaining({ label: "script run.js of ext" }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

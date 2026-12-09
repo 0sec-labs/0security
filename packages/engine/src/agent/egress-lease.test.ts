@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { diag } from "../diagnostics/channel.js";
 import { EgressLease, egressProxyWanted, targetHostEntry } from "./egress-lease.js";
 
 const leases: EgressLease[] = [];
@@ -31,12 +32,22 @@ describe("egress lease", () => {
   });
   it("allows the scan target host and audits a denial", async () => {
     const decisions: unknown[] = [];
-    const l = lease({}, { target: "http://127.0.0.1:9" }, { ZERO_EGRESS_PROXY: "floor" }, d => decisions.push(d));
-    const env = await l.shellEnv();
-    const url = new URL(env.HTTP_PROXY!);
-    const status = await rawRequest(Number(url.port), "GET http://169.254.169.254/ HTTP/1.1\r\nHost: 169.254.169.254\r\n\r\n");
-    expect(status).toContain("403");
-    expect(decisions).toEqual([expect.objectContaining({ decision: "deny", host: "169.254.169.254" })]);
+    const warnSpy = vi.spyOn(diag, "warn");
+    try {
+      const l = lease({}, { target: "http://127.0.0.1:9" }, { ZERO_EGRESS_PROXY: "floor" }, d => decisions.push(d));
+      const env = await l.shellEnv();
+      const url = new URL(env.HTTP_PROXY!);
+      const status = await rawRequest(Number(url.port), "GET http://169.254.169.254/ HTTP/1.1\r\nHost: 169.254.169.254\r\n\r\n");
+      expect(status).toContain("403");
+      expect(decisions).toEqual([expect.objectContaining({ decision: "deny", host: "169.254.169.254" })]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "egress_blocked",
+        expect.stringContaining("169.254.169.254:80"),
+        expect.objectContaining({ host: "169.254.169.254", port: 80 }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
   it("derives a host entry from a target", () => {
     expect(targetHostEntry("https://app.example.com:8443/x")).toBe("app.example.com:8443");
