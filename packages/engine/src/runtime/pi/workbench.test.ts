@@ -144,10 +144,9 @@ describe.each(Object.keys(guests) as Array<keyof typeof guests>)("guest runtime 
     const host = hostCodex();
     const url = await startProxy(host, "chatgpt-codex", "gpt-5.6-sol");
     const global = vi.fn(async () => { throw new Error("unexpected"); });
-    // A model the host did not grant: the broker answers 403 through the proxy, the runtime reports an error and sends nothing upstream.
-    const runtime = guests[impl]({ type: "api", timeout: 5_000, model: "gpt-ungranted", env: proxyEnv(url) });
-    const result = await runtime.executeNative("", [user("a")], []);
-    expect(result.stopReason).toBe("error");
+    // A model outside the host grant is rejected before the runtime can send anything upstream.
+    expect(() => guests[impl]({ type: "api", timeout: 5_000, model: "gpt-ungranted", env: proxyEnv(url) }))
+      .toThrow("outside the explicit workbench provider grant");
     expect(upstream).toHaveLength(0);
     expect(global).not.toHaveBeenCalled();
   });
@@ -167,6 +166,17 @@ describe("guest proxy runtime on pi-ai: selection and policy rules", () => {
       expect(() => makers[impl]({ type: "api", timeout: 5_000, provider: "openai", env: proxyEnv(url) })).toThrow("must match the host grant");
       expect(() => makers[impl]({ type: "api", timeout: 5_000, env: proxyEnv(url, { ZERO_WORKBENCH_PROVIDER: "bedrock" }) })).toThrow("does not support this provider");
       expect(() => makers[impl]({ type: "api", timeout: 5_000, env: { ...proxyEnv(url), ZERO_WORKBENCH_PROVIDER_MODEL: "bad model!" } })).toThrow("exact workbench provider model");
+    });
+
+    it(`${impl}: admits an additional model only when it appears in the workbench grant`, () => {
+      guest.admitted = true;
+      const model = "gpt-6-luna";
+      const env = proxyEnv(url, { ZERO_WORKBENCH_PROVIDER_MODELS: JSON.stringify(["gpt-5.6-sol", model]) });
+      const runtime = makers[impl]({ type: "api", timeout: 5_000, model, env });
+      expect(runtime.resolvedModel()).toBe(model);
+      expect(() => makers[impl]({ type: "api", timeout: 5_000, model: "gpt-6-sol", env })).toThrow(/outside the explicit workbench/);
+      expect(() => makers[impl]({ type: "api", timeout: 5_000, model, env: { ...env, ZERO_WORKBENCH_PROVIDER_MODELS: JSON.stringify([model]) } }))
+        .toThrow(/Invalid workbench provider model grant/);
     });
 
     it(`${impl}: a gateway admission policy refuses before any request is sent`, async () => {

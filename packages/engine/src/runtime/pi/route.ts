@@ -91,6 +91,7 @@ export function resolvePiRoute(config: RuntimeConfig, env: Readonly<NodeJS.Proce
     // Guest inference is host-brokered: detection validates the selection against the host grant, the route relays to the proxy.
     const detected = detectProvider(config.apiKey, config.model ?? env["ZERO_MODEL"], env, config.provider as ApiProvider | undefined);
     const model = normalizeModelForProvider(detected.provider, config.model ?? env["ZERO_MODEL"] ?? detected.defaultModel);
+    if (!proxy.models.includes(model)) throw new PiRouteError("Model is outside the explicit workbench provider grant");
     const wire = modelWire(detected.provider, detected.wireApi as WireApi, model);
     return relayRoute(detected.provider, wire, model, detected.baseUrl, guestProxyTransport(proxy), proxy);
   }

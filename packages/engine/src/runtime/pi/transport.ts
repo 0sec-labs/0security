@@ -25,7 +25,7 @@ import type { PiApi, PiRoute } from "./route.js";
 /** The origin a transport grant carries as its (never dialled) base URL. */
 export const TRANSPORT_RELAY_ORIGIN = "https://provider-relay.invalid";
 
-export interface GuestProxy { url: string; model: string; provider: ApiProvider }
+export interface GuestProxy { url: string; model: string; models: readonly string[]; provider: ApiProvider }
 
 /** The wire a granted provider speaks (legacy `applyConfiguration` for a transport grant). */
 export function grantWire(provider: string): WireApi {
@@ -69,13 +69,13 @@ export function grantedRouteForModel(route: PiRoute, model: string): PiRoute {
   const auth = route.auth;
   if (auth?.kind !== "grant") throw new Error("Not a transport route");
   if (!auth.transport.models.includes(model) && model !== route.model) throw new Error("Model is outside the explicit provider transport grant");
-  return relayRoute(route.zeroProvider as ApiProvider, route.connWireApi as WireApi, model, route.rawBaseUrl, auth.transport, auth.proxy ? { ...auth.proxy, provider: route.zeroProvider as ApiProvider } : undefined);
+  return relayRoute(route.zeroProvider as ApiProvider, route.connWireApi as WireApi, model, route.rawBaseUrl, auth.transport, auth.proxy ? { ...auth.proxy, models: auth.transport.models, provider: route.zeroProvider as ApiProvider } : undefined);
 }
 
 /** The guest's view of the host broker as a transport: POST the envelope to the fixed loopback route. */
 export function guestProxyTransport(proxy: GuestProxy): GrantedProviderTransport {
   return {
-    provider: proxy.provider as GrantedProviderTransport["provider"], models: [proxy.model],
+    provider: proxy.provider as GrantedProviderTransport["provider"], models: proxy.models,
     // Same hash the legacy client derives for the placeholder credential at the proxy address.
     identity: createHash("sha256").update(JSON.stringify([proxy.provider, proxy.url, WORKBENCH_CREDENTIAL_PLACEHOLDER])).digest("hex"),
     request: (envelope, signal) => fetch(proxy.url, {

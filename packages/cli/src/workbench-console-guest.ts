@@ -123,6 +123,13 @@ async function runGuest(cli: boolean): Promise<number> {
           process.env.ZERO_PROVIDER = selection.provider;
           process.env.ZERO_WORKBENCH_PROVIDER = selection.provider;
           process.env.ZERO_WORKBENCH_PROVIDER_MODEL = selection.model;
+          if (selection.models !== undefined) {
+            if (!Array.isArray(selection.models) || !selection.models.includes(selection.model)
+              || selection.models.length > 32 || selection.models.some(model => typeof model !== "string" || !/^[A-Za-z0-9._:/-]{1,256}$/.test(model))) {
+              throw new Error("Invalid workbench provider model grant");
+            }
+            process.env.ZERO_WORKBENCH_PROVIDER_MODELS = JSON.stringify(selection.models);
+          }
           if (cli) {
             if (!Array.isArray(frame.args) || frame.args.length > 512 || frame.args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Invalid CLI argv");
             if (frame.sourceManifest !== undefined) {

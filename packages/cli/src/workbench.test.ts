@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { launchConfiguredWorkbench, loadWorkbenchConfig, resolveWorkbenchGuestSettings, saveWorkbenchConfig, normalizeWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled } from "./workbench.js";
+import { launchConfiguredWorkbench, loadWorkbenchConfig, resolveWorkbenchGuestSettings, saveWorkbenchConfig, normalizeWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled, workbenchTriageGrant } from "./workbench.js";
 import type { WorkbenchConfig } from "./workbench.js";
 import { DEFAULT_SETTINGS } from "./state/settings.js";
 import * as settings from "./state/settings.js";
@@ -95,4 +95,14 @@ describe("workbench authority boundary", () => {
       expect(windows.loadWorkbenchConfig(home)).toEqual(config);
     } finally { Object.defineProperty(process, "platform", original); vi.resetModules(); }
   });
+});
+
+it("grants only the selected priced triage model on the host scan connection", () => {
+  const settings = { triageModel: "gpt-6-sol" };
+  const env = { ZERO_TRIAGE_MODEL: "gpt-6-luna" };
+  expect(workbenchTriageGrant(["scan", "."], "openai", settings, env)).toBeUndefined();
+  expect(workbenchTriageGrant(["scan", ".", "--triage"], "openai", settings, env)).toBe("gpt-6-luna");
+  expect(workbenchTriageGrant(["scan", ".", "--triage=gpt-6-sol"], "openai", settings, env)).toBe("gpt-6-sol");
+  expect(workbenchTriageGrant(["scan", ".", "--", "--triage"], "openai", settings, env)).toBeUndefined();
+  expect(() => workbenchTriageGrant(["scan", ".", "--triage", "claude-haiku-4-5"], "openai", settings, env)).toThrow(/scan connection/);
 });

@@ -2,7 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync
 import { resolveInvocation } from "./command-grammar.js";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { homeStateDir } from "@0/engine/shared";
+import { hasKnownPricing, homeStateDir, modelProvider } from "@0/engine/shared";
 import { ANALYTICS_LEVEL_ENV, getSmolvmWorkbenchStatus, isAdmittedSmolvmWorkbench, isWorkbenchBrokerProvider, levelAtLeast, resolveAnalyticsLevel, createConsoleRuntime, createWorkbenchProviderBroker } from "@0/engine";
 import type { SmolvmWorkbenchApprovedImage, SmolvmWorkbenchResult } from "@0/engine";
 import { currentWorkbenchAssets } from "./workbench-assets.js";
@@ -13,6 +13,7 @@ import { PROVIDERS } from "./state/provider-status.js";
 import { loadGlobalSettings, normalizeSettings, saveSettings } from "./state/settings.js";
 import type { TuiSettings } from "./state/settings.js";
 import { enforceLinuxProfile } from "./linux-profile.js";
+import { resolveTriageModel } from "./triage-model.js";
 import { FEEDBACK_OPT_OUT_ENV, submissionBlockedReason } from "./state/feedback.js";
 
 // Windows has no POSIX permission bits (Node reports 0666), so the private-mode check only applies elsewhere.
@@ -150,6 +151,24 @@ export function workbenchNetworkEnabled(): boolean {
   return true;
 }
 
+export function workbenchTriageGrant(args: readonly string[], provider: string, settings: Pick<TuiSettings, "triageModel">, env = process.env): string | undefined {
+  const end = args.indexOf("--");
+  const flags = end < 0 ? args : args.slice(0, end);
+  const index = flags.findLastIndex(arg => arg === "--triage" || arg.startsWith("--triage="));
+  if (index < 0) return;
+  const option = flags[index]!;
+  const next = flags[index + 1];
+  const flag = option.includes("=") ? option.slice("--triage=".length) : next && !next.startsWith("-") ? next : true;
+  const choice = resolveTriageModel({ flag, setting: settings.triageModel, env });
+  if (choice.kind !== "chosen") return;
+  const selected = modelProvider(choice.model);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(choice.model) || !hasKnownPricing(choice.model)
+    || (selected !== provider && !(selected === "openai" && (provider === "azure" || provider === "chatgpt-codex")))) {
+    throw new Error("Choose a priced triage model on the workbench's scan connection.");
+  }
+  return choice.model;
+}
+
 /** Leave admitted guest processes and explicitly local invocations in this process. */
 export async function launchConfiguredWorkbench(args: readonly string[]): Promise<number | undefined> {
   const home = process.env.HOME || homedir();
@@ -187,9 +206,11 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (!isWorkbenchBrokerProvider(providerId) || !config.providers.includes(providerId)) throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   const model = runtime.resolvedModel();
   const routing = runtime.modelSelection();
+  const triageModel = command[0] === "scan" ? workbenchTriageGrant(args, providerId, hostSettings) : undefined;
+  if (triageModel) (await import("./web/operator-services.js")).assertSelectionModelsEnabled({ providerId, model: triageModel });
   const route = runtime.workbenchBrokerRoute();
   const broker = createWorkbenchProviderBroker({ provider: providerId,
-    models: [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])],
+    models: [...new Set([model, ...(triageModel ? [triageModel] : []), ...Object.values(routing.agentModels).filter(value => value !== "auto")])],
     resolveCredentials: runtime.workbenchCredentialResolver(),
     baseUrl: route.baseUrl, wireApi: route.wireApi, allowLocalUpstream: config.allowLocalUpstream === true,
   });
@@ -206,7 +227,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   try {
     result = await runWorkbenchCli({
       workbench: config, selection: { provider: providerId, model, ...routing }, provider: { ...broker.grant, request: broker.request, close: broker.close },
-      assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(hostSettings),
+      assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(triageModel ? { ...hostSettings, triageModel } : hostSettings),
       network, args: mapWorkbenchCliArguments(args, workspaceRoot), signal: controller.signal,
       sourceManifest: command[0] === "scan" ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),
