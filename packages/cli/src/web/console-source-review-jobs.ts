@@ -1,7 +1,8 @@
+import { riskyFunctionsInSource } from "@0/engine/shared";
 import { knownIn } from "../scan-known.js";
 import { attachedPinnedSourceScanId, CoverageLedger, LedgerCoordinator, osecDB, type PinnedSourceClaim, type PinnedSourceReceipt } from "@0/engine/storage";
 import { z } from "zod";
-import { continuePiSourceCoverage, retryPiSourceScan, runPiSourceScan } from "../commands/scan-pi-source.js";
+import { continuePiSourceCoverage, followUpPiHotspots, retryPiSourceScan, runPiSourceScan } from "../commands/scan-pi-source.js";
 import { providerRetryFailure } from "../scan-failure.js";
 import { tagCustomFindings } from "../scan-rules.js";
 import { sourceReviewPathsDigest } from "../source-review-selection.js";
@@ -110,8 +111,10 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
   try {
     const timeoutMs = Math.min(host.options.sourceReviewTimeoutMs ?? 120_000, 120_000);
     const deadline = Date.now() + timeoutMs;
-    const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>) => runPiSourceScan({
-      ...(paths ? { coverageFollowup: true } : {}),
+    const hotspots = prepared.hotspotFollowUp ? prepared.source.files.flatMap(file => riskyFunctionsInSource(file.path, file.content).slice(0, 3)) : [];
+    const run = (budget: number, time: number, admit: (ceiling: number) => boolean, paths?: ReadonlySet<string>, targeted = false) => runPiSourceScan({
+      ...(paths && !targeted ? { coverageFollowup: true } : {}),
+      ...(paths && hotspots.length ? { hotspots: hotspots.filter(hotspot => paths.has(hotspot.file)) } : {}),
       source: paths ? { ...prepared.source, files: prepared.source.files.filter(file => paths.has(file.path)) } : prepared.source,
       ...(prepared.prDiff ? { prDiff: paths ? { ...prepared.prDiff, files: prepared.prDiff.files.filter(file => paths.has(file.path)) } : prepared.prDiff } : {}),
       model: prepared.receipt.model, provider: prepared.provider,
@@ -131,7 +134,12 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
       first: initial, source: prepared.source, budget, deadline, limit, signal, requireCompletePass: Boolean(prepared.policies?.length),
       run: (paths, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, paths),
     }) : undefined;
-    const result = coverage?.result ?? initial;
+    const coverageResult = coverage?.result ?? initial;
+    const targeted = !coverage?.rounds && hotspots.length ? await followUpPiHotspots({
+      first: coverageResult, budget, deadline, signal,
+      run: (_first, remaining, admit) => run(remaining, Math.max(1, deadline - Date.now()), admit, new Set(hotspots.map(hotspot => hotspot.file)), true),
+    }) : undefined;
+    const result = targeted ?? coverageResult;
     const cost = result?.costUsd;
     if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > claim.budgetShareUsd) {
       if (signal.aborted) ledger.setStatus(id, "interrupted");
@@ -168,7 +176,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
         ...(prepared.context?.length ? { contextFiles: prepared.context.map(file => file.name) } : {}),
         ...(prepared.prepass ? { prepass: { tools: prepared.prepass.tools, leads: prepared.prepass.leads.length } } : {}) },
       fileCoverage: { inScope: files.length, opened: files.length - unopened.length, unopened,
-        unopenedCount: unopened.length, rounds: { allowed: limit, used: coverage?.rounds ?? 0 } },
+        unopenedCount: unopened.length, rounds: { allowed: limit, used: targeted ? 1 : coverage?.rounds ?? 0 } },
     }, { ...emptyStoredReport(startedAt), findings });
     const db = new osecDB(dbPath);
     try {

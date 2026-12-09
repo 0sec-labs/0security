@@ -363,6 +363,29 @@ describe("durable server-owned bounded source review", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 
+  it("runs attached hotspot inspection against the pinned selection and reopens the same receipt", async () => {
+    const { managed, workspacePath, git, fetch } = fixture();
+    writeFileSync(join(workspacePath, "review.ts"), "export function compareDigests(a, b) { return timingSafeEqual(a, b); }\n");
+    git("add", "review.ts");
+    git("commit", "-m", "verify digest comparisons");
+    const head = git("rev-parse", "HEAD");
+    const host = jobHost();
+    const request = { version: 1, head, paths: ["review.ts"], hotspotFollowUp: true, coverageFollowups: 1 };
+    const reply = JSON.stringify({ reviewed: ["review.ts"], findings: [] });
+    fetch.mockResolvedValueOnce(reviewResponse(reply)).mockResolvedValueOnce(reviewResponse(reply));
+    expect(await startConsoleSourceReview(host, managed, request)).toMatchObject({ state: "running" });
+    await managed.turn;
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(String(fetch.mock.calls[1]?.[1]?.body)).toContain("Inspect the listed hotspot line ranges");
+    const done = consoleSourceReviewStatus(host, managed, { version: 1 });
+    expect(done).toMatchObject({ state: "complete", head, opened: 1, usage: { inputTokens: 24, outputTokens: 10 } });
+    if (done.state !== "complete") throw new Error("Missing settled receipt");
+    expect(retainedScanSnapshot(done.reportId, host.options.dbPath)).toMatchObject({ fileCoverage: { rounds: { allowed: 1, used: 1 } } });
+    await expect(startConsoleSourceReview(host, managed, { ...request, hotspotFollowUp: undefined })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await startConsoleSourceReview(host, managed, request)).toEqual(done);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["source", "unmetered", "policy"] as const)("runs attached coverage follow-ups for %s", async mode => {
     const metered = mode !== "unmetered";
     const policy = mode === "policy";

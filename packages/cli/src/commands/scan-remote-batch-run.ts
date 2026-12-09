@@ -11,6 +11,7 @@ import type { ConsoleClient } from "../console-client.js";
 import { assertLocalEngineAvailable } from "../local-engine.js";
 import { DEFAULT_BATCH_SIZE, pendingBatches, type BatchedSetup } from "../scan-batched.js";
 import { ATTACHED_BATCH_CAP_CAPABILITY, remoteBatchPlan, REMOTE_BATCH_CAPABILITY, REMOTE_BATCH_FILES_CAPABILITY, REMOTE_BATCH_DIFF_CAPABILITY, REMOTE_BATCH_TRIAGE_CAPABILITY, REMOTE_BATCH_TRIAGE_PREPASS_CAPABILITY, REMOTE_BATCH_TRIAGE_MODEL_CAPABILITY, remoteBatchTriageResult } from "../remote-batch-plan.js";
+import { coverageRounds } from "../scan-batches.js";
 import { scanTimeout } from "../scan-timeout.js";
 import type { Interrupt } from "../scan-interrupt.js";
 import { recoverAttachedBatchReceipts } from "./scan-pi-batch-recovery.js";
@@ -96,7 +97,9 @@ export async function runRemoteWorkspaceBatches(input: {
       ? createHash("sha256").update(JSON.stringify(policies.length ? [context, Boolean(options.repoContext), options.overview !== false, policies] : [context, Boolean(options.repoContext), options.overview !== false])).digest("hex")
       : undefined;
     const previousKey = `remote-batches:${engine}${contextKey ? `:${contextKey}` : ""}`;
+    const hotspotRounds = options.hotspotFollowUp ? coverageRounds(options) : 0;
     const runtimeSettings = [
+      ...(hotspotRounds ? [{ hotspotRounds }] : []),
       options.provider ?? null, options.model ?? null, options.prepass !== "off",
       ...(paths ? [[...paths].sort()] : []),
       ...(diff ? [diff.pr] : []),
@@ -110,7 +113,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const wanted = options.resume?.trim();
     const old = wanted === "latest" || wanted === "" ? ledger.latestScan(target)
       : wanted ? ledger.getScan(wanted) ?? ledger.scanOfThread(wanted) : undefined;
-    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
+    if (options.resume !== undefined && (!old || old.folder !== target || (old.attachedSelectionKey !== key && (paths || diff || known || hotspotRounds || old.attachedSelectionKey !== previousKey)) || old.gitHead !== plan.head || old.gitBase !== plan.base || old.executionMode !== "pinned-source")) {
       throw new UsageError("Resume requires the original engine, workspace, pinned commit, and review settings.");
     }
     const rescan = options.rescan?.trim();

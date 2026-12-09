@@ -103,6 +103,8 @@ export async function scanRemoteWorkspace(
     if (context.length && !await client.supportsCapability?.(SOURCE_CONTEXT_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi context support.");
     if (known && !await client.supportsCapability?.(SOURCE_KNOWN_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi second-opinion review support.");
     if (policies.length && !await client.supportsCapability?.(SOURCE_POLICY_CAPABILITY)) throw new UsageError("The selected engine lacks bounded Pi policy review support.");
+    const coverageFollowups = await attachedCoverageFollowups(client, options);
+    if (coverageFollowups === undefined) throw new UsageError(options.hotspotFollowUp ? "The selected engine or review method does not support Pi hotspot follow-ups." : "The selected engine does not support Pi coverage follow-ups.");
     const budget = Number(options.budget);
     const startedAt = deps.now().toISOString();
     const runtime = { ...model, ...(options.provider ? { providerId: options.provider } : {}), ...(options.reasoning ? { reasoningEffort: options.reasoning } : {}) };
@@ -130,14 +132,12 @@ export async function scanRemoteWorkspace(
     if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     if (planningOnly) await client.request("POST", `/api/console/sessions/${planSessionId}/delete`, {}).catch(() => undefined);
     const id = planningOnly ? await configureSession(await createReviewSession()) : planSessionId;
-    const coverageFollowups = await attachedCoverageFollowups(client, options);
-    if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
     const retries = Number(options.retries ?? DEFAULT_RETRIES);
     const retryOnce = retries > 0 && await client.supportsCapability?.(SOURCE_REVIEW_RETRY_CAPABILITY);
     if (options.retries !== undefined && retries > 0 && !retryOnce) throw new UsageError("The selected engine does not support standalone Pi retries.");
     if (paths && paths.length > MAX_PINNED_SOURCE_FILES) throw new UsageError("This file list requires remote batch support.");
     const result = await tryAttachedSourceReview(client, id, { deps, deadline, interrupt }, budget, {
-      retryOnce, coverageFollowups, remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
+      retryOnce, coverageFollowups, hotspotFollowUp: Boolean(options.hotspotFollowUp && coverageFollowups), remoteWorkspace: { diff, paths, prepass, repositoryContext }, remoteScanners,
       ...(options.useEngineRules ? { engineRules: true } : {}), context, policies,
       ...(known ? { known: paths ? knownIn(known.items, new Set(paths)) : known.items } : {}),
     });

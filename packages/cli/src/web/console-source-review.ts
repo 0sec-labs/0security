@@ -48,6 +48,7 @@ const requestSchema = z.object({
       rule: z.string().min(1).max(120), custom: z.literal(true).optional() }).strict()).max(60),
   }).strict().optional(),
   retryOnce: z.literal(true).optional(),
+  hotspotFollowUp: z.literal(true).optional(),
   coverageFollowups: z.number().int().min(1).max(MAX_COVERAGE_ROUNDS).optional(),
   inferenceCapUsd: z.number().finite().positive().max(1000).optional(),
   context: boundedContextSchema.optional(),
@@ -75,6 +76,7 @@ const requestSchema = z.object({
   .refine(input => !input.scannerLeads || (input.head && !input.remotePrepass), "Scanner leads require an exact source selection")
   .refine(input => input.inferenceCapUsd === undefined || input.head, "A request cap needs a pinned source selection")
   .refine(input => !(input.remoteDiff && input.remoteFiles), "Choose a diff or explicit paths")
+  .refine(input => !input.hotspotFollowUp || (input.coverageFollowups && !input.policies), "Hotspot follow-up requires source review coverage rounds")
   .refine(input => !input.known || !input.policies, "Prior findings are supported on source reviews, not policy checks")
   .refine(input => !input.policies || !((input.base && !input.remoteBatch && !input.committedDiff) || input.remoteBatchPr || input.remoteDiff?.pr), "Policy check and PR review are distinct methods");
 
@@ -85,9 +87,9 @@ export function validateSourceReviewInput(input: unknown): z.infer<typeof reques
 }
 
 export function attachedSelectionKey(request: ReturnType<typeof validateSourceReviewInput>): string | undefined {
-  if (request.retryOnce || request.coverageFollowups || request.context || request.known || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
-    const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
-    const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
+  if (request.retryOnce || request.coverageFollowups || request.hotspotFollowUp || request.context || request.known || request.policies || request.repositoryContext || request.inferenceCapUsd !== undefined || request.scannerLeads || request.remoteScanners || request.engineRules) {
+    const key = attachedSelectionKey({ ...request, retryOnce: undefined, coverageFollowups: undefined, hotspotFollowUp: undefined, context: undefined, known: undefined, policies: undefined, repositoryContext: undefined, inferenceCapUsd: undefined, scannerLeads: undefined, remoteScanners: undefined, engineRules: undefined });
+    const selection = { key, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, head: request.head, base: request.base, paths: request.paths, context: request.context, known: request.known, policies: request.policies, repositoryContext: request.repositoryContext, inferenceCapUsd: request.inferenceCapUsd, scannerLeads: request.scannerLeads, remoteScanners: request.remoteScanners, engineRules: request.engineRules };
     return createHash("sha256").update(JSON.stringify(selection)).digest("hex");
   }
   if (request.committedDiff) return "committed-diff-v1";
@@ -217,6 +219,7 @@ export async function prepareConsoleSourceReview(
   provider: string;
   retryOnce?: true;
   coverageFollowups?: number;
+  hotspotFollowUp?: true;
   selectionKey?: string;
   partialPr?: true;
 }> {
@@ -353,7 +356,7 @@ export async function prepareConsoleSourceReview(
   } catch { throw notReady(); }
   assertReviewWorkspace(workspacePath, options.sourceReviewWorkspace);
   return { receipt: { version: 1, head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, model, maximumCostUsd },
-    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, selectionKey: attachedSelectionKey(request) };
+    source, ...(prDiff ? { prDiff } : {}), partialPr: request.partialPr, prepass, context, known, repositoryContext: request.repositoryContext, policies: request.policies, run, ready, workspacePath, budget, provider, retryOnce: request.retryOnce, coverageFollowups: request.coverageFollowups, hotspotFollowUp: request.hotspotFollowUp, selectionKey: attachedSelectionKey(request) };
 }
 
 export async function preflightConsoleSourceReview(managed: ManagedSession, input: unknown,
