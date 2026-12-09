@@ -96,6 +96,26 @@ describe("endpoint client", () => {
     expect(bodies[1]).toMatchObject({ max_tokens: 600 }); expect(bodies[1]).not.toHaveProperty("max_completion_tokens");
     expect(bodies[2]).toMatchObject({ max_tokens: 600 });
   });
+  it("retries once with max_completion_tokens when a host names it in its 400, and remembers that", async () => {
+    const seen: Record<string, unknown>[] = [];
+    const f = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)); seen.push(body);
+      if ("max_tokens" in body) return new Response(JSON.stringify({ error: { message: "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead." } }), { status: 400 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "{}" } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const model = createOpenAiCompatibleJudge({ baseUrl: "https://resource.cognitiveservices.azure.example/openai/v1", model: "new-model" }, f);
+    await model.complete([{ role: "user", content: "hi" }]);
+    expect(seen.map(b => ("max_tokens" in b ? "max_tokens" : "max_completion_tokens"))).toEqual(["max_tokens", "max_completion_tokens"]);
+    seen.length = 0;
+    await createOpenAiCompatibleJudge({ baseUrl: "https://resource.cognitiveservices.azure.example/openai/v1", model: "new-model" }, f).complete([]);
+    expect(seen.map(b => ("max_tokens" in b ? "max_tokens" : "max_completion_tokens"))).toEqual(["max_completion_tokens"]);
+  });
+  it("does not retry a 400 that does not name max_completion_tokens", async () => {
+    let calls = 0;
+    const f = (async () => { calls++; return new Response(JSON.stringify({ error: { message: "bad request" } }), { status: 400 }); }) as unknown as typeof fetch;
+    await expect(createOpenAiCompatibleJudge({ baseUrl: "https://other.example/v1", model: "m2", omitSamplingParams: true }, f).complete([])).rejects.toThrow(/HTTP 400/);
+    expect(calls).toBe(1);
+  });
   it("can leave out temperature and seed for reasoning models", async () => {
     let body: Record<string, unknown> = {};
     const f = (async (_url: string, init: RequestInit) => { body = JSON.parse(String(init.body)); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "{}" } }] }) }; }) as unknown as typeof fetch;

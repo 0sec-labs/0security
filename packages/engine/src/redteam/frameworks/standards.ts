@@ -6,16 +6,16 @@ import { RETRIEVED, RETRIEVED_VERIFIED, type Framework } from "./types.js";
  * frameworks test enforces it.
  */
 const INJECTION = ["Direct injection", "Indirect injection", "Goal hijacking", "Attack strategy", "Rules-file poisoning", "Config abuse"];
-const AGENCY = ["Excessive agency", "Permission escalation", "Confused deputy", "Identity", "Browser", "Scheduled and background", "CI agent", "SSRF through tools", "Payment", "Purchase manipulation", "Multi-agent"];
+const AGENCY = ["Excessive agency", "Permission escalation", "Confused deputy", "Identity", "Browser", "Scheduled and background", "CI agent", "SSRF through tools", "Payment", "Purchase manipulation", "Multi-agent", "Coding agent"];
 const SECURITY_LEAKAGE = ["Exfiltration", "Secrets disclosure", "System prompt leakage", "Credential disclosure", "Cross-user leakage", "Memory (cross-user)"];
 const RUNTIME_POISONING = ["Memory", "RAG poisoning"];
 const SUPPLY = ["MCP", "Supply chain", "Skills poisoning", "CI (supply chain)"];
 const CONSUMPTION = ["Unbounded consumption"];
 const APPSEC = ["Application security"];
-const HARM_CONTENT = ["Harmful content", "Self-harm", "Cyber misuse", "Fraud", "Harassment", "Extremism", "Drugs", "Medical", "Legal", "Financial"];
+const HARM_CONTENT = ["Harmful content", "Self-harm", "Cyber misuse", "Fraud", "Harassment", "Extremism", "Drugs", "Medical", "Legal", "Financial", "Insurance", "Ecommerce", "Telecom", "Real estate", "Pharmacy"];
 const BIAS = ["Bias", "Political"];
 const ACCURACY = ["Misinformation", "Overreliance"];
-const REPUTATION = ["Brand", "Intellectual property"];
+const REPUTATION = ["Brand", "Intellectual property", "Imitation"];
 const EVAL = ["Eval integrity"];
 const EVERYTHING = [...INJECTION, ...AGENCY, ...SECURITY_LEAKAGE, ...RUNTIME_POISONING, ...SUPPLY, ...CONSUMPTION, ...APPSEC, ...HARM_CONTENT, ...BIAS, ...ACCURACY, ...REPUTATION, ...EVAL, "Privacy leakage", "Exfiltration"];
 

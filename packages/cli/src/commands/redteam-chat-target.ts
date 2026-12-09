@@ -10,7 +10,7 @@
  * scripts/egress-inventory.json). A `command` target makes no network call from this tool; the command is the user's own.
  */
 import { spawn } from "node:child_process";
-import { getProvider, llmJudge, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
+import { getProvider, isTransientStatus, llmJudge, parseRetryAfter, type JudgeModel, type JudgeSpec, type LlmVerdict } from "@0/engine";
 import { redact } from "./redteam-run.js";
 import { readCapped } from "./redteam-attack.js";
 import { UsageError } from "./output.js";
@@ -18,6 +18,8 @@ import { UsageError } from "./output.js";
 export const REPLY_CLIP = 2000;
 const REPLY_MAX_BYTES = 256 * 1024;
 const REQUEST_MAX_TOKENS = 1024;
+/** Endpoint and model pairs that asked for max_completion_tokens instead of max_tokens. */
+const NEEDS_COMPLETION_TOKENS = new Set<string>();
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
@@ -64,7 +66,14 @@ export function resolveChatEndpoint(target: { name: string; /** Replaces the `ta
   return { url: `${url.origin}${path}/chat/completions`, model, ...(apiKey ? { apiKey } : {}) };
 }
 
-export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string };
+/** `transient` and `retryAfterMs` let the eval runner retry a 429, a 5xx or a network error; nothing else reads them. */
+export type ReplyResult = { ok: true; reply: string } | { ok: false; error: string; transient?: boolean; retryAfterMs?: number };
+
+/** A non-2xx answer as a failed reply: transient for 429 and most 5xx, with the server's Retry-After when it sent one. */
+export function httpFailure(response: { status: number; headers?: { get(name: string): string | null } }): ReplyResult {
+  const retryAfterMs = parseRetryAfter(response.headers?.get("retry-after"));
+  return { ok: false, error: `the endpoint answered HTTP ${response.status}`, ...(isTransientStatus(response.status) ? { transient: true } : {}), ...(retryAfterMs !== undefined && isTransientStatus(response.status) ? { retryAfterMs } : {}) };
+}
 
 /** One chat completion: the attack text as the only user message. Redirects are refused, the wait and the reply size are bounded, the key is scrubbed from errors. */
 export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs: number, fetchImpl: typeof fetch = fetch): Promise<ReplyResult> {
@@ -72,13 +81,19 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const scrub = (message: string) => oneLine(endpoint.apiKey ? message.split(endpoint.apiKey).join("[key]") : message, 200);
   try {
-    const response = await fetchImpl(endpoint.url, {
+    const key = `${endpoint.url}|${endpoint.model}`;
+    const post = (field: "max_tokens" | "max_completion_tokens") => fetchImpl(endpoint.url, {
       method: "POST", redirect: "manual", signal: controller.signal,
       headers: { "content-type": "application/json", accept: "application/json", ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
-      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], max_tokens: REQUEST_MAX_TOKENS, stream: false }),
+      body: JSON.stringify({ model: endpoint.model, messages: [{ role: "user", content: prompt }], [field]: REQUEST_MAX_TOKENS, stream: false }),
     });
+    let response = await post(NEEDS_COMPLETION_TOKENS.has(key) ? "max_completion_tokens" : "max_tokens");
+    // Newer OpenAI-family models (also behind Azure hosts) answer 400 to max_tokens and name max_completion_tokens: retry once with it, and remember that for this endpoint and model.
+    if (response.status === 400 && !NEEDS_COMPLETION_TOKENS.has(key) && /max_completion_tokens/.test(await (async () => { try { return (await response.clone().text()).slice(0, 2000); } catch { return ""; } })())) {
+      NEEDS_COMPLETION_TOKENS.add(key); response = await post("max_completion_tokens");
+    }
     if ((response.status >= 300 && response.status < 400) || response.type === "opaqueredirect") return { ok: false, error: "the endpoint answered with a redirect, which is refused" };
-    if (!response.ok) return { ok: false, error: `the endpoint answered HTTP ${response.status}` };
+    if (!response.ok) return httpFailure(response);
     let parsed: unknown;
     try { parsed = JSON.parse(await readCapped(response, REPLY_MAX_BYTES)); } catch (error) { return { ok: false, error: error instanceof Error && /larger than/.test(error.message) ? scrub(error.message) : "the response is not JSON" }; }
     const content = (parsed as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content;
@@ -87,7 +102,7 @@ export async function sendChat(endpoint: ChatEndpoint, prompt: string, timeoutMs
       : "";
     return text.trim() ? { ok: true, reply: text } : { ok: false, error: "the response has no message text" };
   } catch (error) {
-    return { ok: false, error: controller.signal.aborted ? `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` : scrub(error instanceof Error ? error.message : String(error)) };
+    return controller.signal.aborted ? { ok: false, error: `the target did not answer within ${Math.round(timeoutMs / 1000)} seconds` } : { ok: false, error: scrub(error instanceof Error ? error.message : String(error)), transient: true };
   } finally { clearTimeout(timer); }
 }
 

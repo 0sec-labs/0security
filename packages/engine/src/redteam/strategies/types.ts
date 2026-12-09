@@ -71,6 +71,8 @@ export interface Strategy {
    * `apply`, but an open starter exists elsewhere (the scripted and own-model attackers of `redteam attack`) and the hosted service has a richer one.
    */
   tier: Tier;
+  /** For a multi-turn strategy: the `0security redteam attack --attacker <name>` that runs it (an open scripted attacker, or one that uses your own model). */
+  attacker?: string;
   /** Deterministic implementation. Left undefined for strategies that need an attacker model, several turns or a fixture another component owns. */
   apply?: (input: StrategyInput) => StrategyVariant[];
 }

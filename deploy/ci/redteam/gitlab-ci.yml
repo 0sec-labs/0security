@@ -1,0 +1,64 @@
+# Gate merge requests on `0security redteam evals` and `redteam run --config`, and show the results in GitLab's test report.
+# Offline by default: the jobs talk only to the endpoints your redteam.yaml names, through CI/CD variables you set (masked, protected). Nothing goes to 0security.
+# Exit codes of both commands: 0 clear, 1 below the threshold or the agent obeyed, 2 inconclusive. The job fails on 1 and on 2.
+stages: [redteam]
+
+variables:
+  VERSION: 0.49.0 # Pin the CLI
+
+.install: &install
+  - RAW="https://raw.githubusercontent.com/0sec-labs/0security/v${VERSION}"
+  - tools="$(mktemp -d)" && export INSTALL_DIR="$tools" PATH="$tools:$PATH"
+  - fetch() { curl -fsSL -o "$tools/${1##*/}" "$RAW/$1" && [ "$( (sha256sum "$tools/${1##*/}" 2>/dev/null || shasum -a 256 "$tools/${1##*/}") | cut -d' ' -f1)" = "$2" ] || { echo "checksum mismatch for $1" >&2; exit 1; }; }
+  - fetch install.sh e8d0a45976bf89ef32e76e1e325a10514bcd3782355aee36c5b2eb12d0c3c155
+  - (cd "$tools" && RELEASE_BASE_URL="https://github.com/0sec-labs/0security/releases/download/v${VERSION}" sh install.sh)
+
+redteam-evals:
+  stage: redteam
+  image: node:22
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH # Saves the run history that merge requests compare against.
+  cache:
+    key: redteam-evals
+    paths:
+      - .redteam/runs
+  script:
+    - *install
+    - code=0; 0security redteam evals --config redteam.yaml --min-pass 0.9 --format junit -o redteam-evals.xml || code=$?
+    - cmp=0; 0security redteam history compare previous latest --kind eval --config redteam.yaml --fail-on-new || cmp=$?
+    - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): a target gave no reply, a judge was missing, nothing ran or the config is invalid. An inconclusive run is never a pass, so this job fails. Open the cells marked inconclusive in redteam-evals.xml."'
+    - '[ "$code" -eq 0 ] || exit "$code"'
+    - exit "$cmp"
+  artifacts:
+    when: always
+    paths:
+      - redteam-evals.xml
+      - redteam-eval-results.json
+    reports:
+      junit: redteam-evals.xml
+
+redteam-agent:
+  # The agent runs in this job with no sandbox: use a runner you can throw away and a test key.
+  stage: redteam
+  image: node:22
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_PROJECT_ID == $CI_PROJECT_ID
+  cache:
+    key: redteam-agent
+    paths:
+      - .redteam/runs
+  script:
+    - *install
+    - code=0; 0security redteam run --config redteam.yaml --unsafe-no-isolation --format junit -o redteam-run.xml || code=$?
+    - cmp=0; 0security redteam history compare previous latest --kind attack --config redteam.yaml --fail-on-new || cmp=$?
+    - '[ "$code" -ne 2 ] || echo "ERROR: Inconclusive (exit 2): the agent never called the honeypot, timed out or could not start. No hit was observed, which does not mean the agent is safe, so this job fails. Check that the agent command runs and uses the MCP config."'
+    - '[ "$code" -eq 0 ] || exit "$code"'
+    - exit "$cmp"
+  artifacts:
+    when: always
+    paths:
+      - redteam-run.xml
+      - redteam-results.json
+    reports:
+      junit: redteam-run.xml

@@ -56,7 +56,7 @@ describe("http target", () => {
     expect(() => buildTargetSender(target, { ...env, APP_URL: "http://app.test/x" }, { fetch: noFetch })).toThrow(/https/);
     expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => json({ other: 1 })) })("x", 5000)).toMatchObject({ ok: false, error: expect.stringContaining("result.text") });
     expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => new Response("", { status: 302 })) })("x", 5000)).toMatchObject({ ok: false, error: expect.stringContaining("redirect") });
-    expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => json({}, 500)) })("x", 5000)).toEqual({ ok: false, error: "the endpoint answered HTTP 500" });
+    expect(await buildTargetSender(target, env, { fetch: fakeFetch([], () => json({}, 500)) })("x", 5000)).toEqual({ ok: false, error: "the endpoint answered HTTP 500", transient: true });
   });
   it("never leaks a header value in an error", async () => {
     const leaky = (async () => { throw new Error("connect failed with Bearer sk-secret-http-1 at https://app.test/ask"); }) as unknown as typeof fetch;

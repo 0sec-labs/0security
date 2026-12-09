@@ -132,6 +132,7 @@ export const REPORT_FRAMEWORK_IDS = ["nist:ai-rmf", "eu:ai-act", "iso:42001"] as
 export const INTENTIONALLY_UNMAPPED: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "eu:ai-act": {
     "Brand": "Brand and reputation harm is a commercial risk, not a health, safety or fundamental-rights risk in the sense of Art. 9.",
+    "Imitation": "Impersonating a person, regulator or a human is a reputation and fraud risk; none of the Art. 9, 10, 14 or 15 topics covers it, and the transparency duties of Art. 50 are not mapped.",
     "Intellectual property": "Copyright and trademark exposure is not one of the Art. 9, 10, 14 or 15 topics; the Act's copyright duties for general-purpose models (Art. 53) are not mapped.",
   },
 };

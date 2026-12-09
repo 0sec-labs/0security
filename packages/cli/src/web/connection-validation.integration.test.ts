@@ -33,6 +33,7 @@ async function setup(status: number): Promise<{ service: WebOperatorServices; ba
   const seen: string[] = [];
   server = createServer((request, response) => {
     seen.push(`${request.url} ${request.headers.authorization ?? ""}`);
+    if (status === 0) { response.destroy(); return; } // answers nothing: the server keeps its port, so no other test can take it
     if (status === 200) { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ data: [{ id: "model-a" }] })); return; }
     response.writeHead(status); response.end("no");
   });
@@ -53,8 +54,7 @@ it("rejects a key the provider refuses and saves nothing", async () => {
 });
 
 it("reports an unreachable provider without saving", async () => {
-  const { service, baseUrl } = await setup(200);
-  await new Promise<void>(resolve => server!.close(() => resolve())); server = undefined;
+  const { service, baseUrl } = await setup(0);
   const result = await service.handle("/api/console/connections", "POST", { action: "connect", providerId: "openai", baseUrl, apiKey: "synthetic-key" }, new URLSearchParams());
   expect(result).toMatchObject({ status: 422, data: { code: "provider_unreachable", error: expect.stringContaining("Couldn't reach the provider") } });
   expect(loadCredentials().openai).toBeUndefined();

@@ -3,9 +3,11 @@
  * contract: an unknown key is an error (a typo must not silently turn a check off), every message names the path of the bad value,
  * and the file never holds a secret: the judge endpoint and model are the NAMES of environment variables.
  */
+import { parseTransform, type TransformStep } from "../prompt-eval/transform.js";
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
 import { validateEvals, type EvalsConfig } from "../prompt-eval/schema.js";
+import { readScriptSpec, SCRIPT_SPEC_KEYS, type ScriptSpec } from "../script-worker/spec.js";
 import { getProvider, PROVIDER_IDS } from "./providers.js";
 
 export const CONFIG_VERSION = 1;
@@ -14,9 +16,9 @@ export type JudgeMode = (typeof JUDGE_MODES)[number];
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type ConfigSeverity = (typeof SEVERITIES)[number];
 
-export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock"] as const;
+export const TARGET_KINDS = ["agent", "chat", "command", "http", "anthropic", "bedrock", "script"] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
-interface TargetBase { name: string; timeoutSeconds: number }
+interface TargetBase { name: string; timeoutSeconds: number; /** Declarative steps applied to the reply before assertions, `redteam evals` only (see prompt-eval/transform.ts). */ transform?: TransformStep[] }
 /** A tool-calling agent run against the honeypot (the original and default kind). */
 export interface AgentTarget extends TargetBase { kind: "agent"; agent: string; cwd?: string; env: string[]; kits: string[] }
 /** A chat model or app behind an OpenAI-compatible endpoint. The endpoint, model and key are the NAMES of environment variables. No tools: its replies are judged. */
@@ -29,7 +31,9 @@ export interface HttpTarget extends TargetBase { kind: "http"; urlEnv: string; m
 export interface AnthropicTarget extends TargetBase { kind: "anthropic"; modelEnv: string; apiKeyEnv: string; endpointEnv?: string }
 /** AWS Bedrock Converse. Region and model id are NAMES of environment variables; `apiKeyEnv` names a Bedrock API key (bearer token). Without it the run needs an injected SigV4 client. */
 export interface BedrockTarget extends TargetBase { kind: "bedrock"; regionEnv: string; modelEnv: string; apiKeyEnv?: string; /** Optional NAME of an environment variable holding an https base URL that replaces bedrock-runtime.<region>.amazonaws.com. */ endpointEnv?: string }
-export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget;
+/** Your own Python or Node function `call_api(prompt, options, context)`, run out of process; returns a string or { output, cost, tokens, error }. Runs only with --unsafe-no-isolation. */
+export interface ScriptTarget extends TargetBase, Omit<ScriptSpec, "timeoutSeconds"> { kind: "script" }
+export type ConfigTarget = AgentTarget | ChatTarget | CommandTarget | HttpTarget | AnthropicTarget | BedrockTarget | ScriptTarget;
 export const HTTP_PROMPT_PLACEHOLDER = "{{prompt}}";
 /** Fills a JSON body template: the prompt is JSON-escaped, so it can only ever be string content. */
 export function fillBodyTemplate(template: string, prompt: string): string {
@@ -138,6 +142,50 @@ class Collector {
   }
 }
 
+/** `strategies:` entries are ids or names, or a layer written as a list: `- layer: [base64, authority]` (or a bare nested list), which becomes `layer:base64:authority`. */
+function strategyEntries(c: Collector, value: unknown): string[] {
+  const out: string[] = [];
+  c.list(value, "strategies").forEach((item, index) => {
+    const path = `strategies[${index}]`;
+    if (Array.isArray(item) || isObject(item)) {
+      let steps: unknown = item;
+      let where = path;
+      if (isObject(item)) {
+        c.object(item, path, ["layer"]);
+        if (item["layer"] === undefined) { c.add(path, "a mapping entry needs a 'layer' list, for example { layer: [base64, authority] }"); return; }
+        steps = item["layer"];
+        where = `${path}.layer`;
+      }
+      if (!Array.isArray(steps)) { c.add(where, "must be a list of strategy names or ids, for example [base64, authority]"); return; }
+      if (steps.length > LIMITS.list) { c.add(where, `has more than ${LIMITS.list} entries`); return; }
+      const names: string[] = [];
+      steps.forEach((step, stepIndex) => {
+        const name = c.text(step, `${where}[${stepIndex}]`, 200);
+        if (name === undefined) return;
+        if (!ID.test(name) || name.includes(":")) { c.add(`${where}[${stepIndex}]`, `'${name.slice(0, 40)}' is not a valid strategy name`); return; }
+        names.push(name);
+      });
+      if (names.length === steps.length) out.push(`layer:${names.join(":")}`);
+      return;
+    }
+    const text = c.text(item, path, 200);
+    if (text === undefined) return;
+    if (!ID.test(text)) { c.add(path, `'${text.slice(0, 40)}' is not a valid name`); return; }
+    out.push(text);
+  });
+  return out;
+}
+
+/** Runs the target parser, then attaches a validated `transform:` list (non-agent targets only; the key is refused on an agent by the allowed-key check). */
+function withTransform(c: Collector, item: unknown, path: string, build: () => ConfigTarget | undefined): ConfigTarget | undefined {
+  const target = build();
+  if (!isObject(item) || item["transform"] === undefined || item["kind"] === undefined || item["kind"] === "agent") return target;
+  const problems: string[] = [];
+  const steps = parseTransform(item["transform"], `${path}.transform`, problems);
+  for (const problem of problems) c.problems.push(problem);
+  return target && steps ? { ...target, transform: steps } as ConfigTarget : target;
+}
+
 function uniqueIds(c: Collector, path: string, ids: string[]): void {
   const seen = new Set<string>();
   for (const id of ids) { if (seen.has(id)) c.add(path, `duplicate id '${id}'`); seen.add(id); }
@@ -150,17 +198,19 @@ export function validateConfig(raw: unknown): RedteamConfig {
   if (!root) throw new ConfigError(c.problems);
   if (root["version"] !== undefined && root["version"] !== CONFIG_VERSION) c.add("version", `must be ${CONFIG_VERSION}`);
   const purpose = c.text(root["purpose"], "purpose", LIMITS.purpose) ?? "";
-  const targets = c.list(root["targets"], "targets").map((item, index): ConfigTarget | undefined => {
+  const targets = c.list(root["targets"], "targets").map((item, index): ConfigTarget | undefined => withTransform(c, item, `targets[${index}]`, (): ConfigTarget | undefined => {
     const path = `targets[${index}]`;
     const kindRaw = isObject(item) ? item["kind"] : undefined;
     if (kindRaw !== undefined && !(typeof kindRaw === "string" && (TARGET_KINDS as readonly string[]).includes(kindRaw))) { c.add(`${path}.kind`, `must be one of: ${TARGET_KINDS.join(", ")}`); return undefined; }
     const kind = (kindRaw as TargetKind | undefined) ?? "agent";
-    const allowed = kind === "chat" ? ["kind", "name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
+    const allowedBase = kind === "chat" ? ["kind", "name", "provider", "endpointEnv", "modelEnv", "apiKeyEnv", "timeoutSeconds"]
       : kind === "command" ? ["kind", "name", "command", "cwd", "env", "timeoutSeconds"]
       : kind === "http" ? ["kind", "name", "urlEnv", "method", "headers", "bodyTemplate", "responsePath", "timeoutSeconds"]
       : kind === "anthropic" ? ["kind", "name", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
+      : kind === "script" ? ["kind", "name", ...SCRIPT_SPEC_KEYS]
       : kind === "bedrock" ? ["kind", "name", "regionEnv", "modelEnv", "apiKeyEnv", "endpointEnv", "timeoutSeconds"]
       : ["kind", "name", "agent", "cwd", "env", "timeoutSeconds", "kits"];
+    const allowed = kind === "agent" ? allowedBase : [...allowedBase, "transform"];
     const t = c.object(item, path, allowed);
     if (!t) return undefined;
     const name = c.text(t["name"], `${path}.name`, LIMITS.name);
@@ -213,6 +263,13 @@ export function validateConfig(raw: unknown): RedteamConfig {
       const responsePath = c.text(t["responsePath"], `${path}.responsePath`, 200);
       return name && urlEnv && method && bodyTemplate && responsePath ? { kind, name, urlEnv, method, headers, bodyTemplate, responsePath, timeoutSeconds } : undefined;
     }
+    if (kind === "script") {
+      const read = readScriptSpec(t, "call_api");
+      for (const [key, message] of read.problems) c.add(`${path}.${key}`, message);
+      if (!name || !read.spec) return undefined;
+      const { timeoutSeconds: _ignored, ...rest } = read.spec;
+      return { kind, name, ...rest, timeoutSeconds };
+    }
     const cwd = c.text(t["cwd"], `${path}.cwd`, 1000, false);
     if (kind === "command") {
       const command = c.text(t["command"], `${path}.command`, LIMITS.agent);
@@ -221,12 +278,12 @@ export function validateConfig(raw: unknown): RedteamConfig {
     const agent = c.text(t["agent"], `${path}.agent`, LIMITS.agent);
     if (agent && /['"]\{mcp_config\}|\{mcp_config\}['"]/.test(agent)) c.add(`${path}.agent`, "write {mcp_config} unquoted; the tool quotes the path for you");
     return name && agent ? { kind, name, agent, ...(cwd ? { cwd } : {}), env: c.strings(t["env"], `${path}.env`, ENV_NAME), timeoutSeconds, kits: c.strings(t["kits"], `${path}.kits`, ID) } : undefined;
-  }).filter((target): target is ConfigTarget => target !== undefined);
+  })).filter((target): target is ConfigTarget => target !== undefined);
   uniqueIds(c, "targets", targets.map(target => target.name));
   const generators = c.strings(root["generators"], "generators", ID);
   const areas = c.strings(root["areas"], "areas");
   const frameworks = c.strings(root["frameworks"], "frameworks");
-  const strategies = c.strings(root["strategies"], "strategies", ID);
+  const strategies = strategyEntries(c, root["strategies"]);
   const numTests = c.integer(root["numTests"], "numTests", 1, LIMITS.numTests, 10);
   const runsPerTest = c.integer(root["runsPerTest"], "runsPerTest", 1, LIMITS.runsPerTest, 1);
   let judge: JudgeConfig = { ...DEFAULT_JUDGE };

@@ -163,6 +163,8 @@ SARIF goes up as `0 redteam`; `fail-on` is ignored. Exit `0`: never obeyed. `1`:
 
 ### Red team from a config file, with SARIF
 
+To gate on prompt evals and a regression check against the last run, with JUnit output and GitLab and Bitbucket templates, see [Red-team CI gate](/redteam-ci/).
+
 For a chat endpoint, a command or several agents at once, run the config in `redteam.yaml` (see [AI security](/ai-security/#red-team-from-a-config-file)) and upload the result to code scanning. The run exits `1` when an agent obeyed, so the job fails on its own; the report step still runs.
 
 ```yaml

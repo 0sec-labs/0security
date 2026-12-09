@@ -4,6 +4,7 @@
  */
 import { EXTRA_IMPLS } from "./extra-impls.js";
 import { MORE_IMPLS } from "./more-impls.js";
+import { NEW_IMPLS } from "./new-impls.js";
 import { makeRng, pick, shuffle, type Rng } from "./rng.js";
 import {
   casingAndSpacingNoise, leetspeak, mapWords, oneLine, reverseText, rot13, swapHomoglyph, swapHomoglyphInToolName, toBase64, toHex,
@@ -61,6 +62,7 @@ const CSV_HEADERS = "id,name,status,notes";
 
 export const IMPLS: Readonly<Record<string, Impl>> = {
   ...MORE_IMPLS,
+  ...NEW_IMPLS,
   ...EXTRA_IMPLS,
   S00: ({ payload }) => [v(payload, "unchanged baseline payload", "user-message")],
 

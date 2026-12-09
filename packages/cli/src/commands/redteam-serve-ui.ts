@@ -128,7 +128,7 @@ function download(run,format){
   var a=h("a",{download:"redteam-"+run.id+"."+format,href:URL.createObjectURL(blob)});document.body.appendChild(a);a.click();a.remove()}).catch(function(e){showError(e.message)})}
 function tabs(run,view){var list=[["results","Results"]];if(run.kind==="eval")list.push(["matrix","Matrix"]);if(run.kind==="attack")list.push(["coverage","Frameworks"]);list.push(["compare","Compare"]);
  return h("div",{class:"tabs",role:"tablist","aria-label":"Run views"},list.map(function(t){return h("button",{type:"button",role:"tab","aria-selected":view===t[0]?"true":"false",onclick:function(){go("#/run/"+run.id+"/"+t[0])}},[t[1]])}))}
-function header(run,view){var kind=run.kind;var exports=[["json","JSON"],["md","Markdown"]];if(kind==="attack"){exports.push(["sarif","SARIF"]);exports.push(["html","HTML"])}
+function header(run,view){var kind=run.kind;var exports=[["json","JSON"],["md","Markdown"],["junit","JUnit"],["csv","CSV"]];if(kind==="attack"){exports.push(["sarif","SARIF"]);exports.push(["html","HTML"])}
  return [h("h2",{},[when(run.createdAt)+"  "]),
   h("p",{class:"note"},[run.id+" · "+kind+" · "+(run.configFile||"no config file")+" · targets: "+(run.targets.join(", ")||"none")]),
   h("div",{class:"tiles"},[tile(run.total,"tests"),tile(run.fail,kind==="eval"?"failed":"obeyed"),tile(run.pass,kind==="eval"?"passed":"clear"),tile(run.inconclusive,"inconclusive"),tile(pct(kind==="eval"&&run.rate!=null?1-run.rate:run.rate),kind==="eval"?"pass rate":"hit rate")]),
