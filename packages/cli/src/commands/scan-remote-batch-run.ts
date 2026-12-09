@@ -25,7 +25,7 @@ export type BatchExecutionSetup = Omit<BatchedSetup, "inventory">;
 export type RemoteBatchRunner = (ctx: PassContext, setup: BatchExecutionSetup, before: undefined, startedAt: string, budget: number) => Promise<string[]>;
 
 export async function runRemoteWorkspaceBatches(input: {
-  target: string; paths?: string[]; known?: KnownSet; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
+  target: string; paths?: string[]; known?: KnownSet; reportScope?: Pick<PassContext["extras"], "scope" | "scopeSarifSuppress">; options: ScanOptions; deps: ScanDeps; client: ConsoleClient;
   sessionId: string; interrupt: Interrupt; runner: RemoteBatchRunner; startedAt: string; triageSignal?: AbortSignal;
 }): Promise<boolean> {
   const { target, paths, known, options, deps, client, interrupt, sessionId, runner, startedAt } = input;
@@ -167,7 +167,7 @@ export async function runRemoteWorkspaceBatches(input: {
     const ctx: PassContext = {
       remoteOnly: true, engineRulesDigest: plan.engineRulesDigest, pinnedBatch: true, resolved, options, deps: { ...deps, scopeHint: undefined },
       ...(known ? { known: known.items } : {}),
-      extras: known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {},
+      extras: { ...input.reportScope, ...(known ? { known: { items: known.items, tools: known.tools, onlyNew: options.onlyNew } } : {}) },
       steering: { context, policies }, openClient: async () => client, budget, total: 1,
       deadline: Date.now() + timeout.seconds * 1000, timeoutSeconds: timeout.seconds, timeoutExplicit: timeout.explicit, interrupt,
       scopeFiles: [...new Set(ledger.units(scan.id).flatMap(unit => unit.files ?? [unit.path]))],

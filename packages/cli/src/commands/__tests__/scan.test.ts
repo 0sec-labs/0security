@@ -660,12 +660,14 @@ describe("bounded committed-source scan", () => {
     },
   );
 
-  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings"] as const)("uses the selected engine for an unmirrored %s", async mode => {
+  it.each(["full", "diff", "empty diff", "default prepass", "explicit scanner", "file list", "operator context", "repository context", "prior findings", "declared finding scope"] as const)("uses the selected engine for an unmirrored %s", async mode => {
     const target = join(folder(), "remote-only");
     const { head, base, dbPath } = committed();
     const diff = mode === "diff" || mode === "empty diff";
     const onlyFiles = mode === "file list" ? join(folder(), "selection.txt") : undefined;
     if (onlyFiles) writeFileSync(onlyFiles, "# Files to review\n./app.js\napp.js\n");
+    const scope = mode === "declared finding scope" ? join(folder(), "scope.md") : undefined;
+    if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
     const contextPath = mode === "operator context" ? join(folder(), "roles.md") : undefined;
     if (contextPath) writeFileSync(contextPath, "Only workspace owners can update retention.\n");
     const knownPath = mode === "prior findings" ? join(folder(), "known.sarif") : undefined;
@@ -689,8 +691,15 @@ describe("bounded committed-source scan", () => {
       return { sourceReview: { version: 1, state: "complete", sessionId: "t1", head, ...(diff ? { base } : {}), files: 1, reportId, opened: 1,
         usage: { costUsd: 0.02, inputTokens: 12, outputTokens: 3 } } } as never;
     });
-    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : []), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
-    await runScan(target, options({ computer: "attached", dbPath, prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    f.deps.loadReport = vi.fn(async () => ({ ...storedReport(knownPath ? [{ ...storedFinding, category: "broken-access-control", title: "Known access policy issue" }] : scope ? [storedFinding] : []), sourceReview: { runner: "pi", head, ...(diff ? { base } : {}), files: 1, reviewed: 1, ...(prepass ? { prepass: { tools: ["foxguard"], leads: 1 } } : {}), ...(contextPath ? { contextFiles: ["roles.md"] } : {}), ...(repositoryContext ? { repositoryContext: "threat-model", contextFiles: ["threat-model.md"] } : {}) } }) as never);
+    await runScan(target, options({ computer: "attached", dbPath, ...(scope ? { scope, failOn: "high" } : {}), prepass: prepass ? "auto" : "off", ...(explicitScanner ? { scanner: ["foxguard"] } : {}), batches: "auto", ...(diff ? { diff: "HEAD^", skill: "pr-diff-review" } : {}), ...(onlyFiles ? { onlyFiles } : {}), ...(contextPath ? { context: [contextPath] } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}), ...(repositoryContext ? { repoContext: true, overview: false } : {}) }), f.deps);
+    if (scope) {
+      expect(JSON.parse(String(f.out[0]))).toMatchObject({
+        sourceReview: { runner: "pi", head }, counts: { total: 0 }, outOfScopeCounts: { total: 1 },
+        findings: [{ scope: "out-of-scope", scopeReason: "excluded by the fixture policy" }],
+      });
+      expect(process.exitCode ?? 0).toBe(0);
+    }
     expect(f.deps.changedFiles).not.toHaveBeenCalled();
     expect(f.deps.startConsole).not.toHaveBeenCalled();
     expect(f.requests.slice(1)).toEqual([
@@ -701,6 +710,7 @@ describe("bounded committed-source scan", () => {
       ? { status: "complete", threadId: "none", tokens: 0, sourceReview: { head, base, files: 0 } }
       : { status: "complete", threadId: reportId, tokens: 15, ...(diff ? { sourceReview: { head, base } } : {}), ...(prepass ? { sourceReview: { prepass: { tools: ["foxguard"], leads: 1 } } } : {}), ...(knownPath ? { known: { total: 1, hidden: 1 }, findings: [] } : {}) });
   });
+
 
   it("uses operator context as bounded background for a clean local review", async () => {
     const { dir, dbPath, head } = committed();
@@ -797,9 +807,12 @@ describe("bounded committed-source scan", () => {
     });
     const list = join(folder(), "selected.txt");
     if (scoped) writeFileSync(list, "a.ts\nb.ts\n");
-    const config = { computer: "attached", dbPath, batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
+    const scope = scoped ? join(folder(), "scope.md") : undefined;
+    if (scope) writeFileSync(scope, "# Security\n\n## Scope\n\n### Out of scope\n\n- code-injection: excluded by the fixture policy\n");
+    const config = { computer: "attached", dbPath, ...(scope ? { scope } : {}), batchSize: "1", retries: "1", ...(explicitScanner ? { scanner: ["semgrep"], useEngineRules: true, triage: true, triageMin: "1" } : { prepass: "off" }), concurrency: "2", ...(scoped ? { onlyFiles: list, triage: "gpt-6-luna" } : {}), ...(knownPath ? { known: [knownPath], onlyNew: true } : {}) };
     await runScan(target, options({ ...config, batches: "on" }), f.deps);
     const report = JSON.parse(String(f.out[0]));
+    if (scope) expect(report.scope).toMatchObject({ source: "scope.md", outOfScope: ["code-injection"] });
     expect(report).toMatchObject({ status: "complete", costUsd: 0.02, coverage: { batches: { reviewed: 2, total: 2 } } });
     expect(new Set(reports.values())).toEqual(new Set(["a.ts", "b.ts"]));
     await runScan(target, options({ ...config, batches: "auto", resume: report.coverage.scanId }), f.deps);
