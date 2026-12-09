@@ -66,7 +66,6 @@ export type ManagedSession = {
   events: DesktopConsoleEvent[]; listeners: Set<(event: DesktopConsoleEvent) => void>;
   pending: Map<string, PendingDecision>; abort: AbortController | null; turn: Promise<void> | null; turnOwner: string | null;
   sourceReviewAbort?: AbortController;
-  sourceReviewAuthRejected?: boolean;
   resumePending?: boolean;
   /** Set by the idle reaper: the resumed transcript was never written to, so closing must not rewrite it. */
   skipSaveOnClose?: boolean;

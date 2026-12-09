@@ -43,7 +43,7 @@ export function hasAcceptedConsoleSourceReview(managed: ManagedSession, dbPath?:
   finally { ledger.close(); }
 }
 
-type ReviewIdentity = Pick<ManagedSession, "id" | "savedId" | "sourceReviewAbort" | "sourceReviewAuthRejected">;
+type ReviewIdentity = Pick<ManagedSession, "id" | "savedId" | "sourceReviewAbort">;
 
 function jobStatus(managed: ReviewIdentity, dbPath?: string,
   expected?: ReturnType<typeof validateSourceReviewInput>): SourceReviewJob | undefined {
@@ -73,7 +73,7 @@ function jobStatus(managed: ReviewIdentity, dbPath?: string,
     if (reportId && terminal) return { ...base, state: "complete", reportId, ...terminal, opened: terminal.opened ?? base.opened };
     return { ...base, state: managed.sourceReviewAbort ? "running" : "unresolved",
       ...(scan.status === "timed_out" ? { timedOut: true } : {}),
-      ...(!managed.sourceReviewAbort && managed.sourceReviewAuthRejected
+      ...(!managed.sourceReviewAbort && scan.status === "provider_auth_unresolved"
         ? { authenticationRejected: true as const } : {}),
       ...(scan.status === "interrupted" || managed.sourceReviewAbort?.signal.aborted ? { cancelled: true } : {}) };
   } finally { ledger.close(); }
@@ -134,7 +134,7 @@ async function execute(host: GatewayHost, managed: ManagedSession, prepared: Pre
     if (!result || result.costUnknown || cost === undefined || !Number.isFinite(cost) || cost < 0 || cost > claim.budgetShareUsd) {
       if (signal.aborted) ledger.setStatus(id, "interrupted");
       else if (result?.timedOut) ledger.setStatus(id, "timed_out");
-      else if (result?.failure?.cause === "provider_auth") managed.sourceReviewAuthRejected = true;
+      else if (result?.failure?.cause === "provider_auth") ledger.setStatus(id, "provider_auth_unresolved");
       return; // The reservation remains held. No outcome can authorize another request.
     }
     const cancelled = signal.aborted;

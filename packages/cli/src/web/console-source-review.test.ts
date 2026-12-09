@@ -125,6 +125,12 @@ describe("durable server-owned bounded source review", () => {
     expect(status).toMatchObject({ state: "unresolved", authenticationRejected: true });
     expect(status).not.toHaveProperty("usage");
     expect(status).not.toHaveProperty("error");
+    const restarted = new ConsoleGateway({ dbPath: host.options.dbPath });
+    expect(restarted.savedSourceReviewStatus(managed.id)).toEqual(status);
+    const ledger = new CoverageLedger(host.options.dbPath);
+    try {
+      expect(ledger.activeLeases(attachedPinnedSourceScanId(managed.id))).toHaveLength(1);
+    } finally { ledger.close(); }
     expect(await startConsoleSourceReview(host, managed, request)).toEqual(status);
     expect(fetch).toHaveBeenCalledOnce();
   });
