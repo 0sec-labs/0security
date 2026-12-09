@@ -1,5 +1,6 @@
 import type { ConsoleRuntimeSelection, ConsoleRuntimeSnapshot } from "@0/engine/shared";
 import type { WorkbenchProviderGrant } from "@0/engine";
+import type { RelayProvider } from "./remote-provider-relay.js";
 import type { WorkbenchProviderTransport } from "../workbench-console-session.js";
 
 export interface LocalRelayProvider {
@@ -14,18 +15,30 @@ export async function createLocalRelayProvider(selection: ConsoleRuntimeSelectio
     import("./operator-services.js"), import("@0/engine"),
   ]);
   signal?.throwIfAborted();
-  if (selection.providerId && selection.providerId !== "chatgpt-codex") throw new Error("Local model relay currently supports ChatGPT Codex only. Choose the local ChatGPT connection.");
-  const { runtime, info } = await createWebConsoleRuntime({ ...selection, providerId: "chatgpt-codex" }).catch((error: unknown) => {
-    if (error instanceof Error && /no configured credentials/.test(error.message)) throw new Error("Threads on another computer use the ChatGPT sign-in on this computer, and this computer is not signed in to ChatGPT yet. Connect ChatGPT in Settings, then start the thread again.", { cause: error });
+  const providerId = selection.providerId ?? "chatgpt-codex";
+  if (providerId !== "chatgpt-codex" && providerId !== "openai" && providerId !== "azure") {
+    throw new Error("Choose a local ChatGPT Codex, OpenAI Responses, or Azure Responses connection.");
+  }
+  const { runtime, info } = await createWebConsoleRuntime({ ...selection, providerId }).catch((error: unknown) => {
+    if (providerId === "chatgpt-codex" && error instanceof Error && /no configured credentials/.test(error.message)) throw new Error("Threads on another computer use the ChatGPT sign-in on this computer, and this computer is not signed in to ChatGPT yet. Connect ChatGPT in Settings, then start the thread again.", { cause: error });
     throw error;
   });
   signal?.throwIfAborted();
   const provider = runtime.resolvedProvider();
   const model = runtime.resolvedModel();
-  if (provider !== "chatgpt-codex" || !model || !info.configured || !info.diagnostics.valid) throw new Error("Local model relay requires a connected ChatGPT Codex account and an explicit model.");
+  if (provider !== providerId || !model || !info.configured || !info.diagnostics.valid) {
+    throw new Error(providerId === "chatgpt-codex"
+      ? "Local model relay requires a connected ChatGPT Codex account and an explicit model."
+      : "Local model relay requires a configured Responses connection and an explicit model.");
+  }
   const routing = runtime.modelSelection();
   const models = [...new Set([model, ...Object.values(routing.agentModels).filter(value => value !== "auto")])];
   const route = runtime.workbenchBrokerRoute();
+  const base = route.baseUrl.replace(/\/$/, "");
+  if (route.wireApi !== "responses" || (provider === "openai" && base !== "https://api.openai.com/v1")
+    || (provider === "azure" && !/^https:\/\/[a-z0-9-]+\.(?:openai\.azure\.com|cognitiveservices\.azure\.com|services\.ai\.azure\.com)\/openai\/v1$/i.test(base))) {
+    throw new Error("Local model relay requires the canonical Responses endpoint.");
+  }
   const broker = createWorkbenchProviderBroker({ provider, models, resolveCredentials: runtime.workbenchCredentialResolver(), baseUrl: route.baseUrl, wireApi: route.wireApi, signal });
   return { info, grant: broker.grant, transport: { provider, models: broker.grant.models, request: (request, requestSignal) => broker.request(request, requestSignal), close: broker.close } };
 }
@@ -34,8 +47,8 @@ export interface RelayRegistry {
   handshake(id: string): Promise<{ backend: { status: string }; handshake?: { serverInstanceId?: string } }>;
   request(id: string, path: string, options: { method: string; body?: unknown; signal: AbortSignal }): Promise<Response>;
 }
-interface LocalProviderRelayGrant { id: string; epoch: string; provider: "chatgpt-codex"; models: string[]; model: string; expiresAt: string }
-interface RelayRequest { requestId: string; grantId: string; epoch: string; sessionId: string; provider: "chatgpt-codex"; model: string; body: string }
+interface LocalProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; models: string[]; model: string; expiresAt: string }
+interface RelayRequest { requestId: string; grantId: string; epoch: string; sessionId: string; provider: RelayProvider; model: string; body: string }
 export interface LocalProviderRelayStatus {
   phase: "registered" | "polling" | "reconnecting" | "requesting" | "streaming" | "failed" | "closed";
   lastPollAt: string | null;

@@ -113,9 +113,9 @@ describe("remote execution / local provider relay", () => {
     expect(broker.poll(grant.id).cancelled).toContain(request.requestId);
     expect(() => respond(broker, grant.id, request)).toThrow(/pending/);
   });
-  it("runs tool-free finding-impact review through the exact local account grant", async () => {
+  it.each(["chatgpt-codex", "openai", "azure"])("runs tool-free finding-impact review through the %s grant", async provider => {
     const broker = new RemoteProviderRelayBroker({ epoch: "epoch-1" }); brokers.push(broker);
-    const grant = broker.create({ epoch: "epoch-1", provider: "chatgpt-codex", models: ["gpt-6.1-sol"], model: "gpt-6.1-sol" });
+    const grant = broker.create({ epoch: "epoch-1", provider, models: ["gpt-6.1-sol"], model: "gpt-6.1-sol" });
     const home = mkdtempSync(join(tmpdir(), "0-relay-impact-"));
     const dbPath = join(home, "engine.sqlite");
     const db = new osecDB(dbPath);
@@ -134,8 +134,11 @@ describe("remote execution / local provider relay", () => {
       await gateway.send(session.id, "Explain business impact.");
       let request: ReturnType<typeof broker.poll>["requests"][number] | undefined;
       await vi.waitFor(() => { request = broker.poll(grant.id).requests[0]; expect(request).toBeDefined(); });
-      expect(request).toMatchObject({ sessionId: session.id, model: "gpt-6.1-sol", provider: "chatgpt-codex" });
-      expect(JSON.parse(request!.body).tools ?? []).toEqual([]);
+      expect(request).toMatchObject({ sessionId: session.id, model: "gpt-6.1-sol", provider });
+      const body = JSON.parse(request!.body);
+      expect(body.tools ?? []).toEqual([]);
+      expect(body).toMatchObject({ stream: true, store: false });
+      if (provider !== "chatgpt-codex") expect(body.max_output_tokens).toBeGreaterThan(0);
       respond(broker, grant.id, request!, "Retention impact summarized.");
       await vi.waitFor(() => expect(gateway.get(session.id).lastOutcome).toMatchObject({ stopReason: "end_turn",
         assistantText: "Retention impact summarized.", usage: { inputTokens: 5, outputTokens: 3 } }));

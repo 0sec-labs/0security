@@ -8,15 +8,16 @@ class ProviderRelayError extends Error { constructor(message: string, readonly s
 const GRANT_IDLE_MS = 30 * 60_000;
 const REDELIVER_UNACKNOWLEDGED_MS = 5000;
 const modelId = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/);
-const grantInput = z.object({ epoch: z.string().min(1).max(256), provider: z.literal("chatgpt-codex"), models: z.array(modelId).min(1).max(16), model: modelId }).strict();
+const grantInput = z.object({ epoch: z.string().min(1).max(256), provider: z.enum(["chatgpt-codex", "openai", "azure"]), models: z.array(modelId).min(1).max(16), model: modelId }).strict();
 const eventsInput = z.object({ epoch: z.string(), sessionId: z.string().min(1).max(256), events: z.array(z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("headers"), status: z.number().int().min(200).max(599).refine(status => ![204,205,304].includes(status)), contentType: z.string().max(128).regex(/^(text\/event-stream|application\/json)(?:;[^\r\n]*)?$/i).transform(value => value.split(";")[0]!.toLowerCase()) }).strict(),
   z.object({ kind: z.literal("chunk"), data: z.string().max(65536).regex(/^[A-Za-z0-9+/]*={0,2}$/) }).strict(),
   z.object({ kind: z.literal("end") }).strict(), z.object({ kind: z.literal("error") }).strict(),
 ])).min(1).max(16) }).strict();
-interface ProviderRelayGrant { id: string; epoch: string; provider: "chatgpt-codex"; models: string[]; model: string; expiresAt: string }
+export type RelayProvider = z.infer<typeof grantInput>["provider"];
+interface ProviderRelayGrant { id: string; epoch: string; provider: RelayProvider; models: string[]; model: string; expiresAt: string }
 interface Pending {
-  requestId: string; grantId: string; epoch: string; sessionId: string; provider: "chatgpt-codex"; model: string; body: string;
+  requestId: string; grantId: string; epoch: string; sessionId: string; provider: RelayProvider; model: string; body: string;
   startedAt: number; delivered: boolean; deliveredAt?: number; received: number; buffered: number; ended: boolean;
   resolve: (response: Response) => void; reject: (error: Error) => void;
   controller?: ReadableStreamDefaultController<Uint8Array>; headers: boolean; queue: Uint8Array[];
@@ -52,15 +53,15 @@ export class RemoteProviderRelayBroker {
   }
   transport(id: string, sessionId: string) {
     const grant = this.bind(id, sessionId);
-    return { provider: grant.provider, models: grant.models, identity: `relay:${grant.epoch}:${grant.id}`, request: (envelope: { provider: "chatgpt-codex"; model: string; body: string }, signal?: AbortSignal) => this.request(id, sessionId, envelope, signal) };
+    return { provider: grant.provider, models: grant.models, wireApi: "responses" as const, identity: `relay:${grant.epoch}:${grant.id}`, request: (envelope: { provider: string; model: string; body: string }, signal?: AbortSignal) => this.request(id, sessionId, envelope, signal) };
   }
   runtime(id: string, sessionId: string, selection: ConsoleRuntimeSelection = {}): ConsoleRuntime {
     const grant = this.bind(id, sessionId);
     if (selection.providerId && selection.providerId !== grant.provider) throw new ProviderRelayError("Provider is outside the local model grant.", 403);
-    return createNativeApiRuntime({ type: "api", timeout: 120_000, model: selection.model ?? grant.model, provider: "chatgpt-codex", singleModel: selection.singleModel, agentModels: selection.agentModels, autoRoute: selection.autoRoute,
+    return createNativeApiRuntime({ type: "api", timeout: 120_000, model: selection.model ?? grant.model, provider: grant.provider, singleModel: selection.singleModel, agentModels: selection.agentModels, autoRoute: selection.autoRoute,
       providerTransport: this.transport(id, sessionId) });
   }
-  request(id: string, sessionId: string, envelope: { provider: "chatgpt-codex"; model: string; body: string }, signal?: AbortSignal): Promise<Response> {
+  request(id: string, sessionId: string, envelope: { provider: string; model: string; body: string }, signal?: AbortSignal): Promise<Response> {
     const state = this.#get(id);
     if (state.sessionId !== sessionId || envelope.provider !== state.grant.provider || !state.grant.models.includes(envelope.model)) throw new ProviderRelayError("Request is outside the local model grant.", 403);
     signal?.throwIfAborted();
@@ -71,7 +72,7 @@ export class RemoteProviderRelayBroker {
     return new Promise((resolve, reject) => {
       const requestId = randomUUID();
       const cancel = () => this.#finish(state, pending, new Error("Local provider request cancelled."));
-      const pending: Pending = { ...envelope, requestId, grantId: id, epoch: this.epoch, sessionId, startedAt: Date.now(), delivered: false, received: 0, buffered: 0, ended: false, headers: false, queue: [], resolve, reject,
+      const pending: Pending = { ...envelope, provider: state.grant.provider, requestId, grantId: id, epoch: this.epoch, sessionId, startedAt: Date.now(), delivered: false, received: 0, buffered: 0, ended: false, headers: false, queue: [], resolve, reject,
         timer: setTimeout(() => this.#finish(state, pending, new Error("Local provider relay timed out.")), 120_000), cleanup: () => signal?.removeEventListener("abort", cancel) };
       signal?.addEventListener("abort", cancel, { once: true }); state.requests.set(requestId, pending);
       if (signal?.aborted) cancel();

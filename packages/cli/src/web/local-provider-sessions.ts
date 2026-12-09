@@ -84,10 +84,10 @@ export class LocalProviderSessions {
     try {
       const response = await this.options.registry.request(backendId, `/api/console/sessions/${encodeURIComponent(sessionId)}`, { method: "GET", signal: this.signal() });
       if (!response.ok) { await response.body?.cancel(); throw new LocalProviderSessionError("This remote conversation could not be reopened.", response.status); }
-      const snapshot = (await response.json() as { snapshot?: { session?: { id?: string; status?: string }; runtime?: { modelSource?: string; model?: string } } }).snapshot;
+      const snapshot = (await response.json() as { snapshot?: { session?: { id?: string; status?: string }; runtime?: { modelSource?: string; model?: string; providerId?: string } } }).snapshot;
       if (snapshot?.session?.id !== sessionId || snapshot.runtime?.modelSource !== "local") throw new LocalProviderSessionError("Only an existing local-model conversation can reconnect through this route.", 409);
       if (snapshot.session.status !== "ready") throw new LocalProviderSessionError("Wait until this remote conversation is idle before reconnecting its model.", 409);
-      const selection = runtimeSchema.parse({ providerId: "chatgpt-codex", ...(snapshot.runtime.model ? { model: snapshot.runtime.model } : {}), ...parsed.data });
+      const selection = runtimeSchema.parse({ providerId: snapshot.runtime.providerId ?? "chatgpt-codex", ...(snapshot.runtime.model ? { model: snapshot.runtime.model } : {}), ...parsed.data });
       replacement = await (this.options.createRelay ?? createLocalProviderRelay)({ registry: this.options.registry, backendId, selection, signal: this.signal() });
       const session = await this.request(backendId, `/api/console/sessions/${encodeURIComponent(sessionId)}/configuration`, "PATCH", { runtime: { ...selection, providerId: replacement.info.providerId, model: replacement.info.model }, modelSource: { kind: "local", grantId: replacement.grant.id } });
       if (session.id !== sessionId) throw new LocalProviderSessionError("The host returned a different conversation.", 409);

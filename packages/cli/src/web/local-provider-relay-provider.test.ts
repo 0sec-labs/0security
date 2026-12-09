@@ -30,7 +30,24 @@ it("refuses disconnected local accounts and pre-cancelled grants without creatin
 it("selects local Codex when no provider is pinned and refuses explicit unsupported providers before resolution", async () => {
   await createLocalRelayProvider();
   expect(fixture.createRuntime).toHaveBeenCalledWith({ providerId: "chatgpt-codex" });
-  await expect(createLocalRelayProvider({ providerId: "openai" })).rejects.toThrow(/Codex only/);
+  await expect(createLocalRelayProvider({ providerId: "anthropic" })).rejects.toThrow(/Choose a local/);
   expect(fixture.createRuntime).toHaveBeenCalledTimes(1);
+  expect(fixture.credentials).not.toHaveBeenCalled();
+});
+
+
+it.each([
+  ["openai", "https://api.openai.com/v1"],
+  ["azure", "https://fixture.openai.azure.com/openai/v1"],
+])("binds the local %s Responses account only to a canonical endpoint", async (providerId, baseUrl) => {
+  const captured = await fixture.createRuntime();
+  captured.runtime.resolvedProvider = () => providerId;
+  captured.runtime.workbenchBrokerRoute = () => ({ baseUrl, wireApi: "responses" });
+  const relay = await createLocalRelayProvider({ providerId, model: "selected" });
+  expect(relay.grant.provider).toBe(providerId);
+  expect(fixture.createBroker).toHaveBeenCalledWith(expect.objectContaining({ provider: providerId, baseUrl, wireApi: "responses" }));
+  captured.runtime.workbenchBrokerRoute = () => ({ baseUrl, wireApi: "chat_completions" });
+  await expect(createLocalRelayProvider({ providerId, model: "selected" })).rejects.toThrow(/Responses endpoint/);
+  expect(fixture.createBroker).toHaveBeenCalledOnce();
   expect(fixture.credentials).not.toHaveBeenCalled();
 });
