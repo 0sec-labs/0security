@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { pinScanSource } from "./scan-pinned-source.js";
+import { pinScanSource, pinWorktreeSource } from "./scan-pinned-source.js";
 
 const folders: string[] = [];
 function repo() {
@@ -80,4 +80,23 @@ describe("pinScanSource", () => {
     expect(await pinScanSource(folder, ["large.ts"])).toBeUndefined();
     expect(await pinScanSource(folder, ["../large.ts"])).toBeUndefined();
   });
+});
+
+it("captures modified and untracked source with a stable digest and rejects symlinks", async () => {
+  const { folder, write, commit, git } = repo();
+  write("retention.ts", "export const days = 30;");
+  const head = commit();
+  const edited = "export const days = 45;";
+  write("retention.ts", edited);
+  write("draft.ts", "export const draft = true;");
+  symlinkSync("retention.ts", join(folder, "link.ts"));
+  const status = git("status", "--porcelain");
+  const snapshot = await pinWorktreeSource(folder, ["retention.ts", "draft.ts"]);
+  expect(snapshot).toMatchObject({ head, worktreeDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    files: [{ path: "draft.ts", content: "export const draft = true;" }, { path: "retention.ts", content: edited }] });
+  expect(await pinWorktreeSource(folder, ["draft.ts", "retention.ts"])).toEqual(snapshot);
+  expect(await pinWorktreeSource(folder, ["link.ts"])).toBeUndefined();
+  expect(git("status", "--porcelain")).toBe(status);
+  write("retention.ts", "export const days = 60;");
+  expect((await pinWorktreeSource(folder, ["retention.ts", "draft.ts"]))?.worktreeDigest).not.toBe(snapshot?.worktreeDigest);
 });

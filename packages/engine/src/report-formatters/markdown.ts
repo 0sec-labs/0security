@@ -35,6 +35,10 @@ export function formatMarkdown(report: ScanReport): string {
   lines.push(`| Field | Value |`);
   lines.push(`|-------|-------|`);
   lines.push(`| Target | ${report.target} |`);
+  if (report.sourceReview?.worktreeDigest) {
+    lines.push(`| Worktree snapshot SHA-256 | ${inline(report.sourceReview.worktreeDigest)} |`);
+    lines.push(`| Baseline commit | ${inline(report.sourceReview.head)} |`);
+  }
   if (report.importedFrom) lines.push(`| Imported from | ${inline([report.importedFrom.file, report.importedFrom.tools.length ? `${report.importedFrom.tools.join(", ")} SARIF` : "SARIF"].filter(Boolean).join(": "))} |`);
   lines.push(`| Started | ${report.startedAt} |`);
   lines.push(`| Duration | ${(report.durationMs / 1000).toFixed(1)}s |`);

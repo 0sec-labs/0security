@@ -12,7 +12,7 @@ import { boundedSteeringContext } from "../scan-bounded-context.js";
 import { readWorkbenchPrDiff, readWorkbenchSource } from "../workbench-pinned-source.js";
 import { scopedPrepassLeads } from "../scan-pinned-prepass.js";
 import { pinPrDiff } from "../scan-pinned-pr-diff.js";
-import { pinScanSource } from "../scan-pinned-source.js";
+import { pinScanSource, pinWorktreeSource } from "../scan-pinned-source.js";
 import { emptyStoredReport, mergePasses, toScanReport, type ScanOutcome } from "../scan-report.js";
 import { reviewScopeFiles } from "../scan-review.js";
 import type { Steering } from "../scan-steering.js";
@@ -48,13 +48,14 @@ export async function tryPiSourceReview(input: {
     || consoleExecutionProfile() !== "local") return {};
 
   if (!input.eligible && !input.workbenchEligible) return {};
-  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !!options.onlyFiles && !options.diff && options.prepass === "off";
+  const allowUnrelatedChanges = input.allowUnrelatedChanges === true && !options.diff && options.prepass === "off";
   if (input.allowUnrelatedChanges && !allowUnrelatedChanges) return {};
   try { assertLocalEngineAvailable(options.dbPath); } catch { return {}; }
   const files = reviewScopeFiles(resolved.folder, scope, matcherFlags(options));
   if (options.onlyFiles && scope?.length !== files.length) return {};
   const source = (input.eligible ? await pinScanSource(resolved.folder, files, options.diff, { changedPaths: scope, allowUnrelatedChanges }) : undefined)
-    ?? (input.workbenchEligible ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined);
+    ?? (input.workbenchEligible ? readWorkbenchSource(resolved.folder, files, options.diff) : undefined)
+    ?? (allowUnrelatedChanges && input.eligible ? await pinWorktreeSource(resolved.folder, files) : undefined);
   if (!source) return {};
   const prDiff = prReview ? await pinPrDiff(resolved.folder, source) ?? readWorkbenchPrDiff(resolved.folder, source, options.diff!) : undefined;
   if (prReview && !prDiff) return {};
@@ -144,7 +145,7 @@ export async function tryPiSourceReview(input: {
   const merged = mergePasses([findings], resolved.roots, { dedupe: options.dedupe !== false });
   const completedAt = deps.now().toISOString();
   const unopened = source.files.map(file => file.path).filter(path => !reviewed.includes(path));
-  const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0 } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
+  const sourceReceipt: NonNullable<ScanReport["sourceReview"]> = { runner: "pi", head: source.head, ...(source.worktreeDigest ? { worktreeDigest: source.worktreeDigest } : {}), ...(source.base ? { base: source.base } : {}), files: source.files.length, reviewed: reviewed.length, ...(prePass?.result ? { prepass: { tools: prePass.result.tools, leads: leads?.length ?? 0 } } : {}), ...(!stopped && result.policyVerdicts ? { policyVerdicts: result.policyVerdicts } : {}), ...(context.length ? { contextFiles: context.map(file => file.name) } : {}) };
   const cost = result.costUnknown ? undefined : result.costUsd;
   const measured = result.inputTokens !== undefined && result.outputTokens !== undefined;
   const complete = !stopped && !result.error && reviewed.length === files.length;
@@ -156,7 +157,7 @@ export async function tryPiSourceReview(input: {
   if (held && !settledReceipt) sourceReceipt.reservation = { scanId: held.scanId, reservedUsd: held.claim.budgetShareUsd };
   const summary = prDiff && !result.error && !stopped
     ? `${findings.length === 0 ? "No security findings" : "Security review complete"} for head ${source.head} against base ${source.base}.`
-    : `Pi reported reviewing ${reviewed.length} of ${source.files.length} committed source files.`;
+    : `Pi reported reviewing ${reviewed.length} of ${source.files.length} ${source.worktreeDigest ? "files in the worktree snapshot" : "committed source files"}.`;
   const outcome: ScanOutcome = {
     ...extras, target: resolved.reportTarget, roots: resolved.roots, threadId, startedAt, completedAt, budgetUsd: budget,
     ...(prePass?.result ? { prepassTools: prePass.result.tools } : {}),

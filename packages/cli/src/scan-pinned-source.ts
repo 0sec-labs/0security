@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { untrustedGitConfig } from "@0/engine";
@@ -10,6 +13,8 @@ const SHA = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 export interface PinnedScanSource {
   head: string;
   base?: string;
+  /** A captured worktree selection. Head identifies the baseline commit. */
+  worktreeDigest?: string;
   files: readonly { path: string; content: string }[];
 }
 
@@ -142,4 +147,50 @@ export async function pinScanSource(folder: string, paths: readonly string[], di
   } catch {
     return undefined;
   }
+}
+
+/** Capture selected worktree bytes without writing to Git or reading through symlinks. */
+export async function pinWorktreeSource(folder: string, paths: readonly string[]): Promise<PinnedScanSource | undefined> {
+  if (!paths.length || paths.length > MAX_PINNED_SOURCE_FILES || new Set(paths).size !== paths.length
+      || paths.some(path => !path || /[\\:\x00-\x1f\x7f]/.test(path) || path.split("/").some(part => !part || part === "." || part === ".." || part.toLowerCase() === ".git"))) return;
+  try {
+    const root = realpathSync(folder);
+    const { run, resolve } = pinnedGit(root);
+    if (decode(await run("rev-parse", "--show-prefix")).trim()) return;
+    const head = await resolve("HEAD");
+    if (!SHA.test(head)) return;
+    const capture = () => {
+      let remaining = MAX_BYTES;
+      return [...paths].sort().map(path => {
+        const full = join(root, path);
+        if (realpathSync(full) !== full) throw new Error("Selected source is a symlink.");
+        const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        try {
+          const before = fstatSync(fd, { bigint: true });
+          if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(remaining)) throw new Error("Selected source is outside the snapshot limits.");
+          const bytes = Buffer.alloc(Number(before.size) + 1);
+          let length = 0;
+          while (length < bytes.length) {
+            const read = readSync(fd, bytes, length, bytes.length - length, length);
+            if (!read) break;
+            length += read;
+          }
+          const after = fstatSync(fd, { bigint: true });
+          const current = lstatSync(full, { bigint: true });
+          const same = (stat: typeof before) => stat.dev === before.dev && stat.ino === before.ino && stat.nlink === before.nlink
+            && stat.size === before.size && stat.mtimeNs === before.mtimeNs && stat.ctimeNs === before.ctimeNs;
+          if (BigInt(length) !== before.size || !same(after) || !same(current) || realpathSync(full) !== full) throw new Error("Selected source changed during capture.");
+          const content = bytes.subarray(0, length);
+          if (content.includes(0)) throw new Error("Selected source is binary.");
+          remaining -= length;
+          return { path, content: decode(content) };
+        } finally { closeSync(fd); }
+      });
+    };
+    const digest = (files: ReturnType<typeof capture>) => createHash("sha256").update(JSON.stringify(files)).digest("hex");
+    const files = capture();
+    const worktreeDigest = digest(files);
+    if (head !== await resolve("HEAD") || worktreeDigest !== digest(capture())) return;
+    return { head, worktreeDigest, files };
+  } catch { return undefined; }
 }
