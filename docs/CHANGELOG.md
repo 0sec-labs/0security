@@ -14,6 +14,7 @@ on the GitHub Release tag.
 
 ### Added
 
+- The run log reports blocked outbound connections: a Linux network allowlist (`ZERO_EGRESS_ALLOW`, agent-run default) prints one `egress_blocked` warning with the dropped destination IPs and ports when the run ends, and the forward egress proxy prints one for each denied host and port. No URLs, headers or credentials are included, and enforcement is unchanged.
 - `redteam evals --filter-failing <run|previous>` re-runs only the failed or inconclusive cells of a saved eval run, and `--filter-pattern <regex>` keeps cases by id.
 - Output `transform` (trim, lowercase, uppercase, strip-code-fences, regex, json-path; no eval) on targets and cases for `redteam evals`, applied before assertions.
 - `redteam evals --validate` is an offline doctor: unset environment variable names, missing script files and interpreters, command folders, dataset and cap problems and a large matrix, without calling a target.

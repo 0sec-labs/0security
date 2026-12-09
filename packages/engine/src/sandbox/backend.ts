@@ -13,9 +13,10 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { diag } from "../diagnostics/channel.js";
 import { bwrapArgs } from "./bwrap.js";
 import { DEFAULT_DECL, describeSandbox, networkAllowHosts, resolveSandbox, WORKSPACE_TOKEN, type ResolvedSandbox, type SandboxDecl } from "./policy.js";
-import { createEgressNetns, egressDefaultOff, endpointsFromHosts, formatResolvedEgress, parseEgressAllowEnv, resolveAgentRunEgressPolicy } from "./netns-egress.js";
+import { createEgressNetns, egressDefaultOff, endpointsFromHosts, formatResolvedEgress, parseEgressAllowEnv, resolveAgentRunEgressPolicy, type BlockedEgressAttempt, type CreateEgressNetnsOptions } from "./netns-egress.js";
 import { detectNodePermission, isNodeProgram, nodePermissionArgs, type NodePermissionSupport } from "./node-permission.js";
 import { resolveLaunch } from "./launcher.js";
 import { seatbeltArgs, seatbeltProfile } from "./seatbelt.js";
@@ -144,7 +145,7 @@ export interface SandboxRequest {
 }
 
 export type SandboxPlan =
-  | { kind: "sandboxed"; file: string; args: string[]; cwd: string; env: Record<string, string>; status: string; cleanup(): void }
+  | { kind: "sandboxed"; file: string; args: string[]; cwd: string; env: Record<string, string>; status: string; cleanup(): void; readBlockedAttempts?(): BlockedEgressAttempt[] }
   | { kind: "unsandboxed"; status: string }
   | { kind: "refused"; error: string };
 
@@ -158,6 +159,10 @@ export interface PlanOptions {
    * default (or `ZERO_EGRESS_ALLOW`). The URL must come from operator config, never from repository content.
    */
   agentRun?: { gatewayUrl: string };
+  /** Test/observer hook called before netns teardown when blocked egress attempts were logged. */
+  onBlockedEgress?: (blocked: BlockedEgressAttempt[]) => void;
+  /** Injected netns dependencies for unit tests. */
+  netnsDeps?: Partial<Pick<CreateEgressNetnsOptions, "probe" | "exec" | "bins" | "resolve" | "kernelLog" | "ids" | "sweep">>;
 }
 
 /** ZERO_SANDBOX_NODE_PERMISSION=off leaves node's permission flags out (an extension that needs a native addon, for example). */
@@ -310,18 +315,37 @@ export function planSandbox(req: SandboxRequest, options: PlanOptions = {}): San
     return { kind: "refused", error: `cannot sandbox ${req.label}: ${e instanceof Error ? e.message : String(e)}` };
   }
   let netNote = "";
+  let readBlockedAttempts: (() => BlockedEgressAttempt[]) | undefined;
   if (allowHosts) {
     const endpoints = endpointsFromHosts(allowHosts);
     if (!endpoints.ok) { cleanup(); return { kind: "refused", error: `cannot start ${req.label}: ${endpoints.error}` }; }
-    const netns = createEgressNetns({ endpoints: endpoints.value, env });
+    const netns = createEgressNetns({ endpoints: endpoints.value, env, ...options.netnsDeps });
     if (!netns.ok) { cleanup(); return { kind: "refused", error: `cannot start ${req.label} with a network host allowlist: ${netns.error}.${escapeHatches}` }; }
     const wrapped = netns.value.wrap(cmd.file, cmd.args);
     cmd = wrapped;
+    readBlockedAttempts = () => netns.value.readBlockedAttempts();
+    let blockedReported = false;
     const prevCleanup = cleanup;
-    cleanup = (): void => { try { netns.value.destroy(); } catch { /* best effort */ } prevCleanup(); };
+    cleanup = (): void => {
+      if (!blockedReported) {
+        blockedReported = true;
+        try {
+          const blocked = netns.value.readBlockedAttempts();
+          if (blocked.length > 0) {
+            const counts = new Map<string, number>();
+            for (const b of blocked) counts.set(b.dest, (counts.get(b.dest) ?? 0) + 1);
+            const summary = [...counts.entries()].map(([d, n]) => (n > 1 ? `${d} (${n}x)` : d)).join(", ");
+            diag.warn("egress_blocked", `${req.label} blocked outbound connection(s) to ${summary}`, { label: req.label, netns: netns.value.name, blocked });
+            options.onBlockedEgress?.(blocked);
+          }
+        } catch { /* best effort */ }
+      }
+      try { netns.value.destroy(); } catch { /* best effort */ }
+      prevCleanup();
+    };
     netNote = `; egress netns ${netns.value.name}, TCP only to ${formatResolvedEgress(netns.value.allowed)}`;
     // A connection to any other host is dropped silently (the kernel log has a LOG line). Name the allowlist so a failure can be traced to it.
     if (defaultApplied) netNote += "; agent-run default: only the model gateway is reachable, so a connection to any other host fails (ZERO_EGRESS_ALLOW=host:port,... widens it, ZERO_EGRESS_DEFAULT=off restores the full network)";
   }
-  return { kind: "sandboxed", ...cmd, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1", ...(allowHosts ? { ZERO_SANDBOX_EGRESS: allowHosts.join(",") } : {}) }, status: `sandbox: applied (${describeSandbox(detected.backend, policyForRun)}${nodeNote ? `; ${nodeNote}` : ""}${limitNote}${netNote})`, cleanup };
+  return { kind: "sandboxed", ...cmd, cwd, env: { ...childEnv, TMPDIR: scratch, ZERO_SANDBOX_ACTIVE: "1", ...(allowHosts ? { ZERO_SANDBOX_EGRESS: allowHosts.join(",") } : {}) }, status: `sandbox: applied (${describeSandbox(detected.backend, policyForRun)}${nodeNote ? `; ${nodeNote}` : ""}${limitNote}${netNote})`, ...(readBlockedAttempts ? { readBlockedAttempts } : {}), cleanup };
 }
