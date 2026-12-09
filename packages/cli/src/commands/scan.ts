@@ -976,8 +976,8 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
     }
     if (tier?.prepassOnly) { await runPrePassOnly(resolved, options, deps, scope, extras, startedAt); return; }
     if (refuseBelowMinCoverage(resolved.folder, scope, options.minCoverage, deps.err, matcherFlags(options))) { process.exitCode = 1; return; } // --min-coverage: before any model call; --plan prints the facts without it.
-    // Before a console starts or a batch is planned: with no model there is nothing to run, so say so now instead of failing a few seconds in.
-    if (await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
+    // Fresh scans need a model before planning. A resume can reuse settled Pi receipts.
+    if (options.resume === undefined && await noModelAndNoConsole(options, deps)) { await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly }); return; }
     // A folder with more entry points than one thread takes is reviewed in batches, each with a ledger row (docs: Large repositories).
     const { workbenchSource, localDiff, pinnedBase, sourceHead, worktreeBatch, preferPinnedBatches } =
       await selectPinnedBatchSource(resolved.folder, options, scope, before?.size, steering, deps, total === 1 && !pocImage);
@@ -990,6 +990,11 @@ async function runScanCore(target: string | undefined, options: ScanOptions, dep
       ...(options.force ? { force: true } : {}), budgetUsd: budget, passes: total, singleThread: !preferPinnedBatches && keepsOneThread(options.skill), matchers: matcherFlags(options), ...(scope ? { scope } : {}), ...(options.dbPath ? { dbPath: options.dbPath } : {}),
       openLedger: deps.openLedger ?? defaultScanDeps.openLedger!, gitHead: workbenchSource ? async () => workbenchSource.head : deps.gitHead ?? defaultScanDeps.gitHead!, pinnedManifestPaths: workbenchSource?.paths ?? worktreeBatch?.files.map(file => file.path), worktreeSource: worktreeBatch, pinnedManifestSizes: workbenchSource?.sizes, err: deps.err,
     });
+    const canReadSettledBatchReceipts = batched?.scan.executionMode === "pinned-source" && batched.batches.length === 0;
+    if (options.resume !== undefined && !canReadSettledBatchReceipts && await noModelAndNoConsole(options, deps)) {
+      await runNoModel({ resolved, options, deps, scope, extras, startedAt, telemetry: scanTelemetry, prePassOnly: runPrePassOnly });
+      return;
+    }
     const scopedDirtySource = !!before?.size;
     const bounded = await tryPiSourceReview({
       options, deps, resolved, model: scanModelField(options).model, budget, startedAt, extras, scope, steering,

@@ -450,7 +450,9 @@ describe("bounded committed-source scan", () => {
     expect(saved.known).toEqual(first.known);
     expect(saved.findings.map(item => item.knownStatus).sort()).toEqual(statuses);
     rmSync(sarifPath);
+    f.deps.modelUsable = vi.fn(async () => false);
     await runScan(dir, options({ dbPath, resume: first.threadId, batches: "auto" }), f.deps);
+    expect(f.deps.modelUsable).not.toHaveBeenCalled();
     expect(f.deps.runPiSourceScan).toHaveBeenCalledTimes(1);
     const resumed = JSON.parse(String(f.out[1]));
     expect(resumed.known).toEqual(first.known);
