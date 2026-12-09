@@ -49,6 +49,9 @@ use crate::rules::taint_engine::{node_text, taint_finding_for_node, TaintState};
 pub use crate::rules::taint_engine::{NodeMatcher, TaintFinding, TaintSpec};
 use tree_sitter::Node;
 
+mod guards;
+use guards::{rewrites_positional_parameters, scope_guard_clears};
+
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 /// Run the Bash taint engine over the top-level program scope and every
@@ -337,6 +340,12 @@ fn direct_final_exit(node: Node<'_>, source: &str) -> bool {
     saw_body_command && final_command_is_exit
 }
 
+/// Return a node's last named child.
+fn last_named_child(node: Node<'_>) -> Option<Node<'_>> {
+    let n = node.named_child_count();
+    n.checked_sub(1).and_then(|i| node.named_child(i as u32))
+}
+
 /// Return a node's only named child.
 fn only_named_child(node: Node<'_>) -> Option<Node<'_>> {
     if node.named_child_count() == 1 {
@@ -372,6 +381,9 @@ fn walk_scope(
         None
     };
 
+    // A fail-closed allowlist / fixed-prefix guard directly in the scope body.
+    let guard_clears = scope_guard_clears(node, source, spec);
+
     match node.kind() {
         "variable_assignment" => handle_assignment(node, source, spec, state),
         "command" => {
@@ -380,6 +392,11 @@ fn walk_scope(
             // before treating the node as a possible sink.
             handle_read_source(node, source, spec, state);
             handle_command(node, source, spec, state, findings);
+            // `shift` and `set --` rewrite the positional parameters, so a value
+            // cleared by an earlier guard is untrusted input again.
+            if rewrites_positional_parameters(node, source) {
+                seed_parameter_sources(node, spec, state);
+            }
         }
         _ => {}
     }
@@ -391,6 +408,9 @@ fn walk_scope(
 
     if let Some(variable) = release_version_guard {
         state.clear(node_text(variable, source));
+    }
+    for variable in guard_clears {
+        state.clear(&variable);
     }
 }
 
@@ -906,5 +926,151 @@ fi
             "a sink before the rejection exit must retain taint, got {:?}",
             f
         );
+    }
+
+    // ── fail-closed allowlist and fixed-prefix guards (issue #1045) ───────
+
+    fn path_findings(src: &str) -> usize {
+        run(src, &path_traversal_spec()).len()
+    }
+
+    #[test]
+    fn issue_repro_prefix_guard_clears_path_taint() {
+        let src = r#"
+remove_scratch() {
+  [[ -n "$1" && "$1" == /tmp/scratch/* && "$1" != *..* ]] || return 1
+  rm -rf -- "$1"
+}
+"#;
+        assert_eq!(path_findings(src), 0);
+    }
+
+    #[test]
+    fn issue_repro_literal_case_allowlist_clears_path_taint() {
+        let src = r#"
+remove_known() {
+  case "$1" in
+    /tmp/scratch/a|/tmp/scratch/b) ;;
+    *) return 1 ;;
+  esac
+  rm -rf -- "$1"
+}
+"#;
+        assert_eq!(path_findings(src), 0);
+    }
+
+    #[test]
+    fn prefix_guard_without_dotdot_rejection_still_reports() {
+        let src = "f() {\n  [[ \"$1\" == /tmp/scratch/* ]] || return 1\n  rm -rf -- \"$1\"\n}\n";
+        assert_eq!(path_findings(src), 1, "/tmp/scratch/../../etc escapes");
+    }
+
+    #[test]
+    fn prefix_guard_forms_clear_path_taint() {
+        for guard in [
+            "if [[ \"$1\" != /tmp/scratch/* || \"$1\" == *..* ]]; then exit 1; fi",
+            "[[ \"$1\" == \"/tmp/scratch/\"* && \"$1\" != *..* ]] || { echo bad; exit 1; }",
+            "case \"$1\" in *..*) exit 1 ;; /tmp/scratch/*) ;; *) exit 1 ;; esac",
+            "[[ ! ( \"$1\" != /tmp/scratch/* || \"$1\" == *..* ) ]] || return 1",
+        ] {
+            let src = format!("f() {{\n  {guard}\n  rm -- \"$1\"\n}}\n");
+            assert_eq!(path_findings(&src), 0, "{guard}");
+        }
+    }
+
+    #[test]
+    fn weak_or_unsafe_prefixes_still_report() {
+        for guard in [
+            // no trailing slash: /tmp/scratch-evil/x passes
+            "[[ \"$1\" == /tmp/scratch* && \"$1\" != *..* ]] || return 1",
+            // relative prefix
+            "[[ \"$1\" == scratch/* && \"$1\" != *..* ]] || return 1",
+            // a prefix held in a variable can itself be attacker-controlled
+            "[[ \"$1\" == \"$BASE\"/* && \"$1\" != *..* ]] || return 1",
+            // `||` of a prefix and anything else proves nothing
+            "[[ \"$1\" == /tmp/scratch/* || -n \"$1\" ]] || return 1",
+            // the reject branch does not stop execution
+            "[[ \"$1\" == /tmp/scratch/* && \"$1\" != *..* ]] || echo bad",
+            // a quoted glob matches only the literal text
+            "[[ \"$1\" == \"/tmp/scratch/*\" ]] || return 1; [[ \"$1\" != *..* ]] || return 1",
+        ] {
+            let src = format!("f() {{\n  {guard}\n  rm -- \"$1\"\n}}\n");
+            let expected = usize::from(!guard.contains("\"/tmp/scratch/*\""));
+            assert_eq!(path_findings(&src), expected, "{guard}");
+        }
+    }
+
+    #[test]
+    fn guard_inside_a_branch_or_subshell_does_not_clear() {
+        for body in [
+            "if [ -n \"$X\" ]; then\n    [[ \"$1\" == /tmp/s/* && \"$1\" != *..* ]] || return 1\n  fi",
+            "( [[ \"$1\" == /tmp/s/* && \"$1\" != *..* ]] || exit 1 )",
+        ] {
+            let src = format!("f() {{\n  {body}\n  rm -- \"$1\"\n}}\n");
+            assert_eq!(path_findings(&src), 1, "{body}");
+        }
+    }
+
+    #[test]
+    fn guard_does_not_survive_shift_or_reassignment() {
+        let shift = "f() {\n  [[ \"$1\" == /tmp/s/* && \"$1\" != *..* ]] || return 1\n  shift\n  rm -- \"$1\"\n}\n";
+        assert_eq!(path_findings(shift), 1);
+        let reassigned = "f() {\n  p=\"$1\"\n  [[ \"$p\" == /tmp/s/* && \"$p\" != *..* ]] || return 1\n  p=\"$2\"\n  rm -- \"$p\"\n}\n";
+        assert_eq!(path_findings(reassigned), 1);
+        // guarding a copy leaves the original positional parameter tainted
+        let other = "f() {\n  p=\"$1\"\n  [[ \"$p\" == /tmp/s/* && \"$p\" != *..* ]] || return 1\n  rm -- \"$1\"\n}\n";
+        assert_eq!(path_findings(other), 1);
+    }
+
+    #[test]
+    fn case_without_rejecting_default_or_with_glob_arm_still_reports() {
+        for case in [
+            "case \"$1\" in a|b) ;; esac",
+            "case \"$1\" in a|b) ;; *) echo no ;; esac",
+            "case \"$1\" in a|b*) ;; *) return 1 ;; esac",
+            "case \"$1\" in a) ;;& *) return 1 ;; esac",
+        ] {
+            let src = format!("f() {{\n  {case}\n  rm -- \"$1\"\n}}\n");
+            assert_eq!(path_findings(&src), 1, "{case}");
+        }
+    }
+
+    #[test]
+    fn literal_allowlist_clears_command_injection_but_prefix_does_not() {
+        let literal =
+            "f() {\n  case \"$1\" in start|stop) ;; *) exit 1 ;; esac\n  eval \"$1\"\n}\n";
+        assert!(run(literal, &command_injection_spec()).is_empty());
+        let prefix =
+            "f() {\n  [[ \"$1\" == /opt/app/* && \"$1\" != *..* ]] || exit 1\n  eval \"$1\"\n}\n";
+        assert_eq!(run(prefix, &command_injection_spec()).len(), 1);
+    }
+
+    #[test]
+    fn url_prefix_and_literal_allowlist_clear_ssrf() {
+        let case = "f() {\n  case \"$1\" in https://example.com/*) ;; *) exit 1 ;; esac\n  curl \"$1\"\n}\n";
+        assert!(run(case, &ssrf_spec()).is_empty());
+        let literal = "f() {\n  case \"$1\" in https://a.test/x|https://b.test/y) ;; *) exit 1 ;; esac\n  curl \"$1\"\n}\n";
+        assert!(run(literal, &ssrf_spec()).is_empty());
+        let test = "[[ \"$1\" == https://example.com/* ]] || exit 1\ncurl \"$1\"\n";
+        assert!(run(test, &ssrf_spec()).is_empty());
+    }
+
+    #[test]
+    fn weak_url_prefixes_still_report_ssrf() {
+        for pat in [
+            "https://example.com*",
+            "https://example.com/*|https://*",
+            "https://*",
+            "http*",
+        ] {
+            let src = format!(
+                "f() {{\n  case \"$1\" in {pat}) ;; *) exit 1 ;; esac\n  curl \"$1\"\n}}\n"
+            );
+            assert_eq!(run(&src, &ssrf_spec()).len(), 1, "{pat}");
+        }
+        // a path prefix is not a host restriction
+        let src =
+            "f() {\n  [[ \"$1\" == /tmp/x/* && \"$1\" != *..* ]] || exit 1\n  curl \"$1\"\n}\n";
+        assert_eq!(run(src, &ssrf_spec()).len(), 1);
     }
 }

@@ -227,3 +227,32 @@ fn pattern_sinks_ignore_fixed_values_derived_urls_and_non_response_writers() {
     let f = scan_rules("safe_java_pattern_sinks.java", PATTERN_RULES);
     assert!(f.is_empty(), "{f:?}");
 }
+
+const SCOPED_TYPE_RULES: &[&str] = &[
+    "java/no-ssrf",
+    "java/no-xss",
+    "java/xxe-jaxb-unmarshal",
+    "java/insecure-deserializer-config",
+    "java/spring-csrf-disabled",
+];
+
+#[test]
+fn a_same_named_variable_of_another_type_later_in_the_file_does_not_hide_a_sink() {
+    let findings = scan_rules("vulnerable_java_scoped_types.java", SCOPED_TYPE_RULES);
+    let mut got: Vec<u64> = findings
+        .iter()
+        .map(|f| f["line"].as_u64().unwrap())
+        .collect();
+    got.sort_unstable();
+    let want: Vec<u64> = markers("vulnerable_java_scoped_types.java")
+        .iter()
+        .map(|(l, _)| *l)
+        .collect();
+    assert_eq!(got, want, "{findings:?}");
+}
+
+#[test]
+fn a_same_named_dangerous_variable_in_another_method_does_not_create_a_finding() {
+    let f = scan_rules("safe_java_scoped_types.java", SCOPED_TYPE_RULES);
+    assert!(f.is_empty(), "{f:?}");
+}

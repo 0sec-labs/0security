@@ -215,16 +215,15 @@ fn is_fixed_local(root: tree_sitter::Node, src: &str) -> bool {
 
 /// The value is built from a fixed local (`base.toString() + "&x"`,
 /// `file.toURI().toString()`), so it keeps that local's fixed host.
-fn derived_from_fixed_local(arg: tree_sitter::Node, src: &str, types: &Types) -> bool {
+fn derived_from_fixed_local(arg: tree_sitter::Node, src: &str) -> bool {
     let root = leftmost_root(arg);
+    // Trust is granted here, so a same-named pattern binding that may be the one in scope
+    // leaves the type unknown (`declared_type_at_strict`).
     root.kind() == "identifier"
-        && types
-            .get(&src[root.byte_range()])
-            .is_some_and(|t| is_location_type(t))
+        && crate::rules::java_scope::declared_type_at_strict(root, &src[root.byte_range()], src)
+            .is_some_and(|t| is_location_type(&t))
         && is_fixed_local(root, src)
 }
-
-type Types = std::collections::HashMap<String, String>;
 
 /// The argument of `new URL(..)` that can redirect the request, if any. In
 /// `new URL(context, spec)` both decide the host: an absolute `spec` replaces
@@ -235,12 +234,11 @@ type Types = std::collections::HashMap<String, String>;
 pub(crate) fn url_target_arg<'t>(
     args: tree_sitter::Node<'t>,
     src: &str,
-    types: &Types,
 ) -> Option<tree_sitter::Node<'t>> {
     let count = args.named_child_count();
     (0..count)
         .filter_map(|i| args.named_child(i as u32))
-        .find(|a| !is_constant_like(*a, src) && !derived_from_fixed_local(*a, src, types))
+        .find(|a| !is_constant_like(*a, src) && !derived_from_fixed_local(*a, src))
 }
 
 /// True when a writer named like `out`, `writer` or `pw` (or built from a
@@ -252,7 +250,6 @@ pub(crate) fn writer_reaches_response(
     receiver: tree_sitter::Node,
     src: &str,
     root: tree_sitter::Node,
-    types: &std::collections::HashMap<String, String>,
 ) -> bool {
     let text = &src[receiver.byte_range()];
     if text.contains("response")
@@ -265,8 +262,8 @@ pub(crate) fn writer_reaches_response(
     if receiver.kind() != "identifier" {
         return false;
     }
-    let ty = types.get(text).map(String::as_str);
-    if ty == Some("JspWriter") {
+    let ty = crate::rules::java_scope::declared_type_at(receiver, text, src);
+    if ty.as_deref() == Some("JspWriter") {
         return true;
     }
     // An initialiser that reads the response or page context.
@@ -304,7 +301,7 @@ pub(crate) fn writer_reaches_response(
     // A writer handed in as a parameter or field, in code that handles
     // servlet responses.
     inits == 0
-        && matches!(ty, Some("PrintWriter" | "Writer" | "JspWriter"))
+        && matches!(ty.as_deref(), Some("PrintWriter" | "Writer" | "JspWriter"))
         && (src.contains("ServletResponse") || src.contains("JspWriter"))
 }
 
@@ -312,11 +309,7 @@ pub(crate) fn writer_reaches_response(
 /// a value made of digits only cannot carry markup. The count accessors are
 /// trusted only on a receiver whose declared type is a JDK collection or
 /// string type; a method of any other type with the same name may return text.
-pub(crate) fn is_digits_only_call(
-    node: tree_sitter::Node,
-    src: &str,
-    types: &std::collections::HashMap<String, String>,
-) -> bool {
+pub(crate) fn is_digits_only_call(node: tree_sitter::Node, src: &str) -> bool {
     let name = node
         .child_by_field_name("name")
         .map(|n| &src[n.byte_range()])
@@ -360,8 +353,7 @@ pub(crate) fn is_digits_only_call(
         && receiver.is_some_and(|o| {
             o.kind() == "identifier"
                 && declared_once(o, src)
-                && types
-                    .get(&src[o.byte_range()])
+                && crate::rules::java_scope::declared_type_at_strict(o, &src[o.byte_range()], src)
                     .is_some_and(|t| COUNTED.contains(&t.as_str()))
         })
 }

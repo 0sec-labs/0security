@@ -36,52 +36,6 @@ fn java_cors_wildcard_re() -> &'static Regex {
     })
 }
 
-/// Collect a map of local-variable / parameter / field names to their declared
-/// type text (e.g. `ois` -> `ObjectInputStream`). Used to apply type-aware
-/// checks to bare identifier receivers (e.g. `ois.readObject()`).
-pub(crate) fn collect_declared_types(
-    node: tree_sitter::Node,
-    src: &str,
-) -> std::collections::HashMap<String, String> {
-    use std::collections::HashMap;
-    let mut map: HashMap<String, String> = HashMap::new();
-    walk_tree(node, src, &mut |n, s| {
-        match n.kind() {
-            // local_variable_declaration / field_declaration both have a `type`
-            // field and one or more `variable_declarator` children with `name`.
-            "local_variable_declaration" | "field_declaration" => {
-                if let Some(type_node) = n.child_by_field_name("type") {
-                    let type_text = type_text_base(&s[type_node.byte_range()]);
-                    let mut cursor = n.walk();
-                    for child in n.children(&mut cursor) {
-                        if child.kind() == "variable_declarator" {
-                            if let Some(name_node) = child.child_by_field_name("name") {
-                                map.insert(
-                                    s[name_node.byte_range()].to_string(),
-                                    type_text.clone(),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            // formal parameters: `void m(ObjectInputStream ois)`
-            "formal_parameter" => {
-                if let (Some(type_node), Some(name_node)) =
-                    (n.child_by_field_name("type"), n.child_by_field_name("name"))
-                {
-                    map.insert(
-                        s[name_node.byte_range()].to_string(),
-                        type_text_base(&s[type_node.byte_range()]),
-                    );
-                }
-            }
-            _ => {}
-        }
-    });
-    map
-}
-
 /// Normalize a declared type to its simple base name, stripping generics and
 /// package qualifiers (e.g. `java.io.ObjectInputStream` -> `ObjectInputStream`,
 /// `List<String>` -> `List`).
@@ -148,11 +102,7 @@ fn invokes_named_method(node: tree_sitter::Node, method: &str, src: &str) -> boo
 ///   * a root identifier conventionally named `http` / `httpSecurity`,
 ///   * any receiver text mentioning `HttpSecurity` (e.g. a cast or a
 ///     fluent return like `httpSecurity.authorizeHttpRequests(...)`).
-fn chain_root_is_http_security(
-    node: tree_sitter::Node,
-    src: &str,
-    declared_types: &std::collections::HashMap<String, String>,
-) -> bool {
+fn chain_root_is_http_security(node: tree_sitter::Node, src: &str) -> bool {
     // Descend through `object` fields to the base receiver.
     let mut current = node;
     while let Some(obj) = current.child_by_field_name("object") {
@@ -164,10 +114,10 @@ fn chain_root_is_http_security(
     }
     // Bare identifier root: check declared type and conventional names.
     if current.kind() == "identifier" {
-        if let Some(ty) = declared_types.get(root_text) {
-            if ty == "HttpSecurity" {
-                return true;
-            }
+        if crate::rules::java_scope::declared_type_at(current, root_text, src)
+            .is_some_and(|ty| ty == "HttpSecurity")
+        {
+            return true;
         }
         if root_text == "http" || root_text == "httpSecurity" {
             return true;
@@ -491,7 +441,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
             // new URL(variable)
@@ -500,7 +449,7 @@ impl_rule! {
                     let type_text = &src[type_node.byte_range()];
                     if type_text == "URL" {
                         if let Some(args) = node.child_by_field_name("arguments") {
-                            if url_target_arg(args, src, &declared_types).is_some() {
+                            if url_target_arg(args, src).is_some() {
                                 findings.push(make_finding(
                                     _self.id(),
                                     _self.severity(),
@@ -535,10 +484,8 @@ impl_rule! {
                             // `myTemplate`) are not flagged.
                             let receiver_is_rest_template = obj_text.contains("RestTemplate")
                                 || obj_text == "restTemplate"
-                                || declared_types
-                                    .get(obj_text)
-                                    .map(|ty| ty == "RestTemplate")
-                                    .unwrap_or(false);
+                                || crate::rules::java_scope::declared_type_at(obj, obj_text, src)
+                                    .is_some_and(|ty| ty == "RestTemplate");
                             if receiver_is_rest_template {
                                 if let Some(args) = node.child_by_field_name("arguments") {
                                     if let Some(first_arg) = args.named_child(0) {
@@ -979,7 +926,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         // Flag `http.csrf().disable()` / `http.csrf(c -> c.disable())` only when
         // the builder chain is rooted in a verified Spring `HttpSecurity`
@@ -1006,7 +952,7 @@ impl_rule! {
                 return;
             }
             // Verify the chain root is an HttpSecurity instance.
-            if !chain_root_is_http_security(node, src, &declared_types) {
+            if !chain_root_is_http_security(node, src) {
                 return;
             }
             findings.push(make_finding(
@@ -1038,7 +984,6 @@ impl_rule! {
     fn check(_self, source, tree) {
 
         let mut findings = Vec::new();
-        let declared_types = collect_declared_types(tree.root_node(), source);
 
         walk_tree(tree.root_node(), source, &mut |node, src| {
             if node.kind() == "method_invocation" {
@@ -1062,7 +1007,6 @@ impl_rule! {
                                         obj,
                                         src,
                                         tree.root_node(),
-                                        &declared_types,
                                     ))
                             {
                                 if let Some(args) = node.child_by_field_name("arguments") {
@@ -1073,12 +1017,12 @@ impl_rule! {
                                     let dynamic_arg = if is_format {
                                         let mut cursor = args.walk();
                                         let found = args.named_children(&mut cursor).find(|a| {
-                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src, &declared_types)
+                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src)
                                         });
                                         found
                                     } else {
                                         args.named_child(0).filter(|a| {
-                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src, &declared_types)
+                                            !is_literal(*a) && !is_encoded_or_constant_output(*a, src)
                                         })
                                     };
                                     if let Some(_first_arg) = dynamic_arg {
@@ -1136,24 +1080,20 @@ const HTML_ENCODER_METHODS: &[&str] = &[
 
 /// True when every operand of `node` is a literal or a call to a known
 /// output encoder, so the written value cannot carry markup.
-fn is_encoded_or_constant_output(
-    node: tree_sitter::Node,
-    src: &str,
-    types: &std::collections::HashMap<String, String>,
-) -> bool {
+fn is_encoded_or_constant_output(node: tree_sitter::Node, src: &str) -> bool {
     match node.kind() {
         "parenthesized_expression" => node
             .named_child(0)
-            .is_some_and(|inner| is_encoded_or_constant_output(inner, src, types)),
+            .is_some_and(|inner| is_encoded_or_constant_output(inner, src)),
         "binary_expression" => {
             node.child_by_field_name("operator")
                 .is_some_and(|op| &src[op.byte_range()] == "+")
                 && node
                     .child_by_field_name("left")
-                    .is_some_and(|n| is_encoded_or_constant_output(n, src, types))
+                    .is_some_and(|n| is_encoded_or_constant_output(n, src))
                 && node
                     .child_by_field_name("right")
-                    .is_some_and(|n| is_encoded_or_constant_output(n, src, types))
+                    .is_some_and(|n| is_encoded_or_constant_output(n, src))
         }
         "method_invocation" => {
             let name = node
@@ -1161,7 +1101,7 @@ fn is_encoded_or_constant_output(
                 .map(|n| &src[n.byte_range()])
                 .unwrap_or("");
             HTML_ENCODER_METHODS.contains(&name)
-                || crate::rules::java_sink_args::is_digits_only_call(node, src, types)
+                || crate::rules::java_sink_args::is_digits_only_call(node, src)
         }
         _ => is_literal(node),
     }
