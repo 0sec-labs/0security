@@ -287,10 +287,11 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive
     const port = (server.address() as { port: number }).port;
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
       "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", "sarif",
-      "--fail-on", "high", "--known", prior, "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
+      "--fail-on", "high", "--known", prior, "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
     { cwd: repo, timeout: 30_000, env: { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     expect(run.code, run.stderr).toBe(1);
+    expect(run.stderr).toContain("--triage applies to batched scans");
     expect(requests).toHaveLength(1);
     const body = JSON.parse(requests[0]!);
     expect(body.tools ?? []).toEqual([]);

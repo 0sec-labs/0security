@@ -1,3 +1,4 @@
+import { UNBATCHED_TRIAGE_NOTICE } from "../scan-triage-stage.js";
 import { DEFAULT_RETRIES } from "../scan-batches.js";
 import { ENGINE_RULES_CAPABILITY } from "../remote-batch-plan.js";
 import { checkRulesScanners } from "../scan-rules.js";
@@ -95,7 +96,7 @@ export async function scanRemoteWorkspace(
     const { session: { id } } = session.parse(await client.request("POST", "/api/console/sessions", { title: `Scan ${target}`, runtime, costCeilingUsd: budget }));
     await client.request("PATCH", `/api/console/sessions/${id}/configuration`, { workspacePath: target });
     if (await runRemoteWorkspaceBatches({ target, paths, known, options, deps, client, sessionId: id, interrupt, runner: batchRunner, startedAt, triageSignal: triageCancellation.signal })) return;
-    if (options.triage !== undefined) deps.err("--triage applies to batched scans, so this scan has no triage stage.");
+    if (options.triage !== undefined) deps.err(UNBATCHED_TRIAGE_NOTICE);
     const coverageFollowups = await attachedCoverageFollowups(client, options);
     if (coverageFollowups === undefined) throw new UsageError("The selected engine does not support Pi coverage follow-ups.");
     const retries = Number(options.retries ?? DEFAULT_RETRIES);
