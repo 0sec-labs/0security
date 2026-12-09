@@ -12,7 +12,7 @@ import { runWorkbenchCli } from "./workbench-console-session.js";
 import { remoteBackendClientId } from "./backend-client-mode.js";
 import { PROVIDERS } from "./state/provider-status.js";
 import { loadGlobalSettings, normalizeSettings, saveSettings } from "./state/settings.js";
-import type { TuiSettings } from "./state/settings.js";
+import type { TuiSettings, WorkflowName } from "./state/settings.js";
 import { enforceLinuxProfile } from "./linux-profile.js";
 import { resolveTriageModel } from "./triage-model.js";
 import { scanModelField } from "./commands/scan-provider-note.js";
@@ -171,36 +171,46 @@ export function workbenchTriageGrant(args: readonly string[], provider: string, 
   return choice.model;
 }
 
-/** Read the scan operands and broker selection with the guest command's option syntax. */
-export async function workbenchScanArguments(args: readonly string[]): Promise<{
+/** Read the broker selection with the guest command's option syntax. */
+export async function workbenchWorkflowArguments(args: readonly string[]): Promise<{
+  workflow?: WorkflowName;
   targetIndex?: number;
   provider?: string;
   model?: string;
 }> {
-  if (args[0] !== "scan") return {};
+  const workflow = args[0] === "scan" ? "scan"
+    : args[0] === "findings" && (args[1] === "verify" || args[1] === "fix") ? args[1] : undefined;
+  if (!workflow) return {};
+  const offset = workflow === "scan" ? 1 : 2;
   // A path may occur both as an option value and as the positional target.
   const candidates = new Map<string, number>();
   const marker = randomUUID();
-  const operands = args.slice(1).map((arg, index) => {
-    if (!isAbsolute(arg) && !(arg.startsWith("source:") && isAbsolute(arg.slice(7)))) return arg;
+  const operands = args.slice(offset).map((arg, index) => {
+    if (workflow !== "scan" || (!isAbsolute(arg) && !(arg.startsWith("source:") && isAbsolute(arg.slice(7))))) return arg;
     const key = `${marker}-${index}`;
-    candidates.set(key, index + 1);
+    candidates.set(key, index + offset);
     return key;
   });
-  const [{ Command }, { registerScanCommand }] = await Promise.all([import("commander"), import("./commands/scan.js")]);
+  const [{ Command }, register] = await Promise.all([
+    import("commander"),
+    workflow === "scan" ? import("./commands/scan.js").then(module => module.registerScanCommand)
+      : workflow === "verify" ? import("./commands/verify.js").then(module => module.registerVerifyCommand)
+        : import("./commands/fix.js").then(module => module.registerFixCommand),
+  ]);
   const parent = new Command();
-  registerScanCommand(parent);
+  register(parent);
   // Parse syntax only. The guest evaluates option values and runs the command.
   const parser = new Command().exitOverride().configureOutput({ writeErr: () => {} });
   for (const option of parent.commands[0]!.options) parser.option(option.flags);
   try {
     const { operands: parsed, unknown } = parser.parseOptions(operands);
-    if (unknown.length) return {};
-    const { provider, model } = parser.opts<{ provider?: string; model?: string }>();
+    if (unknown.length) return { workflow };
+    const { provider, model, live } = parser.opts<{ provider?: string; model?: string; live?: string }>();
+    if (workflow === "verify" && live !== undefined) return {};
     const original = (value: string | undefined) => value === undefined ? undefined : args[candidates.get(value) ?? -1] ?? value;
-    return { targetIndex: candidates.get(parsed[0]!), provider: original(provider), model: original(model) };
+    return { workflow, targetIndex: candidates.get(parsed[0]!), provider: original(provider), model: original(model) };
   } catch {
-    return {};
+    return { workflow };
   }
 }
 
@@ -234,15 +244,15 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
   if (!status.platformSupported || !status.runtimeReady || !status.imageApproved) {
     throw new Error(status.error ?? "SmolVM runtime or approved image is unavailable. Run 0security config doctor workbench setup; host fallback is refused.");
   }
-  const scanArguments = await workbenchScanArguments(args);
-  const explicitProvider = scanArguments.provider;
+  const workflowArguments = await workbenchWorkflowArguments(args);
+  const { workflow, provider: explicitProvider } = workflowArguments;
   if (explicitProvider !== undefined && (!isWorkbenchBrokerProvider(explicitProvider) || !config.providers.includes(explicitProvider))) {
     throw new Error("Isolated CLI execution requires an explicitly granted brokered provider. Host fallback is refused.");
   }
   const modelIndex = args.findIndex(argument => argument === "--model" || argument === "-m");
   const modelArgument = modelIndex >= 0 ? args[modelIndex + 1] : args.find(argument => argument.startsWith("--model="))?.slice("--model=".length);
-  const modelSelection = command[0] === "scan"
-    ? scanModelField({ ...scanArguments, model: scanArguments.model ?? hostSettings.workflows.scan?.model })
+  const modelSelection = workflow
+    ? scanModelField({ provider: explicitProvider, model: workflowArguments.model ?? hostSettings.workflows[workflow]?.model })
     : { model: modelArgument };
   const runtime = createConsoleRuntime({ provider: explicitProvider, ...modelSelection });
   const providerId = runtime.resolvedProvider();
@@ -273,7 +283,7 @@ export async function launchConfiguredWorkbench(args: readonly string[]): Promis
     result = await runWorkbenchCli({
       workbench: config, selection: { provider: providerId, model, ...routing }, provider: { ...broker.grant, request: broker.request, close: broker.close },
       assets: currentWorkbenchAssets(), guestSettings: resolveWorkbenchGuestSettings(triageModel ? { ...hostSettings, triageModel } : hostSettings),
-      network, args: mapWorkbenchCliArguments(args, workspaceRoot, scanArguments.targetIndex), signal: controller.signal,
+      network, args: mapWorkbenchCliArguments(args, workspaceRoot, workflowArguments.targetIndex), signal: controller.signal,
       sourceManifest: command[0] === "scan" || sourceVerification
         ? await (await import("./workbench-pinned-source.js")).captureWorkbenchSource(workspaceRoot, args, { sourceVerification }) : undefined,
       onStdout: (data) => process.stdout.write(data), onStderr: (data) => process.stderr.write(data),

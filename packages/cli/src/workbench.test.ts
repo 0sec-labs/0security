@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { launchConfiguredWorkbench, loadWorkbenchConfig, resolveWorkbenchGuestSettings, saveWorkbenchConfig, normalizeWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled, workbenchTriageGrant, workbenchScanArguments } from "./workbench.js";
+import { launchConfiguredWorkbench, loadWorkbenchConfig, resolveWorkbenchGuestSettings, saveWorkbenchConfig, normalizeWorkbenchConfig, workbenchConfigPath, workbenchNetworkEnabled, workbenchTriageGrant, workbenchWorkflowArguments } from "./workbench.js";
 import type { WorkbenchConfig } from "./workbench.js";
 import { DEFAULT_SETTINGS } from "./state/settings.js";
 import * as settings from "./state/settings.js";
@@ -107,18 +107,28 @@ it("grants only the selected priced triage model on the host scan connection", (
   expect(() => workbenchTriageGrant(["scan", ".", "--triage", "claude-haiku-4-5"], "openai", settings, env)).toThrow(/scan connection/);
 });
 
-describe("workbench scan arguments", () => {
+describe("workbench workflow arguments", () => {
   it("locates the absolute target after options even if an option repeats its value", async () => {
-    expect(await workbenchScanArguments(["scan", "--output", "/workspace/report", "--passes=2", "/workspace/report"])).toMatchObject({ targetIndex: 4 });
-    expect(await workbenchScanArguments(["scan", "--triage", "auto", "--", "/workspace/repo"])).toMatchObject({ targetIndex: 4 });
-    expect(await workbenchScanArguments(["scan", "--output", "/workspace/report", "."])).toMatchObject({ targetIndex: undefined });
+    expect(await workbenchWorkflowArguments(["scan", "--output", "/workspace/report", "--passes=2", "/workspace/report"])).toMatchObject({ targetIndex: 4 });
+    expect(await workbenchWorkflowArguments(["scan", "--triage", "auto", "--", "/workspace/repo"])).toMatchObject({ targetIndex: 4 });
+    expect(await workbenchWorkflowArguments(["scan", "--output", "/workspace/report", "."])).toMatchObject({ targetIndex: undefined });
   });
   it("reads the last explicit provider and model without treating operands as flags", async () => {
-    expect(await workbenchScanArguments(["scan", "--provider=anthropic", "--provider", "openai", "--model=gpt-6-luna", "/workspace/repo"]))
-      .toEqual({ provider: "openai", model: "gpt-6-luna", targetIndex: 5 });
-    expect(await workbenchScanArguments(["scan", ".", "--provider=azure"]))
-      .toEqual({ provider: "azure", model: undefined, targetIndex: undefined });
-    expect(await workbenchScanArguments(["scan", "--", "--provider=openai"]))
-      .toEqual({ provider: undefined, model: undefined, targetIndex: undefined });
+    expect(await workbenchWorkflowArguments(["scan", "--provider=anthropic", "--provider", "openai", "--model=gpt-6-luna", "/workspace/repo"]))
+      .toEqual({ workflow: "scan", provider: "openai", model: "gpt-6-luna", targetIndex: 5 });
+    expect(await workbenchWorkflowArguments(["scan", ".", "--provider=azure"]))
+      .toEqual({ workflow: "scan", provider: "azure", model: undefined, targetIndex: undefined });
+    expect(await workbenchWorkflowArguments(["scan", "--", "--provider=openai"]))
+      .toEqual({ workflow: "scan", provider: undefined, model: undefined, targetIndex: undefined });
+  });
+  it.each(["fix", "verify"])("uses the findings %s option syntax for provider and model selection", async workflow => {
+    expect(await workbenchWorkflowArguments(["findings", workflow, "--provider", "openai", "--model=gpt-6-luna", "fixture"]))
+      .toEqual({ workflow, provider: "openai", model: "gpt-6-luna", targetIndex: undefined });
+    expect(await workbenchWorkflowArguments(["findings", workflow, "--", "--provider=openai"]))
+      .toMatchObject({ workflow, provider: undefined });
+  });
+  it("keeps model-free verification outside workflow broker selection", async () => {
+    expect(await workbenchWorkflowArguments(["findings", "verify", "--live", "fixture.json", "--provider=openai"]))
+      .toEqual({});
   });
 });
