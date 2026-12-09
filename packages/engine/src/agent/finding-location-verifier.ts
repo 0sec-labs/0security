@@ -484,9 +484,7 @@ export interface SemanticDuplicateOptions {
  * - Same file: (a) line ranges within <= 12 lines with title Jaccard >= 0.45,
  *   (b) non-proximate without disjoint title symbols: >= 1 shared concrete symbol + title Jaccard >= 0.65,
  *   or (c) >= 2 shared concrete symbols + title Jaccard >= 0.40.
- * - Cross-file / mis-located (without disjoint title symbols): either finding has `locationMismatch`
- *   with (>= 1 shared symbol + title Jaccard >= 0.45, or >= 2 shared symbols + title Jaccard >= 0.30),
- *   or >= 2 shared code symbols + title Jaccard >= 0.60 against a grounded finding.
+ * - Findings in different files (or without a cited location) are never merged here, even when they share symbols or have `locationMismatch`.
  */
 export function isSemanticRootCauseDuplicate(
   existing: FindingSimilarityCandidate,
@@ -501,26 +499,13 @@ export function isSemanticRootCauseDuplicate(
   const incomingLoc = parseCandidateAnnotation(incoming);
   const sharedSymbols = countSharedSymbols(existing, incoming);
   const allowLineProximity = options.allowLineProximity ?? true;
-  const existingMismatch = existingLoc?.locationMismatch === true || existing.locationMismatch === true;
-  const incomingMismatch = incomingLoc?.locationMismatch === true || incoming.locationMismatch === true;
 
-  if (existingLoc && incomingLoc && existingLoc.path === incomingLoc.path) {
-    const gap = Math.max(0, incomingLoc.start - existingLoc.end, existingLoc.start - incomingLoc.end);
-    if (allowLineProximity && gap <= SAME_FILE_PROXIMITY_LINES && jaccard >= 0.45) return true;
-    if (hasDisjointTitleSymbols(existing, incoming)) return false;
-    if (sharedSymbols >= 1 && jaccard >= 0.65) return true;
-    if (sharedSymbols >= 2 && jaccard >= 0.40) return true;
-    return false;
-  }
-
+  // Only findings in the same file are merged by root cause; a similar finding in another file is a separate finding.
+  if (!existingLoc || !incomingLoc || existingLoc.path !== incomingLoc.path) return false;
+  const gap = Math.max(0, incomingLoc.start - existingLoc.end, existingLoc.start - incomingLoc.end);
+  if (allowLineProximity && gap <= SAME_FILE_PROXIMITY_LINES && jaccard >= 0.45) return true;
   if (hasDisjointTitleSymbols(existing, incoming)) return false;
-
-  if (incomingMismatch || existingMismatch) {
-    if (sharedSymbols >= 1 && jaccard >= 0.45) return true;
-    if (sharedSymbols >= 2 && jaccard >= 0.30) return true;
-    return false;
-  }
-
-  if (!existingMismatch && sharedSymbols >= 2 && jaccard >= 0.60) return true;
+  if (sharedSymbols >= 1 && jaccard >= 0.65) return true;
+  if (sharedSymbols >= 2 && jaccard >= 0.40) return true;
   return false;
 }

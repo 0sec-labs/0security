@@ -234,7 +234,7 @@ describe("isSemanticRootCauseDuplicate", () => {
     expect(isSemanticRootCauseDuplicate(a, b)).toBe(true);
   });
 
-  it("merges cross-file mis-located duplicates when incoming has locationMismatch and matching symbol + title", () => {
+  it("does NOT merge cross-file findings even with locationMismatch, shared symbols and similar titles", () => {
     const grounded = {
       id: "a",
       category: "ssrf",
@@ -249,9 +249,9 @@ describe("isSemanticRootCauseDuplicate", () => {
       description: "`fetchUpstreamMetadata` allows internal IP fetch",
       reviewAnnotation: { path: "src/proxy/router.ts", startLine: 12, locationMismatch: true },
     };
-    expect(isSemanticRootCauseDuplicate(grounded, mislocated)).toBe(true);
+    expect(isSemanticRootCauseDuplicate(grounded, mislocated)).toBe(false);
 
-    // Also merges with >= 2 shared concrete symbols and Jaccard >= 0.30 (even when Jaccard < 0.45)
+    // Same for >= 2 shared concrete symbols
     const twoSymExisting = {
       id: "c",
       category: "ssrf",
@@ -266,10 +266,10 @@ describe("isSemanticRootCauseDuplicate", () => {
       description: "`fetchUpstreamMetadata` trusts `followRedirectChain`",
       reviewAnnotation: { path: "src/proxy/router.ts", startLine: 12, locationMismatch: true },
     };
-    expect(isSemanticRootCauseDuplicate(twoSymExisting, twoSymIncoming)).toBe(true);
+    expect(isSemanticRootCauseDuplicate(twoSymExisting, twoSymIncoming)).toBe(false);
   });
 
-  it("merges cross-file duplicates citing >= 2 shared concrete symbols + title Jaccard >= 0.60 against grounded finding", () => {
+  it("does NOT merge similar findings in different files that cite the same symbols", () => {
     const grounded = {
       id: "a",
       category: "broken-access-control",
@@ -284,7 +284,10 @@ describe("isSemanticRootCauseDuplicate", () => {
       description: "Calls `exportTenantInvoices` with `parseBillingHeader`",
       reviewAnnotation: { path: "src/routes/billing.ts", startLine: 19 },
     };
-    expect(isSemanticRootCauseDuplicate(grounded, crossFile)).toBe(true);
+    expect(isSemanticRootCauseDuplicate(grounded, crossFile)).toBe(false);
+    // The identical pair in the SAME file is merged.
+    const sameFile = { ...crossFile, reviewAnnotation: { path: "src/billing/export.ts", startLine: 400 } };
+    expect(isSemanticRootCauseDuplicate(grounded, sameFile)).toBe(true);
   });
 
   it("does NOT merge distinct bugs in the same file (different functions and line windows)", () => {
@@ -453,8 +456,8 @@ describe("ToolExecutor integration with location verification and semantic dedup
     expect(ctx.findings[0].reviewAnnotation?.locationMismatch).toBe(true);
     expect(ctx.findings[0].triageNote).toContain("executeUnsafeCmd:65");
 
-    // 2. Duplicate reported at another location citing the same symbol merges into the first finding
-    const dupeRes = await executor.execute({
+    // 2. A similar finding in a DIFFERENT file is not merged
+    const otherFile = await executor.execute({
       name: "finding",
       arguments: {
         title: "OS command execution in `executeUnsafeCmd`",
@@ -467,9 +470,27 @@ describe("ToolExecutor integration with location verification and semantic dedup
         source_start_line: 1,
       },
     });
+    expect(otherFile.success).toBe(true);
+    expect((otherFile.output as any).message ?? "").not.toContain("merged with existing finding");
+    expect(ctx.findings).toHaveLength(2);
+
+    // 3. A duplicate in the SAME file citing the same symbol merges into the first finding
+    const dupeRes = await executor.execute({
+      name: "finding",
+      arguments: {
+        title: "Command injection in `executeUnsafeCmd` shell call",
+        severity: "critical",
+        category: "command-injection",
+        description: "Untrusted input flows into `executeUnsafeCmd`",
+        evidence_request: "exec.ts:7",
+        evidence_response: "execSync(arg)",
+        source_path: "exec.ts",
+        source_start_line: 7,
+      },
+    });
     expect(dupeRes.success).toBe(true);
     expect((dupeRes.output as any).message).toContain("merged with existing finding");
-    expect(ctx.findings).toHaveLength(1);
+    expect(ctx.findings).toHaveLength(2);
   });
 
   it("sets locationMismatch on cross-file mis-located findings citing a symbol from another saved finding", async () => {
@@ -483,6 +504,7 @@ describe("ToolExecutor integration with location verification and semantic dedup
       join(root, "router.ts"),
       "export function registerRoutes(app: any) {\n  return app;\n}\n",
     );
+    writeFileSync(join(root, "worker.ts"), "export function runWorker() {\n  return 1;\n}\n");
 
     const ctx = {
       target: "https://target.test",
@@ -528,8 +550,10 @@ describe("ToolExecutor integration with location verification and semantic dedup
       },
     });
     expect(dupe.success).toBe(true);
-    expect((dupe.output as any).message).toContain("merged with existing finding");
-    expect(ctx.findings).toHaveLength(1);
+    expect((dupe.output as any).message ?? "").not.toContain("merged with existing finding");
+    expect(ctx.findings).toHaveLength(2);
+    expect(ctx.findings[1].publishability).toBe("needs_verify");
+    expect(ctx.findings[1].reviewAnnotation?.locationMismatch).toBe(true);
 
     // 3. Non-duplicate cross-file mis-located finding citing fetchUpstreamMetadata still gets needs_verify + locationMismatch
     const distinctMislocated = await executor.execute({
@@ -539,16 +563,16 @@ describe("ToolExecutor integration with location verification and semantic dedup
         severity: "medium",
         category: "ssrf",
         description: "Re-resolves hostname in `fetchUpstreamMetadata`",
-        evidence_request: "router.ts:2",
+        evidence_request: "worker.ts:2",
         evidence_response: "dns lookup",
-        source_path: "router.ts",
+        source_path: "worker.ts",
         source_start_line: 2,
       },
     });
     expect(distinctMislocated.success).toBe(true);
-    expect(ctx.findings).toHaveLength(2);
-    expect(ctx.findings[1].publishability).toBe("needs_verify");
-    expect(ctx.findings[1].reviewAnnotation?.locationMismatch).toBe(true);
+    expect(ctx.findings).toHaveLength(3);
+    expect(ctx.findings[2].publishability).toBe("needs_verify");
+    expect(ctx.findings[2].reviewAnnotation?.locationMismatch).toBe(true);
   });
 
   it("does NOT falsely flag valid findings >15 lines below enclosing function declaration", async () => {
