@@ -217,3 +217,5 @@ Installing only `procps` and its package dependencies into the minimal Bun 1.3.1
 At `f3599ac8e`, the repository build regenerated the engine, CLI, web assets, and Node release bundle. The Node bundle passed embedded dashboard setup, onboarding persistence after restart, and all seven local provider fixtures. Architecture, enterprise boundary, and egress inventory checks passed.
 
 Bounded Pi preflight now treats the Codex and ChatGPT Plan Responses routes as uncapped and skips constructing a bounded runtime for those explicit selections. The existing console route remains available for workflows that accept subscription accounting. This machine had an active Codex sign-in but no ChatGPT Plan sharing profile. Live qualification of the separate Plan connection requires such a profile.
+
+The scan connection probe now checks the saved active sharing profile for an explicit ChatGPT Plan selection when execution is local. The probe does not contact the provider or inspect Plan profiles in workbench mode. This keeps the local console path reachable for a configured subscription without treating the subscription as a bounded API route.

@@ -31,6 +31,13 @@ const MISSING_CREDENTIAL = /no configured credentials|No provider credential fou
  */
 export async function modelUsable(options: ModelCheckOptions, env: NodeJS.ProcessEnv = process.env, engine?: ModelCheckEngine): Promise<boolean> {
   try {
+    const selection = options.provider ?? (env.ZERO_SELECTED_PROVIDER?.trim() || env.ZERO_PROVIDER?.trim() || env.ZERO_FORCE_PROVIDER?.trim());
+    if (!engine && selection === "chatgpt-plan") {
+      const { consoleExecutionProfile } = await import("./console-execution.js");
+      if (consoleExecutionProfile(env.HOME) !== "local") return false;
+      const { listChatGptPlanProfiles } = await import("./state/chatgpt-plan-store.js");
+      return listChatGptPlanProfiles(env.HOME).some(profile => profile.active && profile.status === "connected" && profile.sharing);
+    }
     const clean: Record<string, string> = {};
     for (const [key, value] of Object.entries(env)) if (value !== undefined) clean[key] = value;
     return (engine ?? await defaultEngine()).diagnose(clean, options.model, options.provider).valid;
