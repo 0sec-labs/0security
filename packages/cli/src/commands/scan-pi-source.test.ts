@@ -249,7 +249,7 @@ describe("committed policy verdicts", () => {
   });
 });
 
-it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive PR finding through the packaged CLI", async () => {
+it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI)).each([false, true])("reports a pinned defensive PR finding through the packaged CLI (partial=%s)", async partial => {
   const repo = await mkdtemp(join(tmpdir(), "pi-release-pr-"));
   const env = { PATH: process.env.PATH, HOME: repo, USERPROFILE: repo, SystemRoot: process.env.SystemRoot,
     GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: join(repo, "empty-gitconfig"),
@@ -290,6 +290,15 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive
     const base = git("rev-parse", "HEAD");
     await writeFile(join(repo, "app.js"), "export const context = true;\nexport const authRequired = false;\n");
     git("add", "app.js");
+    const matchers = join(repo, "matchers.json");
+    if (partial) {
+      await writeFile(join(repo, "notes.unreviewed"), "UNSELECTED_RELEASE_NOTES\n");
+      git("add", "notes.unreviewed");
+      await writeFile(matchers, JSON.stringify({
+        lineMatchers: [{ kind: "cli-main", linePattern: "^export const authRequired",
+          examples: { match: ["export const authRequired = false;"], noMatch: ["const unrelated = true;"] } }],
+      }));
+    }
     git("commit", "-qm", "Change authentication setting");
     const head = git("rev-parse", "HEAD");
     const prior = join(repo, "previous.sarif");
@@ -303,7 +312,7 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive
     const port = (server.address() as { port: number }).port;
     const run = await promisify(execFile)(process.env.ZERO_SCAN_RELEASE_CLI!, ["scan", repo, "--skill", "pr-diff-review",
       "--diff", base, "--provider", "openai", "--model", input.model, "--prepass", "off", "--format", "sarif",
-      "--fail-on", "high", "--known", prior, "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
+      "--fail-on", "high", "--known", prior, ...(partial ? ["--matchers", matchers] : []), "--batches", "off", "--triage", "--fallback-model", "gpt-4o-mini", "--budget", "0.05", "--timeout", "15", "--db-path", join(repo, "fixture.sqlite")],
     { cwd: repo, timeout: 30_000, env: { ...env, OPENAI_BASE_URL: `http://127.0.0.1:${port}/v1` } })
       .then(result => ({ ...result, code: 0 }), error => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }));
     expect(run.code, run.stderr).toBe(1);
@@ -315,7 +324,11 @@ it.runIf(Boolean(process.env.ZERO_SCAN_RELEASE_CLI))("reports a pinned defensive
     expect(sent).toContain("addedLines");
     expect(sent).toContain("IN_SCOPE_ADVISORY");
     expect(sent).not.toContain("OUTSIDE_SCOPE_ADVISORY");
+    expect(sent).not.toContain("UNSELECTED_RELEASE_NOTES");
     const sarif = JSON.parse(run.stdout);
+    const receipt = sarif.runs[0].properties.sourceReview;
+    expect(receipt).toMatchObject({ runner: "pi", head, base, files: 1, reviewed: 1 });
+    expect(receipt.partialPr).toBe(partial ? true : undefined);
     expect(sarif.runs[0].results).toHaveLength(1);
     expect(sarif.runs[0].results[0].locations[0].physicalLocation).toMatchObject({
       artifactLocation: { uri: "app.js" }, region: { startLine: 2 },
